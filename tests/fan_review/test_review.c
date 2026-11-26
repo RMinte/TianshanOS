@@ -36,17 +36,28 @@ typedef struct {int direction,pull_mode,intr_type,drive,initial_level;bool inver
 #include "fan_types.inc"
 static fan_instance_t s_fans[TS_FAN_MAX];
 static bool s_auto_temp_enabled = true;
+#if SLEW_IMPL
+static bool s_pwm_ramp_ready;
+#endif
 static bool s_initialized = true;
 #define TS_EVT_TEMP_UPDATED 1
 typedef struct {int id; const void *data;} ts_event_t;
 #define TS_EVENT_BASE_TEMP 1
 typedef void *esp_timer_handle_t, *ts_event_handler_handle_t;
-typedef struct {void (*callback)(void *);const char *name;} esp_timer_create_args_t;
+typedef struct {void (*callback)(void *);const char *name;bool skip_unhandled_events;} esp_timer_create_args_t;
 static esp_timer_handle_t s_update_timer;
 static ts_event_handler_handle_t s_temp_event_handle;
 static SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage){return storage;}
+#if SLEW_IMPL
+static esp_timer_handle_t s_pwm_ramp_timer;
+#endif
 static int esp_timer_create(const esp_timer_create_args_t *args,void **timer){*timer=(void*)1;return ESP_OK;}
-static int esp_timer_start_periodic(void *timer,unsigned us){return ESP_OK;}
+static int esp_timer_start_periodic(void *timer,unsigned us){
+#if SLEW_IMPL
+    if (us == FAN_PWM_STEP_US) return ESP_ERR_INVALID_STATE;
+#endif
+    return ESP_OK;
+}
 static int esp_timer_stop(void *timer){return ESP_OK;}
 static int esp_timer_delete(void *timer){return ESP_OK;}
 static void temp_event_handler(const ts_event_t *,void *);
@@ -148,6 +159,11 @@ static esp_err_t nvs_get_blob(nvs_handle_t nvs,const char *key,void *data,size_t
 }
 static esp_err_t nvs_commit(nvs_handle_t nvs) {assert(!host_locks_held);++commit_calls;return nvs_commit_result;}
 static void nvs_close(nvs_handle_t nvs) {assert(!host_locks_held);++close_calls;}
+#if SLEW_IMPL
+static esp_err_t ts_pwm_set_duty_raw(ts_pwm_handle_t pwm, uint32_t raw) {
+    return ts_pwm_set_duty(pwm, raw * 100.0f / FAN_PWM_MAX_RAW);
+}
+#endif
 static esp_err_t update_pwm(fan_instance_t *f,uint8_t duty);
 #include "fan_core.inc"
 #define TS_API_ERR_INVALID_ARG 1

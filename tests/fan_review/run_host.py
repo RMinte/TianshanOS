@@ -29,7 +29,8 @@ def function(text, name):
 
 with tempfile.TemporaryDirectory(prefix='fan-review-') as tmp:
     out = Path(tmp)
-    start = source.index('#define FAN_AUTO_GUARD_TEMP ')
+    slew_impl = 'FAN_PWM_RESOLUTION_BITS' in source
+    start = source.index('#define FAN_PWM_RESOLUTION_BITS' if slew_impl else '#define FAN_AUTO_GUARD_TEMP ')
     end = source.index('/*===========================================================================*/', source.index('typedef struct {'))
     nvs_end = source.index('} fan_nvs_config_t;') + len('} fan_nvs_config_t;')
     nvs_start = source.rfind('typedef struct {', 0, nvs_end)
@@ -50,6 +51,11 @@ with tempfile.TemporaryDirectory(prefix='fan-review-') as tmp:
         names[:0] = ['fan_lock', 'fan_unlock']
     if 'static void update_guard_observation(' in source:
         names.insert(names.index('apply_adaptive_auto'), 'update_guard_observation')
+    if slew_impl:
+        names[names.index('reset_adaptive_auto_state'):names.index('reset_adaptive_auto_state')] = [
+            'fan_duty_to_raw', 'fan_raw_to_duty', 'fan_raw_to_percent', 'cancel_pwm_ramp', 'record_pwm_write', 'write_pwm_raw', 'set_pwm_ramp', 'step_pwm_ramp', 'apply_native_pwm']
+        names.insert(names.index('apply_adaptive_auto'), 'note_native_auto_write')
+        names.insert(names.index('fan_update_callback'), 'fan_pwm_ramp_callback')
     (out / 'fan_core.inc').write_text('\n\n'.join(function(source, n) for n in names))
     (out / 'api_core.inc').write_text('\n\n'.join(function(api, n) for n in ['mode_to_string', 'string_to_mode', 'auto_state_to_string', 'status_to_json', 'api_fan_set', 'api_fan_mode', 'api_fan_limits', 'api_fan_curve', 'api_fan_save']))
     (out / 'device_core.inc').write_text('\n\n'.join(function(device_api, n) for n in ['fan_mode_to_str', 'fan_auto_state_to_str', 'api_device_fan_status']))
@@ -61,7 +67,7 @@ with tempfile.TemporaryDirectory(prefix='fan-review-') as tmp:
     if args.cjson_dir: cjson = args.cjson_dir
     exe = out / 'review'
     command = ['cc', '-std=c11', '-pthread', '-g', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-deprecated-declarations',
-               '-fsanitize=address,undefined', '-DBOUND_AUTO=' + str(int(bound_auto)), '-DCONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS=' + str(args.period_ms), '-DREPAIRED=' + str(int('guard_last_observation_ms' in source)),
+               '-fsanitize=address,undefined', '-DBOUND_AUTO=' + str(int(bound_auto)), '-DSLEW_IMPL=' + str(int(slew_impl)), '-DCONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS=' + str(args.period_ms), '-DREPAIRED=' + str(int('guard_last_observation_ms' in source)),
                '-I' + str(ROOT / 'tests/fan_monitor/stubs'), '-I' + str(ROOT / 'components/ts_drivers/include'),
                '-I' + str(cjson), '-I' + tmp, str(ROOT / 'tests/fan_review/test_review.c'), str(cjson / 'cJSON.c'),
                '-lm', '-o', str(exe)]
