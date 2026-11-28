@@ -416,7 +416,7 @@ static void check_auto_reenable(void)
         }
         tick(fail_first_write?102000:101000,488,false);
         assert(output[0]==12 && s_fans[0].current_duty==12 && !s_fans[0].fault);
-        assert(s_fans[0].auto_report_ms==100000 && s_fans[0].temp_history_count==history);
+        assert(s_fans[0].auto_reports_ms[0]==100000 && s_fans[0].temp_history_count==history);
         record(fail_first_write?"AUTO_reenable_retries_failed_PWM":"AUTO_reenable_uses_valid_cached_report",0);
         assert(ts_fan_enable(0,true)==ESP_OK); /* Redundant enable does not reapply. */
         tick(103000,488,false);
@@ -429,7 +429,7 @@ static void check_auto_reenable(void)
     assert(ts_fan_enable(0,false)==ESP_OK && output[0]==0);
     assert(ts_fan_enable(0,true)==ESP_OK);
     tick(106000,488,false);
-    assert(output[0]==25 && s_fans[0].temp_stale && s_fans[0].auto_report_ms==100000);
+    assert(output[0]==25 && s_fans[0].temp_stale && s_fans[0].auto_reports_ms[0]==100000);
     record("AUTO_reenable_does_not_use_expired_report",0);
 }
 #endif
