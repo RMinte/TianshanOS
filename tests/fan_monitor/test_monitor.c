@@ -18,7 +18,9 @@ typedef void *ts_gpio_handle_t;
 #define TS_AUTO_VAL_FLOAT 1
 #define TS_AUTO_VAL_INT 2
 
+#ifndef CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS
 #define CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS 1000
+#endif
 #include "../fan_review/mutex_host.h"
 #include "fan_types.inc"
 #include "temp_types.inc"
@@ -532,7 +534,79 @@ static void check_failed_pwm_retries_without_lowering(void)
     puts("PASS AUTO HAL recovery: declining permission retries the last confirmed raw PWM");
 }
 
+static void start_long_ramp(uint8_t from, uint8_t target)
+{
+    setup(TS_FAN_MODE_AUTO);
+    set_constant_output(from);
+    tick(2000, 49.0, true);
+    s_fans[0].config.curve[0].duty = target;
+    s_pwm_ramp_ready = true;
+    tick(62000, 49.0, true);
+    assert(s_fans[0].pwm_ramp_active && s_fans[0].target_duty == target);
+}
+
+static void step_long_ramp(int64_t ms, double temperature, bool report)
+{
+    now_ms = ms;
+    if (report) {
+        variable.last_update_ms = ms;
+        variable.value.float_val = temperature;
+    }
+    inside_timer = true;
+    fan_pwm_ramp_callback(NULL);
+    inside_timer = false;
+}
+
+static void check_long_pwm_ramps(void)
+{
+    start_long_ramp(20, 100);
+    for (int64_t ms = 62200; ms <= 68800; ms += 200)
+        step_long_ramp(ms, 49.0, ms % 1000 == 0);
+    assert_output(100, false, false);
+    assert(!s_fans[0].pwm_ramp_active && s_fans[0].auto_report_ms == 62000);
+
+    start_long_ramp(80, 20);
+    for (int64_t ms = 62200; ms <= 122000; ms += 200)
+        step_long_ramp(ms, 49.0, ms % 1000 == 0);
+    assert_output(20, false, false);
+    assert(!s_fans[0].pwm_ramp_active && s_fans[0].auto_report_ms == 62000);
+
+    start_long_ramp(80, 20);
+    for (int64_t ms = 62200; ms < 71000; ms += 200) {
+        step_long_ramp(ms, 49.0, ms <= 65000 && ms % 1000 == 0);
+        assert(s_fans[0].pwm_ramp_active && !s_fans[0].temp_stale);
+    }
+    step_long_ramp(71000, 49.0, false);
+    assert_output(25, false, true);
+    assert(!s_fans[0].pwm_ramp_active);
+
+    start_long_ramp(80, 20);
+    uint16_t before_hot = s_fans[0].applied_raw;
+    step_long_ramp(68000, 91.0, true);
+    assert(!s_fans[0].guard_active && !s_fans[0].pwm_ramp_active);
+    assert(s_fans[0].applied_raw == before_hot);
+
+    start_long_ramp(80, 20);
+    uint16_t previous = s_fans[0].applied_raw;
+    temp_mutex_busy = true;
+    step_long_ramp(68000, 49.0, true);
+    assert(s_fans[0].pwm_ramp_active && s_fans[0].applied_raw == previous);
+    temp_mutex_busy = false;
+    step_long_ramp(68200, 49.0, true);
+    assert(s_fans[0].pwm_ramp_active && s_fans[0].applied_raw < previous);
+    step_long_ramp(68400, 95.0, true);
+    assert_output(100, true, false);
+    assert(!s_fans[0].pwm_ramp_active);
+    step_long_ramp(68600, 95.0, false);
+    assert_output(100, true, false);
+    puts("PASS 60-second control interval: fresh readings finish rise/fall; true loss and hot guard take over");
+}
+
 int main(void) {
+    if (CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS == 60000) {
+        check_long_pwm_ramps();
+        return 0;
+    }
     check_weighted_auto_binding();
     setup(TS_FAN_MODE_MANUAL);
     for (int second = 2; second <= 25; second++) {
