@@ -599,6 +599,9 @@ static void update_guard_observation(fan_instance_t *fan, const ts_temp_auto_sam
 
 static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sample_t *sample)
 {
+    if (!fan->enabled)
+        return update_pwm(fan, 0);
+
     int64_t now_ms = esp_timer_get_time() / 1000;
     /* Resolve a rebind after sampling, without acquiring a temperature lock here. */
     uint32_t binding_revision = ts_temp_auto_binding_revision();
