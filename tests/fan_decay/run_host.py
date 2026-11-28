@@ -45,7 +45,10 @@ with tempfile.TemporaryDirectory(prefix='ts-fan-decay-') as tmp:
         names[names.index('reset_adaptive_auto_state'):names.index('reset_adaptive_auto_state')] = [
             'fan_duty_to_raw', 'fan_raw_to_duty', 'fan_raw_to_percent', 'cancel_pwm_ramp', 'record_pwm_write', 'write_pwm_raw', 'set_pwm_ramp', 'step_pwm_ramp', 'apply_native_pwm']
         names.insert(names.index('apply_adaptive_auto'), 'note_native_auto_write')
-        names.insert(names.index('fan_update_callback'), 'fan_pwm_ramp_callback')
+        ramp_helpers = ['fan_pwm_ramp_callback']
+        if 'static bool pwm_ramp_sample_allows_step(' in source:
+            ramp_helpers.insert(0, 'pwm_ramp_sample_allows_step')
+        names[names.index('fan_update_callback'):names.index('fan_update_callback')] = ramp_helpers
     core = '\n\n'.join(function(name) for name in names)
     # Observe the demand BEFORE the production permission and slew rules.
     needle = '    bool allow_down = (guard_temp <= FAN_AUTO_GUARD_RELEASE_TEMP)'

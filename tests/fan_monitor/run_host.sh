@@ -48,14 +48,17 @@ fan_core = functions(fan, [
     'reset_adaptive_auto_state',
     'record_auto_temp_sample', 'calculate_auto_slope', 'apply_auto_rate_limit',
     'update_response_learning', 'note_native_auto_write', 'update_guard_observation', 'apply_adaptive_auto', 'apply_curve_with_hysteresis',
-    'update_pwm', 'fan_pwm_ramp_callback', 'fan_update_callback', 'ts_fan_get_status'])
+    'update_pwm', 'pwm_ramp_sample_allows_step', 'fan_pwm_ramp_callback', 'fan_update_callback', 'ts_fan_get_status'])
 needle = '    uint32_t binding_revision = ts_temp_auto_binding_revision();'
 assert fan_core.count(needle) == 1
 out.joinpath('fan_core.inc').write_text(fan_core.replace(
     needle, needle + '\n    test_after_auto_binding_read();'))
 PY
 
-cc -std=c11 -pthread -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
-    -fsanitize=address,undefined -Itests/fan_monitor/stubs \
-    -Icomponents/ts_drivers/include -I"$build" tests/fan_monitor/test_monitor.c -o "$build/monitor"
-"$build/monitor"
+for period_ms in 1000 60000; do
+    cc -std=c11 -pthread -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
+        -fsanitize=address,undefined -DCONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS="$period_ms" \
+        -Itests/fan_monitor/stubs -Icomponents/ts_drivers/include -I"$build" \
+        tests/fan_monitor/test_monitor.c -o "$build/monitor"
+    "$build/monitor"
+done

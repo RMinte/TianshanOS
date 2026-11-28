@@ -470,8 +470,8 @@ static uint8_t apply_auto_rate_limit(fan_instance_t *fan, uint8_t target,
 
     if (target > current) {
         fan->auto_fall_credit = 0.0f;
-        uint8_t max_step = (uint8_t)(FAN_AUTO_RISE_RATE_PER_SEC * dt_sec + 0.5f);
-        if (max_step < 1) max_step = 1;
+        uint8_t max_step = (uint8_t)clamp_float(FAN_AUTO_RISE_RATE_PER_SEC * dt_sec + 0.5f,
+                                               1.0f, 100.0f);
         if ((uint16_t)target > (uint16_t)current + max_step) {
             target = current + max_step;
         }
@@ -877,22 +877,63 @@ static esp_err_t update_pwm(fan_instance_t *fan, uint8_t duty)
 /*                          Timer Callback                                    */
 /*===========================================================================*/
 
+static bool pwm_ramp_sample_allows_step(fan_instance_t *fan,
+                                       const ts_temp_auto_sample_t *sample,
+                                       int64_t now_ms)
+{
+    if (sample->binding_revision && sample->binding_revision != fan->auto_binding_revision) {
+        cancel_pwm_ramp(fan);
+        fan->rise_last_ms = 0;
+        return false;
+    }
+
+    /* A busy input pauses the ramp for a tick. Real loss and a hot member
+     * enter the existing AUTO fallback/protection path before another PWM step. */
+    bool valid = sample->result == TS_TEMP_AUTO_VALID;
+    int64_t age_ms = now_ms - sample->timestamp_ms;
+    if (sample->guard_value >= FAN_AUTO_GUARD_TEMP || sample->result == TS_TEMP_AUTO_UNAVAILABLE ||
+        (valid && (sample->timestamp_ms <= 0 || age_ms < 0 || age_ms >= TS_TEMP_AUTO_STALE_MS))) {
+        apply_adaptive_auto(fan, sample);
+        return false;
+    }
+    if (!valid) return false;
+
+    if (fan->pwm_ramp_goal < fan->applied_raw && sample->guard_value > FAN_AUTO_GUARD_RELEASE_TEMP) {
+        cancel_pwm_ramp(fan);
+        fan->rise_last_ms = 0;
+        return false;
+    }
+    return true;
+}
+
 static void fan_pwm_ramp_callback(void *arg)
 {
     (void)arg;
     if (!s_pwm_ramp_ready) return;
+    ts_temp_auto_sample_t sample = {0};
+    bool sampled = false;
     for (unsigned i = 0; i < TS_FAN_MAX; ++i) {
         if (!fan_lock(i)) continue;
         fan_instance_t *fan = &s_fans[i];
+        int64_t now_ms = esp_timer_get_time() / 1000;
+        if (fan->initialized && fan->pwm_ramp_active && !sampled && s_auto_temp_enabled &&
+            now_ms - fan->auto_report_ms >= TS_TEMP_AUTO_STALE_MS) {
+            /* Read outside the fan lock, as on the regular control tick.
+             * Keep this sample separate from the AUTO policy's report history. */
+            fan_unlock(i);
+            ts_temp_read_auto_binding(&sample);
+            sampled = true;
+            if (!fan_lock(i)) continue;
+            now_ms = esp_timer_get_time() / 1000;
+        }
         if (fan->initialized && fan->pwm_ramp_active) {
-            int64_t now_ms = esp_timer_get_time() / 1000;
             if (!fan->enabled || fan->mode != TS_FAN_MODE_AUTO ||
                 !s_auto_temp_enabled || fan->auto_binding_revision != ts_temp_auto_binding_revision() ||
-                fan->temp_stale || fan->guard_active || fan->fault ||
-                now_ms - fan->auto_report_ms >= TS_TEMP_AUTO_STALE_MS) {
+                fan->temp_stale || fan->guard_active || fan->fault) {
                 cancel_pwm_ramp(fan);
                 fan->rise_last_ms = 0;
-            } else {
+            } else if (now_ms - fan->auto_report_ms < TS_TEMP_AUTO_STALE_MS ||
+                       pwm_ramp_sample_allows_step(fan, &sample, now_ms)) {
                 uint16_t before = fan->applied_raw;
                 if (step_pwm_ramp(fan, false) == ESP_OK)
                     note_native_auto_write(fan, before, fan->slope_c_per_min,
