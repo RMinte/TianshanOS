@@ -433,6 +433,31 @@ static void check_auto_reenable(void)
     record("AUTO_reenable_does_not_use_expired_report",0);
 }
 #endif
+#if BOUND_AUTO && SLEW_IMPL
+static void check_disabled_auto_reload(void)
+{
+    setup(20);
+    assert(ts_fan_enable(0, false) == ESP_OK);
+    assert(ts_fan_save_full_config(0) == ESP_OK);
+    assert(saved.mode == TS_FAN_MODE_AUTO && !saved.enabled);
+
+    assert(ts_fan_enable(0, true) == ESP_OK);
+    assert(update_pwm(&s_fans[0], 20) == ESP_OK);
+    now_ms += 1000;
+    input.value = input.guard_value = 850;
+    input.timestamp_ms = now_ms;
+
+    bool ramp_ready = s_pwm_ramp_ready;
+    s_pwm_ramp_ready = true;
+    assert(ts_fan_load_config() == ESP_OK);
+    assert(!s_fans[0].enabled && output[0] == 0 && s_fans[0].applied_raw == 0);
+    assert(!s_fans[0].pwm_ramp_active);
+    now_ms += 200;
+    fan_pwm_ramp_callback(NULL);
+    assert(output[0] == 0);
+    s_pwm_ramp_ready = ramp_ready;
+}
+#endif
 static void *deinitialize_fan(void *arg){assert(ts_fan_deinit()==ESP_OK);return NULL;}
 static void *control_after_deinit(void *arg){caller_thread=true;assert(ts_fan_set_duty(0,60)==ESP_ERR_INVALID_STATE);return NULL;}
 static void check_driver_lifecycle(void){
@@ -472,6 +497,9 @@ int main(int argc,char **argv) {
     if(check){check_save_results();check_handoffs();check_temperature_contention();check_driver_lifecycle();}
 #if BOUND_AUTO
     if(check)check_auto_reenable();
+#endif
+#if BOUND_AUTO && SLEW_IMPL
+    if(check)check_disabled_auto_reload();
 #endif
     setup(37);tick(100000,950,true);tick(101000,890,true);tick(161000,890,true);
     record("R1_gap60",0);if(check)assert(s_fans[0].guard_active&&output[0]==100);
