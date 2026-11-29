@@ -1004,7 +1004,7 @@ function handleEvent(msg) {
 
         // 模态框实时日志处理
         const modal = document.getElementById('terminal-logs-modal');
-        if (modal && modal.style.display === 'flex') {
+        if (modal && !modal.classList.contains('hidden')) {
             if (typeof window.handleModalLogMessage === 'function') {
                 window.handleModalLogMessage(msg);
             }
@@ -1035,7 +1035,7 @@ function handleEvent(msg) {
 
         // 终端页面的日志模态框
         const modal = document.getElementById('terminal-logs-modal');
-        if (modal && modal.style.display === 'flex') {
+        if (modal && !modal.classList.contains('hidden')) {
             modalLogEntries.length = 0;
             modalLogEntries.push(...logs.map(log => ({
                 level: log.level || 3,
