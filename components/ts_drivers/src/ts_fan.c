@@ -10,6 +10,7 @@
  */
 
 #include "ts_fan.h"
+#include "esp_attr.h"
 #include "ts_temp_source.h"
 #include "ts_event.h"
 #include "ts_hal_pwm.h"
@@ -79,7 +80,6 @@ typedef struct {
     int16_t temperature;
     int16_t last_stable_temp;
     uint32_t last_speed_change_time;
-    volatile uint32_t tach_count;
     int64_t last_tach_time;
     bool fault;
     int16_t control_temperature;
@@ -115,7 +115,8 @@ typedef struct {
 /*                          Static Variables                                  */
 /*===========================================================================*/
 
-static fan_instance_t s_fans[TS_FAN_MAX];
+static fan_instance_t s_fans[TS_FAN_MAX] EXT_RAM_BSS_ATTR;
+static atomic_uint_fast32_t s_tach_count[TS_FAN_MAX];
 /* One ordinary mutex owns a fan's state through its HAL commit. Private control
  * helpers below require that ownership; ISR tach counting remains independent.
  * Static locks survive deinit so an already waiting caller never uses a deleted lock. */
@@ -198,8 +199,9 @@ static void temp_event_handler(const ts_event_t *event, void *user_data)
 
 static void tach_isr_callback(ts_gpio_handle_t handle, void *arg)
 {
-    fan_instance_t *fan = (fan_instance_t *)arg;
-    fan->tach_count++;
+    (void)handle;
+    const uintptr_t fan_id = (uintptr_t)arg;
+    atomic_fetch_add_explicit(&s_tach_count[fan_id], 1, memory_order_relaxed);
 }
 
 /*===========================================================================*/
@@ -972,8 +974,8 @@ static void fan_update_callback(void *arg)
         if (fan->tach_gpio) {
             int64_t dt_us = now - fan->last_tach_time;
             if (dt_us > 0) {
-                fan->rpm = (fan->tach_count * 60 * 1000000) / (dt_us * 2);
-                fan->tach_count = 0;
+                uint32_t pulses = atomic_exchange_explicit(&s_tach_count[i], 0, memory_order_relaxed);
+                fan->rpm = ((uint64_t)pulses * 60 * 1000000) / ((uint64_t)dt_us * 2);
                 fan->last_tach_time = now;
             }
         }
@@ -1028,6 +1030,7 @@ esp_err_t ts_fan_init(void)
         }
         fan_lock(i);
         memset(&s_fans[i], 0, sizeof(s_fans[i]));
+        atomic_store_explicit(&s_tach_count[i], 0, memory_order_relaxed);
         s_fans[i].config.min_duty = 20;
         s_fans[i].config.max_duty = 100;
         s_fans[i].config.hysteresis = TS_FAN_DEFAULT_HYSTERESIS;
@@ -1121,6 +1124,7 @@ esp_err_t ts_fan_deinit(void)
             ts_gpio_destroy(s_fans[i].tach_gpio);
             s_fans[i].tach_gpio = NULL;
         }
+        atomic_store_explicit(&s_tach_count[i], 0, memory_order_relaxed);
         fan_unlock(i);
     }
     
@@ -1220,7 +1224,7 @@ esp_err_t ts_fan_configure(ts_fan_id_t fan, const ts_fan_config_t *config)
                 .initial_level = -1
             };
             ts_gpio_configure(f->tach_gpio, &gpio_cfg);
-            ts_gpio_set_isr_callback(f->tach_gpio, tach_isr_callback, f);
+            ts_gpio_set_isr_callback(f->tach_gpio, tach_isr_callback, (void *)(uintptr_t)fan);
             ts_gpio_intr_enable(f->tach_gpio);
             f->last_tach_time = esp_timer_get_time();
         }

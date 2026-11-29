@@ -489,15 +489,7 @@ esp_err_t ts_auth_validate_request(const char *auth_header, uint32_t *session_id
     
     /* 支持 "Bearer <token>" 格式 */
     if (strncmp(auth_header, "Bearer ", 7) == 0) {
-        const char *token = auth_header + 7;
-        esp_err_t ret = ts_security_validate_token(token, session_id);
-        if (ret == ESP_OK && level) {
-            ts_session_t session;
-            if (ts_security_validate_session(*session_id, &session) == ESP_OK) {
-                *level = session.level;
-            }
-        }
-        return ret;
+        return ts_security_validate_token_with_level(auth_header + 7, session_id, level);
     }
     
     return ESP_ERR_NOT_SUPPORTED;

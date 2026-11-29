@@ -1,6 +1,7 @@
 /* Actual owner, file replacement, runtime views, variable table and rule
  * admission. Network transports, PKI and the NVS driver are boundary stubs. */
 #define main file_fixture_main
+#include "esp_attr.h"
 #include "ts_log.h"
 #include "test_automation_file.c"
 #undef main

@@ -11,6 +11,9 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdatomic.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#endif
 #include "ts_event.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -41,6 +44,11 @@ typedef struct {
     size_t data_size;
     uint8_t data[TS_EVENT_DATA_MAX_SIZE];
 } ts_event_internal_t;
+
+#ifdef ESP_PLATFORM
+static StaticQueue_t s_event_queue_struct;
+EXT_RAM_BSS_ATTR static uint8_t s_event_queue_storage[TS_EVENT_QUEUE_SIZE * sizeof(ts_event_internal_t)];
+#endif
 
 /**
  * @brief 处理器节点
@@ -131,7 +139,12 @@ esp_err_t ts_event_init(void)
     }
 
     // 创建事件队列
+#ifdef ESP_PLATFORM
+    s_event_ctx.event_queue = xQueueCreateStatic(TS_EVENT_QUEUE_SIZE, sizeof(ts_event_internal_t),
+                                            s_event_queue_storage, &s_event_queue_struct);
+#else
     s_event_ctx.event_queue = xQueueCreate(TS_EVENT_QUEUE_SIZE, sizeof(ts_event_internal_t));
+#endif
     if (s_event_ctx.event_queue == NULL) {
         ESP_LOGE(TAG, "Failed to create event queue");
         vSemaphoreDelete(s_event_ctx.mutex);

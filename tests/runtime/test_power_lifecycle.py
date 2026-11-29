@@ -1,6 +1,6 @@
 """Real power workers and service adapters; all ADC/UART/device/network outputs are local fixtures."""
 from pathlib import Path
-from test_console_lifecycle import RTOS, body, run_native, service_source
+from test_console_lifecycle import RTOS, EXTERNAL_STACK_TASKS, body, run_native, service_source
 
 monitor = 'components/ts_drivers/src/ts_power_monitor.c'
 policy = 'components/ts_drivers/src/ts_power_policy.c'
@@ -13,7 +13,7 @@ def state(path, name, variable):
     return text[start:end] + '\nstatic ' + name + ' ' + variable + '={0};\n'
 
 
-code = RTOS + r'''
+code = RTOS + EXTERNAL_STACK_TASKS + r'''
 #include <math.h>
 #include "ts_power_monitor.h"
 #include "ts_power_policy.h"
@@ -140,7 +140,8 @@ int main(void) {
     /* State mutex is held by the actual worker callback while stop is requested. */
     s_pp.callback=policy_callback;s_pp.debug_mode=true;hold_policy=true;assert(ts_power_policy_start()==ESP_OK);assert(xSemaphoreTake(held_entered,portMAX_DELAY));
     stop_during(true,held_release);assert(xSemaphoreTake(s_pp.state_mutex,0));xSemaphoreGive(s_pp.state_mutex);join_tasks();s_pp.debug_mode=false;
-    s_pm.callback=monitor_callback;hold_monitor=true;assert(ts_power_monitor_start()==ESP_OK);assert(xSemaphoreTake(held_entered,portMAX_DELAY));
+    s_pm.callback=monitor_callback;hold_monitor=true;assert(ts_power_monitor_start()==ESP_OK);
+    assert(xSemaphoreTake(held_entered,portMAX_DELAY));
     stop_during(false,held_release);assert(xSemaphoreTake(s_pm.data_mutex,0));xSemaphoreGive(s_pm.data_mutex);join_tasks();
     /* Actual service must preserve failures from either owner, including busy. */
     assert(ts_service_start(service)==ESP_OK);int events=stopped_events;
@@ -161,7 +162,8 @@ int main(void) {
     /* Failed task creation doesn't leave a running flag, handle, or busy owner. */
     fail_next_create=true;assert(ts_power_policy_start()==ESP_FAIL&&!ts_power_policy_is_running());
     fail_next_create=true;assert(ts_power_monitor_start()==ESP_ERR_NO_MEM&&!ts_power_monitor_is_running());
-    assert(ts_power_monitor_start()==ESP_OK);fail_next_create=true;
+    assert(ts_power_monitor_start()==ESP_OK);
+    fail_next_create=true;
     assert(ts_service_start(service)==ESP_FAIL&&ts_service_get_state(service)==TS_SERVICE_STATE_ERROR);
     assert(!ts_power_policy_is_running());assert(ts_power_monitor_stop()==ESP_OK);join_tasks();
     assert(ts_power_policy_deinit()==ESP_OK);assert(ts_power_monitor_deinit()==ESP_OK);

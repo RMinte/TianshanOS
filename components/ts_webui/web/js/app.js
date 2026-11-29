@@ -1004,7 +1004,7 @@ function handleEvent(msg) {
 
         // 模态框实时日志处理
         const modal = document.getElementById('terminal-logs-modal');
-        if (modal && modal.style.display === 'flex') {
+        if (modal && !modal.classList.contains('hidden')) {
             if (typeof window.handleModalLogMessage === 'function') {
                 window.handleModalLogMessage(msg);
             }
@@ -1035,7 +1035,7 @@ function handleEvent(msg) {
 
         // 终端页面的日志模态框
         const modal = document.getElementById('terminal-logs-modal');
-        if (modal && modal.style.display === 'flex') {
+        if (modal && !modal.classList.contains('hidden')) {
             modalLogEntries.length = 0;
             modalLogEntries.push(...logs.map(log => ({
                 level: log.level || 3,
@@ -1076,7 +1076,7 @@ function renderPowerNotice(msg) {
     if (!notice) {
         notice = document.createElement('div'); notice.id = 'power-notice';
         notice.setAttribute('role', 'alert');
-        notice.style.cssText = 'position:fixed;bottom:20px;left:20px;z-index:1100;background:#fff;padding:12px;border:2px solid #e11d48;white-space:pre-wrap';
+        notice.className = 'm-float power-notice';
         document.body.appendChild(notice);
     }
     const key = msg.state === 'PROTECTED' ? 'toast.voltageProtectionTriggered' : msg.state === 'RECOVERY' ? 'toast.voltageRecovering' : 'toast.lowVoltageWarning';
@@ -1206,7 +1206,7 @@ async function loadSystemPage() {
                         <div class="acts">
                             <button class="btn sm" onclick="showShutdownSettingsModal()" title="${t('system.shutdownSettings')}"><svg class="i"><use href="#ri-shut-down-line"/></svg>${t('system.shutdownSettings')}</button>
                             <button id="usb-mux-btn" class="btn sm" onclick="toggleUsbMux()"><span>USB: <span id="usb-mux-target">-</span></span></button>
-                            <button class="btn sm danger" onclick="confirmReboot()"><svg class="i"><use href="#ri-restart-line"/></svg>${t('system.reboot')}</button>
+                            <button class="btn sm dg" onclick="confirmReboot()"><svg class="i"><use href="#ri-restart-line"/></svg>${t('system.reboot')}</button>
                         </div>
                     </div>
                     <div class="cols">
@@ -1262,10 +1262,10 @@ async function loadSystemPage() {
                         <div class="acts">
                             <button id="agx-power-btn" class="btn sm pw" onclick="toggleAgxPower()">${pwHtml('system.agxPowerName', t('system.powerOff'))}</button>
                             <button id="lpmu-power-btn" class="btn sm pw warn" onclick="toggleLpmuPower()">${pwHtml('system.lpmuPowerName', t('system.lpmuUnknown'))}</button>
+                            ${api.isRoot() ? `<button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button>` : ''}
                             <button class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button>
                         </div>
                     </div>
-                    ${api.isRoot() ? `<div class="acts" style="margin:8px 0"><button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button></div>` : ''}
                     <div id="quick-actions-grid" class="qa-grid">
                         <div class="t-note">${t('common.loading')}</div>
                     </div>
@@ -1287,11 +1287,11 @@ async function loadSystemPage() {
                     </div>
                     <div class="fan-body">
                         <div class="fans-grid" id="fans-grid">
-                            <div class="loading">${t('common.loading')}</div>
+                            <div class="loading"><span class="spin"></span><span>${t('common.loading')}</span></div>
                         </div>
                         <div class="fan-test">
                             <span class="t-label">${t('fan.testTemp')}</span>
-                            <input type="number" id="fan-test-temp" class="field sm" placeholder="--" min="0" max="100" step="1" style="width:64px" aria-label="${t('fan.testTemp')}">
+                            <span class="fan-temp-wrap"><input type="number" id="fan-test-temp" class="field sm" placeholder="--" min="0" max="100" step="1" aria-label="${t('fan.testTemp')}"><span class="t-unit">°C</span></span>
                             <button class="btn sm" onclick="applyTestTemp()">${t('common.test')}</button>
                             <button class="btn sm" onclick="clearTestTemp()">${t('fan.clearTest')}</button>
                         </div>
@@ -1306,7 +1306,7 @@ async function loadSystemPage() {
                     <div class="acts">
                         <button type="button" class="btn sm icon led-refresh-btn" onclick="refreshSystemLeds()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
                         <button class="btn sm system-led-cc-btn" id="system-led-cc-btn" onclick="openLedModal('matrix', 'colorcorrection')" style="display:none"><svg class="i"><use href="#ri-contrast-line"/></svg>${t('ledPage.colorCorrectionTitle')}</button>
-                        <button class="btn sm danger" onclick="allLedsOff()">${t('led.allOff')}</button>
+                        <button class="btn sm dg" onclick="allLedsOff()">${t('led.allOff')}</button>
                     </div>
                 </div>
                 <div id="system-led-devices-grid" class="led-grid">
@@ -1328,12 +1328,12 @@ async function loadSystemPage() {
     await initDataWidgets();
     if (!pageCurrent()) return;
 
-    // 快捷操作延迟 2 秒后台加载，避免与 initDataWidgets 的首次变量刷新竞争 API
+    // 在监控组件初始化后后台加载快捷操作。
     quickActionsTimeoutId = setTimeout(() => {
         if (!pageCurrent()) return;
         quickActionsTimeoutId = null;
         void refreshQuickActions();
-    }, 2000);
+    }, 0);
 
     // 订阅 WebSocket 实时更新 - 使用聚合订阅（system.dashboard）
     if (subscriptionManager) {
@@ -4892,22 +4892,20 @@ function startAutomaticStartRefresh() {
 }
 
 async function refreshQuickActions() {
-    const pageCurrent = capturePageValidity();
+    const valid = configurationRead('quick-rules');
     const container = document.getElementById('quick-actions-grid');
-    if (!container) {
-        return;
-    }
-    
+    if (!container) return;
+
     try {
         const result = await api.call('automation.rules.list', null, 'GET');
-        if (!pageCurrent()) return;
-        recordConfigurationList('quick-rules', result.data || {}, result.data?.rules || []);
+        if (!valid()) return;
         if (result.code === 0 && result.data && result.data.rules) {
-            // 过滤出启用且标记为可手动触发的规则
-            if (!result.data.loaded) {
-                renderQuickActionNotice(container, result.data.load_error ? 'unavailable' : 'loading', result.data.load_error); return;
+            if (result.data.loaded !== true) {
+                renderQuickActionNotice(container, result.data.load_error ? 'unavailable' : 'loading', result.data.load_error);
+                return;
             }
             const allRules = result.data.rules;
+            recordConfigurationList('quick-rules', result.data, allRules);
             const manualRules = allRules.filter(r => r.show_on_dashboard === true);
             
             // 按 localStorage 保存的顺序排列快捷操作
@@ -4919,7 +4917,7 @@ async function refreshQuickActions() {
                     if (!Array.isArray(savedOrder)) savedOrder = [];
                 }
             } catch (e) {
-                if (!pageCurrent()) return; savedOrder = []; }
+                if (!valid()) return; savedOrder = []; }
             if (savedOrder.length > 0) {
                 manualRules.sort((a, b) => {
                     const ia = savedOrder.indexOf(a.id);
@@ -4968,7 +4966,7 @@ async function refreshQuickActions() {
             container.innerHTML = '<p class="t-note">' + failureNote({ op: 'home.quicklist', result, endpoint: 'automation.rules.list', write: false }) + '</p>';
         }
     } catch (e) {
-        if (!pageCurrent()) return;
+        if (!valid()) return;
         console.error('Quick actions error:', e);
         container.innerHTML = '<p class="t-note">' + failureNote({ op: 'home.quicklist', error: e, endpoint: 'automation.rules.list', write: false }) + '</p>';
     }
@@ -6764,16 +6762,16 @@ async function loadNetworkPage() {
                     </div>
                     <div class="card svc">
                         <!-- 主机名 -->
-                        <div style="padding-bottom:16px">
-                            <div style="display:flex;justify-content:space-between;margin-bottom:8px"><span class="t-section">${t('network.hostname')}</span><span class="t-note" id="net-hostname">-</span></div>
+                        <div class="svc-sec">
+                            <div class="between" style="margin-bottom:8px"><span class="t-section">${t('network.hostname')}</span><span class="t-note" id="net-hostname">-</span></div>
                             <div class="acts">
-                                <input type="text" id="hostname-input" class="field" style="flex:1" placeholder="${t('network.newHostname')}" aria-label="${t('network.newHostname')}">
-                                <button class="btn" onclick="setHostname()">${t('network.set')}</button>
+                                <input type="text" id="hostname-input" class="field sm" style="flex:1" placeholder="${t('network.newHostname')}" aria-label="${t('network.newHostname')}">
+                                <button class="btn sm" onclick="setHostname()">${t('network.set')}</button>
                             </div>
                         </div>
                         <hr class="sep">
                         <!-- DHCP 服务 -->
-                        <div style="padding:16px 0">
+                        <div class="svc-sec">
                             <div class="between"><span class="t-section">${t('network.dhcpServer')}</span><span class="state" id="dhcp-badge">-</span></div>
                             <div class="between" style="margin-top:10px">
                                 <div class="t-label" id="dhcp-interfaces-list"></div>
@@ -6782,7 +6780,7 @@ async function loadNetworkPage() {
                         </div>
                         <hr class="sep">
                         <!-- NAT -->
-                        <div style="padding-top:16px">
+                        <div class="svc-sec">
                             <div class="between"><span class="t-section">${t('networkPage.natGateway')}</span><span class="state" id="nat-badge">-</span></div>
                             <div class="nat-row">
                                 <span class="t-label">${t('system.wifi')} <b class="t-value" id="net-nat-wifi"><svg class="i"><use href="#ri-close-line"/></svg></b></span>
@@ -7692,8 +7690,8 @@ async function loadFilesPage() {
                 <div id="storage-controls"></div>
             </div>
 
-            <div class="card file-list" id="file-list" style="padding:0;overflow:hidden">
-                <div class="loading">${t('common.loading')}</div>
+            <div class="card flush file-list" id="file-list" style="overflow:hidden">
+                <div class="loading"><span class="spin"></span><span>${t('common.loading')}</span></div>
             </div>
 
             <!-- 批量操作工具栏 -->
@@ -7798,11 +7796,22 @@ function showOperationSummary(key, success, failures, extra = {}) {
     if (!panel) {
         panel = document.createElement('div');
         panel.id = 'operation-summary';
+        panel.className = 'op-summary';
         panel.setAttribute('role', 'status');
-        document.querySelector('main').appendChild(panel);
+        const host = document.getElementById('page-content') || document.querySelector('main');
+        host.appendChild(panel);
     }
-    panel.style.whiteSpace = 'pre-wrap';
-    panel.textContent = message + (failures.length ? '\n' + failures.map(f => f.path + ': ' + f.message).join('\n') : '');
+    panel.replaceChildren();
+    const text = document.createElement('div');
+    text.className = 'op-summary-text';
+    text.textContent = message + (failures.length ? '\n' + failures.map(f => f.path + ': ' + f.message).join('\n') : '');
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'btn icon sm quiet';
+    close.setAttribute('aria-label', t('common.close'));
+    close.innerHTML = '<svg class="i"><use href="#ri-close-line"/></svg>';
+    close.onclick = () => panel.remove();
+    panel.append(text, close);
     return {success, failures};
 }
 
@@ -8094,12 +8103,12 @@ function updateBreadcrumb(path) {
     const container = document.getElementById('breadcrumb');
     const parts = path.split('/').filter(p => p);
     
-    let html = '<button class="field sel breadcrumb-item" style="width:84px;text-align:left" onclick="navigateToPath(\'/\')"><svg class="i"><use href="#ri-home-line"/></svg> /</button>';
+    let html = `<button type="button" class="breadcrumb-btn${parts.length === 0 ? ' current' : ''}" onclick="navigateToPath('/')"><svg class="i"><use href="#ri-home-line"/></svg><span>/</span></button>`;
     let currentPath = '';
     
     parts.forEach((part, i) => {
         currentPath += '/' + part;
-        html += `<span class="t-note">/</span><button class="field sel breadcrumb-item${i === parts.length - 1 ? ' current' : ''}" style="min-width:120px;text-align:left" data-path="${escapeHtml(currentPath)}" onclick="navigateToPath(this.dataset.path)">${escapeHtml(part)}</button>`;
+        html += `<span class="breadcrumb-sep">/</span><button type="button" class="breadcrumb-btn${i === parts.length - 1 ? ' current' : ''}" data-path="${escapeHtml(currentPath)}" onclick="navigateToPath(this.dataset.path)">${escapeHtml(part)}</button>`;
     });
     
     container.innerHTML = html;
@@ -8571,7 +8580,7 @@ function renderQuickActionNotice(container, state, reason) {
 function commandSelectionEmptyState() {
     return `<div class="command-empty">
         <div class="command-empty-icon"><svg class="i" aria-hidden="true"><use href="#ri-file-list-line"/></svg></div>
-        <h1 class="command-empty-title">${t('ssh.selectHostFirst')}</h1>
+        <h2 class="command-empty-title">${t('ssh.selectHostFirst')}</h2>
         <p class="command-empty-description">${t('ssh.selectHostHint')}</p>
         <button type="button" class="btn command-empty-action" onclick="showAddCommandModal()"><svg class="i" aria-hidden="true"><use href="#ri-add-line"/></svg>${t('ssh.createFirstCommand')}</button>
     </div>`;
@@ -8767,7 +8776,7 @@ async function loadHostSelector() {
         // 如果有孤儿命令，添加特殊分组
         if (orphanCount > 0) {
             html += `
-            <div class="tile host-card orphan-group ${selectedHostId === '__orphan__' ? 'on' : ''}" style="width:300px;background:rgba(255,149,0,.10)" onclick="selectHost('__orphan__')" data-host-id="__orphan__">
+            <div class="tile host-card orphan-card ${selectedHostId === '__orphan__' ? 'on' : ''}" onclick="selectHost('__orphan__')" data-host-id="__orphan__">
                 <span class="inline-icon" style="color:var(--warn)"><svg class="i"><use href="#ri-alert-line"/></svg></span>
                 <div>
                     <div class="t-body" style="font-weight:600">${t('sshPage.orphanCommands')}</div>
@@ -10193,7 +10202,7 @@ async function loadSecurityPage() {
                     <div class="fl">
                         <label for="${id}">${label}</label>
                         <div class="pwf">
-                            <input class="field lg" type="password" id="${id}" autocomplete="new-password" placeholder="${placeholder}">
+                            <input class="field" type="password" id="${id}" autocomplete="new-password" placeholder="${placeholder}">
                             <button type="button" class="pwt" onclick="toggleAccountPasswordVisibility('${id}', this)" title="${showPasswordLabel}" aria-label="${showPasswordLabel}" aria-controls="${id}"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg></button>
                         </div>
                     </div>`;
@@ -10203,7 +10212,7 @@ async function loadSecurityPage() {
                     <p class="t-note">${t('securityPage.accountPasswordSetDesc')}</p>
                     <form class="pwrow" onsubmit="${submitFn}(); return false;">
                         ${field1}${field2}
-                        <button class="btn lg primary" type="submit">${submitLabel}</button>
+                        <button class="btn primary" type="submit">${submitLabel}</button>
                     </form>
                     <div id="${errId}" class="form-error hidden" role="alert"></div>
                 </section>`;
@@ -10295,7 +10304,7 @@ async function loadSecurityPage() {
                             ${kvRow(t('securityPage.validStatus'), '-', 'cert-valid-status')}
                         </div>
                     </div>
-                    <div id="cert-no-key-hint" class="t-note" style="display:none;margin-top:8px;font-style:italic">${t('securityPage.noKeyHint')}</div>
+                    <div id="cert-no-key-hint" class="t-note" style="display:none;margin-top:8px">${t('securityPage.noKeyHint')}</div>
                     <hr class="sep" style="margin:16px 0">
                     <div class="acts wrap">
                         <button class="btn sm" id="btn-cert-gen-key" onclick="showCertGenKeyModal()"><svg class="i"><use href="#ri-key-line"/></svg>${t('securityPage.genKeyPair')}</button>
@@ -10575,7 +10584,7 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
                 <div class="tr cols-keys">
                     <div><span class="mono">https</span></div>
                     <div>-</div>
-                    <div><span class="tag">HTTPS</span> <i class="t-note">${t('securityPage.noKeyGenerated')}</i></div>
+                    <div><span class="tag">HTTPS</span> <span class="t-note">${t('securityPage.noKeyGenerated')}</span></div>
                     <div>-</div>
                     <div>-</div>
                     <div class="act">
@@ -12929,8 +12938,8 @@ async function loadTerminalPage() {
         </div>
         
         <!-- 日志弹窗 -->
-        <div id="terminal-logs-modal" class="modal" style="display:none" onclick="if(event.target===this) closeTerminalLogsModal()">${sheet(760, t('terminal.systemLogTitle'), `
-            <div style="display:flex;gap:8px;align-items:center;margin-bottom:12px">
+        <div id="terminal-logs-modal" class="modal hidden" onclick="if(event.target===this) closeTerminalLogsModal()">${sheet(760, t('terminal.systemLogTitle'), `
+            <div class="terminal-logs-filters">
                 <select class="field" id="modal-log-level-filter" style="width:100px" onchange="updateModalLogFilter()">
                     <option value="5">${t('terminal.levelAll')}</option>
                     <option value="1">ERROR</option>
@@ -12939,8 +12948,8 @@ async function loadTerminalPage() {
                     <option value="4">DEBUG+</option>
                 </select>
                 <input type="text" class="field" id="modal-log-tag-filter" placeholder="${t('common.filterTag')}" aria-label="${t('common.filterTag')}" style="width:150px" onkeyup="debounceRenderModalLogs()">
-                <input type="text" class="field" id="modal-log-keyword-filter" placeholder="${t('common.searchLogs')}" aria-label="${t('common.searchLogs')}" style="flex:1;min-width:0" onkeyup="debounceRenderModalLogs()">
-                <label style="display:flex;gap:6px;align-items:center;margin-left:8px"><input type="checkbox" class="switch" role="switch" id="modal-log-auto-scroll" checked><span class="t-label">${t('terminal.autoScroll')}</span></label>
+                <input type="text" class="field log-kw" id="modal-log-keyword-filter" placeholder="${t('common.searchLogs')}" aria-label="${t('common.searchLogs')}" onkeyup="debounceRenderModalLogs()">
+                <label class="log-auto"><input type="checkbox" class="switch" role="switch" id="modal-log-auto-scroll" checked><span class="t-label">${t('terminal.autoScroll')}</span></label>
             </div>
             <div class="term logv" id="modal-log-container"><div class="log-empty">${t('terminal.waitingLogs')}</div></div>`,
             `<span class="inl" style="margin-right:auto"><span id="modal-ws-status" class="ws-status connecting" title="${t('common.wsStatus')}"></span><span id="modal-log-stats" class="t-note"></span></span><button class="btn lg" onclick="loadModalHistoryLogs()"><svg class="i"><use href="#ri-refresh-line"/></svg>${t('common.refreshLogs')}</button><button class="btn lg" onclick="clearModalLogs()">${t('common.clearLogs')}</button><button class="btn lg primary" onclick="closeTerminalLogsModal()">${t('common.close')}</button>`)}</div>
@@ -12994,7 +13003,7 @@ function showTerminalLogsModal() {
     const modal = document.getElementById('terminal-logs-modal');
     if (!modal) return;
     
-    modal.style.display = 'flex';
+    modal.classList.remove('hidden');
     modalLogEntries.length = 0;
     subscribeToModalLogs();
 }
@@ -13002,7 +13011,7 @@ function showTerminalLogsModal() {
 function closeTerminalLogsModal() {
     const modal = document.getElementById('terminal-logs-modal');
     if (modal) {
-        modal.style.display = 'none';
+        modal.classList.add('hidden');
         unsubscribeFromModalLogs();
         modalLogEntries.length = 0;
     }
@@ -13366,7 +13375,10 @@ async function loadOtaPage() {
     content.innerHTML = `
         <div class="page page-ota">
           <div class="ota-col">
-            <h1 class="t-title">${t('ota.firmwareUpgrade')}</h1>
+            <div class="ota-head">
+                <h1 class="t-title">${t('ota.firmwareUpgrade')}</h1>
+                <button type="button" class="btn sm" onclick="router.navigate('/')">← ${t('nav.system')}</button>
+            </div>
 
             <!-- 升级进度区（动态显示） -->
             <div class="card" id="ota-progress-section" style="display:none">
@@ -13806,8 +13818,8 @@ async function startWwwOta() {
             document.getElementById('ota-message').innerHTML = `
                 <div style="text-align:center">
                     <p>${t('promptRepair.wwwPartial')}</p>
-                    <p style="color:#9ca3af;margin-top:5px">${escapeHtml(result.message || t('promptRepair.wwwSibling'))}</p>
-                    <button class="btn btn-service-style btn-small" onclick="startWwwOta()" style="margin-top:10px">${t('promptRepair.wwwRetry')}</button>
+                    <p class="t-note" style="margin-top:5px">${escapeHtml(result.message || t('promptRepair.wwwSibling'))}</p>
+                    <button type="button" class="btn sm" onclick="startWwwOta()" style="margin-top:10px">${t('promptRepair.wwwRetry')}</button>
                 </div>
             `;
             document.getElementById('ota-abort-btn').style.display = 'none';
@@ -13860,7 +13872,7 @@ async function completeOtaUpgrade(upgrade) {
     if (messageEl) messageEl.innerHTML = `
         <div style="text-align:center">
             <p>${t('promptRepair.upgradeWritten')}</p>
-            <p id="reboot-countdown" style="color:#9ca3af;margin-top:5px">${t('otaPage.triggeringReboot')}</p>
+            <p id="reboot-countdown" class="t-note" style="margin-top:5px">${t('otaPage.triggeringReboot')}</p>
         </div>
     `;
 
@@ -13896,9 +13908,9 @@ function startRebootDetection(upgrade) {
             showOtaUpgradeFailure(upgrade, { op: 'ota.verify', token: 'result_unknown', endpoint: 'ota.partitions', write: true }, t('promptRepair.otaRebootUnconfirmed'));
             const messageEl = document.getElementById('ota-message');
             if (messageEl) messageEl.innerHTML = `
-                <span style="color:#d97706">${t('otaPage.waitTimeout')}</span>
+                <span style="color:var(--warn)">${t('otaPage.waitTimeout')}</span>
                 <br><span>${escapeHtml(detail)}</span>
-                <br><button class="btn btn-service-style btn-small" onclick="window.location.reload()" style="margin-top:10px">${t('otaPage.refreshPage')}</button>
+                <br><button type="button" class="btn sm" onclick="window.location.reload()" style="margin-top:10px">${t('otaPage.refreshPage')}</button>
             `;
             return;
         }
@@ -13920,8 +13932,8 @@ function startRebootDetection(upgrade) {
                 return;
             }
             if (countdownEl) countdownEl.innerHTML = `
-                <span style="color:#059669">${t('otaPage.deviceRecovered')}</span>
-                <br><span style="font-size:0.9em">${t('ota.currentVersion')}: ${escapeHtml(running.version)}</span>
+                <span style="color:var(--ok)">${t('otaPage.deviceRecovered')}</span>
+                <br><span class="t-note">${t('ota.currentVersion')}: ${escapeHtml(running.version)}</span>
             `;
             const stateEl = document.getElementById('ota-state-text');
             if (stateEl) stateEl.textContent = t('ui.allUpgradeComplete');
@@ -14956,10 +14968,10 @@ async function loadAutomationPage() {
         <div class="page page-automation">
             <div class="between wrap">
                 <div class="acts">
-                    <button class="btn sm pw ok" onclick="automationControl('start')"><svg class="i"><use href="#ri-play-line"/></svg>${t('common.start')}</button>
-                    <button class="btn sm pw" onclick="automationControl('stop')"><svg class="i"><use href="#ri-stop-line"/></svg>${t('common.stop')}</button>
-                    <button class="btn sm" onclick="automationControl('pause')"><svg class="i"><use href="#ri-pause-line"/></svg>${t('common.pause')}</button>
-                    <button class="btn sm" onclick="automationControl('reload')"><svg class="i"><use href="#ri-refresh-line"/></svg>${t('common.reload')}</button>
+                    <button type="button" id="auto-btn-start" class="btn sm pw ok" onclick="automationControl('start')"><svg class="i"><use href="#ri-play-line"/></svg>${t('common.start')}</button>
+                    <button type="button" id="auto-btn-stop" class="btn sm pw" onclick="automationControl('stop')"><svg class="i"><use href="#ri-stop-line"/></svg>${t('common.stop')}</button>
+                    <button type="button" id="auto-btn-pause" class="btn sm" onclick="automationControl('pause')"><svg class="i"><use href="#ri-pause-line"/></svg>${t('common.pause')}</button>
+                    <button type="button" id="auto-btn-reload" class="btn sm" onclick="automationControl('reload')"><svg class="i"><use href="#ri-refresh-line"/></svg>${t('common.reload')}</button>
                 </div>
                 <div class="acts">
                     <button type="button" class="btn sm" onclick="showUserVariables()"><svg class="i"><use href="#ri-bar-chart-line"/></svg>${configText('userVariables')}</button>
@@ -15037,6 +15049,10 @@ async function refreshAutomationStatus() {
             const d = result.data;
             const stateClass = d.state === 'running' ? 'ok' : d.state === 'paused' ? 'warn' : '';
             const stateText = t(d.state === 'running' ? 'automationPage.stateRunning' : d.state === 'paused' ? 'automationPage.statePaused' : 'automationPage.stateStopped');
+            const setDis = (id, dis) => { const el = document.getElementById(id); if (el) el.disabled = dis; };
+            setDis('auto-btn-start', d.state === 'running');
+            setDis('auto-btn-stop', d.state !== 'running' && d.state !== 'paused');
+            setDis('auto-btn-pause', d.state !== 'running');
             const cell = (value, label) => `<div><div class="t-value stat-v">${value}</div><div class="t-label" style="margin-top:2px">${t(label)}</div></div>`;
             
             container.innerHTML =

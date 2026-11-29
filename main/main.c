@@ -179,18 +179,4 @@ void app_main(void)
 
     // 打印服务状态
     ts_service_dump();
-
-    // 主循环
-    ESP_LOGI(TAG, "Entering main loop...");
-
-    while (1) {
-        // 定期打印堆信息（调试用）
-        vTaskDelay(pdMS_TO_TICKS(60000));  // 每分钟
-
-#ifdef CONFIG_TS_LOG_DEBUG
-        ESP_LOGI(TAG, "Heap: free=%lu, min=%lu",
-                 (unsigned long)esp_get_free_heap_size(),
-                 (unsigned long)esp_get_minimum_free_heap_size());
-#endif
-    }
 }

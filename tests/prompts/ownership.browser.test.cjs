@@ -76,6 +76,40 @@ async function formLogin(page,username) {
  try {await page.waitForFunction(username=>api.username===username&&document.getElementById('login-modal').classList.contains('hidden'),username);}
  catch(error){console.log('F09 login fixture failure',await page.evaluate(()=>({token:api.token,username:api.username,error:document.getElementById('login-error').textContent,field:document.getElementById('username').value,invalid:[...document.querySelectorAll('#login-form :invalid')].map(e=>e.id)})));throw error;}
 }
+
+test('terminal logs receive history and live messages only while the modal is open',async()=>{
+ const {page,context,errors}=await sessionPage('en-US');
+ try {
+  await formLogin(page,'root');
+  await page.locator('a.nav-link[href="#/terminal"]').click();
+  await page.evaluate(()=>{ws.ws.open();ws.ws.message({type:'auth_ok'});});
+  const modal=page.locator('#terminal-logs-modal');
+  const message=text=>modal.locator('.log-message').getByText(text,{exact:true});
+  const send=frame=>page.evaluate(frame=>ws.ws.message(frame),frame);
+  const logCommands=()=>page.evaluate(()=>ws.ws.sent.map(frame=>frame.type).filter(type=>type.startsWith('log_')));
+  await page.getByRole('button',{name:'System Logs',exact:true}).click();
+  await modal.waitFor({state:'visible'});
+  assert.deepEqual(await logCommands(),['log_subscribe','log_get_history']);
+  await send({type:'log_history',logs:[{message:'initial history'}]});
+  await message('initial history').waitFor();
+  await send({type:'log',message:'live update'});
+  await message('live update').waitFor();
+  await modal.getByRole('button',{name:'Refresh logs',exact:true}).click();
+  assert.deepEqual(await logCommands(),['log_subscribe','log_get_history','log_get_history']);
+  await send({type:'log_history',logs:[{message:'refreshed history'}]});
+  await message('refreshed history').waitFor();
+  assert.equal(await message('initial history').count(),0);
+  await modal.locator('button.primary').click();
+  await modal.waitFor({state:'hidden'});
+  assert.deepEqual(await logCommands(),['log_subscribe','log_get_history','log_get_history','log_unsubscribe']);
+  await send({type:'log',message:'late live update'});
+  assert.equal(await page.evaluate(()=>modalLogEntries.length),0);
+  await send({type:'log_history',logs:[{message:'late history'}]});
+  assert.equal(await page.evaluate(()=>modalLogEntries.length),0);
+  assert.deepEqual(errors,[]);
+ } finally {await context.close();}
+});
+
 async function sessionView(page) {
  return page.evaluate(()=>({token:api.token,username:api.username,level:api.level,loggedIn:api.isLoggedIn(),
   stored:['ts_token','ts_username','ts_level','ts_expires'].map(k=>localStorage.getItem(k)),
@@ -565,9 +599,17 @@ for(const language of ['zh-CN','en-US'])test(`A02: no-auth server ACK keeps real
    if(u.pathname.endsWith('/ssh/exec_stream')){submissions.push({authorization:request.headers().authorization||null,params:request.postDataJSON()});data={session_id:25};}
    await route.fulfill({json:{code:0,data}});
   });
-  await page.goto(base);await page.waitForFunction(()=>i18n.isReady()&&window.ws);
-  await page.locator('#username').fill('root');await page.locator('#password').fill('fixture');await page.locator('#login-form button[type="submit"]').click();
-  await page.waitForFunction(()=>api.token==='root-token');await page.evaluate(()=>{ws.ws.open();ws.ws.message({type:'auth_ok'});location.hash='/commands';});
+  await page.goto(base);
+  await page.waitForFunction(()=>i18n.isReady()&&router.appReady&&window.ws&&
+   !document.getElementById('login-modal').classList.contains('hidden'));
+  // Submit both values together so delayed autofocus cannot redirect the password input.
+  await page.locator('#login-form').evaluate(form=>{
+   form.elements.username.value='root';
+   form.elements.password.value='fixture';
+   form.requestSubmit();
+  });
+  await page.waitForFunction(()=>api.token==='root-token'&&document.getElementById('login-modal').classList.contains('hidden'));
+  await page.evaluate(()=>{ws.ws.open();ws.ws.message({type:'auth_ok'});location.hash='/commands';});
   await page.locator('.page-commands .host-card').click();await page.locator('.page-commands .btn-exec').waitFor({state:'visible'});
   await page.locator('#login-btn').click();await page.waitForFunction(()=>api.token===null&&!document.getElementById('login-modal').classList.contains('hidden'));
   await page.locator('#login-form button[type="button"]').click();

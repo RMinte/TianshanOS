@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stdatomic.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,6 +36,7 @@ typedef struct {int direction,pull_mode,intr_type,drive,initial_level;bool inver
 #include "../fan_review/mutex_host.h"
 #include "fan_types.inc"
 static fan_instance_t s_fans[TS_FAN_MAX];
+static atomic_uint_fast32_t s_tach_count[TS_FAN_MAX];
 static bool s_auto_temp_enabled = true;
 #if SLEW_IMPL
 static bool s_pwm_ramp_ready;

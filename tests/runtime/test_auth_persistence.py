@@ -685,6 +685,13 @@ static int token_tests(void){
  check(ts_security_generate_token(b,other,sizeof(other))==ESP_OK,"second session generates independent credential");
  check(ts_security_validate_token(other,&out)==ESP_OK&&out==b&&ts_security_check_permission(out,TS_PERM_ADMIN)&&!ts_security_check_permission(out,TS_PERM_ROOT),"credential lookup across slots retains actual Admin privilege");
  check(ts_security_validate_token(first,&out)==ESP_OK&&out==a,"second login preserves first token");
+ char bearer[160]; uint32_t request_sid=0; ts_perm_level_t request_level=TS_PERM_NONE;
+ snprintf(bearer,sizeof(bearer),"Bearer %s",other);
+ check(ts_auth_validate_request(bearer,&request_sid,&request_level)==ESP_OK&&request_sid==b&&request_level==TS_PERM_ADMIN,
+       "Bearer validation returns the matching Admin session and level");
+ snprintf(bearer,sizeof(bearer),"Bearer %s",first);
+ check(ts_auth_validate_request(bearer,&request_sid,&request_level)==ESP_OK&&request_sid==a&&request_level==TS_PERM_ROOT,
+       "Bearer validation returns the matching Root session and level");
  for(unsigned i=0;i<sizeof(raw);i++){
   raw[i]^=1;size_t capacity=sizeof(changed);assert(ts_crypto_base64_encode(raw,sizeof(raw),changed,&capacity)==ESP_OK);
   check(ts_security_validate_token(changed,&out)!=ESP_OK,"each of 16 changed bytes is rejected");raw[i]^=1;
@@ -694,6 +701,9 @@ static int token_tests(void){
  check(ts_security_generate_token(a,changed,1)==ESP_ERR_INVALID_ARG&&ts_security_validate_token(fresh,&out)==ESP_OK,"failed issuance preserves prior usable credential");
  check(ts_security_destroy_session(a)==ESP_OK&&ts_security_validate_token(fresh,&out)!=ESP_OK,"logout invalidates full issued credential");
  ts_session_t session;assert(ts_security_validate_session(b,&session)==ESP_OK);clock_us=((int64_t)session.expires_at+1)*1000000;
+ snprintf(bearer,sizeof(bearer),"Bearer %s",other);
+ check(ts_auth_validate_request(bearer,&request_sid,&request_level)==ESP_ERR_TIMEOUT,
+       "Bearer snapshot rejects an expired matching session");
  check(ts_security_validate_token(other,&out)!=ESP_OK,"expiry still rejects matching full credential");
  uint32_t previous=a;
  for(unsigned i=0;i<32;i++){

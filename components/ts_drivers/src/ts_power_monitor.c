@@ -19,6 +19,8 @@
 #include "driver/gpio.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 #include "freertos/semphr.h"
 #include "freertos/queue.h"
 #include <string.h>
@@ -541,10 +543,15 @@ esp_err_t ts_power_monitor_start(void)
     s_pm.running = true;
     
     /* 创建监控任务 */
-    BaseType_t ret = xTaskCreate(power_monitor_task, "power_monitor",
-                                 s_pm.config.task_stack_size, NULL,
-                                 s_pm.config.task_priority,
-                                 &s_pm.monitor_task_handle);
+#ifdef CONFIG_TS_LOG_OUTPUT_FILE
+    const uint32_t stack_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+#else
+    const uint32_t stack_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+#endif
+    BaseType_t ret = xTaskCreateWithCaps(power_monitor_task, "power_monitor",
+                                         s_pm.config.task_stack_size, NULL,
+                                         s_pm.config.task_priority,
+                                         &s_pm.monitor_task_handle, stack_caps);
     
     if (ret != pdPASS) {
         ESP_LOGE(TAG, "Failed to create monitoring task");
@@ -563,9 +570,11 @@ static esp_err_t stop_pm_task(void)
 {
     if (s_pm.monitor_task_handle == xTaskGetCurrentTaskHandle()) return ESP_ERR_NOT_FINISHED;
     s_pm.running = false;
-    if (s_pm.monitor_task_handle) {
+    TaskHandle_t task = s_pm.monitor_task_handle;
+    if (task) {
         xSemaphoreTake(s_pm.exit_done, portMAX_DELAY);
         s_pm.monitor_task_handle = NULL;
+        vTaskDeleteWithCaps(task);
     }
     return ESP_OK;
 }
@@ -671,7 +680,7 @@ static void power_monitor_task(void *pvParameters)
     
     ESP_LOGI(TAG, "Power monitor task ended");
     xSemaphoreGive(s_pm.exit_done);
-    vTaskDelete(NULL);
+    vTaskSuspend(NULL);
 }
 
 /*===========================================================================*/

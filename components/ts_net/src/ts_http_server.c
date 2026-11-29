@@ -6,6 +6,7 @@
  */
 
 #include "ts_http_server.h"
+#include "esp_attr.h"
 #include "ts_core.h"  /* TS_MALLOC_PSRAM */
 #include "ts_log.h"
 #include "ts_storage.h"
@@ -14,6 +15,9 @@
 #include "esp_heap_caps.h"
 #include <string.h>
 #include <errno.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <stdatomic.h>
 #include "freertos/task.h"
 
@@ -28,8 +32,10 @@ static atomic_bool s_stopping;
 bool ts_http_server_is_stopping(void) { return s_stopping; }
 static esp_err_t session_open(httpd_handle_t server, int fd)
 {
-    (void)server; (void)fd;
+    (void)server;
     s_http_task = xTaskGetCurrentTaskHandle();
+    const int nodelay = 1;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
     return ESP_OK;
 }
 static esp_err_t (*s_before_stop)(httpd_handle_t);
@@ -49,7 +55,7 @@ typedef struct {
     ts_http_route_t *owned_copy; /* HTTPD borrows user_ctx; it does not free it. */
 } registered_route_t;
 
-static registered_route_t s_registered_routes[MAX_ROUTES];
+static registered_route_t s_registered_routes[MAX_ROUTES] EXT_RAM_BSS_ATTR;
 static int s_route_count = 0;
 
 esp_err_t ts_http_server_init(void)
@@ -421,20 +427,18 @@ static esp_err_t send_file(ts_http_request_t *req, const char *filepath, bool pr
     const char *actual_filepath = filepath;
     char gz_path[140];
     bool use_gzip = false;
-    
+    ssize_t size = -1;
+
     if (!private_response && is_compressible(ext) && client_accepts_gzip(req->req)) {
         snprintf(gz_path, sizeof(gz_path), "%s.gz", filepath);
-        if (ts_storage_exists(gz_path)) {
+        size = ts_storage_size(gz_path);
+        if (size >= 0) {
             actual_filepath = gz_path;
             use_gzip = true;
         }
     }
-    
-    ssize_t size = ts_storage_size(actual_filepath);
+
     if (size < 0) {
-        /* .gz 不存在时回退到原始文件 */
-        actual_filepath = filepath;
-        use_gzip = false;
         size = ts_storage_size(filepath);
         if (size < 0) {
             return ts_http_send_error(req, 404, "File not found");

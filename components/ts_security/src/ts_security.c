@@ -344,7 +344,8 @@ static esp_err_t ts_security_generate_token_locked(uint32_t session_id, char *to
     return ESP_ERR_NOT_FOUND;
 }
 
-static esp_err_t ts_security_validate_token_locked(const char *token, uint32_t *session_id)
+static esp_err_t ts_security_validate_token_locked(const char *token, uint32_t *session_id,
+                                                  ts_perm_level_t *level)
 {
     if (!token || !session_id) return ESP_ERR_INVALID_ARG;
     
@@ -361,10 +362,14 @@ static esp_err_t ts_security_validate_token_locked(const char *token, uint32_t *
                 diff |= data[j] ^ s_sessions[i].token_data[j];
             }
             if (diff != 0) continue;
-            uint32_t sid = s_sessions[i].session.session_id;
-            ret = ts_security_validate_session(sid, NULL);
-            if (ret != ESP_OK) return ret;
-            *session_id = sid;
+            const ts_session_t *session = &s_sessions[i].session;
+            uint32_t now = esp_timer_get_time() / 1000000;
+            if (now > session->expires_at) {
+                s_sessions[i].active = false;
+                return ESP_ERR_TIMEOUT;
+            }
+            *session_id = session->session_id;
+            if (level) *level = session->level;
             return ESP_OK;
         }
     }
@@ -414,10 +419,16 @@ esp_err_t ts_security_generate_token(uint32_t session_id, char *token, size_t ma
     return ret;
 }
 
-esp_err_t ts_security_validate_token(const char *token, uint32_t *session_id)
+esp_err_t ts_security_validate_token_with_level(const char *token, uint32_t *session_id,
+                                                ts_perm_level_t *level)
 {
     if (!session_lock()) return ESP_ERR_INVALID_STATE;
-    esp_err_t ret = ts_security_validate_token_locked(token, session_id);
+    esp_err_t ret = ts_security_validate_token_locked(token, session_id, level);
     session_unlock();
     return ret;
+}
+
+esp_err_t ts_security_validate_token(const char *token, uint32_t *session_id)
+{
+    return ts_security_validate_token_with_level(token, session_id, NULL);
 }

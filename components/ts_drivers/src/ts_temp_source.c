@@ -9,6 +9,7 @@
  */
 
 #include "ts_temp_source.h"
+#include "esp_attr.h"
 #include "ts_event.h"
 #include "ts_log.h"
 #include "ts_variable.h"
@@ -87,7 +88,7 @@ typedef struct {
 /*                          Static Variables                                  */
 /*===========================================================================*/
 
-static temp_source_state_t s_state = {0};
+static temp_source_state_t s_state EXT_RAM_BSS_ATTR = {0};
 /* Binding identity is independent of whichever source the general reader selects. */
 static atomic_uint s_auto_binding_revision = 1;
 static portMUX_TYPE s_auto_binding_commit_lock = portMUX_INITIALIZER_UNLOCKED;

@@ -108,10 +108,10 @@ async function expectIndependentProgress(page, abortVisible) {
     assert.deepEqual(await page.locator('#ota-progress-section').evaluate(section => ({
         card: section.classList.contains('card'),
         parent: section.parentElement.className,
-        previous: section.previousElementSibling.tagName,
+        followsPageHeading: section.previousElementSibling?.querySelector('h1')?.textContent === t('ota.firmwareUpgrade'),
         folded: !!section.closest('details'),
         title: section.querySelector('h2').textContent === t('ota.upgradeProgress')
-    })), {card: true, parent: 'ota-col', previous: 'H1', folded: false, title: true});
+    })), {card: true, parent: 'ota-col', followsPageHeading: true, folded: false, title: true});
     for (const width of [1440, 390]) {
         await page.setViewportSize({width, height: 1000});
         const card = await page.locator('#ota-progress-section').boundingBox();
@@ -151,12 +151,15 @@ for (const language of ['zh-CN', 'en-US']) {
                 await expectIndependentProgress(page, true);
                 state.app = 'pending_reboot';
                 await page.evaluate(() => refreshOtaProgress());
+                // A concurrent automatic poll may already own the request.
                 if (includeWww) {
+                    await page.waitForFunction(() => otaUpgrade?.phase === 'www' && !otaProgressRequest);
                     await expectIndependentProgress(page, true);
                     state.www = 'completed';
                     state.wwwBusy = false;
                     await page.evaluate(() => refreshOtaProgress());
                 }
+                await page.waitForFunction(() => otaUpgrade?.phase === 'reboot' && !otaProgressRequest);
                 await expectIndependentProgress(page, false);
                 const wwwStarts = calls.filter(call => call.endpoint === 'ota/www/start' || call.endpoint === 'ota/www/start_sdcard');
                 assert.equal(wwwStarts.length, includeWww ? 1 : 0);

@@ -308,6 +308,8 @@ esp_err_t ts_event_init(void);
 /**
  * @brief 反初始化事件系统
  *
+ * 调用前须停止全部事件投递者，含任务和中断。
+ *
  * @return ESP_OK 成功
  */
 esp_err_t ts_event_deinit(void);
@@ -438,6 +440,9 @@ esp_err_t ts_event_post_sync(ts_event_base_t event_base,
 
 /**
  * @brief 从 ISR 发布事件
+ *
+ * 仅用于 Cache 可用的中断。队列载荷可在 PSRAM，禁止从
+ * ESP_INTR_FLAG_IRAM 等允许在 Cache 关闭期间运行的中断调用。
  *
  * @param event_base 事件基础
  * @param event_id 事件 ID

@@ -7,6 +7,7 @@
  */
 
 #include "ts_led_text.h"
+#include "esp_attr.h"
 #include "ts_led.h"
 #include "ts_led_font.h"
 #include "ts_led_private.h"
@@ -430,7 +431,7 @@ typedef struct {
 
 /* 最多支持 3 个设备的覆盖层 */
 #define MAX_OVERLAY_DEVICES 3
-static ts_text_overlay_state_t s_overlays[MAX_OVERLAY_DEVICES];
+static ts_text_overlay_state_t s_overlays[MAX_OVERLAY_DEVICES] EXT_RAM_BSS_ATTR;
 
 /* 覆盖层渲染任务句柄 */
 static TaskHandle_t s_overlay_task = NULL;

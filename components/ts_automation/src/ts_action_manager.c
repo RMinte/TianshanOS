@@ -6,6 +6,9 @@
 #include "ts_ssh_probe.h"
 #include "ts_ssh_service.h"
 #include <stdatomic.h>
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+#endif
 /**
  * @file ts_action_manager.c
  * @brief TianShanOS Automation Engine - Action Manager Implementation
@@ -96,6 +99,11 @@ typedef struct {
 } action_manager_ctx_t;
 
 static action_manager_ctx_t *s_ctx = NULL;
+
+#ifdef ESP_PLATFORM
+static StaticQueue_t s_action_queue_struct;
+EXT_RAM_BSS_ATTR static uint8_t s_action_queue_storage[TS_ACTION_QUEUE_SIZE * sizeof(ts_action_queue_entry_t)];
+#endif
 
 typedef struct {
     atomic_uint refs;
@@ -297,8 +305,12 @@ esp_err_t ts_action_manager_init(void)
     }
     
     /* Create action queue */
-    s_ctx->action_queue = xQueueCreate(TS_ACTION_QUEUE_SIZE, 
-                                        sizeof(ts_action_queue_entry_t));
+#ifdef ESP_PLATFORM
+    s_ctx->action_queue = xQueueCreateStatic(TS_ACTION_QUEUE_SIZE, sizeof(ts_action_queue_entry_t),
+                                            s_action_queue_storage, &s_action_queue_struct);
+#else
+    s_ctx->action_queue = xQueueCreate(TS_ACTION_QUEUE_SIZE, sizeof(ts_action_queue_entry_t));
+#endif
     if (!s_ctx->action_queue) {
         ESP_LOGE(TAG, "Failed to create action queue");
         goto cleanup;

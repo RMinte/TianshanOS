@@ -37,7 +37,7 @@ for(const language of ['zh-CN','en-US']) {
         const d=lifecycleFixture();
         await kit.withPage(language,d.respond,async({page})=>{
             await page.evaluate(()=>loadCommandsPage());
-            assert.equal(await page.locator('.orphan-group').count(),1);
+            assert.equal(await page.locator('[data-host-id="__orphan__"]').isVisible(), true);
             assert.match(await page.locator('#commands-list').innerText(),/Saved command/);
             await page.evaluate(()=>editCommand(0));
             assert.equal(await page.locator('#cmd-host-id').inputValue(),'');assert.equal(await page.locator('#cmd-enabled').isChecked(),false);

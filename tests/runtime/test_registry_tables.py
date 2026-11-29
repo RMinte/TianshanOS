@@ -165,7 +165,7 @@ static void test_modules(void) {
 pins = source('components/ts_hal/src/ts_pin_manager.c')
 prefix = pins[:pins.index('\nesp_err_t ts_pin_manager_load_config(')]
 prefix = re.sub(r'^#include[^\n]*\n|^#define TAG[^\n]*\n', '', prefix, flags=re.M)
-code += '\n#include "ts_pin_manager.h"\n#include "soc/soc_caps.h"\n#define CONFIG_IDF_TARGET_ESP32S3 1\n'
+code += '\n#include "esp_attr.h"\n#include "ts_pin_manager.h"\n#include "soc/soc_caps.h"\n#define CONFIG_IDF_TARGET_ESP32S3 1\n'
 code += prefix
 for name in ['ts_pin_manager_load_defaults', 'ts_pin_manager_set_mapping',
              'ts_pin_manager_get_gpio', 'ts_pin_manager_get_function',
@@ -230,7 +230,7 @@ with tempfile.TemporaryDirectory(prefix='ts-registry-tables-') as directory:
     subprocess.run([
         'cc', '-std=gnu11', '-g', '-Wno-deprecated-declarations',
         '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
-        '-Itests/runtime/storage_stubs', '-Icomponents/ts_api/include', '-Icomponents/ts_security/include', '-I' + str(cjson),
+        '-Itests/stubs', '-Itests/runtime/storage_stubs', '-Icomponents/ts_api/include', '-Icomponents/ts_security/include', '-I' + str(cjson),
         '-Icomponents/ts_core/ts_config/include', '-Icomponents/ts_hal/include',
         '-I' + str(idf / 'components/soc/esp32s3/include'),
         str(build / 'test.c'), str(cjson / 'cJSON.c'), '-lpthread', '-o', str(build / 'test')

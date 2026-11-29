@@ -1,4 +1,5 @@
 #include "ts_ws_operation.h"
+#include "esp_attr.h"
 #include "ts_ws_subscriptions.h"
 #include "freertos/FreeRTOS.h"
 #include <assert.h>
@@ -25,7 +26,7 @@ struct ts_ws_operation {
     bool (*maintain)(void *);
 };
 static portMUX_TYPE s_op_lock = portMUX_INITIALIZER_UNLOCKED;
-static ts_ws_operation_t s_ops[TS_WS_OP_KINDS];
+static ts_ws_operation_t s_ops[TS_WS_OP_KINDS] EXT_RAM_BSS_ATTR;
 static uint64_t s_op_sequence, s_op_delivery;
 static bool s_op_accepting, s_op_tick;
 #define OP_LOCK() portENTER_CRITICAL(&s_op_lock)
