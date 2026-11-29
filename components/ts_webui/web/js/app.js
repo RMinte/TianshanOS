@@ -1206,7 +1206,7 @@ async function loadSystemPage() {
                         <div class="acts">
                             <button class="btn sm" onclick="showShutdownSettingsModal()" title="${t('system.shutdownSettings')}"><svg class="i"><use href="#ri-shut-down-line"/></svg>${t('system.shutdownSettings')}</button>
                             <button id="usb-mux-btn" class="btn sm" onclick="toggleUsbMux()"><span>USB: <span id="usb-mux-target">-</span></span></button>
-                            <button class="btn sm danger" onclick="confirmReboot()"><svg class="i"><use href="#ri-restart-line"/></svg>${t('system.reboot')}</button>
+                            <button class="btn sm dg" onclick="confirmReboot()"><svg class="i"><use href="#ri-restart-line"/></svg>${t('system.reboot')}</button>
                         </div>
                     </div>
                     <div class="cols">
@@ -1306,7 +1306,7 @@ async function loadSystemPage() {
                     <div class="acts">
                         <button type="button" class="btn sm icon led-refresh-btn" onclick="refreshSystemLeds()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
                         <button class="btn sm system-led-cc-btn" id="system-led-cc-btn" onclick="openLedModal('matrix', 'colorcorrection')" style="display:none"><svg class="i"><use href="#ri-contrast-line"/></svg>${t('ledPage.colorCorrectionTitle')}</button>
-                        <button class="btn sm danger" onclick="allLedsOff()">${t('led.allOff')}</button>
+                        <button class="btn sm dg" onclick="allLedsOff()">${t('led.allOff')}</button>
                     </div>
                 </div>
                 <div id="system-led-devices-grid" class="led-grid">
@@ -10584,7 +10584,7 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
                 <div class="tr cols-keys">
                     <div><span class="mono">https</span></div>
                     <div>-</div>
-                    <div><span class="tag">HTTPS</span> <i class="t-note">${t('securityPage.noKeyGenerated')}</i></div>
+                    <div><span class="tag">HTTPS</span> <span class="t-note">${t('securityPage.noKeyGenerated')}</span></div>
                     <div>-</div>
                     <div>-</div>
                     <div class="act">
