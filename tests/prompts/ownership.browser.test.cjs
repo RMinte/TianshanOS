@@ -565,9 +565,17 @@ for(const language of ['zh-CN','en-US'])test(`A02: no-auth server ACK keeps real
    if(u.pathname.endsWith('/ssh/exec_stream')){submissions.push({authorization:request.headers().authorization||null,params:request.postDataJSON()});data={session_id:25};}
    await route.fulfill({json:{code:0,data}});
   });
-  await page.goto(base);await page.waitForFunction(()=>i18n.isReady()&&window.ws);
-  await page.locator('#username').fill('root');await page.locator('#password').fill('fixture');await page.locator('#login-form button[type="submit"]').click();
-  await page.waitForFunction(()=>api.token==='root-token');await page.evaluate(()=>{ws.ws.open();ws.ws.message({type:'auth_ok'});location.hash='/commands';});
+  await page.goto(base);
+  await page.waitForFunction(()=>i18n.isReady()&&router.appReady&&window.ws&&
+   !document.getElementById('login-modal').classList.contains('hidden'));
+  // Submit both values together so delayed autofocus cannot redirect the password input.
+  await page.locator('#login-form').evaluate(form=>{
+   form.elements.username.value='root';
+   form.elements.password.value='fixture';
+   form.requestSubmit();
+  });
+  await page.waitForFunction(()=>api.token==='root-token'&&document.getElementById('login-modal').classList.contains('hidden'));
+  await page.evaluate(()=>{ws.ws.open();ws.ws.message({type:'auth_ok'});location.hash='/commands';});
   await page.locator('.page-commands .host-card').click();await page.locator('.page-commands .btn-exec').waitFor({state:'visible'});
   await page.locator('#login-btn').click();await page.waitForFunction(()=>api.token===null&&!document.getElementById('login-modal').classList.contains('hidden'));
   await page.locator('#login-form button[type="button"]').click();

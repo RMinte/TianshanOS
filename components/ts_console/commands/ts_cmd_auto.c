@@ -152,7 +152,7 @@ static int cmd_auto_history(int count, bool json_output)
         printf("─────────────────────────────────────────────────────────────\n");
         
         for (int i = 0; i < actual; i++) {
-            char when[16];
+            char when[24];
             format_relative_time(records[i].timestamp_ms, when, sizeof(when));
             
             printf("%-20s %s%-8s\033[0m %-6s %-10s %s\n",

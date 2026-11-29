@@ -21,6 +21,9 @@
 #include <string.h>
 #include <stdarg.h>
 #include <time.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
 
 /*===========================================================================*/
 /*                 esp_https_server 私有结构定义（仅用于获取 TLS 上下文）    */
@@ -164,6 +167,14 @@ static void free_certificates(void)
 /*                         Server Control                                     */
 /*===========================================================================*/
 
+static esp_err_t session_open(httpd_handle_t server, int fd)
+{
+    (void)server;
+    const int nodelay = 1;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+    return ESP_OK;
+}
+
 esp_err_t ts_https_start(void)
 {
     if (!s_initialized) {
@@ -179,6 +190,7 @@ esp_err_t ts_https_start(void)
     // Configure HTTPS server
     httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
     
+    config.httpd.open_fn = session_open;
     config.httpd.ctrl_port = 32769; /* Independent from business and redirect listeners. */
     config.httpd.server_port = 0;  // HTTPS uses its own port
     config.port_secure = s_config.port;

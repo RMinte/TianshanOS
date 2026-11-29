@@ -199,7 +199,7 @@ for owner,names in [(api,['api_automation_variables_delete','api_automation_rule
 Path(sys.argv[1],'config_api.inc').write_text('\n'.join(parts))
 
 PY
-cc "${common[@]}" -DCONFIG_TS_AUTOMATION_MAX_RULES=64 -Itests/runtime/storage_stubs -Icomponents/ts_automation/include \
+cc "${common[@]}" -DCONFIG_TS_AUTOMATION_MAX_RULES=64 -Itests/stubs -Itests/runtime/storage_stubs -Icomponents/ts_automation/include \
   -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/src -Icomponents/ts_security/include \
   -Icomponents/ts_core/ts_config/include -Icomponents/ts_cert/include -Icomponents/ts_config_pack/include \
   -Icomponents/ts_storage/include \

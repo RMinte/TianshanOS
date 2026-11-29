@@ -8,8 +8,8 @@
  */
 
 #include "ts_console.h"
+#include "argtable3/argtable3.h"
 #include "ts_ota.h"
-#include "ts_console_args.h"
 #include "ts_i18n.h"
 #include "ts_log.h"
 #include "esp_system.h"

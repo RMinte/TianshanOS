@@ -36,7 +36,7 @@ typedef struct {void *user_ctx;const char *uri;int method;size_t content_len;} h
 typedef struct {httpd_req_t *req;const char *uri;int method;char *body;size_t body_len;} ts_http_request_t;
 typedef struct {int (*handler)(ts_http_request_t*,void*);void *user_data;bool (*admit)(ts_http_request_t*,void*);size_t max_body_bytes;uint32_t body_timeout_ms;} ts_http_route_t;
 static bool s_stopping,accept_gzip,fail_type;
-static unsigned header_calls,fail_header;
+static unsigned header_calls,fail_header,size_checks;
 static char mime[100],disposition[900],csp[120],nosniff[30];
 static const char *disposition_pointer;
 static bool ts_http_authorize_route(ts_http_request_t *r,const ts_http_route_t *d){(void)r;(void)d;return true;}
@@ -46,7 +46,7 @@ static char payload[100000],wire[100000];
 static bool is_compressible(const char *ext){return ext&&(!strcmp(ext,".js")||!strcmp(ext,".html")||!strcmp(ext,".css"));}
 static bool client_accepts_gzip(httpd_req_t *req){(void)req;return accept_gzip;}
 static bool ts_storage_exists(const char *p){struct stat st;return !stat(p,&st);}
-static ssize_t ts_storage_size(const char *p){struct stat st;return stat(p,&st)?-1:st.st_size;}
+static ssize_t ts_storage_size(const char *p){++size_checks;struct stat st;return stat(p,&st)?-1:st.st_size;}
 static ssize_t ts_storage_read_file(const char *p,void *b,size_t n){FILE *f=fopen(p,"rb");assert(f);size_t r=fread(b,1,n,f);assert(!fclose(f));return r;}
 static int reader(void *cookie,char *buf,int n){
  FILE *f=cookie;if(position>=fault_after){errno=EIO;return -1;}
@@ -156,7 +156,9 @@ int main(void){
  reset();fail_type=true;assert(private_request("file+v1.bin")==ESP_FAIL&&!received&&!opened&&!json_errors);
  reset();char oversized[257];memset(oversized,'x',256);oversized[256]=0;assert(private_request(oversized)==ESP_ERR_INVALID_SIZE&&!header_calls&&!received&&!opened);
  reset();make("no-extension",12);assert(private_request("no-extension")==ESP_OK&&!strcmp(cache,"no-store")&&received==12);
- reset();private_request("missing.json");assert(json_errors==1&&!strcmp(cache,"no-store"));
+ reset();size_checks=0;private_request("missing.json");assert(json_errors==1&&size_checks==1&&!strcmp(cache,"no-store"));
+ reset();size_checks=0;accept_gzip=true;make("./plain.js",12);
+ assert(request("./plain.js")==ESP_OK&&size_checks==2&&!encoding[0]&&received==12);
  puts("PASS private download boundary: attachment/UTF-8 filename/no-store/nosniff/sandbox, header failures before bytes, exact named file even with conflicting gzip neighbor, empty/small/chunked/extensionless/error; public asset cache and gzip unchanged");
  puts("PASS F07 actual sender + HTTP wrapper: threshold/whole/partial chunks, real stdio EIO, send/terminator failures, closed streams, index/JS/CSS/gzip/plus-name content");
 }

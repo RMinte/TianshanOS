@@ -1,5 +1,6 @@
 /** Demand-driven display telemetry. Hardware sampling/control is not scheduled here. */
 #include "ts_ws_subscriptions.h"
+#include "esp_attr.h"
 #include "ts_ws_transport.h"
 #include "ts_ws_operation.h"
 #include "ts_api.h"
@@ -8,6 +9,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 #include <math.h>
 #include <string.h>
 #include <limits.h>
@@ -55,12 +58,13 @@ static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
 static lifecycle_t s_state;
 static bool s_stop_owner;
 static TaskHandle_t s_worker;
+static TaskHandle_t s_worker_reap;
 static unsigned s_entries, s_outstanding;
 static uint64_t s_sequence;
 static unsigned s_topic_cursor, s_subscription_cursor;
 static int64_t s_allocation_retry_at;
-static subscription_t s_subs[MAX_SUBSCRIPTIONS];
-static event_item_t s_events[EVENT_SLOTS];
+static subscription_t s_subs[MAX_SUBSCRIPTIONS] EXT_RAM_BSS_ATTR;
+static event_item_t s_events[EVENT_SLOTS] EXT_RAM_BSS_ATTR;
 static ts_event_handler_handle_t s_handlers[3];
 static struct {
     uint64_t api[7], batches[TOPIC_COUNT], serialized[TOPIC_COUNT];
@@ -311,9 +315,12 @@ static void telemetry_worker(void *arg)
         /* Notification arriving between deadline calculation and wait is retained. */
         ulTaskNotifyTake(pdTRUE,state==STARTING ? portMAX_DELAY : next_wait());
     }
-    /* Handle is invalidated under same lock used by every notifier. */
-    portENTER_CRITICAL(&s_lock); s_worker=NULL; portEXIT_CRITICAL(&s_lock);
-    vTaskDelete(NULL);
+    /* Stop notifications before handing the worker to its stop owner. */
+    portENTER_CRITICAL(&s_lock);
+    s_worker_reap = s_worker;
+    s_worker = NULL;
+    portEXIT_CRITICAL(&s_lock);
+    vTaskSuspend(NULL);
 }
 static cJSON *ota_progress_event(const ts_event_t *event)
 {
@@ -364,8 +371,19 @@ esp_err_t ts_ws_subscriptions_init(void)
         ret=ts_event_register(bases[i],ids[i],event_handler,(void*)(uintptr_t)mapping[i],&s_handlers[i]);
         if(ret!=ESP_OK) break;
     }
-    if(ret==ESP_OK && xTaskCreate(telemetry_worker,"ws_telemetry",WORKER_STACK,NULL,2,&s_worker)!=pdPASS) ret=ESP_ERR_NO_MEM;
-    portENTER_CRITICAL(&s_lock);s_state=ret==ESP_OK?RUNNING:STOPPING;wake_locked();portEXIT_CRITICAL(&s_lock);
+    TaskHandle_t worker = NULL;
+#ifdef CONFIG_TS_LOG_OUTPUT_FILE
+    const uint32_t stack_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+#else
+    const uint32_t stack_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+#endif
+    if (ret == ESP_OK && xTaskCreateWithCaps(telemetry_worker, "ws_telemetry", WORKER_STACK,
+                                             NULL, 2, &worker, stack_caps) != pdPASS) ret = ESP_ERR_NO_MEM;
+    portENTER_CRITICAL(&s_lock);
+    s_worker = worker;
+    s_state = ret == ESP_OK ? RUNNING : STOPPING;
+    wake_locked();
+    portEXIT_CRITICAL(&s_lock);
     if(ret!=ESP_OK) {esp_err_t cleanup=ts_ws_subscriptions_deinit();if(cleanup!=ESP_OK)return cleanup;}
     return ret;
 }
@@ -423,8 +441,18 @@ esp_err_t ts_ws_subscriptions_deinit(void)
     for(;;) {
         ts_ws_transport_cancel_topics();
         ts_ws_transport_flush();
-        portENTER_CRITICAL(&s_lock); bool drained=!s_entries && !s_worker && !s_outstanding;portEXIT_CRITICAL(&s_lock);
-        if(drained) break;
+        portENTER_CRITICAL(&s_lock);
+        bool drained = !s_entries && !s_worker && !s_outstanding;
+        TaskHandle_t reap = s_worker_reap;
+        portEXIT_CRITICAL(&s_lock);
+        if (drained && (!reap || eTaskGetState(reap) == eSuspended)) {
+            /* Only the stop owner can take and delete a parked worker. */
+            portENTER_CRITICAL(&s_lock);
+            s_worker_reap = NULL;
+            portEXIT_CRITICAL(&s_lock);
+            if (reap) vTaskDeleteWithCaps(reap);
+            break;
+        }
         if(esp_timer_get_time()>=deadline) {ret=ESP_ERR_TIMEOUT;goto done;}
         vTaskDelay(1);
     }

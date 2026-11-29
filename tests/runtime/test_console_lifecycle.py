@@ -49,7 +49,7 @@ RTOS = r'''
 #define ESP_ERROR_CHECK(e) assert((e)==ESP_OK)
 typedef int BaseType_t;
 typedef unsigned TickType_t;
-typedef struct task {pthread_t thread;void (*fn)(void *);void *arg;int held;} *TaskHandle_t;
+typedef struct task {pthread_t thread;void (*fn)(void *);void *arg;atomic_bool suspended;bool reaped;int held;} *TaskHandle_t;
 typedef struct semaphore {pthread_mutex_t mutex;pthread_cond_t changed;int value;bool binary;TaskHandle_t owner;unsigned recursion;} *SemaphoreHandle_t;
 static _Thread_local TaskHandle_t current_task;
 static _Thread_local struct task main_task;
@@ -90,7 +90,7 @@ static void vSemaphoreDelete(SemaphoreHandle_t s) {assert(s&&!s->owner);pthread_
 static void *task_entry(void *p) {current_task=p;current_task->fn(current_task->arg);assert(false);return NULL;}
 static int xTaskCreate(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,TaskHandle_t *out) {
     (void)name;(void)stack;(void)priority;if(fail_next_create){fail_next_create=false;return pdFALSE;}
-    TaskHandle_t t=calloc(1,sizeof(*t));assert(t&&task_count<128);t->fn=fn;t->arg=arg;tasks[task_count++]=t;if(out)*out=t;
+    TaskHandle_t t=calloc(1,sizeof(*t));assert(t&&task_count<128);t->fn=fn;t->arg=arg;atomic_init(&t->suspended,false);tasks[task_count++]=t;if(out)*out=t;
     assert(!pthread_create(&t->thread,NULL,task_entry,t));return pdPASS;
 }
 static void vTaskDelete(TaskHandle_t handle) {assert(!handle);assert(current_task&&current_task->held==0);pthread_exit(NULL);}
@@ -98,7 +98,7 @@ static void vTaskDelay(unsigned ticks) {struct timespec t={ticks/1000,(ticks%100
 static void vTaskDelayUntil(TickType_t *last,unsigned period) {TickType_t now=xTaskGetTickCount();*last+=period;if((int)(*last-now)>0)vTaskDelay(*last-now);}
 static void *heap_caps_malloc(size_t n,unsigned caps) {(void)caps;return malloc(n);}
 static void *heap_caps_calloc(size_t n,size_t z,unsigned caps) {(void)caps;return calloc(n,z);}
-static void join_tasks(void) {for(int i=0;i<task_count;i++){assert(!pthread_join(tasks[i]->thread,NULL));free(tasks[i]);}task_count=0;}
+static void join_tasks(void) {for(int i=0;i<task_count;i++){if(!tasks[i]->reaped)assert(!pthread_join(tasks[i]->thread,NULL));free(tasks[i]);}task_count=0;}
 #define WAIT_UNTIL(expression) do {int64_t end=esp_timer_get_time()+10000000;while(!(expression)){assert(esp_timer_get_time()<end);sched_yield();}} while(0)
 #define TS_EVENT_BASE_SERVICE 1
 #include "ts_service.h"
@@ -106,6 +106,27 @@ static atomic_int stopped_events;
 static int ts_event_post(int base,int event,const void *data,size_t len,unsigned timeout) {(void)base;(void)data;(void)len;(void)timeout;if(event==TS_EVENT_SERVICE_STOPPED)++stopped_events;return ESP_OK;}
 '''
 
+
+# The external-stack fixture is opt-in because LED tests model task ownership separately.
+EXTERNAL_STACK_TASKS = r'''
+static int xTaskCreateWithCaps(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,TaskHandle_t *out,unsigned caps) {
+    assert(caps==(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+    return xTaskCreate(fn,name,stack,arg,priority,out);
+}
+static void vTaskSuspend(TaskHandle_t handle) {
+    assert(!handle&&current_task&&current_task->held==0);
+    atomic_store(&current_task->suspended,true);
+    pthread_exit(NULL);
+}
+static void vTaskDeleteWithCaps(TaskHandle_t task) {
+    assert(task&&task!=xTaskGetCurrentTaskHandle()&&!task->reaped);
+    /* The SDK stops the target before reclaiming its buffers. The host worker
+     * parks by exiting its thread, so join before marking the task reaped. */
+    assert(!pthread_join(task->thread,NULL));
+    assert(atomic_load(&task->suspended));
+    task->reaped=true;
+}
+'''
 
 def service_source():
     return re.sub(r'^#include[^\n]*\n', '', Path('components/ts_core/ts_service/src/ts_service.c').read_text(), flags=re.M)
@@ -123,7 +144,7 @@ def run_native(code, extra_sources=(), extra_headers=None, extra_include_dirs=()
         subprocess.run(['cc', '-std=gnu11', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                         '-Wno-deprecated-declarations', '-I' + str(root),
                         *['-I' + str(path) for path in extra_include_dirs],
-                        '-Itests/runtime/rule_pack/stubs', '-Icomponents/ts_core/ts_service/include',
+                        '-Itests/stubs', '-Itests/runtime/rule_pack/stubs', '-Icomponents/ts_core/ts_service/include',
                         '-Icomponents/ts_console/include', '-Icomponents/ts_drivers/include',
                         '-Icomponents/ts_api/include', '-I' + str(IDF / 'components/json/cJSON'),
                         '-Icomponents/ts_console/linenoise',

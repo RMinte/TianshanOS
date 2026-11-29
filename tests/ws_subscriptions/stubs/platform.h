@@ -88,6 +88,11 @@ int xTaskCreate(void(*fn)(void*),const char*,unsigned,void*,unsigned,TaskHandle_
 void xTaskNotifyGive(TaskHandle_t);
 unsigned ulTaskNotifyTake(int,TickType_t);
 void vTaskDelete(TaskHandle_t);
+typedef enum {eRunning,eSuspended} eTaskState;
+eTaskState eTaskGetState(TaskHandle_t);
+void vTaskSuspend(TaskHandle_t);
+int xTaskCreateWithCaps(void(*fn)(void*),const char*,unsigned,void*,unsigned,TaskHandle_t*,unsigned);
+void vTaskDeleteWithCaps(TaskHandle_t);
 void vTaskDelay(TickType_t);
 #ifndef TEST_REAL_EVENT
 static inline bool ts_event_in_callback(void) {return false;}

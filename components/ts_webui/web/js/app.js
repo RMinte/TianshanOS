@@ -1328,12 +1328,12 @@ async function loadSystemPage() {
     await initDataWidgets();
     if (!pageCurrent()) return;
 
-    // 快捷操作延迟 2 秒后台加载，避免与 initDataWidgets 的首次变量刷新竞争 API
+    // 在监控组件初始化后后台加载快捷操作。
     quickActionsTimeoutId = setTimeout(() => {
         if (!pageCurrent()) return;
         quickActionsTimeoutId = null;
         void refreshQuickActions();
-    }, 2000);
+    }, 0);
 
     // 订阅 WebSocket 实时更新 - 使用聚合订阅（system.dashboard）
     if (subscriptionManager) {
@@ -4892,22 +4892,20 @@ function startAutomaticStartRefresh() {
 }
 
 async function refreshQuickActions() {
-    const pageCurrent = capturePageValidity();
+    const valid = configurationRead('quick-rules');
     const container = document.getElementById('quick-actions-grid');
-    if (!container) {
-        return;
-    }
-    
+    if (!container) return;
+
     try {
         const result = await api.call('automation.rules.list', null, 'GET');
-        if (!pageCurrent()) return;
-        recordConfigurationList('quick-rules', result.data || {}, result.data?.rules || []);
+        if (!valid()) return;
         if (result.code === 0 && result.data && result.data.rules) {
-            // 过滤出启用且标记为可手动触发的规则
-            if (!result.data.loaded) {
-                renderQuickActionNotice(container, result.data.load_error ? 'unavailable' : 'loading', result.data.load_error); return;
+            if (result.data.loaded !== true) {
+                renderQuickActionNotice(container, result.data.load_error ? 'unavailable' : 'loading', result.data.load_error);
+                return;
             }
             const allRules = result.data.rules;
+            recordConfigurationList('quick-rules', result.data, allRules);
             const manualRules = allRules.filter(r => r.show_on_dashboard === true);
             
             // 按 localStorage 保存的顺序排列快捷操作
@@ -4919,7 +4917,7 @@ async function refreshQuickActions() {
                     if (!Array.isArray(savedOrder)) savedOrder = [];
                 }
             } catch (e) {
-                if (!pageCurrent()) return; savedOrder = []; }
+                if (!valid()) return; savedOrder = []; }
             if (savedOrder.length > 0) {
                 manualRules.sort((a, b) => {
                     const ia = savedOrder.indexOf(a.id);
@@ -4968,7 +4966,7 @@ async function refreshQuickActions() {
             container.innerHTML = '<p class="t-note">' + failureNote({ op: 'home.quicklist', result, endpoint: 'automation.rules.list', write: false }) + '</p>';
         }
     } catch (e) {
-        if (!pageCurrent()) return;
+        if (!valid()) return;
         console.error('Quick actions error:', e);
         container.innerHTML = '<p class="t-note">' + failureNote({ op: 'home.quicklist', error: e, endpoint: 'automation.rules.list', write: false }) + '</p>';
     }

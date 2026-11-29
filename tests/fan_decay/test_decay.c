@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -17,6 +18,7 @@ typedef void *ts_gpio_handle_t;
 #include "../fan_review/mutex_host.h"
 #include "fan_types.inc"
 static fan_instance_t s_fans[TS_FAN_MAX];
+static atomic_uint_fast32_t s_tach_count[TS_FAN_MAX];
 static bool s_auto_temp_enabled = true;
 #if SLEW_IMPL
 static bool s_pwm_ramp_ready;

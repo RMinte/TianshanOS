@@ -14,6 +14,7 @@
  */
 
 #include "ts_dhcp_server.h"
+#include "esp_attr.h"
 #include "ts_net_manager.h"
 #include "ts_eth.h"
 #include "ts_log.h"
@@ -142,7 +143,7 @@ typedef struct {
     esp_err_t cleanup_error;
 } ts_dhcp_apply_t;
 
-static ts_dhcp_module_state_t s_state = {0};
+static ts_dhcp_module_state_t s_state EXT_RAM_BSS_ATTR = {0};
 
 /* ============================================================================
  * 前向声明
