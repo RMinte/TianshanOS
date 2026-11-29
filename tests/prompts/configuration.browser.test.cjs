@@ -1042,3 +1042,46 @@ for(const language of ['zh-CN','en-US'])test(`${language}: F48 source and action
   }
  });
 });
+
+const quickRulesRoute = '**/api/v1/automation/rules/list';
+function quickRules(id, revision) {
+    return {code:0, data:{loaded:true, active_version:version(revision), load_error:'',
+        rules:[{id, name:id, enabled:true, allow_manual_trigger:true, show_on_dashboard:true}]}};
+}
+async function openQuickActions(page) {
+    await page.evaluate(async () => { await loadSystemPage(); stopSystemPageTimers(); });
+}
+
+test('quick actions keep the card and version from the newest same-page response', async () => {
+    await kit.withPage('en-US', fixture().respond, async ({page}) => {
+        await openQuickActions(page);
+        let hold;
+        const first = new Promise(resolve => { hold = resolve; });
+        await page.route(quickRulesRoute, route => route.fulfill({json:quickRules('current-card', 2)}));
+        await page.route(quickRulesRoute, route => { hold(route); }, {times:1});
+
+        const oldRead = page.evaluate(() => refreshQuickActions());
+        const oldRoute = await first;
+        await page.evaluate(() => refreshQuickActions());
+        await oldRoute.fulfill({json:quickRules('old-card', 1)});
+        await oldRead;
+
+        assert.equal(await page.locator('#quick-action-current-card').isVisible(), true);
+        assert.equal(await page.locator('#quick-action-old-card').count(), 0);
+        assert.equal(await page.evaluate(() => configurationList('quick-rules').version), version(2));
+    });
+});
+
+test('quick actions keep the last loaded version when the rules API fails', async () => {
+    await kit.withPage('en-US', fixture().respond, async ({page}) => {
+        await openQuickActions(page);
+        await page.route(quickRulesRoute, route => route.fulfill({json:quickRules('current-card', 1)}), {times:1});
+        await page.evaluate(() => refreshQuickActions());
+        assert.equal(await page.evaluate(() => configurationList('quick-rules').version), version(1));
+
+        await page.route(quickRulesRoute, route => route.fulfill({json:{code:7, message:'configuration_unavailable'}}));
+        await page.evaluate(() => refreshQuickActions());
+        assert.equal(await page.locator('#quick-actions-grid .t-note').isVisible(), true);
+        assert.equal(await page.evaluate(() => configurationList('quick-rules').version), version(1));
+    });
+});

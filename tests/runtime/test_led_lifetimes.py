@@ -31,6 +31,7 @@ code = rtos + r'''
 #include <strings.h>
 #include <math.h>
 #include <sys/stat.h>
+#include "esp_attr.h"
 #include "ts_led_private.h"
 #include "ts_led_image.h"
 #include "ts_led_font.h"

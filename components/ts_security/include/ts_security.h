@@ -133,6 +133,10 @@ esp_err_t ts_security_generate_token(uint32_t session_id, char *token, size_t ma
  */
 esp_err_t ts_security_validate_token(const char *token, uint32_t *session_id);
 
+/** Validate a bearer token and return the session ID and optional level under one lock. */
+esp_err_t ts_security_validate_token_with_level(const char *token, uint32_t *session_id,
+                                                ts_perm_level_t *level);
+
 /*===========================================================================*/
 /*                          Auth Module API                                   */
 /*===========================================================================*/

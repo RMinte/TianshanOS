@@ -13,6 +13,7 @@
  */
 
 #include "ts_net_manager.h"
+#include "esp_attr.h"
 #include "ts_net.h"
 #include "ts_eth.h"
 #include "ts_dhcp_server.h"
@@ -107,7 +108,7 @@ typedef struct {
 static atomic_flag s_eth_operation = ATOMIC_FLAG_INIT;
 typedef enum { ETH_OP_START, ETH_OP_STOP, ETH_OP_RESTART } eth_operation_t;
 
-static ts_net_manager_state_t s_state = {0};
+static ts_net_manager_state_t s_state EXT_RAM_BSS_ATTR = {0};
 
 
 /* ============================================================================

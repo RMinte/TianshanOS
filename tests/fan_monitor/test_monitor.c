@@ -25,6 +25,7 @@ typedef void *ts_gpio_handle_t;
 #include "fan_types.inc"
 #include "temp_types.inc"
 static fan_instance_t s_fans[TS_FAN_MAX];
+static atomic_uint_fast32_t s_tach_count[TS_FAN_MAX];
 static temp_source_state_t s_state;
 static atomic_uint s_auto_binding_revision = 1;
 static pthread_mutex_t s_auto_binding_commit_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -170,6 +171,20 @@ static void tick(int64_t ms, double temperature, bool report) {
     inside_timer = true;
     fan_update_callback(NULL);
     inside_timer = false;
+}
+
+static void check_tach_sampling(void) {
+    setup(TS_FAN_MODE_MANUAL);
+    s_fans[0].tach_gpio = (void *)1;
+    s_fans[0].last_tach_time = 1000000;
+    atomic_store_explicit(&s_tach_count[0], 200, memory_order_relaxed);
+    tick(2000, 51.2, true);
+    assert(s_fans[0].rpm == 6000);
+    assert(atomic_load_explicit(&s_tach_count[0], memory_order_relaxed) == 0);
+    atomic_fetch_add_explicit(&s_tach_count[0], 50, memory_order_relaxed);
+    tick(3000, 51.2, true);
+    assert(s_fans[0].rpm == 1500);
+    puts("PASS tach sampling drains the count and computes RPM without 32-bit overflow");
 }
 
 static void assert_temperature(int temp, bool valid) {
@@ -695,6 +710,7 @@ int main(void) {
         check_long_pwm_ramps();
         return 0;
     }
+    check_tach_sampling();
     check_weighted_auto_binding();
     setup(TS_FAN_MODE_MANUAL);
     for (int second = 2; second <= 25; second++) {

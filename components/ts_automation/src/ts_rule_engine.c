@@ -1,4 +1,5 @@
 #include "ts_automation_runtime.h"
+#include "esp_attr.h"
 #include "ts_automation_config.h"
 #include "ts_rule_codec.h"
 #include "ts_ssh_hosts_config.h"
@@ -127,7 +128,7 @@ typedef struct {
     int count;                           // 当前记录数量
 } ts_rule_exec_history_t;
 
-static ts_rule_exec_history_t s_exec_history = {
+static ts_rule_exec_history_t s_exec_history EXT_RAM_BSS_ATTR = {
     .head = 0,
     .count = 0,
 };

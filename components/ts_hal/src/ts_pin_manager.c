@@ -10,6 +10,7 @@
  */
 
 #include "ts_pin_manager.h"
+#include "esp_attr.h"
 #include "ts_core.h"  /* TS_MALLOC_PSRAM */
 #include "ts_log.h"
 #include "ts_config.h"
@@ -138,8 +139,8 @@ typedef struct {
 
 static bool s_initialized = false;
 static SemaphoreHandle_t s_mutex = NULL;
-static pin_entry_t s_pin_map[TS_PIN_FUNC_MAX];
-static gpio_entry_t s_gpio_map[MAX_GPIO_NUM];
+static pin_entry_t s_pin_map[TS_PIN_FUNC_MAX] EXT_RAM_BSS_ATTR;
+static gpio_entry_t s_gpio_map[MAX_GPIO_NUM] EXT_RAM_BSS_ATTR;
 
 /*===========================================================================*/
 /*                          Private Functions                                 */
