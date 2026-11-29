@@ -44,7 +44,7 @@ The prompt is not an account-settings screen that you can reopen at any time. If
 ### 2.2 Set a password as root
 
 1. Sign in as root and open Security in the navigation bar.
-2. Find the root or admin password controls under Account Security. Fill in the new password and its confirmation.
+2. Expand Account Security and find the root or admin password controls. Fill in the new password and its confirmation.
 3. Select Set root password or Set admin password. The interface accepts 4-64 characters; four characters is a technical minimum. Use a long, unique password.
 
 **Check the result:** sign in with the new password in a private browsing window before signing out of the original session. Setting a new password does not automatically end existing sessions.
@@ -53,7 +53,7 @@ The prompt is not an account-settings screen that you can reopen at any time. If
 
 ### 2.3 Reset the admin password
 
-Root can select Reset admin to default to restore the password to `rm01` and clear the login lockout. Sign in as admin in a new session and set a unique password immediately afterward.
+As root, expand Account Security, select Restore default password, and confirm. This restores the admin password to `rm01` and clears the login lockout. Sign in as admin in a new session and set a unique password immediately afterward.
 
 > Use the default password only to recover access temporarily. Change it promptly and sign out of any sessions you no longer need.
 
