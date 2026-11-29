@@ -80,6 +80,7 @@ class Router {
         };
         this.navigation = navigation;
         navigation.onDispose(() => {
+            document.getElementById('operation-summary')?.remove();
             if (typeof stopDeviceStateMonitor === 'function') stopDeviceStateMonitor();
             if (typeof stopSystemPageTimers === 'function') stopSystemPageTimers();
             if (typeof stopDataWidgetsAutoRefresh === 'function') stopDataWidgetsAutoRefresh();
@@ -127,10 +128,12 @@ class Router {
                 navigation.dispose();
                 const content = document.getElementById('page-content');
                 content.replaceChildren();
-                const message = document.createElement('p'); message.textContent = t('promptRepair.pageLoadFailed');
-                const retry = document.createElement('button'); retry.textContent = t('promptRepair.retry');
+                const box = document.createElement('div'); box.className = 'card page-error';
+                const message = document.createElement('p'); message.className = 't-body'; message.textContent = t('promptRepair.pageLoadFailed');
+                const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn primary'; retry.textContent = t('promptRepair.retry');
                 retry.onclick = () => this.navigate();
-                content.append(message, retry);
+                box.append(message, retry);
+                content.append(box);
                 console.error('Page initialization failed:', error);
                 return false;
             }
