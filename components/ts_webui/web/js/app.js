@@ -10190,44 +10190,50 @@ async function loadSecurityPage() {
     const content = document.getElementById('page-content');
     const showPasswordLabel = t('securityPage.showPassword');
     const pwField = (id, label, placeholder) => `
-                    <div class="fl" style="flex:1">
-                        <label>${label}</label>
+                    <div class="fl">
+                        <label for="${id}">${label}</label>
                         <div class="pwf">
-                            <input class="field lg" type="password" id="${id}" autocomplete="new-password" placeholder="${placeholder}" aria-label="${label}">
-                            <button type="button" class="pwt" onclick="toggleAccountPasswordVisibility('${id}', this)" title="${showPasswordLabel}" aria-label="${showPasswordLabel}"><svg class="i"><use href="#ri-eye-line"/></svg></button>
+                            <input class="field lg" type="password" id="${id}" autocomplete="new-password" placeholder="${placeholder}">
+                            <button type="button" class="pwt" onclick="toggleAccountPasswordVisibility('${id}', this)" title="${showPasswordLabel}" aria-label="${showPasswordLabel}" aria-controls="${id}"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg></button>
                         </div>
                     </div>`;
-    const pwCard = (title, desc, field1, field2, submitLabel, submitFn, errId) => `
-                <div class="card">
-                    <div class="t-section">${title}</div>
-                    <div class="t-note" style="margin:2px 0 12px">${desc}</div>
-                    <div class="pwrow">${field1}${field2}
-                        <button class="btn lg primary" onclick="${submitFn}()">${submitLabel}</button>
-                    </div>
-                    <div id="${errId}" class="form-error hidden"></div>
-                </div>`;
+    const pwSection = (title, field1, field2, submitLabel, submitFn, errId) => `
+                <section class="account-security-group">
+                    <h2 class="t-section">${title}</h2>
+                    <p class="t-note">${t('securityPage.accountPasswordSetDesc')}</p>
+                    <form class="pwrow" onsubmit="${submitFn}(); return false;">
+                        ${field1}${field2}
+                        <button class="btn lg primary" type="submit">${submitLabel}</button>
+                    </form>
+                    <div id="${errId}" class="form-error hidden" role="alert"></div>
+                </section>`;
     const accountSecuritySection = api.isRoot() ? `
-            <div>
-                <div class="sec-h"><span class="t-section sec-t">${t('securityPage.accountSecurity')}</span><div class="acts"></div></div>
-                <div class="t-note hint" style="margin-bottom:12px"><svg class="i"><use href="#ri-information-line"/></svg>${t('securityPage.accountSecurityDesc')}</div>
-                <div style="display:grid;gap:12px">
-                    ${pwCard(t('securityPage.rootPasswordManagement'), t('securityPage.rootPasswordManagementDesc'),
+            <details class="card account-security">
+                <summary class="account-security-summary">
+                    <span class="account-security-label">
+                        <span class="t-section">${t('securityPage.accountSecurity')}</span>
+                        <span class="t-note">${t('securityPage.accountSecurityDesc')}</span>
+                    </span>
+                    <span class="account-security-chevron" aria-hidden="true"></span>
+                </summary>
+                <div class="account-security-body">
+                    ${pwSection(t('securityPage.rootPasswordManagement'),
                         pwField('root-new-password', t('securityPage.newRootPassword'), t('securityPage.newRootPasswordPlaceholder')),
                         pwField('root-confirm-password', t('securityPage.confirmRootPassword'), t('securityPage.confirmRootPasswordPlaceholder')),
                         t('securityPage.setRootPassword'), 'submitRootPasswordSet', 'root-password-error')}
-                    ${pwCard(t('securityPage.adminPasswordManagement'), t('securityPage.adminPasswordDescBrief'),
+                    ${pwSection(t('securityPage.adminPasswordManagement'),
                         pwField('admin-new-password', t('securityPage.newAdminPassword'), t('securityPage.newAdminPasswordPlaceholder')),
                         pwField('admin-confirm-password', t('securityPage.confirmAdminPassword'), t('securityPage.confirmAdminPasswordPlaceholder')),
                         t('securityPage.setAdminPassword'), 'submitAdminPasswordSet', 'admin-password-error')}
-                    <div class="card between" style="padding:16px 20px">
+                    <section class="account-security-group account-security-reset">
                         <div>
-                            <div class="t-section">${t('securityPage.dangerZone')}</div>
-                            <div class="t-note" style="margin-top:2px">${t('securityPage.resetAdminPasswordDesc')}</div>
+                            <h2 class="t-section">${t('securityPage.resetAdminPasswordTitle')}</h2>
+                            <p class="t-note">${t('securityPage.resetAdminPasswordDesc')}</p>
                         </div>
-                        <button class="btn dg" onclick="resetAdminPasswordToDefault()"><svg class="i"><use href="#ri-refresh-line"/></svg>${t('securityPage.resetAdminPassword')}</button>
-                    </div>
+                        <button class="btn dg" type="button" onclick="resetAdminPasswordToDefault()">${t('securityPage.resetAdminPassword')}</button>
+                    </section>
                 </div>
-            </div>
+            </details>
             ` : '';
     content.innerHTML = `
         <div class="page page-security">
