@@ -83,10 +83,12 @@ class WebTerminal {
             if (this.destroyed) return false;
             console.error(error);
             container.replaceChildren();
-            const message = document.createElement('p'); message.textContent = t('promptRepair.terminalLoadFailed');
-            const retry = document.createElement('button'); retry.className = 'btn'; retry.textContent = t('promptRepair.retry');
+            const box = document.createElement('div'); box.className = 'terminal-error';
+            const message = document.createElement('p'); message.className = 't-body'; message.textContent = t('promptRepair.terminalLoadFailed');
+            const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.textContent = t('promptRepair.retry');
             retry.onclick = () => loadTerminalPage();
-            container.append(message, retry);
+            box.append(message, retry);
+            container.append(box);
             return false;
         }
         if (this.destroyed) return false;
