@@ -83,6 +83,8 @@ typedef struct {
     ts_fan_mode_t mode;         /**< 当前模式 */
     bool duty_valid;            /**< 已确认成功下发过 PWM */
     uint8_t duty_percent;       /**< 当前占空比 */
+    float applied_duty_pp;      /**< Quantized logical PWM after successful HAL write */
+    bool ramp_active;
     uint8_t target_duty;        /**< 目标占空比（曲线计算） */
     uint16_t rpm;               /**< 当前转速 */
     int16_t temp;               /**< 当前温度源 0.1°C */

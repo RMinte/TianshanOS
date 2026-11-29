@@ -18,6 +18,9 @@ typedef void *ts_gpio_handle_t;
 #include "fan_types.inc"
 static fan_instance_t s_fans[TS_FAN_MAX];
 static bool s_auto_temp_enabled = true;
+#if SLEW_IMPL
+static bool s_pwm_ramp_ready;
+#endif
 static int64_t now_ms;
 static ts_temp_data_t input;
 static uint8_t observed_demand;
@@ -48,6 +51,11 @@ static esp_err_t ts_pwm_set_duty(ts_pwm_handle_t pwm, float duty) {
     if (hal_result == ESP_OK) pwm_output = duty;
     return hal_result;
 }
+#if SLEW_IMPL
+static esp_err_t ts_pwm_set_duty_raw(ts_pwm_handle_t pwm, uint32_t raw) {
+    return ts_pwm_set_duty(pwm, raw * 100.0f / FAN_PWM_MAX_RAW);
+}
+#endif
 static esp_err_t update_pwm(fan_instance_t *fan, uint8_t duty);
 #include "fan_core.inc"
 
@@ -61,6 +69,9 @@ static void setup(int current, bool invert) {
     f->mode = TS_FAN_MODE_AUTO;
     f->pwm = (void *)1;
     f->current_duty = current;
+#if SLEW_IMPL
+    f->applied_raw = fan_duty_to_raw(f, current);
+#endif
     f->temperature = 490;
     f->config.min_duty = 10;
     f->config.max_duty = 100;

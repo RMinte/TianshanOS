@@ -36,17 +36,28 @@ typedef struct {int direction,pull_mode,intr_type,drive,initial_level;bool inver
 #include "fan_types.inc"
 static fan_instance_t s_fans[TS_FAN_MAX];
 static bool s_auto_temp_enabled = true;
+#if SLEW_IMPL
+static bool s_pwm_ramp_ready;
+#endif
 static bool s_initialized = true;
 #define TS_EVT_TEMP_UPDATED 1
 typedef struct {int id; const void *data;} ts_event_t;
 #define TS_EVENT_BASE_TEMP 1
 typedef void *esp_timer_handle_t, *ts_event_handler_handle_t;
-typedef struct {void (*callback)(void *);const char *name;} esp_timer_create_args_t;
+typedef struct {void (*callback)(void *);const char *name;bool skip_unhandled_events;} esp_timer_create_args_t;
 static esp_timer_handle_t s_update_timer;
 static ts_event_handler_handle_t s_temp_event_handle;
 static SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage){return storage;}
+#if SLEW_IMPL
+static esp_timer_handle_t s_pwm_ramp_timer;
+#endif
 static int esp_timer_create(const esp_timer_create_args_t *args,void **timer){*timer=(void*)1;return ESP_OK;}
-static int esp_timer_start_periodic(void *timer,unsigned us){return ESP_OK;}
+static int esp_timer_start_periodic(void *timer,unsigned us){
+#if SLEW_IMPL
+    if (us == FAN_PWM_STEP_US) return ESP_ERR_INVALID_STATE;
+#endif
+    return ESP_OK;
+}
 static int esp_timer_stop(void *timer){return ESP_OK;}
 static int esp_timer_delete(void *timer){return ESP_OK;}
 static void temp_event_handler(const ts_event_t *,void *);
@@ -148,6 +159,11 @@ static esp_err_t nvs_get_blob(nvs_handle_t nvs,const char *key,void *data,size_t
 }
 static esp_err_t nvs_commit(nvs_handle_t nvs) {assert(!host_locks_held);++commit_calls;return nvs_commit_result;}
 static void nvs_close(nvs_handle_t nvs) {assert(!host_locks_held);++close_calls;}
+#if SLEW_IMPL
+static esp_err_t ts_pwm_set_duty_raw(ts_pwm_handle_t pwm, uint32_t raw) {
+    return ts_pwm_set_duty(pwm, raw * 100.0f / FAN_PWM_MAX_RAW);
+}
+#endif
 static esp_err_t update_pwm(fan_instance_t *f,uint8_t duty);
 #include "fan_core.inc"
 #define TS_API_ERR_INVALID_ARG 1
@@ -400,7 +416,7 @@ static void check_auto_reenable(void)
         }
         tick(fail_first_write?102000:101000,488,false);
         assert(output[0]==12 && s_fans[0].current_duty==12 && !s_fans[0].fault);
-        assert(s_fans[0].auto_report_ms==100000 && s_fans[0].temp_history_count==history);
+        assert(s_fans[0].auto_reports_ms[0]==100000 && s_fans[0].temp_history_count==history);
         record(fail_first_write?"AUTO_reenable_retries_failed_PWM":"AUTO_reenable_uses_valid_cached_report",0);
         assert(ts_fan_enable(0,true)==ESP_OK); /* Redundant enable does not reapply. */
         tick(103000,488,false);
@@ -413,8 +429,33 @@ static void check_auto_reenable(void)
     assert(ts_fan_enable(0,false)==ESP_OK && output[0]==0);
     assert(ts_fan_enable(0,true)==ESP_OK);
     tick(106000,488,false);
-    assert(output[0]==25 && s_fans[0].temp_stale && s_fans[0].auto_report_ms==100000);
+    assert(output[0]==25 && s_fans[0].temp_stale && s_fans[0].auto_reports_ms[0]==100000);
     record("AUTO_reenable_does_not_use_expired_report",0);
+}
+#endif
+#if BOUND_AUTO && SLEW_IMPL
+static void check_disabled_auto_reload(void)
+{
+    setup(20);
+    assert(ts_fan_enable(0, false) == ESP_OK);
+    assert(ts_fan_save_full_config(0) == ESP_OK);
+    assert(saved.mode == TS_FAN_MODE_AUTO && !saved.enabled);
+
+    assert(ts_fan_enable(0, true) == ESP_OK);
+    assert(update_pwm(&s_fans[0], 20) == ESP_OK);
+    now_ms += 1000;
+    input.value = input.guard_value = 850;
+    input.timestamp_ms = now_ms;
+
+    bool ramp_ready = s_pwm_ramp_ready;
+    s_pwm_ramp_ready = true;
+    assert(ts_fan_load_config() == ESP_OK);
+    assert(!s_fans[0].enabled && output[0] == 0 && s_fans[0].applied_raw == 0);
+    assert(!s_fans[0].pwm_ramp_active);
+    now_ms += 200;
+    fan_pwm_ramp_callback(NULL);
+    assert(output[0] == 0);
+    s_pwm_ramp_ready = ramp_ready;
 }
 #endif
 static void *deinitialize_fan(void *arg){assert(ts_fan_deinit()==ESP_OK);return NULL;}
@@ -456,6 +497,9 @@ int main(int argc,char **argv) {
     if(check){check_save_results();check_handoffs();check_temperature_contention();check_driver_lifecycle();}
 #if BOUND_AUTO
     if(check)check_auto_reenable();
+#endif
+#if BOUND_AUTO && SLEW_IMPL
+    if(check)check_disabled_auto_reload();
 #endif
     setup(37);tick(100000,950,true);tick(101000,890,true);tick(161000,890,true);
     record("R1_gap60",0);if(check)assert(s_fans[0].guard_active&&output[0]==100);

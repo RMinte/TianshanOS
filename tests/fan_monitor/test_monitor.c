@@ -18,7 +18,9 @@ typedef void *ts_gpio_handle_t;
 #define TS_AUTO_VAL_FLOAT 1
 #define TS_AUTO_VAL_INT 2
 
+#ifndef CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS
 #define CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS 1000
+#endif
 #include "../fan_review/mutex_host.h"
 #include "fan_types.inc"
 #include "temp_types.inc"
@@ -29,6 +31,7 @@ static pthread_mutex_t s_auto_binding_commit_lock = PTHREAD_MUTEX_INITIALIZER;
 #define portENTER_CRITICAL(mutex) assert(pthread_mutex_lock(mutex) == 0)
 #define portEXIT_CRITICAL(mutex) assert(pthread_mutex_unlock(mutex) == 0)
 static bool s_auto_temp_enabled = true;
+static bool s_pwm_ramp_ready;
 static int64_t now_ms;
 static _Thread_local bool inside_timer;
 static bool rebind_after_binding_read;
@@ -39,6 +42,7 @@ static int64_t publish_during_read_ms;
 static esp_err_t pwm_error;
 static unsigned pwm_writes;
 static float pwm_output;
+static uint32_t pwm_raw;
 typedef struct {
     int64_t last_update_ms;
     struct { int type; double float_val; int int_val; } value;
@@ -71,7 +75,18 @@ static void publish_temp_event(int16_t temp, ts_temp_source_type_t source,
                                int16_t previous, ts_temp_source_type_t previous_source) {}
 static esp_err_t ts_pwm_set_duty(ts_pwm_handle_t pwm, float duty) {
     pwm_writes++;
-    if (pwm_error == ESP_OK) pwm_output = duty;
+    if (pwm_error == ESP_OK) {
+        pwm_output = duty;
+        pwm_raw = (uint32_t)(duty * FAN_PWM_MAX_RAW / 100.0f);
+    }
+    return pwm_error;
+}
+static esp_err_t ts_pwm_set_duty_raw(ts_pwm_handle_t pwm, uint32_t raw) {
+    pwm_writes++;
+    if (pwm_error == ESP_OK) {
+        pwm_raw = raw;
+        pwm_output = (raw * 100 + FAN_PWM_MAX_RAW / 2) / FAN_PWM_MAX_RAW;
+    }
     return pwm_error;
 }
 #define ESP_ERR_INVALID_SIZE 0x104
@@ -113,6 +128,7 @@ static void setup(ts_fan_mode_t mode) {
     strcpy(s_state.bound_vars[0].name, "cpu.temperature");
     s_state.bound_vars[0].weight = 1.0f;
     s_auto_temp_enabled = true;
+    s_pwm_ramp_ready = false;
     temp_mutex_busy = variable_mutex_busy = variable_missing = false;
     rebind_after_binding_read = false;
     publish_during_read_ms = 0;
@@ -189,7 +205,7 @@ static void check_auto_read_continuity(void) {
         set_constant_output(duties[d]);
         tick(2000, 49.0, true);
         unsigned writes = pwm_writes, history = s_fans[0].temp_history_count;
-        int64_t report = s_fans[0].auto_report_ms;
+        int64_t report = s_fans[0].auto_input_ms;
         temp_mutex_busy = busy == 0;
         variable_mutex_busy = busy == 1;
         ts_temp_auto_sample_t sample;
@@ -200,11 +216,11 @@ static void check_auto_read_continuity(void) {
         tick(3000, 49.0, false);
         assert_output(duties[d],false,true);
         assert(pwm_writes == writes && s_fans[0].temp_history_count == history &&
-               s_fans[0].auto_report_ms == report);
+               s_fans[0].auto_input_ms == report);
         temp_mutex_busy = variable_mutex_busy = false;
         tick(4000, 49.0, true);
         assert_output(duties[d],false,false);
-        assert(s_fans[0].auto_report_ms == 4000 && s_fans[0].temp_history_count == history+1);
+        assert(s_fans[0].auto_input_ms == 4000 && s_fans[0].temp_history_count == history+1);
     }
     puts("PASS 15% and 53%: both lock failures hold the confirmed PWM without a write or a fabricated report");
 
@@ -215,11 +231,11 @@ static void check_auto_read_continuity(void) {
     publish_during_read_ms = 3001;
     tick(3000,49,false);
     assert_output(53,false,false);
-    assert(s_fans[0].auto_report_ms == 3001 && pwm_writes==writes+1);
+    assert(s_fans[0].auto_input_ms == 3001 && pwm_writes==writes+1);
     variable.last_update_ms = 5000;
     tick(4000,49,false);
     assert_output(53,false,true);
-    assert(s_fans[0].auto_report_ms == 3001 && pwm_writes==writes+1);
+    assert(s_fans[0].auto_input_ms == 3001 && pwm_writes==writes+1);
     puts("PASS publication during read is accepted; a truly future timestamp is rejected");
 
     for (unsigned missing=0;missing<2;missing++) {
@@ -230,7 +246,7 @@ static void check_auto_read_continuity(void) {
         writes=pwm_writes;
         tick(7999,49,false);
         assert_output(15,false,missing);
-        assert(pwm_writes==writes && s_fans[0].auto_report_ms==2000);
+        assert(pwm_writes==writes && s_fans[0].auto_input_ms==2000);
         tick(8000,49,false);
         assert_output(25,false,true);
         tick(8001,49,false);
@@ -331,7 +347,7 @@ static void check_auto_guard_continuity(void) {
     ts_temp_bound_var_t replacement={.name="new.temperature",.weight=1.0f};
     assert(ts_temp_bind_variables(&replacement,1)==ESP_OK);
     assert(stale_binding.binding_revision!=ts_temp_auto_binding_revision());
-    assert(apply_adaptive_auto(&s_fans[0],&stale_binding)==ESP_OK);
+    assert(apply_adaptive_auto(&s_fans[0], &stale_binding, false) == ESP_OK);
     assert_output(100,true,true);
     assert(s_fans[0].guard_release_since_ms==0);
     tick(33000,89,true);
@@ -433,7 +449,252 @@ static void check_weighted_auto_binding(void)
     puts("PASS weighted AUTO: weighted duty, asynchronous hot member, stale cutoff and continuous low release");
 }
 
+static void check_pwm_microsteps(void)
+{
+    setup(TS_FAN_MODE_AUTO);
+    fan_instance_t *f = &s_fans[0];
+    set_constant_output(35);
+    tick(2000, 49.0, true);
+    f->config.curve[0].duty = 70;
+    s_pwm_ramp_ready = true;
+    tick(3000, 49.0, true);
+    uint16_t previous = f->applied_raw;
+    assert(f->pwm_ramp_active && previous > fan_duty_to_raw(f, 35));
+    assert(previous < fan_duty_to_raw(f, 47));
+
+    for (int64_t t = 3200; t <= 3800; t += 200) {
+        now_ms = t;
+        fan_pwm_ramp_callback(NULL);
+        assert(f->applied_raw >= previous && f->applied_raw - previous <= 25);
+        assert(f->applied_raw == pwm_raw);
+        previous = f->applied_raw;
+    }
+    assert(f->current_duty == 47);
+    ts_fan_status_t status;
+    assert(ts_fan_get_status(0, &status) == ESP_OK);
+    assert(status.applied_duty_pp == fan_raw_to_duty(pwm_raw));
+
+    set_pwm_ramp(f, 20, 2, 0);
+    now_ms += 20;
+    unsigned writes = pwm_writes;
+    assert(step_pwm_ramp(f, false) == ESP_OK);
+    assert(pwm_writes == writes && f->applied_raw == previous);
+    set_pwm_ramp(f, 21, 2, 0);
+    now_ms += 20;
+    assert(step_pwm_ramp(f, false) == ESP_OK);
+    assert(pwm_writes == writes && f->applied_raw == previous);
+    now_ms += 100;
+    pwm_error = ESP_ERR_INVALID_STATE;
+    fan_pwm_ramp_callback(NULL);
+    assert(f->applied_raw == previous && f->fault && !f->pwm_ramp_active);
+    assert(pwm_writes == writes + 1);
+
+    pwm_error = ESP_OK;
+    assert(update_pwm(f, 50) == ESP_OK);
+    set_pwm_ramp(f, 20, 2, 0);
+    now_ms += 200;
+    fan_pwm_ramp_callback(NULL);
+    assert(pwm_raw < fan_duty_to_raw(f, 50) && f->pwm_ramp_active);
+    tick(5000, 95.0, true);
+    assert(f->guard_active && !f->pwm_ramp_active && pwm_raw == FAN_PWM_MAX_RAW);
+    writes = pwm_writes;
+    now_ms += 200;
+    fan_pwm_ramp_callback(NULL);
+    assert(pwm_raw == FAN_PWM_MAX_RAW && pwm_writes == writes);
+
+    setup(TS_FAN_MODE_AUTO);
+    set_constant_output(45);
+    tick(2000, 89.0, true);
+    s_pwm_ramp_ready = true;
+    set_pwm_ramp(&s_fans[0], 40, 2, 0);
+    tick(3000, 91.0, true);
+    assert(!s_fans[0].pwm_ramp_active && pwm_raw == fan_duty_to_raw(&s_fans[0], 45));
+
+    puts("PASS AUTO microsteps: first write, 12-point budget, raw readback, no retarget credit, HAL failure, immediate protection and no later overwrite");
+}
+
+static void check_failed_pwm_retries_without_lowering(void)
+{
+    setup(TS_FAN_MODE_AUTO);
+    set_constant_output(54);
+    tick(2000, 57.0, true);
+    tick(3000, 57.0, true);
+    s_pwm_ramp_ready = true;
+    fan_instance_t *fan = &s_fans[0];
+    const uint16_t confirmed = fan_duty_to_raw(fan, 54) + 2;
+    assert(write_pwm_raw(fan, confirmed) == ESP_OK);
+    pwm_error = ESP_ERR_INVALID_STATE;
+    assert(write_pwm_raw(fan, confirmed + 1) != ESP_OK);
+    pwm_error = ESP_OK;
+    unsigned before = pwm_writes;
+    assert(fan->fault);
+    tick(4000, 91.0, true);
+    assert(!fan->guard_active && !fan->fault && fan->duty_valid);
+    assert(pwm_writes == before + 1 && pwm_raw == confirmed && !fan->pwm_ramp_active);
+    puts("PASS AUTO HAL recovery: declining permission retries the last confirmed raw PWM");
+}
+
+static void start_long_ramp(uint8_t from, uint8_t target)
+{
+    setup(TS_FAN_MODE_AUTO);
+    set_constant_output(from);
+    tick(2000, 49.0, true);
+    s_fans[0].config.curve[0].duty = target;
+    s_pwm_ramp_ready = true;
+    tick(62000, 49.0, true);
+    assert(s_fans[0].pwm_ramp_active && s_fans[0].target_duty == target);
+}
+
+static void step_long_ramp(int64_t ms, double temperature, bool report)
+{
+    now_ms = ms;
+    if (report) {
+        variable.last_update_ms = ms;
+        variable.value.float_val = temperature;
+    }
+    inside_timer = true;
+    fan_pwm_ramp_callback(NULL);
+    inside_timer = false;
+}
+
+static void check_ramp_input_continuity(void)
+{
+    start_long_ramp(80, 20);
+    for (int64_t ms = 62200; ms <= 68000; ms += 200)
+        step_long_ramp(ms, 49.0, ms % 1000 == 0);
+    fan_instance_t *fan = &s_fans[0];
+    unsigned history = fan->temp_history_count;
+    unsigned writes = pwm_writes;
+    uint16_t held = fan->applied_raw;
+
+    variable_missing = true;
+    step_long_ramp(69000, 49.0, false);
+    assert(fan->pwm_ramp_active && fan->applied_raw == held && pwm_writes == writes);
+    assert(fan->temp_stale && fan->auto_state != TS_FAN_AUTO_STATE_STALE);
+
+    variable_missing = false;
+    step_long_ramp(69200, 49.0, false); /* The same producer report is still fresh. */
+    assert(fan->pwm_ramp_active && !fan->temp_stale && fan->applied_raw < held);
+    assert(held - fan->applied_raw <= 3); /* No PWM budget is earned while paused. */
+    assert(fan->auto_input_ms == 68000 && fan->auto_reports_ms[0] == 62000);
+    assert(fan->temp_history_count == history);
+
+    step_long_ramp(70000, 49.0, true);
+    held = fan->applied_raw;
+    writes = pwm_writes;
+    variable_missing = true;
+    step_long_ramp(70200, 49.0, false);
+    step_long_ramp(75999, 49.0, false);
+    assert(fan->pwm_ramp_active && fan->applied_raw == held && pwm_writes == writes);
+    step_long_ramp(76000, 49.0, false);
+    assert_output(25, false, true);
+    assert(!fan->pwm_ramp_active && pwm_writes == writes + 1);
+
+    variable_missing = false;
+    step_long_ramp(76200, 49.0, true);
+    assert_output(25, false, true); /* Expired work cannot resume on a later microstep. */
+    tick(122000, 49.0, true);
+    assert_output(20, false, false);
+    puts("PASS AUTO input continuity: hold, immediate resume, exact stale deadline and clean policy recovery");
+}
+
+static void check_ramp_input_handoffs(void)
+{
+    start_long_ramp(80, 20);
+    step_long_ramp(68000, 49.0, true);
+    uint16_t held = s_fans[0].applied_raw;
+    variable_missing = true;
+    tick(69000, 49.0, false); /* The regular controller uses the same grace period. */
+    assert(s_fans[0].pwm_ramp_active && s_fans[0].applied_raw == held);
+    variable_missing = false;
+    step_long_ramp(69200, 49.0, false);
+    assert(s_fans[0].applied_raw < held && !s_fans[0].temp_stale);
+
+    held = s_fans[0].applied_raw;
+    rebind_after_binding_read = true;
+    step_long_ramp(69400, 49.0, true);
+    assert(!s_fans[0].pwm_ramp_active && s_fans[0].applied_raw == held);
+    variable_missing = true;
+    tick(69600, 49.0, false);
+    assert_output(25, false, true); /* Grace from the old binding cannot carry over. */
+
+    setup(TS_FAN_MODE_AUTO);
+    const ts_temp_bound_var_t bindings[] = {
+        {.name = "cpu.temperature", .weight = 0.75f},
+        {.name = "gpu.hotspot", .weight = 0.25f},
+    };
+    assert(ts_temp_bind_variables(bindings, 2) == ESP_OK);
+    set_constant_output(80);
+    second_variable.value.float_val = 49.0;
+    second_variable.last_update_ms = 2000;
+    tick(2000, 49.0, true);
+    s_fans[0].config.curve[0].duty = 20;
+    s_pwm_ramp_ready = true;
+    second_variable.last_update_ms = 62000;
+    tick(62000, 49.0, true);
+    assert(s_fans[0].pwm_ramp_active);
+    variable.last_update_ms = 0;
+    second_variable.value.float_val = 95.0;
+    second_variable.last_update_ms = 62200;
+    step_long_ramp(62200, 49.0, false);
+    assert_output(100, true, true);
+    assert(!s_fans[0].pwm_ramp_active);
+    puts("PASS AUTO input handoffs: shared grace, rebind invalidation and immediate partial-hot protection");
+}
+
+static void check_long_pwm_ramps(void)
+{
+    start_long_ramp(20, 100);
+    for (int64_t ms = 62200; ms <= 68800; ms += 200)
+        step_long_ramp(ms, 49.0, ms % 1000 == 0);
+    assert_output(100, false, false);
+    assert(!s_fans[0].pwm_ramp_active && s_fans[0].auto_reports_ms[0] == 62000);
+
+    start_long_ramp(80, 20);
+    for (int64_t ms = 62200; ms <= 122000; ms += 200)
+        step_long_ramp(ms, 49.0, ms % 1000 == 0);
+    assert_output(20, false, false);
+    assert(!s_fans[0].pwm_ramp_active && s_fans[0].auto_reports_ms[0] == 62000);
+
+    start_long_ramp(80, 20);
+    for (int64_t ms = 62200; ms < 71000; ms += 200) {
+        step_long_ramp(ms, 49.0, ms <= 65000 && ms % 1000 == 0);
+        assert(s_fans[0].pwm_ramp_active && !s_fans[0].temp_stale);
+    }
+    step_long_ramp(71000, 49.0, false);
+    assert_output(25, false, true);
+    assert(!s_fans[0].pwm_ramp_active);
+
+    start_long_ramp(80, 20);
+    uint16_t before_hot = s_fans[0].applied_raw;
+    step_long_ramp(68000, 91.0, true);
+    assert(!s_fans[0].guard_active && !s_fans[0].pwm_ramp_active);
+    assert(s_fans[0].applied_raw == before_hot);
+
+    start_long_ramp(80, 20);
+    step_long_ramp(67800, 49.0, true);
+    uint16_t previous = s_fans[0].applied_raw;
+    temp_mutex_busy = true;
+    step_long_ramp(68000, 49.0, true);
+    assert(s_fans[0].pwm_ramp_active && s_fans[0].applied_raw == previous);
+    temp_mutex_busy = false;
+    step_long_ramp(68200, 49.0, true);
+    assert(s_fans[0].pwm_ramp_active && s_fans[0].applied_raw < previous);
+    step_long_ramp(68400, 95.0, true);
+    assert_output(100, true, false);
+    assert(!s_fans[0].pwm_ramp_active);
+    step_long_ramp(68600, 95.0, false);
+    assert_output(100, true, false);
+    puts("PASS 60-second control interval: fresh readings finish rise/fall; true loss and hot guard take over");
+}
+
 int main(void) {
+    if (CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS == 60000) {
+        check_ramp_input_continuity();
+        check_ramp_input_handoffs();
+        check_long_pwm_ramps();
+        return 0;
+    }
     check_weighted_auto_binding();
     setup(TS_FAN_MODE_MANUAL);
     for (int second = 2; second <= 25; second++) {
@@ -531,5 +792,7 @@ int main(void) {
     puts("PASS actual temperature binding -> identity -> protection: normal reports retain identity; rebind restarts 30s qualification; unbind becomes invalid");
     check_auto_read_continuity();
     check_auto_guard_continuity();
+    check_pwm_microsteps();
+    check_failed_pwm_retries_without_lowering();
     return 0;
 }

@@ -28,6 +28,9 @@
 #define TAG "ts_fan"
 #define FAN_NVS_NAMESPACE "fan_config"
 #define FAN_CONFIG_VERSION 2
+#define FAN_PWM_RESOLUTION_BITS       10
+#define FAN_PWM_MAX_RAW               ((1U << FAN_PWM_RESOLUTION_BITS) - 1)
+#define FAN_PWM_STEP_US               200000
 #define FAN_AUTO_GUARD_TEMP            950     /* 95.0°C */
 #define FAN_AUTO_GUARD_RELEASE_TEMP    900     /* 90.0°C */
 #define FAN_AUTO_GUARD_RELEASE_MS      30000
@@ -63,6 +66,13 @@ typedef struct {
     ts_gpio_handle_t tach_gpio;
     ts_fan_mode_t mode;
     uint8_t current_duty;       /* Last successful logical PWM output. */
+    uint16_t applied_raw;      /* Last successful logical LEDC count. */
+    int64_t pwm_last_change_us;
+    bool pwm_ramp_active;
+    uint16_t pwm_ramp_goal;
+    int64_t pwm_ramp_calc_us;
+    float pwm_ramp_rate;
+    float pwm_ramp_fraction;
     bool duty_valid;
     uint8_t target_duty;
     uint16_t rpm;
@@ -83,13 +93,17 @@ typedef struct {
     bool temp_stale;
     int64_t guard_release_since_ms;
     int64_t guard_last_observation_ms;
-    int64_t auto_report_ms;
-    int64_t auto_reports_ms[TS_TEMP_MAX_BOUND_VARS];
+    int64_t auto_input_ms;     /* Latest verified report from either timer. */
+    int64_t auto_reports_ms[TS_TEMP_MAX_BOUND_VARS]; /* Samples used by the AUTO policy. */
     uint32_t auto_binding_revision;
     bool auto_resume_pending;
     bool response_observing;
     int64_t response_until_ms;
     float response_slope_before;
+    uint16_t rise_base_raw;
+    int64_t rise_last_ms;
+    float rise_slope_before;
+    bool auto_ramp_slope_valid;
     fan_temp_sample_t temp_history[FAN_AUTO_HISTORY_SIZE];
     uint8_t temp_history_next;
     uint8_t temp_history_count;
@@ -120,6 +134,8 @@ static void fan_unlock(ts_fan_id_t fan)
     xSemaphoreGive(s_fan_mutex[fan]);
 }
 static esp_timer_handle_t s_update_timer = NULL;
+static esp_timer_handle_t s_pwm_ramp_timer;
+static atomic_bool s_pwm_ramp_ready;
 static atomic_bool s_initialized = false;
 static ts_event_handler_handle_t s_temp_event_handle = NULL;
 static atomic_bool s_auto_temp_enabled = true;
@@ -132,7 +148,8 @@ static void tach_isr_callback(ts_gpio_handle_t handle, void *arg);
 static void fan_update_callback(void *arg);
 static uint8_t calc_duty_from_curve(fan_instance_t *fan, int16_t temp);
 static esp_err_t apply_curve_with_hysteresis(fan_instance_t *fan, uint8_t fan_id);
-static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sample_t *sample);
+static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sample_t *sample,
+                                    bool ramp_only);
 static esp_err_t update_pwm(fan_instance_t *fan, uint8_t duty);
 static void temp_event_handler(const ts_event_t *event, void *user_data);
 
@@ -255,8 +272,118 @@ static bool is_temp_data_basic_valid(const ts_temp_data_t *data)
     return true;
 }
 
+/* Logical raw counts use the same quantization as the percent HAL path. */
+static uint16_t fan_duty_to_raw(const fan_instance_t *fan, uint8_t duty)
+{
+    unsigned pin_percent = fan->config.invert_pwm ? 100 - duty : duty;
+    uint16_t pin_raw = pin_percent * FAN_PWM_MAX_RAW / 100;
+    return fan->config.invert_pwm ? FAN_PWM_MAX_RAW - pin_raw : pin_raw;
+}
+
+static float fan_raw_to_duty(uint16_t raw)
+{
+    return raw * 100.0f / FAN_PWM_MAX_RAW;
+}
+
+static uint8_t fan_raw_to_percent(uint16_t raw)
+{
+    return (raw * 100 + FAN_PWM_MAX_RAW / 2) / FAN_PWM_MAX_RAW;
+}
+
+static void cancel_pwm_ramp(fan_instance_t *fan)
+{
+    fan->pwm_ramp_active = false;
+    fan->pwm_ramp_fraction = 0.0f;
+}
+
+static void record_pwm_write(fan_instance_t *fan, uint16_t raw, esp_err_t ret)
+{
+    if (ret == ESP_OK) {
+        if (!fan->duty_valid || fan->fault || fan->applied_raw != raw)
+            fan->pwm_last_change_us = esp_timer_get_time();
+        fan->applied_raw = raw;
+        fan->current_duty = fan_raw_to_percent(raw);
+        fan->duty_valid = true;
+        fan->fault = false;
+    } else {
+        cancel_pwm_ramp(fan);
+        fan->fault = true;
+    }
+}
+
+static esp_err_t write_pwm_raw(fan_instance_t *fan, uint16_t raw)
+{
+    uint16_t pin_raw = fan->config.invert_pwm ? FAN_PWM_MAX_RAW - raw : raw;
+    esp_err_t ret = ts_pwm_set_duty_raw(fan->pwm, pin_raw);
+    if (ret != ESP_OK && !fan->fault)
+        TS_LOGW(TAG, "Fan PWM microstep failed: %s", esp_err_to_name(ret));
+    record_pwm_write(fan, raw, ret);
+    return ret;
+}
+
+static void set_pwm_ramp(fan_instance_t *fan, uint8_t target, float rate, int64_t not_before_us)
+{
+    uint16_t goal = fan_duty_to_raw(fan, target);
+    if (!fan->pwm_ramp_active) {
+        fan->pwm_ramp_calc_us = fan->pwm_last_change_us;
+        fan->pwm_ramp_fraction = 0.0f;
+    } else if (fan->pwm_ramp_calc_us < not_before_us) {
+        fan->pwm_ramp_fraction = 0.0f;
+    }
+    if (fan->pwm_ramp_calc_us < not_before_us)
+        fan->pwm_ramp_calc_us = not_before_us;
+    fan->pwm_ramp_goal = goal;
+    fan->pwm_ramp_rate = rate * FAN_PWM_MAX_RAW / 100.0f;
+    fan->pwm_ramp_active = goal != fan->applied_raw;
+}
+
+static esp_err_t step_pwm_ramp(fan_instance_t *fan, bool require_commit)
+{
+    uint16_t previous = fan->applied_raw;
+    uint16_t next = previous;
+    if (fan->pwm_ramp_active) {
+        int64_t now = esp_timer_get_time();
+        int64_t elapsed = now - fan->pwm_ramp_calc_us;
+        if (elapsed > FAN_PWM_STEP_US) elapsed = FAN_PWM_STEP_US;
+        if (elapsed > 0) {
+            float budget = fan->pwm_ramp_fraction + fan->pwm_ramp_rate * elapsed / 1000000.0f;
+            unsigned step = (unsigned)budget;
+            fan->pwm_ramp_calc_us = now;
+            fan->pwm_ramp_fraction = budget - step;
+            uint16_t goal = fan->pwm_ramp_goal;
+            unsigned distance = goal > previous ? goal - previous : previous - goal;
+            if (step >= distance) next = goal;
+            else if (goal > previous) next = previous + step;
+            else next = previous - step;
+        }
+    }
+    if (next == previous && !require_commit) return ESP_OK;
+    esp_err_t ret = write_pwm_raw(fan, next);
+    if (next == fan->pwm_ramp_goal) cancel_pwm_ramp(fan);
+    return ret;
+}
+
+static esp_err_t apply_native_pwm(fan_instance_t *fan, uint8_t target, bool direct)
+{
+    if (!s_pwm_ramp_ready || direct || !fan->duty_valid || fan->fault ||
+        fan->applied_raw == 0 || target == 0)
+        return update_pwm(fan, target);
+    uint16_t goal = fan_duty_to_raw(fan, target);
+    if (goal == fan->applied_raw) {
+        cancel_pwm_ramp(fan);
+        return ESP_OK;
+    }
+    /* AUTO already allowed the requested down-step using its temperature
+     * and fall credit. Spread that step across one control interval. */
+    float rate = goal > fan->applied_raw ? FAN_AUTO_RISE_RATE_PER_SEC :
+        fan_raw_to_duty(fan->applied_raw - goal) * 1000.0f / CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS;
+    set_pwm_ramp(fan, target, rate, 0);
+    return step_pwm_ramp(fan, false);
+}
+
 static void reset_adaptive_auto_state(fan_instance_t *fan)
 {
+    cancel_pwm_ramp(fan);
     fan->target_duty = fan->current_duty;
     fan->control_temperature = fan->temperature;
     fan->guard_temperature = fan->temperature;
@@ -269,11 +396,12 @@ static void reset_adaptive_auto_state(fan_instance_t *fan)
     fan->temp_stale = false;
     fan->guard_release_since_ms = 0;
     fan->guard_last_observation_ms = 0;
-    fan->auto_report_ms = 0;
+    fan->auto_input_ms = 0;
     memset(fan->auto_reports_ms, 0, sizeof(fan->auto_reports_ms));
     fan->auto_binding_revision = 0;
     fan->auto_resume_pending = false;
     fan->response_observing = false;
+    fan->rise_last_ms = 0;
     fan->response_until_ms = 0;
     fan->response_slope_before = 0.0f;
     memset(fan->temp_history, 0, sizeof(fan->temp_history));
@@ -343,8 +471,8 @@ static uint8_t apply_auto_rate_limit(fan_instance_t *fan, uint8_t target,
 
     if (target > current) {
         fan->auto_fall_credit = 0.0f;
-        uint8_t max_step = (uint8_t)(FAN_AUTO_RISE_RATE_PER_SEC * dt_sec + 0.5f);
-        if (max_step < 1) max_step = 1;
+        uint8_t max_step = (uint8_t)clamp_float(FAN_AUTO_RISE_RATE_PER_SEC * dt_sec + 0.5f,
+                                               1.0f, 100.0f);
         if ((uint16_t)target > (uint16_t)current + max_step) {
             target = current + max_step;
         }
@@ -406,6 +534,30 @@ static void update_response_learning(fan_instance_t *fan, bool slope_valid,
                                        FAN_AUTO_GAIN_MAX);
 }
 
+static void note_native_auto_write(fan_instance_t *fan, uint16_t before_raw,
+                                   float before_slope, bool slope_valid, int64_t now_ms)
+{
+    if (fan->response_observing) return;
+    uint16_t applied_raw = fan->applied_raw;
+    if (!slope_valid || applied_raw < before_raw) {
+        fan->rise_last_ms = 0;
+        return;
+    }
+    if (applied_raw == before_raw) return;
+    if (!fan->rise_last_ms || now_ms - fan->rise_last_ms > FAN_AUTO_REPORT_GAP_MS) {
+        fan->rise_base_raw = before_raw;
+        fan->rise_slope_before = before_slope;
+    }
+    fan->rise_last_ms = now_ms;
+    if (applied_raw >= fan->rise_base_raw &&
+        (unsigned)(applied_raw - fan->rise_base_raw) * 100 >= FAN_AUTO_RESPONSE_DUTY_DELTA * FAN_PWM_MAX_RAW) {
+        fan->response_observing = true;
+        fan->response_until_ms = now_ms + FAN_AUTO_RESPONSE_WINDOW_MS;
+        fan->response_slope_before = fan->rise_slope_before;
+        fan->rise_last_ms = 0;
+    }
+}
+
 static void update_guard_observation(fan_instance_t *fan, const ts_temp_auto_sample_t *sample,
                                      bool guard_valid, bool valid, bool new_report, bool report_gap,
                                      int64_t now_ms, int64_t max_poll_gap_ms, int64_t max_report_gap_ms)
@@ -446,11 +598,22 @@ static void update_guard_observation(fan_instance_t *fan, const ts_temp_auto_sam
     }
 }
 
-static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sample_t *sample)
+static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sample_t *sample,
+                                    bool ramp_only)
 {
-    int64_t now_ms = esp_timer_get_time() / 1000;
+    if (!fan->enabled)
+        return update_pwm(fan, 0);
+
+    int64_t now_us = esp_timer_get_time();
+    int64_t now_ms = now_us / 1000;
     /* Resolve a rebind after sampling, without acquiring a temperature lock here. */
     uint32_t binding_revision = ts_temp_auto_binding_revision();
+    if (ramp_only && (fan->auto_binding_revision != binding_revision ||
+        (sample->binding_revision && sample->binding_revision != binding_revision))) {
+        cancel_pwm_ramp(fan);
+        fan->rise_last_ms = 0;
+        return ESP_OK;
+    }
     if (fan->auto_binding_revision != 0 && fan->auto_binding_revision != binding_revision) {
         bool guard_active = fan->guard_active;
         reset_adaptive_auto_state(fan);
@@ -463,14 +626,13 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
     int64_t guard_age_ms = now_ms - sample->guard_timestamp_ms;
     bool guard_valid = current_binding && sample->guard_timestamp_ms > 0 &&
                        guard_age_ms >= 0 && guard_age_ms < TS_TEMP_AUTO_STALE_MS &&
-                       sample->guard_timestamp_ms >= fan->auto_report_ms;
+                       sample->guard_timestamp_ms >= fan->auto_input_ms;
     bool valid = current_binding && sample->result == TS_TEMP_AUTO_VALID && sample->timestamp_ms > 0 &&
                  sample_age_ms >= 0 && sample_age_ms < TS_TEMP_AUTO_STALE_MS &&
-                 sample->timestamp_ms >= fan->auto_report_ms;
+                 sample->timestamp_ms >= fan->auto_input_ms;
     bool was_stale = fan->temp_stale;
     bool was_guard = fan->guard_active;
     bool recovered_from_stale = fan->auto_state == TS_FAN_AUTO_STATE_STALE;
-    uint8_t old_duty = fan->current_duty;
     int64_t max_poll_gap_ms = 2LL * CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS;
     if (max_poll_gap_ms > TS_TEMP_AUTO_STALE_MS) max_poll_gap_ms = TS_TEMP_AUTO_STALE_MS;
     /* Faster polling must not turn a normal producer interval into a missing report. */
@@ -491,14 +653,14 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
             report_gap |= previous > 0 && current - previous > max_report_gap_ms;
         }
     }
-    new_report = valid && new_report;
+    new_report = valid && new_report && !ramp_only;
     update_guard_observation(fan, sample, guard_valid, valid, new_report, report_gap,
                              now_ms, max_poll_gap_ms, max_report_gap_ms);
 
     fan->temp_stale = !valid;
+    if (valid) fan->auto_input_ms = sample->timestamp_ms;
     bool slope_valid = false;
     if (new_report) {
-        fan->auto_report_ms = sample->timestamp_ms;
         memcpy(fan->auto_reports_ms, sample->reports_ms, sizeof(fan->auto_reports_ms));
         fan->temperature = sample->value;
         fan->control_temperature = sample->value;
@@ -512,12 +674,13 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
         TS_LOGI(TAG, "AUTO input t=%lld binding=%lu read=%d report=%lld age=%lld stale=%d guard=%d duty=%u",
                 (long long)now_ms, (unsigned long)binding_revision, sample->result,
                 (long long)sample->timestamp_ms, sample->timestamp_ms > 0 ? (long long)sample_age_ms : -1LL,
-                fan->temp_stale, fan->guard_active, old_duty);
+                fan->temp_stale, fan->guard_active, fan->current_duty);
     }
     if (fan->guard_active) {
         fan->auto_state = TS_FAN_AUTO_STATE_GUARD;
         fan->auto_resume_pending = false;
         fan->response_observing = false;
+        fan->rise_last_ms = 0;
         fan->auto_fall_credit = 0.0f;
         fan->target_duty = 100;
         fan->predicted_temperature = fan->guard_temperature;
@@ -526,26 +689,49 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
     }
 
     if (!valid) {
-        int64_t last_age_ms = now_ms - fan->auto_report_ms;
-        /* A missed read gives no new rate or temperature evidence. A genuine
-         * loss or a different binding must never extend the original deadline. */
-        fan->last_auto_update_ms = now_ms;
+        int64_t last_age_ms = now_ms - fan->auto_input_ms;
+        /* Hold the confirmed output without consuming the ramp or earning PWM
+         * time. A failed read never renews the last verified report's deadline. */
+        fan->pwm_ramp_calc_us = now_us;
+        if (!ramp_only) fan->last_auto_update_ms = now_ms;
         fan->response_observing = false;
+        fan->rise_last_ms = 0;
         if (s_auto_temp_enabled && fan->duty_valid && !recovered_from_stale &&
-            fan->auto_report_ms > 0 && last_age_ms >= 0 && last_age_ms < TS_TEMP_AUTO_STALE_MS) {
+            fan->auto_input_ms > 0 && last_age_ms >= 0 && last_age_ms < TS_TEMP_AUTO_STALE_MS) {
             return ESP_OK;
         }
         if (!recovered_from_stale) {
             TS_LOGI(TAG, "AUTO fallback t=%lld binding=%lu read=%d last_report=%lld last_age=%lld duty=%u target=%u",
                     (long long)now_ms, (unsigned long)binding_revision, sample->result,
-                    (long long)fan->auto_report_ms, fan->auto_report_ms > 0 ? (long long)last_age_ms : -1LL,
-                    old_duty, FAN_AUTO_STALE_DUTY);
+                    (long long)fan->auto_input_ms, fan->auto_input_ms > 0 ? (long long)last_age_ms : -1LL,
+                    fan->current_duty, FAN_AUTO_STALE_DUTY);
         }
         fan->auto_state = TS_FAN_AUTO_STATE_STALE;
         fan->auto_fall_credit = 0.0f;
+        fan->last_auto_update_ms = now_ms;
         fan->target_duty = FAN_AUTO_STALE_DUTY;
         fan->predicted_temperature = fan->control_temperature;
         return update_pwm(fan, FAN_AUTO_STALE_DUTY);
+    }
+
+    if (ramp_only) {
+        /* The microstep timer observes input health and protection. Only the
+         * regular control tick recalculates the demand or learns from a report. */
+        if (binding_revision != ts_temp_auto_binding_revision() ||
+            (fan->pwm_ramp_goal < fan->applied_raw &&
+             sample->guard_value > FAN_AUTO_GUARD_RELEASE_TEMP)) {
+            cancel_pwm_ramp(fan);
+            fan->rise_last_ms = 0;
+            return ESP_OK;
+        }
+        uint16_t before = fan->applied_raw;
+        esp_err_t ret = step_pwm_ramp(fan, false);
+        if (ret == ESP_OK) {
+            note_native_auto_write(fan, before, fan->slope_c_per_min, fan->auto_ramp_slope_valid, now_ms);
+        } else {
+            fan->rise_last_ms = 0;
+        }
+        return ret;
     }
 
     if (!new_report && !fan->auto_resume_pending) {
@@ -599,6 +785,8 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
 
     bool allow_down = (guard_temp <= FAN_AUTO_GUARD_RELEASE_TEMP) &&
                       (!slope_valid || fan->slope_c_per_min <= 0.0f);
+    if (!allow_down && fan->pwm_ramp_active && fan->pwm_ramp_goal < fan->applied_raw)
+        cancel_pwm_ramp(fan);
     if (target < fan->current_duty && !allow_down && !recovered_from_stale) {
         target = fan->current_duty;
     }
@@ -610,15 +798,24 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
         target = apply_auto_rate_limit(fan, target, allow_down, now_ms);
     }
     fan->target_duty = target;
-    esp_err_t ret = update_pwm(fan, target);
-    if (ret == ESP_OK) fan->auto_resume_pending = false;
-
-    if (ret == ESP_OK && !fan->response_observing && slope_valid &&
-        target >= old_duty + FAN_AUTO_RESPONSE_DUTY_DELTA) {
-        fan->response_observing = true;
-        fan->response_until_ms = now_ms + FAN_AUTO_RESPONSE_WINDOW_MS;
-        fan->response_slope_before = fan->slope_c_per_min;
+    bool direct = fan->auto_state == TS_FAN_AUTO_STATE_GUARD ||
+                  recovered_from_stale || fan->auto_resume_pending;
+    uint16_t before = fan->applied_raw;
+    fan->auto_ramp_slope_valid = slope_valid;
+    bool hold = !direct && !allow_down && fan_duty_to_raw(fan, target) < before;
+    esp_err_t ret;
+    if (hold) {
+        cancel_pwm_ramp(fan);
+        /* Recover HAL output validity without requesting any less airflow. */
+        ret = fan->fault ? write_pwm_raw(fan, before) : ESP_OK;
+    } else {
+        ret = apply_native_pwm(fan, target, direct);
     }
+    if (ret == ESP_OK) {
+        fan->auto_resume_pending = false;
+        if (!direct) note_native_auto_write(fan, before, fan->slope_c_per_min, slope_valid, now_ms);
+    }
+    if (ret != ESP_OK || direct) fan->rise_last_ms = 0;
 
     return ret;
 }
@@ -626,7 +823,8 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
 static esp_err_t apply_auto_immediate(fan_instance_t *fan, const ts_temp_auto_sample_t *sample)
 {
     reset_adaptive_auto_state(fan);
-    return apply_adaptive_auto(fan, sample);
+    fan->auto_resume_pending = true;
+    return apply_adaptive_auto(fan, sample, false);
 }
 
 /**
@@ -677,6 +875,7 @@ static esp_err_t apply_curve_with_hysteresis(fan_instance_t *fan, uint8_t fan_id
 
 static esp_err_t update_pwm(fan_instance_t *fan, uint8_t duty)
 {
+    cancel_pwm_ramp(fan);
     if (!fan->pwm) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -691,17 +890,14 @@ static esp_err_t update_pwm(fan_instance_t *fan, uint8_t duty)
     uint8_t actual = fan->config.invert_pwm ? (100 - duty) : duty;
     
     esp_err_t ret = ts_pwm_set_duty(fan->pwm, (float)actual);
-    if (ret == ESP_OK) {
-        fan->current_duty = duty;
-        fan->duty_valid = true;
-        fan->fault = false;
-    } else {
-        if (fan->mode == TS_FAN_MODE_AUTO && !fan->fault) {
+    bool was_fault = fan->fault;
+    record_pwm_write(fan, fan_duty_to_raw(fan, duty), ret);
+    if (ret != ESP_OK) {
+        if (fan->mode == TS_FAN_MODE_AUTO && !was_fault) {
             TS_LOGW(TAG, "AUTO PWM t=%lld target=%u previous=%u valid=%d guard=%d err=%d",
                     (long long)(esp_timer_get_time() / 1000), duty, fan->current_duty,
                     fan->duty_valid, fan->guard_active, (int)ret);
         }
-        fan->fault = true;
     }
 
     return ret;
@@ -710,6 +906,35 @@ static esp_err_t update_pwm(fan_instance_t *fan, uint8_t duty)
 /*===========================================================================*/
 /*                          Timer Callback                                    */
 /*===========================================================================*/
+
+static void fan_pwm_ramp_callback(void *arg)
+{
+    (void)arg;
+    if (!s_pwm_ramp_ready) return;
+    ts_temp_auto_sample_t sample = {0};
+    bool sampled = false;
+    for (unsigned i = 0; i < TS_FAN_MAX; ++i) {
+        if (!fan_lock(i)) continue;
+        fan_instance_t *fan = &s_fans[i];
+        if (fan->initialized && fan->pwm_ramp_active && !sampled) {
+            /* Read outside the fan lock, once per active tick. */
+            fan_unlock(i);
+            ts_temp_read_auto_binding(&sample);
+            sampled = true;
+            if (!fan_lock(i)) continue;
+        }
+        if (fan->initialized && fan->pwm_ramp_active) {
+            if (!fan->enabled || fan->mode != TS_FAN_MODE_AUTO ||
+                !s_auto_temp_enabled || fan->guard_active || fan->fault) {
+                cancel_pwm_ramp(fan);
+                fan->rise_last_ms = 0;
+            } else {
+                apply_adaptive_auto(fan, &sample, true);
+            }
+        }
+        fan_unlock(i);
+    }
+}
 
 static void fan_update_callback(void *arg)
 {
@@ -767,7 +992,7 @@ static void fan_update_callback(void *arg)
             break;
             
         case TS_FAN_MODE_AUTO:
-            apply_adaptive_auto(fan, &auto_sample);
+            apply_adaptive_auto(fan, &auto_sample, false);
             break;
             
         case TS_FAN_MODE_CURVE:
@@ -830,6 +1055,18 @@ esp_err_t ts_fan_init(void)
     esp_timer_start_periodic(s_update_timer, 1000000);  // 1 秒
 #endif
     
+    const esp_timer_create_args_t ramp_args = {
+        .callback = fan_pwm_ramp_callback,
+        .name = "fan_pwm_ramp",
+        .skip_unhandled_events = true,
+    };
+    esp_err_t ramp_ret = esp_timer_create(&ramp_args, &s_pwm_ramp_timer);
+    if (ramp_ret == ESP_OK)
+        ramp_ret = esp_timer_start_periodic(s_pwm_ramp_timer, FAN_PWM_STEP_US);
+    s_pwm_ramp_ready = ramp_ret == ESP_OK;
+    if (!s_pwm_ramp_ready)
+        TS_LOGW(TAG, "PWM microsteps unavailable (%s)", esp_err_to_name(ramp_ret));
+
     /* 订阅温度更新事件 */
     esp_err_t ret = ts_event_register(
         TS_EVENT_BASE_TEMP,
@@ -860,6 +1097,13 @@ esp_err_t ts_fan_deinit(void)
         s_temp_event_handle = NULL;
     }
     
+    s_pwm_ramp_ready = false;
+    if (s_pwm_ramp_timer) {
+        esp_timer_stop(s_pwm_ramp_timer);
+        esp_timer_delete(s_pwm_ramp_timer);
+        s_pwm_ramp_timer = NULL;
+    }
+
     if (s_update_timer) {
         esp_timer_stop(s_update_timer);
         esp_timer_delete(s_update_timer);
@@ -935,6 +1179,7 @@ esp_err_t ts_fan_configure(ts_fan_id_t fan, const ts_fan_config_t *config)
     if (!fan_lock(fan)) return ESP_ERR_INVALID_STATE;
     fan_instance_t *f = &s_fans[fan];
     f->config = *config;
+    cancel_pwm_ramp(f);
     f->duty_valid = false;
     
     // 创建 PWM 句柄
@@ -948,7 +1193,7 @@ esp_err_t ts_fan_configure(ts_fan_id_t fan, const ts_fan_config_t *config)
     // 配置 PWM (25kHz PC 风扇标准)
     ts_pwm_config_t pwm_cfg = {
         .frequency = 25000,
-        .resolution_bits = 10,
+        .resolution_bits = FAN_PWM_RESOLUTION_BITS,
         .timer = TS_PWM_TIMER_AUTO,
         .invert = config->invert_pwm,
         .initial_duty = 0.0f
@@ -1018,6 +1263,7 @@ esp_err_t ts_fan_set_mode(ts_fan_id_t fan, ts_fan_mode_t mode)
     }
     
     ts_fan_mode_t old_mode = s_fans[fan].mode;
+    if (old_mode != mode) cancel_pwm_ramp(&s_fans[fan]);
     s_fans[fan].mode = mode;
     esp_err_t ret = ESP_OK;
     
@@ -1154,6 +1400,7 @@ esp_err_t ts_fan_set_curve(ts_fan_id_t fan, const ts_fan_curve_point_t *curve, u
     if (!fan_lock(fan)) return ESP_ERR_INVALID_STATE;
     // 复制曲线点
     memcpy(s_fans[fan].config.curve, curve, points * sizeof(ts_fan_curve_point_t));
+    cancel_pwm_ramp(&s_fans[fan]);
     s_fans[fan].config.curve_points = points;
     
     // 按温度排序（冒泡）
@@ -1206,6 +1453,7 @@ esp_err_t ts_fan_set_limits(ts_fan_id_t fan, uint8_t min_duty, uint8_t max_duty)
     }
     
     if (!fan_lock(fan)) return ESP_ERR_INVALID_STATE;
+    cancel_pwm_ramp(&s_fans[fan]);
     s_fans[fan].config.min_duty = min_duty;
     s_fans[fan].config.max_duty = max_duty;
     
@@ -1233,6 +1481,8 @@ esp_err_t ts_fan_get_status(ts_fan_id_t fan, ts_fan_status_t *status)
     /* Status reads never mutate the requested setting or the last output. */
     status->mode = f->mode;
     status->duty_percent = f->current_duty;
+    status->applied_duty_pp = fan_raw_to_duty(f->applied_raw);
+    status->ramp_active = f->pwm_ramp_active;
     status->duty_valid = f->duty_valid;
     status->target_duty = f->target_duty;
     status->rpm = f->rpm;
@@ -1470,7 +1720,7 @@ esp_err_t ts_fan_load_config(void)
                cfg.curve_points * sizeof(ts_fan_curve_point_t));
         
         if (s_fans[i].mode == TS_FAN_MODE_AUTO && s_fans[i].pwm) {
-            ret = apply_adaptive_auto(&s_fans[i], &auto_sample);
+            ret = apply_adaptive_auto(&s_fans[i], &auto_sample, false);
         } else if (s_fans[i].mode == TS_FAN_MODE_MANUAL && s_fans[i].pwm) {
             ret = update_pwm(&s_fans[i], cfg.duty);
         } else if (s_fans[i].mode == TS_FAN_MODE_OFF && s_fans[i].pwm) {
