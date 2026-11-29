@@ -16,7 +16,7 @@ esp_err_t ts_cert_get_snapshot(bool require_ca,ts_cert_snapshot_t *out) {
     out->generation=stored_generation;snprintf(out->certificate_sha256,65,"certificate-%u",stored_generation);++allocations;return ESP_OK;
 }
 void ts_cert_free_snapshot(ts_cert_snapshot_t *s) {if(s->key)--allocations;free(s->key);free(s->certificate);free(s->ca);memset(s,0,sizeof(*s));}
-int httpd_ssl_start(httpd_handle_t *h,httpd_ssl_config_t *c) {(void)c;++starts;inside_start=true;while(block_start)usleep(1000);inside_start=false;if(start_error)return start_error;*h=(void *)1;return ESP_OK;}
+int httpd_ssl_start(httpd_handle_t *h,httpd_ssl_config_t *c) {assert(c->httpd.open_fn==session_open);++starts;inside_start=true;while(block_start)usleep(1000);inside_start=false;if(start_error)return start_error;*h=(void *)1;return ESP_OK;}
 int httpd_ssl_stop(httpd_handle_t h) {assert(h);++stops;return stop_error;}
 int httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *u) {(void)u;assert(h);++registrations;return uri_error;}
 static void candidate(void) {
