@@ -88,7 +88,7 @@ body::before{background-image:linear-gradient(to bottom,var(--page-bg),transpare
 code,pre,kbd,samp{font-family:var(--mono)}
 
 /* ===== 文字角色 ===== */
-.t-title{font-size:26px;line-height:32px;font-weight:600;letter-spacing:-.4px}
+.t-title{font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.3px}
 .t-section{font-size:15px;line-height:20px;font-weight:600;letter-spacing:-.2px}
 .t-body{font-size:14px;line-height:20px;font-weight:400}
 .t-note{font-size:12px;line-height:16px;font-weight:400;color:var(--ink-3)}
@@ -804,6 +804,10 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .fan-temp-wrap{display:inline-flex;align-items:center;gap:4px}
 .fan-temp-wrap .field{width:64px}
 .terminal-logs-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.terminal-logs-filters .log-kw{flex:1 1 160px;min-width:160px}
+.terminal-logs-filters .log-auto{display:flex;gap:6px;align-items:center;white-space:nowrap}
+@media (max-width:960px){.kv-grid.k4{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){#terminal-logs-modal .sf .inl{margin-right:0!important;justify-content:center}}
 .orphan-card{width:min(300px,100%);background:rgba(255,149,0,.10)}
 .page-error{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:48px 24px;text-align:center}
 .terminal-error{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;width:100%;padding:32px 20px;text-align:center;color:#e6e6ef}

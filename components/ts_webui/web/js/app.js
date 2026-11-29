@@ -12948,8 +12948,8 @@ async function loadTerminalPage() {
                     <option value="4">DEBUG+</option>
                 </select>
                 <input type="text" class="field" id="modal-log-tag-filter" placeholder="${t('common.filterTag')}" aria-label="${t('common.filterTag')}" style="width:150px" onkeyup="debounceRenderModalLogs()">
-                <input type="text" class="field" id="modal-log-keyword-filter" placeholder="${t('common.searchLogs')}" aria-label="${t('common.searchLogs')}" style="flex:1;min-width:0" onkeyup="debounceRenderModalLogs()">
-                <label style="display:flex;gap:6px;align-items:center;margin-left:8px"><input type="checkbox" class="switch" role="switch" id="modal-log-auto-scroll" checked><span class="t-label">${t('terminal.autoScroll')}</span></label>
+                <input type="text" class="field log-kw" id="modal-log-keyword-filter" placeholder="${t('common.searchLogs')}" aria-label="${t('common.searchLogs')}" onkeyup="debounceRenderModalLogs()">
+                <label class="log-auto"><input type="checkbox" class="switch" role="switch" id="modal-log-auto-scroll" checked><span class="t-label">${t('terminal.autoScroll')}</span></label>
             </div>
             <div class="term logv" id="modal-log-container"><div class="log-empty">${t('terminal.waitingLogs')}</div></div>`,
             `<span class="inl" style="margin-right:auto"><span id="modal-ws-status" class="ws-status connecting" title="${t('common.wsStatus')}"></span><span id="modal-log-stats" class="t-note"></span></span><button class="btn lg" onclick="loadModalHistoryLogs()"><svg class="i"><use href="#ri-refresh-line"/></svg>${t('common.refreshLogs')}</button><button class="btn lg" onclick="clearModalLogs()">${t('common.clearLogs')}</button><button class="btn lg primary" onclick="closeTerminalLogsModal()">${t('common.close')}</button>`)}</div>
