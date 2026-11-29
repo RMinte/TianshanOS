@@ -142,16 +142,18 @@ class PolicyTests(unittest.TestCase):
 
     def test_preflight_outputs_existing_release_for_the_upload_route(self):
         from unittest.mock import patch
+        version = (ROOT / 'version.txt').read_text().strip()
+        tag = f'v{version}'
         for existing in (True,False):
             with self.subTest(existing=existing),tempfile.TemporaryDirectory() as folder:
                 output=Path(folder)/'outputs'
                 env={'GITHUB_EVENT_NAME':'push','GITHUB_REF':'refs/heads/main',
-                     'BUILD_VERSION':'0.6.5+fixture','BUILD_COMMIT':'new',
+                     'BUILD_VERSION':f'{version}+fixture','BUILD_COMMIT':'new',
                      'GITHUB_REPOSITORY':profile.UPSTREAM,'GITHUB_OUTPUT':str(output)}
                 with patch.dict(os.environ,env),patch.object(release,'validate_security_artifacts',return_value={'version':env['BUILD_VERSION']}),patch.object(release.subprocess,'check_output',return_value='new\n'),patch.object(release,'prepare_release',return_value=(existing,'fixture',existing)),patch.object(release,'advance_tag') as advance:
                     release.main()
-                self.assertEqual(output.read_text(),f'tag=v0.6.5\nexisting_release={str(existing).lower()}\n')
-                if existing:advance.assert_called_once_with(profile.UPSTREAM,'v0.6.5','new')
+                self.assertEqual(output.read_text(),f'tag={tag}\nexisting_release={str(existing).lower()}\n')
+                if existing:advance.assert_called_once_with(profile.UPSTREAM,tag,'new')
                 else:advance.assert_not_called()
 
     def test_main_new_release_allows_absent_tag_but_refuses_wrong_commit(self):
