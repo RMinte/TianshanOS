@@ -63,6 +63,11 @@ static cJSON *status_to_json(ts_fan_id_t fan_id, const ts_fan_status_t *status)
     cJSON_AddBoolToObject(obj, "duty_valid", status->duty_valid);
     if (status->duty_valid) cJSON_AddNumberToObject(obj, "duty", status->duty_percent);
     else cJSON_AddNullToObject(obj, "duty");
+    if (status->duty_valid && !status->fault)
+        cJSON_AddNumberToObject(obj, "applied_duty_pp", status->applied_duty_pp);
+    else
+        cJSON_AddNullToObject(obj, "applied_duty_pp");
+    cJSON_AddBoolToObject(obj, "ramp_active", status->ramp_active);
     cJSON_AddNumberToObject(obj, "target_duty", status->target_duty);
     cJSON_AddNumberToObject(obj, "rpm", status->rpm);
     cJSON_AddNumberToObject(obj, "temperature", status->temp / 10.0);

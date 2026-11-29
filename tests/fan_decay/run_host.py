@@ -15,7 +15,7 @@ source = args.source.read_text()
 
 
 def function(name):
-    match = re.search(r'^(?:static )?(?:float|void|bool|uint8_t|esp_err_t) '
+    match = re.search(r'^(?:static )?(?:float|void|bool|uint8_t|uint16_t|esp_err_t) '
                       + name + r'\([^;]*?\)\n\{', source, re.M)
     assert match, name
     return source[match.start():source.index('\n}', match.start()) + 2]
@@ -23,7 +23,8 @@ def function(name):
 
 with tempfile.TemporaryDirectory(prefix='ts-fan-decay-') as tmp:
     out = Path(tmp)
-    start = source.index('#define FAN_AUTO_GUARD_TEMP ')
+    slew_impl = 'FAN_PWM_RESOLUTION_BITS' in source
+    start = source.index('#define FAN_PWM_RESOLUTION_BITS' if slew_impl else '#define FAN_AUTO_GUARD_TEMP ')
     end = source.index('/*===========================================================================*/', source.index('typedef struct {'))
     (out / 'fan_types.inc').write_text(source[start:end])
     names = ['calc_duty_from_curve', 'clamp_float', 'apply_duty_limits',
@@ -40,6 +41,14 @@ with tempfile.TemporaryDirectory(prefix='ts-fan-decay-') as tmp:
         names[:0] = ['fan_lock', 'fan_unlock']
     if 'static void update_guard_observation(' in source:
         names.insert(names.index('apply_adaptive_auto'), 'update_guard_observation')
+    if slew_impl:
+        names[names.index('reset_adaptive_auto_state'):names.index('reset_adaptive_auto_state')] = [
+            'fan_duty_to_raw', 'fan_raw_to_duty', 'fan_raw_to_percent', 'cancel_pwm_ramp', 'record_pwm_write', 'write_pwm_raw', 'set_pwm_ramp', 'step_pwm_ramp', 'apply_native_pwm']
+        names.insert(names.index('apply_adaptive_auto'), 'note_native_auto_write')
+        ramp_helpers = ['fan_pwm_ramp_callback']
+        if 'static bool pwm_ramp_sample_allows_step(' in source:
+            ramp_helpers.insert(0, 'pwm_ramp_sample_allows_step')
+        names[names.index('fan_update_callback'):names.index('fan_update_callback')] = ramp_helpers
     core = '\n\n'.join(function(name) for name in names)
     # Observe the demand BEFORE the production permission and slew rules.
     needle = '    bool allow_down = (guard_temp <= FAN_AUTO_GUARD_RELEASE_TEMP)'
@@ -49,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix='ts-fan-decay-') as tmp:
     exe = out / 'decay'
     subprocess.run(['cc', '-std=c11', '-pthread', '-g', '-Wall', '-Wextra',
                     '-Wno-unused-function', '-Wno-unused-parameter',
-                    '-fsanitize=address,undefined', '-DBOUND_AUTO=' + str(int(bound_auto)), '-I' + str(ROOT / 'tests/fan_monitor/stubs'),
+                    '-fsanitize=address,undefined', '-DBOUND_AUTO=' + str(int(bound_auto)), '-DSLEW_IMPL=' + str(int(slew_impl)), '-I' + str(ROOT / 'tests/fan_monitor/stubs'),
                     '-I' + str(ROOT / 'components/ts_drivers/include'), '-I' + tmp,
                     str(ROOT / 'tests/fan_decay/test_decay.c'), '-lm', '-o', str(exe)], check=True)
     args.csv.parent.mkdir(parents=True, exist_ok=True)

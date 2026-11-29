@@ -23,13 +23,13 @@ def structs(source):
 def functions(source, names):
     parts = []
     for name in names:
-        match = re.search(r'^(?:static )?(?:int64_t|float|void|bool|int16_t|uint8_t|uint32_t|esp_err_t) '
+        match = re.search(r'^(?:static )?(?:int64_t|float|void|bool|int16_t|uint8_t|uint16_t|uint32_t|esp_err_t) '
                           + name + r'\([^;]*?\)\n\{', source, re.M)
         assert match, name
         parts.append(source[match.start():source.index('\n}', match.start()) + 2])
     return '\n\n'.join(parts)
 
-start = fan.index('#define FAN_AUTO_GUARD_TEMP ')
+start = fan.index('#define FAN_PWM_RESOLUTION_BITS')
 out.joinpath('fan_types.inc').write_text(
     fan[start:fan.index('/*===========================================================================*/', start)] + structs(fan))
 out.joinpath('temp_types.inc').write_text(structs(temp))
@@ -44,17 +44,21 @@ out.joinpath('temp_core.inc').write_text(functions(temp, [
     'ts_temp_auto_binding_end_commit', 'ts_temp_read_auto_binding']))
 fan_core = functions(fan, [
     'fan_lock', 'fan_unlock', 'calc_duty_from_curve', 'clamp_float', 'apply_duty_limits', 'is_temp_data_basic_valid',
+    'fan_duty_to_raw', 'fan_raw_to_duty', 'fan_raw_to_percent', 'cancel_pwm_ramp', 'record_pwm_write', 'write_pwm_raw', 'set_pwm_ramp', 'step_pwm_ramp', 'apply_native_pwm',
     'reset_adaptive_auto_state',
     'record_auto_temp_sample', 'calculate_auto_slope', 'apply_auto_rate_limit',
-    'update_response_learning', 'update_guard_observation', 'apply_adaptive_auto', 'apply_curve_with_hysteresis',
-    'update_pwm', 'fan_update_callback', 'ts_fan_get_status'])
+    'update_response_learning', 'note_native_auto_write', 'update_guard_observation', 'apply_adaptive_auto', 'apply_curve_with_hysteresis',
+    'update_pwm', 'fan_pwm_ramp_callback', 'fan_update_callback', 'ts_fan_get_status'])
 needle = '    uint32_t binding_revision = ts_temp_auto_binding_revision();'
 assert fan_core.count(needle) == 1
 out.joinpath('fan_core.inc').write_text(fan_core.replace(
     needle, needle + '\n    test_after_auto_binding_read();'))
 PY
 
-cc -std=c11 -pthread -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
-    -fsanitize=address,undefined -Itests/fan_monitor/stubs \
-    -Icomponents/ts_drivers/include -I"$build" tests/fan_monitor/test_monitor.c -o "$build/monitor"
-"$build/monitor"
+for period_ms in 1000 60000; do
+    cc -std=c11 -pthread -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
+        -fsanitize=address,undefined -DCONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS="$period_ms" \
+        -Itests/fan_monitor/stubs -Icomponents/ts_drivers/include -I"$build" \
+        tests/fan_monitor/test_monitor.c -o "$build/monitor"
+    "$build/monitor"
+done
