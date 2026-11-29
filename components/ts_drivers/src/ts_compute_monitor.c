@@ -31,6 +31,8 @@
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
+#include "esp_heap_caps.h"
 #include "freertos/semphr.h"
 #include <string.h>
 #include <stdlib.h>
@@ -419,13 +421,19 @@ static esp_err_t start_monitor(void)
     
     /* 创建监控任务 */
     TaskHandle_t task = NULL;
-    BaseType_t ret = xTaskCreate(
+#ifdef CONFIG_TS_LOG_OUTPUT_FILE
+    const uint32_t stack_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+#else
+    const uint32_t stack_caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+#endif
+    BaseType_t ret = xTaskCreateWithCaps(
         compute_monitor_task,
         "compute_monitor",
         s_ctx->config.task_stack_size,
         s_ctx,
         s_ctx->config.task_priority,
-        &task
+        &task,
+        stack_caps
     );
     
     if (ret != pdPASS) {
@@ -459,7 +467,11 @@ static esp_err_t stop_monitor(void)
     while (xSemaphoreTake(s_ctx->exit_done, portMAX_DELAY) != pdTRUE) {}
     /* The worker's last context access is its mutex release after signalling. */
     xSemaphoreTake(s_ctx->data_mutex, portMAX_DELAY);
+    TaskHandle_t task = s_ctx->task_handle;
     s_ctx->task_handle = NULL;
+    xSemaphoreGive(s_ctx->data_mutex);
+    if (task) vTaskDeleteWithCaps(task);
+    xSemaphoreTake(s_ctx->data_mutex, portMAX_DELAY);
     s_ctx->running = false;
     xSemaphoreGive(s_ctx->data_mutex);
     set_status(TS_COMPUTE_STATUS_INITIALIZED);
@@ -1101,5 +1113,5 @@ static void compute_monitor_task(void *arg)
     xSemaphoreTake(ctx->data_mutex, portMAX_DELAY);
     xSemaphoreGive(ctx->exit_done);
     xSemaphoreGive(ctx->data_mutex); /* Last context access. */
-    vTaskDelete(NULL);
+    vTaskSuspend(NULL);
 }

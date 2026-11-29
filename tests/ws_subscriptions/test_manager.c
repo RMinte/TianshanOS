@@ -51,6 +51,18 @@ int xTaskCreate(void(*fn)(void*),const char*n,unsigned stack,void*a,unsigned p,T
 void xTaskNotifyGive(TaskHandle_t t) {assert(t==(void*)2);notifications++;}
 unsigned ulTaskNotifyTake(int clear,TickType_t ticks) {(void)clear;(void)ticks;assert(wait_hook);wait_hook();unsigned n=notifications;notifications=0;return n;}
 void vTaskDelete(TaskHandle_t t) {(void)t;}
+static eTaskState worker_state;
+static bool delay_suspend;
+static unsigned reaped_workers;
+int xTaskCreateWithCaps(void(*fn)(void*),const char *n,unsigned stack,void *a,unsigned p,TaskHandle_t *out,unsigned caps) {
+ assert(caps==(MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
+ worker_state=eRunning;return xTaskCreate(fn,n,stack,a,p,out);
+}
+eTaskState eTaskGetState(TaskHandle_t task) {assert(task==(void*)2);return worker_state;}
+void vTaskSuspend(TaskHandle_t task) {assert(!task&&current==(void*)2);if(!delay_suspend)worker_state=eSuspended;}
+void vTaskDeleteWithCaps(TaskHandle_t task) {
+ assert(task==(void*)2&&current!=task&&worker_state==eSuspended);++reaped_workers;worker_state=eRunning;
+}
 void vTaskDelay(TickType_t t) {test_now+=(int64_t)t*1000;if(delay_hook)delay_hook();}
 int httpd_ws_get_fd_info(httpd_handle_t h,int fd) {(void)h;(void)fd;return HTTPD_WS_CLIENT_WEBSOCKET;}
 int httpd_ws_send_frame_async(httpd_handle_t h,int fd,httpd_ws_frame_t*f) {(void)h;assert(fd>=0&&fd<32);frames[fd]++;sent_fd=fd;if(sent_hook && !send_fail && send_fail_fd!=fd)sent_hook(f);memcpy(payloads[fd],f->payload,f->len);payloads[fd][f->len]=0;return send_fail || send_fail_fd==fd?ESP_FAIL:0;}
@@ -146,8 +158,16 @@ int main(void) {
  j=cJSON_CreateObject();uint64_t dropped=s_stats.event_dropped;for(int i=0;i<EVENT_SLOTS+1;i++)ts_ws_broadcast_to_topic("config.pack.validated",j);assert(s_stats.event_dropped==dropped+1);cJSON_Delete(j);
  for(int i=0;i<EVENT_SLOTS;i++){run_batch();pump();}stop();assert(!live_allocations);
  puts("PASS T23: bounded event FIFO full is counted, accepted results remain ordered");
+ start();
+ unsigned reaped_before=reaped_workers;delay_suspend=true;delay_hook=worker_exit;
+ assert(ts_ws_subscriptions_deinit()==ESP_ERR_TIMEOUT);delay_hook=NULL;
+ assert(!s_worker&&s_worker_reap==(void*)2&&reaped_workers==reaped_before);
+ unsigned notified=notifications;ts_ws_subscriptions_wake();assert(notifications==notified);
+ delay_suspend=false;worker_state=eSuspended;stop();assert(reaped_workers==reaped_before+1&&!s_worker_reap);
+ puts("PASS worker retirement disarms notifications, waits for suspension, and reaps once on retry");
+ reaped_before=reaped_workers;
  assert(ts_ws_transport_start((void*)11,closed)==0);task_fail=true;assert(ts_ws_subscriptions_init()==ESP_ERR_NO_MEM);task_fail=false;assert(s_state==OFF);
- test_event_registers=0;test_event_fail_at=2;assert(ts_ws_subscriptions_init()==ESP_ERR_NO_MEM);test_event_fail_at=0;assert(s_state==OFF);assert(ts_ws_subscriptions_init()==0);stop();assert(!live_allocations);
+ test_event_registers=0;test_event_fail_at=2;assert(ts_ws_subscriptions_init()==ESP_ERR_NO_MEM);test_event_fail_at=0;assert(s_state==OFF&&reaped_workers==reaped_before);assert(ts_ws_subscriptions_init()==0);stop();assert(!live_allocations);
  puts("PASS T26: task and partial handler registration rollback permit retry");
  start();cancel_peer=open_peer(1);notifications=0;wait_hook=wake_at_wait;current=(void*)2;worker_fn(NULL);current=(void*)1;assert(!s_worker);stop();assert(!live_allocations);
  puts("PASS T29 T33: repeated lifecycle and notification at wait boundary");

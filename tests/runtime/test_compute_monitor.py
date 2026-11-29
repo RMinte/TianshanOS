@@ -1,12 +1,12 @@
 """Actual legacy monitor lifecycle; HTTP/WS/NVS/temperature outputs stay local."""
 from pathlib import Path
 import re
-from test_console_lifecycle import RTOS, body, run_native, IDF
+from test_console_lifecycle import RTOS, EXTERNAL_STACK_TASKS, body, run_native, IDF
 
 path = 'components/ts_drivers/src/ts_compute_monitor.c'
 # Lifetime belongs to each fixture TaskHandle, including overlapping generations.
 assert RTOS.count('int held;} *TaskHandle_t;') == 1
-code = RTOS.replace('int held;} *TaskHandle_t;', 'int held;atomic_bool deleted;} *TaskHandle_t;') + r'''
+code = RTOS.replace('int held;} *TaskHandle_t;', 'int held;atomic_bool deleted;} *TaskHandle_t;') + EXTERNAL_STACK_TASKS + r'''
 #include "ts_compute_monitor.h"
 #include "cJSON.h"
 #include "ts_http_fetch.h"
@@ -42,7 +42,7 @@ typedef struct fixture_ws {ws_callback_t callback;void *arg;pthread_t thread;boo
 static SemaphoreHandle_t init_entered,init_release,entry_entered,entry_release,create_entered,create_release;
 static SemaphoreHandle_t notify_entered,notify_release,cleanup_entered;
 static atomic_bool hold_notify,hold_delete;
-static SemaphoreHandle_t delete_entered,delete_release,delete_done;
+static SemaphoreHandle_t delete_entered,delete_release;
 static SemaphoreHandle_t http_entered,http_release,retry_entered,callback_entered,callback_release,tail_entered,tail_release;
 static atomic_bool hold_init,hold_entry,hold_create,hold_http,hold_callback,hold_tail,control_done;
 static atomic_int mode,http_calls,http_cleanup,ws_creates,ws_destroys,ws_alive,provider_live,provider_removals;
@@ -82,15 +82,15 @@ static void held_entry(void *arg){
  (void)arg;if(hold_entry){xSemaphoreGive(entry_entered);assert(xSemaphoreTake(entry_release,portMAX_DELAY));}
  worker_fn(worker_arg);
 }
-static int controlled_create(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,TaskHandle_t *out){
+static int controlled_create(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,TaskHandle_t *out,unsigned caps){
  worker_fn=fn;worker_arg=arg;
- int ret=xTaskCreate(held_entry,name,stack,NULL,priority,out);
+ int ret=xTaskCreateWithCaps(held_entry,name,stack,NULL,priority,out,caps);
  if(ret==pdPASS&&hold_create){xSemaphoreGive(create_entered);assert(xSemaphoreTake(create_release,portMAX_DELAY));}
  return ret;
 }
-static void worker_delete(TaskHandle_t task){
+static void worker_suspend(TaskHandle_t task){
  bool delayed=hold_delete;if(delayed){xSemaphoreGive(delete_entered);assert(xSemaphoreTake(delete_release,portMAX_DELAY));}
- current_task->deleted=true;if(delayed)xSemaphoreGive(delete_done);vTaskDelete(task);
+ current_task->deleted=true;vTaskSuspend(task);
 }
 static void *context_alloc(size_t n,size_t size){
  if(hold_init){xSemaphoreGive(init_entered);assert(xSemaphoreTake(init_release,portMAX_DELAY));}
@@ -168,18 +168,18 @@ static char *observed_print(const cJSON *json){char *s=cJSON_Print(json);int i=a
 #define cJSON_Print observed_print
 #define ts_event_post local_post
 #define TS_CALLOC_PSRAM context_alloc
-#define xTaskCreate controlled_create
+#define xTaskCreateWithCaps controlled_create
 #define xSemaphoreCreateBinary controlled_binary
 #define vTaskDelay local_delay
-#define vTaskDelete worker_delete
+#define vTaskSuspend worker_suspend
 '''
 code += re.sub(r'^#include[^\n]*\n', '', Path(path).read_text(), flags=re.M)
 code += r'''
 #undef cJSON_Print
-#undef xTaskCreate
+#undef xTaskCreateWithCaps
 #undef xSemaphoreCreateBinary
 #undef vTaskDelay
-#undef vTaskDelete
+#undef vTaskSuspend
 #define CONFIG_TS_DRIVERS_POWER_ENABLE 1
 static int ts_power_deinit(void){++other_cleanup;return ESP_OK;}
 static int ts_temp_source_deinit(void){++other_cleanup;return ESP_OK;}
@@ -266,16 +266,17 @@ int main(void){
  for(unsigned i=0;i<sizeof(signals)/sizeof(signals[0]);i++)*signals[i]=semaphore(true);
  after_binary_give=tail_gate;
 
- /* Stop has joined the last context access, but old self-delete can run later. */
- delete_entered=xSemaphoreCreateBinary();delete_release=xSemaphoreCreateBinary();delete_done=xSemaphoreCreateBinary();
+ /* A new generation cannot start before the owner reaps the old worker. */
+ delete_entered=xSemaphoreCreateBinary();delete_release=xSemaphoreCreateBinary();
  reset();mode=1;hold_delete=true;assert(ts_compute_monitor_init(NULL)==ESP_OK);assert(ts_compute_monitor_start()==ESP_OK);
- assert(xSemaphoreTake(retry_entered,portMAX_DELAY));assert(ts_compute_monitor_stop()==ESP_OK);
- assert(xSemaphoreTake(delete_entered,portMAX_DELAY));hold_delete=false;
+ assert(xSemaphoreTake(retry_entered,portMAX_DELAY));pthread_t reaper=begin_control(0);
+ assert(xSemaphoreTake(delete_entered,portMAX_DELAY));assert(!control_done);
+ assert(ts_compute_monitor_start()==ESP_ERR_NOT_FINISHED);
+ hold_delete=false;xSemaphoreGive(delete_release);assert(!pthread_join(reaper,NULL));assert(control_result==ESP_OK);
  assert(ts_compute_monitor_start()==ESP_OK);assert(xSemaphoreTake(retry_entered,portMAX_DELAY));
- xSemaphoreGive(delete_release);assert(xSemaphoreTake(delete_done,portMAX_DELAY));
  assert(ts_compute_monitor_stop()==ESP_OK);assert(ts_compute_monitor_deinit()==ESP_OK);join_workers();
- vSemaphoreDelete(delete_entered);vSemaphoreDelete(delete_release);vSemaphoreDelete(delete_done);
- puts("PASS old worker self-delete after restart does not invalidate the new notification target");
+ vSemaphoreDelete(delete_entered);vSemaphoreDelete(delete_release);
+ puts("PASS restart waits for owner-side worker reclamation");
 
  reset();ts_compute_config_t current=config(12345);
  strcpy(current.server_ip,"custom.fixture.invalid");current.server_port=23456;

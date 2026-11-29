@@ -29,7 +29,7 @@ def network_sources(output, manager, driver, network, console):
     def manager_identifiers(text):
         return re.sub(r'\bNVS_(?:NAMESPACE|KEY_\w+)\b', lambda m: 'MGR_' + m.group(), text)
     begin = manager.index('/** 事件回调链表节点 */')
-    end = manager.index('static ts_net_manager_state_t s_state = {0};')
+    end = manager.index('static ts_net_manager_state_t s_state')
     defines = '\n'.join(line for line in manager.splitlines() if line.startswith('#define NVS_'))
     (output / 'manager_types.inc').write_text(manager_identifiers(defines + '\n' + manager[begin:end]))
     (output / 'manager_core.inc').write_text('static pthread_mutex_t s_hostname_lock=PTHREAD_MUTEX_INITIALIZER;\n#define portENTER_CRITICAL(m) pthread_mutex_lock(m)\n#define portEXIT_CRITICAL(m) pthread_mutex_unlock(m)\nstatic char s_authority_hostname[TS_NET_HOSTNAME_MAX_LEN],s_active_hostname[TS_NET_HOSTNAME_MAX_LEN];\nstatic esp_err_t stop_eth(void);\n' + manager_identifiers('\n\n'.join(sorted(
@@ -51,7 +51,7 @@ def network_sources(output, manager, driver, network, console):
 
 def project_sources(output, project, names):
     state_start = project.index('/** 事件回调节点 */')
-    state_end = project.index('static ts_dhcp_module_state_t s_state = {0};')
+    state_end = project.index('static ts_dhcp_module_state_t s_state')
     defines = '\n'.join(line for line in project.splitlines() if line.startswith(('#define NVS_', '#define DHCP_EVENT_')))
     event_end = project.index('} dhcp_ip_event_t;') + len('} dhcp_ip_event_t;')
     event_start = project.rfind('typedef struct {', 0, event_end)

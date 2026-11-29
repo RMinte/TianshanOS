@@ -87,11 +87,11 @@ static void resolve_path(const char *path, char *resolved, size_t len)
         resolved[len - 1] = '\0';
     } else {
         // 相对路径
-        if (strcmp(s_cwd, "/") == 0) {
-            snprintf(resolved, len, "/%s", path);
-        } else {
-            snprintf(resolved, len, "%s/%s", s_cwd, path);
+        strlcpy(resolved, s_cwd, len);
+        if (strcmp(s_cwd, "/") != 0) {
+            strlcat(resolved, "/", len);
         }
+        strlcat(resolved, path, len);
     }
     
     // 移除尾部斜杠

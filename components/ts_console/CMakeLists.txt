@@ -3,10 +3,8 @@
 
 set(TS_CONSOLE_SRCS
     "src/ts_console.c"
-    "src/ts_console_args.c"
     "src/ts_console_builtin.c"
     "src/ts_i18n.c"
-    "src/ts_script.c"
     "linenoise/linenoise.c"
     "commands/ts_cmd_auto.c"
     "commands/ts_cmd_monitor.c"

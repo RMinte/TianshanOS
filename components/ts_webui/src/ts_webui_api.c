@@ -156,8 +156,6 @@ static bool api_request_access(ts_http_request_t *req, char api_name[64], uint32
     api_name[length] = '\0';
     for (char *p = api_name; *p; ++p) if (*p == '/') *p = '.';
     *session_id = 0;
-    /* Only verified request headers supply the C session identity. */
-    check_auth(req, session_id, TS_PERM_NONE);
     ts_api_access_t access;
     esp_err_t policy_ret = ts_api_get_access(api_name, &access);
     if (policy_ret != ESP_OK) {
@@ -165,13 +163,13 @@ static bool api_request_access(ts_http_request_t *req, char api_name[64], uint32
         return false;
     }
 #ifdef CONFIG_TS_WEBUI_AUTH_REQUIRED
-    if (access.requires_auth) {
-        esp_err_t auth_ret = check_auth(req, session_id, (ts_perm_level_t)access.minimum_level);
-        if (auth_ret != ESP_OK) {
-            ts_http_send_error(req, auth_ret == ESP_ERR_NOT_ALLOWED ? 403 : 401,
-                auth_ret == ESP_ERR_NOT_ALLOWED && access.minimum_level == TS_PERM_ROOT ? "Administrator permission required" : "Unauthorized");
-            return false;
-        }
+    /* Public and TOKEN endpoints still bind a live bearer when present. */
+    ts_perm_level_t required = access.requires_auth ? (ts_perm_level_t)access.minimum_level : TS_PERM_NONE;
+    esp_err_t auth_ret = check_auth(req, session_id, required);
+    if (access.requires_auth && auth_ret != ESP_OK) {
+        ts_http_send_error(req, auth_ret == ESP_ERR_NOT_ALLOWED ? 403 : 401,
+            auth_ret == ESP_ERR_NOT_ALLOWED && required == TS_PERM_ROOT ? "Administrator permission required" : "Unauthorized");
+        return false;
     }
 #endif
     uint8_t method = req->method == TS_HTTP_GET ? TS_API_METHOD_GET :

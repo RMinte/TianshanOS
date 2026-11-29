@@ -4,6 +4,7 @@
  */
 
 #include "ts_led_preset.h"
+#include "esp_attr.h"
 #include "ts_led.h"
 #include "ts_led_effect.h"
 #include "ts_led_image.h"
@@ -199,9 +200,9 @@ static uint8_t s_current_speed[3] = {0, 0, 0};
 static uint8_t s_current_filter_speed[3] = {50, 50, 50};
 static ts_led_rgb_t s_current_color[3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
 static bool s_current_color_valid[3] = {false, false, false};
-static char s_current_image_path[3][128] = {{0}, {0}, {0}};
-static char s_current_qrcode[3][128] = {{0}, {0}, {0}};
-static char s_current_qrcode_bg[3][128] = {{0}, {0}, {0}};
+static char s_current_image_path[3][128] EXT_RAM_BSS_ATTR = {{0}, {0}, {0}};
+static char s_current_qrcode[3][128] EXT_RAM_BSS_ATTR = {{0}, {0}, {0}};
+static char s_current_qrcode_bg[3][128] EXT_RAM_BSS_ATTR = {{0}, {0}, {0}};
 static char s_current_text[3][64] = {{0}, {0}, {0}};
 
 /* 滤镜配置存储（每设备一个） */

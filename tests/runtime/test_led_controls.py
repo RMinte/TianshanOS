@@ -52,6 +52,7 @@ static void private_absent(const char *secret){
 #include <ctype.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include "esp_attr.h"
 #include "ts_led_private.h"
 #include "ts_led_preset.h"
 #include "ts_led_image.h"

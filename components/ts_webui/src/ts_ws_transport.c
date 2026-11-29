@@ -1,4 +1,5 @@
 #include "ts_ws_transport.h"
+#include "esp_attr.h"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -20,17 +21,17 @@ static struct {
     TaskHandle_t owner;
     ts_ws_closed_t closed;
 } s_server;
-static ts_ws_peer_t s_peers[TS_WS_CONNECTIONS];
+static ts_ws_peer_t s_peers[TS_WS_CONNECTIONS] EXT_RAM_BSS_ATTR;
 static uint32_t s_peer_sessions[TS_WS_CONNECTIONS];
 static bool s_peer_bound[TS_WS_CONNECTIONS];
 static int s_log_levels[TS_WS_CONNECTIONS];
 static uint64_t s_log_revisions[TS_WS_CONNECTIONS];
 typedef enum {MSG_ORDINARY, MSG_TOPIC, MSG_RESULT, MSG_POWER, MSG_POWER_TICK} message_kind_t;
 struct ts_ws_message { unsigned refs; char *text; size_t len, capacity; message_kind_t kind; ts_perm_level_t required_level; bool session_scoped; uint32_t required_session; };
-static char s_power_payloads[TS_WS_POWER_SLOTS][TS_WS_POWER_BYTES];
+static char s_power_payloads[TS_WS_POWER_SLOTS][TS_WS_POWER_BYTES] EXT_RAM_BSS_ATTR;
 static unsigned s_power_bytes;
 static ts_ws_transport_stats_t s_tx_stats;
-static ts_ws_message_t s_messages[TS_WS_ALL_MESSAGE_SLOTS];
+static ts_ws_message_t s_messages[TS_WS_ALL_MESSAGE_SLOTS] EXT_RAM_BSS_ATTR;
 typedef enum {TX_FREE, TX_RESERVED, TX_PREPARED, TX_QUEUED, TX_EXECUTING, TX_DONE, TX_CANCELED} tx_state_t;
 typedef struct {
     unsigned refs, retries;
@@ -42,7 +43,7 @@ typedef struct {
     ts_ws_delivery_check_t check;
     ts_ws_delivery_done_t done;
 } delivery_t;
-static delivery_t s_deliveries[TS_WS_ALL_TX_SLOTS];
+static delivery_t s_deliveries[TS_WS_ALL_TX_SLOTS] EXT_RAM_BSS_ATTR;
 static uint64_t s_delivery_order;
 extern void ts_ws_subscriptions_wake(void);
 
