@@ -948,8 +948,7 @@ function renderWsStatus(connected = webSocketConnected) {
 }
 window.addEventListener('languageChanged', () => {
     renderWsStatus();
-    const toast = document.getElementById('toast');
-    if (toast) { clearTimeout(toastTimer); toast.classList.remove('show'); toastDeadline = 0; }
+    clearAllToasts();
     if (lastPowerEvent) renderPowerNotice(lastPowerEvent);
     updateModalWsStatus(webSocketConnected);
 });
@@ -5367,10 +5366,15 @@ async function showServiceRuns(filter = null) {
         `<button type="button" class="btn lg" data-service-close>${t('common.close')}</button><button type="button" class="btn lg primary" data-service-refresh>${t('common.refresh')}</button>`);
     document.body.appendChild(modal);
     modal.querySelector('#service-runs-body')._filter=filter;
-    modal.querySelector('[data-service-close]').onclick = () => modal.remove();
+    const dismissRuns = () => {
+        if (modal.classList.contains('closing')) return;
+        modal.classList.add('closing');
+        setTimeout(() => modal.remove(), 170);
+    };
+    modal.querySelector('[data-service-close]').onclick = dismissRuns;
     modal.querySelector('[data-service-close]').focus();
     modal.querySelector('[data-service-refresh]').onclick = () => refreshServiceStates();
-    modal.onkeydown = event => {if (event.key === 'Escape') {event.stopPropagation();modal.remove();}};
+    modal.onkeydown = event => {if (event.key === 'Escape') {event.stopPropagation();dismissRuns();}};
     router.navigation?.onDispose(() => modal.remove());
     await refreshServiceStates();if(modal.isConnected)startServiceStatusRefresh();
 }
@@ -7740,7 +7744,7 @@ function escapeHtml(str) {
 
 // 必填校验（替代 alert）：字段边框变红，下方一行 12px 红字，焦点移到该字段；提示消失时机：用户修改该字段
 function clearFieldErrors() {
-    document.querySelectorAll('.fe-msg').forEach(e => e.remove());
+    document.querySelectorAll('.fe-msg').forEach(e => { clearTimeout(e._hideTimer); clearTimeout(e._rmTimer); e.remove(); });
     document.querySelectorAll('.err[aria-invalid]').forEach(e => { e.classList.remove('err'); e.removeAttribute('aria-invalid'); });
 }
 
@@ -7762,17 +7766,32 @@ function fieldError(id, message) {
     const el = typeof id === 'string' ? document.getElementById(id) : id;
     if (!el) { showToast(message, 'error'); return; }
     const msg = document.createElement('small');
-    msg.className = 'form-error fe-msg';
+    msg.className = 'form-error fe-msg lg-err-pill';
     msg.setAttribute('role', 'alert');
     msg.textContent = message;
     const rl = el.closest('.row')?.querySelector('.rl');
     const fl = el.closest('.fl');
-    if (rl) { msg.style.cssText = 'display:block;margin:0'; rl.appendChild(msg); }
-    else if (fl) { msg.style.marginTop = '0'; fl.appendChild(msg); }
-    else el.after(msg);
+    const host = el.closest('.lg-input-wrap') || el;
+    if (rl) { rl.appendChild(msg); }
+    else if (fl) { fl.appendChild(msg); }
+    else host.after(msg);
+    el.classList.remove('err');
+    void el.offsetWidth;
     el.classList.add('err');
     el.setAttribute('aria-invalid', 'true');
-    const clear = () => { msg.remove(); el.classList.remove('err'); el.removeAttribute('aria-invalid'); };
+    const dismissMsg = () => {
+        if (!msg.isConnected || msg.classList.contains('leaving')) return;
+        msg.classList.add('leaving');
+        msg._rmTimer = setTimeout(() => msg.remove(), 190);
+    };
+    const clear = () => {
+        clearTimeout(msg._hideTimer);
+        clearTimeout(msg._rmTimer);
+        msg.remove();
+        el.classList.remove('err');
+        el.removeAttribute('aria-invalid');
+    };
+    msg._hideTimer = setTimeout(dismissMsg, 3200);
     el.addEventListener('input', clear, { once: true });
     el.addEventListener('change', clear, { once: true });
     if (el.focus && !el.classList.contains('grp')) el.focus();
@@ -9205,18 +9224,26 @@ function refreshCommandsList() {
                 ${cmd.desc ? `<div class="t-note">${escapeHtml(cmd.desc)}</div>` : ''}
                 <button type="button" class="command-toggle" aria-expanded="false" aria-controls="command-code-${idx}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span>${t('ssh.showCommand')}</span></button>
             </div>
-            <div class="cmd-code-wrap" id="command-code-${idx}" hidden>
-                <pre class="cmd-code">${escapeHtml(cleanCmd)}</pre>
-                <button type="button" class="cmd-copy-btn" title="${t('common.copy') || '复制'}" aria-label="${t('common.copy') || '复制'}"><svg class="i"><use href="#ri-file-copy-line"/></svg></button>
+            <div class="cmd-code-wrap" id="command-code-${idx}" aria-hidden="true" inert>
+                <div class="cmd-code-inner">
+                    <pre class="cmd-code">${escapeHtml(cleanCmd)}</pre>
+                    <button type="button" class="cmd-copy-btn" title="${t('common.copy') || '复制'}" aria-label="${t('common.copy') || '复制'}"><svg class="i"><use href="#ri-file-copy-line"/></svg></button>
+                </div>
             </div>
         </div>
     `}).join('');
     container.querySelectorAll('.command-toggle').forEach(button => {
         button.onclick = () => {
             const expanded = button.getAttribute('aria-expanded') === 'true';
-            button.setAttribute('aria-expanded', String(!expanded));
-            button.querySelector('span').textContent = t(expanded ? 'ssh.showCommand' : 'ssh.hideCommand');
-            document.getElementById(button.getAttribute('aria-controls')).hidden = expanded;
+            const next = !expanded;
+            button.setAttribute('aria-expanded', String(next));
+            button.querySelector('span').textContent = t(next ? 'ssh.hideCommand' : 'ssh.showCommand');
+            const wrap = document.getElementById(button.getAttribute('aria-controls'));
+            if (wrap) {
+                wrap.classList.toggle('open', next);
+                wrap.setAttribute('aria-hidden', String(!next));
+                wrap.inert = !next;
+            }
         };
     });
     container.querySelectorAll('.cmd-copy-btn').forEach(btn => {
@@ -13084,56 +13111,233 @@ async function confirmAction(message, opts = {}) {
 let toastTimer = null;
 let toastDeadline = 0;
 let toastPriority = 0;
-function showToast(message, type = 'info', duration = 3000, attempt = null) {
-    if (attempt && !attempt.isCurrent()) return;
-    let toast = document.getElementById('toast');
-    if (!toast) {
-        toast = document.createElement('div');
-        toast.id = 'toast';
-        document.body.appendChild(toast);
+const toastItems = [];
+let toastStackEl = null;
+let toastStackInside = false;
+const TOAST_MAX_VISIBLE = 3;
+
+function getToastStack() {
+    if (!toastStackEl || !toastStackEl.isConnected) {
+        toastStackEl = document.getElementById('toast-stack');
+        if (!toastStackEl) {
+            toastStackEl = document.createElement('div');
+            toastStackEl.id = 'toast-stack';
+            toastStackEl.className = 'toast-stack';
+            toastStackEl.setAttribute('role', 'region');
+            toastStackEl.setAttribute('aria-label', 'Notifications');
+            toastStackEl.addEventListener('mouseenter', () => { toastStackInside = true; syncToastTimers(); layoutToastStack(); });
+            toastStackEl.addEventListener('mouseleave', () => { toastStackInside = false; syncToastTimers(); layoutToastStack(); });
+            toastStackEl.addEventListener('focusin', () => { toastStackInside = true; syncToastTimers(); layoutToastStack(); });
+            toastStackEl.addEventListener('focusout', e => {
+                if (!toastStackEl.contains(e.relatedTarget)) { toastStackInside = false; syncToastTimers(); layoutToastStack(); }
+            });
+            toastStackEl.addEventListener('keydown', e => {
+                if (e.key === 'Escape') {
+                    const target = e.target.closest('.toast');
+                    const item = toastItems.find(x => x.el === target) || toastItems[0];
+                    if (item) { e.preventDefault(); e.stopPropagation(); dismissToastItem(item); }
+                }
+            });
+            document.body.appendChild(toastStackEl);
+        }
     }
+    return toastStackEl;
+}
+function isToastPaused() {
+    return toastStackInside || document.hidden || toastItems.some(x => x.expanded);
+}
+function syncToastFrontMeta() {
+    const front = toastItems[0];
+    toastItems.forEach((item, idx) => {
+        if (idx === 0) item.el.id = 'toast';
+        else if (item.el.id === 'toast') item.el.removeAttribute('id');
+    });
+    if (front) {
+        toastPriority = front.priority;
+        toastDeadline = front.held ? Infinity : (front.armedAt + front.remaining);
+        toastTimer = front.timer;
+    } else {
+        toastPriority = 0;
+        toastDeadline = 0;
+        toastTimer = null;
+    }
+}
+function layoutToastStack() {
+    const stack = getToastStack();
+    const active = toastItems.slice(0, TOAST_MAX_VISIBLE);
+    stack.classList.toggle('has-toasts', active.length > 0);
+    if (!active.length) { stack.style.height = '0px'; return; }
+    const expanded = toastStackInside || active.some(x => x.expanded);
+    let offset = 0;
+    active.forEach((item, idx) => {
+        const el = item.el;
+        el.style.zIndex = String(10 - idx);
+        if (expanded) {
+            el.style.setProperty('--ty', `${-offset}px`);
+            el.style.setProperty('--sc', '1');
+            el.style.setProperty('--op', '1');
+            offset += (el.offsetHeight || 44) + 8;
+        } else {
+            el.style.setProperty('--ty', `${-idx * 10}px`);
+            el.style.setProperty('--sc', String(Math.max(0.86, 1 - idx * 0.055)));
+            el.style.setProperty('--op', String(Math.max(0.55, 1 - idx * 0.18)));
+        }
+    });
+    const frontH = active[0].el.offsetHeight || 44;
+    stack.style.height = (expanded ? Math.max(frontH, offset - 8) : frontH + Math.max(0, active.length - 1) * 10) + 'px';
+}
+function armToastItem(item, ms) {
+    clearTimeout(item.timer);
+    item.timer = null;
+    item.remaining = ms;
+    item.armedAt = Date.now();
+    if (!Number.isFinite(ms) || ms <= 0) { item.held = true; syncToastFrontMeta(); return; }
+    if (isToastPaused()) { item.held = true; syncToastFrontMeta(); return; }
+    item.held = false;
+    item.timer = setTimeout(() => dismissToastItem(item), ms);
+    syncToastFrontMeta();
+}
+function syncToastTimers() {
+    const paused = isToastPaused();
+    const now = Date.now();
+    for (const item of toastItems) {
+        if (!Number.isFinite(item.duration) || item.duration <= 0) continue;
+        if (paused) {
+            if (!item.held) {
+                item.held = true;
+                item.remaining = Math.max(1500, item.remaining - (now - item.armedAt));
+                clearTimeout(item.timer);
+                item.timer = null;
+            }
+        } else if (item.held) {
+            item.held = false;
+            item.armedAt = now;
+            item.timer = setTimeout(() => dismissToastItem(item), item.remaining);
+        }
+    }
+    syncToastFrontMeta();
+}
+function dismissToastItem(item, immediate = false) {
+    if (!item || item.dismissed) return;
+    item.dismissed = true;
+    clearTimeout(item.timer);
+    item.timer = null;
+    const idx = toastItems.indexOf(item);
+    if (idx >= 0) toastItems.splice(idx, 1);
+    const keepId = item.el.id === 'toast' && toastItems.length === 0;
+    item.el.classList.remove('show');
+    if (immediate) {
+        if (!keepId) item.el.remove();
+        else item.el.classList.remove('leaving');
+    } else {
+        item.el.classList.add('leaving');
+        setTimeout(() => {
+            if (item.dismissed && !item.el.classList.contains('show')) {
+                if (item.el.id === 'toast' && toastItems.length === 0) item.el.classList.remove('leaving');
+                else item.el.remove();
+            }
+        }, 200);
+    }
+    syncToastFrontMeta();
+    layoutToastStack();
+}
+function clearAllToasts() {
+    while (toastItems.length) dismissToastItem(toastItems[0], true);
+    toastStackInside = false;
+    layoutToastStack();
+}
+document.addEventListener('visibilitychange', syncToastTimers);
+window.addEventListener('blur', () => {
+    if (!toastItems.length) return;
+    const now = Date.now();
+    for (const item of toastItems) {
+        if (!item.held && Number.isFinite(item.duration)) {
+            item.held = true;
+            item.remaining = Math.max(1500, item.remaining - (now - item.armedAt));
+            clearTimeout(item.timer);
+            item.timer = null;
+        }
+    }
+    syncToastFrontMeta();
+});
+window.addEventListener('focus', syncToastTimers);
+
+function pushToastItem(item, duration) {
+    const stack = getToastStack();
+    const staleIdle = stack.querySelector('#toast:not(.show)');
+    if (staleIdle && staleIdle !== item.el) staleIdle.remove();
+    toastItems.unshift(item);
+    stack.appendChild(item.el);
+    while (toastItems.length > TOAST_MAX_VISIBLE) dismissToastItem(toastItems[toastItems.length - 1]);
+    syncToastFrontMeta();
+    void item.el.offsetWidth;
+    item.el.classList.add('show');
+    layoutToastStack();
+    armToastItem(item, duration);
+}
+
+function showToast(message, type = 'info', duration = 3000, attempt = null, opts = null) {
+    if (attempt && !attempt.isCurrent()) return;
     const priority = type === 'error' ? 2 : type === 'warning' ? 1 : 0;
+    const front = toastItems[0];
     // A routine success must not erase an active long warning.
-    if (!attempt && Date.now() < toastDeadline && toastPriority > priority && toastDeadline - Date.now() > duration) return;
-    clearTimeout(toastTimer);
-    toast.onmouseenter = toast.onmouseleave = toast.onfocusin = toast.onfocusout = null;   // left over from a failure toast
-    toast.textContent = String(message ?? '');
-    toast.style.whiteSpace = 'pre-wrap';
-    toast.setAttribute('role', priority ? 'alert' : 'status');
-    toast.className = `toast toast-${type} show`;
-    toastPriority = priority;
-    toastDeadline = Date.now() + duration;
-    toastTimer = setTimeout(() => { toast.classList.remove('show'); toastDeadline = 0; }, duration);
+    if (!attempt && front && Date.now() < toastDeadline && toastPriority > priority && toastDeadline - Date.now() > duration) return;
+    const text = String(message ?? '');
+    const customId = opts && opts.id ? String(opts.id) : null;
+    const existing = customId ? toastItems.find(x => x.customId === customId)
+        : (front && !front.rich && front.type === type && front.text === text ? front : null);
+    if (existing) {
+        existing.type = type;
+        existing.priority = priority;
+        existing.text = text;
+        existing.duration = duration;
+        existing.el.textContent = text;
+        existing.el.setAttribute('role', priority ? 'alert' : 'status');
+        existing.el.className = `toast toast-${type} show`;
+        existing.el.classList.remove('updated');
+        void existing.el.offsetWidth;
+        existing.el.classList.add('updated');
+        const idx = toastItems.indexOf(existing);
+        if (idx > 0) { toastItems.splice(idx, 1); toastItems.unshift(existing); }
+        syncToastFrontMeta();
+        layoutToastStack();
+        armToastItem(existing, duration);
+        return existing.customId;
+    }
+    const el = document.createElement('div');
+    el.textContent = text;
+    el.style.whiteSpace = 'pre-wrap';
+    el.setAttribute('role', priority ? 'alert' : 'status');
+    el.className = `toast toast-${type}`;
+    const item = { el, type, priority, text, duration, remaining: duration, armedAt: Date.now(), held: false, timer: null, rich: false, expanded: false, dismissed: false, customId };
+    pushToastItem(item, duration);
+    return customId;
 }
 
 // A detailed operation result: stays 8 s (paused while the pointer or focus is on it), can show the technical details on
 // demand and can be dismissed. Used for messages built by describeFailure(); routine messages keep using showToast().
-function showFailureToast(message, details = '', {type = 'error', duration = 8000, attempt = null} = {}) {
+function showFailureToast(message, details = '', {type = 'error', duration = 8000, attempt = null, id = null} = {}) {
     if (attempt && !attempt.isCurrent()) return;
-    let toast = document.getElementById('toast');
-    if (!toast) {
-        toast = document.createElement('div');
-        toast.id = 'toast';
-        document.body.appendChild(toast);
-    }
     const priority = type === 'error' ? 2 : type === 'warning' ? 1 : 0;
-    if (!attempt && Date.now() < toastDeadline && toastPriority > priority && toastDeadline - Date.now() > duration) return;
-    clearTimeout(toastTimer);
+    const front = toastItems[0];
+    if (!attempt && front && Date.now() < toastDeadline && toastPriority > priority && toastDeadline - Date.now() > duration) return;
     const ui = (key, fallback) => (typeof i18n !== 'undefined' && i18n.complete(key, {}) ? t(key) : fallback);
-    toast.textContent = '';
+    const customId = id ? String(id) : null;
+    if (customId) {
+        const prev = toastItems.find(x => x.customId === customId);
+        if (prev) dismissToastItem(prev, true);
+    }
+    const el = document.createElement('div');
     const header = document.createElement('div');
     header.className = 'toast-header';
-    toast.appendChild(header);
+    el.appendChild(header);
     const text = document.createElement('span');
     text.className = 'toast-msg';
     text.tabIndex = 0;
     text.textContent = String(message ?? '');
     header.appendChild(text);
-    let inside = false, expanded = false, held = false, remaining = duration, armedAt = 0, detailBox = null;
-    const hide = () => { clearTimeout(toastTimer); toast.classList.remove('show'); toastDeadline = 0; };
-    const arm = ms => { clearTimeout(toastTimer); armedAt = Date.now(); remaining = ms; toastDeadline = armedAt + ms; toastTimer = setTimeout(hide, ms); };
-    const hold = () => { if (held) return; held = true; remaining = Math.max(2000, remaining - (Date.now() - armedAt)); clearTimeout(toastTimer); toastDeadline = Infinity; };
-    const sync = () => { if (inside || expanded) hold(); else if (held) { held = false; arm(remaining); } };
+    const item = { el, type, priority, text: String(message ?? ''), duration, remaining: duration, armedAt: Date.now(), held: false, timer: null, rich: true, expanded: false, dismissed: false, customId };
+    let detailBox = null;
     if (details) {
         const more = document.createElement('button');
         const pre = document.createElement('pre');
@@ -13148,11 +13352,12 @@ function showFailureToast(message, details = '', {type = 'error', duration = 800
         pre.hidden = true;
         pre.textContent = details;
         more.onclick = () => {
-            expanded = !expanded;
-            pre.hidden = !expanded;
-            more.setAttribute('aria-expanded', String(expanded));
-            more.textContent = expanded ? ui('failure.details.hide', 'Hide') : ui('failure.details.show', 'Details');
-            sync();
+            item.expanded = !item.expanded;
+            pre.hidden = !item.expanded;
+            more.setAttribute('aria-expanded', String(item.expanded));
+            more.textContent = item.expanded ? ui('failure.details.hide', 'Hide') : ui('failure.details.show', 'Details');
+            syncToastTimers();
+            layoutToastStack();
         };
         header.appendChild(more);
         detailBox = pre;
@@ -13162,16 +13367,13 @@ function showFailureToast(message, details = '', {type = 'error', duration = 800
     close.className = 'toast-close';
     close.textContent = '×';
     close.setAttribute('aria-label', ui('failure.details.close', 'Close'));
-    close.onclick = hide;
+    close.onclick = () => dismissToastItem(item);
     header.appendChild(close);
-    if (detailBox) toast.appendChild(detailBox);   // the details take their own row under the buttons
-    toast.onmouseenter = toast.onfocusin = () => { inside = true; sync(); };
-    toast.onmouseleave = toast.onfocusout = () => { inside = false; sync(); };
-    toast.style.whiteSpace = '';
-    toast.setAttribute('role', priority ? 'alert' : 'status');
-    toast.className = `toast toast-${type} show rich`;
-    toastPriority = priority;
-    arm(duration);
+    if (detailBox) el.appendChild(detailBox);
+    el.setAttribute('role', priority ? 'alert' : 'status');
+    el.className = `toast toast-${type} rich`;
+    pushToastItem(item, duration);
+    if (item.el.classList.contains('show')) item.el.className = `toast toast-${type} show rich`;
 }
 
 // Describe a failed operation (see describeFailure in api.js) and show it. A result the device could not confirm is a
@@ -18682,7 +18884,8 @@ function closeModal(modalId) {
     if (modal) {
         modal.dataset.configurationClosed = 'true';
         modal.classList.remove('show', 'active');
-        setTimeout(() => {if (!modal.classList.contains('show') && !modal.classList.contains('active')) modal.remove();}, 300);
+        modal.classList.add('closing');
+        setTimeout(() => {if (!modal.classList.contains('show') && !modal.classList.contains('active')) modal.remove();}, 180);
     }
 }
 
@@ -19064,15 +19267,24 @@ window.confirmActionImport = confirmActionImport;
         return selectPortal;
     }
 
+    let selectCloseTimer = null;
     function closeSelectMenu(restoreFocus = false) {
         if (!openSelectCtx) return;
         const { btn } = openSelectCtx;
         btn.classList.remove('open');
         btn.setAttribute('aria-expanded', 'false');
-        const portal = getSelectPortal();
-        portal.classList.add('hidden');
-        portal.innerHTML = '';
         openSelectCtx = null;
+        const portal = getSelectPortal();
+        if (!portal.classList.contains('hidden')) {
+            portal.classList.add('closing');
+            clearTimeout(selectCloseTimer);
+            selectCloseTimer = setTimeout(() => {
+                portal.classList.remove('closing');
+                portal.classList.add('hidden');
+                portal.innerHTML = '';
+                selectCloseTimer = null;
+            }, 180);
+        }
         if (restoreFocus && btn.isConnected) btn.focus({ preventScroll: true });
     }
 
@@ -19097,14 +19309,17 @@ window.confirmActionImport = confirmActionImport;
             return;
         }
         closeSelectMenu(false);
+        clearTimeout(selectCloseTimer);
+        selectCloseTimer = null;
         const portal = getSelectPortal();
         portal.innerHTML = '';
-        portal.classList.remove('flip-up');
+        portal.classList.remove('flip-up', 'closing');
 
         const buildOpt = (opt, idx) => {
             const item = document.createElement('div');
             const active = idx === sel.selectedIndex;
             item.className = 'lg-select-opt' + (active ? ' active' : '') + (opt.disabled ? ' disabled' : '');
+            item.style.setProperty('--i', String(Math.min(idx, 10)));
             item.setAttribute('role', 'option');
             item.setAttribute('aria-selected', active ? 'true' : 'false');
             item.dataset.idx = String(idx);
@@ -19230,6 +19445,60 @@ window.confirmActionImport = confirmActionImport;
         syncSelectTrigger(sel);
     }
 
+    const nativeInputValDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    function syncClearState(inp) {
+        const wrap = inp.__lgClear;
+        if (!wrap) return;
+        wrap.classList.toggle('has-val', !inp.disabled && !inp.readOnly && inp.value.length > 0);
+    }
+    function enhanceInput(inp) {
+        if (!inp || inp.__lgClear || inp.readOnly || inp.disabled) return;
+        const tp = (inp.getAttribute('type') || 'text').toLowerCase();
+        if (tp !== 'text' && tp !== 'search' && tp !== 'url') return;
+        if (inp.closest('.pwf, .lg-input-wrap')) return;
+        const w = parseInt(inp.style.width, 10);
+        if (Number.isFinite(w) && w > 0 && w <= 110) return;
+        const wrap = document.createElement('span');
+        wrap.className = 'lg-input-wrap';
+        if (inp.style.width) { wrap.style.width = inp.style.width; inp.style.width = ''; }
+        if (inp.style.minWidth) { wrap.style.minWidth = inp.style.minWidth; inp.style.minWidth = ''; }
+        if (inp.style.maxWidth) { wrap.style.maxWidth = inp.style.maxWidth; inp.style.maxWidth = ''; }
+        if (inp.style.flex) { wrap.style.flex = inp.style.flex; inp.style.flex = ''; }
+        if (inp.classList.contains('log-kw')) { wrap.classList.add('log-kw'); }
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'lg-clear-btn';
+        btn.tabIndex = -1;
+        btn.setAttribute('aria-label', 'Clear');
+        btn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 4.5l7 7m0-7l-7 7"/></svg>';
+        btn.addEventListener('mousedown', e => e.preventDefault());
+        btn.addEventListener('click', e => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (inp.disabled || inp.readOnly) return;
+            nativeInputValDesc.set.call(inp, '');
+            syncClearState(inp);
+            inp.focus({ preventScroll: true });
+            inp.dispatchEvent(new Event('input', { bubbles: true }));
+            inp.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Backspace' }));
+            inp.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        inp.after(wrap);
+        wrap.append(inp, btn);
+        inp.__lgClear = wrap;
+        inp.addEventListener('input', () => syncClearState(inp));
+        inp.addEventListener('change', () => syncClearState(inp));
+        Object.defineProperty(inp, 'value', {
+            configurable: true,
+            get() { return nativeInputValDesc.get.call(this); },
+            set(v) { nativeInputValDesc.set.call(this, v); syncClearState(this); }
+        });
+        syncClearState(inp);
+    }
+    function enhanceAllInputs() {
+        document.querySelectorAll('input.field').forEach(enhanceInput);
+    }
+
     function enhanceAllSelects() {
         document.querySelectorAll('select:not(.lg-native-select)').forEach(enhanceSelect);
         if (openSelectCtx && !openSelectCtx.sel.isConnected) closeSelectMenu(false);
@@ -19245,8 +19514,7 @@ window.confirmActionImport = confirmActionImport;
     const syncScrollState = e => {
         if (e && e.target && e.target.id === 'lg-select-menu') return;
         document.documentElement.classList.toggle('is-scrolled', window.scrollY > 24);
-        const langMenu = document.getElementById('lang-menu');
-        if (langMenu && !langMenu.classList.contains('hidden')) langMenu.classList.add('hidden');
+        if (typeof window.closeLanguageMenu === 'function') window.closeLanguageMenu();
         if (openSelectCtx) closeSelectMenu(false);
     };
     window.addEventListener('scroll', syncScrollState, { passive: true, capture: true });
@@ -19280,9 +19548,10 @@ window.confirmActionImport = confirmActionImport;
         const isCmdDot = (e.metaKey || e.ctrlKey) && e.key === '.';
         if (!isEsc && !isCmdDot) return;
         const langMenu = document.getElementById('lang-menu');
-        if (langMenu && !langMenu.classList.contains('hidden')) {
+        if (langMenu && !langMenu.classList.contains('hidden') && !langMenu.classList.contains('closing')) {
             e.preventDefault();
-            langMenu.classList.add('hidden');
+            if (typeof window.closeLanguageMenu === 'function') window.closeLanguageMenu();
+            else langMenu.classList.add('hidden');
             return;
         }
         const modals = [...document.querySelectorAll('.modal:not(.hidden)')].filter(m => getComputedStyle(m).display !== 'none');
@@ -19339,6 +19608,7 @@ window.confirmActionImport = confirmActionImport;
                 syncLens(document.querySelector('.nav'), 'a.active');
                 document.querySelectorAll('.seg').forEach(seg => syncLens(seg, 'button.on'));
                 enhanceAllSelects();
+                enhanceAllInputs();
             } finally {
                 syncingLens = false;
             }
@@ -19370,7 +19640,7 @@ window.confirmActionImport = confirmActionImport;
         if (syncingLens) return;
         for (const m of muts) {
             const cl = m.target?.classList;
-            if (cl && (cl.contains('glass-lens') || cl.contains('has-lens') || cl.contains('lg-select') || cl.contains('lg-select-menu'))) continue;
+            if (cl && (cl.contains('glass-lens') || cl.contains('has-lens') || cl.contains('lg-select') || cl.contains('lg-select-menu') || cl.contains('lg-input-wrap') || cl.contains('toast-stack'))) continue;
             scheduleLensSync();
             break;
         }

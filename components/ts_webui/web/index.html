@@ -163,15 +163,31 @@
     window.setLanguage = i18n.setLanguage;
     window.getLanguage = i18n.getLanguage;
     window.translateDOM = i18n.translateDOM;
+    var langCloseTimer = null;
+    window.closeLanguageMenu = function() {
+        var menu = document.getElementById('lang-menu');
+        document.removeEventListener('click', window.closeLangMenuOnClickOutside);
+        if (!menu || menu.classList.contains('hidden') || menu.classList.contains('closing')) return;
+        menu.classList.add('closing');
+        clearTimeout(langCloseTimer);
+        langCloseTimer = setTimeout(function() {
+            menu.classList.remove('closing');
+            menu.classList.add('hidden');
+            langCloseTimer = null;
+        }, 180);
+    };
     window.toggleLanguageMenu = function() {
         var menu = document.getElementById('lang-menu');
         var sw = document.getElementById('lang-switch');
         if (!menu) return;
-        if (menu.classList.contains('hidden')) {
+        if (menu.classList.contains('hidden') || menu.classList.contains('closing')) {
+            clearTimeout(langCloseTimer);
+            langCloseTimer = null;
+            menu.classList.remove('closing');
             var langs = i18n.getSupportedLanguages(), cur = i18n.getLanguage();
-            menu.innerHTML = Object.keys(langs).map(function(code) {
+            menu.innerHTML = Object.keys(langs).map(function(code, idx) {
                 var info = langs[code];
-                return '<div class="lang-menu-item' + (code === cur ? ' active' : '') + '" role="menuitem" onclick="selectLanguage(\'' + code + '\')">' + (code === cur ? '<svg class="i"><use href="#ri-check-line"/></svg>' : '') + info.name + '</div>';
+                return '<div class="lang-menu-item' + (code === cur ? ' active' : '') + '" style="--i:' + idx + '" role="menuitem" onclick="selectLanguage(\'' + code + '\')">' + (code === cur ? '<svg class="i"><use href="#ri-check-line"/></svg>' : '') + info.name + '</div>';
             }).join('');
             if (sw) {
                 var r = sw.getBoundingClientRect();
@@ -180,14 +196,13 @@
             }
             menu.classList.remove('hidden');
             setTimeout(function() { document.addEventListener('click', window.closeLangMenuOnClickOutside); }, 10);
-        } else menu.classList.add('hidden');
+        } else window.closeLanguageMenu();
     };
     window.closeLangMenuOnClickOutside = function(e) {
         var sw = document.getElementById('lang-switch');
         var m = document.getElementById('lang-menu');
         if ((!sw || !sw.contains(e.target)) && (!m || !m.contains(e.target))) {
-            if (m) m.classList.add('hidden');
-            document.removeEventListener('click', window.closeLangMenuOnClickOutside);
+            window.closeLanguageMenu();
         }
     };
     var languageLoads = {};
@@ -250,7 +265,7 @@
             document.getElementById('lang-name').textContent = lang === 'zh-CN' ? '中文' : 'EN';
             i18n.translateDOM();
             document.getElementById('language-status').hidden = true;
-            document.getElementById('lang-menu').classList.add('hidden');
+            window.closeLanguageMenu();
             if (typeof updateAuthUI === 'function') updateAuthUI();
             if (first) window.dispatchEvent(new CustomEvent('languageReady'));
             else if (typeof window.reloadCurrentPage === 'function') window.reloadCurrentPage();
