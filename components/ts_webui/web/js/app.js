@@ -967,20 +967,36 @@ window.addEventListener('languageChanged', () => {
 });
 
 let resumeWsAfterPageShow = false;
+let resumeTerminalAfterPageShow = false;
 window.addEventListener('pagehide', () => {
     resumeWsAfterPageShow = !!ws?.shouldReconnect;
+    resumeTerminalAfterPageShow = typeof webTerminal !== 'undefined' && !!webTerminal && !webTerminal.destroyed;
     if (ws) ws.disconnect();
     if (typeof webTerminal !== 'undefined' && webTerminal) webTerminal.disconnect();
 });
+function resumeSuspendedConnections() {
+    if (resumeWsAfterPageShow) {
+        resumeWsAfterPageShow = false;
+        if (ws) ws.connect();
+    } else if (ws && ws.shouldReconnect) {
+        ws.probe();
+    }
+    if (resumeTerminalAfterPageShow) {
+        resumeTerminalAfterPageShow = false;
+        if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed && (!webTerminal.ws || webTerminal.ws.readyState >= WebSocket.CLOSING)) {
+            webTerminal.connect();
+        }
+    } else if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed) {
+        webTerminal.probe();
+    }
+}
 window.addEventListener('pageshow', (event) => {
-    if (!event.persisted || !resumeWsAfterPageShow) return;
-    if (ws) ws.connect();
-    if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed) webTerminal.connect();
+    if (!event.persisted || (!resumeWsAfterPageShow && !resumeTerminalAfterPageShow)) return;
+    resumeSuspendedConnections();
 });
 document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
-    if (ws && ws.shouldReconnect) ws.connect();
-    if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed) webTerminal.connect();
+    resumeSuspendedConnections();
 });
 
 function setupWebSocket() {

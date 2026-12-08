@@ -933,6 +933,7 @@ class TianShanWS {
         this.retry = new ConnectionRetry(1000);
         this.shouldReconnect = true;
         this.reconnectTimer = null;
+        this.probeTimer = null;
         this.busyNoticeShown = false;
         this.authenticated = false;
         this.authWaiters = new Set();
@@ -994,8 +995,10 @@ class TianShanWS {
             };
             ws.onmessage = event => {
                 if (!current()) return;
+                if (this.probeTimer) { clearTimeout(this.probeTimer); this.probeTimer = null; }
                 try {
                     const msg = JSON.parse(event.data);
+                    if (msg.type === 'pong') return;
                     if (msg.type === 'auth_ok' || msg.type === 'auth_error') {
                         this.authenticated = msg.type === 'auth_ok' && api.token === token;
                         this.authOutcome = this.authenticated ? 'ready' : 'rejected';
@@ -1027,10 +1030,36 @@ class TianShanWS {
         } catch (e) { console.error('WebSocket connect failed:', e); }
     }
 
+    probe() {
+        if (!this.shouldReconnect) return;
+        const ws = this.ws;
+        if (!ws || ws.readyState >= WebSocket.CLOSING) {
+            if (!this.retry.timer && !this.retry.visibilityHandler) this.connect();
+            return;
+        }
+        if (ws.readyState !== WebSocket.OPEN || this.probeTimer) return;
+        try {
+            ws.send(JSON.stringify({type: 'ping'}));
+        } catch {
+            this.closeCurrent();
+            if (this.shouldReconnect) this.connect();
+            return;
+        }
+        this.probeTimer = setTimeout(() => {
+            this.probeTimer = null;
+            if (this.ws === ws && this.shouldReconnect) {
+                this.closeCurrent();
+                this.connect();
+            }
+        }, 3000);
+    }
+
     closeCurrent() {
         this.retry.cancel();
         clearTimeout(this.reconnectTimer);
         this.reconnectTimer = null;
+        clearTimeout(this.probeTimer);
+        this.probeTimer = null;
         const ws = this.ws;
         this.ws = null;
         this.authenticated = false;

@@ -64,6 +64,7 @@ class WebTerminal {
         };
         window.addEventListener('authChanged', this.authChanged);
         this.retry = new ConnectionRetry(5000);
+        this.probeTimer = null;
         this.busyNoticeShown = false;
     }
 
@@ -344,6 +345,7 @@ class WebTerminal {
         
         ws.onmessage = (event) => {
             if (!current()) return;
+            if (this.probeTimer) { clearTimeout(this.probeTimer); this.probeTimer = null; }
             try {
                 const msg = JSON.parse(event.data);
                 if (msg.type === 'auth_error' && msg.reason === 'session_expired') {
@@ -811,12 +813,33 @@ class WebTerminal {
         }
     }
 
+    probe() {
+        if (this.destroyed) return;
+        const ws = this.ws;
+        if (!ws || ws.readyState >= WebSocket.CLOSING) {
+            if (!this.retry.timer && !this.retry.visibilityHandler) this.connect();
+            return;
+        }
+        if (ws.readyState !== WebSocket.OPEN || this.probeTimer) return;
+        try {
+            ws.send(JSON.stringify({ type: 'ping' }));
+        } catch {
+            this.connect();
+            return;
+        }
+        this.probeTimer = setTimeout(() => {
+            this.probeTimer = null;
+            if (!this.destroyed && this.ws === ws) this.connect();
+        }, 3000);
+    }
+
     /**
      * 断开连接
      */
     disconnect() {
         this.retry.cancel();
         clearTimeout(this.restoreTimer); this.restoring = false;
+        clearTimeout(this.probeTimer); this.probeTimer = null;
         // 清除心跳
         if (this.pingInterval) {
             clearInterval(this.pingInterval);
