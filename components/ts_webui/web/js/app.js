@@ -970,23 +970,23 @@ let resumeWsAfterPageShow = false;
 let resumeTerminalAfterPageShow = false;
 window.addEventListener('pagehide', () => {
     resumeWsAfterPageShow = !!ws?.shouldReconnect;
-    resumeTerminalAfterPageShow = typeof webTerminal !== 'undefined' && !!webTerminal && !webTerminal.destroyed;
-    if (ws) ws.disconnect();
-    if (typeof webTerminal !== 'undefined' && webTerminal) webTerminal.disconnect();
+    resumeTerminalAfterPageShow = typeof webTerminal !== 'undefined' && !!webTerminal && !webTerminal.destroyed && !!webTerminal.shouldReconnect;
+    if (ws) ws.suspend();
+    if (typeof webTerminal !== 'undefined' && webTerminal) webTerminal.suspend();
 });
 function resumeSuspendedConnections() {
     if (resumeWsAfterPageShow) {
         resumeWsAfterPageShow = false;
-        if (ws) ws.connect();
+        if (ws && ws.shouldReconnect) ws.connect();
     } else if (ws && ws.shouldReconnect) {
         ws.probe();
     }
     if (resumeTerminalAfterPageShow) {
         resumeTerminalAfterPageShow = false;
-        if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed && (!webTerminal.ws || webTerminal.ws.readyState >= WebSocket.CLOSING)) {
+        if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed && webTerminal.shouldReconnect && (!webTerminal.ws || webTerminal.ws.readyState >= WebSocket.CLOSING)) {
             webTerminal.connect();
         }
-    } else if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed) {
+    } else if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed && webTerminal.shouldReconnect) {
         webTerminal.probe();
     }
 }
@@ -2050,17 +2050,46 @@ const FAN_THERMAL_HIST_MS = 60000;
 const FAN_THERMAL_PRED_MS = 45000;
 const FAN_THERMAL_KEEP_MS = FAN_THERMAL_HIST_MS + FAN_THERMAL_PRED_MS + 10000;
 
-function recordFanThermalSample(fan, fallbackTemp) {
-    const eff = typeof fan.temperature === 'number' && Number.isFinite(fan.temperature)
+const FAN_THERMAL_GAP_MS = 10000;
+
+function resolveFanThermalReading(fan, data) {
+    if (!fan || fan.temp_stale === true || fan.temp_valid === false) {
+        return { valid: false, eff: null, pred: null };
+    }
+    if (data && data.temp_valid === false && fan.temp_valid !== true && !(fan.mode === 'auto' && fan.temp_stale === false)) {
+        return { valid: false, eff: null, pred: null };
+    }
+    const rawEff = typeof fan.temperature === 'number' && Number.isFinite(fan.temperature)
         ? fan.temperature
-        : (typeof fallbackTemp === 'number' && Number.isFinite(fallbackTemp) ? fallbackTemp : null);
-    if (eff === null) return fanThermalHistory.get(fan.id) || null;
+        : (typeof fan.temp === 'number' && Number.isFinite(fan.temp)
+            ? fan.temp
+            : (data?.temp_valid !== false && typeof data?.temperature === 'number' && Number.isFinite(data.temperature)
+                ? data.temperature : null));
+    if (rawEff === null) return { valid: false, eff: null, pred: null };
     const rawPred = typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature)
         ? fan.predicted_temperature
         : null;
     const pred = rawPred !== null ? Math.max(15, Math.min(105, rawPred)) : null;
+    return { valid: true, eff: rawEff, pred };
+}
+
+function recordFanThermalSample(fan, data) {
     const now = Date.now();
+    const cutoff = now - FAN_THERMAL_KEEP_MS;
+    const reading = resolveFanThermalReading(fan, data);
     let hist = fanThermalHistory.get(fan.id);
+
+    if (!reading.valid) {
+        if (!hist) return null;
+        while (hist.samples.length && hist.samples[0].ts < cutoff) hist.samples.shift();
+        const last = hist.samples[hist.samples.length - 1];
+        if (last && last.eff !== null) {
+            hist.samples.push({ ts: now, eff: null, pred: null, predSmooth: null });
+        }
+        return hist.samples.some(s => s.eff !== null) ? hist : null;
+    }
+
+    const { eff, pred } = reading;
     if (!hist) {
         hist = { samples: [{ ts: now, eff, pred, predSmooth: pred }] };
         fanThermalHistory.set(fan.id, hist);
@@ -2068,19 +2097,18 @@ function recordFanThermalSample(fan, fallbackTemp) {
     }
     const last = hist.samples[hist.samples.length - 1];
     // 仅对绘图用预测曲线做轻量 EMA 平滑（α=0.28），过滤 1s 微分毛刺，不改变任何数值读数与固件控制
-    if (!last || now - last.ts >= 750) {
-        const prevSmooth = last && last.predSmooth !== null ? last.predSmooth : pred;
+    if (!last || last.eff === null || now - last.ts >= 750) {
+        const prevSmooth = last && last.eff !== null && (now - last.ts <= FAN_THERMAL_GAP_MS) && last.predSmooth !== null ? last.predSmooth : pred;
         const predSmooth = pred !== null ? (prevSmooth !== null ? prevSmooth + 0.28 * (pred - prevSmooth) : pred) : null;
         hist.samples.push({ ts: now, eff, pred, predSmooth });
     } else {
         const baseSample = hist.samples.length >= 2 ? hist.samples[hist.samples.length - 2] : null;
-        const prevSmooth = baseSample && baseSample.predSmooth !== null ? baseSample.predSmooth : pred;
+        const prevSmooth = baseSample && baseSample.eff !== null && (now - baseSample.ts <= FAN_THERMAL_GAP_MS) && baseSample.predSmooth !== null ? baseSample.predSmooth : pred;
         const predSmooth = pred !== null ? (prevSmooth !== null ? prevSmooth + 0.28 * (pred - prevSmooth) : pred) : null;
         last.eff = eff;
         last.pred = pred;
         last.predSmooth = predSmooth;
     }
-    const cutoff = now - FAN_THERMAL_KEEP_MS;
     while (hist.samples.length > 2 && hist.samples[0].ts < cutoff) hist.samples.shift();
     return hist;
 }
@@ -2118,15 +2146,40 @@ function monotoneSplinePath(pts) {
     return d;
 }
 
+function splitThermalSegments(items, getTs, getVal) {
+    const segs = [];
+    let cur = [];
+    for (const item of items) {
+        const v = getVal(item);
+        const ts = getTs(item);
+        if (v === null || !Number.isFinite(v)) {
+            if (cur.length) { segs.push(cur); cur = []; }
+            continue;
+        }
+        if (cur.length && ts - cur[cur.length - 1].ts > FAN_THERMAL_GAP_MS) {
+            segs.push(cur);
+            cur = [];
+        }
+        cur.push({ ts, val: v, item });
+    }
+    if (cur.length) segs.push(cur);
+    return segs;
+}
+
 function renderFanThermalSvg(fan, hist, showPred) {
     if (!hist || !hist.samples || !hist.samples.length) return '';
     const samples = hist.samples;
-    const last = samples[samples.length - 1];
-    const now = last.ts;
-    const curEff = last.eff;
-    const curPred = typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature)
+    let lastValid = null;
+    for (let i = samples.length - 1; i >= 0; i--) {
+        if (samples[i].eff !== null) { lastValid = samples[i]; break; }
+    }
+    if (!lastValid) return '';
+    const isStale = fan.temp_stale === true || fan.temp_valid === false || samples[samples.length - 1].eff === null;
+    const now = Math.max(Date.now(), lastValid.ts);
+    const curEff = lastValid.eff;
+    const curPred = !isStale && typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature)
         ? Math.max(15, Math.min(105, fan.predicted_temperature))
-        : last.pred;
+        : (!isStale ? lastValid.pred : null);
     const hasPred = Boolean(showPred && curPred !== null && Number.isFinite(curPred));
 
     const tMin = now - FAN_THERMAL_HIST_MS;
@@ -2136,19 +2189,19 @@ function renderFanThermalSvg(fan, hist, showPred) {
     const mapX = ts => x0 + ((ts - tMin) / spanMs) * (xEnd - x0);
     const xNow = mapX(now);
 
-    const effRaw = samples.filter(s => s.ts >= tMin - 2000);
-    const predRaw = hasPred ? samples.filter(s => (s.predSmooth ?? s.pred) !== null && (s.ts + FAN_THERMAL_PRED_MS) >= tMin - 2000) : [];
+    const effWindow = samples.filter(s => s.ts >= tMin - 2000);
+    const effSegs = splitThermalSegments(effWindow, s => s.ts, s => s.eff);
+    if (!effSegs.length) return '';
 
-    // 对绘图用预测序列再做一次轻度 3 点高斯加权（[0.25, 0.5, 0.25]），彻底抚平孤立毛刺
-    const predPlotVals = predRaw.map((s, i) => {
-        const v = s.predSmooth ?? s.pred;
-        if (i === 0 || i === predRaw.length - 1) return v;
-        const p = predRaw[i - 1].predSmooth ?? predRaw[i - 1].pred;
-        const n = predRaw[i + 1].predSmooth ?? predRaw[i + 1].pred;
-        return 0.25 * p + 0.5 * v + 0.25 * n;
-    });
+    const predWindow = hasPred ? samples.filter(s => (s.ts + FAN_THERMAL_PRED_MS) >= tMin - 2000) : [];
+    const predSegsRaw = hasPred ? splitThermalSegments(predWindow, s => s.ts + FAN_THERMAL_PRED_MS, s => (s.eff !== null ? (s.predSmooth ?? s.pred) : null)) : [];
+    // 对每个连续预测段做轻度 3 点高斯加权（[0.25, 0.5, 0.25]），彻底抚平孤立毛刺且不跨断档插值
+    const predSegs = predSegsRaw.map(seg => seg.map((p, i) => {
+        if (i === 0 || i === seg.length - 1) return p;
+        return { ...p, val: 0.25 * seg[i - 1].val + 0.5 * p.val + 0.25 * seg[i + 1].val };
+    }));
 
-    const allVals = effRaw.map(s => s.eff).concat(predPlotVals);
+    const allVals = effSegs.flatMap(seg => seg.map(p => p.val)).concat(predSegs.flatMap(seg => seg.map(p => p.val)));
     if (!allVals.length) allVals.push(curEff);
     let minV = Math.floor((Math.min(...allVals) - 2) / 2) * 2;
     let maxV = Math.ceil((Math.max(...allVals) + 2) / 2) * 2;
@@ -2161,43 +2214,62 @@ function renderFanThermalSvg(fan, hist, showPred) {
         return `<line x1="${x0}" y1="${y}" x2="${xEnd}" y2="${y}" stroke="rgba(15,28,48,0.065)" stroke-width="1"/><text x="${x0 - 5}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end">${v.toFixed(0)}°</text>`;
     }).join('');
 
-    // 蓝色有效温度：真实时间戳 t（≤ 现在）
-    const effPts = effRaw.map(s => ({ x: Math.max(x0, mapX(s.ts)), y: mapY(s.eff) }));
-    if (effPts.length === 1) effPts.unshift({ x: Math.max(x0, xNow - 4), y: effPts[0].y });
-    const effD = monotoneSplinePath(effPts);
-    const effFirstX = effPts[0].x.toFixed(1);
-    const effLast = effPts[effPts.length - 1];
-    const effAreaD = `${effD} L${effLast.x.toFixed(1)},${yBot} L${effFirstX},${yBot} Z`;
+    const gid = `fan-g-${fan.id}`;
+    // 蓝色有效温度：按连续有效采样分段绘制，传感器失联时保留真实断档
+    let effAreaHtml = '';
+    let effStrokeHtml = '';
+    let effLastPt = null;
+    for (const seg of effSegs) {
+        const pts = seg.map(p => ({ x: Math.max(x0, Math.min(xNow, mapX(p.ts))), y: mapY(p.val) }));
+        if (pts.length === 1) pts.unshift({ x: Math.max(x0, pts[0].x - 4), y: pts[0].y });
+        const d = monotoneSplinePath(pts);
+        const firstX = pts[0].x.toFixed(1);
+        const lastPt = pts[pts.length - 1];
+        effAreaHtml += `<path d="${d} L${lastPt.x.toFixed(1)},${yBot} L${firstX},${yBot} Z" fill="url(#${gid}-a)"/>`;
+        effStrokeHtml += `<path d="${d}" fill="none" stroke="#007aff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+        effLastPt = lastPt;
+    }
+    const effDotHtml = (!isStale && effLastPt && (now - lastValid.ts) <= FAN_THERMAL_GAP_MS)
+        ? `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="3.4" fill="#007aff" stroke="#fff" stroke-width="1.8"/>`
+        : '';
 
-    // 琥珀预测温度：按物理时间整体右移 +45s（s.ts + 45s），过去 45s 的真实预测点自然连续流进右侧未来区
+    // 琥珀预测温度：按物理时间整体右移 +45s（s.ts + 45s），仅在有效连续段内绘制
     let predHtml = '';
-    if (hasPred && predRaw.length) {
-        const predPts = predRaw.map((s, i) => ({ x: Math.max(x0, Math.min(xEnd, mapX(s.ts + FAN_THERMAL_PRED_MS))), y: mapY(predPlotVals[i]) }));
-        const predFirst = predPts[0];
-        const predLast = predPts[predPts.length - 1];
-        const predD = predPts.length >= 2 ? monotoneSplinePath(predPts) : '';
-        const predAreaD = predD ? `${predD} L${predLast.x.toFixed(1)},${yBot} L${predFirst.x.toFixed(1)},${yBot} Z` : '';
-        const gid = `fan-g-${fan.id}`;
+    if (hasPred && predSegs.length) {
+        let predLastPt = null;
+        let predFirstX = Infinity;
+        let predFirstPt = null;
+        for (const seg of predSegs) {
+            const pts = seg.map(p => ({ x: Math.max(x0, Math.min(xEnd, mapX(p.ts))), y: mapY(p.val) }));
+            if (pts[0].x < predFirstX) { predFirstX = pts[0].x; predFirstPt = pts[0]; }
+            const d = pts.length >= 2 ? monotoneSplinePath(pts) : '';
+            const firstPt = pts[0];
+            const lastPt = pts[pts.length - 1];
+            if (d) {
+                const areaD = `${d} L${lastPt.x.toFixed(1)},${yBot} L${firstPt.x.toFixed(1)},${yBot} Z`;
+                predHtml += `<path d="${areaD}" fill="url(#${gid}-pf)" clip-path="url(#${gid}-cr)"/>` +
+                    `<path d="${d}" fill="none" stroke="#ff9500" stroke-width="1.4" stroke-opacity="0.44" stroke-dasharray="3 3" stroke-linecap="round" clip-path="url(#${gid}-cl)"/>` +
+                    `<path d="${d}" fill="none" stroke="#ff9500" stroke-width="1.9" stroke-opacity="0.92" stroke-dasharray="4 3" stroke-linecap="round" clip-path="url(#${gid}-cr)"/>`;
+            }
+            predLastPt = lastPt;
+        }
         // 页面刚打开不足 45s 时的轻柔衔接引导线（攒满 45s 后自动消失）
-        const warmupBridge = predFirst.x > xNow + 2
-            ? `<line x1="${effLast.x.toFixed(1)}" y1="${effLast.y.toFixed(1)}" x2="${predFirst.x.toFixed(1)}" y2="${predFirst.y.toFixed(1)}" stroke="#ff9500" stroke-width="1.2" stroke-opacity="0.24" stroke-dasharray="2 3" stroke-linecap="round"/>`
-            : '';
-        const labelY = predLast.y < 28 ? (predLast.y + 17) : (predLast.y - 10);
-        predHtml =
-            warmupBridge +
-            (predAreaD ? `<path d="${predAreaD}" fill="url(#${gid}-pf)" clip-path="url(#${gid}-cr)"/>` : '') +
-            (predD ? `<path d="${predD}" fill="none" stroke="#ff9500" stroke-width="1.4" stroke-opacity="0.44" stroke-dasharray="3 3" stroke-linecap="round" clip-path="url(#${gid}-cl)"/>` : '') +
-            (predD ? `<path d="${predD}" fill="none" stroke="#ff9500" stroke-width="1.9" stroke-opacity="0.92" stroke-dasharray="4 3" stroke-linecap="round" clip-path="url(#${gid}-cr)"/>` : '') +
-            `<circle cx="${predLast.x.toFixed(1)}" cy="${predLast.y.toFixed(1)}" r="6.5" fill="#ff9500" fill-opacity="0.14"/>` +
-            `<circle cx="${predLast.x.toFixed(1)}" cy="${predLast.y.toFixed(1)}" r="3.2" fill="#ff9500" stroke="#fff" stroke-width="1.8"/>` +
-            `<text x="${(predLast.x - 4).toFixed(1)}" y="${labelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curPred.toFixed(1)}°C</text>`;
+        if (effLastPt && predFirstPt && predFirstPt.x > xNow + 2) {
+            predHtml = `<line x1="${effLastPt.x.toFixed(1)}" y1="${effLastPt.y.toFixed(1)}" x2="${predFirstPt.x.toFixed(1)}" y2="${predFirstPt.y.toFixed(1)}" stroke="#ff9500" stroke-width="1.2" stroke-opacity="0.24" stroke-dasharray="2 3" stroke-linecap="round"/>` + predHtml;
+        }
+        if (predLastPt) {
+            const labelY = predLastPt.y < 28 ? (predLastPt.y + 17) : (predLastPt.y - 10);
+            predHtml +=
+                `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="6.5" fill="#ff9500" fill-opacity="0.14"/>` +
+                `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="3.2" fill="#ff9500" stroke="#fff" stroke-width="1.8"/>` +
+                `<text x="${(predLastPt.x - 4).toFixed(1)}" y="${labelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curPred.toFixed(1)}°C</text>`;
+        }
     }
 
     const activeLang = (window.i18n && typeof window.i18n.getLanguage === 'function' ? window.i18n.getLanguage() : localStorage.getItem('ts_language')) || 'zh-CN';
     const isZh = activeLang.startsWith('zh');
     const lblNow = isZh ? '现在' : 'Now';
     const lblPred = isZh ? '+45s 预测' : '+45s Pred';
-    const gid = `fan-g-${fan.id}`;
     const xMid30 = mapX(now - 30000);
     return `<div class="fan-plot"><svg viewBox="0 0 420 126" role="img" aria-label="${escapeHtml(t('fan.effectiveTemp'))}">` +
         `<defs>` +
@@ -2208,10 +2280,10 @@ function renderFanThermalSvg(fan, hist, showPred) {
         `</defs>` +
         `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="#656d78">${gridHtml}</g>` +
         (hasPred ? `<line x1="${xNow.toFixed(1)}" y1="10" x2="${xNow.toFixed(1)}" y2="102" stroke="rgba(15,28,48,0.13)" stroke-width="1" stroke-dasharray="2.5 2.5"/>` : '') +
-        `<path d="${effAreaD}" fill="url(#${gid}-a)"/>` +
+        effAreaHtml +
         predHtml +
-        `<path d="${effD}" fill="none" stroke="#007aff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` +
-        `<circle cx="${effLast.x.toFixed(1)}" cy="${effLast.y.toFixed(1)}" r="3.4" fill="#007aff" stroke="#fff" stroke-width="1.8"/>` +
+        effStrokeHtml +
+        effDotHtml +
         `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="#656d78">` +
         `<text x="${x0}" y="119" text-anchor="start">-60s</text>` +
         `<text x="${xMid30.toFixed(0)}" y="119" text-anchor="middle">-30s</text>` +
@@ -2303,9 +2375,8 @@ function updateFanInfo(data, dashboard = false, skipFans = null) {
     const oldCards = new Map(Array.from(container.querySelectorAll('.fan-card'),
         card => [Number(card.dataset.fanId), card]));
     const temperature = fanCardTemperature(data);
-    const fallbackTemp = data?.temp_valid === false ? null : (typeof data?.temperature === 'number' ? data.temperature : null);
     const html = data.fans.map((fan, index) => {
-        const hist = recordFanThermalSample(fan, fallbackTemp);
+        const hist = recordFanThermalSample(fan, data);
         return renderFanCard(fan, index === 0, temperature, hist);
     }).join('');
     if (!html || !oldCards.size) {
@@ -5241,6 +5312,10 @@ function startAutomaticStartRefresh() {
 }
 
 async function refreshQuickActions() {
+    if (quickActionsTimeoutId) {
+        clearTimeout(quickActionsTimeoutId);
+        quickActionsTimeoutId = null;
+    }
     const valid = configurationRead('quick-rules');
     const container = document.getElementById('quick-actions-grid');
     if (!container) return;
@@ -9268,14 +9343,13 @@ function refreshCommandsList() {
         if (cmd.nohup && !cmd.serviceMode) tagsHtml += tag('ri-rocket-line', t('ssh.nohupTitle'));
         const statusHtml = cmd.nohup && cmd.serviceMode ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify([cmd.id]))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : '';
         
-        // 图标：RemixIcon 类名、图片路径或旧版 Emoji（缺失符号回退至默认图标，杜绝空白错位）
+        // 图标：RemixIcon 类名、图片路径或旧版 Emoji
         const iconValue = cmd.icon || 'ri-rocket-line';
         let iconHtml;
         if (iconValue.startsWith('/sdcard/')) {
             iconHtml = `<img data-file-path="${escapeHtml(iconValue)}" alt="${escapeHtml(t('automation.iconLabel'))}" style="width:16px;height:16px;object-fit:contain">`;
         } else if (iconValue.startsWith('ri-')) {
-            const resolvedIcon = document.getElementById(iconValue) ? iconValue : 'ri-rocket-line';
-            iconHtml = `<svg class="i"><use href="#${escapeHtml(resolvedIcon)}"/></svg>`;
+            iconHtml = `<svg class="i"><use href="#${escapeHtml(iconValue)}"/></svg>`;
         } else {
             iconHtml = escapeHtml(iconValue);
         }
@@ -9336,14 +9410,16 @@ function refreshCommandsList() {
         btn.onclick = async () => {
             const text = btn.parentElement.querySelector('.cmd-code')?.textContent || '';
             try {
-                await navigator.clipboard.writeText(text);
+                await copyTextToClipboard(text);
                 btn.classList.add('copied');
                 btn.innerHTML = '<svg class="i"><use href="#ri-check-line"/></svg>';
                 setTimeout(() => {
                     btn.classList.remove('copied');
                     btn.innerHTML = '<svg class="i"><use href="#ri-file-copy-line"/></svg>';
                 }, 1400);
-            } catch {}
+            } catch (e) {
+                reportCopyFailure(e);
+            }
         };
     });
     container.querySelectorAll('.cmd-variables').forEach(button => {
@@ -11201,7 +11277,7 @@ function showFullFingerprint(index) {
 async function copyFingerprintInfo() {
     const text = document.getElementById('fingerprint-info-value')?.textContent || '';
     try {
-        await navigator.clipboard.writeText(text);
+        await copyTextToClipboard(text);
         showToast(t('toast.copied'), 'success');
     } catch (e) {
         reportCopyFailure(e);
@@ -11660,13 +11736,10 @@ async function copyPubkey() {
     const textarea = document.getElementById('pubkey-content');
     if (textarea) {
         try {
-            await navigator.clipboard.writeText(textarea.value);
+            await copyTextToClipboard(textarea.value);
             showToast((typeof t === 'function' ? t('toast.copied') : '已复制到剪贴板'), 'success');
         } catch (e) {
-            // Fallback for older browsers
-            textarea.select();
-            document.execCommand('copy');
-            showToast((typeof t === 'function' ? t('toast.copied') : '已复制到剪贴板'), 'success');
+            reportCopyFailure(e);
         }
     }
 }
@@ -11690,12 +11763,10 @@ async function copyPrivkey() {
     const textarea = document.getElementById('privkey-content');
     if (textarea) {
         try {
-            await navigator.clipboard.writeText(textarea.value);
+            await copyTextToClipboard(textarea.value);
             showToast((typeof t === 'function' ? t('toast.copied') : '已复制到剪贴板'), 'success');
         } catch (e) {
-            textarea.select();
-            document.execCommand('copy');
-            showToast((typeof t === 'function' ? t('toast.copied') : '已复制到剪贴板'), 'success');
+            reportCopyFailure(e);
         }
     }
 }
@@ -11945,13 +12016,14 @@ async function loadConfigPackCert() {
     }
 }
 
-function copyPackCertToClipboard() {
+async function copyPackCertToClipboard() {
     const pem = document.getElementById('pack-cert-pem').value;
-    navigator.clipboard.writeText(pem).then(() => {
+    try {
+        await copyTextToClipboard(pem);
         showToast(typeof t === 'function' ? t('toast.certCopied') : '证书已复制到剪贴板', 'success');
-    }).catch(e => {
+    } catch (e) {
         reportCopyFailure(e);
-    });
+    }
 }
 
 // 配置包：导入弹窗
@@ -12535,13 +12607,14 @@ async function exportConfigPack() {
     }
 }
 
-function copyPackTscfgToClipboard() {
+async function copyPackTscfgToClipboard() {
     const tscfg = document.getElementById('pack-export-tscfg').value;
-    navigator.clipboard.writeText(tscfg).then(() => {
+    try {
+        await copyTextToClipboard(tscfg);
         showToast(typeof t === 'function' ? t('toast.configPackCopied') : '配置包已复制到剪贴板', 'success');
-    }).catch(e => {
+    } catch (e) {
         reportCopyFailure(e);
-    });
+    }
 }
 
 function downloadPackTscfg() {
@@ -12855,13 +12928,14 @@ async function generateCSR() {
     }
 }
 
-function copyCSRToClipboard() {
+async function copyCSRToClipboard() {
     const csr = document.getElementById('csr-pem-output').value;
-    navigator.clipboard.writeText(csr).then(() => {
+    try {
+        await copyTextToClipboard(csr);
         showToast(certText('toast.csrCopied', 'CSR 已复制到剪贴板'), 'success');
-    }).catch(e => {
+    } catch (e) {
         reportCopyFailure(e);
-    });
+    }
 }
 
 function showCertInstallModal() {
@@ -12951,13 +13025,14 @@ function hideCertViewModal() {
     document.getElementById('cert-view-modal').classList.add('hidden');
 }
 
-function copyCertToClipboard() {
+async function copyCertToClipboard() {
     const cert = document.getElementById('cert-view-pem').value;
-    navigator.clipboard.writeText(cert).then(() => {
+    try {
+        await copyTextToClipboard(cert);
         showToast(certText('toast.certCopied', '证书已复制到剪贴板'), 'success');
-    }).catch(e => {
+    } catch (e) {
         reportCopyFailure(e);
-    });
+    }
 }
 
 async function deleteCertCredentials() {
@@ -13473,7 +13548,7 @@ function syncToastTimers() {
         if (paused) {
             if (!item.held) {
                 item.held = true;
-                item.remaining = Math.max(Math.min(1500, item.duration), item.remaining - (now - item.armedAt));
+                item.remaining = Math.max(1500, item.remaining - (now - item.armedAt));
                 clearTimeout(item.timer);
                 item.timer = null;
             }
@@ -13602,6 +13677,10 @@ function showFailureToast(message, details = '', {type = 'error', duration = 800
     if (customId) {
         const prev = toastItems.find(x => x.customId === customId);
         if (prev) dismissToastItem(prev, true);
+    } else {
+        for (const prev of toastItems.filter(x => x.rich && !x.expanded && x.priority <= priority)) {
+            dismissToastItem(prev, true);
+        }
     }
     supersedeProgressToast(true);
     const el = document.createElement('div');
@@ -13689,6 +13768,41 @@ function packBox(box, spec) {
     box.classList.add('result-box', 'error');
     box.innerHTML = failureHtml(failure);
     return failure;
+}
+
+// 统一剪贴板写入：优先 Clipboard API，非 HTTPS 局域网 HTTP 源自动降级至离屏 textarea + execCommand('copy')
+async function copyTextToClipboard(text) {
+    const value = String(text ?? '');
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        try {
+            await navigator.clipboard.writeText(value);
+            return;
+        } catch (err) {
+            if (typeof document === 'undefined' || typeof document.execCommand !== 'function') throw err;
+        }
+    }
+    if (typeof document === 'undefined' || typeof document.execCommand !== 'function') {
+        throw new Error('Clipboard unavailable');
+    }
+    const prevFocus = document.activeElement;
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;font-size:16px;pointer-events:none';
+    document.body.appendChild(ta);
+    ta.focus({ preventScroll: true });
+    ta.select();
+    ta.setSelectionRange(0, value.length);
+    let ok = false;
+    try {
+        ok = document.execCommand('copy');
+    } finally {
+        ta.remove();
+        if (prevFocus && typeof prevFocus.focus === 'function' && prevFocus.isConnected) {
+            prevFocus.focus({ preventScroll: true });
+        }
+    }
+    if (!ok) throw new Error('execCommand copy rejected');
 }
 
 // The browser refused to write to the clipboard (not the device's doing).
@@ -19585,13 +19699,13 @@ window.confirmActionImport = confirmActionImport;
         const ua = navigator.userAgent || '';
         const isChromium = (/Chrome|Chromium/.test(ua) || ua.includes('Edg/')) && !ua.includes('OPR');
         if (!isChromium || !window.CSS || !CSS.supports('backdrop-filter', 'url(#lg-refract)') || document.getElementById('lg-defs')) return;
-        const makeBlobUrl = (edge, strength, cb) => {
+        const makeMapUrl = (edge, strength) => {
             const size = 128;
             const c = document.createElement('canvas');
             c.width = size;
             c.height = size;
             const ctx = c.getContext('2d');
-            if (!ctx || typeof c.toBlob !== 'function') { cb(''); return; }
+            if (!ctx || typeof c.toDataURL !== 'function') return '';
             const id = ctx.createImageData(size, size);
             const d = id.data;
             for (let y = 0; y < size; y++) {
@@ -19610,25 +19724,22 @@ window.confirmActionImport = confirmActionImport;
                 }
             }
             ctx.putImageData(id, 0, 0);
-            c.toBlob(blob => cb(blob ? URL.createObjectURL(blob) : ''), 'image/png');
+            try { return c.toDataURL('image/png'); } catch { return ''; }
         };
-        makeBlobUrl(0.22, 120, urlPill => {
-            if (!urlPill) return;
-            makeBlobUrl(0.14, 112, urlFloat => {
-                if (!urlFloat || document.getElementById('lg-defs')) return;
-                const ns = 'http://www.w3.org/2000/svg';
-                const svg = document.createElementNS(ns, 'svg');
-                svg.id = 'lg-defs';
-                svg.setAttribute('width', '0');
-                svg.setAttribute('height', '0');
-                svg.setAttribute('style', 'position:absolute');
-                svg.setAttribute('aria-hidden', 'true');
-                svg.setAttribute('focusable', 'false');
-                svg.innerHTML = `<defs><filter id="lg-refract" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB"><feImage id="lg-map" result="map" preserveAspectRatio="none" href="${urlPill}"/><feDisplacementMap in="SourceGraphic" in2="map" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter><filter id="lg-refract-float" x="-4%" y="-4%" width="108%" height="108%" color-interpolation-filters="sRGB"><feImage id="lg-map-float" result="map" preserveAspectRatio="none" href="${urlFloat}"/><feDisplacementMap in="SourceGraphic" in2="map" scale="16" xChannelSelector="R" yChannelSelector="G"/></filter></defs>`;
-                document.body.prepend(svg);
-                document.documentElement.classList.add('lg-refract');
-            });
-        });
+        const urlPill = makeMapUrl(0.22, 120);
+        const urlFloat = makeMapUrl(0.14, 112);
+        if (!urlPill || !urlFloat || document.getElementById('lg-defs')) return;
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.id = 'lg-defs';
+        svg.setAttribute('width', '0');
+        svg.setAttribute('height', '0');
+        svg.setAttribute('style', 'position:absolute');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.setAttribute('focusable', 'false');
+        svg.innerHTML = `<defs><filter id="lg-refract" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB"><feImage id="lg-map" result="map" preserveAspectRatio="none" href="${urlPill}"/><feDisplacementMap in="SourceGraphic" in2="map" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter><filter id="lg-refract-float" x="-4%" y="-4%" width="108%" height="108%" color-interpolation-filters="sRGB"><feImage id="lg-map-float" result="map" preserveAspectRatio="none" href="${urlFloat}"/><feDisplacementMap in="SourceGraphic" in2="map" scale="16" xChannelSelector="R" yChannelSelector="G"/></filter></defs>`;
+        document.body.prepend(svg);
+        document.documentElement.classList.add('lg-refract');
     }
 
     document.addEventListener('pointermove', e => {
@@ -20168,6 +20279,9 @@ window.confirmActionImport = confirmActionImport;
         return !!target.closest('.fan-plot, .fan-readout, .fan-meta, .dw-log-container, .dw-ring, .xterm, .terminal-container, #modal-log-content');
     }
     function mutationTouchesControls(m) {
+        if (m.type === 'attributes') {
+            return !!(m.target && m.target.matches && m.target.matches('.nav > a, .seg > button, .btn-group > .btn'));
+        }
         if (isTelemetryOnlyTarget(m.target)) return false;
         const hasInteractive = list => {
             for (const n of list) {
@@ -20189,6 +20303,6 @@ window.confirmActionImport = confirmActionImport;
             break;
         }
     });
-    mo.observe(document.body, { subtree: true, childList: true });
+    mo.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'class'] });
     scheduleLensSync();
 })();

@@ -373,7 +373,7 @@ for (const language of ['zh-CN', 'en-US']) {
                             reasonFont:reason.fontSize,reasonLine:reason.lineHeight,logFont:log.fontSize,logLine:log.lineHeight};
                     });
                     assert(style.left>=0 && style.right<=width);assert(style.scroll<=style.width+1);
-                    assert.equal(style.groupBackground,'rgba(255, 255, 255, 0.62)');assert.equal(style.groupRadius,'12px');assert.equal(style.rowHeight,46);
+                    assert.equal(style.groupBackground,'rgba(255, 255, 255, 0.78)');assert.equal(style.groupRadius,'10px');assert.equal(style.rowHeight,48);
                     assert.equal(style.labelColor,'rgb(29, 29, 31)');assert.equal(style.labelFont,'14px');assert.equal(style.labelLine,'20px');
                     assert.equal(style.reasonFont,'14px');assert.equal(style.reasonLine,'20px');assert.equal(style.logFont,'12px');assert.equal(style.logLine,'18px');
                     if(expanded) {
