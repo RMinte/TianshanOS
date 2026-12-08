@@ -7766,10 +7766,9 @@ function fieldError(id, message) {
     msg.textContent = message;
     const rl = el.closest('.row')?.querySelector('.rl');
     const fl = el.closest('.fl');
-    const host = el.closest('.lg-input-wrap') || el;
     if (rl) { rl.appendChild(msg); }
     else if (fl) { fl.appendChild(msg); }
-    else host.after(msg);
+    else el.after(msg);
     el.classList.remove('err');
     void el.offsetWidth;
     el.classList.add('err');
@@ -19484,61 +19483,72 @@ window.confirmActionImport = confirmActionImport;
         syncSelectTrigger(sel);
     }
 
-    const nativeInputValDesc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
-    function syncClearState(inp) {
-        const wrap = inp.__lgClear;
-        if (!wrap) return;
-        wrap.classList.toggle('has-val', inp.value.length > 0);
+    // ===== 零侵入浮动输入清除水滴（不改写 DOM、不抢焦、零空载开销） =====
+    let clearBtn = null;
+    let clearTarget = null;
+    function isClearableInput(el) {
+        if (!el || el.tagName !== 'INPUT' || !el.classList.contains('field')) return false;
+        if (el.disabled || el.readOnly) return false;
+        const tp = (el.getAttribute('type') || 'text').toLowerCase();
+        if (tp !== 'text' && tp !== 'search' && tp !== 'url') return false;
+        if (el.closest('.pwf')) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 110 && r.height > 0;
     }
-    function enhanceInput(inp) {
-        if (!inp || inp.__lgClear) return;
-        inp.setAttribute('data-lg-clear', '1');
-        if (inp.readOnly || inp.disabled) return;
-        const tp = (inp.getAttribute('type') || 'text').toLowerCase();
-        if (tp !== 'text' && tp !== 'search' && tp !== 'url') return;
-        if (inp.closest('.pwf, .lg-input-wrap')) return;
-        const w = parseInt(inp.style.width, 10);
-        if (Number.isFinite(w) && w > 0 && w <= 110) return;
-        const wrap = document.createElement('span');
-        wrap.className = 'lg-input-wrap';
-        if (inp.style.width) { wrap.style.width = inp.style.width; inp.style.width = ''; }
-        if (inp.style.minWidth) { wrap.style.minWidth = inp.style.minWidth; inp.style.minWidth = ''; }
-        if (inp.style.maxWidth) { wrap.style.maxWidth = inp.style.maxWidth; inp.style.maxWidth = ''; }
-        if (inp.style.flex) { wrap.style.flex = inp.style.flex; inp.style.flex = ''; }
-        if (inp.classList.contains('log-kw')) { wrap.classList.add('log-kw'); }
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'lg-clear-btn';
-        btn.tabIndex = -1;
-        btn.setAttribute('aria-label', 'Clear');
-        btn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 4.5l7 7m0-7l-7 7"/></svg>';
-        btn.addEventListener('mousedown', e => e.preventDefault());
-        btn.addEventListener('click', e => {
-            e.preventDefault();
-            e.stopPropagation();
-            if (inp.disabled || inp.readOnly) return;
-            nativeInputValDesc.set.call(inp, '');
-            syncClearState(inp);
-            inp.focus({ preventScroll: true });
-            inp.dispatchEvent(new Event('input', { bubbles: true }));
-            inp.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Backspace' }));
-            inp.dispatchEvent(new Event('change', { bubbles: true }));
-        });
-        inp.after(wrap);
-        wrap.append(inp, btn);
-        inp.__lgClear = wrap;
-        inp.addEventListener('input', () => syncClearState(inp));
-        inp.addEventListener('change', () => syncClearState(inp));
-        Object.defineProperty(inp, 'value', {
-            configurable: true,
-            get() { return nativeInputValDesc.get.call(this); },
-            set(v) { nativeInputValDesc.set.call(this, v); syncClearState(this); }
-        });
-        syncClearState(inp);
+    function getClearBtn() {
+        if (!clearBtn) {
+            clearBtn = document.createElement('button');
+            clearBtn.id = 'lg-input-clear';
+            clearBtn.type = 'button';
+            clearBtn.className = 'lg-clear-btn';
+            clearBtn.tabIndex = -1;
+            clearBtn.setAttribute('aria-label', 'Clear');
+            clearBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 4.5l7 7m0-7l-7 7"/></svg>';
+            clearBtn.addEventListener('mousedown', e => e.preventDefault());
+            clearBtn.addEventListener('click', e => {
+                e.preventDefault();
+                e.stopPropagation();
+                const inp = clearTarget;
+                if (!inp || inp.disabled || inp.readOnly) { hideClearBtn(); return; }
+                inp.value = '';
+                hideClearBtn();
+                inp.focus({ preventScroll: true });
+                inp.dispatchEvent(new Event('input', { bubbles: true }));
+                inp.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Backspace' }));
+                inp.dispatchEvent(new Event('change', { bubbles: true }));
+            });
+            document.body.appendChild(clearBtn);
+        }
+        return clearBtn;
     }
-    function enhanceAllInputs() {
-        document.querySelectorAll('input.field:not([data-lg-clear])').forEach(enhanceInput);
+    function hideClearBtn() {
+        if (clearTarget) { clearTarget.classList.remove('lg-has-clear'); clearTarget = null; }
+        if (clearBtn) clearBtn.classList.remove('show');
     }
+    function syncClearBtn(el) {
+        const inp = el || clearTarget || document.activeElement;
+        if (!inp || !inp.isConnected || !isClearableInput(inp) || !inp.value.length) {
+            hideClearBtn();
+            return;
+        }
+        const r = inp.getBoundingClientRect();
+        if (r.bottom < 0 || r.top > window.innerHeight || r.right < 0 || r.left > window.innerWidth) {
+            hideClearBtn();
+            return;
+        }
+        if (clearTarget && clearTarget !== inp) clearTarget.classList.remove('lg-has-clear');
+        clearTarget = inp;
+        inp.classList.add('lg-has-clear');
+        const btn = getClearBtn();
+        btn.style.left = Math.round(r.right - 25) + 'px';
+        btn.style.top = Math.round(r.top + r.height / 2) + 'px';
+        btn.classList.add('show');
+    }
+    document.addEventListener('focusin', e => syncClearBtn(e.target));
+    document.addEventListener('input', e => { if (e.target && e.target.tagName === 'INPUT') syncClearBtn(e.target); });
+    document.addEventListener('focusout', e => {
+        if (e.target === clearTarget) hideClearBtn();
+    });
 
     function enhanceAllSelects() {
         document.querySelectorAll('select:not(.lg-native-select)').forEach(enhanceSelect);
@@ -19557,6 +19567,7 @@ window.confirmActionImport = confirmActionImport;
         document.documentElement.classList.toggle('is-scrolled', window.scrollY > 24);
         if (typeof window.closeLanguageMenu === 'function') window.closeLanguageMenu();
         if (openSelectCtx) closeSelectMenu(false);
+        if (clearTarget) hideClearBtn();
     };
     window.addEventListener('scroll', syncScrollState, { passive: true, capture: true });
     syncScrollState();
@@ -19650,7 +19661,7 @@ window.confirmActionImport = confirmActionImport;
                 syncLens(document.querySelector('.nav'), 'a.active');
                 document.querySelectorAll('.seg').forEach(seg => syncLens(seg, 'button.on'));
                 enhanceAllSelects();
-                enhanceAllInputs();
+                if (clearTarget && !clearTarget.isConnected) hideClearBtn();
             } finally {
                 if (mo) mo.takeRecords();
                 syncingLens = false;
@@ -19675,15 +19686,15 @@ window.confirmActionImport = confirmActionImport;
 
     initSvgRefraction();
     syncFooterLang();
-    window.addEventListener('resize', () => { closeSelectMenu(false); scheduleLensSync(); });
-    window.addEventListener('hashchange', () => { closeSelectMenu(false); scheduleLensSync(); });
-    window.addEventListener('languageChanged', () => { syncFooterLang(); scheduleLensSync(); });
+    window.addEventListener('resize', () => { closeSelectMenu(false); hideClearBtn(); scheduleLensSync(); });
+    window.addEventListener('hashchange', () => { closeSelectMenu(false); hideClearBtn(); document.querySelectorAll('.modal.closing').forEach(m => m.remove()); scheduleLensSync(); });
+    window.addEventListener('languageChanged', () => { syncFooterLang(); hideClearBtn(); scheduleLensSync(); });
     document.addEventListener('click', scheduleLensSync);
     mo = new MutationObserver(muts => {
         if (syncingLens) return;
         for (const m of muts) {
             const cl = m.target?.classList;
-            if (cl && (cl.contains('glass-lens') || cl.contains('has-lens') || cl.contains('lg-select') || cl.contains('lg-select-menu') || cl.contains('lg-input-wrap') || cl.contains('toast-stack'))) continue;
+            if (cl && (cl.contains('glass-lens') || cl.contains('has-lens') || cl.contains('lg-select') || cl.contains('lg-select-menu') || cl.contains('lg-clear-btn') || cl.contains('toast-stack'))) continue;
             scheduleLensSync();
             break;
         }
