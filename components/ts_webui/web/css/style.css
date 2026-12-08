@@ -114,19 +114,19 @@ footer.foot{padding:20px 12px 24px;display:flex;flex-direction:column;gap:4px}
 .loading{display:flex;align-items:center;justify-content:center;gap:10px;padding:60px 0;color:var(--ink-3);font-size:12px;line-height:16px}
 .spin{display:inline-block;width:16px;height:16px;border-radius:50%;border:2px solid var(--fill-2);border-top-color:var(--accent-text);animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.lang-notice{position:fixed;top:76px;left:24px;right:24px;z-index:1100;display:flex;align-items:center;gap:12px;padding:14px 18px;border-radius:var(--r-menu);font-size:14px}
+.lang-notice{position:fixed;top:calc(76px + env(safe-area-inset-top,0px));left:max(24px,env(safe-area-inset-left,0px));right:max(24px,env(safe-area-inset-right,0px));z-index:1100;display:flex;align-items:center;gap:12px;padding:14px 18px;border-radius:var(--r-menu);font-size:14px}
 .modal{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;background:rgba(15,28,48,.15);animation:lg-fade .18s var(--spring)}
 @keyframes lg-fade{from{opacity:0}to{opacity:1}}
 @media (min-width:720px){
 .user-menu{position:absolute;top:0;right:0;z-index:5}
 }
 @media (max-width:1100px) and (min-width:720px){
-.header{left:16px;right:16px;grid-template-columns:auto minmax(0,1fr) 116px;gap:10px}
+.header{left:max(16px,env(safe-area-inset-left,0px));right:max(16px,env(safe-area-inset-right,0px));grid-template-columns:auto minmax(0,1fr) 116px;gap:10px}
 .brand .wm{display:none}
 .nav{justify-self:center;max-width:100%;overflow-x:auto;scrollbar-width:none}
 .nav::-webkit-scrollbar{display:none}
 .nav a{flex:none;padding:0 12px;white-space:nowrap}
-.main{margin:76px 16px 0}
+.main{margin:calc(76px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 0 max(16px,env(safe-area-inset-left,0px))}
 }
 @media (max-width:719px){
 .header{position:static;top:auto;left:auto;right:auto;margin:calc(12px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 0 max(12px,env(safe-area-inset-left,0px));height:40px;display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:auto}
@@ -145,7 +145,7 @@ html.lg-refract .nav{backdrop-filter:url(#lg-refract) blur(10px) saturate(1.5) b
 .nav a{flex:none;height:38px;padding:0 11px;font-size:13px;white-space:nowrap}
 .main{margin:12px max(10px,env(safe-area-inset-right,0px)) 0 max(10px,env(safe-area-inset-left,0px))}
 footer.foot{padding-bottom:calc(82px + env(safe-area-inset-bottom,0px))}
-.lang-notice{top:calc(60px + env(safe-area-inset-top,0px));left:12px;right:12px}
+.lang-notice{top:calc(60px + env(safe-area-inset-top,0px));left:max(12px,env(safe-area-inset-left,0px));right:max(12px,env(safe-area-inset-right,0px))}
 }
 @media (max-width:600px){
 /* Match the solid background that Safari extends outside the page viewport. */
@@ -1130,10 +1130,10 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .lg-select-opt.active .lg-select-chk{opacity:1}
 .lg-select-group{padding:6px 10px 3px;font-size:11px;font-weight:600;color:var(--ink-3);letter-spacing:.4px}
 /* iOS 触控与独立模式：仅叶子交互控件禁误选、真触屏防输入放大（不阻塞输入聚焦与桌面缩窄布局） */
-.btn,.nav a,.seg button,.lg-slide,.switch,.chk,.quick-action-head{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.btn,.nav a,.seg button,.lg-slide,.switch,.chk,.quick-action-head,.lg-select-btn,.tti,.breadcrumb-btn,.command-toggle{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 input,textarea,[contenteditable]{-webkit-user-select:text;user-select:text}
 @media (hover:none) and (pointer:coarse){
-input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea{font-size:16px}
-.field.sm{min-height:36px}
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]),textarea,textarea.field,textarea.field.sm,textarea.mono{font-size:16px}
+.fan-temp-wrap .field{width:58px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}.btn:active:not(:disabled),.sl:active>b{transform:none!important}}
