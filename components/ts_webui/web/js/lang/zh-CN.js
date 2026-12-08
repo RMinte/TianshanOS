@@ -627,6 +627,9 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         timeSourceNone: '未同步',
         timezone: '时区',
         syncTime: '同步时间',
+        clockSync: '校时',
+        timeSettingsTitle: '时间与时区',
+        syncFromBrowserHint: '使用当前浏览器时间立即校准设备时钟',
         
         // 服务
         services: '服务',
