@@ -977,6 +977,11 @@ window.addEventListener('pageshow', (event) => {
     if (ws) ws.connect();
     if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed) webTerminal.connect();
 });
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (ws && ws.shouldReconnect) ws.connect();
+    if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed) webTerminal.connect();
+});
 
 function setupWebSocket() {
     ws = new TianShanWS(
@@ -20128,6 +20133,14 @@ window.confirmActionImport = confirmActionImport;
 
     initSvgRefraction();
     syncFooterLang();
+    const isTouchApp = (typeof navigator !== 'undefined' && navigator.standalone === true)
+        || (typeof window.matchMedia === 'function' && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(pointer: coarse)').matches));
+    if (isTouchApp) {
+        const blockPinch = e => e.preventDefault();
+        document.addEventListener('gesturestart', blockPinch, { passive: false });
+        document.addEventListener('gesturechange', blockPinch, { passive: false });
+        document.addEventListener('gestureend', blockPinch, { passive: false });
+    }
     window.addEventListener('resize', () => { closeSelectMenu(false); hideClearBtn(); scheduleLensSync(); });
     window.addEventListener('hashchange', () => { closeSelectMenu(false); hideClearBtn(); document.querySelectorAll('.modal.closing').forEach(m => m.remove()); scheduleLensSync(); });
     window.addEventListener('languageChanged', () => { clearAllActionBtnStates(); syncFooterLang(); hideClearBtn(); scheduleLensSync(); });
