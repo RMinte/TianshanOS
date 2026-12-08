@@ -1658,22 +1658,24 @@ function updateAgxPowerButton() {
 }
 
 async function toggleAgxPower() {
-    const action = agxPowerState ? 'off' : 'on';
-    if (agxPowerState && !await confirmAction(t('system.agxPowerOffTitle'), {
+    const turningOff = !!agxPowerState;
+    const action = turningOff ? 'off' : 'on';
+    if (turningOff && !await confirmAction(t('system.agxPowerOffTitle'), {
         title: t('system.agxPowerName'),
         primary: t('system.agxPowerOff'),
         tone: 'danger',
         slide: true
     })) return;
-    const toastInfo = agxPowerState ? t('system.agxPoweringOff') : t('system.agxPoweringOn');
-    const toastSuccess = agxPowerState ? t('system.agxPowerOffSuccess') : t('system.agxPowerOnSuccess');
+    if (turningOff && !agxPowerState) return;
+    const toastInfo = turningOff ? t('system.agxPoweringOff') : t('system.agxPoweringOn');
+    const toastSuccess = turningOff ? t('system.agxPowerOffSuccess') : t('system.agxPowerOnSuccess');
 
     try {
         showToast(toastInfo, 'info');
         const result = await api.call('device.power', { device: 'agx', action: action }, 'POST');
 
         if (result.code === 0) {
-            agxPowerState = !agxPowerState;
+            agxPowerState = (action === 'on');
             updateAgxPowerButton();
             showToast(toastSuccess, 'success');
         } else {
@@ -7729,6 +7731,7 @@ async function setHostname() {
         return;
     }
     const btn = document.getElementById('hostname-set-btn');
+    if (btn && btn.classList && btn.classList.contains('ab-pending')) return;
     setActionBtnState(btn, 'pending');
     try {
         requireApiSuccess(await api.hostname(name), 'hostname');
@@ -13097,27 +13100,65 @@ function formatBytes(bytes) {
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
+const activeActionBtns = new Set();
+function clearAllActionBtnStates() {
+    activeActionBtns.forEach(btn => {
+        clearTimeout(btn._abTimer);
+        btn._abTimer = null;
+        if (btn._abOwnedDisabled) { btn.disabled = false; btn._abOwnedDisabled = false; }
+        btn.classList?.remove('ab-pending', 'ab-success');
+        btn.removeAttribute?.('aria-busy');
+        btn._abOrig = undefined;
+    });
+    activeActionBtns.clear();
+}
 function setActionBtnState(btn, state) {
     if (!btn) return;
     clearTimeout(btn._abTimer);
     btn._abTimer = null;
     if (state === 'pending') {
         if (btn._abOrig === undefined) btn._abOrig = btn.innerHTML;
+        if (!btn._abOwnedDisabled && !btn.disabled) {
+            btn.disabled = true;
+            btn._abOwnedDisabled = true;
+        }
         btn.classList.remove('ab-success');
         btn.classList.add('ab-pending');
+        btn.setAttribute?.('aria-busy', 'true');
         btn.innerHTML = `<span class="ab-spin" aria-hidden="true"></span>${btn._abOrig}`;
+        activeActionBtns.add(btn);
     } else if (state === 'success') {
         if (btn._abOrig === undefined) btn._abOrig = btn.innerHTML;
+        if (btn._abOwnedDisabled) {
+            btn.disabled = false;
+            btn._abOwnedDisabled = false;
+        }
         btn.classList.remove('ab-pending');
         btn.classList.add('ab-success');
+        btn.removeAttribute?.('aria-busy');
         btn.innerHTML = `<svg class="ab-check" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4l3.2 3.2 6.4-7.2"/></svg>${btn._abOrig}`;
-        btn._abTimer = setTimeout(() => setActionBtnState(btn, 'idle'), 1200);
+        activeActionBtns.add(btn);
+        btn._abTimer = setTimeout(() => {
+            if (btn.isConnected === false) {
+                activeActionBtns.delete(btn);
+                btn._abTimer = null;
+                btn._abOrig = undefined;
+                return;
+            }
+            setActionBtnState(btn, 'idle');
+        }, 1200);
     } else {
+        if (btn._abOwnedDisabled) {
+            btn.disabled = false;
+            btn._abOwnedDisabled = false;
+        }
         btn.classList.remove('ab-pending', 'ab-success');
+        btn.removeAttribute?.('aria-busy');
         if (btn._abOrig !== undefined) {
             btn.innerHTML = btn._abOrig;
             btn._abOrig = undefined;
         }
+        activeActionBtns.delete(btn);
     }
 }
 
@@ -13192,10 +13233,15 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
         modal.className = 'modal confirm-sheet';
         modal.id = 'confirm-sheet-' + (++confirmSheetSeq);
         let settled = false;
+        const onAbort = () => finish(false);
         const finish = v => {
             if (settled) return;
             settled = true;
             document.removeEventListener('keydown', onKey, true);
+            if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+                window.removeEventListener('hashchange', onAbort);
+                window.removeEventListener('authExpired', onAbort);
+            }
             modal.remove();
             resolve(v);
         };
@@ -13221,6 +13267,10 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
         document.body.appendChild(modal);
         if (slide) bindSlideToConfirm(modal.querySelector('[data-lg-slide]'), () => finish(true));
         document.addEventListener('keydown', onKey, true);
+        if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+            window.addEventListener('hashchange', onAbort);
+            window.addEventListener('authExpired', onAbort);
+        }
         // 破坏性确认默认聚焦"取消"，避免误触
         modal.querySelector((tone === 'danger' || slide) ? 'button[data-r="0"]' : 'button[data-r="1"]')?.focus();
     });
@@ -14994,6 +15044,7 @@ async function checkForUpdates() {
     
     const statusDiv = document.getElementById('ota-update-status');
     const checkBtn = document.getElementById('ota-check-btn');
+    if (checkBtn && checkBtn.classList && checkBtn.classList.contains('ab-pending')) return;
     setActionBtnState(checkBtn, 'pending');
     statusDiv.style.display = 'block';
     statusDiv.className = 'ota-update-status';
@@ -19764,7 +19815,11 @@ window.confirmActionImport = confirmActionImport;
     }
     document.addEventListener('focusin', e => {
         const tEl = e.target;
-        if (!tEl || !tEl.closest) return;
+        if (!tEl) return;
+        if (openSelectCtx && tEl !== openSelectCtx.btn && (!selectPortal || !selectPortal.contains(tEl))) {
+            closeSelectMenu(false);
+        }
+        if (!tEl.closest) return;
         const nav = tEl.closest('.nav');
         if (nav && tEl.matches('.nav > a')) { syncRovingGroup(nav, ':scope > a', 'a.active'); return; }
         const seg = tEl.closest('.seg');
@@ -19775,43 +19830,51 @@ window.confirmActionImport = confirmActionImport;
 
     document.addEventListener('keydown', e => {
         if (openSelectCtx) {
-            const portal = getSelectPortal();
-            const items = [...portal.querySelectorAll('.lg-select-opt:not(.disabled)')];
-            if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === '.')) {
-                e.preventDefault();
-                closeSelectMenu(true);
+            if (e.key === 'Tab') {
+                closeSelectMenu(false);
                 return;
             }
-            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                e.preventDefault();
-                if (!items.length) return;
-                const cur = items.findIndex(el => el.classList.contains('focused'));
-                const curActive = cur >= 0 ? cur : Math.max(0, items.findIndex(el => el.classList.contains('active')));
-                const next = e.key === 'ArrowDown' ? (curActive + 1) % items.length : (curActive - 1 + items.length) % items.length;
-                focusSelectItem(items, next);
-                return;
-            }
-            if (e.key === 'Home' || e.key === 'End') {
-                e.preventDefault();
-                focusSelectItem(items, e.key === 'Home' ? 0 : items.length - 1);
-                return;
-            }
-            if (e.key === 'Enter') {
-                const target = portal.querySelector('.lg-select-opt.focused') || portal.querySelector('.lg-select-opt.active');
-                if (target) { e.preventDefault(); target.click(); return; }
-            }
-            if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && items.length) {
-                const ch = e.key.toLowerCase();
-                if (ch.trim()) {
+            if (e.target && e.target !== openSelectCtx.btn && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) {
+                closeSelectMenu(false);
+            } else {
+                const portal = getSelectPortal();
+                const items = [...portal.querySelectorAll('.lg-select-opt:not(.disabled)')];
+                if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === '.')) {
                     e.preventDefault();
-                    selectTypeBuf += ch;
-                    clearTimeout(selectTypeTimer);
-                    selectTypeTimer = setTimeout(() => { selectTypeBuf = ''; }, 600);
-                    const norm = el => el.textContent.trim().toLowerCase();
-                    let idx = items.findIndex(el => norm(el).startsWith(selectTypeBuf));
-                    if (idx < 0) idx = items.findIndex(el => norm(el).includes(selectTypeBuf));
-                    if (idx >= 0) focusSelectItem(items, idx);
+                    closeSelectMenu(true);
                     return;
+                }
+                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    if (!items.length) return;
+                    const cur = items.findIndex(el => el.classList.contains('focused'));
+                    const curActive = cur >= 0 ? cur : Math.max(0, items.findIndex(el => el.classList.contains('active')));
+                    const next = e.key === 'ArrowDown' ? (curActive + 1) % items.length : (curActive - 1 + items.length) % items.length;
+                    focusSelectItem(items, next);
+                    return;
+                }
+                if (e.key === 'Home' || e.key === 'End') {
+                    e.preventDefault();
+                    focusSelectItem(items, e.key === 'Home' ? 0 : items.length - 1);
+                    return;
+                }
+                if (e.key === 'Enter') {
+                    const target = portal.querySelector('.lg-select-opt.focused') || portal.querySelector('.lg-select-opt.active');
+                    if (target) { e.preventDefault(); target.click(); return; }
+                }
+                if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && items.length) {
+                    const ch = e.key.toLowerCase();
+                    if (ch.trim()) {
+                        e.preventDefault();
+                        selectTypeBuf += ch;
+                        clearTimeout(selectTypeTimer);
+                        selectTypeTimer = setTimeout(() => { selectTypeBuf = ''; }, 600);
+                        const norm = el => el.textContent.trim().toLowerCase();
+                        let idx = items.findIndex(el => norm(el).startsWith(selectTypeBuf));
+                        if (idx < 0) idx = items.findIndex(el => norm(el).includes(selectTypeBuf));
+                        if (idx >= 0) focusSelectItem(items, idx);
+                        return;
+                    }
                 }
             }
         }
@@ -19930,13 +19993,31 @@ window.confirmActionImport = confirmActionImport;
     syncFooterLang();
     window.addEventListener('resize', () => { closeSelectMenu(false); hideClearBtn(); scheduleLensSync(); });
     window.addEventListener('hashchange', () => { closeSelectMenu(false); hideClearBtn(); document.querySelectorAll('.modal.closing').forEach(m => m.remove()); scheduleLensSync(); });
-    window.addEventListener('languageChanged', () => { syncFooterLang(); hideClearBtn(); scheduleLensSync(); });
+    window.addEventListener('languageChanged', () => { clearAllActionBtnStates(); syncFooterLang(); hideClearBtn(); scheduleLensSync(); });
     document.addEventListener('click', scheduleLensSync);
+    function isTelemetryOnlyTarget(target) {
+        if (!target || !target.closest) return false;
+        const cl = target.classList;
+        if (cl && (cl.contains('glass-lens') || cl.contains('has-lens') || cl.contains('lg-select') || cl.contains('lg-select-menu') || cl.contains('lg-clear-btn') || cl.contains('toast-stack'))) return true;
+        return !!target.closest('.fan-plot, .fan-readout, .fan-meta, .dw-log-container, .dw-ring, .xterm, .terminal-container, #modal-log-content');
+    }
+    function mutationTouchesControls(m) {
+        if (isTelemetryOnlyTarget(m.target)) return false;
+        const hasInteractive = list => {
+            for (const n of list) {
+                if (n.nodeType !== 1) continue;
+                if (n.matches && n.matches('select, .seg, .btn-group, .nav, .modal, .page')) return true;
+                if (n.querySelector && n.querySelector('select, .seg, .btn-group, .nav, .modal')) return true;
+            }
+            return false;
+        };
+        if (hasInteractive(m.addedNodes) || hasInteractive(m.removedNodes)) return true;
+        return !!(m.target && m.target.closest && m.target.closest('.seg, .nav, .btn-group'));
+    }
     mo = new MutationObserver(muts => {
         if (syncingLens) return;
         for (const m of muts) {
-            const cl = m.target?.classList;
-            if (cl && (cl.contains('glass-lens') || cl.contains('has-lens') || cl.contains('lg-select') || cl.contains('lg-select-menu') || cl.contains('lg-clear-btn') || cl.contains('toast-stack'))) continue;
+            if (!mutationTouchesControls(m)) continue;
             scheduleLensSync();
             break;
         }
