@@ -1659,6 +1659,12 @@ function updateAgxPowerButton() {
 
 async function toggleAgxPower() {
     const action = agxPowerState ? 'off' : 'on';
+    if (agxPowerState && !await confirmAction(t('system.agxPowerOffTitle'), {
+        title: t('system.agxPowerName'),
+        primary: t('system.agxPowerOff'),
+        tone: 'danger',
+        slide: true
+    })) return;
     const toastInfo = agxPowerState ? t('system.agxPoweringOff') : t('system.agxPoweringOn');
     const toastSuccess = agxPowerState ? t('system.agxPowerOffSuccess') : t('system.agxPowerOnSuccess');
 
@@ -2021,12 +2027,14 @@ function recordFanThermalSample(fan, fallbackTemp) {
     }
     const last = hist.samples[hist.samples.length - 1];
     // 仅对绘图用预测曲线做轻量 EMA 平滑（α=0.28），过滤 1s 微分毛刺，不改变任何数值读数与固件控制
-    const prevSmooth = last && last.predSmooth !== null ? last.predSmooth : pred;
-    const predSmooth = pred !== null ? (prevSmooth !== null ? prevSmooth + 0.28 * (pred - prevSmooth) : pred) : null;
     if (!last || now - last.ts >= 750) {
+        const prevSmooth = last && last.predSmooth !== null ? last.predSmooth : pred;
+        const predSmooth = pred !== null ? (prevSmooth !== null ? prevSmooth + 0.28 * (pred - prevSmooth) : pred) : null;
         hist.samples.push({ ts: now, eff, pred, predSmooth });
     } else {
-        last.ts = now;
+        const baseSample = hist.samples.length >= 2 ? hist.samples[hist.samples.length - 2] : null;
+        const prevSmooth = baseSample && baseSample.predSmooth !== null ? baseSample.predSmooth : pred;
+        const predSmooth = pred !== null ? (prevSmooth !== null ? prevSmooth + 0.28 * (pred - prevSmooth) : pred) : null;
         last.eff = eff;
         last.pred = pred;
         last.predSmooth = predSmooth;
@@ -2144,7 +2152,8 @@ function renderFanThermalSvg(fan, hist, showPred) {
             `<text x="${(predLast.x - 4).toFixed(1)}" y="${labelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curPred.toFixed(1)}°C</text>`;
     }
 
-    const isZh = (localStorage.getItem('ts_language') || 'zh-CN').startsWith('zh');
+    const activeLang = (window.i18n && typeof window.i18n.getLanguage === 'function' ? window.i18n.getLanguage() : localStorage.getItem('ts_language')) || 'zh-CN';
+    const isZh = activeLang.startsWith('zh');
     const lblNow = isZh ? '现在' : 'Now';
     const lblPred = isZh ? '+45s 预测' : '+45s Pred';
     const gid = `fan-g-${fan.id}`;
@@ -2292,7 +2301,16 @@ function updateFanInfo(data, dashboard = false, skipFans = null) {
         if (slider && nextSlider && !nextSlider.disabled &&
             (active === slider || fanSpeedDrafts.has(fan.id))) {
             for (const selector of ['.fan-head', '.fan-readout', '.fan-request']) {
-                old.querySelector(selector).replaceWith(card.querySelector(selector));
+                const o = old.querySelector(selector), n = card.querySelector(selector);
+                if (o && n) o.replaceWith(n);
+            }
+            const oldPlot = old.querySelector('.fan-plot'), newPlot = card.querySelector('.fan-plot');
+            if (oldPlot && newPlot) {
+                if (oldPlot.innerHTML !== newPlot.innerHTML) oldPlot.innerHTML = newPlot.innerHTML;
+            } else if (!oldPlot && newPlot) {
+                old.querySelector('.fan-readout')?.after(newPlot);
+            } else if (oldPlot && !newPlot) {
+                oldPlot.remove();
             }
             if (!fanSpeedDrafts.has(fan.id)) {
                 slider.value = nextSlider.value;
@@ -2368,7 +2386,8 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
     const temperature = showTemperature ? `<span class="t-label fan-temperature">${t('fan.effectiveTemp')} <b class="t-value${tempValCls}">${temperatureText}</b></span>` : '';
     const showPredLine = mode === 'auto' && !fan.temp_stale && typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature);
     const plotHtml = thermalHist ? renderFanThermalSvg(fan, thermalHist, showPredLine) : '';
-    const isZh = (localStorage.getItem('ts_language') || 'zh-CN').startsWith('zh');
+    const activeLang = (window.i18n && typeof window.i18n.getLanguage === 'function' ? window.i18n.getLanguage() : localStorage.getItem('ts_language')) || 'zh-CN';
+    const isZh = activeLang.startsWith('zh');
     const legendHtml = plotHtml
         ? `<div class="fan-legend"><span class="fan-legend-item"><i class="fan-legend-line"></i>${isZh ? '有效温度' : 'Effective'}</span>${showPredLine ? `<span class="fan-legend-item"><i class="fan-legend-line pred"></i>${isZh ? '+45s 预测' : '+45s Pred'}</span>` : ''}</div>`
         : `<div class="t-label num fan-rpm">${rpm > 0 ? rpm + ' RPM' : '&nbsp;'}</div>`;
@@ -2814,7 +2833,7 @@ async function showFanCurveModal(fanId = 0) {
             row(t('fanPage.maxSpeed'), num('fan-curve-max-duty', 90, fanCurveConfig.maxDuty, 'min="0" max="100" step="1"') + unit('%'), '', t('fanPage.maxDutyHint')) +
             row(t('fanPage.tempDiff'), num('fan-curve-hysteresis', 90, fanCurveConfig.hysteresis, 'min="0" max="20" step="0.5"') + unit('°C'), '', t('fanPage.hysteresisHint')) +
             row(t('fanPage.minIntervalShort'), num('fan-curve-interval', 90, fanCurveConfig.minInterval, 'min="500" max="30000" step="100"') + unit('ms'), '', t('fanPage.intervalHint')))}</div>`,
-        `<button class="btn lg" onclick="closeFanCurveModal()">${t('fanPage.cancel')}</button><button class="btn lg primary" onclick="applyFanCurve()">${t('fanPage.saveCurve')}</button>`);
+        `<button class="btn lg" onclick="closeFanCurveModal()">${t('fanPage.cancel')}</button><button class="btn lg primary" id="fan-curve-save-btn" onclick="applyFanCurve()">${t('fanPage.saveCurve')}</button>`);
 
     document.body.appendChild(modal);
 
@@ -3443,6 +3462,8 @@ async function applyFanCurve() {
     owner.fileRequest = null;
     owner.phase = 'writing';
     updateFanCurveControls(owner);
+    const saveBtn = document.getElementById('fan-curve-save-btn');
+    setActionBtnState(saveBtn, 'pending');
     try {
         // 1. 设置占空比限制
         const limitsResult = await api.call('fan.limits', {
@@ -3466,14 +3487,17 @@ async function applyFanCurve() {
         // 3. 切换到曲线模式
         await writeFanMode(fanId, 'curve');
 
+        setActionBtnState(saveBtn, 'idle');
         showToast(typeof t === 'function' ? t('fanPage.curveApplied', { id: fanId }) : `风扇 ${fanId} 曲线已应用并保存`, 'success');
         if (fanCurveModalCurrent(owner)) closeFanCurveModal(owner);
 
     } catch (e) {
+        setActionBtnState(saveBtn, 'idle');
         console.error('应用曲线失败:', e);
         if (e.operation === 'fan.mode') reportFanModeFailure(e, 'fanpage.applycurve');
         else reportFailure({ op: 'fanpage.applycurve', error: e, write: true });
     } finally {
+        setActionBtnState(saveBtn, 'idle');
         if (fanCurveModalCurrent(owner)) {
             owner.phase = 'ready';
             updateFanCurveControls(owner);
@@ -3629,7 +3653,7 @@ async function serviceAction(name, action) {
 }
 
 async function confirmReboot() {
-    if (await confirmAction(t('system.rebootConfirm'), { primary: t('system.reboot'), tone: 'danger' })) {
+    if (await confirmAction(t('system.rebootConfirm'), { primary: t('system.reboot'), tone: 'danger', slide: true })) {
         showToast(t('system.rebootSending'), 'info');
         api.reboot(500)
             .then((result) => {
@@ -4868,6 +4892,7 @@ function showAddWidgetPanel() {
         return `<div class="row" style="cursor:pointer" onclick="createNewWidget('${key}')"><div class="rl"><span style="display:flex;gap:10px;align-items:center">${iconize(cfg.icon)}${t(nameKey)}</span></div><div class="rc"><span class="t-note">${t(nameKey + 'Desc')}</span></div></div>`;
     }).join('');
     
+    document.getElementById('widget-add-modal')?.remove();
     const modal = document.createElement('div');
     modal.className = 'modal';
     modal.id = 'widget-add-modal';
@@ -4989,6 +5014,7 @@ function showWidgetEditPanel(widgetId) {
     const exprPh = widget.type === 'log' ? t('dataWidget.logVariablePlaceholder') : t('dataWidget.dataExpressionPlaceholder');
     const exprHint = widget.type === 'log' ? t('dataWidget.logVariableHint') : t('dataWidget.dataExpressionHint');
     
+    document.getElementById('widget-edit-modal')?.remove();
     const modal = document.createElement('div');
     modal.className = 'modal';
     modal.id = 'widget-edit-modal';
@@ -5363,6 +5389,7 @@ async function showServiceRuns(filter = null) {
         `<button type="button" class="btn lg" data-service-close>${t('common.close')}</button><button type="button" class="btn lg primary" data-service-refresh>${t('common.refresh')}</button>`);
     document.body.appendChild(modal);
     modal.querySelector('#service-runs-body')._filter=filter;
+    modal.onclick = e => { if (e.target === modal) modal.remove(); };
     modal.querySelector('[data-service-close]').onclick = () => modal.remove();
     modal.querySelector('[data-service-close]').focus();
     modal.querySelector('[data-service-refresh]').onclick = () => refreshServiceStates();
@@ -5603,6 +5630,8 @@ async function triggerQuickAction(ruleId) {
 
 // 浏览器时间同步
 async function syncTimeFromBrowser(silent = false) {
+    const btns = [...document.querySelectorAll('.time-sync-btn')];
+    btns.forEach(b => { b.disabled = true; b.classList.add('is-busy'); });
     try {
         const now = Date.now();
         if (!silent) showToast(t('toast.timeSyncSyncing'), 'info');
@@ -5624,6 +5653,8 @@ async function syncTimeFromBrowser(silent = false) {
         }
     } catch (e) {
         if (!silent) reportFailure({ op: 'system.timesync', error: e, write: true });
+    } finally {
+        btns.forEach(b => { b.disabled = false; b.classList.remove('is-busy'); });
     }
 }
 
@@ -5653,7 +5684,11 @@ function showTimezoneModal() {
             row(t('common.customTimezoneShort'), inp('timezone-custom', 210, t('common.timezoneExampleShort'), 'mono'), '', t('common.customTimezone'))),
         `<button class="btn lg" onclick="hideTimezoneModal()">${t('common.cancel')}</button><button class="btn lg primary" onclick="applyTimezone()">${t('common.apply')}</button>`);
     const tzSel = modal.querySelector('#timezone-select');
-    if (tzSel && currentTz && [...tzSel.options].some(o => o.value === currentTz)) tzSel.value = currentTz;
+    const tzCustom = modal.querySelector('#timezone-custom');
+    if (tzSel && currentTz && currentTz !== '-') {
+        if ([...tzSel.options].some(o => o.value === currentTz)) tzSel.value = currentTz;
+        else if (tzCustom) tzCustom.value = currentTz;
+    }
     modal.onclick = e => { if (e.target === modal) hideTimezoneModal(); };
     modal.classList.remove('hidden');
 }
@@ -5661,6 +5696,7 @@ function showTimezoneModal() {
 function hideTimezoneModal() {
     const modal = document.getElementById('timezone-modal');
     if (modal) modal.classList.add('hidden');
+    if (typeof window.__lgSyncLens === 'function') window.__lgSyncLens();
 }
 
 async function applyTimezone() {
@@ -5674,6 +5710,8 @@ async function applyTimezone() {
             showToast(t('common.timezoneSetSuccess', { timezone, localTime: result.data.local_time }), 'success');
             hideTimezoneModal();
             await refreshSystemPage();
+        } else {
+            reportFailure({ op: 'system.timezone', result, endpoint: 'time.set_timezone', write: true });
         }
     } catch (e) {
         reportFailure({ op: 'system.timezone', error: e, write: true });
@@ -7046,7 +7084,7 @@ async function loadNetworkPage() {
                             <div class="between" style="margin-bottom:8px"><span class="t-section">${t('network.hostname')}</span><span class="t-note" id="net-hostname">-</span></div>
                             <div class="acts">
                                 <input type="text" id="hostname-input" class="field sm" style="flex:1" placeholder="${t('network.newHostname')}" aria-label="${t('network.newHostname')}">
-                                <button class="btn sm" onclick="setHostname()">${t('network.set')}</button>
+                                <button class="btn sm" id="hostname-set-btn" onclick="setHostname()">${t('network.set')}</button>
                             </div>
                         </div>
                         <hr class="sep">
@@ -7690,12 +7728,16 @@ async function setHostname() {
         showToast((typeof t === 'function' ? t('toast.enterHostname') : '请输入主机名'), 'error');
         return;
     }
+    const btn = document.getElementById('hostname-set-btn');
+    setActionBtnState(btn, 'pending');
     try {
         requireApiSuccess(await api.hostname(name), 'hostname');
+        setActionBtnState(btn, 'success');
         showToast((typeof t === 'function' ? t('toast.hostnameSet') : '主机名已设置'), 'success');
         document.getElementById('hostname-input').value = '';
         await refreshNetworkPage();
     } catch (e) {
+        setActionBtnState(btn, 'idle');
         reportFailure({ op: 'system.hostname', error: e, write: true });
     }
 }
@@ -7775,13 +7817,16 @@ function fieldError(id, message) {
     el.classList.add('err');
     el.setAttribute('aria-invalid', 'true');
     const clear = () => {
+        el.removeEventListener('input', clear);
+        el.removeEventListener('change', clear);
         msg.remove();
         el.classList.remove('err');
         el.removeAttribute('aria-invalid');
     };
     el.addEventListener('input', clear, { once: true });
     el.addEventListener('change', clear, { once: true });
-    if (el.focus && !el.classList.contains('grp')) el.focus();
+    const focusTarget = (el.tagName === 'SELECT' && el.__lgSelect?.btn) ? el.__lgSelect.btn : el;
+    if (focusTarget.focus && !el.classList.contains('grp')) focusTarget.focus();
 }
 
 function connectWifi(ssid) {
@@ -13052,9 +13097,96 @@ function formatBytes(bytes) {
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
-// 确认弹窗（替代原生 confirm）：返回 Promise。tone='danger' 时主按钮为红色且不响应 Enter；third 为中间的第二选项（返回 'alt'）
+function setActionBtnState(btn, state) {
+    if (!btn) return;
+    clearTimeout(btn._abTimer);
+    btn._abTimer = null;
+    if (state === 'pending') {
+        if (btn._abOrig === undefined) btn._abOrig = btn.innerHTML;
+        btn.classList.remove('ab-success');
+        btn.classList.add('ab-pending');
+        btn.innerHTML = `<span class="ab-spin" aria-hidden="true"></span>${btn._abOrig}`;
+    } else if (state === 'success') {
+        if (btn._abOrig === undefined) btn._abOrig = btn.innerHTML;
+        btn.classList.remove('ab-pending');
+        btn.classList.add('ab-success');
+        btn.innerHTML = `<svg class="ab-check" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.4l3.2 3.2 6.4-7.2"/></svg>${btn._abOrig}`;
+        btn._abTimer = setTimeout(() => setActionBtnState(btn, 'idle'), 1200);
+    } else {
+        btn.classList.remove('ab-pending', 'ab-success');
+        if (btn._abOrig !== undefined) {
+            btn.innerHTML = btn._abOrig;
+            btn._abOrig = undefined;
+        }
+    }
+}
+
+function bindSlideToConfirm(track, onConfirm) {
+    if (!track || typeof track.addEventListener !== 'function') return;
+    const thumb = track.querySelector('.lg-slide-thumb');
+    if (!thumb) return;
+    let dragging = false, startX = 0, maxTx = 0, curTx = 0, done = false;
+    const setProgress = tx => {
+        curTx = Math.max(0, Math.min(maxTx, tx));
+        const p = maxTx > 0 ? curTx / maxTx : 0;
+        setElVar(track, '--p', p.toFixed(4));
+        setElVar(thumb, '--tx', Math.round(curTx) + 'px');
+        thumb.setAttribute('aria-valuenow', String(Math.round(p * 100)));
+        return p;
+    };
+    const complete = () => {
+        if (done) return;
+        done = true;
+        dragging = false;
+        track.classList.remove('dragging');
+        track.classList.add('confirmed');
+        maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
+        setProgress(maxTx);
+        setTimeout(() => onConfirm(), 140);
+    };
+    thumb.addEventListener('pointerdown', e => {
+        if (done || e.button > 0) return;
+        e.preventDefault();
+        maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
+        startX = e.clientX - curTx;
+        dragging = true;
+        track.classList.add('dragging');
+        if (thumb.setPointerCapture) try { thumb.setPointerCapture(e.pointerId); } catch {}
+    });
+    thumb.addEventListener('pointermove', e => {
+        if (!dragging || done) return;
+        const p = setProgress(e.clientX - startX);
+        if (p >= 0.94) complete();
+    });
+    const endDrag = () => {
+        if (!dragging || done) return;
+        dragging = false;
+        track.classList.remove('dragging');
+        if (maxTx > 0 && curTx / maxTx >= 0.86) complete();
+        else setProgress(0);
+    };
+    thumb.addEventListener('pointerup', endDrag);
+    thumb.addEventListener('pointercancel', endDrag);
+    thumb.addEventListener('keydown', e => {
+        if (done) return;
+        maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
+        if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            const next = setProgress(curTx + maxTx * 0.34);
+            if (next >= 0.86) complete();
+        } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            setProgress(curTx - maxTx * 0.34);
+        } else if (e.key === 'End') {
+            e.preventDefault();
+            complete();
+        }
+    });
+}
+
+// 确认弹窗（替代原生 confirm）：返回 Promise。tone='danger' 时主按钮为红色且不响应 Enter；third 为中间的第二选项（返回 'alt'）；slide=true 时启用高危滑动确认条
 let confirmSheetSeq = 0;
-function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutral', secondary, third, width = 420 } = {}) {
+function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutral', secondary, third, width = 420, slide = false } = {}) {
     return new Promise(resolve => {
         const modal = document.createElement('div');
         modal.className = 'modal confirm-sheet';
@@ -13069,21 +13201,28 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
         };
         const onKey = e => {
             if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
-            else if (e.key === 'Enter' && tone !== 'danger' && e.target.tagName !== 'BUTTON') { e.preventDefault(); finish(true); }
+            else if (e.key === 'Enter' && tone !== 'danger' && !slide && e.target.tagName !== 'BUTTON') { e.preventDefault(); finish(true); }
         };
+        const primaryLabel = primary || t('common.confirm');
+        const isZh = typeof i18n !== 'undefined' && typeof i18n.getLanguage === 'function' && i18n.getLanguage().startsWith('zh');
+        const slideHint = isZh ? ('向右滑动以' + primaryLabel) : ('Slide to ' + primaryLabel);
+        const primaryControl = slide
+            ? `<div class="lg-slide" data-lg-slide><div class="lg-slide-fill"></div><span class="lg-slide-label">${escapeHtml(slideHint)}</span><div class="lg-slide-thumb" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="${escapeHtml(slideHint)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></div></div>`
+            : `<button type="button" class="btn lg primary${tone === 'danger' ? ' bad' : ''}" data-r="1">${primaryLabel}</button>`;
         modal.innerHTML = sheet(width, escapeHtml(title), `<div class="t-body" style="color:var(--ink-2);white-space:pre-line">${bodyHtml || escapeHtml(body)}</div>`,
             (secondary === false ? '' : `<button type="button" class="btn lg" data-r="0">${secondary || t('common.cancel')}</button>`) +
             (third ? `<button type="button" class="btn lg" data-r="alt">${third}</button>` : '') +
-            `<button type="button" class="btn lg primary${tone === 'danger' ? ' bad' : ''}" data-r="1">${primary || t('common.confirm')}</button>`);
+            primaryControl);
         modal.onclick = e => {
             if (e.target === modal) return finish(false);
             const b = e.target.closest('button[data-r]');
             if (b) finish(b.dataset.r === '1' ? true : b.dataset.r === 'alt' ? 'alt' : false);
         };
         document.body.appendChild(modal);
+        if (slide) bindSlideToConfirm(modal.querySelector('[data-lg-slide]'), () => finish(true));
         document.addEventListener('keydown', onKey, true);
         // 破坏性确认默认聚焦"取消"，避免误触
-        modal.querySelector(tone === 'danger' ? 'button[data-r="0"]' : 'button[data-r="1"]').focus();
+        modal.querySelector((tone === 'danger' || slide) ? 'button[data-r="0"]' : 'button[data-r="1"]')?.focus();
     });
 }
 
@@ -13092,7 +13231,7 @@ async function confirmAction(message, opts = {}) {
         showToast(i18n.unavailable(), 'error');
         return false;
     }
-    return confirmSheet({ title: opts.title || t('common.confirm'), body: message, primary: opts.primary, tone: opts.tone, secondary: opts.secondary });
+    return confirmSheet({ title: opts.title || t('common.confirm'), body: message, primary: opts.primary, tone: opts.tone, secondary: opts.secondary, slide: opts.slide });
 }
 
 let toastTimer = null;
@@ -13233,7 +13372,7 @@ function syncToastTimers() {
         if (paused) {
             if (!item.held) {
                 item.held = true;
-                item.remaining = Math.max(1500, item.remaining - (now - item.armedAt));
+                item.remaining = Math.max(Math.min(1500, item.duration), item.remaining - (now - item.armedAt));
                 clearTimeout(item.timer);
                 item.timer = null;
             }
@@ -13960,7 +14099,7 @@ async function loadOtaPage() {
                     <span class="t-label">${t('ota.serverUrl')}</span>
                     <input type="text" id="ota-server-input" class="field" style="flex:1" placeholder="http://192.168.1.100:57807" aria-label="${t('ota.serverUrl')}">
                     <button class="btn" onclick="saveOtaServer()" title="${t('ota.saveToDevice')}">${t('ota.saveServer')}</button>
-                    <button class="btn primary" onclick="checkForUpdates()">${t('ota.checkUpdate')}</button>
+                    <button class="btn primary" id="ota-check-btn" onclick="checkForUpdates()">${t('ota.checkUpdate')}</button>
                 </div>
                 <!-- 更新状态区（动态显示） -->
                 <div id="ota-update-status" class="ota-update-status" style="display:none"></div>
@@ -14666,7 +14805,7 @@ async function validateOta() {
 }
 
 async function confirmRollback() {
-    if (!await confirmAction(typeof t === 'function' ? t('ui.confirmRollback') : '确认回滚到上一版本固件？\n\n系统将立即重启并加载上一个分区的固件。\n请确保上一版本固件可用！', { primary: t('ui.rollbackReboot'), tone: 'danger' })) {
+    if (!await confirmAction(typeof t === 'function' ? t('ui.confirmRollback') : '确认回滚到上一版本固件？\n\n系统将立即重启并加载上一个分区的固件。\n请确保上一版本固件可用！', { primary: t('ui.rollbackReboot'), tone: 'danger', slide: true })) {
         return;
     }
     
@@ -14854,6 +14993,8 @@ async function checkForUpdates() {
     }
     
     const statusDiv = document.getElementById('ota-update-status');
+    const checkBtn = document.getElementById('ota-check-btn');
+    setActionBtnState(checkBtn, 'pending');
     statusDiv.style.display = 'block';
     statusDiv.className = 'ota-update-status';
     statusDiv.innerHTML = '<span class="t-label">' + t('otaPage.checking') + '</span>';
@@ -14960,8 +15101,10 @@ async function checkForUpdates() {
                 <div class="acts"><span class="state ok">${t('otaPage.alreadyLatest')}</span><span class="t-note mono">${localVersion}</span></div>
             `;
         }
+        setActionBtnState(checkBtn, 'success');
         
     } catch (error) {
+        setActionBtnState(checkBtn, 'idle');
         console.error('Check for updates failed:', error);
         statusDiv.className = 'ota-update-status error';
         statusDiv.innerHTML = `
@@ -17282,7 +17425,7 @@ async function showShutdownSettingsModal() {
             row(t('system.recoveryHoldLabel'), num('ss-recovery-hold', '5', 'step="1" min="1" max="300"') + unit(t('common.seconds')), '', t('system.recoveryHoldHint')) +
             row(t('system.fanStopDelayLabel'), num('ss-fan-stop-delay', '60', 'step="1" min="10" max="600"') + unit(t('common.seconds')), '', t('system.fanStopDelayHint'))) +
         '<div id="shutdown-settings-load-status" class="t-note" aria-live="polite"></div><div id="shutdown-settings-error" class="form-error hidden"></div>',
-        `<button class="btn lg" onclick="resetShutdownSettings()">${t('system.restoreDefaults')}</button><button class="btn lg" onclick="closeShutdownSettingsModal()">${t('common.cancel')}</button><button class="btn lg primary" onclick="saveShutdownSettings()">${t('common.save')}</button>`);
+        `<button class="btn lg" onclick="resetShutdownSettings()">${t('system.restoreDefaults')}</button><button class="btn lg" onclick="closeShutdownSettingsModal()">${t('common.cancel')}</button><button class="btn lg primary" id="shutdown-save-btn" onclick="saveShutdownSettings()">${t('common.save')}</button>`);
     
     // 显示模态框
     modal.classList.remove('hidden');
@@ -17367,19 +17510,25 @@ async function saveShutdownSettings() {
     
     owner.phase = 'writing';
     updateShutdownSettingsControls(owner);
+    const saveBtn = document.getElementById('shutdown-save-btn');
+    setActionBtnState(saveBtn, 'pending');
     errorDiv.classList.add('hidden');
     try {
         const result = await api.powerProtectionSet(config);
         if (result.code === 0) {
+            setActionBtnState(saveBtn, 'idle');
             showToast(typeof t === 'function' ? t('toast.shutdownSettingsSaved') : '关机设置已保存', 'success');
             if (shutdownSettingsCurrent(owner)) closeShutdownSettingsModal(owner);
         } else if (shutdownSettingsCurrent(owner)) {
+            setActionBtnState(saveBtn, 'idle');
             errorDiv.textContent = failureText({ op: 'system.saveshutdown', result, write: false });
             errorDiv.classList.remove('hidden');
         } else {
+            setActionBtnState(saveBtn, 'idle');
             reportFailure({ op: 'system.saveshutdown', result, write: true });
         }
     } catch (e) {
+        setActionBtnState(saveBtn, 'idle');
         if (!shutdownSettingsCurrent(owner)) {
             reportFailure({ op: 'system.saveshutdown', error: e, write: true });
             return;
@@ -18196,6 +18345,7 @@ function showAddRuleModal(ruleData = null) {
     conditionRowCount = 0;
     actionRowCount = 0;
     
+    document.getElementById('add-rule-modal')?.remove();
     const modal = document.createElement('div');
     modal.id = 'add-rule-modal';
     modal.className = 'modal';
@@ -19241,19 +19391,16 @@ window.confirmActionImport = confirmActionImport;
 (function initLiquidGlass() {
     if (typeof HTMLSelectElement === 'undefined' || typeof MutationObserver === 'undefined') return;
     function initSvgRefraction() {
-        const img = document.getElementById('lg-map');
-        const imgFloat = document.getElementById('lg-map-float');
-        if (!img) return;
         const ua = navigator.userAgent || '';
-        const isChromium = /Chrome|Chromium|Edg\//.test(ua) && !/OPR/.test(ua);
-        if (!isChromium || !window.CSS || !CSS.supports('backdrop-filter', 'url(#lg-refract)')) return;
-        const makeMap = (edge, strength) => {
+        const isChromium = (/Chrome|Chromium/.test(ua) || ua.includes('Edg/')) && !ua.includes('OPR');
+        if (!isChromium || !window.CSS || !CSS.supports('backdrop-filter', 'url(#lg-refract)') || document.getElementById('lg-defs')) return;
+        const makeBlobUrl = (edge, strength, cb) => {
             const size = 128;
             const c = document.createElement('canvas');
             c.width = size;
             c.height = size;
             const ctx = c.getContext('2d');
-            if (!ctx) return '';
+            if (!ctx || typeof c.toBlob !== 'function') { cb(''); return; }
             const id = ctx.createImageData(size, size);
             const d = id.data;
             for (let y = 0; y < size; y++) {
@@ -19272,13 +19419,25 @@ window.confirmActionImport = confirmActionImport;
                 }
             }
             ctx.putImageData(id, 0, 0);
-            return c.toDataURL('image/png');
+            c.toBlob(blob => cb(blob ? URL.createObjectURL(blob) : ''), 'image/png');
         };
-        const urlPill = makeMap(0.22, 120);
-        const urlFloat = makeMap(0.14, 112);
-        if (urlPill) img.setAttribute('href', urlPill);
-        if (imgFloat && urlFloat) imgFloat.setAttribute('href', urlFloat);
-        document.documentElement.classList.add('lg-refract');
+        makeBlobUrl(0.22, 120, urlPill => {
+            if (!urlPill) return;
+            makeBlobUrl(0.14, 112, urlFloat => {
+                if (!urlFloat || document.getElementById('lg-defs')) return;
+                const ns = 'http://www.w3.org/2000/svg';
+                const svg = document.createElementNS(ns, 'svg');
+                svg.id = 'lg-defs';
+                svg.setAttribute('width', '0');
+                svg.setAttribute('height', '0');
+                svg.setAttribute('style', 'position:absolute');
+                svg.setAttribute('aria-hidden', 'true');
+                svg.setAttribute('focusable', 'false');
+                svg.innerHTML = `<defs><filter id="lg-refract" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB"><feImage id="lg-map" result="map" preserveAspectRatio="none" href="${urlPill}"/><feDisplacementMap in="SourceGraphic" in2="map" scale="20" xChannelSelector="R" yChannelSelector="G"/></filter><filter id="lg-refract-float" x="-4%" y="-4%" width="108%" height="108%" color-interpolation-filters="sRGB"><feImage id="lg-map-float" result="map" preserveAspectRatio="none" href="${urlFloat}"/><feDisplacementMap in="SourceGraphic" in2="map" scale="16" xChannelSelector="R" yChannelSelector="G"/></filter></defs>`;
+                document.body.prepend(svg);
+                document.documentElement.classList.add('lg-refract');
+            });
+        });
     }
 
     document.addEventListener('pointermove', e => {
@@ -19331,7 +19490,7 @@ window.confirmActionImport = confirmActionImport;
         const ctx = sel.__lgSelect;
         if (!ctx) return;
         const { wrap, btn, label } = ctx;
-        const hidden = sel.hidden || sel.style.display === 'none';
+        const hidden = sel.hidden || sel.style.display === 'none' || sel.classList.contains('hidden');
         if (wrap.hidden !== hidden) wrap.hidden = hidden;
         if (btn.disabled !== sel.disabled) btn.disabled = sel.disabled;
         const opt = sel.options[sel.selectedIndex] || sel.options[0];
@@ -19342,7 +19501,7 @@ window.confirmActionImport = confirmActionImport;
 
     function openSelectMenu(sel) {
         const ctx = sel.__lgSelect;
-        if (!ctx || sel.disabled) return;
+        if (!ctx || sel.disabled || !sel.options.length) return;
         if (openSelectCtx && openSelectCtx.sel === sel) {
             closeSelectMenu(false);
             return;
@@ -19480,7 +19639,7 @@ window.confirmActionImport = confirmActionImport;
         });
 
         const optMo = new MutationObserver(() => syncSelectTrigger(sel));
-        optMo.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'style'] });
+        optMo.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'style', 'class'] });
         syncSelectTrigger(sel);
     }
 
@@ -19553,7 +19712,7 @@ window.confirmActionImport = confirmActionImport;
 
     function enhanceAllSelects() {
         document.querySelectorAll('select:not(.lg-native-select)').forEach(enhanceSelect);
-        if (openSelectCtx && !openSelectCtx.sel.isConnected) closeSelectMenu(false);
+        if (openSelectCtx && (!openSelectCtx.sel.isConnected || openSelectCtx.btn.getBoundingClientRect().width === 0)) closeSelectMenu(false);
     }
 
     document.addEventListener('click', e => {
@@ -19573,6 +19732,47 @@ window.confirmActionImport = confirmActionImport;
     window.addEventListener('scroll', syncScrollState, { passive: true, capture: true });
     syncScrollState();
 
+    // ===== P1-4: 按钮组 / 分段器 / 导航 Roving Tabindex & 下拉框 Home/End + 首字直达 =====
+    let selectTypeBuf = '';
+    let selectTypeTimer = null;
+    function focusSelectItem(items, idx) {
+        if (!items.length) return;
+        const target = items[Math.max(0, Math.min(items.length - 1, idx))];
+        items.forEach(el => el.classList.toggle('focused', el === target));
+        target.scrollIntoView({ block: 'nearest' });
+    }
+    function syncRovingGroup(group, itemSel, activeSel) {
+        if (!group) return;
+        const items = [...group.querySelectorAll(itemSel)].filter(el => !el.hidden && el.style.display !== 'none' && !el.classList.contains('hidden'));
+        if (items.length <= 1) {
+            if (items[0] && items[0].tabIndex !== 0) items[0].tabIndex = 0;
+            return;
+        }
+        let anchor = items.find(el => el === document.activeElement && !el.disabled)
+            || (activeSel && items.find(el => el.matches(activeSel) && !el.disabled))
+            || items.find(el => !el.disabled)
+            || items[0];
+        items.forEach(el => {
+            const want = el === anchor ? 0 : -1;
+            if (el.tabIndex !== want) el.tabIndex = want;
+        });
+    }
+    function syncAllRovingGroups() {
+        syncRovingGroup(document.querySelector('.nav'), ':scope > a', 'a.active');
+        document.querySelectorAll('.seg').forEach(g => syncRovingGroup(g, ':scope > button', 'button.on'));
+        document.querySelectorAll('.btn-group').forEach(g => syncRovingGroup(g, ':scope > .btn', null));
+    }
+    document.addEventListener('focusin', e => {
+        const tEl = e.target;
+        if (!tEl || !tEl.closest) return;
+        const nav = tEl.closest('.nav');
+        if (nav && tEl.matches('.nav > a')) { syncRovingGroup(nav, ':scope > a', 'a.active'); return; }
+        const seg = tEl.closest('.seg');
+        if (seg && tEl.matches('.seg > button')) { syncRovingGroup(seg, ':scope > button', 'button.on'); return; }
+        const bg = tEl.closest('.btn-group');
+        if (bg && tEl.matches('.btn-group > .btn')) { syncRovingGroup(bg, ':scope > .btn', null); }
+    });
+
     document.addEventListener('keydown', e => {
         if (openSelectCtx) {
             const portal = getSelectPortal();
@@ -19588,13 +19788,53 @@ window.confirmActionImport = confirmActionImport;
                 const cur = items.findIndex(el => el.classList.contains('focused'));
                 const curActive = cur >= 0 ? cur : Math.max(0, items.findIndex(el => el.classList.contains('active')));
                 const next = e.key === 'ArrowDown' ? (curActive + 1) % items.length : (curActive - 1 + items.length) % items.length;
-                items.forEach((el, i) => el.classList.toggle('focused', i === next));
-                items[next].scrollIntoView({ block: 'nearest' });
+                focusSelectItem(items, next);
+                return;
+            }
+            if (e.key === 'Home' || e.key === 'End') {
+                e.preventDefault();
+                focusSelectItem(items, e.key === 'Home' ? 0 : items.length - 1);
                 return;
             }
             if (e.key === 'Enter') {
                 const target = portal.querySelector('.lg-select-opt.focused') || portal.querySelector('.lg-select-opt.active');
                 if (target) { e.preventDefault(); target.click(); return; }
+            }
+            if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && items.length) {
+                const ch = e.key.toLowerCase();
+                if (ch.trim()) {
+                    e.preventDefault();
+                    selectTypeBuf += ch;
+                    clearTimeout(selectTypeTimer);
+                    selectTypeTimer = setTimeout(() => { selectTypeBuf = ''; }, 600);
+                    const norm = el => el.textContent.trim().toLowerCase();
+                    let idx = items.findIndex(el => norm(el).startsWith(selectTypeBuf));
+                    if (idx < 0) idx = items.findIndex(el => norm(el).includes(selectTypeBuf));
+                    if (idx >= 0) focusSelectItem(items, idx);
+                    return;
+                }
+            }
+        }
+        // 闭合态下拉按钮支持 ArrowDown / ArrowUp 直接打开
+        if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target && e.target.classList && e.target.classList.contains('lg-select-btn')) {
+            const sel = e.target.parentElement?.querySelector('select.lg-native-select');
+            if (sel && !sel.disabled) { e.preventDefault(); openSelectMenu(sel); return; }
+        }
+        // 按钮组 / 分段器 / 导航方向键巡航
+        if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key) && e.target && e.target.closest) {
+            const group = e.target.closest('.btn-group, .seg, .nav');
+            if (group) {
+                const sel = group.classList.contains('nav') ? ':scope > a' : group.classList.contains('seg') ? ':scope > button' : ':scope > .btn';
+                const items = [...group.querySelectorAll(sel)].filter(el => !el.disabled && !el.hidden && el.style.display !== 'none' && !el.classList.contains('hidden'));
+                const cur = items.indexOf(e.target);
+                if (cur >= 0 && items.length > 1) {
+                    e.preventDefault();
+                    const nextIdx = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1
+                        : e.key === 'ArrowRight' ? (cur + 1) % items.length : (cur - 1 + items.length) % items.length;
+                    items.forEach((el, i) => { el.tabIndex = i === nextIdx ? 0 : -1; });
+                    items[nextIdx].focus();
+                    return;
+                }
             }
         }
         const isEsc = e.key === 'Escape';
@@ -19607,7 +19847,7 @@ window.confirmActionImport = confirmActionImport;
             else langMenu.classList.add('hidden');
             return;
         }
-        const modals = [...document.querySelectorAll('.modal:not(.hidden)')].filter(m => getComputedStyle(m).display !== 'none');
+        const modals = [...document.querySelectorAll('.modal:not(.hidden):not(.closing)')].filter(m => getComputedStyle(m).display !== 'none');
         const top = modals[modals.length - 1];
         if (!top) return;
         const closeBtn = top.querySelector('.xbtn, [data-delete-cancel], [data-service-close], .sf button[onclick*="close"], .sf button[onclick*="Close"], .sf button[onclick*="cancel"], .sf button[onclick*="Cancel"]') || [...top.querySelectorAll('.sf .btn:not(.primary)')].pop();
@@ -19662,7 +19902,8 @@ window.confirmActionImport = confirmActionImport;
                 syncLens(document.querySelector('.nav'), 'a.active');
                 document.querySelectorAll('.seg').forEach(seg => syncLens(seg, 'button.on'));
                 enhanceAllSelects();
-                if (clearTarget && !clearTarget.isConnected) hideClearBtn();
+                syncAllRovingGroups();
+                if (clearTarget && (!clearTarget.isConnected || document.activeElement !== clearTarget || !isClearableInput(clearTarget) || !clearTarget.value.length)) hideClearBtn();
             } finally {
                 if (mo) mo.takeRecords();
                 syncingLens = false;
