@@ -1228,12 +1228,12 @@ async function loadSystemPage() {
                 </div>
 
                 <!-- 网络与时间 -->
-                <div class="card">
+                <div class="card sys-net-card">
                     <div class="card-h">
                         <span class="t-section">${t('system.networkTime')}</span>
                         <button class="btn sm" onclick="router.navigate('/ota')"><svg class="i"><use href="#ri-upload-line"/></svg>${t('nav.ota')}</button>
                     </div>
-                    <div class="cols">
+                    <div class="cols sys-net-cols">
                         <div>
                             <div class="kv"><span>${t('system.ethernet')}</span><span><span class="state" id="eth-status">-</span></span></div>
                             <div class="kv"><span>${t('system.wifi')}</span><span><span class="state" id="wifi-status">-</span></span></div>
@@ -1241,9 +1241,8 @@ async function loadSystemPage() {
                         </div>
                         <hr class="sep v">
                         <div>
-                            ${kvRow(t('system.currentTime'), '-', 'sys-datetime')}
+                            <div class="kv"><span>${t('system.currentTime')}</span><span class="sys-time-val"><span id="sys-datetime">-</span><span class="sys-tz-sep"> · </span><span id="sys-timezone">-</span></span></div>
                             <div class="kv"><span>${t('system.timeStatus')}</span><span><span id="sys-time-status">-</span><span id="sys-time-src"> · <span id="sys-time-source">-</span></span></span></div>
-                            ${kvRow(t('system.timezone'), '-', 'sys-timezone')}
                         </div>
                     </div>
                     <div class="acts end">
@@ -4783,6 +4782,7 @@ function showWidgetManager(editWidgetId = null) {
         reportFailure({op: 'widgets.load', error: dataWidgetsLoadError, endpoint: 'ui.widgets.get', write: false});
         return;
     }
+    document.getElementById('widget-manager-modal')?.remove();
     const modal = document.createElement('div');
     modal.className = 'modal';
     modal.id = 'widget-manager-modal';
@@ -5366,15 +5366,10 @@ async function showServiceRuns(filter = null) {
         `<button type="button" class="btn lg" data-service-close>${t('common.close')}</button><button type="button" class="btn lg primary" data-service-refresh>${t('common.refresh')}</button>`);
     document.body.appendChild(modal);
     modal.querySelector('#service-runs-body')._filter=filter;
-    const dismissRuns = () => {
-        if (modal.classList.contains('closing')) return;
-        modal.classList.add('closing');
-        setTimeout(() => modal.remove(), 170);
-    };
-    modal.querySelector('[data-service-close]').onclick = dismissRuns;
+    modal.querySelector('[data-service-close]').onclick = () => modal.remove();
     modal.querySelector('[data-service-close]').focus();
     modal.querySelector('[data-service-refresh]').onclick = () => refreshServiceStates();
-    modal.onkeydown = event => {if (event.key === 'Escape') {event.stopPropagation();dismissRuns();}};
+    modal.onkeydown = event => {if (event.key === 'Escape') {event.stopPropagation();modal.remove();}};
     router.navigation?.onDispose(() => modal.remove());
     await refreshServiceStates();if(modal.isConnected)startServiceStatusRefresh();
 }
@@ -7744,7 +7739,7 @@ function escapeHtml(str) {
 
 // 必填校验（替代 alert）：字段边框变红，下方一行 12px 红字，焦点移到该字段；提示消失时机：用户修改该字段
 function clearFieldErrors() {
-    document.querySelectorAll('.fe-msg').forEach(e => { clearTimeout(e._hideTimer); clearTimeout(e._rmTimer); e.remove(); });
+    document.querySelectorAll('.fe-msg').forEach(e => e.remove());
     document.querySelectorAll('.err[aria-invalid]').forEach(e => { e.classList.remove('err'); e.removeAttribute('aria-invalid'); });
 }
 
@@ -7779,19 +7774,11 @@ function fieldError(id, message) {
     void el.offsetWidth;
     el.classList.add('err');
     el.setAttribute('aria-invalid', 'true');
-    const dismissMsg = () => {
-        if (!msg.isConnected || msg.classList.contains('leaving')) return;
-        msg.classList.add('leaving');
-        msg._rmTimer = setTimeout(() => msg.remove(), 190);
-    };
     const clear = () => {
-        clearTimeout(msg._hideTimer);
-        clearTimeout(msg._rmTimer);
         msg.remove();
         el.classList.remove('err');
         el.removeAttribute('aria-invalid');
     };
-    msg._hideTimer = setTimeout(dismissMsg, 3200);
     el.addEventListener('input', clear, { once: true });
     el.addEventListener('change', clear, { once: true });
     if (el.focus && !el.classList.contains('grp')) el.focus();
@@ -13114,10 +13101,43 @@ let toastPriority = 0;
 const toastItems = [];
 let toastStackEl = null;
 let toastStackInside = false;
+let toastWindowBlurred = false;
+let toastLeaveTimer = null;
 const TOAST_MAX_VISIBLE = 3;
 
+function clearElId(el) {
+    if (!el) return;
+    if (typeof el.removeAttribute === 'function') el.removeAttribute('id');
+    else if (el._id) { el.doc?.elements?.delete(el._id); el._id = undefined; }
+}
+function setElVar(el, name, val) {
+    if (!el || !el.style) return;
+    if (typeof el.style.setProperty === 'function') el.style.setProperty(name, val);
+    else el.style[name] = val;
+}
+function setToastInside(inside) {
+    clearTimeout(toastLeaveTimer);
+    if (inside) {
+        if (toastStackInside) return;
+        toastStackInside = true;
+        syncToastTimers();
+        layoutToastStack();
+    } else {
+        toastLeaveTimer = setTimeout(() => {
+            toastStackInside = false;
+            syncToastTimers();
+            layoutToastStack();
+        }, 60);
+    }
+}
+function bindToastHover(el) {
+    if (!el || typeof el.addEventListener !== 'function' || el._toastBound) return;
+    el._toastBound = true;
+    el.addEventListener('mouseenter', () => setToastInside(true));
+    el.addEventListener('mouseleave', () => setToastInside(false));
+}
 function getToastStack() {
-    if (!toastStackEl || !toastStackEl.isConnected) {
+    if (!toastStackEl || (toastStackEl.isConnected === false)) {
         toastStackEl = document.getElementById('toast-stack');
         if (!toastStackEl) {
             toastStackEl = document.createElement('div');
@@ -13125,32 +13145,32 @@ function getToastStack() {
             toastStackEl.className = 'toast-stack';
             toastStackEl.setAttribute('role', 'region');
             toastStackEl.setAttribute('aria-label', 'Notifications');
-            toastStackEl.addEventListener('mouseenter', () => { toastStackInside = true; syncToastTimers(); layoutToastStack(); });
-            toastStackEl.addEventListener('mouseleave', () => { toastStackInside = false; syncToastTimers(); layoutToastStack(); });
-            toastStackEl.addEventListener('focusin', () => { toastStackInside = true; syncToastTimers(); layoutToastStack(); });
-            toastStackEl.addEventListener('focusout', e => {
-                if (!toastStackEl.contains(e.relatedTarget)) { toastStackInside = false; syncToastTimers(); layoutToastStack(); }
-            });
-            toastStackEl.addEventListener('keydown', e => {
-                if (e.key === 'Escape') {
-                    const target = e.target.closest('.toast');
-                    const item = toastItems.find(x => x.el === target) || toastItems[0];
-                    if (item) { e.preventDefault(); e.stopPropagation(); dismissToastItem(item); }
-                }
-            });
+            if (typeof toastStackEl.addEventListener === 'function') {
+                toastStackEl.addEventListener('focusin', () => setToastInside(true));
+                toastStackEl.addEventListener('focusout', e => {
+                    if (!toastStackEl.contains || !toastStackEl.contains(e.relatedTarget)) setToastInside(false);
+                });
+                toastStackEl.addEventListener('keydown', e => {
+                    if (e.key === 'Escape') {
+                        const target = e.target?.closest ? e.target.closest('.toast') : null;
+                        const item = toastItems.find(x => x.el === target) || toastItems[0];
+                        if (item) { e.preventDefault(); e.stopPropagation(); dismissToastItem(item); }
+                    }
+                });
+            }
             document.body.appendChild(toastStackEl);
         }
     }
     return toastStackEl;
 }
 function isToastPaused() {
-    return toastStackInside || document.hidden || toastItems.some(x => x.expanded);
+    return toastStackInside || !!document.hidden || toastWindowBlurred || toastItems.some(x => x.expanded);
 }
 function syncToastFrontMeta() {
     const front = toastItems[0];
     toastItems.forEach((item, idx) => {
         if (idx === 0) item.el.id = 'toast';
-        else if (item.el.id === 'toast') item.el.removeAttribute('id');
+        else if (item.el.id === 'toast') clearElId(item.el);
     });
     if (front) {
         toastPriority = front.priority;
@@ -13165,34 +13185,42 @@ function syncToastFrontMeta() {
 function layoutToastStack() {
     const stack = getToastStack();
     const active = toastItems.slice(0, TOAST_MAX_VISIBLE);
-    stack.classList.toggle('has-toasts', active.length > 0);
+    const anyRichExpanded = active.some(x => x.expanded);
+    const expanded = toastStackInside && !anyRichExpanded && active.length > 1;
+    stack.classList.toggle('expanded', expanded);
     if (!active.length) { stack.style.height = '0px'; return; }
-    const expanded = toastStackInside || active.some(x => x.expanded);
+    const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800;
+    const bottomGap = vh < 480 ? 24 : 64;
+    const maxOffset = Math.max(0, vh - bottomGap - 64);
     let offset = 0;
     active.forEach((item, idx) => {
         const el = item.el;
         el.style.zIndex = String(10 - idx);
-        if (expanded) {
-            el.style.setProperty('--ty', `${-offset}px`);
-            el.style.setProperty('--sc', '1');
-            el.style.setProperty('--op', '1');
+        if (anyRichExpanded) {
+            setElVar(el, '--ty', '0px');
+            setElVar(el, '--sc', idx === 0 ? '1' : '0.92');
+            setElVar(el, '--op', idx === 0 ? '1' : '0');
+        } else if (expanded) {
+            const clamped = Math.min(offset, maxOffset);
+            setElVar(el, '--ty', `${-clamped}px`);
+            setElVar(el, '--sc', '1');
+            setElVar(el, '--op', '1');
             offset += (el.offsetHeight || 44) + 8;
         } else {
-            el.style.setProperty('--ty', `${-idx * 10}px`);
-            el.style.setProperty('--sc', String(Math.max(0.86, 1 - idx * 0.055)));
-            el.style.setProperty('--op', String(Math.max(0.55, 1 - idx * 0.18)));
+            setElVar(el, '--ty', `${-idx * 10}px`);
+            setElVar(el, '--sc', String(Math.max(0.86, 1 - idx * 0.055)));
+            setElVar(el, '--op', String(Math.max(0.55, 1 - idx * 0.18)));
         }
     });
     const frontH = active[0].el.offsetHeight || 44;
-    stack.style.height = (expanded ? Math.max(frontH, offset - 8) : frontH + Math.max(0, active.length - 1) * 10) + 'px';
+    stack.style.height = (expanded ? Math.min(Math.max(frontH, offset - 8), vh - bottomGap - 16) : frontH + Math.max(0, active.length - 1) * 10) + 'px';
 }
 function armToastItem(item, ms) {
     clearTimeout(item.timer);
     item.timer = null;
     item.remaining = ms;
     item.armedAt = Date.now();
-    if (!Number.isFinite(ms) || ms <= 0) { item.held = true; syncToastFrontMeta(); return; }
-    if (isToastPaused()) { item.held = true; syncToastFrontMeta(); return; }
+    if (!Number.isFinite(ms) || ms <= 0 || isToastPaused()) { item.held = true; syncToastFrontMeta(); return; }
     item.held = false;
     item.timer = setTimeout(() => dismissToastItem(item), ms);
     syncToastFrontMeta();
@@ -13224,10 +13252,13 @@ function dismissToastItem(item, immediate = false) {
     item.timer = null;
     const idx = toastItems.indexOf(item);
     if (idx >= 0) toastItems.splice(idx, 1);
-    const keepId = item.el.id === 'toast' && toastItems.length === 0;
+    const keepIdleId = item.el.id === 'toast' && toastItems.length === 0;
+    // Identity-first exit: strip id="toast" immediately whenever another toast exists so DOM never has two #toast nodes.
+    if (!keepIdleId && item.el.id === 'toast') clearElId(item.el);
+    item.el.inert = true;
     item.el.classList.remove('show');
     if (immediate) {
-        if (!keepId) item.el.remove();
+        if (!keepIdleId) item.el.remove();
         else item.el.classList.remove('leaving');
     } else {
         item.el.classList.add('leaving');
@@ -13238,39 +13269,43 @@ function dismissToastItem(item, immediate = false) {
             }
         }, 200);
     }
+    if (!toastItems.length) {
+        clearTimeout(toastLeaveTimer);
+        toastStackInside = false;
+    }
     syncToastFrontMeta();
     layoutToastStack();
 }
 function clearAllToasts() {
     while (toastItems.length) dismissToastItem(toastItems[0], true);
+    clearTimeout(toastLeaveTimer);
     toastStackInside = false;
     layoutToastStack();
 }
 document.addEventListener('visibilitychange', syncToastTimers);
-window.addEventListener('blur', () => {
-    if (!toastItems.length) return;
-    const now = Date.now();
-    for (const item of toastItems) {
-        if (!item.held && Number.isFinite(item.duration)) {
-            item.held = true;
-            item.remaining = Math.max(1500, item.remaining - (now - item.armedAt));
-            clearTimeout(item.timer);
-            item.timer = null;
-        }
+window.addEventListener('blur', () => { toastWindowBlurred = true; syncToastTimers(); });
+window.addEventListener('focus', () => { toastWindowBlurred = false; syncToastTimers(); });
+window.addEventListener('resize', () => { if (toastItems.length) layoutToastStack(); });
+
+function supersedeProgressToast(isTerminal) {
+    if (!isTerminal) return;
+    const front = toastItems[0];
+    if (front && !front.rich && front.type === 'info' && !front.customId) {
+        dismissToastItem(front, true);
     }
-    syncToastFrontMeta();
-});
-window.addEventListener('focus', syncToastTimers);
+}
 
 function pushToastItem(item, duration) {
     const stack = getToastStack();
-    const staleIdle = stack.querySelector('#toast:not(.show)');
-    if (staleIdle && staleIdle !== item.el) staleIdle.remove();
+    const staleIdle = document.getElementById('toast');
+    if (staleIdle && staleIdle !== item.el && !staleIdle.classList.contains('show')) staleIdle.remove();
+    bindToastHover(item.el);
     toastItems.unshift(item);
     stack.appendChild(item.el);
-    while (toastItems.length > TOAST_MAX_VISIBLE) dismissToastItem(toastItems[toastItems.length - 1]);
+    while (toastItems.length > TOAST_MAX_VISIBLE) dismissToastItem(toastItems[toastItems.length - 1], true);
     syncToastFrontMeta();
     void item.el.offsetWidth;
+    item.el.inert = false;
     item.el.classList.add('show');
     layoutToastStack();
     armToastItem(item, duration);
@@ -13291,12 +13326,12 @@ function showToast(message, type = 'info', duration = 3000, attempt = null, opts
         existing.priority = priority;
         existing.text = text;
         existing.duration = duration;
+        existing.rich = false;
+        existing.expanded = false;
         existing.el.textContent = text;
+        existing.el.style.whiteSpace = 'pre-wrap';
         existing.el.setAttribute('role', priority ? 'alert' : 'status');
         existing.el.className = `toast toast-${type} show`;
-        existing.el.classList.remove('updated');
-        void existing.el.offsetWidth;
-        existing.el.classList.add('updated');
         const idx = toastItems.indexOf(existing);
         if (idx > 0) { toastItems.splice(idx, 1); toastItems.unshift(existing); }
         syncToastFrontMeta();
@@ -13304,6 +13339,7 @@ function showToast(message, type = 'info', duration = 3000, attempt = null, opts
         armToastItem(existing, duration);
         return existing.customId;
     }
+    supersedeProgressToast(type !== 'info');
     const el = document.createElement('div');
     el.textContent = text;
     el.style.whiteSpace = 'pre-wrap';
@@ -13327,6 +13363,7 @@ function showFailureToast(message, details = '', {type = 'error', duration = 800
         const prev = toastItems.find(x => x.customId === customId);
         if (prev) dismissToastItem(prev, true);
     }
+    supersedeProgressToast(true);
     const el = document.createElement('div');
     const header = document.createElement('div');
     header.className = 'toast-header';
@@ -18883,6 +18920,7 @@ function closeModal(modalId) {
     const modal = document.getElementById(modalId);
     if (modal) {
         modal.dataset.configurationClosed = 'true';
+        modal.inert = true;
         modal.classList.remove('show', 'active');
         modal.classList.add('closing');
         setTimeout(() => {if (!modal.classList.contains('show') && !modal.classList.contains('active')) modal.remove();}, 180);
@@ -19201,6 +19239,7 @@ window.confirmActionImport = confirmActionImport;
 
 /* ===== Liquid Glass 运行时（v2 · 零死循环）：SVG 边缘折射 + 弹簧滑行透镜 + 指针高光 + 全局快捷键 ===== */
 (function initLiquidGlass() {
+    if (typeof HTMLSelectElement === 'undefined' || typeof MutationObserver === 'undefined') return;
     function initSvgRefraction() {
         const img = document.getElementById('lg-map');
         const imgFloat = document.getElementById('lg-map-float');
@@ -19449,10 +19488,12 @@ window.confirmActionImport = confirmActionImport;
     function syncClearState(inp) {
         const wrap = inp.__lgClear;
         if (!wrap) return;
-        wrap.classList.toggle('has-val', !inp.disabled && !inp.readOnly && inp.value.length > 0);
+        wrap.classList.toggle('has-val', inp.value.length > 0);
     }
     function enhanceInput(inp) {
-        if (!inp || inp.__lgClear || inp.readOnly || inp.disabled) return;
+        if (!inp || inp.__lgClear) return;
+        inp.setAttribute('data-lg-clear', '1');
+        if (inp.readOnly || inp.disabled) return;
         const tp = (inp.getAttribute('type') || 'text').toLowerCase();
         if (tp !== 'text' && tp !== 'search' && tp !== 'url') return;
         if (inp.closest('.pwf, .lg-input-wrap')) return;
@@ -19496,7 +19537,7 @@ window.confirmActionImport = confirmActionImport;
         syncClearState(inp);
     }
     function enhanceAllInputs() {
-        document.querySelectorAll('input.field').forEach(enhanceInput);
+        document.querySelectorAll('input.field:not([data-lg-clear])').forEach(enhanceInput);
     }
 
     function enhanceAllSelects() {
@@ -19599,6 +19640,7 @@ window.confirmActionImport = confirmActionImport;
 
     let lensRaf = 0;
     let syncingLens = false;
+    let mo = null;
     function scheduleLensSync() {
         if (lensRaf || syncingLens) return;
         lensRaf = requestAnimationFrame(() => {
@@ -19610,6 +19652,7 @@ window.confirmActionImport = confirmActionImport;
                 enhanceAllSelects();
                 enhanceAllInputs();
             } finally {
+                if (mo) mo.takeRecords();
                 syncingLens = false;
             }
         });
@@ -19636,7 +19679,7 @@ window.confirmActionImport = confirmActionImport;
     window.addEventListener('hashchange', () => { closeSelectMenu(false); scheduleLensSync(); });
     window.addEventListener('languageChanged', () => { syncFooterLang(); scheduleLensSync(); });
     document.addEventListener('click', scheduleLensSync);
-    const mo = new MutationObserver(muts => {
+    mo = new MutationObserver(muts => {
         if (syncingLens) return;
         for (const m of muts) {
             const cl = m.target?.classList;
