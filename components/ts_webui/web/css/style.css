@@ -1,4 +1,4 @@
-/* TianshanOS WebUI · Liquid Glass（浅色 · 桌面紧凑规范 · v0.7.0）
+/* TianshanOS WebUI · Liquid Glass（浅色 · 桌面紧凑规范 · v0.7.1）
    材质层级：Plain Panels（陶瓷白建筑感内容面板）+ Glass Controls（液态玻璃控件与顶层浮层）。
    光学渐进增强：CSS 低模糊高通透 + 双层镜面高光，Chromium 自动启用 SVG feDisplacementMap 边缘折射。
    写法约束（tools/minify_web.py 是简易压缩器）：选择器与伪类之间不留空格（写 .a *:hover 而不是 .a :hover）；
