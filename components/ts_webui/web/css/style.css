@@ -389,8 +389,8 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .sys-mid>.card{display:flex;flex-direction:column}
 .card.in{background:var(--panel-2);border:1px solid rgba(15,28,48,.055);box-shadow:none;border-radius:var(--r-inner)}
 .empty{padding:20px 0;text-align:center;color:var(--ink-3)}
-/* Controls need 289px; round to 292px and keep cells stable as column count changes. */
-.qa-grid,.dw-grid{--device-columns:1;--widget-medium-span:1;--widget-large-span:1;display:grid;grid-template-columns:repeat(var(--device-columns),minmax(0,292px));gap:12px}
+/* Shared architectural grid: quick actions and widgets align to identical fluid tracks (250px+ floor per column). */
+.qa-grid,.dw-grid{--device-columns:1;--widget-medium-span:1;--widget-large-span:1;display:grid;grid-template-columns:repeat(1,minmax(0,1fr));gap:12px}
 .qa-grid,.dw-grid{container-type:inline-size}
 .qa-grid>.empty{grid-column:1/-1;width:100cqi}
 .quick-action-card{display:flex;flex-direction:column;justify-content:flex-start;gap:6px;background:var(--panel-2);border:1px solid rgba(15,28,48,.055);border-radius:var(--r-inner);padding:14px 16px;min-width:0;cursor:default;transition:background .18s var(--spring),border-color .18s var(--spring)}
@@ -407,11 +407,11 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .dw-card[data-type=log][data-layout=auto],.dw-layout-medium{grid-column:span var(--widget-medium-span)}
 .dw-layout-large{grid-column:span var(--widget-large-span)}
 .dw-layout-full{grid-column:1/-1;width:100cqi}
-/* One shared container avoids adding columns again when the fan moves below.
-   Two cells need 596px + 40px panel padding; three beside the fan need
-   900px + 40px panel padding + 16px gap + 340px fan = 1296px. */
-@container system-page (min-width:636px){.qa-grid,.dw-grid{--device-columns:2;--widget-medium-span:2;--widget-large-span:2}}
-@container system-page (min-width:1296px){.qa-grid,.dw-grid{--device-columns:3;--widget-large-span:3}}
+/* Monotonic system-page breakpoints keep column count strictly non-decreasing as the window widens;
+   explicit grid-template-columns ensures Safari/WebKit always invalidates grid tracks on widen. */
+@container system-page (min-width:636px){.qa-grid,.dw-grid{--device-columns:2;--widget-medium-span:2;--widget-large-span:2;grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container system-page (min-width:1188px){.qa-grid,.dw-grid{--device-columns:3;--widget-large-span:3;grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container system-page (min-width:1480px){.qa-grid,.dw-grid{--device-columns:4;--widget-large-span:3;grid-template-columns:repeat(4,minmax(0,1fr))}}
 .dw-ring{display:grid;place-items:center;width:100%;min-height:76px;margin:8px 0 2px}
 .dw-ring>svg,.dw-ring-value{grid-area:1/1}
 .dw-ring>svg{width:76px;height:76px;max-width:100%}
