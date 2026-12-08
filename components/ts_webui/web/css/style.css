@@ -460,7 +460,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .tile-i{display:inline-flex;align-items:center;justify-content:center;color:var(--ink-2)}
 .tile-m{flex:1}
 .tile-m>div:last-child{margin-top:2px}
-.net-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:16px;flex:1}
+.net-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start;gap:16px}
 .net-grid>div{display:flex;flex-direction:column}
 .net-grid:has(#net-tab-eth:not(.hidden))>div>.card{flex:1}
 .sec-t{font-size:17px}
