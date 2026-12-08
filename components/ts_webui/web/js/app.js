@@ -13770,16 +13770,15 @@ function packBox(box, spec) {
     return failure;
 }
 
-// 统一剪贴板写入：优先 Clipboard API，非 HTTPS 局域网 HTTP 源自动降级至离屏 textarea + execCommand('copy')
+// 统一剪贴板写入：安全上下文优先 Clipboard API 并尊重浏览器显式拒绝；纯 HTTP 局域网等无 API 场景自动降级至离屏 textarea + execCommand('copy')
 async function copyTextToClipboard(text) {
     const value = String(text ?? '');
-    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        try {
-            await navigator.clipboard.writeText(value);
-            return;
-        } catch (err) {
-            if (typeof document === 'undefined' || typeof document.execCommand !== 'function') throw err;
-        }
+    const canUseClipboardApi = (typeof window === 'undefined' || window.isSecureContext !== false)
+        && typeof navigator !== 'undefined' && navigator.clipboard
+        && typeof navigator.clipboard.writeText === 'function';
+    if (canUseClipboardApi) {
+        await navigator.clipboard.writeText(value);
+        return;
     }
     if (typeof document === 'undefined' || typeof document.execCommand !== 'function') {
         throw new Error('Clipboard unavailable');
@@ -20080,6 +20079,7 @@ window.confirmActionImport = confirmActionImport;
         if (bg && tEl.matches('.btn-group > .btn')) { syncRovingGroup(bg, ':scope > .btn', null); }
     });
 
+    // 顶层浮层（下拉菜单 / 语言菜单）在捕获阶段优先拦截键盘事件，防止下层业务弹窗的 Escape/Enter 抢先消费
     document.addEventListener('keydown', e => {
         if (openSelectCtx) {
             if (e.key === 'Tab') {
@@ -20088,48 +20088,70 @@ window.confirmActionImport = confirmActionImport;
             }
             if (e.target && e.target !== openSelectCtx.btn && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.isContentEditable)) {
                 closeSelectMenu(false);
-            } else {
-                const portal = getSelectPortal();
-                const items = [...portal.querySelectorAll('.lg-select-opt:not(.disabled)')];
-                if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === '.')) {
+                return;
+            }
+            const portal = getSelectPortal();
+            const items = [...portal.querySelectorAll('.lg-select-opt:not(.disabled)')];
+            if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === '.')) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                closeSelectMenu(true);
+                return;
+            }
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (!items.length) return;
+                const cur = items.findIndex(el => el.classList.contains('focused'));
+                const curActive = cur >= 0 ? cur : Math.max(0, items.findIndex(el => el.classList.contains('active')));
+                const next = e.key === 'ArrowDown' ? (curActive + 1) % items.length : (curActive - 1 + items.length) % items.length;
+                focusSelectItem(items, next);
+                return;
+            }
+            if (e.key === 'Home' || e.key === 'End') {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                focusSelectItem(items, e.key === 'Home' ? 0 : items.length - 1);
+                return;
+            }
+            if (e.key === 'Enter') {
+                const target = portal.querySelector('.lg-select-opt.focused') || portal.querySelector('.lg-select-opt.active');
+                if (target) {
                     e.preventDefault();
-                    closeSelectMenu(true);
+                    e.stopImmediatePropagation();
+                    target.click();
                     return;
-                }
-                if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-                    e.preventDefault();
-                    if (!items.length) return;
-                    const cur = items.findIndex(el => el.classList.contains('focused'));
-                    const curActive = cur >= 0 ? cur : Math.max(0, items.findIndex(el => el.classList.contains('active')));
-                    const next = e.key === 'ArrowDown' ? (curActive + 1) % items.length : (curActive - 1 + items.length) % items.length;
-                    focusSelectItem(items, next);
-                    return;
-                }
-                if (e.key === 'Home' || e.key === 'End') {
-                    e.preventDefault();
-                    focusSelectItem(items, e.key === 'Home' ? 0 : items.length - 1);
-                    return;
-                }
-                if (e.key === 'Enter') {
-                    const target = portal.querySelector('.lg-select-opt.focused') || portal.querySelector('.lg-select-opt.active');
-                    if (target) { e.preventDefault(); target.click(); return; }
-                }
-                if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && items.length) {
-                    const ch = e.key.toLowerCase();
-                    if (ch.trim()) {
-                        e.preventDefault();
-                        selectTypeBuf += ch;
-                        clearTimeout(selectTypeTimer);
-                        selectTypeTimer = setTimeout(() => { selectTypeBuf = ''; }, 600);
-                        const norm = el => el.textContent.trim().toLowerCase();
-                        let idx = items.findIndex(el => norm(el).startsWith(selectTypeBuf));
-                        if (idx < 0) idx = items.findIndex(el => norm(el).includes(selectTypeBuf));
-                        if (idx >= 0) focusSelectItem(items, idx);
-                        return;
-                    }
                 }
             }
+            if (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && items.length) {
+                const ch = e.key.toLowerCase();
+                if (ch.trim()) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    selectTypeBuf += ch;
+                    clearTimeout(selectTypeTimer);
+                    selectTypeTimer = setTimeout(() => { selectTypeBuf = ''; }, 600);
+                    const norm = el => el.textContent.trim().toLowerCase();
+                    let idx = items.findIndex(el => norm(el).startsWith(selectTypeBuf));
+                    if (idx < 0) idx = items.findIndex(el => norm(el).includes(selectTypeBuf));
+                    if (idx >= 0) focusSelectItem(items, idx);
+                    return;
+                }
+            }
+            return;
         }
+        if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === '.')) {
+            const langMenu = document.getElementById('lang-menu');
+            if (langMenu && !langMenu.classList.contains('hidden') && !langMenu.classList.contains('closing')) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                if (typeof window.closeLanguageMenu === 'function') window.closeLanguageMenu();
+                else langMenu.classList.add('hidden');
+            }
+        }
+    }, true);
+
+    document.addEventListener('keydown', e => {
         // 闭合态下拉按钮支持 ArrowDown / ArrowUp 直接打开
         if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && e.target && e.target.classList && e.target.classList.contains('lg-select-btn')) {
             const sel = e.target.parentElement?.querySelector('select.lg-native-select');
@@ -20155,13 +20177,6 @@ window.confirmActionImport = confirmActionImport;
         const isEsc = e.key === 'Escape';
         const isCmdDot = (e.metaKey || e.ctrlKey) && e.key === '.';
         if (!isEsc && !isCmdDot) return;
-        const langMenu = document.getElementById('lang-menu');
-        if (langMenu && !langMenu.classList.contains('hidden') && !langMenu.classList.contains('closing')) {
-            e.preventDefault();
-            if (typeof window.closeLanguageMenu === 'function') window.closeLanguageMenu();
-            else langMenu.classList.add('hidden');
-            return;
-        }
         const modals = [...document.querySelectorAll('.modal:not(.hidden):not(.closing)')].filter(m => getComputedStyle(m).display !== 'none');
         const top = modals[modals.length - 1];
         if (!top) return;
@@ -20190,12 +20205,15 @@ window.confirmActionImport = confirmActionImport;
             if (lens.classList.contains('ready')) lens.classList.remove('ready');
             return;
         }
+        const isNav = container.classList.contains('nav');
         const wasReady = lens.classList.contains('ready');
         const w = active.offsetWidth + 'px';
-        const tf = `translateX(${active.offsetLeft}px)`;
+        const h = isNav ? '' : (active.offsetHeight + 'px');
+        const tf = isNav ? `translateX(${active.offsetLeft}px)` : `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
         if (created || !wasReady) {
             lens.style.transition = 'none';
             lens.style.width = w;
+            if (!isNav) lens.style.height = h;
             lens.style.transform = tf;
             void lens.offsetWidth;
             lens.classList.add('ready');
@@ -20203,8 +20221,9 @@ window.confirmActionImport = confirmActionImport;
             return;
         }
         if (lens.style.width !== w) lens.style.width = w;
+        if (!isNav && lens.style.height !== h) lens.style.height = h;
         if (lens.style.transform !== tf) lens.style.transform = tf;
-        if (container.classList.contains('nav')) {
+        if (isNav) {
             const navKey = (active.getAttribute('href') || '') + '|' + (document.documentElement.lang || '') + '|' + active.textContent.trim();
             if (navKey !== lastNavActiveKey) {
                 lastNavActiveKey = navKey;
