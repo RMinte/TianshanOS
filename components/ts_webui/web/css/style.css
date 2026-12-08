@@ -167,12 +167,13 @@ code,pre,kbd,samp{font-family:var(--mono)}
 .btn.icon.sm.reveal:focus-visible:not(:disabled),.btn-group>.btn.icon.sm.reveal:focus-visible:not(:disabled){padding-inline:10px}
 .btn.reveal:focus-visible:not(:disabled)>.btn-lbl{grid-template-columns:1fr;opacity:1;margin-left:5px}
 }
-/* P2-2：克制版蓝宝石 New 徽标（单次微光入场，静止零功耗） */
-.lg-badge-new{position:relative;display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 7px 0 6px;border-radius:999px;font-size:10px;line-height:1;font-weight:700;letter-spacing:.45px;text-transform:uppercase;color:var(--accent-text);background:rgba(0,122,255,.10);border:1px solid rgba(0,122,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.72);vertical-align:middle;flex:none;animation:lg-badge-in .30s var(--spring-bounce) both}
-.lg-badge-new::before{content:"";width:5px;height:5px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 2px rgba(0,122,255,.18);animation:lg-badge-pulse 1.15s cubic-bezier(.22,1,.36,1) 1}
-.btn .lg-badge-new{height:17px;padding:0 6px 0 5px;font-size:9.5px;margin-left:2px}
-@keyframes lg-badge-in{from{opacity:0;transform:scale(.82)}to{opacity:1;transform:scale(1)}}
-@keyframes lg-badge-pulse{0%{box-shadow:0 0 0 0 rgba(0,122,255,.45)}100%{box-shadow:0 0 0 6px rgba(0,122,255,0)}}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+/* P2-2：立体悬浮液态玻璃挂角胶囊（独立挂载于按钮右上角，不撑宽按钮本体） */
+.lg-badge-anchor{position:relative;display:inline-flex;align-items:center}
+.lg-glass-badge{position:absolute;top:-9px;right:-8px;z-index:3;pointer-events:none;display:inline-flex;align-items:center;justify-content:center;height:18px;padding:0 7px;border-radius:999px;font-size:10px;line-height:1;font-weight:600;letter-spacing:.3px;color:#0052be;background:linear-gradient(180deg,rgba(255,255,255,.90) 0%,rgba(232,243,255,.68) 54%,rgba(206,230,255,.78) 100%);-webkit-backdrop-filter:blur(10px) saturate(1.75) brightness(1.06);backdrop-filter:blur(10px) saturate(1.75) brightness(1.06);border:1px solid rgba(255,255,255,.94);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.98),inset 0 -1px 1.5px rgba(0,102,224,.18),0 0 0 .5px rgba(0,108,235,.22),0 4px 10px rgba(0,82,190,.18),0 1px 2px rgba(15,28,48,.10);overflow:hidden;transform-origin:center;animation:lg-badge-in .32s var(--spring-bounce) both}
+.lg-glass-badge::after{content:"";position:absolute;inset:-2px -12px;background:linear-gradient(108deg,rgba(255,255,255,0) 28%,rgba(255,255,255,.88) 50%,rgba(255,255,255,0) 72%);transform:translateX(-120%);transition:transform .55s cubic-bezier(.22,1,.36,1);pointer-events:none}
+.lg-badge-anchor:hover .lg-glass-badge::after{transform:translateX(120%)}
+@keyframes lg-badge-in{from{opacity:0;transform:scale(.76) translateY(3px)}to{opacity:1;transform:scale(1) translateY(0)}}
 .btn-group>.btn+.btn{border-left:1px solid rgba(15,28,48,.09)}
 .btn-group>.btn:hover:not(:disabled),.sec-h .btn-group>.btn:hover:not(:disabled),.page-files>.between .btn-group>.btn:hover:not(:disabled),.page-terminal>.acts .btn-group>.btn:hover:not(:disabled),.page-automation>.between .btn-group>.btn:hover:not(:disabled){transform:none;background:rgba(15,28,48,.045);box-shadow:none}
 .btn-group>.btn.danger:hover:not(:disabled),.btn-group>.btn.dg:hover:not(:disabled){color:var(--bad);background:rgba(255,59,48,.08)}
@@ -621,10 +622,11 @@ input[type=radio]:checked{border:5px solid var(--accent-text)}
 .ota-server{display:flex;align-items:center;gap:8px}
 .ota-update-status{margin-top:16px;padding:14px 16px;border-radius:var(--r-inner);background:var(--panel-2);border:1px solid rgba(15,28,48,.055);transition:background .22s ease,border-color .22s ease}
 .ota-update-status.has-update{background:linear-gradient(180deg,rgba(240,247,255,.90) 0%,rgba(232,243,255,.72) 100%);border-color:rgba(0,122,255,.22);box-shadow:inset 0 1px 0 rgba(255,255,255,.92),0 2px 10px rgba(0,108,235,.06)}
-.ota-update-head{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.ota-update-type{display:inline-flex;align-items:center;height:19px;padding:0 7px;border-radius:999px;font-size:11px;line-height:1;font-weight:500;color:var(--ink-2);background:rgba(15,28,48,.055);border:1px solid rgba(15,28,48,.06)}
-.ota-update-type.major{color:#9a5200;background:rgba(217,119,6,.10);border-color:rgba(217,119,6,.18)}
-.ota-update-type.patch{color:var(--ok);background:rgba(24,112,48,.09);border-color:rgba(24,112,48,.16)}
+.ota-update-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px}
+.ota-update-sep{color:var(--ink-3);font-size:13px}
+.ota-update-kind{font-size:13px;line-height:18px;font-weight:500;color:var(--ink-2)}
+.ota-update-kind.major{color:#9a5200}
+.ota-update-kind.patch{color:var(--ok)}
 .ota-section>summary{list-style:none;cursor:default;border-radius:var(--r-card)}
 .ota-section>summary::-webkit-details-marker{display:none}
 .ota-section:not([open])>summary:hover{background:var(--fill)}
