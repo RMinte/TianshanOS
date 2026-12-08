@@ -13,8 +13,8 @@ const outDir = L.mkdirp(path.join(L.OUT, 'boardcss', tag));
 // ③图标描边：稿 1.35 → 产品 1.0（图标换成 Phosphor Regular 之后，.i 的描边只剩保留的自绘图标在用，Regular 在 16px 下约 1.0px）。
 // ③不遮图标，而是把稿那一侧的描边改成同样的值，图形、位置、尺寸仍逐像素比对；产品里图标的实际结构与粗细另由 iconweight.cjs 断言。
 const INTENDED_MASK = '.foot,.chk.on{visibility:hidden!important}.i{stroke-width:1!important}';
-const fontB64 = fs.readFileSync(path.join(L.REPO, 'components/ts_webui/web/fonts/quantify-bold.woff2')).toString('base64');
-let css = fs.readFileSync(cssPath, 'utf8').replace('/fonts/quantify-bold.woff2', 'data:font/woff2;base64,' + fontB64);
+const fontB64 = fs.readFileSync(path.join(L.REPO, 'components/ts_webui/web/fonts/quantify-bold.woff')).toString('base64');
+let css = fs.readFileSync(cssPath, 'utf8').replaceAll('/fonts/quantify-bold.woff', 'data:font/woff;base64,' + fontB64);
 // 画布脚手架（仅稿里用，不属于产品）
 // 稿里 .m-surface 常带内联 overflow:hidden；产品把毛玻璃挪到 ::before 后，外阴影会被它裁掉。两边都放开裁剪再比，才是组件层的公平比较。
 const NOCLIP = '.m-surface{overflow:visible!important}';

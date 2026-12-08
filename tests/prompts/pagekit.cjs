@@ -66,7 +66,7 @@ async function open(language, respond = () => undefined, {viewport} = {}) {
         fs.readFile(compressed ? file + '.gz' : file, (error, data) => {
             if (error) { res.writeHead(404).end(); return; }
             if (compressed) { res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Vary', 'Accept-Encoding'); }
-            res.setHeader('Content-Type', ({'.js': 'application/javascript', '.html': 'text/html', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml'})[path.extname(file)] || 'application/octet-stream');
+            res.setHeader('Content-Type', ({'.js': 'application/javascript', '.html': 'text/html', '.css': 'text/css', '.woff': 'font/woff', '.woff2': 'font/woff2', '.svg': 'image/svg+xml'})[path.extname(file)] || 'application/octet-stream');
             res.end(data);
         });
     };

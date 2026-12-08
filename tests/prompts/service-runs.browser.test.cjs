@@ -365,7 +365,13 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard and command list sh
   await page.evaluate(async()=>{await loadCommandsPage();selectHost('host-one');await refreshServiceStates();});
   const commandLamp=page.locator('#commands-list [data-service-commands]');
   assert.equal(await commandLamp.getAttribute('data-state'),'ready');
-  await statusPosition(commandLamp,'.command-titlebar','.cmd-name');
+  const cmdBounds=await commandLamp.evaluate(e=>{
+   const row=e.closest('.command-header'),n=row.querySelector('.cmd-name'),act=row.querySelector('.act');
+   const r=row.getBoundingClientRect(),s=e.getBoundingClientRect(),t=n.getBoundingClientRect(),a=act.getBoundingClientRect();
+   const sameRow=Math.abs(s.y+s.height/2-(t.y+t.height/2))<2;
+   return {within:s.right<=r.right+1&&s.right<=a.left+1,sameRow,gap:s.left-t.right,below:s.top>=t.bottom-1};
+  });
+  assert(cmdBounds.within&&(cmdBounds.sameRow?cmdBounds.gap>=8:cmdBounds.below),'command status lamp aligns cleanly in header beside actions without overlapping the name');
   await commandLamp.locator('xpath=ancestor::*[contains(@class,"command-card")][1]').screenshot({path:path.resolve('output/playwright',`status-top-right-command-${lang}.png`)});
   current.state='stopped';await page.evaluate(()=>refreshServiceStates());
   assert.equal(await commandLamp.getAttribute('data-state'),'stopped');assert.equal(await commandLamp.evaluate(el=>el.classList.contains('ok')),false);
