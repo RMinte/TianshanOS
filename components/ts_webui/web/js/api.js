@@ -1066,6 +1066,10 @@ class TianShanWS {
         if (ws) { this.settleAuth(ws, false); ws.close(); }
     }
 
+    suspend() {
+        this.closeCurrent();
+    }
+
     disconnect() {
         this.shouldReconnect = false;
         window.removeEventListener('authChanged', this.authChanged);

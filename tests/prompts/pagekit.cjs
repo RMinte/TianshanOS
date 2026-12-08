@@ -107,7 +107,19 @@ const expectToast = async (page, type, text) => {
 };
 // the page's own confirmation sheet: answer it the way a user would
 const confirmSheet = async (page, yes = true) => {
-    const button = page.locator(`.confirm-sheet button[data-r="${yes ? 1 : 0}"]`);
+    if (yes) {
+        const slide = page.locator('.confirm-sheet [data-lg-slide] .lg-slide-thumb');
+        const button = page.locator('.confirm-sheet button[data-r="1"]');
+        await slide.or(button).waitFor();
+        if (await slide.count()) {
+            await slide.focus();
+            await page.keyboard.press('End');
+            return;
+        }
+        await button.click();
+        return;
+    }
+    const button = page.locator('.confirm-sheet button[data-r="0"]');
     await button.waitFor();
     await button.click();
 };

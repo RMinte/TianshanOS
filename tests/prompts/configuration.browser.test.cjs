@@ -502,7 +502,7 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');await page.screenshot({path:path.join(out,`commands-${lang}-${width}.png`)});
    await card.locator('.command-toggle').click();assert.equal(await card.locator('.command-toggle').getAttribute('aria-expanded'),'true');
    await page.waitForTimeout(300);
-   const expanded=await card.evaluate(e=>{const a=e.getBoundingClientRect(),b=e.querySelector('.cmd-code-wrap').getBoundingClientRect(),s=getComputedStyle(e);return {expected:a.width-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),actual:b.width,left:b.left-a.left,right:a.right-b.right};});
+   const expanded=await card.evaluate(e=>{const a=e.getBoundingClientRect(),b=e.querySelector('.cmd-code-wrap').getBoundingClientRect(),s=getComputedStyle(e);return {expected:a.width-parseFloat(s.borderLeftWidth)-parseFloat(s.borderRightWidth)-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),actual:b.width,left:b.left-a.left,right:a.right-b.right};});
    assert(Math.abs(expanded.expected-expanded.actual)<1&&Math.abs(expanded.left-expanded.right)<1,'expanded command fills card width');
    assert.match(await card.locator('.cmd-code').innerText(),/\n.*second-line/);assert.equal(await card.locator('.cmd-code script').count(),0);
    await page.screenshot({path:path.join(out,`commands-expanded-${lang}-${width}.png`)});

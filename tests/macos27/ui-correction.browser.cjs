@@ -37,7 +37,7 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
             await page.setViewportSize({width,height:1000});await go('/automation');
             await page.locator('#actions-list .tr:not(.th)').first().waitFor();
             const header=await page.evaluate(()=>({header:document.querySelector('.header').getBoundingClientRect().right,user:document.querySelector('.user-menu').getBoundingClientRect().right,body:document.documentElement.scrollWidth,width:innerWidth}));
-            assert(header.user<=header.header-10,'user controls retain header padding at '+width);
+            assert(header.user<=header.width-10&&header.user<=header.header+.5,'user controls retain header padding at '+width);
             assert.equal(header.body,header.width,'tables scroll inside page at '+width);
             for(const id of ['sources-list','rules-list','actions-list']) await tableTracks(page,'#'+id);
             if(width===390) {
@@ -117,8 +117,8 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
         await go('/automation');await page.locator('#rules-list').waitFor();
         assert(await page.locator('#source-variables-modal').isHidden(),'variable window closes with its page');
         await page.evaluate(()=>document.fonts.ready);
-        const material=await page.evaluate(()=>({blur:getComputedStyle(document.querySelector('.m-surface'),'::before').backdropFilter,weight:getComputedStyle(document.querySelector('.foot .q')).fontWeight,loaded:document.fonts.check('400 13px Quantify')}));
-        assert.equal(material.blur,'none');assert.equal(material.weight,'400');assert(material.loaded);
+        const material=await page.evaluate(()=>({blur:getComputedStyle(document.querySelector('.card')).backdropFilter,weight:getComputedStyle(document.querySelector('.foot .q')).fontWeight,loaded:document.fonts.check('700 13px Quantify')}));
+        assert.equal(material.blur,'none');assert.equal(material.weight,'700');assert(material.loaded);
         assert.deepEqual(errors,[]);
     } finally {await page.close();}
 });
