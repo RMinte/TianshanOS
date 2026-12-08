@@ -1231,7 +1231,10 @@ async function loadSystemPage() {
                 <div class="card sys-net-card">
                     <div class="card-h">
                         <span class="t-section">${t('system.networkTime')}</span>
-                        <button class="btn sm" onclick="router.navigate('/ota')"><svg class="i"><use href="#ri-upload-line"/></svg>${t('nav.ota')}</button>
+                        <div class="acts">
+                            <button type="button" class="btn sm" onclick="showTimezoneModal()" title="${escapeHtml(t('system.timeSettingsTitle'))}"><svg class="i"><use href="#ri-time-line"/></svg>${t('system.clockSync')}</button>
+                            <button type="button" class="btn sm" onclick="router.navigate('/ota')"><svg class="i"><use href="#ri-upload-line"/></svg>${t('nav.ota')}</button>
+                        </div>
                     </div>
                     <div class="cols sys-net-cols">
                         <div>
@@ -1244,12 +1247,6 @@ async function loadSystemPage() {
                             <div class="kv"><span>${t('system.currentTime')}</span><span class="sys-time-val"><span id="sys-datetime">-</span><span class="sys-tz-sep"> · </span><span id="sys-timezone">-</span></span></div>
                             <div class="kv"><span>${t('system.timeStatus')}</span><span><span id="sys-time-status">-</span><span id="sys-time-src"> · <span id="sys-time-source">-</span></span></span></div>
                         </div>
-                    </div>
-                    <div class="acts end">
-                        <span class="btn-group sm">
-                            <button type="button" class="btn sm time-sync-btn" onclick="syncTimeFromBrowser()"><svg class="i"><use href="#ri-time-line"/></svg>${t('system.syncTime')}</button>
-                            <button type="button" class="btn sm" onclick="showTimezoneModal()"><svg class="i"><use href="#ri-global-line"/></svg>${t('system.timezone')}</button>
-                        </span>
                     </div>
                 </div>
             </div>
@@ -5639,8 +5636,10 @@ function showTimezoneModal() {
         document.body.appendChild(modal);
     }
     
-    modal.innerHTML = sheet(520, t('common.setTimezone'),
+    const currentTz = document.getElementById('sys-timezone')?.textContent?.trim() || '';
+    modal.innerHTML = sheet(520, t('system.timeSettingsTitle'),
         grp(
+            row(t('system.syncTime'), `<button type="button" class="btn sm time-sync-btn" onclick="syncTimeFromBrowser()"><svg class="i"><use href="#ri-time-line"/></svg>${t('system.syncTime')}</button>`, t('system.syncFromBrowserHint')) +
             row(t('common.timezone'), `<select class="field" id="timezone-select" style="width:210px">
                     <option value="CST-8">${t('common.tzChinaStandard')}</option>
                     <option value="JST-9">${t('common.tzJapanStandard')}</option>
@@ -5653,7 +5652,9 @@ function showTimezoneModal() {
                 </select>`) +
             row(t('common.customTimezoneShort'), inp('timezone-custom', 210, t('common.timezoneExampleShort'), 'mono'), '', t('common.customTimezone'))),
         `<button class="btn lg" onclick="hideTimezoneModal()">${t('common.cancel')}</button><button class="btn lg primary" onclick="applyTimezone()">${t('common.apply')}</button>`);
-    
+    const tzSel = modal.querySelector('#timezone-select');
+    if (tzSel && currentTz && [...tzSel.options].some(o => o.value === currentTz)) tzSel.value = currentTz;
+    modal.onclick = e => { if (e.target === modal) hideTimezoneModal(); };
     modal.classList.remove('hidden');
 }
 

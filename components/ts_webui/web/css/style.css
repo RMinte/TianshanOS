@@ -356,15 +356,12 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .cols:not(.sys-net-cols){grid-template-columns:minmax(0,1fr)}
 .cols:not(.sys-net-cols)>.sep.v{display:none}
 }
-.sys-net-card>.acts.end{margin-top:auto;padding-top:10px}
 .sys-net-cols{grid-template-columns:minmax(0,1fr);gap:0;align-content:start}
-.sys-net-cols>.sep.v{width:100%;height:1px;margin:5px 0}
-.sys-net-cols .kv{padding:4px 0}
+.sys-net-cols>.sep.v{width:100%;height:1px;margin:6px 0}
 .sys-time-val>.sys-tz-sep,.sys-time-val>#sys-timezone{color:var(--ink-3);font-weight:400;font-size:12.5px}
 @container sys-card (min-width:520px){
 .sys-net-cols{grid-template-columns:minmax(0,1fr) 1px minmax(0,1fr);gap:16px;align-content:stretch}
 .sys-net-cols>.sep.v{width:1px;height:auto;margin:0}
-.sys-net-cols .kv{padding:7px 0}
 }
 /* 系统总览等卡片：标签不折行不收缩；值单行，放不下时省略号，悬停后可横向滚动（完整内容在 title 里） */
 .sys-top .kv>:first-child{flex:none;white-space:nowrap}
