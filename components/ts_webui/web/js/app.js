@@ -1294,7 +1294,7 @@ async function loadSystemPage() {
                             <span class="t-label">${t('fan.testTemp')}</span>
                             <span class="fan-temp-wrap"><input type="number" id="fan-test-temp" class="field sm" placeholder="--" min="0" max="100" step="1" aria-label="${t('fan.testTemp')}"><span class="t-unit">°C</span></span>
                             <button class="btn sm" onclick="applyTestTemp()">${t('common.test')}</button>
-                            <button class="btn sm" onclick="clearTestTemp()">${t('fan.clearTest')}</button>
+                            <button type="button" class="btn sm icon reveal" onclick="clearTestTemp()" aria-label="${t('fan.clearTest')}"><svg class="i"><use href="#ri-close-line"/></svg>${revealLbl(t('fan.clearTest'))}</button>
                         </div>
                     </div>
                 </div>
@@ -5817,7 +5817,7 @@ function generateLedDeviceCard(dev) {
                 </div>
                 <div class="between">
                     <span class="state led-device-status${isOn ? ' ok' : ''}">${escapeHtml(statusText)}</span>
-                    <button class="btn sm" onclick="stopEffect('${dev.name}')">${t('ledPage.stopEffect')}</button>
+                    <button type="button" class="btn sm icon reveal" onclick="stopEffect('${dev.name}')" aria-label="${escapeHtml(t('ledPage.stopEffect'))}"><svg class="i"><use href="#ri-stop-circle-line"/></svg>${revealLbl(t('ledPage.stopEffect'))}</button>
                 </div>
             </div>
             <hr class="sep">
@@ -5844,7 +5844,7 @@ function generateLedDeviceCard(dev) {
                     ${matrixBtns}
                 </span>
                 <span style="flex:1"></span>
-                ${icoBtn('ri-save-line', t('led.saveConfig'), `saveLedConfig('${dev.name}')`)}
+                <button type="button" class="btn sm icon reveal" onclick="saveLedConfig('${dev.name}')" aria-label="${escapeHtml(t('led.saveConfig'))}"><svg class="i"><use href="#ri-save-line"/></svg>${revealLbl(t('led.saveConfig'))}</button>
             </div>
         </div>
     `;
@@ -8015,11 +8015,11 @@ async function loadFilesPage() {
             <div class="between">
                 <div class="acts" id="breadcrumb"></div>
                 <div class="acts">
+                    <button type="button" class="btn icon sm reveal files-refresh-btn" onclick="refreshFilesPage()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                     <span class="btn-group sm">
                         <button class="btn sm" onclick="showUploadDialog()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('files.uploadFiles')}</button>
                         <button class="btn sm" onclick="showNewFolderDialog()"><svg class="i"><use href="#ri-folder-add-line"/></svg>${t('files.newFolder')}</button>
                     </span>
-                    <button type="button" class="btn icon sm files-refresh-btn" onclick="refreshFilesPage()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
                 </div>
             </div>
 
@@ -8431,7 +8431,7 @@ async function loadStorageStatus() {
         
         if (controlsContainer) {
             controlsContainer.innerHTML = sdMounted
-                ? `<button class="btn sm dg" onclick="unmountSdCard()" title="${t('filePage.unmountSdCard')}"><svg class="i"><use href="#ri-eject-line"/></svg>${t('filePage.unmountSdBtn')}</button>`
+                ? `<button type="button" class="btn sm icon reveal dg" onclick="unmountSdCard()" aria-label="${escapeHtml(t('filePage.unmountSdCard'))}"><svg class="i"><use href="#ri-eject-line"/></svg>${revealLbl(t('filePage.unmountSdBtn'))}</button>`
                 : `<button class="btn sm" onclick="mountSdCard()" title="${t('filePage.mountSdCard')}">${t('filePage.mountSdBtn')}</button>`;
         }
     } catch (e) {
@@ -8974,8 +8974,8 @@ async function loadCommandsPage() {
                 <div class="between wrap">
                     <span class="t-section">${t('sshPage.execResult')}</span>
                     <div class="acts wrap">
+                        <button type="button" class="btn sm icon reveal" onclick="clearExecResult()" aria-label="${t('common.clear')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg>${revealLbl(t('common.clear'))}</button>
                         <button id="cancel-exec-btn" class="btn sm dg" onclick="cancelExecution()" style="display:none">${t('common.cancel')} (Esc)</button>
-                        <button class="btn sm" onclick="clearExecResult()">${t('common.clear')}</button>
                         <!-- nohup 快捷操作按钮 -->
                         <div id="nohup-actions" class="acts wrap" style="display:none">
                             <span class="vsep"></span>
@@ -9033,7 +9033,7 @@ async function loadCommandsPage() {
                         <div id="cmd-icon-preview" class="icon-image-preview"><span class="t-note">${t('automation.previewNone')}</span></div>
                         <input type="text" class="field mono" id="cmd-icon-path" placeholder="/sdcard/images/..." readonly style="flex:1">
                         <button type="button" class="btn sm" onclick="browseCmdIconImage()">${t('common.browse')}</button>
-                        <button type="button" class="btn sm" onclick="clearCmdIconImage()">${t('common.clear')}</button>
+                        <button type="button" class="btn sm icon reveal" onclick="clearCmdIconImage()" aria-label="${t('common.clear')}"><svg class="i"><use href="#ri-close-line"/></svg>${revealLbl(t('common.clear'))}</button>
                     </div>
                 </div>
                 <input type="hidden" id="cmd-icon" value="ri-rocket-line">
@@ -10768,7 +10768,7 @@ async function loadSecurityPage() {
             <div class="modal hidden" id="pack-list-modal">${sheet(560, t('securityPage.packListTitle'), `
                 <div style="display:flex;gap:8px;margin-bottom:12px">
                     <input type="text" class="field mono" id="pack-list-path" value="/sdcard/config" style="flex:1" placeholder="${t('common.path')}" aria-label="${t('securityPage.packListDirPath')}">
-                    <button class="btn icon sm" onclick="refreshConfigPackList()" title="${escapeHtml(t('common.refresh'))}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                    <button type="button" class="btn icon sm reveal" onclick="refreshConfigPackList()" aria-label="${escapeHtml(t('common.refresh'))}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                 </div>
                 <div id="pack-list-loading" class="t-note" style="text-align:center;padding:16px">${t('common.loading')}</div>
                 <div class="card hidden" id="pack-list-table" style="padding:0;background:var(--fill)"><div id="pack-list-tbody"></div></div>`,
@@ -13682,7 +13682,7 @@ async function loadTerminalPage() {
                     <button class="btn sm" onclick="window.showTerminalLogsModal();"><svg class="i"><use href="#ri-file-text-line"/></svg>${t('terminal.systemLogsButton')}</button>
                     <button class="btn sm" onclick="terminalClear()"><svg class="i"><use href="#ri-delete-bin-line"/></svg>${t('terminal.clearScreen')}</button>
                 </span>
-                <button class="btn sm dg" onclick="terminalDisconnect()">${t('terminal.disconnect')}</button>
+                <button type="button" class="btn sm icon reveal dg" onclick="terminalDisconnect()" aria-label="${t('terminal.disconnect')}"><svg class="i"><use href="#ri-plug-line"/></svg>${revealLbl(t('terminal.disconnect'))}</button>
             </div>
             <div class="terminal-box"><div class="terminal-container" id="terminal-container"></div></div>
             <div class="t-note terminal-help"><svg class="i"><use href="#ri-information-line"/></svg><span>${t('terminal.terminalHintBrief')}</span></div>
@@ -15818,7 +15818,7 @@ async function loadAutomationPage() {
                         <button type="button" id="auto-btn-start" class="btn sm pw ok" onclick="automationControl('start')"><svg class="i"><use href="#ri-play-line"/></svg>${t('common.start')}</button>
                         <button type="button" id="auto-btn-stop" class="btn sm pw" onclick="automationControl('stop')"><svg class="i"><use href="#ri-stop-line"/></svg>${t('common.stop')}</button>
                         <button type="button" id="auto-btn-pause" class="btn sm" onclick="automationControl('pause')"><svg class="i"><use href="#ri-pause-line"/></svg>${t('common.pause')}</button>
-                        <button type="button" id="auto-btn-reload" class="btn sm" onclick="automationControl('reload')"><svg class="i"><use href="#ri-refresh-line"/></svg>${t('common.reload')}</button>
+                        <button type="button" id="auto-btn-reload" class="btn sm icon reveal" onclick="automationControl('reload')" aria-label="${t('common.reload')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.reload'))}</button>
                     </span>
                 </div>
                 <div class="acts">
@@ -15839,11 +15839,11 @@ async function loadAutomationPage() {
                 <div class="sec-h">
                     <span class="t-section sec-t">${t('automation.sources')}</span>
                     <div class="acts">
-                        <button class="btn sm" onclick="showAddSourceModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                         <span class="btn-group sm">
+                            <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshSources()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                             <button class="btn sm" onclick="showImportSourceModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
-                            <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshSources()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
                         </span>
+                        <button class="btn sm" onclick="showAddSourceModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
                 </div>
                 <div class="card automation-table automation-table-six" style="padding:0" id="sources-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
@@ -15853,11 +15853,11 @@ async function loadAutomationPage() {
                 <div class="sec-h">
                     <span class="t-section sec-t">${t('automation.rules')}</span>
                     <div class="acts">
-                        <button class="btn sm" onclick="showAddRuleModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                         <span class="btn-group sm">
+                            <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshRules()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                             <button class="btn sm" onclick="showImportRuleModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
-                            <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshRules()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
                         </span>
+                        <button class="btn sm" onclick="showAddRuleModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
                 </div>
                 <div class="card automation-table" style="padding:0" id="rules-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
@@ -15867,11 +15867,11 @@ async function loadAutomationPage() {
                 <div class="sec-h">
                     <span class="t-section sec-t">${t('automation.actions')}</span>
                     <div class="acts">
-                        <button class="btn sm" onclick="showAddActionModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                         <span class="btn-group sm">
+                            <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshActions()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                             <button class="btn sm" onclick="showImportActionModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
-                            <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshActions()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
                         </span>
+                        <button class="btn sm" onclick="showAddActionModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
                 </div>
                 <div class="card automation-table automation-table-six" style="padding:0" id="actions-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
