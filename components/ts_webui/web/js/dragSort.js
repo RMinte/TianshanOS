@@ -100,6 +100,22 @@
             cleanup();
         }
 
+        function computeDropIndex(items, cx, cy) {
+            const rects = items.map(el => el.getBoundingClientRect());
+            for (let i = 0; i < items.length; i++) {
+                if (items[i] === dragItem) continue;
+                const r = rects[i];
+                if (cy < r.top) return i;
+                if (cy <= r.bottom) {
+                    const hasRowSibling = rects.some((o, j) => j !== i && Math.abs(o.top - r.top) < 12);
+                    if (hasRowSibling ? cx < r.left + r.width / 2 : cy < r.top + r.height / 2) {
+                        return i;
+                    }
+                }
+            }
+            return items.length;
+        }
+
         function onDocumentPointerMove(e) {
             if (!container.isConnected) {
                 cleanup();
@@ -114,18 +130,7 @@
             const idx = items.indexOf(dragItem);
             if (idx === -1) return;
 
-            const cx = e.clientX, cy = e.clientY;
-            let dropIdx = items.length;
-            for (let i = 0; i < items.length; i++) {
-                if (items[i] === dragItem) continue;
-                const r = items[i].getBoundingClientRect();
-                const midY = r.top + r.height / 2;
-                const midX = r.left + r.width / 2;
-                if (cy < midY || (Math.abs(cy - midY) < 2 && cx < midX)) {
-                    dropIdx = i;
-                    break;
-                }
-            }
+            const dropIdx = computeDropIndex(items, e.clientX, e.clientY);
 
             if (lastOverEl) {
                 lastOverEl.classList.remove('drag-over-before');
@@ -152,18 +157,7 @@
                 return;
             }
 
-            const cx = e.clientX, cy = e.clientY;
-            let dropIdx = items.length;
-            for (let i = 0; i < items.length; i++) {
-                if (items[i] === dragItem) continue;
-                const r = items[i].getBoundingClientRect();
-                const midY = r.top + r.height / 2;
-                const midX = r.left + r.width / 2;
-                if (cy < midY || (Math.abs(cy - midY) < 2 && cx < midX)) {
-                    dropIdx = i;
-                    break;
-                }
-            }
+            const dropIdx = computeDropIndex(items, e.clientX, e.clientY);
 
             let adjustedNewIdx = dropIdx;
             if (dropIdx > oldIdx) adjustedNewIdx = dropIdx - 1;
