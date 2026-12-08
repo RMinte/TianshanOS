@@ -30,8 +30,8 @@
 }
 @supports (animation-timing-function:linear(0,1)){:root{--spring-bounce:linear(0,.009,.035 2.1%,.141,.281 6.7%,.723 12.9%,.938 16.7%,1.017,1.077,1.121,1.149 24.3%,1.159,1.163,1.161,1.154 29.9%,1.129 32.8%,1.051 39.6%,1.017 43.1%,.991,.977 51%,.974 53.8%,.975 57.1%,.997 69.8%,1.003 76.9%,1.004 83.8%,1)}}
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--page-bg);color:var(--ink);font:400 14px/20px var(--font);-webkit-font-smoothing:antialiased}
+html{-webkit-text-size-adjust:100%;touch-action:manipulation}
+body{margin:0;background:var(--page-bg);color:var(--ink);font:400 14px/20px var(--font);-webkit-font-smoothing:antialiased;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 body::before{content:"";position:fixed;inset:0;z-index:-1;background-color:var(--page-bg);background-image:var(--wall)}
 h1,h2,h3,h4,p{margin:0}
 a{color:var(--accent-text);text-decoration:none;cursor:pointer}
@@ -63,8 +63,8 @@ html.lg-refract .m-float:not(.lang-menu){backdrop-filter:url(#lg-refract-float) 
 .state.active{color:var(--accent-text)}
 .state.active::before{background:var(--accent-text)}
 .service-lamp{font-size:12px;line-height:18px;white-space:normal;overflow-wrap:anywhere}
-#app{min-height:100vh;display:flex;flex-direction:column}
-.header{position:fixed;top:16px;left:max(24px,calc((100% - 1920px)/2));right:max(24px,calc((100% - 1920px)/2));height:44px;z-index:100;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;pointer-events:none}
+#app{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column}
+.header{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));left:max(24px,env(safe-area-inset-left,0px),calc((100% - 1920px)/2));right:max(24px,env(safe-area-inset-right,0px),calc((100% - 1920px)/2));height:44px;z-index:100;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:12px;pointer-events:none}
 .header>*{pointer-events:auto}
 .brand{display:flex;align-items:center;gap:9px;justify-self:start;margin-left:2px;height:44px;filter:drop-shadow(0 1px 0 rgba(255,255,255,.65));transition:opacity .22s var(--spring),transform .22s var(--spring)}
 html.is-scrolled .brand{opacity:0;transform:translateY(-8px);pointer-events:none}
@@ -107,7 +107,7 @@ html.is-scrolled .brand{opacity:0;transform:translateY(-8px);pointer-events:none
 .user-menu #login-btn.is-logout:focus-visible:not(:disabled){padding:0 13px 0 11px}
 .user-menu #login-btn.is-logout:focus-visible:not(:disabled)>.btn-lbl{grid-template-columns:1fr;opacity:1;margin-left:5px}
 }
-.main{flex:1;display:flex;flex-direction:column;margin:76px max(24px,calc((100% - 1920px)/2)) 0;padding:0}
+.main{flex:1;display:flex;flex-direction:column;margin:calc(76px + env(safe-area-inset-top,0px)) max(24px,env(safe-area-inset-right,0px),calc((100% - 1920px)/2)) 0 max(24px,env(safe-area-inset-left,0px),calc((100% - 1920px)/2));padding:0}
 #page-content{display:flex;flex-direction:column;gap:16px;flex:1}
 .foot{font-size:12.5px;line-height:19px;color:var(--ink-2);text-align:center}
 footer.foot{padding:20px 12px 24px;display:flex;flex-direction:column;gap:4px}
@@ -129,7 +129,7 @@ footer.foot{padding:20px 12px 24px;display:flex;flex-direction:column;gap:4px}
 .main{margin:76px 16px 0}
 }
 @media (max-width:719px){
-.header{position:static;top:auto;left:auto;right:auto;margin:12px 12px 0;height:40px;display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:auto}
+.header{position:static;top:auto;left:auto;right:auto;margin:calc(12px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 0 max(12px,env(safe-area-inset-left,0px));height:40px;display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:auto}
 .brand{height:40px;margin-left:2px}
 .brand .wm{display:none}
 html.is-scrolled .brand{opacity:1;transform:none;pointer-events:auto}
@@ -143,9 +143,9 @@ html.lg-refract .nav{backdrop-filter:url(#lg-refract) blur(10px) saturate(1.5) b
 .nav::-webkit-scrollbar{display:none}
 .nav .glass-lens{height:38px}
 .nav a{flex:none;height:38px;padding:0 11px;font-size:13px;white-space:nowrap}
-.main{margin:12px 10px 0}
+.main{margin:12px max(10px,env(safe-area-inset-right,0px)) 0 max(10px,env(safe-area-inset-left,0px))}
 footer.foot{padding-bottom:calc(82px + env(safe-area-inset-bottom,0px))}
-.lang-notice{top:60px;left:12px;right:12px}
+.lang-notice{top:calc(60px + env(safe-area-inset-top,0px));left:12px;right:12px}
 }
 @media (max-width:600px){
 /* Match the solid background that Safari extends outside the page viewport. */
@@ -952,7 +952,7 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .sheet .sf{margin-top:16px}
 .between{flex-wrap:wrap;gap:8px 12px}
 .modal{align-items:flex-end}
-.modal>.sheet{width:100%!important;max-width:100%;max-height:92%;border-radius:32px 32px 0 0;padding:20px 16px 24px}
+.modal>.sheet{width:100%!important;max-width:100%;max-height:92%;border-radius:32px 32px 0 0;padding:20px 16px calc(24px + env(safe-area-inset-bottom,0px))}
 .sheet>.sb,.sheet.mem>.sb{margin:0 -16px;padding:0 16px}
 .sheet .sf{flex-direction:column-reverse}
 .sheet .sf .btn,.sheet .sf .lg-slide{width:100%;justify-content:center}
@@ -1129,4 +1129,11 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .lg-select-chk{width:14px;flex:none;display:inline-flex;align-items:center;justify-content:center;opacity:0}
 .lg-select-opt.active .lg-select-chk{opacity:1}
 .lg-select-group{padding:6px 10px 3px;font-size:11px;font-weight:600;color:var(--ink-3);letter-spacing:.4px}
+/* iOS 触控与独立模式：仅叶子交互控件禁误选、真触屏防输入放大（不阻塞输入聚焦与桌面缩窄布局） */
+.btn,.nav a,.seg button,.lg-slide,.switch,.chk,.quick-action-head{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+input,textarea,[contenteditable]{-webkit-user-select:text;user-select:text}
+@media (hover:none) and (pointer:coarse){
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea{font-size:16px}
+.field.sm{min-height:36px}
+}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}.btn:active:not(:disabled),.sl:active>b{transform:none!important}}
