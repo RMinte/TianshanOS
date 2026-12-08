@@ -1105,8 +1105,8 @@ function handlePowerEvent(msg) {
 //                         系统页面（合并原首页+系统）
 // =========================================================================
 
-// 带状态的按钮（AGX / LPMU 电源键）：图标 + 名称 + 状态
-const pwHtml = (nameKey, status) => `<svg class="i"><use href="#ri-shut-down-line"/></svg><span class="nm">${t(nameKey)}</span><span class="st">${status}</span>`;
+// 带状态的按钮（AGX / LPMU 电源键 · 方案 A）：仅 7px 指示灯 + 中性名称与状态
+const pwHtml = (nameKey, status) => `<span class="pw-dot" aria-hidden="true"></span><span class="nm">${t(nameKey).replace(/电源$/, '')}</span><span class="st">${status}</span>`;
 // 表格行内图标按钮（与设计稿的 btn icon sm 对应）
 // 图标来自 index.html 里的 SVG 精灵（<symbol id="ri-…">）；设备上持久化的组件图标仍是旧的 <i class="ri-…"></i> 字符串，渲染前用 iconize 转成 svg
 const ic = (name, cls = '') => `<svg class="i${cls ? ' ' + cls : ''}"><use href="#${name}"/></svg>`;
@@ -1205,7 +1205,7 @@ async function loadSystemPage() {
                         <span class="t-section">${t('system.title')}</span>
                         <div class="acts">
                             <button class="btn sm" onclick="showShutdownSettingsModal()" title="${t('system.shutdownSettings')}"><svg class="i"><use href="#ri-shut-down-line"/></svg>${t('system.shutdownSettings')}</button>
-                            <button id="usb-mux-btn" class="btn sm" onclick="toggleUsbMux()"><span>USB: <span id="usb-mux-target">-</span></span></button>
+                            <button id="usb-mux-btn" class="btn sm" onclick="toggleUsbMux()" title="USB"><svg class="i"><use href="#ri-usb-line"/></svg><span id="usb-mux-target">-</span></button>
                             <button class="btn sm dg" onclick="confirmReboot()"><svg class="i"><use href="#ri-restart-line"/></svg>${t('system.reboot')}</button>
                         </div>
                     </div>
@@ -1248,8 +1248,10 @@ async function loadSystemPage() {
                         </div>
                     </div>
                     <div class="acts end">
-                        <button type="button" class="btn sm time-sync-btn" onclick="syncTimeFromBrowser()"><svg class="i"><use href="#ri-time-line"/></svg>${t('system.syncTime')}</button>
-                        <button class="btn sm" onclick="showTimezoneModal()"><svg class="i"><use href="#ri-global-line"/></svg>${t('system.timezone')}</button>
+                        <span class="btn-group sm">
+                            <button type="button" class="btn sm time-sync-btn" onclick="syncTimeFromBrowser()"><svg class="i"><use href="#ri-time-line"/></svg>${t('system.syncTime')}</button>
+                            <button type="button" class="btn sm" onclick="showTimezoneModal()"><svg class="i"><use href="#ri-global-line"/></svg>${t('system.timezone')}</button>
+                        </span>
                     </div>
                 </div>
             </div>
@@ -1262,8 +1264,7 @@ async function loadSystemPage() {
                         <div class="acts">
                             <button id="agx-power-btn" class="btn sm pw" onclick="toggleAgxPower()">${pwHtml('system.agxPowerName', t('system.powerOff'))}</button>
                             <button id="lpmu-power-btn" class="btn sm pw warn" onclick="toggleLpmuPower()">${pwHtml('system.lpmuPowerName', t('system.lpmuUnknown'))}</button>
-                            ${api.isRoot() ? `<button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button>` : ''}
-                            <button class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button>
+                            ${api.isRoot() ? `<span class="btn-group sm"><button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button><button class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button></span>` : `<button class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button>`}
                         </div>
                     </div>
                     <div id="quick-actions-grid" class="qa-grid">
@@ -1281,8 +1282,10 @@ async function loadSystemPage() {
                     <div class="card-h">
                         <span class="t-section">${t('fan.title')}</span>
                         <div class="acts">
-                            <button type="button" class="btn sm icon fan-refresh-btn" onclick="refreshFans()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
-                            <button type="button" class="btn sm" onclick="showFanCurveModal()"><svg class="i"><use href="#ri-line-chart-line"/></svg>${t('fan.curve')}</button>
+                            <span class="btn-group sm">
+                                <button type="button" class="btn sm icon fan-refresh-btn" onclick="refreshFans()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                                <button type="button" class="btn sm" onclick="showFanCurveModal()"><svg class="i"><use href="#ri-line-chart-line"/></svg>${t('fan.curve')}</button>
+                            </span>
                         </div>
                     </div>
                     <div class="fan-body">
@@ -1997,6 +2000,244 @@ function fanCardTemperature(data) {
         ? `${data.temperature.toFixed(1)} °C` : FAN_TEMPERATURE_UNKNOWN;
 }
 
+// 浏览器本地时间戳温度滑动窗口（过去 60s + 未来 45s 预测，零 ESP32 CPU/RAM/带宽增量）
+const fanThermalHistory = new Map();
+const FAN_THERMAL_HIST_MS = 60000;
+const FAN_THERMAL_PRED_MS = 45000;
+const FAN_THERMAL_KEEP_MS = FAN_THERMAL_HIST_MS + FAN_THERMAL_PRED_MS + 10000;
+
+function recordFanThermalSample(fan, fallbackTemp) {
+    const eff = typeof fan.temperature === 'number' && Number.isFinite(fan.temperature)
+        ? fan.temperature
+        : (typeof fallbackTemp === 'number' && Number.isFinite(fallbackTemp) ? fallbackTemp : null);
+    if (eff === null) return fanThermalHistory.get(fan.id) || null;
+    const rawPred = typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature)
+        ? fan.predicted_temperature
+        : null;
+    const pred = rawPred !== null ? Math.max(15, Math.min(105, rawPred)) : null;
+    const now = Date.now();
+    let hist = fanThermalHistory.get(fan.id);
+    if (!hist) {
+        hist = { samples: [{ ts: now, eff, pred, predSmooth: pred }] };
+        fanThermalHistory.set(fan.id, hist);
+        return hist;
+    }
+    const last = hist.samples[hist.samples.length - 1];
+    // 仅对绘图用预测曲线做轻量 EMA 平滑（α=0.28），过滤 1s 微分毛刺，不改变任何数值读数与固件控制
+    const prevSmooth = last && last.predSmooth !== null ? last.predSmooth : pred;
+    const predSmooth = pred !== null ? (prevSmooth !== null ? prevSmooth + 0.28 * (pred - prevSmooth) : pred) : null;
+    if (!last || now - last.ts >= 750) {
+        hist.samples.push({ ts: now, eff, pred, predSmooth });
+    } else {
+        last.ts = now;
+        last.eff = eff;
+        last.pred = pred;
+        last.predSmooth = predSmooth;
+    }
+    const cutoff = now - FAN_THERMAL_KEEP_MS;
+    while (hist.samples.length > 2 && hist.samples[0].ts < cutoff) hist.samples.shift();
+    return hist;
+}
+
+// Fritsch-Carlson 单调三次样条：平滑无过冲，告别锯齿折线
+function monotoneSplinePath(pts) {
+    const n = pts.length;
+    if (!n) return '';
+    if (n === 1) return `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+    if (n === 2) return `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)} L${pts[1].x.toFixed(1)},${pts[1].y.toFixed(1)}`;
+    const dx = new Array(n - 1), dy = new Array(n - 1), m = new Array(n - 1);
+    for (let i = 0; i < n - 1; i++) {
+        dx[i] = Math.max(0.001, pts[i + 1].x - pts[i].x);
+        dy[i] = pts[i + 1].y - pts[i].y;
+        m[i] = dy[i] / dx[i];
+    }
+    const t = new Array(n);
+    t[0] = m[0];
+    t[n - 1] = m[n - 2];
+    for (let i = 1; i < n - 1; i++) {
+        if (m[i - 1] * m[i] <= 0) t[i] = 0;
+        else {
+            const w1 = dx[i - 1] + 2 * dx[i], w2 = 2 * dx[i - 1] + dx[i];
+            t[i] = (w1 + w2) / (w1 / m[i - 1] + w2 / m[i]);
+        }
+    }
+    let d = `M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+    for (let i = 0; i < n - 1; i++) {
+        const c1x = pts[i].x + dx[i] / 3;
+        const c1y = pts[i].y + (t[i] * dx[i]) / 3;
+        const c2x = pts[i + 1].x - dx[i] / 3;
+        const c2y = pts[i + 1].y - (t[i + 1] * dx[i]) / 3;
+        d += ` C${c1x.toFixed(1)},${c1y.toFixed(1)} ${c2x.toFixed(1)},${c2y.toFixed(1)} ${pts[i + 1].x.toFixed(1)},${pts[i + 1].y.toFixed(1)}`;
+    }
+    return d;
+}
+
+function renderFanThermalSvg(fan, hist, showPred) {
+    if (!hist || !hist.samples || !hist.samples.length) return '';
+    const samples = hist.samples;
+    const last = samples[samples.length - 1];
+    const now = last.ts;
+    const curEff = last.eff;
+    const curPred = typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature)
+        ? Math.max(15, Math.min(105, fan.predicted_temperature))
+        : last.pred;
+    const hasPred = Boolean(showPred && curPred !== null && Number.isFinite(curPred));
+
+    const tMin = now - FAN_THERMAL_HIST_MS;
+    const tMax = hasPred ? now + FAN_THERMAL_PRED_MS : now;
+    const spanMs = tMax - tMin;
+    const x0 = 34, xEnd = 406, yTop = 14, yBot = 100;
+    const mapX = ts => x0 + ((ts - tMin) / spanMs) * (xEnd - x0);
+    const xNow = mapX(now);
+
+    const effRaw = samples.filter(s => s.ts >= tMin - 2000);
+    const predRaw = hasPred ? samples.filter(s => (s.predSmooth ?? s.pred) !== null && (s.ts + FAN_THERMAL_PRED_MS) >= tMin - 2000) : [];
+
+    // 对绘图用预测序列再做一次轻度 3 点高斯加权（[0.25, 0.5, 0.25]），彻底抚平孤立毛刺
+    const predPlotVals = predRaw.map((s, i) => {
+        const v = s.predSmooth ?? s.pred;
+        if (i === 0 || i === predRaw.length - 1) return v;
+        const p = predRaw[i - 1].predSmooth ?? predRaw[i - 1].pred;
+        const n = predRaw[i + 1].predSmooth ?? predRaw[i + 1].pred;
+        return 0.25 * p + 0.5 * v + 0.25 * n;
+    });
+
+    const allVals = effRaw.map(s => s.eff).concat(predPlotVals);
+    if (!allVals.length) allVals.push(curEff);
+    let minV = Math.floor((Math.min(...allVals) - 2) / 2) * 2;
+    let maxV = Math.ceil((Math.max(...allVals) + 2) / 2) * 2;
+    if (maxV - minV < 8) { minV -= 2; maxV += 2; }
+    const mapY = v => yBot - ((v - minV) / (maxV - minV)) * (yBot - yTop);
+
+    const midV = (minV + maxV) / 2;
+    const gridHtml = [maxV, midV, minV].map(v => {
+        const y = mapY(v).toFixed(1);
+        return `<line x1="${x0}" y1="${y}" x2="${xEnd}" y2="${y}" stroke="rgba(15,28,48,0.065)" stroke-width="1"/><text x="${x0 - 5}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end">${v.toFixed(0)}°</text>`;
+    }).join('');
+
+    // 蓝色有效温度：真实时间戳 t（≤ 现在）
+    const effPts = effRaw.map(s => ({ x: Math.max(x0, mapX(s.ts)), y: mapY(s.eff) }));
+    if (effPts.length === 1) effPts.unshift({ x: Math.max(x0, xNow - 4), y: effPts[0].y });
+    const effD = monotoneSplinePath(effPts);
+    const effFirstX = effPts[0].x.toFixed(1);
+    const effLast = effPts[effPts.length - 1];
+    const effAreaD = `${effD} L${effLast.x.toFixed(1)},${yBot} L${effFirstX},${yBot} Z`;
+
+    // 琥珀预测温度：按物理时间整体右移 +45s（s.ts + 45s），过去 45s 的真实预测点自然连续流进右侧未来区
+    let predHtml = '';
+    if (hasPred && predRaw.length) {
+        const predPts = predRaw.map((s, i) => ({ x: Math.max(x0, Math.min(xEnd, mapX(s.ts + FAN_THERMAL_PRED_MS))), y: mapY(predPlotVals[i]) }));
+        const predFirst = predPts[0];
+        const predLast = predPts[predPts.length - 1];
+        const predD = predPts.length >= 2 ? monotoneSplinePath(predPts) : '';
+        const predAreaD = predD ? `${predD} L${predLast.x.toFixed(1)},${yBot} L${predFirst.x.toFixed(1)},${yBot} Z` : '';
+        const gid = `fan-g-${fan.id}`;
+        // 页面刚打开不足 45s 时的轻柔衔接引导线（攒满 45s 后自动消失）
+        const warmupBridge = predFirst.x > xNow + 2
+            ? `<line x1="${effLast.x.toFixed(1)}" y1="${effLast.y.toFixed(1)}" x2="${predFirst.x.toFixed(1)}" y2="${predFirst.y.toFixed(1)}" stroke="#ff9500" stroke-width="1.2" stroke-opacity="0.24" stroke-dasharray="2 3" stroke-linecap="round"/>`
+            : '';
+        const labelY = predLast.y < 28 ? (predLast.y + 17) : (predLast.y - 10);
+        predHtml =
+            warmupBridge +
+            (predAreaD ? `<path d="${predAreaD}" fill="url(#${gid}-pf)" clip-path="url(#${gid}-cr)"/>` : '') +
+            (predD ? `<path d="${predD}" fill="none" stroke="#ff9500" stroke-width="1.4" stroke-opacity="0.44" stroke-dasharray="3 3" stroke-linecap="round" clip-path="url(#${gid}-cl)"/>` : '') +
+            (predD ? `<path d="${predD}" fill="none" stroke="#ff9500" stroke-width="1.9" stroke-opacity="0.92" stroke-dasharray="4 3" stroke-linecap="round" clip-path="url(#${gid}-cr)"/>` : '') +
+            `<circle cx="${predLast.x.toFixed(1)}" cy="${predLast.y.toFixed(1)}" r="6.5" fill="#ff9500" fill-opacity="0.14"/>` +
+            `<circle cx="${predLast.x.toFixed(1)}" cy="${predLast.y.toFixed(1)}" r="3.2" fill="#ff9500" stroke="#fff" stroke-width="1.8"/>` +
+            `<text x="${(predLast.x - 4).toFixed(1)}" y="${labelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curPred.toFixed(1)}°C</text>`;
+    }
+
+    const isZh = (localStorage.getItem('ts_language') || 'zh-CN').startsWith('zh');
+    const lblNow = isZh ? '现在' : 'Now';
+    const lblPred = isZh ? '+45s 预测' : '+45s Pred';
+    const gid = `fan-g-${fan.id}`;
+    const xMid30 = mapX(now - 30000);
+    return `<div class="fan-plot"><svg viewBox="0 0 420 126" role="img" aria-label="${escapeHtml(t('fan.effectiveTemp'))}">` +
+        `<defs>` +
+        `<linearGradient id="${gid}-a" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#007aff" stop-opacity="0.16"/><stop offset="100%" stop-color="#007aff" stop-opacity="0"/></linearGradient>` +
+        (hasPred ? `<linearGradient id="${gid}-pf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff9500" stop-opacity="0.11"/><stop offset="100%" stop-color="#ff9500" stop-opacity="0"/></linearGradient>` +
+            `<clipPath id="${gid}-cl"><rect x="${x0}" y="0" width="${Math.max(0, xNow - x0).toFixed(1)}" height="110"/></clipPath>` +
+            `<clipPath id="${gid}-cr"><rect x="${xNow.toFixed(1)}" y="0" width="${Math.max(0, xEnd - xNow + 12).toFixed(1)}" height="110"/></clipPath>` : '') +
+        `</defs>` +
+        `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="#656d78">${gridHtml}</g>` +
+        (hasPred ? `<line x1="${xNow.toFixed(1)}" y1="10" x2="${xNow.toFixed(1)}" y2="102" stroke="rgba(15,28,48,0.13)" stroke-width="1" stroke-dasharray="2.5 2.5"/>` : '') +
+        `<path d="${effAreaD}" fill="url(#${gid}-a)"/>` +
+        predHtml +
+        `<path d="${effD}" fill="none" stroke="#007aff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>` +
+        `<circle cx="${effLast.x.toFixed(1)}" cy="${effLast.y.toFixed(1)}" r="3.4" fill="#007aff" stroke="#fff" stroke-width="1.8"/>` +
+        `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="#656d78">` +
+        `<text x="${x0}" y="119" text-anchor="start">-60s</text>` +
+        `<text x="${xMid30.toFixed(0)}" y="119" text-anchor="middle">-30s</text>` +
+        `<text x="${xNow.toFixed(1)}" y="119" text-anchor="${hasPred ? 'middle' : 'end'}" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
+        (hasPred ? `<text x="${xEnd}" y="119" text-anchor="end" fill="#4f5761">${lblPred}</text>` : '') +
+        `</g></svg></div>`;
+}
+
+function patchFanCardInPlace(old, card) {
+    // 原地局部刷新读数与实时曲线，绝不销毁 .fan-modes 与 .glass-lens，彻底消除闪烁
+    old.className = card.className;
+    old.dataset.mode = card.dataset.mode;
+    for (const sel of ['.fan-head', '.fan-readout', '.fan-request']) {
+        const o = old.querySelector(sel), n = card.querySelector(sel);
+        if (o && n && o.innerHTML !== n.innerHTML) o.innerHTML = n.innerHTML;
+    }
+    const oldPlot = old.querySelector('.fan-plot'), newPlot = card.querySelector('.fan-plot');
+    if (oldPlot && newPlot) {
+        if (oldPlot.innerHTML !== newPlot.innerHTML) oldPlot.innerHTML = newPlot.innerHTML;
+    } else if (!oldPlot && newPlot) {
+        old.querySelector('.fan-readout')?.after(newPlot);
+    } else if (oldPlot && !newPlot) {
+        oldPlot.remove();
+    }
+    // 同步分段控件激活态与禁用态，保留原 DOM 与滑块透镜实现丝滑弹簧滑行
+    const oldSeg = old.querySelector('.fan-modes'), newSeg = card.querySelector('.fan-modes');
+    if (oldSeg && newSeg) {
+        const newBtns = new Map(Array.from(newSeg.querySelectorAll('button'), b => [b.dataset.mode, b]));
+        let modeChanged = false;
+        oldSeg.querySelectorAll('button').forEach(btn => {
+            const nb = newBtns.get(btn.dataset.mode);
+            if (!nb) return;
+            const on = nb.classList.contains('on');
+            if (btn.classList.contains('on') !== on) { btn.classList.toggle('on', on); modeChanged = true; }
+            const ap = nb.getAttribute('aria-pressed');
+            if (btn.getAttribute('aria-pressed') !== ap) btn.setAttribute('aria-pressed', ap);
+            const ad = nb.getAttribute('aria-disabled');
+            if (ad === null) btn.removeAttribute('aria-disabled');
+            else btn.setAttribute('aria-disabled', ad);
+        });
+        if (modeChanged && typeof window.__lgSyncLens === 'function') window.__lgSyncLens();
+    }
+    // 手动滑块与 TTI 指标区块按需增删或原地更新
+    const oldSl = old.querySelector('.slrow'), newSl = card.querySelector('.slrow');
+    const oldDraft = old.querySelector('.fan-draft'), newDraft = card.querySelector('.fan-draft');
+    if (oldSl && newSl) {
+        const os = oldSl.querySelector('.fan-slider'), ns = newSl.querySelector('.fan-slider');
+        if (os && ns) {
+            os.value = ns.value;
+            os.disabled = ns.disabled;
+            os.parentElement.style.setProperty('--p', `${ns.value}%`);
+        }
+        const ov = oldSl.querySelector('.fan-slider-value'), nv = newSl.querySelector('.fan-slider-value');
+        if (ov && nv && ov.textContent !== nv.textContent) ov.textContent = nv.textContent;
+        if (oldDraft && newDraft && oldDraft.textContent !== newDraft.textContent) oldDraft.textContent = newDraft.textContent;
+    } else if (!oldSl && newSl) {
+        const req = old.querySelector('.fan-request');
+        if (req) { req.before(newSl); if (newDraft) req.before(newDraft); }
+    } else if (oldSl && !newSl) {
+        oldSl.remove();
+        oldDraft?.remove();
+    }
+    const oldMeta = old.querySelector('.fan-meta'), newMeta = card.querySelector('.fan-meta');
+    if (oldMeta && newMeta) {
+        if (oldMeta.innerHTML !== newMeta.innerHTML) oldMeta.innerHTML = newMeta.innerHTML;
+    } else if (!oldMeta && newMeta) {
+        old.append(newMeta);
+    } else if (oldMeta && !newMeta) {
+        oldMeta.remove();
+    }
+    return old;
+}
+
 function updateFanInfo(data, dashboard = false, skipFans = null) {
     const container = document.getElementById('fans-grid');
     if (!container) return;
@@ -2009,7 +2250,11 @@ function updateFanInfo(data, dashboard = false, skipFans = null) {
     const oldCards = new Map(Array.from(container.querySelectorAll('.fan-card'),
         card => [Number(card.dataset.fanId), card]));
     const temperature = fanCardTemperature(data);
-    const html = data.fans.map((fan, index) => renderFanCard(fan, index === 0, temperature)).join('');
+    const fallbackTemp = data?.temp_valid === false ? null : (typeof data?.temperature === 'number' ? data.temperature : null);
+    const html = data.fans.map((fan, index) => {
+        const hist = recordFanThermalSample(fan, fallbackTemp);
+        return renderFanCard(fan, index === 0, temperature, hist);
+    }).join('');
     if (!html || !oldCards.size) {
         container.innerHTML = html || `<p class="t-note">${t('fanPage.noFans')}</p>`;
         return;
@@ -2062,7 +2307,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null) {
             setFanModeButtonsBusy(old, false);
             return old;
         }
-        return old.outerHTML === card.outerHTML ? old : card;
+        return patchFanCardInPlace(old, card);
     });
 
     const focusMode = active?.closest?.('.fan-modes') ? active.dataset.mode : null;
@@ -2083,7 +2328,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null) {
     if (needsModeRead) void refreshFans();
 }
 
-function renderFanCard(fan, showTemperature, temperatureText) {
+function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null) {
     const mode = fan.mode || 'auto';
     // 所有模式的大读数都与已成功下发的 PWM 一致。
     const known = fanOutputKnown(fan);
@@ -2114,15 +2359,22 @@ function renderFanCard(fan, showTemperature, temperatureText) {
     const modeStatus = mode === 'auto' ? (autoStateLabels[autoState] || autoState) : ({off: _off, manual: _manual, curve: _curve}[mode] || mode);
     const stateText = !known ? t('fan.outputUnknown') : fan.fault ? t('fan.adjustmentFailed') : disabled && !isOff ? t('common.disabled') : modeStatus;
     const stateCls = !known || fan.fault ? ' bad' : isOff || disabled ? '' : fan.guard_active ? ' warn' : fan.temp_stale ? ' bad' : ' ok';
-    const stat = (label, value) => `<span class="fan-stat"><i>${label}</i><b>${value}</b></span>`;
+    const stat = (label, value, cls = '') => `<span class="fan-stat"><i>${label}</i><b${cls ? ` class="${cls}"` : ''}>${value}</b></span>`;
     const meta = hasAutoTelemetry ? '<div class="t-note fan-meta">' + (
         (typeof fan.guard_temperature === 'number' ? stat(t('fanPage.guardTempBrief'), `${fan.guard_temperature.toFixed(1)} °C`) : '') +
-        (typeof fan.predicted_temperature === 'number' ? stat(t('fanPage.predictedTempBrief'), `${fan.predicted_temperature.toFixed(1)} °C`) : '') +
-        (typeof fan.slope_c_per_min === 'number' ? stat(t('fanPage.slopeTempShort'), `${fan.slope_c_per_min.toFixed(2)} ${t('fanPage.slopeTempUnit')}`) : '')) + '</div>' : '';
+        (typeof fan.predicted_temperature === 'number' ? stat(t('fanPage.predictedTempBrief'), `${fan.predicted_temperature.toFixed(1)} °C`, fan.guard_active ? 'warn' : 'pred-val') : '') +
+        (typeof fan.slope_c_per_min === 'number' ? stat(t('fanPage.slopeTempShort'), `${fan.slope_c_per_min >= 0 ? '+' : ''}${fan.slope_c_per_min.toFixed(2)} ${t('fanPage.slopeTempUnit')}`) : '')) + '</div>' : '';
     const modeBusy = fanModeBusy(fan.id);
     const tab = (m, label) => `<button type="button" class="${mode === m ? 'on' : ''}" data-mode="${m}" aria-pressed="${mode === m}" ${modeBusy ? 'aria-disabled="true"' : ''} onclick="setFanMode(${fan.id}, '${m}')">${label}</button>`;
 
-    const temperature = showTemperature ? `<span class="t-label fan-temperature">${t('fan.effectiveTemp')} <b class="t-value${temperatureText === FAN_TEMPERATURE_UNKNOWN ? ' warn' : ''}">${temperatureText}</b></span>` : '';
+    const tempValCls = temperatureText === FAN_TEMPERATURE_UNKNOWN ? (fan.temp_stale || fan.fault ? ' bad' : ' muted') : '';
+    const temperature = showTemperature ? `<span class="t-label fan-temperature">${t('fan.effectiveTemp')} <b class="t-value${tempValCls}">${temperatureText}</b></span>` : '';
+    const showPredLine = mode === 'auto' && !fan.temp_stale && typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature);
+    const plotHtml = thermalHist ? renderFanThermalSvg(fan, thermalHist, showPredLine) : '';
+    const isZh = (localStorage.getItem('ts_language') || 'zh-CN').startsWith('zh');
+    const legendHtml = plotHtml
+        ? `<div class="fan-legend"><span class="fan-legend-item"><i class="fan-legend-line"></i>${isZh ? '有效温度' : 'Effective'}</span>${showPredLine ? `<span class="fan-legend-item"><i class="fan-legend-line pred"></i>${isZh ? '+45s 预测' : '+45s Pred'}</span>` : ''}</div>`
+        : `<div class="t-label num fan-rpm">${rpm > 0 ? rpm + ' RPM' : '&nbsp;'}</div>`;
     return `
     <div class="card in fan-card ${isOff ? 'is-off' : ''}" data-fan-id="${fan.id}" data-mode="${mode}">
         <div class="card-h fan-head">
@@ -2130,7 +2382,8 @@ function renderFanCard(fan, showTemperature, temperatureText) {
             <span class="inl"><span class="state${stateCls}">${stateText}</span>${mode === 'auto' ? `<button type="button" class="tti" onclick="showFanAutoHelpModal()" title="${autoHelpTitle}" aria-label="${autoHelpTitle}">TTI</button>` : ''}</span>
             ${temperature}
         </div>
-        <div class="fan-readout"><div class="bigrow fan-big"><span class="t-big fan-speed-num">${displayDuty}</span><span class="t-unit">%</span></div><div class="t-label num fan-rpm">${rpm > 0 ? rpm + ' RPM' : '&nbsp;'}</div></div>
+        <div class="fan-readout"><div class="bigrow fan-big"><span class="t-big fan-speed-num">${displayDuty}</span><span class="t-unit">%</span></div>${legendHtml}</div>
+        ${plotHtml}
         <div class="seg full fan-modes">${tab('off', _off)}${tab('manual', _manual)}${tab('curve', _curve)}${tab('auto', _smart)}</div>
         ${isManual ? `<div class="slrow">
             <span class="t-label">${t('fanPage.speedAdjust')}</span>
@@ -2537,9 +2790,9 @@ async function showFanCurveModal(fanId = 0) {
     modal.onclick = (e) => { if (e.target === modal) closeFanCurveModal(); };
 
     const fanOpts = [0, 1, 2, 3].map(i => `<option value="${i}">${t('fanPage.fanN', { id: i })}</option>`).join('');
-    const num = (id, w, val, attrs) => inp(id, w, '', 'num', `type="number" value="${val}" ${attrs}`);
+    const num = (id, w, val, attrs) => inp(id, w, '', 'sm num', `type="number" value="${val}" ${attrs}`);
     modal.innerHTML = sheet(660, t('fanPage.curveManagement'), `
-        ${grp(row(t('fanPage.fanRow'), `<select class="field" id="fan-curve-fan-select" style="width:120px" onchange="updateFanCurvePreview()">${fanOpts}</select>`))}
+        ${grp(row(t('fanPage.fanRow'), `<select class="field sm" id="fan-curve-fan-select" style="width:120px" onchange="updateFanCurvePreview()">${fanOpts}</select>`))}
         <div id="fan-curve-load-status" class="t-note" aria-live="polite"></div>
         <div data-fan-binding-controls>
         ${gt(t('fanPage.tempVarBindingTitle'))}
@@ -2553,7 +2806,7 @@ async function showFanCurveModal(fanId = 0) {
         <div id="temp-source-hint" class="t-note" style="margin:6px 4px 0">${t('fanPage.selectVariableWeightHint')}</div>
         </div>
         <div data-fan-curve-controls>
-        <div class="sec-h" style="margin:18px 4px 6px"><span class="t-label">${t('fanPage.curveNodes')}</span><span class="acts"><button class="btn sm" onclick="importFanCurveConfig()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('fan.importConfig')}</button><button class="btn sm" onclick="exportFanCurveConfig()"><svg class="i"><use href="#ri-download-line"/></svg>${t('fan.exportConfig')}</button><button class="btn sm" onclick="addCurvePoint()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addNode')}</button></span></div>
+        <div class="sec-h" style="margin:18px 4px 6px"><span class="t-label">${t('fanPage.curveNodes')}</span><span class="acts"><span class="btn-group sm"><button class="btn icon sm" onclick="importFanCurveConfig()" title="${t('fan.importConfig')}" aria-label="${t('fan.importConfig')}"><svg class="i"><use href="#ri-upload-line"/></svg></button><button class="btn icon sm" onclick="exportFanCurveConfig()" title="${t('fan.exportConfig')}" aria-label="${t('fan.exportConfig')}"><svg class="i"><use href="#ri-download-line"/></svg></button></span><button class="btn sm" onclick="addCurvePoint()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addNode')}</button></span></div>
         <div class="grp" id="fan-curve-points">${renderCurvePoints()}</div>
         <div class="t-note" style="margin:6px 4px 0">${t('fanPage.curveHint')}</div>
         ${gt(t('fanPage.curvePreview'))}
@@ -2604,8 +2857,8 @@ function renderTempVarBindings() {
     }
 
     container.innerHTML = tempVarBindings.map((binding, index) => row(index === 0 ? t('dataWidget.tempVariables') : '',
-        `<select class="field" style="width:170px" onchange="updateTempVarName(${index}, this.value)"><option value="">${t('fanPage.selectVariable')}</option>${buildVarSelectOptions(binding.name)}</select>` +
-        `<input type="number" class="field num" style="width:64px" value="${binding.weight}" min="0" max="1" step="0.05" title="${t('fanPage.weight')}" aria-label="${t('fanPage.weight')}" onchange="updateTempVarWeight(${index}, this.value)" oninput="updateWeightedTempFormula()">` +
+        `<select class="field sm" style="width:170px" onchange="updateTempVarName(${index}, this.value)"><option value="">${t('fanPage.selectVariable')}</option>${buildVarSelectOptions(binding.name)}</select>` +
+        `<input type="number" class="field sm num" style="width:64px" value="${binding.weight}" min="0" max="1" step="0.05" title="${t('fanPage.weight')}" aria-label="${t('fanPage.weight')}" onchange="updateTempVarWeight(${index}, this.value)" oninput="updateWeightedTempFormula()">` +
         `<button class="btn icon sm dg" onclick="removeTempVarBinding(${index})" title="${t('common.delete')}" aria-label="${t('common.delete')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg></button>`)).join('');
 
     updateWeightedTempFormula();
@@ -2766,9 +3019,9 @@ function renderCurvePoints() {
     const _tempPh = t('fanPage.tempPlaceholder');
     const _speedPh = t('fanPage.speedPlaceholder');
     return fanCurveConfig.curve.map((point, index) => row(t('fanPage.nodeN', { n: index + 1 }),
-        `<input type="number" class="field num" style="width:70px" value="${point.temp}" min="-20" max="120" step="1" onchange="updateCurvePoint(${index}, 'temp', this.value)" placeholder="${_tempPh}" aria-label="${_tempPh}">` +
+        `<input type="number" class="field sm num" style="width:70px" value="${point.temp}" min="-20" max="120" step="1" onchange="updateCurvePoint(${index}, 'temp', this.value)" placeholder="${_tempPh}" aria-label="${_tempPh}">` +
         `<span class="t-note">°C →</span>` +
-        `<input type="number" class="field num" style="width:70px" value="${point.duty}" min="0" max="100" step="1" onchange="updateCurvePoint(${index}, 'duty', this.value)" placeholder="${_speedPh}" aria-label="${_speedPh}">` +
+        `<input type="number" class="field sm num" style="width:70px" value="${point.duty}" min="0" max="100" step="1" onchange="updateCurvePoint(${index}, 'duty', this.value)" placeholder="${_speedPh}" aria-label="${_speedPh}">` +
         unit('%') +
         `<button class="btn icon sm dg" onclick="removeCurvePoint(${index})" title="${t('fanPage.deleteNode')}" aria-label="${t('fanPage.deleteNode')}" ${fanCurveConfig.curve.length <= 2 ? 'disabled' : ''}><svg class="i"><use href="#ri-delete-bin-line"/></svg></button>`)).join('');
 }
@@ -4089,10 +4342,12 @@ function renderWidgetHtml(widget) {
                     <span class="t-label">${sanitizeWidgetIcon(icon)}${escapeHtml(label)}</span>
                     <span class="dw-log-tools">
                         <span class="state${isReading ? ' ok' : ''}" id="dw-${id}-status">${isReading ? t('common.reading') : t('status.stopped')}</span>
-                        <button class="btn sm" id="dw-${id}-toggle" onclick="event.stopPropagation();toggleLogReading('${id}')">${isReading ? t('fanPage.stopReading') : t('fanPage.reading')}</button>
-                        <button class="btn sm" onclick="event.stopPropagation();refreshLogOnce('${id}')">${t('common.refreshOnce')}</button>
-                        <button class="btn sm" onclick="event.stopPropagation();clearLogWidget('${id}')">${t('common.clear')}</button>
-                        <button class="btn sm" id="dw-${id}-collapse" onclick="event.stopPropagation();toggleLogCollapse('${id}')">${isCollapsed ? t('dataWidget.expandLog') : t('dataWidget.collapseLog')}</button>
+                        <span class="btn-group sm">
+                            <button class="btn icon sm" id="dw-${id}-toggle" onclick="event.stopPropagation();toggleLogReading('${id}')" title="${isReading ? t('fanPage.stopReading') : t('fanPage.reading')}" aria-label="${isReading ? t('fanPage.stopReading') : t('fanPage.reading')}"><svg class="i"><use href="#${isReading ? 'ri-pause-line' : 'ri-play-line'}"/></svg></button>
+                            <button class="btn icon sm" onclick="event.stopPropagation();refreshLogOnce('${id}')" title="${t('common.refreshOnce')}" aria-label="${t('common.refreshOnce')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                            <button class="btn icon sm" onclick="event.stopPropagation();clearLogWidget('${id}')" title="${t('common.clear')}" aria-label="${t('common.clear')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg></button>
+                            <button class="btn icon sm" id="dw-${id}-collapse" onclick="event.stopPropagation();toggleLogCollapse('${id}')" title="${isCollapsed ? t('dataWidget.expandLog') : t('dataWidget.collapseLog')}" aria-label="${isCollapsed ? t('dataWidget.expandLog') : t('dataWidget.collapseLog')}"><svg class="i"><use href="#${isCollapsed ? 'ri-arrow-down-line' : 'ri-arrow-up-line'}"/></svg></button>
+                        </span>
                     </span>
                 </div>
                 <div class="dw-log-container ${isCollapsed ? 'dw-log-collapsed' : ''}" id="dw-${id}-log" data-max-lines="${maxLines}">
@@ -4311,7 +4566,12 @@ function toggleLogCollapse(widgetId) {
     const container = document.getElementById(`dw-${widgetId}-log`);
     const btn = document.getElementById(`dw-${widgetId}-collapse`);
     if (container) container.classList.toggle('dw-log-collapsed', !!widget._isCollapsed);
-    if (btn) btn.textContent = t(widget._isCollapsed ? 'dataWidget.expandLog' : 'dataWidget.collapseLog');
+    if (btn) {
+        const lbl = t(widget._isCollapsed ? 'dataWidget.expandLog' : 'dataWidget.collapseLog');
+        btn.title = lbl;
+        btn.setAttribute('aria-label', lbl);
+        btn.innerHTML = `<svg class="i"><use href="#${widget._isCollapsed ? 'ri-arrow-down-line' : 'ri-arrow-up-line'}"/></svg>`;
+    }
     
     // 保存状态
     saveDataWidgets();
@@ -4351,7 +4611,12 @@ function startLogReading(widgetId) {
         const container = document.getElementById(`dw-${widgetId}-log`);
         const btn = document.getElementById(`dw-${widgetId}-collapse`);
         if (container) container.classList.remove('dw-log-collapsed');
-        if (btn) btn.textContent = t('dataWidget.collapseLog');
+        if (btn) {
+            const lbl = t('dataWidget.collapseLog');
+            btn.title = lbl;
+            btn.setAttribute('aria-label', lbl);
+            btn.innerHTML = '<svg class="i"><use href="#ri-arrow-up-line"/></svg>';
+        }
     }
     
     updateLogToggleButton(widgetId, true);
@@ -4390,7 +4655,12 @@ function updateLogToggleButton(widgetId, isReading) {
     const btn = document.getElementById(`dw-${widgetId}-toggle`);
     const status = document.getElementById(`dw-${widgetId}-status`);
     
-    if (btn) btn.textContent = t(isReading ? 'fanPage.stopReading' : 'fanPage.reading');
+    if (btn) {
+        const lbl = t(isReading ? 'fanPage.stopReading' : 'fanPage.reading');
+        btn.title = lbl;
+        btn.setAttribute('aria-label', lbl);
+        btn.innerHTML = `<svg class="i"><use href="#${isReading ? 'ri-pause-line' : 'ri-play-line'}"/></svg>`;
+    }
     if (status) {
         status.className = isReading ? 'state ok' : 'state';
         status.textContent = t(isReading ? 'common.reading' : 'status.stopped');
@@ -4564,10 +4834,12 @@ function renderWidgetManagerList() {
     }
     
     list.innerHTML = dataWidgets.map((w, idx) => row(`${escapeHtml(w.label)} · ${widgetTypeName(w.type)}`,
+        '<span class="btn-group sm">' +
         icoBtn('ri-arrow-up-line', t('dataWidget.moveUp'), `moveWidget('${w.id}',-1)`, '', idx === 0) +
         icoBtn('ri-arrow-down-line', t('dataWidget.moveDown'), `moveWidget('${w.id}',1)`, '', idx === dataWidgets.length - 1) +
         icoBtn('ri-edit-line', t('common.edit'), `showWidgetEditPanel('${w.id}')`) +
-        icoBtn('ri-delete-bin-line', t('dataWidget.delete'), `deleteDataWidget('${w.id}')`, 'dg'))).join('');
+        icoBtn('ri-delete-bin-line', t('dataWidget.delete'), `deleteDataWidget('${w.id}')`, 'dg') +
+        '</span>')).join('');
 }
 
 /**
@@ -4947,9 +5219,11 @@ async function refreshQuickActions() {
                             <div class="quick-action-foot"><small>${runtimeText(!rule.enabled ? 'disabled' : rule.manual_trigger ? 'manual' : 'automatic')}${rule.reference_unresolved ? ' · ' + runtimeText('referenceUnresolved') : ''}</small></div>
                             <p class="t-note" data-rule-start-status="${escapeHtml(rule.id)}" aria-live="polite" style="margin:12px 0;line-height:1.5" ${rule.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(rule.automatic_start))}</p>
                             <div class="acts quick-action-controls" onclick="event.stopPropagation()">
-                                <button type="button" class="btn sm" data-quick-action="start" onclick="${cardOnClick}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${t('common.start')}</button>
-                                ${rule.ssh_commands?.length ? `<button type="button" class="btn sm" data-quick-action="stop" onclick="${configurationHandler('stopQuickAction',rule.id,rule.ssh_commands)}"><svg class="i" aria-hidden="true"><use href="#ri-stop-line"/></svg>${t('common.stop')}</button>
-                                <button type="button" class="btn sm" data-quick-action="log" onclick="${configurationHandler('showQuickActionLogs',rule.id,rule.ssh_commands)}"><svg class="i" aria-hidden="true"><use href="#ri-file-list-line"/></svg>${t('sshPage.viewLog')}</button>` : ''}
+                                ${rule.ssh_commands?.length ? `<span class="btn-group sm">
+                                    <button type="button" class="btn icon sm" data-quick-action="start" onclick="${cardOnClick}" title="${t('common.start')}" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg></button>
+                                    <button type="button" class="btn icon sm" data-quick-action="stop" onclick="${configurationHandler('stopQuickAction',rule.id,rule.ssh_commands)}" title="${t('common.stop')}" aria-label="${t('common.stop')}"><svg class="i" aria-hidden="true"><use href="#ri-stop-line"/></svg></button>
+                                    <button type="button" class="btn icon sm" data-quick-action="log" onclick="${configurationHandler('showQuickActionLogs',rule.id,rule.ssh_commands)}" title="${t('sshPage.viewLog')}" aria-label="${t('sshPage.viewLog')}"><svg class="i" aria-hidden="true"><use href="#ri-file-list-line"/></svg></button>
+                                </span>` : `<button type="button" class="btn sm" data-quick-action="start" onclick="${cardOnClick}" title="${t('common.start')}" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${t('common.start')}</button>`}
                             </div>
                         </div>
                     `);
@@ -5651,13 +5925,13 @@ function generateLedModalContent(device, type) {
         const body = grp(
             row(t('common.type'), typeSeg) +
             `<div class="rows" id="modal-tab-image">${
-                row(t('automationPage.imagePath'), inp('modal-image-path', 200, '/sdcard/images/...', 'mono', 'value="/sdcard/images/"') + `<button class="btn sm" onclick="browseImages()">${t('ledPage.browse')}</button>`) +
+                row(t('automationPage.imagePath'), inp('modal-image-path', 200, '/sdcard/images/...', 'sm mono', 'value="/sdcard/images/"') + `<button class="btn sm" onclick="browseImages()">${t('ledPage.browse')}</button>`) +
                 row(t('ledPage.centerDisplay'), swc('modal-image-center', true))}</div>` +
             `<div class="rows" id="modal-tab-qr" style="display:none">${
                 row(t('ledPage.contentGroup'), `<input type="text" class="field" id="modal-qr-text" placeholder="${t('ledPage.enterTextOrUrl')}" aria-label="${t('ledPage.enterTextOrUrl')}" style="width:260px">`) +
                 row(t('ledPage.errorCorrection'), `<select class="field" id="modal-qr-ecc" style="width:130px"><option value="L">L · 7%</option><option value="M" selected>M · 15%</option><option value="Q">Q · 25%</option><option value="H">H · 30%</option></select>`) +
                 row(t('ledPage.foregroundColor'), swatch('modal-qr-fg', '#ffffff')) +
-                row(t('ledPage.backgroundImage'), `<input class="field" id="modal-qr-bg-image" placeholder="${t('ledPage.noBackgroundImage')}" aria-label="${t('ledPage.noBackgroundImage')}" readonly style="width:150px;cursor:pointer" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images')"><button class="btn sm" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images')">${t('ledPage.browse')}</button><button class="btn sm" onclick="document.getElementById('modal-qr-bg-image').value=''">${t('ledPage.clear')}</button>`)}</div>`);
+                row(t('ledPage.backgroundImage'), `<input class="field sm" id="modal-qr-bg-image" placeholder="${t('ledPage.noBackgroundImage')}" aria-label="${t('ledPage.noBackgroundImage')}" readonly style="width:150px;cursor:pointer" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images')"><span class="btn-group sm"><button class="btn sm" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images')">${t('ledPage.browse')}</button><button class="btn icon sm" onclick="document.getElementById('modal-qr-bg-image').value=''" title="${t('ledPage.clear')}" aria-label="${t('ledPage.clear')}"><svg class="i"><use href="#ri-close-line"/></svg></button></span>`)}</div>`);
         return [body, `<button class="btn lg primary" id="led-foot-image" onclick="displayImageFromModal()">${t('ledPage.displayImage')}</button><button class="btn lg primary hidden" id="led-foot-qr" onclick="generateQrCodeFromModal()">${t('ledPage.generateQrCode')}</button>`];
     }
     if (type === 'text') {
@@ -5665,7 +5939,7 @@ function generateLedModalContent(device, type) {
             `<input type="text" class="field" id="modal-text-content" placeholder="${t('ledPage.enterTextToDisplay')}" aria-label="${t('ledPage.enterTextToDisplay')}" style="width:100%">` +
             gt(t('ledPage.fontAndStyle')) +
             grp(
-                row(t('ledPage.font'), `<select class="field" id="modal-text-font" style="width:150px"><option value="default">${t('common.default')}</option></select><button class="btn icon sm" onclick="loadFontListForModal()" title="${t('ledPage.refreshFonts')}" aria-label="${t('ledPage.refreshFonts')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>`) +
+                row(t('ledPage.font'), `<select class="field sm" id="modal-text-font" style="width:150px"><option value="default">${t('common.default')}</option></select><button class="btn icon sm" onclick="loadFontListForModal()" title="${t('ledPage.refreshFonts')}" aria-label="${t('ledPage.refreshFonts')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>`) +
                 row(t('ledPage.alignment'), `<div class="seg"><button onclick="segPick(this,'modal-text-align','left')">${t('ledPage.alignShortLeft')}</button><button class="on" onclick="segPick(this,'modal-text-align','center')">${t('ledPage.alignShortCenter')}</button><button onclick="segPick(this,'modal-text-align','right')">${t('ledPage.alignShortRight')}</button></div><input type="hidden" id="modal-text-align" value="center">`) +
                 row(t('ledPage.color'), swatch('modal-text-color', '#00ff00'))) +
             gt(t('ledPage.position')) +
@@ -6818,7 +7092,7 @@ async function loadNetworkPage() {
             
             <!-- DHCP 客户端 -->
             <div class="modal hidden" id="dhcp-clients-section">${sheet(560, t('networkPage.dhcpClients'), `
-                <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="t-label">${t('networkPage.ifaceLabel')}</span><select id="dhcp-iface-select" class="field" style="width:140px" onchange="loadDhcpClients()"><option value="ap">WiFi AP</option><option value="eth">Ethernet</option></select><button class="btn icon sm" onclick="loadDhcpClients()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button></div>
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="t-label">${t('networkPage.ifaceLabel')}</span><select id="dhcp-iface-select" class="field sm" style="width:140px" onchange="loadDhcpClients()"><option value="ap">WiFi AP</option><option value="eth">Ethernet</option></select><button class="btn icon sm" onclick="loadDhcpClients()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button></div>
                 <div class="card data-table cols-dhcp" style="padding:0;background:var(--fill)"><div class="tr th cols-dhcp"><div>MAC</div><div>IP</div><div>${t('networkPage.hostname')}</div></div><div class="table-body" id="dhcp-clients-results"></div></div>`,
                 `<button class="btn lg primary" onclick="hideDhcpClients()">${t('common.close')}</button>`, 'hideDhcpClients()')}</div>
             
@@ -7676,8 +7950,10 @@ async function loadFilesPage() {
             <div class="between">
                 <div class="acts" id="breadcrumb"></div>
                 <div class="acts">
-                    <button class="btn sm" onclick="showUploadDialog()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('files.uploadFiles')}</button>
-                    <button class="btn sm" onclick="showNewFolderDialog()"><svg class="i"><use href="#ri-folder-add-line"/></svg>${t('files.newFolder')}</button>
+                    <span class="btn-group sm">
+                        <button class="btn sm" onclick="showUploadDialog()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('files.uploadFiles')}</button>
+                        <button class="btn sm" onclick="showNewFolderDialog()"><svg class="i"><use href="#ri-folder-add-line"/></svg>${t('files.newFolder')}</button>
+                    </span>
                     <button type="button" class="btn icon sm files-refresh-btn" onclick="refreshFilesPage()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
                 </div>
             </div>
@@ -8003,7 +8279,7 @@ async function loadDirectory(path) {
                         <div><input type="checkbox" class="file-checkbox" data-path="${escapedPath}" ${isSelected ? 'checked' : ''} onchange="toggleFileSelection(this.dataset.path, this)" aria-label="${escapedName}"></div>
                         <div class="file-name ${isDir ? 'clickable' : ''}"><span class="fn"><svg class="i"><use href="#${isDir ? 'ri-folder-line' : 'ri-file-text-line'}"/></svg>${escapeHtml(entry.name)}</span></div>
                         <div>${size}</div>
-                        <div class="act">${isDir ? '' : `<button class="btn icon sm btn-download" title="${t('common.download')}" aria-label="${t('common.download')}"><svg class="i"><use href="#ri-download-line"/></svg></button>`}<button class="btn icon sm btn-rename" title="${t('files.renameFile')}" aria-label="${t('files.renameFile')}"><svg class="i"><use href="#ri-edit-line"/></svg></button><button class="btn icon sm dg btn-delete" title="${t('common.delete')}" aria-label="${t('common.delete')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg></button></div>
+                        <div class="act"><span class="btn-group sm">${isDir ? '' : `<button class="btn icon sm btn-download" title="${t('common.download')}" aria-label="${t('common.download')}"><svg class="i"><use href="#ri-download-line"/></svg></button>`}<button class="btn icon sm btn-rename" title="${t('files.renameFile')}" aria-label="${t('files.renameFile')}"><svg class="i"><use href="#ri-edit-line"/></svg></button><button class="btn icon sm dg btn-delete" title="${t('common.delete')}" aria-label="${t('common.delete')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg></button></span></div>
                     </div>
                 `;
             }).join('')}
@@ -8606,7 +8882,10 @@ async function loadCommandsPage() {
             <div class="sec-h">
                 <span class="t-section sec-t" data-i18n="ssh.selectHost">${t('ssh.selectHost')}</span>
                 <div class="acts">
-                    <button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button><button class="btn sm" onclick="showImportSshCommandModal()"><svg class="i"><use href="#ri-download-line"/></svg><span data-i18n="ssh.importCommand">${t('ssh.importCommand')}</span></button>
+                    <span class="btn-group sm">
+                        <button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button>
+                        <button class="btn sm" onclick="showImportSshCommandModal()"><svg class="i"><use href="#ri-download-line"/></svg><span data-i18n="ssh.importCommand">${t('ssh.importCommand')}</span></button>
+                    </span>
                     <button class="btn sm" onclick="showAddCommandModal()"><svg class="i"><use href="#ri-add-line"/></svg><span data-i18n="ssh.newCommand">${t('ssh.newCommand')}</span></button>
                 </div>
             </div>
@@ -8878,13 +9157,14 @@ function refreshCommandsList() {
         if (cmd.nohup && !cmd.serviceMode) tagsHtml += tag('ri-rocket-line', t('ssh.nohupTitle'));
         const statusHtml = cmd.nohup && cmd.serviceMode ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify([cmd.id]))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : '';
         
-        // 图标：RemixIcon 类名、图片路径或旧版 Emoji
+        // 图标：RemixIcon 类名、图片路径或旧版 Emoji（缺失符号回退至默认图标，杜绝空白错位）
         const iconValue = cmd.icon || 'ri-rocket-line';
         let iconHtml;
         if (iconValue.startsWith('/sdcard/')) {
             iconHtml = `<img data-file-path="${escapeHtml(iconValue)}" alt="${escapeHtml(t('automation.iconLabel'))}" style="width:16px;height:16px;object-fit:contain">`;
         } else if (iconValue.startsWith('ri-')) {
-            iconHtml = `<svg class="i"><use href="#${escapeHtml(iconValue)}"/></svg>`;
+            const resolvedIcon = document.getElementById(iconValue) ? iconValue : 'ri-rocket-line';
+            iconHtml = `<svg class="i"><use href="#${escapeHtml(resolvedIcon)}"/></svg>`;
         } else {
             iconHtml = escapeHtml(iconValue);
         }
@@ -8894,27 +9174,35 @@ function refreshCommandsList() {
         const varBtn = cmd.varName ? `<button class="btn icon sm cmd-variables" data-variable="${escapeHtml(cmd.varName)}" title="${escapeHtml(t('promptRepair.viewVariables', {name: cmd.varName}))}" aria-label="${escapeHtml(t('promptRepair.viewVariables', {name: cmd.varName}))}"><svg class="i"><use href="#ri-bar-chart-line"/></svg></button>` : '';
         const runTitle = isOrphan ? t('ssh.hostNotExistCannotExec') : cmd.enabled === false ? t('common.disabled') : t('common.run');
         const runBtn = `<button class="btn icon sm btn-exec" onclick="executeCommand(${idx})" title="${runTitle}" aria-label="${runTitle}" ${isOrphan || cmd.enabled === false ? 'disabled' : ''}><svg class="i"><use href="#ri-play-line"/></svg></button>`;
+        const execBtns = [runBtn, serviceActions, varBtn].filter(Boolean);
+        const execGroupHtml = execBtns.length > 1 ? `<span class="btn-group sm">${execBtns.join('')}</span>` : execBtns.join('');
+        const mgmtGroupHtml = `<span class="btn-group sm">${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`)}${icoBtn('ri-upload-line', t('ssh.exportConfig'), configurationHandler('exportSshCommand', cmd.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg')}</span>`;
+        const cleanCmd = String(cmd.command || '').trim();
         
         return `
         <div class="command-card ${isOrphan ? 'orphan-command' : ''}" data-cmd-idx="${idx}" data-has-service="${cmd.serviceMode || false}">
-            <div class="command-titlebar">
-                <div class="command-heading"><span class="command-icon">${iconHtml}</span><div class="t-body cmd-name" title="${escapeHtml(cmd.name)}" style="font-weight:500">${escapeHtml(cmd.name)}</div></div>
-                ${statusHtml}
-            </div>
-            <div class="command-top">
-                <div class="command-body">
-                    <div class="command-meta">
-                        ${tagsHtml ? `<div class="command-tags">${tagsHtml}</div>` : ''}
-                        <div class="t-note" style="color:var(--warn)" data-command-image-note hidden>${escapeHtml(configText('imageUnavailable'))}</div>
-                        <div class="t-note mono">${escapeHtml(cmd.id || '')}</div>
-                        ${isOrphan ? `<div class="t-note" style="color:var(--warn)">${escapeHtml(cmd.originalHostId ? t('promptRepair.orphanHost', {id: cmd.originalHostId}) : configText('chooseHostToRun'))}</div>` : ''}
-                        ${cmd.desc ? `<div class="t-note">${escapeHtml(cmd.desc)}</div>` : ''}
-                    </div>
-                    <button type="button" class="command-toggle" aria-expanded="false" aria-controls="command-code-${idx}"><svg class="i" aria-hidden="true"><use href="#ri-arrow-down-line"/></svg><span>${t('ssh.showCommand')}</span></button>
+            <div class="command-header">
+                <div class="command-heading">
+                    <span class="command-icon">${iconHtml}</span>
+                    <div class="cmd-name" title="${escapeHtml(cmd.name)}">${escapeHtml(cmd.name)}</div>
+                    ${cmd.id ? `<span class="command-id">${escapeHtml(cmd.id)}</span>` : ''}
+                    ${tagsHtml ? `<span class="command-tags">${tagsHtml}</span>` : ''}
                 </div>
-                <div class="act">${runBtn}${serviceActions}${varBtn}${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`)}${icoBtn('ri-upload-line', t('ssh.exportConfig'), configurationHandler('exportSshCommand', cmd.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg')}</div>
+                <div class="command-tools">
+                    ${statusHtml}
+                    <div class="act">${execGroupHtml}${mgmtGroupHtml}</div>
+                </div>
             </div>
-            <pre class="cmd-code" id="command-code-${idx}" hidden>${escapeHtml(cmd.command)}</pre>
+            <div class="command-sub">
+                <div class="t-note" style="color:var(--warn)" data-command-image-note hidden>${escapeHtml(configText('imageUnavailable'))}</div>
+                ${isOrphan ? `<div class="t-note" style="color:var(--warn)">${escapeHtml(cmd.originalHostId ? t('promptRepair.orphanHost', {id: cmd.originalHostId}) : configText('chooseHostToRun'))}</div>` : ''}
+                ${cmd.desc ? `<div class="t-note">${escapeHtml(cmd.desc)}</div>` : ''}
+                <button type="button" class="command-toggle" aria-expanded="false" aria-controls="command-code-${idx}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span>${t('ssh.showCommand')}</span></button>
+            </div>
+            <div class="cmd-code-wrap" id="command-code-${idx}" hidden>
+                <pre class="cmd-code">${escapeHtml(cleanCmd)}</pre>
+                <button type="button" class="cmd-copy-btn" title="${t('common.copy') || '复制'}" aria-label="${t('common.copy') || '复制'}"><svg class="i"><use href="#ri-file-copy-line"/></svg></button>
+            </div>
         </div>
     `}).join('');
     container.querySelectorAll('.command-toggle').forEach(button => {
@@ -8923,6 +9211,20 @@ function refreshCommandsList() {
             button.setAttribute('aria-expanded', String(!expanded));
             button.querySelector('span').textContent = t(expanded ? 'ssh.showCommand' : 'ssh.hideCommand');
             document.getElementById(button.getAttribute('aria-controls')).hidden = expanded;
+        };
+    });
+    container.querySelectorAll('.cmd-copy-btn').forEach(btn => {
+        btn.onclick = async () => {
+            const text = btn.parentElement.querySelector('.cmd-code')?.textContent || '';
+            try {
+                await navigator.clipboard.writeText(text);
+                btn.classList.add('copied');
+                btn.innerHTML = '<svg class="i"><use href="#ri-check-line"/></svg>';
+                setTimeout(() => {
+                    btn.classList.remove('copied');
+                    btn.innerHTML = '<svg class="i"><use href="#ri-file-copy-line"/></svg>';
+                }, 1400);
+            } catch {}
         };
     });
     container.querySelectorAll('.cmd-variables').forEach(button => {
@@ -10532,12 +10834,16 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
                     <div><span class="tag">SSH</span> ${(key.comment === 'use for control') ? t('securityPage.commentUseForControl') : (escapeHtml(key.comment) || '-')}</div>
                     <div>${formatTimestamp(key.created)}</div>
                     <div>${key.exportable ? t('common.yes') : t('common.no')}</div>
-                    <div class="act">
-                        <button class="btn sm" onclick="${configurationHandler('exportKey', key.id)}" ${key.has_pubkey ? '' : 'disabled'}><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.publicKey')}</button>
-                        <button class="btn sm" onclick="${configurationHandler('exportPrivateKey', key.id)}" ${key.exportable === false ? 'disabled' : ''} title="${key.exportable === false ? t('securityPage.cannotExportPrivateKey') : t('securityPage.exportPrivateKey')}"><svg class="i"><use href="#ri-key-line"/></svg>${t('securityPage.privateKey')}</button>
-                        <button class="btn sm" onclick="${configurationHandler('showDeployKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.deployToServer')}"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.deploy')}</button>
-                        <button class="btn sm dg" onclick="${configurationHandler('showRevokeKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.revokeFromServer')}">${t('securityPage.revoke')}</button>
-                        <button class="btn sm dg" onclick="${configurationHandler('deleteKey', key.id)}">${t('common.delete')}</button>
+                    <div class="act act-split">
+                        <span class="btn-group sm">
+                            <button class="btn sm" onclick="${configurationHandler('exportKey', key.id)}" ${key.has_pubkey ? '' : 'disabled'}><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.publicKey')}</button>
+                            <button class="btn sm" onclick="${configurationHandler('exportPrivateKey', key.id)}" ${key.exportable === false ? 'disabled' : ''} title="${key.exportable === false ? t('securityPage.cannotExportPrivateKey') : t('securityPage.exportPrivateKey')}"><svg class="i"><use href="#ri-key-line"/></svg>${t('securityPage.privateKey')}</button>
+                            <button class="btn sm" onclick="${configurationHandler('showDeployKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.deployToServer')}"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.deploy')}</button>
+                        </span>
+                        <span class="btn-group sm">
+                            <button class="btn sm dg" onclick="${configurationHandler('showRevokeKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.revokeFromServer')}">${t('securityPage.revoke')}</button>
+                            <button class="btn sm dg" onclick="${configurationHandler('deleteKey', key.id)}">${t('common.delete')}</button>
+                        </span>
                     </div>
                 </div>
                 `;
@@ -10685,12 +10991,16 @@ async function refreshSshHostsList() {
                 <div>${h.port}</div>
                 <div>${escapeHtml(h.username)}</div>
                 <div><span class="tag">${escapeHtml(h.keyid || 'default')}</span></div>
-                <div class="act">
-                    <button class="btn sm" onclick="${configurationHandler('editSshHost', h.id)}">${t('common.edit')}</button>
-                    <button class="btn sm" onclick="testSshHostByIndex(${idx})" title="${t('securityPage.testConnection')}">${t('common.test')}</button>
-                    <button class="btn sm" onclick="${configurationHandler('exportSshHost', h.id)}" title="${t('securityPage.exportAsTscfg')}">${t('common.export')}</button>
-                    <button class="btn sm dg" onclick="revokeKeyFromHost(${idx})" title="${t('securityPage.revokePubkey')}">${t('securityPage.revoke')}</button>
-                    <button class="btn sm dg" onclick="removeHostByIndex(${idx})" title="${t('securityPage.removeLocalRecord')}">${t('securityPage.remove')}</button>
+                <div class="act act-split">
+                    <span class="btn-group sm">
+                        <button class="btn sm" onclick="${configurationHandler('editSshHost', h.id)}">${t('common.edit')}</button>
+                        <button class="btn sm" onclick="testSshHostByIndex(${idx})" title="${t('securityPage.testConnection')}">${t('common.test')}</button>
+                        <button class="btn sm" onclick="${configurationHandler('exportSshHost', h.id)}" title="${t('securityPage.exportAsTscfg')}">${t('common.export')}</button>
+                    </span>
+                    <span class="btn-group sm">
+                        <button class="btn sm dg" onclick="revokeKeyFromHost(${idx})" title="${t('securityPage.revokePubkey')}">${t('securityPage.revoke')}</button>
+                        <button class="btn sm dg" onclick="removeHostByIndex(${idx})" title="${t('securityPage.removeLocalRecord')}">${t('securityPage.remove')}</button>
+                    </span>
                 </div>
             </div>
         `).join('');
@@ -12928,9 +13238,11 @@ async function loadTerminalPage() {
     const content = document.getElementById('page-content');
     content.innerHTML = `
         <div class="page page-terminal">
-            <div class="acts">
-                <button class="btn sm" onclick="window.showTerminalLogsModal();"><svg class="i"><use href="#ri-file-text-line"/></svg>${t('terminal.systemLogsButton')}</button>
-                <button class="btn sm" onclick="terminalClear()"><svg class="i"><use href="#ri-delete-bin-line"/></svg>${t('terminal.clearScreen')}</button>
+            <div class="acts" style="gap:12px">
+                <span class="btn-group sm">
+                    <button class="btn sm" onclick="window.showTerminalLogsModal();"><svg class="i"><use href="#ri-file-text-line"/></svg>${t('terminal.systemLogsButton')}</button>
+                    <button class="btn sm" onclick="terminalClear()"><svg class="i"><use href="#ri-delete-bin-line"/></svg>${t('terminal.clearScreen')}</button>
+                </span>
                 <button class="btn sm dg" onclick="terminalDisconnect()">${t('terminal.disconnect')}</button>
             </div>
             <div class="terminal-box"><div class="terminal-container" id="terminal-container"></div></div>
@@ -14968,15 +15280,19 @@ async function loadAutomationPage() {
         <div class="page page-automation">
             <div class="between wrap">
                 <div class="acts">
-                    <button type="button" id="auto-btn-start" class="btn sm pw ok" onclick="automationControl('start')"><svg class="i"><use href="#ri-play-line"/></svg>${t('common.start')}</button>
-                    <button type="button" id="auto-btn-stop" class="btn sm pw" onclick="automationControl('stop')"><svg class="i"><use href="#ri-stop-line"/></svg>${t('common.stop')}</button>
-                    <button type="button" id="auto-btn-pause" class="btn sm" onclick="automationControl('pause')"><svg class="i"><use href="#ri-pause-line"/></svg>${t('common.pause')}</button>
-                    <button type="button" id="auto-btn-reload" class="btn sm" onclick="automationControl('reload')"><svg class="i"><use href="#ri-refresh-line"/></svg>${t('common.reload')}</button>
+                    <span class="btn-group sm">
+                        <button type="button" id="auto-btn-start" class="btn sm pw ok" onclick="automationControl('start')"><svg class="i"><use href="#ri-play-line"/></svg>${t('common.start')}</button>
+                        <button type="button" id="auto-btn-stop" class="btn sm pw" onclick="automationControl('stop')"><svg class="i"><use href="#ri-stop-line"/></svg>${t('common.stop')}</button>
+                        <button type="button" id="auto-btn-pause" class="btn sm" onclick="automationControl('pause')"><svg class="i"><use href="#ri-pause-line"/></svg>${t('common.pause')}</button>
+                        <button type="button" id="auto-btn-reload" class="btn sm" onclick="automationControl('reload')"><svg class="i"><use href="#ri-refresh-line"/></svg>${t('common.reload')}</button>
+                    </span>
                 </div>
                 <div class="acts">
-                    <button type="button" class="btn sm" onclick="showUserVariables()"><svg class="i"><use href="#ri-bar-chart-line"/></svg>${configText('userVariables')}</button>
-                    <button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button>
-                    <button type="button" class="btn sm" onclick="showAutomationConfig()"><svg class="i"><use href="#ri-save-line"/></svg>${configText('title')}</button>
+                    <span class="btn-group sm">
+                        <button type="button" class="btn sm" onclick="showUserVariables()"><svg class="i"><use href="#ri-bar-chart-line"/></svg>${configText('userVariables')}</button>
+                        <button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button>
+                        <button type="button" class="btn sm" onclick="showAutomationConfig()"><svg class="i"><use href="#ri-save-line"/></svg>${configText('title')}</button>
+                    </span>
                 </div>
             </div>
             <div id="automation-config-summary"></div>
@@ -14990,8 +15306,10 @@ async function loadAutomationPage() {
                     <span class="t-section sec-t">${t('automation.sources')}</span>
                     <div class="acts">
                         <button class="btn sm" onclick="showAddSourceModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
-                        <button class="btn sm" onclick="showImportSourceModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
-                        <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshSources()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                        <span class="btn-group sm">
+                            <button class="btn sm" onclick="showImportSourceModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
+                            <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshSources()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                        </span>
                     </div>
                 </div>
                 <div class="card automation-table automation-table-six" style="padding:0" id="sources-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
@@ -15002,8 +15320,10 @@ async function loadAutomationPage() {
                     <span class="t-section sec-t">${t('automation.rules')}</span>
                     <div class="acts">
                         <button class="btn sm" onclick="showAddRuleModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
-                        <button class="btn sm" onclick="showImportRuleModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
-                        <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshRules()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                        <span class="btn-group sm">
+                            <button class="btn sm" onclick="showImportRuleModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
+                            <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshRules()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                        </span>
                     </div>
                 </div>
                 <div class="card automation-table" style="padding:0" id="rules-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
@@ -15014,8 +15334,10 @@ async function loadAutomationPage() {
                     <span class="t-section sec-t">${t('automation.actions')}</span>
                     <div class="acts">
                         <button class="btn sm" onclick="showAddActionModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
-                        <button class="btn sm" onclick="showImportActionModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
-                        <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshActions()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                        <span class="btn-group sm">
+                            <button class="btn sm" onclick="showImportActionModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
+                            <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshActions()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                        </span>
                     </div>
                 </div>
                 <div class="card automation-table automation-table-six" style="padding:0" id="actions-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
@@ -15134,7 +15456,7 @@ async function refreshRules() {
                         <div>${r.conditions_count || 0}</div>
                         <div>${r.actions_count || 0}</div>
                         <div>${r.trigger_count || 0}</div>
-                        <div class="act">${icoBtn('ri-play-line', t('automation.manualTrigger'), handler('triggerRule', r.id), '', !active || !r.enabled)}${icoBtn('ri-edit-line', t('common.edit'), handler('editRule', r.id))}${icoBtn('ri-download-line', t('common.export'), handler('showExportRuleModal', r.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), handler('deleteRule', r.id), 'dg')}</div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('automation.manualTrigger'), handler('triggerRule', r.id), '', !active || !r.enabled)}${icoBtn('ri-edit-line', t('common.edit'), handler('editRule', r.id))}${icoBtn('ri-download-line', t('common.export'), handler('showExportRuleModal', r.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), handler('deleteRule', r.id), 'dg')}</span></div>
                     </div>`;
                 }).join('')}
             `);
@@ -15228,7 +15550,7 @@ async function refreshSources() {
                         <div>${escapeHtml(s.type || 'unknown')}</div>
                         <div class="automation-switch-cell"><button class="switch ${s.enabled ? 'on' : ''}" role="switch" aria-checked="${!!s.enabled}" aria-label="${label}" title="${label}" onclick="${configurationHandler('toggleSource', s.id, !s.enabled)}"></button></div>
                         <div>${s.poll_interval_ms ? (s.poll_interval_ms / 1000) + ' ' + t('time.seconds') : '-'}</div>
-                        <div class="act">${icoBtn('ri-eye-line', t('automation.viewVariables'), configurationHandler('showSourceVariables', s.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editSource', s.id))}${icoBtn('ri-download-line', t('securityPage.exportConfigPack'), configurationHandler('showExportSourceModal', s.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteSource', s.id), 'dg')}</div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-eye-line', t('automation.viewVariables'), configurationHandler('showSourceVariables', s.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editSource', s.id))}${icoBtn('ri-download-line', t('securityPage.exportConfigPack'), configurationHandler('showExportSourceModal', s.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteSource', s.id), 'dg')}</span></div>
                     </div>`;
                 }).join('')}
             `);
@@ -15340,7 +15662,7 @@ async function refreshActions() {
                         <div>${getActionTypeLabel(a.type)}</div>
                         <div>${a.async ? t('automation.asyncAction') : t('automationPage.syncMode')}</div>
                         <div><span class="table-clip" title="${escapeHtml(a.description || '')}">${escapeHtml(a.description || '-')}</span></div>
-                        <div class="act">${icoBtn('ri-play-line', t('common.test'), configurationHandler('testAction', a.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editAction', a.id))}${icoBtn('ri-download-line', t('securityPage.exportConfigPack'), configurationHandler('showExportActionModal', a.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteAction', a.id), 'dg')}</div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('common.test'), configurationHandler('testAction', a.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editAction', a.id))}${icoBtn('ri-download-line', t('securityPage.exportConfigPack'), configurationHandler('showExportActionModal', a.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteAction', a.id), 'dg')}</span></div>
                     </div>
                 `).join('')}
             `);
@@ -17632,7 +17954,7 @@ function showAddRuleModal(ruleData = null) {
         ${grp(
             row(t('automation.ruleId'), `<input type="text" id="rule-id" class="field mono" style="width:220px" aria-label="${t('automation.ruleId')}">`, t('automation.ruleIdPlaceholder')) +
             row(t('automation.ruleName'), inp('rule-name', 220, ''), t('automation.ruleNamePlaceholder')) +
-            row(t('automation.iconLabel'), `<div class="seg"><button type="button" class="on icon-tab" onclick="switchRuleIconType('emoji')">${t('automation.iconTab')}</button><button type="button" class="icon-tab" onclick="switchRuleIconType('image')">${t('automation.imageTab')}</button></div><button type="button" class="btn icon" id="rule-icon-toggle" style="width:34px" onclick="toggleRuleIconPanel()" aria-label="${t('automation.iconLabel')}" title="${t('automation.iconLabel')}"><svg class="i"><use href="#ri-thunderstorms-line"/></svg></button>`) +
+            row(t('automation.iconLabel'), `<div class="seg"><button type="button" class="on icon-tab" onclick="switchRuleIconType('emoji')">${t('automation.iconTab')}</button><button type="button" class="icon-tab" onclick="switchRuleIconType('image')">${t('automation.imageTab')}</button></div><button type="button" class="btn icon sm" id="rule-icon-toggle" onclick="toggleRuleIconPanel()" aria-label="${t('automation.iconLabel')}" title="${t('automation.iconLabel')}"><svg class="i"><use href="#ri-thunderstorms-line"/></svg></button>`) +
             `<div class="row" id="rule-icon-panel" hidden style="display:block;padding:12px 0">
                 <div id="rule-icon-emoji-picker" class="icon-picker" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
                     <input type="text" id="rule-emoji-input" class="field sm" placeholder="ri-xxx" maxlength="40" onchange="selectRuleIconFromInput()" style="width:140px;text-align:center">
@@ -18658,3 +18980,386 @@ window.showImportActionModal = showImportActionModal;
 window.hideImportActionModal = hideImportActionModal;
 window.previewActionImport = previewActionImport;
 window.confirmActionImport = confirmActionImport;
+
+/* ===== Liquid Glass 运行时（v2 · 零死循环）：SVG 边缘折射 + 弹簧滑行透镜 + 指针高光 + 全局快捷键 ===== */
+(function initLiquidGlass() {
+    function initSvgRefraction() {
+        const img = document.getElementById('lg-map');
+        const imgFloat = document.getElementById('lg-map-float');
+        if (!img) return;
+        const ua = navigator.userAgent || '';
+        const isChromium = /Chrome|Chromium|Edg\//.test(ua) && !/OPR/.test(ua);
+        if (!isChromium || !window.CSS || !CSS.supports('backdrop-filter', 'url(#lg-refract)')) return;
+        const makeMap = (edge, strength) => {
+            const size = 128;
+            const c = document.createElement('canvas');
+            c.width = size;
+            c.height = size;
+            const ctx = c.getContext('2d');
+            if (!ctx) return '';
+            const id = ctx.createImageData(size, size);
+            const d = id.data;
+            for (let y = 0; y < size; y++) {
+                const ny = (y + 0.5) / size;
+                const dy = ny < edge ? (edge - ny) / edge : ny > 1 - edge ? -(ny - (1 - edge)) / edge : 0;
+                for (let x = 0; x < size; x++) {
+                    const nx = (x + 0.5) / size;
+                    const dx = nx < edge ? (edge - nx) / edge : nx > 1 - edge ? -(nx - (1 - edge)) / edge : 0;
+                    const sx = Math.sign(dx) * Math.pow(Math.abs(dx), 1.6);
+                    const sy = Math.sign(dy) * Math.pow(Math.abs(dy), 1.6);
+                    const idx = (y * size + x) * 4;
+                    d[idx] = Math.max(0, Math.min(255, Math.round(128 + sx * strength)));
+                    d[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + sy * strength)));
+                    d[idx + 2] = 128;
+                    d[idx + 3] = 255;
+                }
+            }
+            ctx.putImageData(id, 0, 0);
+            return c.toDataURL('image/png');
+        };
+        const urlPill = makeMap(0.22, 120);
+        const urlFloat = makeMap(0.14, 112);
+        if (urlPill) img.setAttribute('href', urlPill);
+        if (imgFloat && urlFloat) imgFloat.setAttribute('href', urlFloat);
+        document.documentElement.classList.add('lg-refract');
+    }
+
+    document.addEventListener('pointermove', e => {
+        const btn = e.target && e.target.closest ? e.target.closest('.btn') : null;
+        if (!btn) return;
+        const r = btn.getBoundingClientRect();
+        btn.style.setProperty('--px', Math.round(e.clientX - r.left) + 'px');
+        btn.style.setProperty('--py', Math.round(e.clientY - r.top) + 'px');
+    }, { passive: true });
+
+    // ===== 全站 Liquid Glass 自定义下拉菜单引擎（覆盖全部 30 处 <select>） =====
+    const nativeValDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+    const nativeIdxDesc = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'selectedIndex');
+    let openSelectCtx = null;
+    let selectPortal = null;
+
+    function getSelectPortal() {
+        if (!selectPortal) {
+            selectPortal = document.createElement('div');
+            selectPortal.id = 'lg-select-menu';
+            selectPortal.className = 'lg-select-menu hidden';
+            selectPortal.setAttribute('role', 'listbox');
+            document.body.appendChild(selectPortal);
+        }
+        return selectPortal;
+    }
+
+    function closeSelectMenu(restoreFocus = false) {
+        if (!openSelectCtx) return;
+        const { btn } = openSelectCtx;
+        btn.classList.remove('open');
+        btn.setAttribute('aria-expanded', 'false');
+        const portal = getSelectPortal();
+        portal.classList.add('hidden');
+        portal.innerHTML = '';
+        openSelectCtx = null;
+        if (restoreFocus && btn.isConnected) btn.focus({ preventScroll: true });
+    }
+
+    function syncSelectTrigger(sel) {
+        const ctx = sel.__lgSelect;
+        if (!ctx) return;
+        const { wrap, btn, label } = ctx;
+        const hidden = sel.hidden || sel.style.display === 'none';
+        if (wrap.hidden !== hidden) wrap.hidden = hidden;
+        if (btn.disabled !== sel.disabled) btn.disabled = sel.disabled;
+        const opt = sel.options[sel.selectedIndex] || sel.options[0];
+        const text = opt ? opt.textContent.trim() : '';
+        if (label.textContent !== text) label.textContent = text;
+        btn.title = text;
+    }
+
+    function openSelectMenu(sel) {
+        const ctx = sel.__lgSelect;
+        if (!ctx || sel.disabled) return;
+        if (openSelectCtx && openSelectCtx.sel === sel) {
+            closeSelectMenu(false);
+            return;
+        }
+        closeSelectMenu(false);
+        const portal = getSelectPortal();
+        portal.innerHTML = '';
+        portal.classList.remove('flip-up');
+
+        const buildOpt = (opt, idx) => {
+            const item = document.createElement('div');
+            const active = idx === sel.selectedIndex;
+            item.className = 'lg-select-opt' + (active ? ' active' : '') + (opt.disabled ? ' disabled' : '');
+            item.setAttribute('role', 'option');
+            item.setAttribute('aria-selected', active ? 'true' : 'false');
+            item.dataset.idx = String(idx);
+            item.innerHTML = `<span class="lg-select-chk" aria-hidden="true"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg></span><span>${escapeHtml(opt.textContent.trim())}</span>`;
+            if (!opt.disabled) {
+                item.addEventListener('click', e => {
+                    e.stopPropagation();
+                    if (sel.selectedIndex !== idx) {
+                        nativeIdxDesc.set.call(sel, idx);
+                        syncSelectTrigger(sel);
+                        sel.dispatchEvent(new Event('input', { bubbles: true }));
+                        sel.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                    closeSelectMenu(true);
+                });
+            }
+            return item;
+        };
+
+        let optIdx = 0;
+        for (const child of sel.children) {
+            if (child.tagName === 'OPTGROUP') {
+                const grp = document.createElement('div');
+                grp.className = 'lg-select-group';
+                grp.textContent = child.label || '';
+                portal.appendChild(grp);
+                for (const opt of child.children) {
+                    if (opt.tagName === 'OPTION') portal.appendChild(buildOpt(opt, optIdx++));
+                }
+            } else if (child.tagName === 'OPTION') {
+                portal.appendChild(buildOpt(child, optIdx++));
+            }
+        }
+
+        const rect = ctx.btn.getBoundingClientRect();
+        const minW = Math.min(Math.max(rect.width, 140), window.innerWidth - 24);
+        portal.style.minWidth = Math.round(minW) + 'px';
+        portal.style.maxWidth = Math.min(360, window.innerWidth - 24) + 'px';
+        portal.style.left = '0px';
+        portal.style.top = '0px';
+        portal.classList.remove('hidden');
+
+        const pRect = portal.getBoundingClientRect();
+        const spaceBelow = window.innerHeight - rect.bottom - 12;
+        const spaceAbove = rect.top - 12;
+        let top = rect.bottom + 6;
+        if (spaceBelow < Math.min(pRect.height, 220) && spaceAbove > spaceBelow) {
+            top = Math.max(12, rect.top - pRect.height - 6);
+            portal.classList.add('flip-up');
+        }
+        let left = rect.left;
+        if (left + pRect.width > window.innerWidth - 12) {
+            left = Math.max(12, window.innerWidth - pRect.width - 12);
+        }
+        portal.style.top = Math.round(top) + 'px';
+        portal.style.left = Math.round(left) + 'px';
+
+        ctx.btn.classList.add('open');
+        ctx.btn.setAttribute('aria-expanded', 'true');
+        openSelectCtx = { sel, btn: ctx.btn, focusIdx: Math.max(0, sel.selectedIndex) };
+
+        const activeEl = portal.querySelector('.lg-select-opt.active');
+        if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
+    }
+
+    function enhanceSelect(sel) {
+        if (!sel || sel.__lgSelect || sel.multiple || sel.size > 1) return;
+        const isSm = sel.classList.contains('sm') || (sel.closest('.card-h, .acts, .fan-test') !== null && !sel.classList.contains('lg'));
+        const wrap = document.createElement('span');
+        wrap.className = 'lg-select' + (isSm ? ' sm' : '');
+        if (sel.style.width) wrap.style.width = sel.style.width;
+        if (sel.style.minWidth) wrap.style.minWidth = sel.style.minWidth;
+        if (sel.style.maxWidth) wrap.style.maxWidth = sel.style.maxWidth;
+        if (sel.style.flex) wrap.style.flex = sel.style.flex;
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'lg-select-btn';
+        btn.setAttribute('aria-haspopup', 'listbox');
+        btn.setAttribute('aria-expanded', 'false');
+        const ariaLabel = sel.getAttribute('aria-label');
+        if (ariaLabel) btn.setAttribute('aria-label', ariaLabel);
+
+        const label = document.createElement('span');
+        label.className = 'lg-select-label';
+        const chev = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        chev.setAttribute('viewBox', '0 0 24 24');
+        chev.setAttribute('fill', 'none');
+        chev.setAttribute('stroke', 'currentColor');
+        chev.setAttribute('stroke-width', '2');
+        chev.setAttribute('stroke-linecap', 'round');
+        chev.setAttribute('stroke-linejoin', 'round');
+        chev.setAttribute('class', 'lg-select-chev');
+        chev.innerHTML = '<path d="m6 9 6 6 6-6"/>';
+        btn.append(label, chev);
+
+        sel.after(wrap);
+        wrap.append(sel, btn);
+        sel.classList.add('lg-native-select');
+        sel.tabIndex = -1;
+
+        sel.__lgSelect = { wrap, btn, label };
+        btn.addEventListener('click', e => {
+            e.stopPropagation();
+            openSelectMenu(sel);
+        });
+        sel.addEventListener('change', () => syncSelectTrigger(sel));
+
+        // 拦截编程写入 sel.value / sel.selectedIndex，保证玻璃触发器标签永远实时同步
+        Object.defineProperty(sel, 'value', {
+            configurable: true,
+            get() { return nativeValDesc.get.call(this); },
+            set(v) { nativeValDesc.set.call(this, v); syncSelectTrigger(this); }
+        });
+        Object.defineProperty(sel, 'selectedIndex', {
+            configurable: true,
+            get() { return nativeIdxDesc.get.call(this); },
+            set(v) { nativeIdxDesc.set.call(this, v); syncSelectTrigger(this); }
+        });
+
+        const optMo = new MutationObserver(() => syncSelectTrigger(sel));
+        optMo.observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled', 'hidden', 'style'] });
+        syncSelectTrigger(sel);
+    }
+
+    function enhanceAllSelects() {
+        document.querySelectorAll('select:not(.lg-native-select)').forEach(enhanceSelect);
+        if (openSelectCtx && !openSelectCtx.sel.isConnected) closeSelectMenu(false);
+    }
+
+    document.addEventListener('click', e => {
+        if (!openSelectCtx) return;
+        if (!e.target.closest('#lg-select-menu') && !e.target.closest('.lg-select-btn')) {
+            closeSelectMenu(false);
+        }
+    });
+
+    const syncScrollState = e => {
+        if (e && e.target && e.target.id === 'lg-select-menu') return;
+        document.documentElement.classList.toggle('is-scrolled', window.scrollY > 24);
+        const langMenu = document.getElementById('lang-menu');
+        if (langMenu && !langMenu.classList.contains('hidden')) langMenu.classList.add('hidden');
+        if (openSelectCtx) closeSelectMenu(false);
+    };
+    window.addEventListener('scroll', syncScrollState, { passive: true, capture: true });
+    syncScrollState();
+
+    document.addEventListener('keydown', e => {
+        if (openSelectCtx) {
+            const portal = getSelectPortal();
+            const items = [...portal.querySelectorAll('.lg-select-opt:not(.disabled)')];
+            if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === '.')) {
+                e.preventDefault();
+                closeSelectMenu(true);
+                return;
+            }
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (!items.length) return;
+                const cur = items.findIndex(el => el.classList.contains('focused'));
+                const curActive = cur >= 0 ? cur : Math.max(0, items.findIndex(el => el.classList.contains('active')));
+                const next = e.key === 'ArrowDown' ? (curActive + 1) % items.length : (curActive - 1 + items.length) % items.length;
+                items.forEach((el, i) => el.classList.toggle('focused', i === next));
+                items[next].scrollIntoView({ block: 'nearest' });
+                return;
+            }
+            if (e.key === 'Enter') {
+                const target = portal.querySelector('.lg-select-opt.focused') || portal.querySelector('.lg-select-opt.active');
+                if (target) { e.preventDefault(); target.click(); return; }
+            }
+        }
+        const isEsc = e.key === 'Escape';
+        const isCmdDot = (e.metaKey || e.ctrlKey) && e.key === '.';
+        if (!isEsc && !isCmdDot) return;
+        const langMenu = document.getElementById('lang-menu');
+        if (langMenu && !langMenu.classList.contains('hidden')) {
+            e.preventDefault();
+            langMenu.classList.add('hidden');
+            return;
+        }
+        const modals = [...document.querySelectorAll('.modal:not(.hidden)')].filter(m => getComputedStyle(m).display !== 'none');
+        const top = modals[modals.length - 1];
+        if (!top) return;
+        const closeBtn = top.querySelector('.xbtn, [data-delete-cancel], [data-service-close], .sf button[onclick*="close"], .sf button[onclick*="Close"], .sf button[onclick*="cancel"], .sf button[onclick*="Cancel"]') || [...top.querySelectorAll('.sf .btn:not(.primary)')].pop();
+        if (closeBtn) {
+            e.preventDefault();
+            closeBtn.click();
+        }
+    });
+
+    function syncLens(container, activeSel) {
+        if (!container) return;
+        let lens = container.querySelector(':scope > .glass-lens');
+        let created = false;
+        if (!lens) {
+            lens = document.createElement('span');
+            lens.className = 'glass-lens';
+            lens.setAttribute('aria-hidden', 'true');
+            container.prepend(lens);
+            created = true;
+        }
+        if (!container.classList.contains('has-lens')) container.classList.add('has-lens');
+        const active = container.querySelector(activeSel);
+        if (!active || active.offsetWidth === 0) {
+            if (lens.classList.contains('ready')) lens.classList.remove('ready');
+            return;
+        }
+        const wasReady = lens.classList.contains('ready');
+        const w = active.offsetWidth + 'px';
+        const tf = `translateX(${active.offsetLeft}px)`;
+        if (created || !wasReady) {
+            lens.style.transition = 'none';
+            lens.style.width = w;
+            lens.style.transform = tf;
+            void lens.offsetWidth;
+            lens.classList.add('ready');
+            lens.style.transition = '';
+            return;
+        }
+        if (lens.style.width !== w) lens.style.width = w;
+        if (lens.style.transform !== tf) lens.style.transform = tf;
+    }
+
+    let lensRaf = 0;
+    let syncingLens = false;
+    function scheduleLensSync() {
+        if (lensRaf || syncingLens) return;
+        lensRaf = requestAnimationFrame(() => {
+            lensRaf = 0;
+            syncingLens = true;
+            try {
+                syncLens(document.querySelector('.nav'), 'a.active');
+                document.querySelectorAll('.seg').forEach(seg => syncLens(seg, 'button.on'));
+                enhanceAllSelects();
+            } finally {
+                syncingLens = false;
+            }
+        });
+    }
+    window.__lgSyncLens = scheduleLensSync;
+
+    function syncFooterLang() {
+        const copyEl = document.getElementById('foot-copy');
+        const tmEl = document.getElementById('foot-tm');
+        if (!copyEl || !tmEl) return;
+        const lang = (window.i18n && typeof window.i18n.getLanguage === 'function' ? window.i18n.getLanguage() : localStorage.getItem('ts_language')) || 'zh-CN';
+        if (lang.startsWith('zh')) {
+            copyEl.innerHTML = '&copy; 2026 泛灵（成都）人工智能科技有限公司及其关联公司 保留所有权利。';
+            tmEl.innerHTML = '<span class="q">RMinte</span> 及相关标识为泛灵人工智能及其关联公司的商标或注册商标。';
+        } else {
+            copyEl.innerHTML = '&copy; 2026 <span class="q">RMinte</span> and its affiliates. All rights reserved.';
+            tmEl.innerHTML = '<span class="q">RMinte</span> and the <span class="q">RMinte</span> logo are trademarks or registered trademarks of <span class="q">RMinte</span> and/or its affiliates.';
+        }
+    }
+
+    initSvgRefraction();
+    syncFooterLang();
+    window.addEventListener('resize', () => { closeSelectMenu(false); scheduleLensSync(); });
+    window.addEventListener('hashchange', () => { closeSelectMenu(false); scheduleLensSync(); });
+    window.addEventListener('languageChanged', () => { syncFooterLang(); scheduleLensSync(); });
+    document.addEventListener('click', scheduleLensSync);
+    const mo = new MutationObserver(muts => {
+        if (syncingLens) return;
+        for (const m of muts) {
+            const cl = m.target?.classList;
+            if (cl && (cl.contains('glass-lens') || cl.contains('has-lens') || cl.contains('lg-select') || cl.contains('lg-select-menu'))) continue;
+            scheduleLensSync();
+            break;
+        }
+    });
+    mo.observe(document.body, { subtree: true, childList: true });
+    scheduleLensSync();
+})();
