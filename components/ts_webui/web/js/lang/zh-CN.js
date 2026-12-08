@@ -342,6 +342,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         confirm: '确认',
         cancel: '取消',
         save: '保存',
+        copy: '复制',
         delete: '删除',
         edit: '编辑',
         add: '添加',

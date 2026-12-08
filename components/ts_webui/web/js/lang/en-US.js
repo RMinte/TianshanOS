@@ -342,6 +342,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         confirm: 'Confirm',
         cancel: 'Cancel',
         save: 'Save',
+        copy: 'Copy',
         delete: 'Delete',
         edit: 'Edit',
         add: 'Add',

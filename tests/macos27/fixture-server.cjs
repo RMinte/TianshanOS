@@ -114,7 +114,7 @@ http.createServer((req,res)=>{
   if(url.searchParams.has('state'))res.setHeader('Set-Cookie','macos27_fixture='+url.searchParams.get('state')+'; Path=/; SameSite=Strict');
   if(!file.startsWith(root+'/')){res.writeHead(403).end();return;}
   try{let content=fs.readFileSync(file);if(file.endsWith('/index.html'))content=Buffer.from(content.toString().replace('<head>','<head>'+harness));
-   res.setHeader('Content-Type',({'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff2':'font/woff2','.png':'image/png','.ico':'image/x-icon'})[path.extname(file)]||'application/octet-stream');
+   res.setHeader('Content-Type',({'.html':'text/html','.js':'application/javascript','.css':'text/css','.woff':'font/woff','.woff2':'font/woff2','.png':'image/png','.ico':'image/x-icon'})[path.extname(file)]||'application/octet-stream');
    if(fs.existsSync(file+'.gz')&&req.headers['accept-encoding']?.includes('gzip')){content=file.endsWith('/index.html')?zlib.gzipSync(content,{level:9}):fs.readFileSync(file+'.gz');res.setHeader('Content-Encoding','gzip');}
    res.end(content);
   }catch{res.writeHead(404).end();}

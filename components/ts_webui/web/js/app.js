@@ -765,11 +765,18 @@ async function validateStoredSession() {
 function updateAuthUI() {
     const loginBtn = document.getElementById('login-btn');
     const userName = document.getElementById('user-name');
+    if (!loginBtn || !userName) return;
+    const authWrap = loginBtn.closest('.user-auth');
     if (api.isLoggedIn()) {
         const username = api.getUsername();
         const level = api.getLevel();
+        const logoutLabel = t('security.logoutBtn');
 
-        loginBtn.textContent = t('security.logoutBtn');
+        authWrap?.classList.add('is-auth');
+        loginBtn.removeAttribute('data-i18n');
+        loginBtn.classList.add('icon', 'reveal', 'is-logout');
+        loginBtn.setAttribute('aria-label', logoutLabel);
+        loginBtn.innerHTML = `<svg class="i" aria-hidden="true"><use href="#ri-logout-box-r-line"/></svg><span class="btn-lbl"><span>${escapeHtml(logoutLabel)}</span></span>`;
         userName.textContent = username;
         userName.title = (typeof t === 'function' ? t('ui.permissionLevel') : '权限级别') + ': ' + level;
         loginBtn.onclick = logout;
@@ -777,6 +784,10 @@ function updateAuthUI() {
         // 更新导航菜单可见性
         router.updateNavVisibility();
     } else {
+        authWrap?.classList.remove('is-auth');
+        loginBtn.setAttribute('data-i18n', 'security.login');
+        loginBtn.classList.remove('icon', 'reveal', 'is-logout');
+        loginBtn.removeAttribute('aria-label');
         loginBtn.textContent = t('security.login');
         userName.textContent = t('ui.notLoggedIn');
         userName.title = '';
@@ -1293,8 +1304,10 @@ async function loadSystemPage() {
                         <div class="fan-test">
                             <span class="t-label">${t('fan.testTemp')}</span>
                             <span class="fan-temp-wrap"><input type="number" id="fan-test-temp" class="field sm" placeholder="--" min="0" max="100" step="1" aria-label="${t('fan.testTemp')}"><span class="t-unit">°C</span></span>
-                            <button class="btn sm" onclick="applyTestTemp()">${t('common.test')}</button>
-                            <button type="button" class="btn sm icon reveal" onclick="clearTestTemp()" aria-label="${t('fan.clearTest')}"><svg class="i"><use href="#ri-close-line"/></svg>${revealLbl(t('fan.clearTest'))}</button>
+                            <span class="btn-group sm">
+                                <button type="button" class="btn sm" onclick="applyTestTemp()">${t('common.test')}</button>
+                                <button type="button" class="btn sm icon reveal" onclick="clearTestTemp()" aria-label="${t('fan.clearTest')}"><svg class="i"><use href="#ri-close-line"/></svg>${revealLbl(t('fan.clearTest'))}</button>
+                            </span>
                         </div>
                     </div>
                 </div>
@@ -2190,13 +2203,19 @@ function patchFanCardInPlace(old, card) {
     // 原地局部刷新读数与实时曲线，绝不销毁 .fan-modes 与 .glass-lens，彻底消除闪烁
     old.className = card.className;
     old.dataset.mode = card.dataset.mode;
-    for (const sel of ['.fan-head', '.fan-readout', '.fan-request']) {
+    for (const sel of ['.fan-head', '.fan-readout']) {
         const o = old.querySelector(sel), n = card.querySelector(sel);
-        if (o && n && o.innerHTML !== n.innerHTML) o.innerHTML = n.innerHTML;
+        if (o && n && o.innerHTML !== n.innerHTML) o.replaceChildren(...n.childNodes);
     }
+    const oldReq = old.querySelector('.fan-request'), newReq = card.querySelector('.fan-request');
+    if (oldReq && newReq && oldReq.textContent !== newReq.textContent) oldReq.textContent = newReq.textContent;
     const oldPlot = old.querySelector('.fan-plot'), newPlot = card.querySelector('.fan-plot');
     if (oldPlot && newPlot) {
-        if (oldPlot.innerHTML !== newPlot.innerHTML) oldPlot.innerHTML = newPlot.innerHTML;
+        if (oldPlot.innerHTML !== newPlot.innerHTML) {
+            const oldSvg = oldPlot.firstElementChild, newSvg = newPlot.firstElementChild;
+            if (oldSvg && newSvg) oldSvg.replaceWith(newSvg);
+            else oldPlot.replaceChildren(...newPlot.childNodes);
+        }
     } else if (!oldPlot && newPlot) {
         old.querySelector('.fan-readout')?.after(newPlot);
     } else if (oldPlot && !newPlot) {
@@ -2242,7 +2261,7 @@ function patchFanCardInPlace(old, card) {
     }
     const oldMeta = old.querySelector('.fan-meta'), newMeta = card.querySelector('.fan-meta');
     if (oldMeta && newMeta) {
-        if (oldMeta.innerHTML !== newMeta.innerHTML) oldMeta.innerHTML = newMeta.innerHTML;
+        if (oldMeta.innerHTML !== newMeta.innerHTML) oldMeta.replaceChildren(...newMeta.childNodes);
     } else if (!oldMeta && newMeta) {
         old.append(newMeta);
     } else if (oldMeta && !newMeta) {
@@ -2307,13 +2326,19 @@ function updateFanInfo(data, dashboard = false, skipFans = null) {
         const nextSlider = card.querySelector('.fan-slider');
         if (slider && nextSlider && !nextSlider.disabled &&
             (active === slider || fanSpeedDrafts.has(fan.id))) {
-            for (const selector of ['.fan-head', '.fan-readout', '.fan-request']) {
+            for (const selector of ['.fan-head', '.fan-readout']) {
                 const o = old.querySelector(selector), n = card.querySelector(selector);
-                if (o && n) o.replaceWith(n);
+                if (o && n && o.innerHTML !== n.innerHTML) o.replaceChildren(...n.childNodes);
             }
+            const oReq = old.querySelector('.fan-request'), nReq = card.querySelector('.fan-request');
+            if (oReq && nReq && oReq.textContent !== nReq.textContent) oReq.textContent = nReq.textContent;
             const oldPlot = old.querySelector('.fan-plot'), newPlot = card.querySelector('.fan-plot');
             if (oldPlot && newPlot) {
-                if (oldPlot.innerHTML !== newPlot.innerHTML) oldPlot.innerHTML = newPlot.innerHTML;
+                if (oldPlot.innerHTML !== newPlot.innerHTML) {
+                    const oldSvg = oldPlot.firstElementChild, newSvg = newPlot.firstElementChild;
+                    if (oldSvg && newSvg) oldSvg.replaceWith(newSvg);
+                    else oldPlot.replaceChildren(...newPlot.childNodes);
+                }
             } else if (!oldPlot && newPlot) {
                 old.querySelector('.fan-readout')?.after(newPlot);
             } else if (oldPlot && !newPlot) {
@@ -5250,10 +5275,10 @@ async function refreshQuickActions() {
                             <div class="quick-action-foot"><small>${runtimeText(!rule.enabled ? 'disabled' : rule.manual_trigger ? 'manual' : 'automatic')}${rule.reference_unresolved ? ' · ' + runtimeText('referenceUnresolved') : ''}</small></div>
                             <p class="t-note" data-rule-start-status="${escapeHtml(rule.id)}" aria-live="polite" style="margin:12px 0;line-height:1.5" ${rule.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(rule.automatic_start))}</p>
                             <div class="acts quick-action-controls" onclick="event.stopPropagation()">
-                                ${rule.ssh_commands?.length ? `<span class="btn-group sm">
-                                    <button type="button" class="btn icon sm" data-quick-action="start" onclick="${cardOnClick}" title="${t('common.start')}" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg><span class="sr-only">${t('common.start')}</span></button>
-                                    <button type="button" class="btn icon sm" data-quick-action="stop" onclick="${configurationHandler('stopQuickAction',rule.id,rule.ssh_commands)}" title="${t('common.stop')}" aria-label="${t('common.stop')}"><svg class="i" aria-hidden="true"><use href="#ri-stop-line"/></svg><span class="sr-only">${t('common.stop')}</span></button>
-                                    <button type="button" class="btn icon sm" data-quick-action="log" onclick="${configurationHandler('showQuickActionLogs',rule.id,rule.ssh_commands)}" title="${t('sshPage.viewLog')}" aria-label="${t('sshPage.viewLog')}"><svg class="i" aria-hidden="true"><use href="#ri-file-list-line"/></svg><span class="sr-only">${t('sshPage.viewLog')}</span></button>
+                                ${rule.ssh_commands?.length ? `<span class="btn-group sm" title="">
+                                    <button type="button" class="btn icon sm reveal" data-quick-action="start" onclick="${cardOnClick}" title="" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${revealLbl(t('common.start'))}</button>
+                                    <button type="button" class="btn icon sm reveal" data-quick-action="stop" onclick="${configurationHandler('stopQuickAction',rule.id,rule.ssh_commands)}" title="" aria-label="${t('common.stop')}"><svg class="i" aria-hidden="true"><use href="#ri-stop-line"/></svg>${revealLbl(t('common.stop'))}</button>
+                                    <button type="button" class="btn icon sm reveal" data-quick-action="log" onclick="${configurationHandler('showQuickActionLogs',rule.id,rule.ssh_commands)}" title="" aria-label="${t('sshPage.viewLog')}"><svg class="i" aria-hidden="true"><use href="#ri-file-list-line"/></svg>${revealLbl(t('sshPage.viewLog'))}</button>
                                 </span>` : `<button type="button" class="btn sm" data-quick-action="start" onclick="${cardOnClick}" title="${t('common.start')}" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${t('common.start')}</button>`}
                             </div>
                         </div>
@@ -5347,7 +5372,7 @@ function renderServiceRuns() {
         if (!row) {
             row=document.createElement('div');row.className='grp run-card';
             const button=(action,label,icon,cls='')=>`<button type="button" class="btn sm${cls?' '+cls:''}" data-run-action="${action}"><svg class="i"><use href="#${icon}"/></svg>${label}</button>`;
-            row.innerHTML=`<div class="run-head"><div class="run-id"><div class="run-title">${escapeHtml(run.name || run.command_id)}</div><div class="run-host">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${run.port}</div></div>` +
+            row.innerHTML=`<div class="run-head"><div class="run-id"><div class="run-title">${escapeHtml(run.name || run.command_id)}</div><div class="run-host">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${escapeHtml(run.port ?? '')}</div></div>` +
                 `<div class="run-acts"><span class="btn-group sm">${button('verify',runtimeText('verifyState'),'ri-refresh-line')}${button('log',t('sshPage.viewLog'),'ri-file-list-line')}</span>${button('stop',t('common.stop'),'ri-stop-line','dg')}</div></div>` +
                 `<div class="run-meta"><span class="state" data-run-status></span><span class="t-note" data-run-time></span></div>` +
                 `<div class="t-note run-error" data-run-error></div>` +
@@ -5496,7 +5521,7 @@ async function showServiceRunLog(runId, follow = false) {
     document.getElementById('service-run-log-modal')?._close();
     const parent = document.getElementById('service-runs-modal');parent?.classList.add('hidden');
     const modal = document.createElement('div');modal.id='service-run-log-modal';modal.className='modal show';
-    modal.innerHTML = sheet(720,escapeHtml(run.name || run.command_id),`<p class="t-note runs-intro">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${run.port} · ${serviceRunText('logHint')}</p><pre class="term" data-run-log style="height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre><div data-run-log-error class="t-note" role="status" style="margin-top:8px"></div>`,
+    modal.innerHTML = sheet(720,escapeHtml(run.name || run.command_id),`<p class="t-note runs-intro">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${escapeHtml(run.port ?? '')} · ${serviceRunText('logHint')}</p><pre class="term" data-run-log style="height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre><div data-run-log-error class="t-note" role="status" style="margin-top:8px"></div>`,
         `<button type="button" class="btn lg" data-log-close>${t('common.close')}</button><button type="button" class="btn lg" data-log-refresh>${t('common.refresh')}</button><button type="button" class="btn lg primary" data-log-follow>${serviceRunText('follow')}</button>`);
     document.body.appendChild(modal);
     let timer=null, fetching=false, scrollToEndRequested=false;
@@ -15041,6 +15066,7 @@ async function saveOtaServer() {
 
 // 当前固件版本缓存 & 会话级新版本徽标状态（离线优先，不自动请求外网）
 let currentFirmwareVersion = null;
+let otaCheckSeq = 0;
 const OTA_HINT_KEY = 'ts_ota_update_hint';
 function readOtaUpdateHint() {
     try {
@@ -15058,10 +15084,14 @@ function setOtaUpdateHint(info) {
     syncSysOtaBadge();
 }
 function resetOtaCheckResult() {
+    otaCheckSeq++;
     const checkBtn = document.getElementById('ota-check-btn');
-    if (checkBtn) checkBtn.classList.add('primary');
+    if (checkBtn) {
+        setActionBtnState(checkBtn, 'idle');
+        checkBtn.classList.add('primary');
+    }
     const statusDiv = document.getElementById('ota-update-status');
-    if (statusDiv && statusDiv.classList && (statusDiv.classList.contains('has-update') || statusDiv.classList.contains('downgrade') || statusDiv.classList.contains('no-update'))) {
+    if (statusDiv && statusDiv.classList && (statusDiv.classList.contains('has-update') || statusDiv.classList.contains('downgrade') || statusDiv.classList.contains('no-update') || statusDiv.classList.contains('error') || statusDiv.style.display === 'block')) {
         statusDiv.style.display = 'none';
         statusDiv.className = 'ota-update-status';
         statusDiv.innerHTML = '';
@@ -15112,6 +15142,8 @@ async function checkForUpdates() {
     const statusDiv = document.getElementById('ota-update-status');
     const checkBtn = document.getElementById('ota-check-btn');
     if (checkBtn && checkBtn.classList && checkBtn.classList.contains('ab-pending')) return;
+    const seq = ++otaCheckSeq;
+    const isStale = () => !pageCurrent() || seq !== otaCheckSeq;
     setActionBtnState(checkBtn, 'pending');
     statusDiv.style.display = 'block';
     statusDiv.className = 'ota-update-status';
@@ -15122,7 +15154,7 @@ async function checkForUpdates() {
         try {
             console.log('Testing device connectivity to:', serverUrl);
             const testResult = await api.call('ota.test_connection', { url: serverUrl }, 'POST');
-            if (!pageCurrent()) { setActionBtnState(checkBtn, 'idle'); return; }
+            if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
             if (testResult && testResult.data) {
                 const testData = testResult.data;
                 console.log('Device connection test result:', testData);
@@ -15139,7 +15171,7 @@ async function checkForUpdates() {
                 console.log(`Device connectivity OK: DNS=${testData.dns_time_ms}ms, TCP=${testData.tcp_time_ms}ms, HTTP=${testData.http_time_ms}ms`);
             }
         } catch (testError) {
-            if (!pageCurrent()) { setActionBtnState(checkBtn, 'idle'); return; }
+            if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
             // 连接测试 API 可能不存在（旧固件），跳过测试继续检查版本
             console.warn('Device connection test skipped:', testError.message);
         }
@@ -15149,19 +15181,19 @@ async function checkForUpdates() {
         console.log('Checking for updates:', versionUrl);
         
         const response = await fetch(versionUrl).catch(() => { throw pageFailure('ota_server_unreachable'); });
-        if (!pageCurrent()) { setActionBtnState(checkBtn, 'idle'); return; }
+        if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
         if (!response.ok) {
             throw pageFailure('ota_server_http', {status: response.status});
         }
         
         const serverInfo = await response.json().catch(() => { throw pageFailure('ota_server_invalid'); });
-        if (!pageCurrent()) { setActionBtnState(checkBtn, 'idle'); return; }
+        if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
         console.log('Server version info:', serverInfo);
         
         // 获取当前版本
         if (!currentFirmwareVersion) {
             const localResult = await api.call('ota.version', null, 'GET');
-            if (!pageCurrent()) { setActionBtnState(checkBtn, 'idle'); return; }
+            if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
             if (localResult && localResult.code === 0 && localResult.data) {
                 currentFirmwareVersion = localResult.data;
             }
@@ -15240,7 +15272,7 @@ async function checkForUpdates() {
         setActionBtnState(checkBtn, 'success');
         
     } catch (error) {
-        if (!pageCurrent()) { setActionBtnState(checkBtn, 'idle'); return; }
+        if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
         checkBtn?.classList?.add('primary');
         setActionBtnState(checkBtn, 'idle');
         console.error('Check for updates failed:', error);
@@ -19699,7 +19731,8 @@ window.confirmActionImport = confirmActionImport;
         portal.classList.remove('hidden');
 
         const pRect = portal.getBoundingClientRect();
-        const spaceBelow = window.innerHeight - rect.bottom - 12;
+        const bottomInset = window.innerWidth <= 719 ? 70 : 12;
+        const spaceBelow = window.innerHeight - rect.bottom - bottomInset;
         const spaceAbove = rect.top - 12;
         let top = rect.bottom + 6;
         if (spaceBelow < Math.min(pRect.height, 220) && spaceAbove > spaceBelow) {
@@ -20007,6 +20040,7 @@ window.confirmActionImport = confirmActionImport;
         }
     });
 
+    let lastNavActiveKey = '';
     function syncLens(container, activeSel) {
         if (!container) return;
         let lens = container.querySelector(':scope > .glass-lens');
@@ -20038,6 +20072,22 @@ window.confirmActionImport = confirmActionImport;
         }
         if (lens.style.width !== w) lens.style.width = w;
         if (lens.style.transform !== tf) lens.style.transform = tf;
+        if (container.classList.contains('nav')) {
+            const navKey = (active.getAttribute('href') || '') + '|' + (document.documentElement.lang || '') + '|' + active.textContent.trim();
+            if (navKey !== lastNavActiveKey) {
+                lastNavActiveKey = navKey;
+                if (container.scrollWidth > container.clientWidth) {
+                    const left = active.offsetLeft;
+                    const right = left + active.offsetWidth;
+                    const viewLeft = container.scrollLeft;
+                    const viewRight = viewLeft + container.clientWidth;
+                    if (left < viewLeft + 8 || right > viewRight - 8) {
+                        const target = Math.max(0, left - (container.clientWidth - active.offsetWidth) / 2);
+                        container.scrollTo({ left: target, behavior: wasReady ? 'smooth' : 'auto' });
+                    }
+                }
+            }
+        }
     }
 
     let lensRaf = 0;
