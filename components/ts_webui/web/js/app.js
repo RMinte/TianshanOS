@@ -2801,7 +2801,7 @@ async function showFanCurveModal(fanId = 0) {
         <div class="grp">
             <div class="row"><div class="rl">${t('common.status')}</div><div class="rc"><span id="fan-curve-temp-current" class="t-note">--°C</span><span id="variable-bind-status" class="state">${t('fanPage.unbound')}</span></div></div>
             <div class="rows" id="temp-var-bindings-container"></div>
-            <div class="row"><div class="rl"></div><div class="rc"><button class="btn sm" onclick="addTempVarBinding()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addVariable')}</button><button class="btn sm" onclick="bindTempVariable()">${t('fanPage.bind')}</button><button class="btn sm dg" onclick="unbindTempVariable()">${t('fanPage.unbindBtn')}</button></div></div>
+            <div class="row"><div class="rl"></div><div class="rc"><span class="act-split"><span class="btn-group sm"><button class="btn sm" onclick="addTempVarBinding()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addVariable')}</button><button class="btn sm" onclick="bindTempVariable()">${t('fanPage.bind')}</button></span><button class="btn sm dg" onclick="unbindTempVariable()">${t('fanPage.unbindBtn')}</button></span></div></div>
         </div>
         <div id="temp-var-formula" class="t-note" style="display:none;margin:6px 4px 0"></div>
         <div id="temp-var-weight-warn" class="t-note warn-t" style="display:none;margin:6px 4px 0"></div>
@@ -4999,13 +4999,13 @@ function showWidgetEditPanel(widgetId) {
     modal.innerHTML = sheet(600, `${t('dataWidget.editWidget')} · ${escapeHtml(typeConfig.name || widget.type)}`, `
         ${grp(
             row(t('dataWidget.labelName'), inp('edit-label', 220, t('dataWidget.labelPlaceholder'), '', `value="${escapeHtml(widget.label)}"`)) +
-            row(t('dataWidget.icon'), inp('edit-icon', 120, t('dataWidget.iconPlaceholder') || 'emoji', '', `value="${escapeHtml(iconName)}"`)) +
-            row(t('dataWidget.color'), `<input type="color" class="field" id="edit-color" value="${widget.color || '#4dabf7'}" style="width:44px;padding:2px">`))}
+            row(t('dataWidget.icon'), inp('edit-icon', 220, t('dataWidget.iconPlaceholder') || 'emoji', 'mono', `value="${escapeHtml(iconName)}"`)) +
+            row(t('dataWidget.color'), `<input type="color" class="swi" id="edit-color" value="${widget.color || '#4dabf7'}">`))}
         ${gt(t('dataWidget.layoutWidth'))}
         ${grp(layoutRows)}
         ${widget.type !== 'log' ? gt(t('dataWidget.unit')) + grp(
             row(t('dataWidget.unit'), inp('edit-unit', 90, '%、°C、W', '', `value="${escapeHtml(widget.unit || '')}"`)) +
-            row(t('dataWidget.decimals'), num('edit-decimals', 70, widget.decimals ?? 1, 'min="0" max="4"')) +
+            row(t('dataWidget.decimals'), num('edit-decimals', 90, widget.decimals ?? 1, 'min="0" max="4"')) +
             (widget.type !== 'text' && widget.type !== 'icon' && widget.type !== 'status' ?
                 row(t('dataWidget.minValue'), num('edit-min', 90, widget.min ?? 0)) + row(t('dataWidget.maxValue'), num('edit-max', 90, widget.max ?? 100)) : '')) : ''}
         ${extraRows ? grp(extraRows, 'margin-top:8px') : ''}
@@ -5289,6 +5289,8 @@ function serviceStateLabel(data) {
     return serviceRunText('lastResult', {state: runtimeText(data.state)});
 }
 function renderServiceState(element, data = {}) {
+    const tone = serviceLampState(data).tone;
+    element.className = 'state' + (tone ? ' ' + tone : '');
     element.textContent = serviceStateLabel(data);
     element.title = data.confirmed_ms ? serviceRunText('checkedAt', {seconds: Math.floor(data.confirmed_ms / 1000)}) : serviceRunText('unverifiedHint');
 }
@@ -5305,7 +5307,7 @@ function renderServiceRuns() {
     const body = document.getElementById('service-runs-body');
     if (!body) return;
     if (!body._rows) {
-        body.innerHTML=`<p class="t-note">${serviceRunText('explanation')}</p><p class="t-note" data-runs-empty>${serviceRunText('empty')}</p><div data-runs-rows></div>`;
+        body.innerHTML=`<p class="t-note runs-intro">${serviceRunText('explanation')}</p><p class="t-note" data-runs-empty>${serviceRunText('empty')}</p><div class="runs-list" data-runs-rows></div>`;
         body._rows=new Map();
     }
     const runs=[...serviceRuns.values()].filter(run=>!body._filter||body._filter(run));
@@ -5314,13 +5316,13 @@ function renderServiceRuns() {
     for (const run of runs) {
         let row=body._rows.get(run.run_id);
         if (!row) {
-            row=document.createElement('div');row.className='grp';row.style.cssText='margin-top:12px;padding:12px';
-            const button=(action,label,icon)=>`<button type="button" class="btn sm" data-run-action="${action}"><svg class="i"><use href="#${icon}"/></svg>${label}</button>`;
-            row.innerHTML=`<div class="t-body" style="font-weight:600;overflow-wrap:anywhere">${escapeHtml(run.name || run.command_id)}</div>` +
-                `<div class="t-note mono" style="overflow-wrap:anywhere">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${run.port}</div>` +
-                `<div class="state" data-run-status style="margin-top:8px"></div><div class="t-note" data-run-time></div><div class="t-note" data-run-error></div>` +
-                `<div class="acts wrap" style="margin-top:8px">${button('verify',runtimeText('verifyState'),'ri-refresh-line')}${button('log',t('sshPage.viewLog'),'ri-file-list-line')}${button('stop',t('common.stop'),'ri-stop-line')}</div>` +
-                `<details class="run-details" style="margin-top:8px"><summary class="t-note"><svg class="i"><use href="#ri-arrow-down-line"/></svg>${serviceRunText('details')}</summary><div class="t-note mono" style="overflow-wrap:anywhere">${escapeHtml(run.run_id)} · ${escapeHtml(run.command_id)}${run.rule_id ? ' · '+escapeHtml(run.rule_id) : ''}</div></details>`;
+            row=document.createElement('div');row.className='grp run-card';
+            const button=(action,label,icon,cls='')=>`<button type="button" class="btn sm${cls?' '+cls:''}" data-run-action="${action}"><svg class="i"><use href="#${icon}"/></svg>${label}</button>`;
+            row.innerHTML=`<div class="run-head"><div class="run-id"><div class="run-title">${escapeHtml(run.name || run.command_id)}</div><div class="run-host">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${run.port}</div></div>` +
+                `<div class="run-acts"><span class="btn-group sm">${button('verify',runtimeText('verifyState'),'ri-refresh-line')}${button('log',t('sshPage.viewLog'),'ri-file-list-line')}</span>${button('stop',t('common.stop'),'ri-stop-line','dg')}</div></div>` +
+                `<div class="run-meta"><span class="state" data-run-status></span><span class="t-note" data-run-time></span></div>` +
+                `<div class="t-note run-error" data-run-error></div>` +
+                `<details class="run-details"><summary><svg class="i"><use href="#ri-arrow-down-line"/></svg>${serviceRunText('details')}</summary><div class="run-meta-code">${escapeHtml(run.run_id)} · ${escapeHtml(run.command_id)}${run.rule_id ? ' · '+escapeHtml(run.rule_id) : ''}</div></details>`;
             row.dataset.run=run.run_id;
             row.querySelectorAll('[data-run-action]').forEach(button=>button.onclick=()=>{
                 if (button.dataset.runAction==='verify') verifyServiceState(run.run_id);
@@ -5361,7 +5363,7 @@ async function stopQuickAction(ruleId, commandIds) {
 async function showServiceRuns(filter = null) {
     document.getElementById('service-runs-modal')?.remove();
     const modal = document.createElement('div');modal.id = 'service-runs-modal';modal.className = 'modal show';
-    modal.innerHTML = sheet(640, serviceRunText('title'), `<div id="service-runs-body" aria-live="polite">${t('common.loading')}</div>`,
+    modal.innerHTML = sheet(680, serviceRunText('title'), `<div id="service-runs-body" aria-live="polite">${t('common.loading')}</div>`,
         `<button type="button" class="btn lg" data-service-close>${t('common.close')}</button><button type="button" class="btn lg primary" data-service-refresh>${t('common.refresh')}</button>`);
     document.body.appendChild(modal);
     modal.querySelector('#service-runs-body')._filter=filter;
@@ -5464,7 +5466,7 @@ async function showServiceRunLog(runId, follow = false) {
     document.getElementById('service-run-log-modal')?._close();
     const parent = document.getElementById('service-runs-modal');parent?.classList.add('hidden');
     const modal = document.createElement('div');modal.id='service-run-log-modal';modal.className='modal show';
-    modal.innerHTML = sheet(720,escapeHtml(run.name || run.command_id),`<p class="t-note">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${run.port} · ${serviceRunText('logHint')}</p><pre class="term" data-run-log style="height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre><div data-run-log-error class="t-note" role="status"></div>`,
+    modal.innerHTML = sheet(720,escapeHtml(run.name || run.command_id),`<p class="t-note runs-intro">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${run.port} · ${serviceRunText('logHint')}</p><pre class="term" data-run-log style="height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre><div data-run-log-error class="t-note" role="status" style="margin-top:8px"></div>`,
         `<button type="button" class="btn lg" data-log-close>${t('common.close')}</button><button type="button" class="btn lg" data-log-refresh>${t('common.refresh')}</button><button type="button" class="btn lg primary" data-log-follow>${serviceRunText('follow')}</button>`);
     document.body.appendChild(modal);
     let timer=null, fetching=false, scrollToEndRequested=false;
@@ -8952,9 +8954,9 @@ async function loadCommandsPage() {
                 <div class="grp">
                     ${row(t('ssh.selectHost'), '<select class="field" id="cmd-host-id" style="width:220px"></select>')}
                     ${row(t('common.enable'), swc('cmd-enabled', true))}
-                    <div class="row" id="cmd-id-group"><label class="rl" for="cmd-edit-id">${t('sshPage.cmdId')} *</label><div class="rc"><input type="text" class="field" id="cmd-edit-id" placeholder="${t('ssh.cmdIdPlaceholderShort')}" title="${escapeHtml(t('sshPage.cmdIdHint'))}" oninput="validateCommandId(this)" required></div></div>
-                    <div class="row"><label class="rl" for="cmd-name">${t('common.name')} *</label><div class="rc"><input type="text" class="field" id="cmd-name" placeholder="${t('sshPage.cmdNamePlaceholder')}" required></div></div>
-                    <div class="row"><label class="rl" for="cmd-desc">${t('common.description')}</label><div class="rc"><input type="text" class="field" id="cmd-desc" placeholder="${t('sshPage.cmdDescPlaceholder')}" title="${escapeHtml(t('common.optional'))}"></div></div>
+                    <div class="row" id="cmd-id-group"><label class="rl" for="cmd-edit-id">${t('sshPage.cmdId')} *</label><div class="rc"><input type="text" class="field" id="cmd-edit-id" style="width:220px" placeholder="${t('ssh.cmdIdPlaceholderShort')}" title="${escapeHtml(t('sshPage.cmdIdHint'))}" oninput="validateCommandId(this)" required></div></div>
+                    <div class="row"><label class="rl" for="cmd-name">${t('common.name')} *</label><div class="rc"><input type="text" class="field" id="cmd-name" style="width:220px" placeholder="${t('sshPage.cmdNamePlaceholder')}" required></div></div>
+                    <div class="row"><label class="rl" for="cmd-desc">${t('common.description')}</label><div class="rc"><input type="text" class="field" id="cmd-desc" style="width:220px" placeholder="${t('sshPage.cmdDescPlaceholder')}" title="${escapeHtml(t('common.optional'))}"></div></div>
                 </div>
                 <span id="cmd-id-error" class="form-error" style="display:none"></span>
                 <div style="height:12px"></div>
@@ -10678,12 +10680,10 @@ async function loadSecurityPage() {
             <!-- 配置包：导出弹窗（仅 Developer 可用） -->
             <div class="modal hidden" id="pack-export-modal">${sheet(760, t('securityPage.configPackExport'), `
                 ${gt(t('securityPage.packExportPick'))}
-                ${grp(row(t('securityPage.dirShort'), `<input type="text" class="field mono" id="pack-export-browse-path" value="/sdcard/config" readonly style="width:200px"><button class="btn sm" onclick="packExportBrowseUp()">${t('files.parentFolder')}</button><button class="btn icon sm" onclick="packExportBrowseRefresh()" title="${escapeHtml(t('common.refresh'))}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>`))}
+                ${grp(row(t('securityPage.dirShort'), `<input type="text" class="field mono" id="pack-export-browse-path" value="/sdcard/config" readonly style="width:200px"><span class="btn-group sm"><button class="btn sm" onclick="packExportBrowseUp()">${t('files.parentFolder')}</button><button class="btn icon sm" onclick="packExportBrowseRefresh()" title="${escapeHtml(t('common.refresh'))}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button></span>`))}
                 <div class="grp" id="pack-export-file-list" style="margin-top:8px;max-height:180px;overflow-y:auto"><div class="row"><div class="rl t-note">${t('common.loading')}</div></div></div>
                 <div class="acts" style="margin-top:8px">
-                    <button class="btn sm" onclick="packExportSelectAll()">${t('common.selectAll')}</button>
-                    <button class="btn sm" onclick="packExportDeselectAll()">${t('common.deselectAll')}</button>
-                    <button class="btn sm" onclick="packExportSelectDir()">${t('securityPage.selectDirectory')}</button>
+                    <span class="btn-group sm"><button class="btn sm" onclick="packExportSelectAll()">${t('common.selectAll')}</button><button class="btn sm" onclick="packExportDeselectAll()">${t('common.deselectAll')}</button><button class="btn sm" onclick="packExportSelectDir()">${t('securityPage.selectDirectory')}</button></span>
                 </div>
                 <div id="pack-export-selected" class="result-box" style="margin-top:8px;display:none;white-space:pre-wrap"><span id="pack-export-selected-file"></span></div>
                 ${gt(t('securityPage.configPackInfo'))}
@@ -17021,8 +17021,9 @@ function updateShutdownSettingsControls(owner) {
 }
 
 function fillShutdownSettings(owner, config) {
-    owner.modal.querySelector('#ss-low-voltage').value = config.low_threshold;
-    owner.modal.querySelector('#ss-recovery-voltage').value = config.recovery_threshold;
+    const roundVolt = v => Number.isFinite(Number(v)) ? Number(Number(v).toFixed(2)) : v;
+    owner.modal.querySelector('#ss-low-voltage').value = roundVolt(config.low_threshold);
+    owner.modal.querySelector('#ss-recovery-voltage').value = roundVolt(config.recovery_threshold);
     owner.modal.querySelector('#ss-shutdown-delay').value = config.shutdown_delay;
     owner.modal.querySelector('#ss-recovery-hold').value = config.recovery_hold;
     owner.modal.querySelector('#ss-fan-stop-delay').value = config.fan_stop_delay;
