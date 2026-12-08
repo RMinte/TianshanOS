@@ -5975,7 +5975,7 @@ function generateLedModalContent(device, type) {
             gt(t('ledPage.ccAdjust')) +
             grp(ccRow('Gamma', 'cc-gamma', 10, 400, t('ledPage.ccGammaNote')) + ccRow(t('ledPage.ccBrightness'), 'cc-brightness', 0, 200, t('ledPage.ccBrightnessNote')) + ccRow(t('ledPage.ccSaturation'), 'cc-saturation', 0, 200, t('ledPage.ccSaturationNote'))) +
             gt(t('ledPage.ccBackup')) +
-            grp(row(t('ledPage.ccConfigFile'), `<button class="btn sm" onclick="ccExport()" title="${t('ledPage.ccExportTip')}">${t('ledPage.ccExportSd')}</button><button class="btn sm" onclick="ccImport()" title="${t('ledPage.ccImportTip')}">${t('ledPage.ccImportSd')}</button>`));
+            grp(row(t('ledPage.ccConfigFile'), `<span class="btn-group sm"><button class="btn sm" onclick="ccExport()" title="${t('ledPage.ccExportTip')}">${t('ledPage.ccExportSd')}</button><button class="btn sm" onclick="ccImport()" title="${t('ledPage.ccImportTip')}">${t('ledPage.ccImportSd')}</button></span>`));
         return [body, `<button class="btn lg" onclick="resetColorCorrection()">${t('ledPage.ccReset')}</button><button class="btn lg primary" onclick="applyColorCorrection()">${t('ledPage.ccApply')}</button>`];
     }
     return [`<div class="t-note">${t('ledPage.unknownType')}</div>`, ''];
