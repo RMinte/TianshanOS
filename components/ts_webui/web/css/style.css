@@ -241,6 +241,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .stat>div:first-child{border-left:0;padding-left:0}
 .term{background:#1c1d28;border-radius:var(--r-card);color:#e6e6ef;font:13px/20px var(--mono);padding:16px}
 .sec-h{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 12px;min-height:var(--h-sm)}
+.page>.sec-h:first-child,.page>div:first-child>.sec-h:first-child{margin-top:0}
 .gt{font-size:13px;line-height:18px;color:var(--ink-2);margin:18px 4px 6px}
 .gt:first-child{margin-top:0}
 .grp{background:var(--panel-2);border:1px solid rgba(15,28,48,.055);border-radius:var(--r-inner);padding:0 16px}
@@ -360,10 +361,12 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
    900px + 40px panel padding + 16px gap + 340px fan = 1296px. */
 @container system-page (min-width:636px){.qa-grid,.dw-grid{--device-columns:2;--widget-medium-span:2;--widget-large-span:2}}
 @container system-page (min-width:1296px){.qa-grid,.dw-grid{--device-columns:3;--widget-large-span:3}}
-.dw-ring{display:grid;place-items:center;width:100%;min-height:64px;margin:8px 0 2px}
+.dw-ring{display:grid;place-items:center;width:100%;min-height:76px;margin:8px 0 2px}
 .dw-ring>svg,.dw-ring-value{grid-area:1/1}
-.dw-ring>svg{max-width:100%}
-.dw-ring-value{z-index:1;width:100%;min-width:0;text-align:center;font-size:14px;line-height:20px;font-weight:500;overflow-wrap:anywhere}
+.dw-ring>svg{width:76px;height:76px;max-width:100%}
+.dw-ring.dw-gauge{min-height:52px}
+.dw-ring.dw-gauge>svg{width:76px;height:46px}
+.dw-ring-value{z-index:1;max-width:58px;min-width:0;text-align:center;font-size:11.5px;line-height:14px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .dw-gauge{min-height:44px;align-items:end}
 .bigrow.w32{margin:10px 0 0}
 .dw-card .bigrow{flex-wrap:wrap;max-width:100%}
@@ -655,10 +658,26 @@ textarea.field{height:auto;padding:8px 12px;width:100%;resize:vertical}textarea.
 .mgrid.t-note{padding-bottom:8px}
 .mgrid.t-body{padding:10px 0;border-top:1px solid var(--hair)}
 .mtable-wrap{overflow-x:auto}
-.mtable{width:100%;border-collapse:collapse;font-size:14px}
-.mtable th{font-size:12px;line-height:16px;font-weight:400;color:var(--ink-3);text-align:left;padding:0 12px 8px 0;white-space:nowrap}
-.mtable td{padding:10px 12px 10px 0;border-top:1px solid var(--hair);font-variant-numeric:tabular-nums}
-.mtable th.sortable{cursor:default}
+.mtable{width:100%;border-collapse:collapse;font-size:13px}
+.mtable th{font-size:12px;line-height:16px;font-weight:400;color:var(--ink-3);text-align:left;padding:0 10px 8px 0;white-space:nowrap}
+.mtable th.num-col,.mtable td.num-col{text-align:right;white-space:nowrap}
+.mtable th.ctr-col,.mtable td.ctr-col{text-align:center;white-space:nowrap;padding-right:10px}
+.mtable td{padding:8px 10px 8px 0;border-top:1px solid var(--hair);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mtable td.mono{max-width:140px;overflow:hidden;text-overflow:ellipsis}
+.mtable th.sortable{cursor:pointer}
+.mtable .num-cell{display:inline-flex;align-items:center;justify-content:flex-end;gap:5px;white-space:nowrap}
+.mtable .num-cell.warn{color:var(--warn);font-weight:600}
+.mtable .num-cell.bad{color:var(--bad);font-weight:600}
+.mtable .num-lamp{width:6px;height:6px;border-radius:50%;flex:none;background:transparent}
+.mtable .num-cell.warn .num-lamp{background:var(--warn-dot)}
+.mtable .num-cell.bad .num-lamp{background:var(--bad-dot)}
+.task-legend{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin:0 0 10px;font-size:12px;line-height:16px;color:var(--ink-2)}
+.task-legend-item{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.task-lamp{display:inline-block;width:8px;height:8px;border-radius:50%;background:#9ca3af;vertical-align:middle;flex:none}
+.task-lamp.ok{background:var(--ok-dot);box-shadow:0 0 0 2px rgba(52,199,89,.16)}
+.task-lamp.ready{background:var(--accent);box-shadow:0 0 0 2px rgba(0,122,255,.14)}
+.task-lamp.warn{background:var(--warn-dot);box-shadow:0 0 0 2px rgba(255,149,0,.15)}
+.task-lamp.bad{background:var(--bad-dot);box-shadow:0 0 0 2px rgba(255,59,48,.16)}
 .logv{height:200px;font-size:12px;line-height:18px;overflow-y:auto}
 .lpmu-log{margin-top:16px}
 .lpmu-log[open]{padding-bottom:16px}

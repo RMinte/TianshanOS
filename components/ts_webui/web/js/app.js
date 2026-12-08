@@ -1307,8 +1307,10 @@ async function loadSystemPage() {
                 <div class="card-h">
                     <span class="t-section">${t('led.title')}</span>
                     <div class="acts">
-                        <button type="button" class="btn sm icon led-refresh-btn" onclick="refreshSystemLeds()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
-                        <button class="btn sm system-led-cc-btn" id="system-led-cc-btn" onclick="openLedModal('matrix', 'colorcorrection')" style="display:none"><svg class="i"><use href="#ri-contrast-line"/></svg>${t('ledPage.colorCorrectionTitle')}</button>
+                        <span class="btn-group sm">
+                            <button type="button" class="btn sm icon led-refresh-btn" onclick="refreshSystemLeds()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                            <button class="btn sm system-led-cc-btn" id="system-led-cc-btn" onclick="openLedModal('matrix', 'colorcorrection')" style="display:none"><svg class="i"><use href="#ri-contrast-line"/></svg>${t('ledPage.colorCorrectionTitle')}</button>
+                        </span>
                         <button class="btn sm dg" onclick="allLedsOff()">${t('led.allOff')}</button>
                     </div>
                 </div>
@@ -5789,9 +5791,11 @@ function generateLedDeviceCard(dev) {
             </div>
             <hr class="sep">
             <div class="led-f">
-                <button class="btn sm icon led-power-btn ${isOn ? 'on' : ''}" id="toggle-${dev.name}" onclick="toggleLed('${dev.name}')" title="${powerTitle}" aria-label="${powerTitle}"><svg class="i power-icon"><use href="#ri-lightbulb-line"/></svg></button>
-                ${icoBtn('ri-play-line', t('ledPage.moreEffects'), `openLedModal('${dev.name}', 'effect')`, 'led-quick-effect')}
-                ${matrixBtns}
+                <span class="btn-group sm">
+                    <button class="btn sm icon led-power-btn ${isOn ? 'on' : ''}" id="toggle-${dev.name}" onclick="toggleLed('${dev.name}')" title="${powerTitle}" aria-label="${powerTitle}"><svg class="i power-icon"><use href="#ri-lightbulb-line"/></svg></button>
+                    ${icoBtn('ri-play-line', t('ledPage.moreEffects'), `openLedModal('${dev.name}', 'effect')`, 'led-quick-effect')}
+                    ${matrixBtns}
+                </span>
                 <span style="flex:1"></span>
                 ${icoBtn('ri-save-line', t('led.saveConfig'), `saveLedConfig('${dev.name}')`)}
             </div>
@@ -10877,9 +10881,11 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
                     <div><span class="tag">HTTPS</span> ${escapeHtml(comment)}</div>
                     <div>-</div>
                     <div>${t('common.no')}</div>
-                    <div class="act">
-                        <button class="btn sm" onclick="showCertCSRModal()" title="${t('securityPage.generateCsrTitle')}"><svg class="i"><use href="#ri-file-text-line"/></svg>CSR</button>
-                        <button class="btn sm" onclick="showCertViewModal()" ${hasCert ? '' : 'disabled'} title="${t('securityPage.viewCert')}"><svg class="i"><use href="#ri-eye-line"/></svg>${t('securityPage.cert')}</button>
+                    <div class="act act-split">
+                        <span class="btn-group sm">
+                            <button class="btn sm" onclick="showCertCSRModal()" title="${t('securityPage.generateCsrTitle')}"><svg class="i"><use href="#ri-file-text-line"/></svg>CSR</button>
+                            <button class="btn sm" onclick="showCertViewModal()" ${hasCert ? '' : 'disabled'} title="${t('securityPage.viewCert')}"><svg class="i"><use href="#ri-eye-line"/></svg>${t('securityPage.cert')}</button>
+                        </span>
                         <button class="btn sm dg" onclick="deleteCertCredentials()" title="${t('securityPage.deleteHttpsKeyAndCert')}">${t('common.delete')}</button>
                     </div>
                 </div>
@@ -15001,17 +15007,18 @@ function renderTaskRows(tasks, formatBytes) {
         const usagePct = task.stack_usage_pct;
         const hwmState = hwm < 256 ? 'bad' : hwm < 512 ? 'warn' : '';
         const usageState = usagePct >= 90 ? 'bad' : usagePct >= 75 ? 'warn' : '';
-        const stateCls = { 'Running': 'ok', 'Blocked': 'warn', 'Deleted': 'bad' }[task.state] || '';
+        const lampCls = { 'Running': 'ok', 'Ready': 'ready', 'Blocked': 'warn', 'Deleted': 'bad' }[task.state] || '';
+        const stLabel = escapeHtml(userStateLabel(task.state));
         return `
         <tr>
-            <td class="mono">${task.name}</td>
-            <td>${alloc != null ? formatBytes(alloc) : '-'}</td>
-            <td>${used != null ? formatBytes(used) : '-'}</td>
-            <td>${hwmState ? `<span class="state ${hwmState}" style="font-size:inherit;font-weight:500">${formatBytes(hwm)}</span>` : `<span style="font-weight:500">${formatBytes(hwm)}</span>`}</td>
-            <td>${usageState ? `<span class="state ${usageState}" style="font-size:inherit">${usagePct}%</span>` : (usagePct != null ? `${usagePct}%` : '-')}</td>
-            <td>${task.priority}</td>
-            <td><span class="state ${stateCls}" style="font-size:inherit">${userStateLabel(task.state)}</span></td>
-            ${task.cpu_percent !== undefined ? `<td>${task.cpu_percent}%</td>` : ''}
+            <td class="mono" title="${escapeHtml(task.name)}">${escapeHtml(task.name)}</td>
+            <td class="num-col">${alloc != null ? formatBytes(alloc) : '-'}</td>
+            <td class="num-col">${used != null ? formatBytes(used) : '-'}</td>
+            <td class="num-col"><span class="num-cell${hwmState ? ' ' + hwmState : ''}"><span>${formatBytes(hwm)}</span><span class="num-lamp" aria-hidden="true"></span></span></td>
+            <td class="num-col"><span class="num-cell${usageState ? ' ' + usageState : ''}"><span>${usagePct != null ? `${usagePct}%` : '-'}</span><span class="num-lamp" aria-hidden="true"></span></span></td>
+            <td class="num-col">${task.priority}</td>
+            <td class="ctr-col"><span class="task-lamp${lampCls ? ' ' + lampCls : ''}" title="${stLabel}" aria-label="${stLabel}"></span></td>
+            ${task.cpu_percent !== undefined ? `<td class="num-col">${task.cpu_percent}%</td>` : ''}
         </tr>
         `;
     }).join('');
@@ -15207,16 +15214,23 @@ async function refreshMemoryDetail() {
                 [t('memoryPage.namespaceCount'), nvs.namespace_count], [t('memoryPage.usagePercent'), nvs.used_percent + '%']])}`) : ''}
             ${tipsHtml}
             ${data.tasks && data.tasks.length > 0 ? sect(t('memoryPage.taskStackUsage') + ' (' + t('memoryPage.taskCountLabel', { count: data.tasks.length }) + ')', `
+                <div class="task-legend" aria-label="${t('memoryPage.state')}">
+                    <span class="task-legend-item"><span class="task-lamp ok"></span>${escapeHtml(userStateLabel('Running'))}</span>
+                    <span class="task-legend-item"><span class="task-lamp ready"></span>${escapeHtml(userStateLabel('Ready'))}</span>
+                    <span class="task-legend-item"><span class="task-lamp warn"></span>${escapeHtml(userStateLabel('Blocked'))}</span>
+                    <span class="task-legend-item"><span class="task-lamp"></span>${escapeHtml(userStateLabel('Suspended'))}</span>
+                    <span class="task-legend-item"><span class="task-lamp bad"></span>${escapeHtml(userStateLabel('Deleted'))}</span>
+                </div>
                 <div class="mtable-wrap"><table class="mtable" id="task-memory-table">
                     <thead><tr>
                         <th>${t('memoryPage.taskName')}</th>
-                        <th data-sort="stack_alloc" class="sortable">${t('memoryPage.allocStack')} ⇅</th>
-                        <th data-sort="stack_used" class="sortable">${t('memoryPage.usedStack')} ⇅</th>
-                        <th data-sort="stack_hwm" class="sortable">${t('memoryPage.remainStack')} ⇅</th>
-                        <th data-sort="stack_usage_pct" class="sortable">${t('memoryPage.usage')} ⇅</th>
-                        <th data-sort="priority" class="sortable">${t('memoryPage.priority')} ⇅</th>
-                        <th data-sort="state" class="sortable">${t('memoryPage.state')} ⇅</th>
-                        ${data.tasks[0]?.cpu_percent !== undefined ? '<th data-sort="cpu_percent" class="sortable">' + t('memoryPage.cpu') + ' ⇅</th>' : ''}
+                        <th data-sort="stack_alloc" class="sortable num-col">${t('memoryPage.allocStack')} ⇅</th>
+                        <th data-sort="stack_used" class="sortable num-col">${t('memoryPage.usedStack')} ⇅</th>
+                        <th data-sort="stack_hwm" class="sortable num-col">${t('memoryPage.remainStack')} ⇅</th>
+                        <th data-sort="stack_usage_pct" class="sortable num-col">${t('memoryPage.usage')} ⇅</th>
+                        <th data-sort="priority" class="sortable num-col">${t('memoryPage.priority')} ⇅</th>
+                        <th data-sort="state" class="sortable ctr-col">${t('memoryPage.state')} ⇅</th>
+                        ${data.tasks[0]?.cpu_percent !== undefined ? '<th data-sort="cpu_percent" class="sortable num-col">' + t('memoryPage.cpu') + ' ⇅</th>' : ''}
                     </tr></thead>
                     <tbody id="task-table-body">${renderTaskRows(data.tasks, formatBytes)}</tbody>
                 </table></div>
