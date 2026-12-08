@@ -247,9 +247,9 @@ code,pre,kbd,samp{font-family:var(--mono)}
 input[type=number]{-moz-appearance:textfield;appearance:textfield}
 input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .mono{font-family:var(--mono);font-size:13px}
-.seg{position:relative;display:inline-flex;align-items:center;max-width:100%;height:var(--h-sm);padding:3px;border-radius:999px;background-color:rgba(15,28,48,.055);background-image:linear-gradient(180deg,rgba(15,28,48,.068) 0%,rgba(15,28,48,.045) 100%);border:1px solid rgba(15,28,48,.065);box-shadow:inset 0 1.5px 3px rgba(15,28,48,.07),inset 0 -1px 0 rgba(255,255,255,.85);gap:0;isolation:isolate}
+.seg{position:relative;display:inline-flex;align-items:center;max-width:100%;min-height:var(--h-sm);height:auto;padding:3px;border-radius:999px;background-color:rgba(15,28,48,.055);background-image:linear-gradient(180deg,rgba(15,28,48,.068) 0%,rgba(15,28,48,.045) 100%);border:1px solid rgba(15,28,48,.065);box-shadow:inset 0 1.5px 3px rgba(15,28,48,.07),inset 0 -1px 0 rgba(255,255,255,.85);gap:0;isolation:isolate}
 .page-files>.between .seg{background:rgba(255,255,255,.36);border-color:rgba(255,255,255,.64);box-shadow:inset 0 1px 2px rgba(15,28,48,.06),0 2px 10px rgba(20,40,68,.06);-webkit-backdrop-filter:blur(10px) saturate(1.22);backdrop-filter:blur(10px) saturate(1.22)}
-.seg .glass-lens{position:absolute;top:2px;left:0;height:calc(100% - 4px);border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.98) 0%,rgba(246,249,254,.88) 100%);border:1px solid rgba(255,255,255,.95);box-shadow:inset 0 1.5px 0 #fff,inset 0 -1px 0 rgba(15,28,48,.04),0 2px 10px rgba(20,40,68,.11),0 .5px 2px rgba(20,40,68,.08);pointer-events:none;z-index:0;opacity:0;transition:transform .36s var(--spring-bounce),width .30s var(--spring),opacity .14s ease}
+.seg .glass-lens{position:absolute;top:0;left:0;border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.98) 0%,rgba(246,249,254,.88) 100%);border:1px solid rgba(255,255,255,.95);box-shadow:inset 0 1.5px 0 #fff,inset 0 -1px 0 rgba(15,28,48,.04),0 2px 10px rgba(20,40,68,.11),0 .5px 2px rgba(20,40,68,.08);pointer-events:none;z-index:0;opacity:0;transition:transform .36s var(--spring-bounce),width .30s var(--spring),height .30s var(--spring),opacity .14s ease}
 .seg .glass-lens.ready{opacity:1}
 .seg button{position:relative;z-index:1;min-width:0;height:24px;padding:0 13px;border:0;border-radius:999px;background:transparent;font:500 13px/1 var(--font);color:var(--ink-2);transition:color .18s ease}
 .seg button:hover:not(:disabled){color:var(--ink)}
@@ -257,7 +257,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .seg:not(.has-lens) button.on{background:linear-gradient(180deg,rgba(255,255,255,.98) 0%,rgba(246,249,254,.88) 100%);box-shadow:inset 0 1.5px 0 #fff,0 2px 8px rgba(20,40,68,.10),0 0 0 .5px rgba(20,40,68,.06)}
 .seg.full{display:flex;width:100%}
 .seg.full button{flex:1;padding:0 6px}
-.seg.fan-modes{height:36px}
+.seg.fan-modes{min-height:36px;height:auto}
 .seg.fan-modes button{height:28px}
 .bar{height:6px;border-radius:999px;background:var(--fill-2);overflow:hidden}
 .bar>i{display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width .32s var(--spring)}
@@ -974,8 +974,9 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .net-lpmu{gap:12px}
 .net-lpmu-status{flex-basis:100%}
 .led-f{flex-wrap:wrap}
-.seg.full:not(.fan-modes):has(>button:nth-child(4)){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr}
-.seg.full:not(.fan-modes):has(>button:nth-child(4)) button{min-height:34px;padding:5px 8px}
+.seg.full:not(.fan-modes):has(>button:nth-of-type(4)){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr;gap:3px;border-radius:14px}
+.seg.full:not(.fan-modes):has(>button:nth-of-type(4)) button,.seg.full:not(.fan-modes):has(>button:nth-of-type(4))>.glass-lens{border-radius:10px}
+.seg.full:not(.fan-modes):has(>button:nth-of-type(4)) button{min-height:34px;padding:5px 8px}
 .seg button{height:auto;min-height:28px;line-height:18px;padding:5px 8px;white-space:normal}
 .fans-grid>.fan-card:not(:only-child){padding-inline:12px}
 .seg.fan-modes button{padding-inline:2px;white-space:nowrap}
