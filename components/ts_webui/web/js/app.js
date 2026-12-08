@@ -1111,6 +1111,7 @@ const pwHtml = (nameKey, status) => `<span class="pw-dot" aria-hidden="true"></s
 const ic = (name, cls = '') => `<svg class="i${cls ? ' ' + cls : ''}"><use href="#${name}"/></svg>`;
 const iconize = html => String(html ?? '').replace(/<i class=(["'])(ri-[\w-]+)\1><\/i>/g, (m, q, n) => ic(n));
 const icoBtn = (icon, title, onclick, cls = '', dis = false) => `<button class="btn icon sm ${cls}" onclick="${onclick}" title="${title}" aria-label="${title}"${dis ? ' disabled' : ''}><svg class="i"><use href="#${icon}"/></svg></button>`;
+const revealLbl = text => `<span class="btn-lbl" aria-hidden="true"><span>${escapeHtml(text)}</span></span>`;
 // 模板片段：与设计稿的键值行一一对应
 const kvRow = (label, value = '-', id = '') => `<div class="kv"><span>${label}</span><span${id ? ` id="${id}"` : ''}>${value}</span></div>`;
 
@@ -1233,7 +1234,7 @@ async function loadSystemPage() {
                         <span class="t-section">${t('system.networkTime')}</span>
                         <div class="acts">
                             <button type="button" class="btn sm" onclick="showTimezoneModal()" title="${escapeHtml(t('system.timeSettingsTitle'))}"><svg class="i"><use href="#ri-time-line"/></svg>${t('system.clockSync')}</button>
-                            <button type="button" class="btn sm" onclick="router.navigate('/ota')"><svg class="i"><use href="#ri-upload-line"/></svg>${t('nav.ota')}</button>
+                            <button id="sys-ota-btn" type="button" class="btn sm" onclick="router.navigate('/ota')"><svg class="i"><use href="#ri-upload-line"/></svg>${t('nav.ota')}</button>
                         </div>
                     </div>
                     <div class="cols sys-net-cols">
@@ -1278,7 +1279,7 @@ async function loadSystemPage() {
                         <span class="t-section">${t('fan.title')}</span>
                         <div class="acts">
                             <span class="btn-group sm">
-                                <button type="button" class="btn sm icon fan-refresh-btn" onclick="refreshFans()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                                <button type="button" class="btn sm icon reveal fan-refresh-btn" onclick="refreshFans()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                                 <button type="button" class="btn sm" onclick="showFanCurveModal()"><svg class="i"><use href="#ri-line-chart-line"/></svg>${t('fan.curve')}</button>
                             </span>
                         </div>
@@ -1303,7 +1304,7 @@ async function loadSystemPage() {
                     <span class="t-section">${t('led.title')}</span>
                     <div class="acts">
                         <span class="btn-group sm">
-                            <button type="button" class="btn sm icon led-refresh-btn" onclick="refreshSystemLeds()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                            <button type="button" class="btn sm icon reveal led-refresh-btn" onclick="refreshSystemLeds()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                             <button class="btn sm system-led-cc-btn" id="system-led-cc-btn" onclick="openLedModal('matrix', 'colorcorrection')" style="display:none"><svg class="i"><use href="#ri-contrast-line"/></svg>${t('ledPage.colorCorrectionTitle')}</button>
                         </span>
                         <button class="btn sm dg" onclick="allLedsOff()">${t('led.allOff')}</button>
@@ -1319,6 +1320,7 @@ async function loadSystemPage() {
     `;
 
     mountPageModals(content);
+    syncSysOtaBadge();
 
     // 初始加载（不含快捷操作，避免 ssh.commands.list 慢响应阻塞）
     await refreshSystemPageOnce();
@@ -1822,6 +1824,7 @@ function updateSystemInfo(data) {
     const verEl = document.getElementById('sys-version');
     verEl.textContent = data.app?.version || '-';
     verEl.title = verEl.textContent;
+    syncSysOtaBadge(data.app?.version);
     document.getElementById('sys-idf').textContent = data.app?.idf_version || '-';
     const compileEl = document.getElementById('sys-compile');
     compileEl.textContent = ((data.app?.compile_date || '') + ' ' + (data.app?.compile_time || '')).trim();
@@ -2824,7 +2827,7 @@ async function showFanCurveModal(fanId = 0) {
         <div id="temp-source-hint" class="t-note" style="margin:6px 4px 0">${t('fanPage.selectVariableWeightHint')}</div>
         </div>
         <div data-fan-curve-controls>
-        <div class="sec-h" style="margin:18px 4px 6px"><span class="t-label">${t('fanPage.curveNodes')}</span><span class="acts"><span class="btn-group sm"><button class="btn icon sm" onclick="importFanCurveConfig()" title="${t('fan.importConfig')}" aria-label="${t('fan.importConfig')}"><svg class="i"><use href="#ri-upload-line"/></svg></button><button class="btn icon sm" onclick="exportFanCurveConfig()" title="${t('fan.exportConfig')}" aria-label="${t('fan.exportConfig')}"><svg class="i"><use href="#ri-download-line"/></svg></button></span><button class="btn sm" onclick="addCurvePoint()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addNode')}</button></span></div>
+        <div class="sec-h" style="margin:18px 4px 6px"><span class="t-label">${t('fanPage.curveNodes')}</span><span class="acts"><span class="btn-group sm"><button class="btn icon sm reveal" onclick="importFanCurveConfig()" aria-label="${t('fan.importConfig')}"><svg class="i"><use href="#ri-upload-line"/></svg>${revealLbl(t('common.import'))}</button><button class="btn icon sm reveal" onclick="exportFanCurveConfig()" aria-label="${t('fan.exportConfig')}"><svg class="i"><use href="#ri-download-line"/></svg>${revealLbl(t('common.export'))}</button></span><button class="btn sm" onclick="addCurvePoint()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addNode')}</button></span></div>
         <div class="grp" id="fan-curve-points">${renderCurvePoints()}</div>
         <div class="t-note" style="margin:6px 4px 0">${t('fanPage.curveHint')}</div>
         ${gt(t('fanPage.curvePreview'))}
@@ -5246,9 +5249,9 @@ async function refreshQuickActions() {
                             <p class="t-note" data-rule-start-status="${escapeHtml(rule.id)}" aria-live="polite" style="margin:12px 0;line-height:1.5" ${rule.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(rule.automatic_start))}</p>
                             <div class="acts quick-action-controls" onclick="event.stopPropagation()">
                                 ${rule.ssh_commands?.length ? `<span class="btn-group sm">
-                                    <button type="button" class="btn icon sm" data-quick-action="start" onclick="${cardOnClick}" title="${t('common.start')}" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg></button>
-                                    <button type="button" class="btn icon sm" data-quick-action="stop" onclick="${configurationHandler('stopQuickAction',rule.id,rule.ssh_commands)}" title="${t('common.stop')}" aria-label="${t('common.stop')}"><svg class="i" aria-hidden="true"><use href="#ri-stop-line"/></svg></button>
-                                    <button type="button" class="btn icon sm" data-quick-action="log" onclick="${configurationHandler('showQuickActionLogs',rule.id,rule.ssh_commands)}" title="${t('sshPage.viewLog')}" aria-label="${t('sshPage.viewLog')}"><svg class="i" aria-hidden="true"><use href="#ri-file-list-line"/></svg></button>
+                                    <button type="button" class="btn icon sm reveal" data-quick-action="start" onclick="${cardOnClick}" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${revealLbl(t('common.start'))}</button>
+                                    <button type="button" class="btn icon sm reveal" data-quick-action="stop" onclick="${configurationHandler('stopQuickAction',rule.id,rule.ssh_commands)}" aria-label="${t('common.stop')}"><svg class="i" aria-hidden="true"><use href="#ri-stop-line"/></svg>${revealLbl(t('common.stop'))}</button>
+                                    <button type="button" class="btn icon sm reveal" data-quick-action="log" onclick="${configurationHandler('showQuickActionLogs',rule.id,rule.ssh_commands)}" aria-label="${t('sshPage.viewLog')}"><svg class="i" aria-hidden="true"><use href="#ri-file-list-line"/></svg>${revealLbl(t('sshPage.viewLog'))}</button>
                                 </span>` : `<button type="button" class="btn sm" data-quick-action="start" onclick="${cardOnClick}" title="${t('common.start')}" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${t('common.start')}</button>`}
                             </div>
                         </div>
@@ -7138,7 +7141,7 @@ async function loadNetworkPage() {
             
             <!-- DHCP 客户端 -->
             <div class="modal hidden" id="dhcp-clients-section">${sheet(560, t('networkPage.dhcpClients'), `
-                <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="t-label">${t('networkPage.ifaceLabel')}</span><select id="dhcp-iface-select" class="field sm" style="width:140px" onchange="loadDhcpClients()"><option value="ap">WiFi AP</option><option value="eth">Ethernet</option></select><button class="btn icon sm" onclick="loadDhcpClients()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button></div>
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="t-label">${t('networkPage.ifaceLabel')}</span><select id="dhcp-iface-select" class="field sm" style="width:140px" onchange="loadDhcpClients()"><option value="ap">WiFi AP</option><option value="eth">Ethernet</option></select><button class="btn icon sm reveal" onclick="loadDhcpClients()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button></div>
                 <div class="card data-table cols-dhcp" style="padding:0;background:var(--fill)"><div class="tr th cols-dhcp"><div>MAC</div><div>IP</div><div>${t('networkPage.hostname')}</div></div><div class="table-body" id="dhcp-clients-results"></div></div>`,
                 `<button class="btn lg primary" onclick="hideDhcpClients()">${t('common.close')}</button>`, 'hideDhcpClients()')}</div>
             
@@ -8014,7 +8017,7 @@ async function loadFilesPage() {
                         <button class="btn sm" onclick="showUploadDialog()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('files.uploadFiles')}</button>
                         <button class="btn sm" onclick="showNewFolderDialog()"><svg class="i"><use href="#ri-folder-add-line"/></svg>${t('files.newFolder')}</button>
                     </span>
-                    <button type="button" class="btn icon sm files-refresh-btn" onclick="refreshFilesPage()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                    <button type="button" class="btn icon sm reveal files-refresh-btn" onclick="refreshFilesPage()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                 </div>
             </div>
 
@@ -14222,6 +14225,7 @@ async function loadOtaData() {
             document.getElementById('ota-version-meta').textContent = 
                 `${v.project || 'TianshanOS'} · ${v.compile_date || ''} ${v.compile_time || ''} · IDF ${v.idf_version || ''}`;
             currentFirmwareVersion = v;
+            syncSysOtaBadge(v.version);
         }
         
         // 3. 加载分区信息
@@ -14248,18 +14252,17 @@ function displayPartitionsCompact(data) {
     const addr = p => '0x' + p.address.toString(16).toUpperCase().padStart(8, '0');
     const tile = (p, stateHtml, version, action, desc) => `
         <div class="w-tile partition-card">
-            <div class="between"><span class="mono" style="font-weight:600">${p.label}</span>${stateHtml}</div>
-            <div class="t-body" style="font-weight:500">${version}</div>
-            <div class="t-note num">${addr(p)} · ${formatSize(p.size)}</div>
-            ${action}
-            <div class="t-note" style="text-align:center">${desc}</div>
+            <div class="part-head"><span class="part-name">${escapeHtml(p.label)}</span>${stateHtml}</div>
+            <div class="part-ver">${escapeHtml(version)}</div>
+            <div class="part-meta">${addr(p)} · ${formatSize(p.size)}</div>
+            <div class="part-foot"><div class="part-foot-inner"><span class="part-foot-desc">${desc}</span>${action}</div></div>
         </div>`;
 
     // 运行中的分区
     if (data.running) {
         const p = data.running;
         html += tile(p, `<span class="state ok">${t('ota.partitionRunning')}</span>`, p.version || '—',
-            `<button class="btn" style="width:100%" onclick="validateOta()">${t('ota.markValid')}</button>`, t('ota.disableRollbackDesc'));
+            `<button class="btn sm" onclick="validateOta()">${t('ota.markValid')}</button>`, t('ota.disableRollbackDesc'));
     }
     
     // 备用分区
@@ -14269,7 +14272,7 @@ function displayPartitionsCompact(data) {
         const canRollback = data.can_rollback;  // 使用 API 返回的实际可回滚状态
         html += tile(p, `<span class="state${p.is_bootable ? ' warn' : ''}">${p.is_bootable ? t('ota.partitionBootable') : t('ota.partitionIdle')}</span>`,
             hasVersion ? p.version : (p.is_bootable ? t('otaPage.prevVersion') : t('otaPage.noFirmware')),
-            canRollback ? `<button class="btn dg" style="width:100%" onclick="confirmRollback()">${t('ota.rollbackToThis')}</button>` : '',
+            canRollback ? `<button class="btn sm dg" onclick="confirmRollback()">${t('ota.rollbackToThis')}</button>` : '',
             canRollback ? t('ota.loadAfterReboot') : (p.is_bootable ? t('otaPage.cannotRollback') : t('otaPage.partitionEmpty')));
     }
     
@@ -15032,8 +15035,48 @@ async function saveOtaServer() {
     }
 }
 
-// 当前固件版本缓存
+// 当前固件版本缓存 & 会话级新版本徽标状态（离线优先，不自动请求外网）
 let currentFirmwareVersion = null;
+const OTA_HINT_KEY = 'ts_ota_update_hint';
+function readOtaUpdateHint() {
+    try {
+        const raw = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(OTA_HINT_KEY) : null;
+        return raw ? JSON.parse(raw) : null;
+    } catch { return null; }
+}
+function setOtaUpdateHint(info) {
+    try {
+        if (typeof sessionStorage !== 'undefined') {
+            if (info && info.serverVersion) sessionStorage.setItem(OTA_HINT_KEY, JSON.stringify(info));
+            else sessionStorage.removeItem(OTA_HINT_KEY);
+        }
+    } catch {}
+    syncSysOtaBadge();
+}
+function syncSysOtaBadge(currentVer) {
+    let hint = readOtaUpdateHint();
+    if (hint && currentVer && typeof compareSemVer === 'function') {
+        const cmp = compareSemVer(hint.serverVersion, currentVer);
+        if (cmp < 0 || (cmp === 0 && hint.localVersion && hint.localVersion !== currentVer)) {
+            try { if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(OTA_HINT_KEY); } catch {}
+            hint = null;
+        }
+    }
+    const btn = document.getElementById('sys-ota-btn');
+    if (!btn) return;
+    let badge = btn.querySelector('.lg-badge-new');
+    if (hint && hint.serverVersion) {
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'lg-badge-new';
+            badge.textContent = 'NEW';
+            btn.appendChild(badge);
+        }
+        badge.setAttribute('aria-label', hint.serverVersion);
+    } else if (badge) {
+        badge.remove();
+    }
+}
 
 async function checkForUpdates() {
     const serverUrl = document.getElementById('ota-server-input').value.trim();
@@ -15116,45 +15159,52 @@ async function checkForUpdates() {
             const localParts = parseVersion(localVersion);
             const serverParts = parseVersion(serverVersion);
             if (serverParts.major > localParts.major) {
-                updateType = '<span class="state warn">' + t('otaPage.majorUpdate') + '</span>';
+                updateType = '<span class="ota-update-type major">' + t('otaPage.majorUpdate') + '</span>';
             } else if (serverParts.minor > localParts.minor) {
-                updateType = '<span class="state warn">' + t('otaPage.featureUpdate') + '</span>';
+                updateType = '<span class="ota-update-type">' + t('otaPage.featureUpdate') + '</span>';
             } else {
-                updateType = '<span class="state ok">' + t('otaPage.patchUpdate') + '</span>';
+                updateType = '<span class="ota-update-type patch">' + t('otaPage.patchUpdate') + '</span>';
             }
         }
         
         if (hasUpdate) {
+            checkBtn?.classList?.remove('primary');
+            setOtaUpdateHint({ serverVersion, localVersion });
             statusDiv.className = 'ota-update-status has-update';
             statusDiv.innerHTML = `
                 <div class="between wrap">
                     <div>
-                        <div class="acts"><span class="t-value">${t('otaPage.newVersionFound')}</span>${updateType}</div>
-                        <div class="t-note num" style="margin-top:2px"><span class="mono">${localVersion}</span> → <span class="mono">${serverVersion}</span> · ${formatSize(serverSize)}</div>
+                        <div class="ota-update-head"><span class="t-value">${t('otaPage.newVersionFound')}</span><span class="lg-badge-new">NEW</span>${updateType}</div>
+                        <div class="t-note num" style="margin-top:4px"><span class="mono">${escapeHtml(localVersion)}</span> → <span class="mono">${escapeHtml(serverVersion)}</span> · ${formatSize(serverSize)}</div>
                     </div>
-                    <button class="btn sm primary" onclick="upgradeFromServer()">${t('otaPage.upgradeNow')}</button>
+                    <button class="btn primary" onclick="upgradeFromServer()">${t('otaPage.upgradeNow')}</button>
                 </div>
             `;
         } else if (versionComparison < 0) {
+            checkBtn?.classList?.add('primary');
+            setOtaUpdateHint(null);
             statusDiv.className = 'ota-update-status downgrade';
             statusDiv.innerHTML = `
                 <div class="between wrap">
                     <div>
                         <div class="t-value">${t('otaPage.serverVersionOlder')}</div>
-                        <div class="t-note num" style="margin-top:2px"><span class="mono">${localVersion}</span> → <span class="mono">${serverVersion}</span></div>
+                        <div class="t-note num" style="margin-top:4px"><span class="mono">${escapeHtml(localVersion)}</span> → <span class="mono">${escapeHtml(serverVersion)}</span></div>
                     </div>
                     <button class="btn sm dg" onclick="upgradeFromServer()">${t('otaPage.downgrade')}</button>
                 </div>
             `;
         } else {
+            checkBtn?.classList?.add('primary');
+            setOtaUpdateHint(null);
             statusDiv.className = 'ota-update-status no-update';
             statusDiv.innerHTML = `
-                <div class="acts"><span class="state ok">${t('otaPage.alreadyLatest')}</span><span class="t-note mono">${localVersion}</span></div>
+                <div class="acts"><span class="state ok">${t('otaPage.alreadyLatest')}</span><span class="t-note mono">${escapeHtml(localVersion)}</span></div>
             `;
         }
         setActionBtnState(checkBtn, 'success');
         
     } catch (error) {
+        checkBtn?.classList?.add('primary');
         setActionBtnState(checkBtn, 'idle');
         console.error('Check for updates failed:', error);
         statusDiv.className = 'ota-update-status error';
@@ -15755,7 +15805,7 @@ async function loadAutomationPage() {
                         <button class="btn sm" onclick="showAddSourceModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                         <span class="btn-group sm">
                             <button class="btn sm" onclick="showImportSourceModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
-                            <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshSources()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                            <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshSources()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                         </span>
                     </div>
                 </div>
@@ -15769,7 +15819,7 @@ async function loadAutomationPage() {
                         <button class="btn sm" onclick="showAddRuleModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                         <span class="btn-group sm">
                             <button class="btn sm" onclick="showImportRuleModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
-                            <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshRules()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                            <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshRules()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                         </span>
                     </div>
                 </div>
@@ -15783,7 +15833,7 @@ async function loadAutomationPage() {
                         <button class="btn sm" onclick="showAddActionModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                         <span class="btn-group sm">
                             <button class="btn sm" onclick="showImportActionModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
-                            <button type="button" class="btn icon sm automation-refresh-btn" onclick="refreshActions()" title="${t('common.refresh')}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>
+                            <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshActions()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                         </span>
                     </div>
                 </div>
