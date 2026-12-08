@@ -414,7 +414,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .dw-ring>svg{width:76px;height:76px;max-width:100%}
 .dw-ring.dw-gauge{min-height:52px}
 .dw-ring.dw-gauge>svg{width:76px;height:46px}
-.dw-ring-value{z-index:1;width:100%;min-width:0;text-align:center;font-size:12.5px;line-height:16px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dw-ring-value{z-index:1;width:100%;min-width:0;text-align:center;font-size:11.5px;line-height:15px;font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .dw-gauge{min-height:44px;align-items:end}
 .bigrow.w32{margin:10px 0 0}
 .dw-card .bigrow{flex-wrap:wrap;max-width:100%}
