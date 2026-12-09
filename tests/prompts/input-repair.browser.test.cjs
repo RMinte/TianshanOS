@@ -57,10 +57,12 @@ for(const language of ['zh-CN','en-US']){
    assert.equal(new URL(f.page.url()).origin,base);assert.match(await f.page.title(),/TianShanOS/i);
    assert.equal(await f.page.locator('.page-system').count(),1);
    assert.equal(await toggle.getAttribute('aria-checked'),'false');
-   assert.equal(await f.page.locator('#protection-status').innerText(),language==='zh-CN'?'已禁用':'Disabled');
+   assert.equal(await toggle.evaluate(el=>el.classList.contains('on')),false);
+   assert.equal(await f.page.locator('#protection-status').count(),0);
    if(process.env.TS_TEST_EVIDENCE_DIR){await toggle.scrollIntoViewIfNeeded();await f.page.screenshot({path:path.join(process.env.TS_TEST_EVIDENCE_DIR,`a06-${language}-disabled.png`)});}
    await toggle.click();await f.page.waitForFunction(()=>protectionWrites.length===1);
    assert.equal(await toggle.getAttribute('aria-checked'),'true');
+   assert.equal(await toggle.evaluate(el=>el.classList.contains('on')),true);
    await toggle.click();await f.page.waitForFunction(()=>protectionWrites.length===2);
    assert.equal(await toggle.getAttribute('aria-checked'),'false');
    await toggle.click();await f.page.waitForFunction(()=>protectionWrites.length===3);
