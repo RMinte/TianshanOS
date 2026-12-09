@@ -929,6 +929,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         selectHostHint: 'Select a host card above to view its commands.',
         createFirstCommand: 'Create your first command',
         noCommandsForHost: 'No commands for this host',
+        noCommandsForHostHint: 'Create the first command for this host below.',
         // Command modal
         newCommand: 'New Command',
         nohupTitle: 'Background (nohup) Settings',
@@ -1211,6 +1212,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         sourceIdPlaceholder: 'e.g. agx_temp',
         sourceLabelPlaceholder: 'e.g. Inference Computer Temperature',
         restConfigTitle: 'REST API Configuration',
+        connectionAndParams: 'Connection & Parameters',
         requestUrlReq: 'Request URL',
         testBtn: 'Test',
         pollIntervalMs: 'Poll interval (ms)',

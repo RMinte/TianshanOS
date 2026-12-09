@@ -1151,7 +1151,44 @@ const kvRow = (label, value = '-', id = '') => `<div class="kv"><span>${label}</
 
 // 弹窗（分组表单）片段：sheet 是弹窗元素（.modal）里面的内容，宽度与设计稿一致；close 是右上角 ✕ 的处理函数（稿里有取消按钮的弹窗不放 ✕）
 const sheet = (w, title, body, foot = '', close = '', cls = '') =>
-    `<div class="sheet m-float${cls ? ' ' + cls : ''}" style="width:${w}px"><div class="sh"><span class="st">${title}</span>${close ? `<button type="button" class="btn icon round xbtn" onclick="${close}" aria-label="${t('common.close')}" title="${t('common.close')}"><svg class="i"><use href="#ri-close-line"/></svg></button>` : ''}</div><div class="sb">${body}</div>${foot ? `<div class="sf">${foot}</div>` : ''}</div>`;
+    `<div class="sheet m-float${cls ? ' ' + cls : ''}" style="width:${w}px"><div class="sh"><span class="st">${title}</span>${close ? `<button type="button" class="btn sm icon round xbtn" onclick="${close}" aria-label="${t('common.close')}" title="${t('common.close')}"><svg class="i"><use href="#ri-close-line"/></svg></button>` : ''}</div><div class="sb">${body}</div>${foot ? `<div class="sf">${foot}</div>` : ''}</div>`;
+function animateSheetHeight(sheetEl, mutateFn, opts = {}) {
+    if (!sheetEl) { mutateFn(); return; }
+    const reduce = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const prevH = sheetEl.getBoundingClientRect().height;
+    if (sheetEl._morphCancel) sheetEl._morphCancel();
+    mutateFn();
+    if (opts.resetScroll) {
+        const sb = sheetEl.querySelector(':scope > .sb');
+        if (sb) sb.scrollTop = 0;
+    }
+    if (typeof window.__lgSyncNow === 'function') window.__lgSyncNow();
+    if (reduce || prevH <= 0) return;
+    const nextH = sheetEl.getBoundingClientRect().height;
+    if (Math.abs(nextH - prevH) <= 2) return;
+    sheetEl.style.height = prevH + 'px';
+    void sheetEl.offsetHeight;
+    let cleaned = false;
+    let timer = null;
+    const finish = () => {
+        if (cleaned) return;
+        cleaned = true;
+        clearTimeout(timer);
+        sheetEl.removeEventListener('transitionend', onEnd);
+        sheetEl.removeEventListener('transitioncancel', onEnd);
+        sheetEl.classList.remove('is-morphing');
+        sheetEl.style.height = '';
+        if (sheetEl._morphCancel === finish) sheetEl._morphCancel = null;
+    };
+    const onEnd = e => { if (e.target === sheetEl && e.propertyName === 'height') finish(); };
+    sheetEl._morphCancel = finish;
+    sheetEl.addEventListener('transitionend', onEnd);
+    sheetEl.addEventListener('transitioncancel', onEnd);
+    sheetEl.classList.add('is-morphing');
+    sheetEl.style.height = nextH + 'px';
+    timer = setTimeout(finish, 420);
+}
 const gt = title => `<div class="gt">${title}</div>`;
 function mountPageModals(page) {
     for (const modal of page.querySelectorAll('.modal')) {
@@ -1257,7 +1294,7 @@ async function loadSystemPage() {
                             ${kvRow(t('system.internalVoltage'), '-', 'internal-voltage')}
                             ${kvRow(t('system.current'), '-', 'current')}
                             ${kvRow(t('system.wattage'), '-', 'power-watts')}
-                            <div class="kv"><span>${t('system.protection')}</span><span class="inl"><span id="protection-status">-</span><button id="protection-toggle" class="switch" role="switch" aria-checked="false" aria-label="${t('system.protection')}" title="${t('system.toggleProtectionTitle')}" onclick="toggleProtection()"></button></span></div>
+                            <div class="kv"><span>${t('system.protection')}</span><button id="protection-toggle" class="switch" role="switch" aria-checked="false" aria-label="${t('system.protection')}" title="${t('system.toggleProtectionTitle')}" onclick="toggleProtection()"></button></div>
                         </div>
                     </div>
                 </div>
@@ -1591,13 +1628,10 @@ function updateUsbMuxButton() {
  */
 function updateProtectionUI(running) {
     const sw = document.getElementById('protection-toggle');
-    const statusSpan = document.getElementById('protection-status');
-
     if (sw) {
         sw.classList.toggle('on', !!running);
         sw.setAttribute('aria-checked', running ? 'true' : 'false');
     }
-    if (statusSpan) statusSpan.textContent = running ? t('status.enabled') : t('status.disabled');
 }
 
 /**
@@ -2828,6 +2862,44 @@ async function refreshFans() {
 
 // 加权温度变量绑定编辑状态
 let tempVarBindings = [];
+let fanTempSourceState = null;
+function formatTempSourceDisplay(state) {
+    const s = state || {};
+    let statusText = t('fanPage.unbound');
+    let statusClass = 'state';
+    if (s.statusKind === 'stale') {
+        statusText = t('fanPage.boundVarsStale', { count: s.bindCount });
+        statusClass = 'state warn';
+    } else if (s.statusKind === 'partial_stale') {
+        statusText = t('fanPage.boundVarsPartialStale', { fresh: s.validCount, count: s.positiveCount });
+        statusClass = 'state warn';
+    } else if (s.statusKind === 'invalid') {
+        statusText = t('fanPage.boundVarsInvalid', { count: s.bindCount });
+        statusClass = 'state warn';
+    } else if (s.statusKind === 'ok') {
+        statusText = t('fanPage.boundVarCount', { count: s.bindCount });
+        statusClass = 'state ok';
+    }
+    let tempText = '--°C';
+    let tempColor = '';
+    if (typeof s.tempC === 'number') {
+        tempText = `${s.tempC.toFixed(1)}°C`;
+        tempColor = s.tempWarn ? 'var(--warn)' : '';
+    } else if (s.tempKind === 'stale') {
+        tempText = t('fanPage.boundVarsStaleShort');
+        tempColor = 'var(--warn)';
+    } else if (s.tempKind === 'partial_stale') {
+        tempText = t('fanPage.boundVarsPartialStale', { fresh: s.validCount, count: s.positiveCount });
+        tempColor = 'var(--warn)';
+    } else if (s.tempKind === 'invalid') {
+        tempText = t('fanPage.boundVarsInvalidShort');
+        tempColor = 'var(--warn)';
+    } else if (s.tempKind === 'error') {
+        tempText = '??°C';
+        tempColor = 'var(--bad)';
+    }
+    return { tempText, tempColor, statusText, statusClass };
+}
 // 可用变量列表缓存（加载后填充）
 let availableTempVars = [];
 
@@ -2881,16 +2953,24 @@ function fanCurveDraftNotice() {
 async function loadFanCurveConfig(owner, fanId) {
     if (!fanCurveModalCurrent(owner)) return;
     const request = owner.curveRequest = Symbol('curve');
+    clearTimeout(owner.curveLoadingTimer);
+    owner.curveLoadingTimer = null;
     owner.fileRequest = null;
     owner.curveLoading = true;
     owner.phase = 'loading';
     fanCurveConfig.fanId = fanId;
     const status = owner.modal.querySelector('#fan-curve-load-status');
-    status.textContent = t('modalSettings.loading');
+    owner.curveLoadingTimer = setTimeout(() => {
+        if (fanCurveReadCurrent(owner, 'curveRequest', request) && owner.curveLoading) {
+            status.textContent = t('modalSettings.loading');
+        }
+    }, 150);
     updateFanCurveControls(owner);
     try {
         const result = await api.call('fan.config', { id: fanId }, 'GET');
         if (!fanCurveReadCurrent(owner, 'curveRequest', request)) return;
+        clearTimeout(owner.curveLoadingTimer);
+        owner.curveLoadingTimer = null;
         if (result.code !== 0 || !result.data) {
             status.textContent = fanCurveDraftNotice();
             return;
@@ -2910,10 +2990,14 @@ async function loadFanCurveConfig(owner, fanId) {
         status.textContent = '';
     } catch (error) {
         if (!fanCurveReadCurrent(owner, 'curveRequest', request)) return;
+        clearTimeout(owner.curveLoadingTimer);
+        owner.curveLoadingTimer = null;
         console.warn('加载风扇配置失败:', error);
         status.textContent = fanCurveDraftNotice();
     } finally {
         if (fanCurveReadCurrent(owner, 'curveRequest', request)) {
+            clearTimeout(owner.curveLoadingTimer);
+            owner.curveLoadingTimer = null;
             owner.curveLoading = false;
             owner.phase = 'ready';
             updateFanCurveControls(owner);
@@ -2931,13 +3015,14 @@ async function showFanCurveModal(fanId = 0) {
 
     const fanOpts = [0, 1, 2, 3].map(i => `<option value="${i}">${t('fanPage.fanN', { id: i })}</option>`).join('');
     const num = (id, w, val, attrs) => inp(id, w, '', 'sm num', `type="number" value="${val}" ${attrs}`);
+    const initDisplay = formatTempSourceDisplay(fanTempSourceState);
     modal.innerHTML = sheet(660, t('fanPage.curveManagement'), `
         ${grp(row(t('fanPage.fanRow'), `<select class="field sm" id="fan-curve-fan-select" style="width:120px" onchange="updateFanCurvePreview()">${fanOpts}</select>`))}
-        <div id="fan-curve-load-status" class="t-note" aria-live="polite"></div>
+        <div id="fan-curve-load-status" class="t-note modal-load-status" aria-live="polite"></div>
         <div data-fan-binding-controls>
         ${gt(t('fanPage.tempVarBindingTitle'))}
         <div class="grp">
-            <div class="row"><div class="rl">${t('common.status')}</div><div class="rc"><span id="fan-curve-temp-current" class="t-note">--°C</span><span id="variable-bind-status" class="state">${t('fanPage.unbound')}</span></div></div>
+            <div class="row"><div class="rl">${t('common.status')}</div><div class="rc"><span id="fan-curve-temp-current" class="t-note"${initDisplay.tempColor ? ` style="color:${initDisplay.tempColor}"` : ''}>${escapeHtml(initDisplay.tempText)}</span><span id="variable-bind-status" class="${initDisplay.statusClass}">${escapeHtml(initDisplay.statusText)}</span></div></div>
             <div class="rows" id="temp-var-bindings-container"></div>
             <div class="row"><div class="rl"></div><div class="rc"><span class="act-split"><span class="btn-group sm"><button class="btn sm" onclick="addTempVarBinding()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addVariable')}</button><button class="btn sm" onclick="bindTempVariable()">${t('fanPage.bind')}</button></span><button class="btn sm dg" onclick="unbindTempVariable()">${t('fanPage.unbindBtn')}</button></span></div></div>
         </div>
@@ -2962,9 +3047,10 @@ async function showFanCurveModal(fanId = 0) {
     document.body.appendChild(modal);
 
     document.getElementById('fan-curve-fan-select').value = fanId;
+    renderTempVarBindings();
 
     const owner = fanCurveModalOwner = { modal, phase: 'loading', pageCurrent: capturePageValidity(),
-        curveLoading: true, bindingLoading: true, bindingWriting: false };
+        curveLoading: true, bindingLoading: true, bindingWriting: false, curveLoadingTimer: null, bindingLoadingTimer: null };
     if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeFanCurveModal(owner));
     updateFanCurveControls(owner);
     loadTempSourceStatus(owner);
@@ -2978,6 +3064,8 @@ async function showFanCurveModal(fanId = 0) {
  */
 function closeFanCurveModal(owner = fanCurveModalOwner) {
     if (!owner) return;
+    clearTimeout(owner.curveLoadingTimer);
+    clearTimeout(owner.bindingLoadingTimer);
     owner.phase = 'closed';
     owner.modal.remove();
     if (fanCurveModalOwner === owner) fanCurveModalOwner = null;
@@ -3303,16 +3391,36 @@ function drawCurvePreview() {
 async function loadTempSourceStatus(owner = fanCurveModalOwner) {
     if (!fanCurveModalCurrent(owner)) return;
     const request = owner.bindingRequest = Symbol('binding');
+    clearTimeout(owner.bindingLoadingTimer);
+    owner.bindingLoadingTimer = null;
     owner.bindingLoading = true;
     owner.bindingError = false;
-    owner.modal.querySelector('#temp-source-hint').textContent = t('modalSettings.loading');
+    const hintEl = owner.modal.querySelector('#temp-source-hint');
+    owner.bindingLoadingTimer = setTimeout(() => {
+        if (fanCurveReadCurrent(owner, 'bindingRequest', request) && owner.bindingLoading && hintEl) {
+            hintEl.textContent = t('modalSettings.loading');
+        }
+    }, 150);
     updateFanCurveControls(owner);
-    try {
-        const result = await api.call('temp.status', null, 'GET');
-        if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
+    const [tempSettled, varsSettled, bindSettled] = await Promise.allSettled([
+        api.call('temp.status', null, 'GET'),
+        api.call('automation.variables.list', { include_value: true, include_meta: false }, 'GET'),
+        api.call('temp.bind', null, 'POST')
+    ]);
+    if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
+    clearTimeout(owner.bindingLoadingTimer);
+    owner.bindingLoadingTimer = null;
+
+    const nextState = {};
+    if (tempSettled.status === 'fulfilled') {
+        const result = tempSettled.value;
         if (result.code !== 0 || !result.data) owner.bindingError = true;
         if (result.code === 0 && result.data) {
             const data = result.data;
+            if (typeof data.temperature_c === 'number') {
+                nextState.tempC = data.temperature_c;
+                nextState.tempWarn = !data.valid;
+            }
             const tempEl = document.getElementById('fan-curve-temp-current');
             if (tempEl) {
                 const temp = data.temperature_c?.toFixed(1) || '--';
@@ -3320,37 +3428,19 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
                 tempEl.style.color = data.valid ? '' : 'var(--warn)';
             }
         }
-    } catch (e) {
-        if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
+    } else {
         owner.bindingError = true;
-        console.error('获取温度源状态失败:', e);
+        console.error('获取温度源状态失败:', tempSettled.reason);
+        nextState.tempKind = 'error';
         const tempEl = document.getElementById('fan-curve-temp-current');
         if (tempEl) {
             tempEl.textContent = '??°C';
             tempEl.style.color = 'var(--bad)';
         }
     }
-    if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
-    await loadVariableBindStatus(owner, request);
-    if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
-    owner.bindingLoading = false;
-    owner.modal.querySelector('#temp-source-hint').textContent = owner.bindingError ?
-        t('modalSettings.bindingDraft') : t('fanPage.selectVariableWeightHint');
-    updateFanCurveControls(owner);
-}
 
-/**
- * 加载变量绑定状态和变量列表
- */
-async function loadVariableBindStatus(owner, request) {
-    if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
-    // 两个 API 调用独立 try-catch，互不阻塞
-    try {
-        const varsResult = await api.call('automation.variables.list', {
-            include_value: true,
-            include_meta: false
-        }, 'GET');
-        if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
+    if (varsSettled.status === 'fulfilled') {
+        const varsResult = varsSettled.value;
         if (varsResult.code !== 0 || !varsResult.data?.variables) owner.bindingError = true;
         if (varsResult.code === 0 && varsResult.data?.variables) {
             const tempVars = varsResult.data.variables.filter(v => {
@@ -3366,15 +3456,13 @@ async function loadVariableBindStatus(owner, request) {
                 typeof v.value === 'number'
             );
         }
-    } catch (e) {
-        if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
+    } else {
         owner.bindingError = true;
-        console.warn('加载变量列表失败:', e.message);
+        console.warn('加载变量列表失败:', varsSettled.reason?.message || varsSettled.reason);
     }
 
-    try {
-        const bindResult = await api.call('temp.bind', null, 'POST');
-        if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
+    if (bindSettled.status === 'fulfilled') {
+        const bindResult = bindSettled.value;
         if (bindResult.code !== 0 || !bindResult.data) owner.bindingError = true;
         const statusEl = document.getElementById('variable-bind-status');
 
@@ -3420,55 +3508,70 @@ async function loadVariableBindStatus(owner, request) {
                 (positiveCount > 0 && validCount < positiveCount);
             const hasWeightedTemp = typeof data.weighted_temp_c === 'number';
 
-            if (statusEl) {
-                if (tempVarBindings.length > 0) {
-                    if (positiveCount > 0 && validCount === 0 && staleCount === positiveCount) {
-                        statusEl.textContent = t('fanPage.boundVarsStale', { count: tempVarBindings.length });
-                        statusEl.className = 'state warn';
-                    } else if (positiveCount > 0 && partialStale && validCount > 0) {
-                        statusEl.textContent = t('fanPage.boundVarsPartialStale', { fresh: validCount, count: positiveCount });
-                        statusEl.className = 'state warn';
-                    } else if (positiveCount > 0 && !hasWeightedTemp) {
-                        statusEl.textContent = t('fanPage.boundVarsInvalid', { count: tempVarBindings.length });
-                        statusEl.className = 'state warn';
-                    } else if (positiveCount === 0) {
-                        statusEl.textContent = t('fanPage.boundVarsInvalid', { count: tempVarBindings.length });
-                        statusEl.className = 'state warn';
-                    } else {
-                        statusEl.textContent = t('fanPage.boundVarCount', { count: tempVarBindings.length });
-                        statusEl.className = 'state ok';
-                    }
+            nextState.bindCount = tempVarBindings.length;
+            nextState.positiveCount = positiveCount;
+            nextState.validCount = validCount;
+            if (tempVarBindings.length > 0) {
+                if (positiveCount > 0 && validCount === 0 && staleCount === positiveCount) {
+                    nextState.statusKind = 'stale';
+                } else if (positiveCount > 0 && partialStale && validCount > 0) {
+                    nextState.statusKind = 'partial_stale';
+                } else if (positiveCount > 0 && !hasWeightedTemp) {
+                    nextState.statusKind = 'invalid';
+                } else if (positiveCount === 0) {
+                    nextState.statusKind = 'invalid';
                 } else {
-                    statusEl.textContent = t('fanPage.unbound');
-                    statusEl.className = 'state';
+                    nextState.statusKind = 'ok';
                 }
+            } else {
+                nextState.statusKind = 'unbound';
             }
 
-            const tempEl = document.getElementById('fan-curve-temp-current');
-            if (tempEl && hasWeightedTemp) {
-                tempEl.textContent = `${data.weighted_temp_c.toFixed(1)}°C`;
-                tempEl.style.color = '';
-            } else if (tempEl && positiveCount > 0) {
+            if (hasWeightedTemp) {
+                nextState.tempC = data.weighted_temp_c;
+                nextState.tempWarn = false;
+                delete nextState.tempKind;
+            } else if (positiveCount > 0) {
+                delete nextState.tempC;
+                nextState.tempWarn = false;
                 if (validCount === 0 && staleCount === positiveCount) {
-                    tempEl.textContent = t('fanPage.boundVarsStaleShort');
+                    nextState.tempKind = 'stale';
                 } else if (partialStale && validCount > 0) {
-                    tempEl.textContent = t('fanPage.boundVarsPartialStale', { fresh: validCount, count: positiveCount });
+                    nextState.tempKind = 'partial_stale';
                 } else {
-                    tempEl.textContent = freshCount === 0 ? t('fanPage.boundVarsStaleShort') : t('fanPage.boundVarsInvalidShort');
+                    nextState.tempKind = freshCount === 0 ? 'stale' : 'invalid';
                 }
-                tempEl.style.color = 'var(--warn)';
-            } else if (tempEl && typeof data.temperature_c === 'number') {
-                tempEl.textContent = `${data.temperature_c.toFixed(1)}°C`;
-                tempEl.style.color = '';
+            } else if (typeof data.temperature_c === 'number') {
+                nextState.tempC = data.temperature_c;
+                nextState.tempWarn = false;
+                delete nextState.tempKind;
             }
+
+            const display = formatTempSourceDisplay(nextState);
+            if (statusEl) {
+                statusEl.textContent = display.statusText;
+                statusEl.className = display.statusClass;
+            }
+            const tempEl = document.getElementById('fan-curve-temp-current');
+            if (tempEl && (hasWeightedTemp || positiveCount > 0 || typeof data.temperature_c === 'number')) {
+                tempEl.textContent = display.tempText;
+                tempEl.style.color = display.tempColor;
+            }
+            fanTempSourceState = nextState;
         }
-    } catch (e) {
-        if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
+    } else {
         owner.bindingError = true;
-        console.warn('加载绑定状态失败:', e.message);
+        console.warn('加载绑定状态失败:', bindSettled.reason?.message || bindSettled.reason);
     }
 
-    if (fanCurveReadCurrent(owner, 'bindingRequest', request)) renderTempVarBindings();
+    if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
+    owner.bindingLoading = false;
+    if (hintEl) {
+        hintEl.textContent = owner.bindingError ?
+            t('modalSettings.bindingDraft') : t('fanPage.selectVariableWeightHint');
+    }
+    animateSheetHeight(owner.modal.querySelector('.sheet'), () => renderTempVarBindings());
+    updateFanCurveControls(owner);
 }
 
 /**
@@ -6155,19 +6258,47 @@ let selectedModalFilter = null;
 
 // 打开 LED 模态框（矩阵屏有 5 个标签，其它设备只有程序动画）
 function openLedModal(device, type) {
+    const prevDevice = currentLedModal.device;
     currentLedModal = { device, type };
     selectedModalFilter = null;
     
     const deviceName = device.charAt(0).toUpperCase() + device.slice(1);
     const deviceData = window.ledDevicesCache?.find(d => d.name === device);
     const isMatrix = device === 'matrix' || deviceData?.layout === 'matrix';
-    const tabs = isMatrix ? `<div class="seg full" style="margin-bottom:6px">${[['effect', 'effectTitle'], ['content', 'contentTitle'], ['text', 'textTitle'], ['filter', 'filterTitle'], ['colorcorrection', 'colorCorrectionTitle']].map(([k, key]) => `<button class="${k === type ? 'on' : ''}" onclick="openLedModal('${device}', '${k}')">${t('ledPage.' + key)}</button>`).join('')}</div>` : '';
+    const titleText = `${t('led.settingsTitle')} · ${type === 'colorcorrection' ? t('ledPage.colorCorrectionTitle') : deviceName}`;
     const [body, foot] = generateLedModalContent(device, type);
     
     const modal = document.getElementById('led-modal');
-    if (modal.classList.contains('hidden')) router.navigation.onDispose(closeLedModal);
-    modal.innerHTML = sheet(660, `${t('led.settingsTitle')} · ${type === 'colorcorrection' ? t('ledPage.colorCorrectionTitle') : deviceName}`, tabs + body, foot, 'closeLedModal()');
-    modal.classList.remove('hidden');
+    const sheetEl = modal.querySelector(':scope > .sheet');
+    const existingTabs = modal.querySelector('#led-modal-tabs');
+    const existingPane = modal.querySelector('#led-modal-pane');
+    const canReuse = !modal.classList.contains('hidden') && !modal.classList.contains('closing')
+        && prevDevice === device && isMatrix && sheetEl && existingTabs && existingPane;
+
+    if (canReuse) {
+        animateSheetHeight(sheetEl, () => {
+            const st = sheetEl.querySelector(':scope > .sh > .st');
+            if (st) st.textContent = titleText;
+            existingTabs.querySelectorAll('button[data-led-tab]').forEach(b => b.classList.toggle('on', b.dataset.ledTab === type));
+            existingPane.innerHTML = body;
+            let sf = sheetEl.querySelector(':scope > .sf');
+            if (foot) {
+                if (!sf) {
+                    sf = document.createElement('div');
+                    sf.className = 'sf';
+                    sheetEl.appendChild(sf);
+                }
+                sf.innerHTML = foot;
+            } else if (sf) {
+                sf.remove();
+            }
+        }, { resetScroll: true });
+    } else {
+        const tabs = isMatrix ? `<div class="seg full" id="led-modal-tabs">${[['effect', 'effectTitle'], ['content', 'contentTitle'], ['text', 'textTitle'], ['filter', 'filterTitle'], ['colorcorrection', 'colorCorrectionTitle']].map(([k, key]) => `<button type="button" data-led-tab="${k}" class="${k === type ? 'on' : ''}" onclick="openLedModal('${device}', '${k}')">${t('ledPage.' + key)}</button>`).join('')}</div>` : '';
+        if (modal.classList.contains('hidden')) router.navigation.onDispose(closeLedModal);
+        modal.innerHTML = sheet(660, titleText, isMatrix ? `${tabs}<div id="led-modal-pane">${body}</div>` : body, foot, 'closeLedModal()');
+        modal.classList.remove('hidden');
+    }
     
     // 加载字体列表（如果是文本模态框）
     if (type === 'text') {
@@ -6190,35 +6321,39 @@ function closeLedModal() {
 
 // 图像 / QR 码 子标签切换（底部主按钮跟着换）
 function switchModalTab(btn, tabId) {
-    btn.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn));
-    const isQr = tabId === 'modal-tab-qr';
-    document.getElementById('modal-tab-image').style.display = isQr ? 'none' : '';
-    document.getElementById('modal-tab-qr').style.display = isQr ? '' : 'none';
-    document.getElementById('led-foot-image').classList.toggle('hidden', isQr);
-    document.getElementById('led-foot-qr').classList.toggle('hidden', !isQr);
+    animateSheetHeight(btn.closest('.sheet'), () => {
+        btn.parentElement.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === btn));
+        const isQr = tabId === 'modal-tab-qr';
+        document.getElementById('modal-tab-image').style.display = isQr ? 'none' : '';
+        document.getElementById('modal-tab-qr').style.display = isQr ? '' : 'none';
+        document.getElementById('led-foot-image').classList.toggle('hidden', isQr);
+        document.getElementById('led-foot-qr').classList.toggle('hidden', !isQr);
+    });
 }
 
 // 模态框内选择特效
 function selectEffectInModal(device, effect, btn) {
     selectedEffects[device] = effect;
     
-    // 更新按钮状态
-    btn.closest('.effects-grid').querySelectorAll('.effect-btn').forEach(b => b.classList.remove('on'));
-    btn.classList.add('on');
-    
-    // 显示特效名（RemixIcon，无 emoji，首字母大写）
-    const effectName = document.getElementById(`modal-effect-name-${device}`);
-    if (effectName) effectName.textContent = effectDisplayName(effect);
-    
-    // 显示/隐藏颜色选择器
-    const colorRow = document.getElementById(`modal-color-row-${device}`);
-    if (colorRow) {
-        colorRow.style.display = colorSupportedEffects.includes(effect) ? 'flex' : 'none';
-    }
-    
-    // 显示配置区
-    const configEl = document.getElementById(`modal-effect-config-${device}`);
-    if (configEl) configEl.style.display = 'block';
+    animateSheetHeight(btn.closest('.sheet'), () => {
+        // 更新按钮状态
+        btn.closest('.effects-grid').querySelectorAll('.effect-btn').forEach(b => b.classList.remove('on'));
+        btn.classList.add('on');
+        
+        // 显示特效名（RemixIcon，无 emoji，首字母大写）
+        const effectName = document.getElementById(`modal-effect-name-${device}`);
+        if (effectName) effectName.textContent = effectDisplayName(effect);
+        
+        // 显示/隐藏颜色选择器
+        const colorRow = document.getElementById(`modal-color-row-${device}`);
+        if (colorRow) {
+            colorRow.style.display = colorSupportedEffects.includes(effect) ? 'flex' : 'none';
+        }
+        
+        // 显示配置区
+        const configEl = document.getElementById(`modal-effect-config-${device}`);
+        if (configEl) configEl.style.display = 'block';
+    });
 
     // 自动触发实时预览
     previewEffectFromModal(device);
@@ -6489,25 +6624,27 @@ async function stopTextFromModal() {
 function selectFilterInModal(filter, btn) {
     selectedModalFilter = filter;
     
-    btn.closest('.filters-grid').querySelectorAll('.filter-btn').forEach(b => b.classList.remove('on'));
-    btn.classList.add('on');
-    
-    const filterName = document.getElementById('modal-filter-name');
-    if (filterName) filterName.textContent = filterDisplayName(filter);
-    
-    const paramsDiv = document.getElementById('modal-filter-params');
-    if (paramsDiv) {
-        const config = filterConfig[filter];
-        if (config && config.params && config.params.length > 0) {
-            paramsDiv.innerHTML = config.params.map(param => {
-                const paramInfo = paramLabels[param];
-                const defaultValue = config.defaults[param] ?? 50;
-                return row(getParamLabel(param), ledSlider(`modal-filter-${param}`, paramInfo.min, paramInfo.max, defaultValue, `document.getElementById('modal-filter-${param}-val').textContent=this.value+'${paramInfo.unit}'`) + ledVal(`modal-filter-${param}-val`, defaultValue + paramInfo.unit));
-            }).join('');
-        } else {
-            paramsDiv.innerHTML = row(t('ledPage.paramsRow'), `<span class="t-note">${t('ledPage.paramsVary')}</span>`);
+    animateSheetHeight(btn.closest('.sheet'), () => {
+        btn.closest('.filters-grid').querySelectorAll('.filter-btn').forEach(b => b.classList.remove('on'));
+        btn.classList.add('on');
+        
+        const filterName = document.getElementById('modal-filter-name');
+        if (filterName) filterName.textContent = filterDisplayName(filter);
+        
+        const paramsDiv = document.getElementById('modal-filter-params');
+        if (paramsDiv) {
+            const config = filterConfig[filter];
+            if (config && config.params && config.params.length > 0) {
+                paramsDiv.innerHTML = config.params.map(param => {
+                    const paramInfo = paramLabels[param];
+                    const defaultValue = config.defaults[param] ?? 50;
+                    return row(getParamLabel(param), ledSlider(`modal-filter-${param}`, paramInfo.min, paramInfo.max, defaultValue, `document.getElementById('modal-filter-${param}-val').textContent=this.value+'${paramInfo.unit}'`) + ledVal(`modal-filter-${param}-val`, defaultValue + paramInfo.unit));
+                }).join('');
+            } else {
+                paramsDiv.innerHTML = row(t('ledPage.paramsRow'), `<span class="t-note">${t('ledPage.paramsVary')}</span>`);
+            }
         }
-    }
+    });
     
     const applyBtn = document.getElementById('modal-apply-filter-btn');
     if (applyBtn) applyBtn.disabled = false;
@@ -7936,9 +8073,11 @@ function fieldError(id, message) {
     msg.className = 'form-error fe-msg lg-err-pill';
     msg.setAttribute('role', 'alert');
     msg.textContent = message;
+    const stackCtl = el.closest('.row.stack')?.querySelector('.stack-ctl');
     const rl = el.closest('.row')?.querySelector('.rl');
     const fl = el.closest('.fl');
-    if (rl) { rl.appendChild(msg); }
+    if (stackCtl) { stackCtl.after(msg); }
+    else if (rl) { rl.appendChild(msg); }
     else if (fl) { fl.appendChild(msg); }
     else el.after(msg);
     el.classList.remove('err');
@@ -9039,13 +9178,16 @@ function renderQuickActionNotice(container, state, reason) {
         (isRoot ? '<button type="button" class="btn sm" onclick="window.location.hash=\'/automation\'">' + t('quickActionNotice.goAutomation') + '</button>' : '') + '</div>';
 }
 
-function commandSelectionEmptyState() {
+function commandEmptyState(title, description, icon = 'ri-file-list-line') {
     return `<div class="command-empty">
-        <div class="command-empty-icon"><svg class="i" aria-hidden="true"><use href="#ri-file-list-line"/></svg></div>
-        <h2 class="command-empty-title">${t('ssh.selectHostFirst')}</h2>
-        <p class="command-empty-description">${t('ssh.selectHostHint')}</p>
+        <div class="command-empty-icon"><svg class="i" aria-hidden="true"><use href="#${icon}"/></svg></div>
+        <h2 class="command-empty-title">${title}</h2>
+        <p class="command-empty-description">${description}</p>
         <button type="button" class="btn command-empty-action" onclick="showAddCommandModal()"><svg class="i" aria-hidden="true"><use href="#ri-add-line"/></svg>${t('ssh.createFirstCommand')}</button>
     </div>`;
+}
+function commandSelectionEmptyState() {
+    return commandEmptyState(t('ssh.selectHostFirst'), t('ssh.selectHostHint'));
 }
 
 async function loadCommandsPage() {
@@ -9139,10 +9281,8 @@ async function loadCommandsPage() {
                     <div class="row"><label class="rl" for="cmd-desc">${t('common.description')}</label><div class="rc"><input type="text" class="field" id="cmd-desc" style="width:220px" placeholder="${t('sshPage.cmdDescPlaceholder')}" title="${escapeHtml(t('common.optional'))}"></div></div>
                 </div>
                 <span id="cmd-id-error" class="form-error" style="display:none"></span>
-                <div style="height:12px"></div>
-                <div class="fl"><label>${t('common.command')} *</label><textarea class="field mono" id="cmd-command" style="height:64px" placeholder="${t('sshPage.cmdCommandPlaceholder')}" title="${escapeHtml(t('sshPage.multiLineHint'))}" required></textarea></div>
-                <div style="height:12px"></div>
-                <div class="gt" style="margin-top:16px">${t('dataWidget.icon')}</div>
+                <div class="fl" style="margin-top:14px"><label>${t('common.command')} *</label><textarea class="field mono" id="cmd-command" style="height:64px" placeholder="${t('sshPage.cmdCommandPlaceholder')}" title="${escapeHtml(t('sshPage.multiLineHint'))}" required></textarea></div>
+                ${gt(t('dataWidget.icon'))}
                 <div style="display:flex;justify-content:center;margin-bottom:10px"><div class="seg icon-type-tabs"><button type="button" class="on" data-type="emoji" onclick="switchCmdIconType('emoji')">${t('automation.iconTab')}</button><button type="button" data-type="image" onclick="switchCmdIconType('image')">${t('automation.imageTab')}</button></div></div>
                 <div id="icon-emoji-picker" style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px">
                     ${['ri-rocket-line', 'ri-refresh-line', 'ri-thunderstorms-line', 'ri-tools-line', 'ri-bar-chart-line', 'ri-search-line', 'ri-save-line', 'ri-delete-bin-line', 'ri-stop-line', 'ri-play-line', 'ri-box-3-line', 'ri-settings-line'].map(icon =>
@@ -9316,8 +9456,6 @@ function commandImageUnavailable(image) {
 
 function refreshCommandsList() {
     const container = document.getElementById('commands-list');
-    const createFirstBtn = `<button type="button" class="btn sm" onclick="showAddCommandModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('ssh.createFirstCommand')}</button>`;
-    const empty = (msgKey) => `<div class="empty"><p class="t-note">${t(msgKey)}</p>${createFirstBtn}</div>`;
     
     if (!selectedHostId) {
         container.innerHTML = commandSelectionEmptyState();
@@ -9327,7 +9465,7 @@ function refreshCommandsList() {
     const hostCommands = sshCommands[selectedHostId] || [];
     
     if (hostCommands.length === 0) {
-        container.innerHTML = empty('ssh.noCommandsForHost');
+        container.innerHTML = commandEmptyState(t('ssh.noCommandsForHost'), t('ssh.noCommandsForHostHint'));
         return;
     }
     
@@ -17728,23 +17866,27 @@ async function showShutdownSettingsModal() {
             row(t('system.shutdownDelayLabel'), num('ss-shutdown-delay', '60', 'step="1" min="10" max="600"') + unit(t('common.seconds')), t('system.shutdownDelayNote')) +
             row(t('system.recoveryHoldLabel'), num('ss-recovery-hold', '5', 'step="1" min="1" max="300"') + unit(t('common.seconds')), '', t('system.recoveryHoldHint')) +
             row(t('system.fanStopDelayLabel'), num('ss-fan-stop-delay', '60', 'step="1" min="10" max="600"') + unit(t('common.seconds')), '', t('system.fanStopDelayHint'))) +
-        '<div id="shutdown-settings-load-status" class="t-note" aria-live="polite"></div><div id="shutdown-settings-error" class="form-error hidden"></div>',
+        '<div id="shutdown-settings-load-status" class="t-note modal-load-status" aria-live="polite"></div><div id="shutdown-settings-error" class="form-error hidden"></div>',
         `<button class="btn lg" onclick="resetShutdownSettings()">${t('system.restoreDefaults')}</button><button class="btn lg" onclick="closeShutdownSettingsModal()">${t('common.cancel')}</button><button class="btn lg primary" id="shutdown-save-btn" onclick="saveShutdownSettings()">${t('common.save')}</button>`);
     
     // 显示模态框
     modal.classList.remove('hidden');
     
-    const owner = shutdownSettingsOwner = { modal, phase: 'loading', pageCurrent: capturePageValidity() };
+    const owner = shutdownSettingsOwner = { modal, phase: 'loading', pageCurrent: capturePageValidity(), loadingTimer: null };
     if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeShutdownSettingsModal(owner));
     const request = owner.readRequest = Symbol('settings');
     const current = () => shutdownSettingsCurrent(owner) && owner.readRequest === request;
     const status = modal.querySelector('#shutdown-settings-load-status');
     fillShutdownSettings(owner, shutdownSettingsDefaults);
-    status.textContent = t('modalSettings.loading');
+    owner.loadingTimer = setTimeout(() => {
+        if (current() && owner.phase === 'loading') status.textContent = t('modalSettings.loading');
+    }, 150);
     updateShutdownSettingsControls(owner);
     try {
         const result = await api.powerProtectionConfig();
         if (!current()) return;
+        clearTimeout(owner.loadingTimer);
+        owner.loadingTimer = null;
         if (result.code !== 0 || !result.data) {
             status.textContent = t('modalSettings.defaults');
             return;
@@ -17760,10 +17902,14 @@ async function showShutdownSettingsModal() {
         status.textContent = '';
     } catch (error) {
         if (!current()) return;
+        clearTimeout(owner.loadingTimer);
+        owner.loadingTimer = null;
         console.error('Failed to load shutdown settings:', error);
         status.textContent = t('modalSettings.defaults');
     } finally {
         if (current()) {
+            clearTimeout(owner.loadingTimer);
+            owner.loadingTimer = null;
             owner.phase = 'ready';
             updateShutdownSettingsControls(owner);
         }
@@ -17775,6 +17921,7 @@ async function showShutdownSettingsModal() {
  */
 function closeShutdownSettingsModal(owner = shutdownSettingsOwner) {
     if (!owner) return;
+    clearTimeout(owner.loadingTimer);
     owner.phase = 'closed';
     if (shutdownSettingsOwner === owner) {
         owner.modal.classList.add('hidden');
@@ -17917,56 +18064,49 @@ function showAddSourceModal() {
     modal.id = 'add-source-modal';
     modal.className = 'modal';
     const typeName = { rest: 'REST API', websocket: 'WebSocket', socketio: 'Socket.IO', variable: t('automation.variableTab') };
-    const testRow = (label, inputId, ph, btnId, fn, cls = 'mono') => `<div class="fl"><label>${label}</label><div style="display:flex;gap:8px"><input class="field ${cls}" style="flex:1" id="${inputId}" placeholder="${ph}" aria-label="${label}"><button class="btn" id="${btnId}" onclick="${fn}()">${t('automation.testBtn')}</button></div></div>`;
-    const testPanel = (pre, toggle) => `<div id="${pre}-test-result" style="display:none"><div style="margin:12px 0 4px"><span class="test-status"></span> <span class="t-note" role="button" style="cursor:pointer" onclick="${toggle}()">${t('sshPage.rawData')} ▸</span></div><pre id="${pre}-json-preview" class="term" style="display:none;height:160px;overflow:auto;font-size:12px;line-height:18px;margin:8px 0 0;white-space:pre-wrap"></pre><div id="${pre}-var-selector"><div class="var-list"></div></div></div>`;
+    const testPanel = (pre, toggle) => `<div id="${pre}-test-result" class="stack-panel" style="display:none"><div style="margin:6px 0 4px"><span class="test-status"></span> <span class="t-note" role="button" style="cursor:pointer" onclick="${toggle}()">${t('sshPage.rawData')} ▸</span></div><pre id="${pre}-json-preview" class="term" style="display:none;height:160px;overflow:auto;font-size:12px;line-height:18px;margin:8px 0 0;white-space:pre-wrap"></pre><div id="${pre}-var-selector"><div class="var-list"></div></div></div>`;
+    const testRow = (label, inputId, ph, btnId, fn, pre, toggle, note = '', cls = 'mono') =>
+        `<div class="row stack"><div class="rl">${label}${note ? `<small>${note}</small>` : ''}</div><div class="stack-ctl"><input class="field ${cls}" id="${inputId}" placeholder="${ph}" aria-label="${label}"><button type="button" class="btn" id="${btnId}" onclick="${fn}()">${t('automation.testBtn')}</button></div>${testPanel(pre, toggle)}</div>`;
     const num = (id, w, val, attrs) => inp(id, w, '', 'num', `type="number" value="${val}" ${attrs}`);
-    const cfgTitle = txt => `<div class="gt" style="margin-top:16px">${txt}</div>`;
     modal.innerHTML = sheet(660, `<span id="add-source-title">${t('automation.addSourceTitle')} · REST API</span>`, `
+        <input type="hidden" id="source-type" value="rest">
         <div class="seg full" id="source-type-tabs">
             <button type="button" class="on" data-type="rest" onclick="switchSourceType('rest')">${t('automation.restTab')}</button>
             <button type="button" data-type="websocket" onclick="switchSourceType('websocket')">${t('automation.wsTab')}</button>
             <button type="button" data-type="socketio" onclick="switchSourceType('socketio')">${t('automation.sioTab')}</button>
             <button type="button" data-type="variable" onclick="switchSourceType('variable')">${t('automation.variableTab')}</button>
         </div>
-        <input type="hidden" id="source-type" value="rest">
-        <div style="height:14px"></div>
         ${grp(
             row(t('automation.sourceId'), inp('source-id', 200, t('automation.sourceIdPlaceholder'), '', `aria-label="${t('automation.sourceId')}"`)) +
             row(t('automation.sourceLabel'), inp('source-label', 200, t('automation.sourceLabelPlaceholder'), '', `aria-label="${t('automation.sourceLabel')}"`)) +
             row(t('automation.enableAfterCreate'), swc('source-enabled', true)))}
         <div id="source-rest-config">
-            ${cfgTitle(t('automation.restConfigTitle'))}
-            ${testRow(t('automation.requestUrlReq'), 'source-rest-url', 'http://192.168.1.100/api/status', 'btn-test-rest', 'testRestConnection')}
-            ${testPanel('rest', 'toggleJsonPreview')}
-            ${gt(t('common.params'))}
+            ${gt(t('automation.connectionAndParams'))}
             ${grp(
+                testRow(t('automation.requestUrlReq'), 'source-rest-url', 'http://192.168.1.100/api/status', 'btn-test-rest', 'testRestConnection', 'rest', 'toggleJsonPreview') +
                 row(t('sshPage.method'), `<select id="source-rest-method" class="field" style="width:100px"><option value="GET">GET</option><option value="POST">POST</option></select>`) +
                 row(t('automation.pollIntervalMs'), num('source-interval', 100, 5000, 'min="500"')) +
                 row(t('automation.authHeaderShort'), inp('source-rest-auth', 200, t('automation.authPlaceholder')), t('automation.optionalTag')) +
                 row(t('automation.jsonPathLabel'), inp('source-rest-path', 200, 'data.temperature', 'mono'), t('automation.jsonPathNoteRest')))}
         </div>
         <div id="source-websocket-config" style="display:none">
-            ${cfgTitle(t('automation.wsConfigTitle'))}
-            ${testRow(t('automation.wsAddressReq'), 'source-ws-uri', t('automation.wsPlaceholder'), 'btn-test-ws', 'testWsConnection')}
-            ${testPanel('ws', 'toggleWsJsonPreview')}
-            ${gt(t('common.params'))}
+            ${gt(t('automation.connectionAndParams'))}
             ${grp(
+                testRow(t('automation.wsAddressReq'), 'source-ws-uri', t('automation.wsPlaceholder'), 'btn-test-ws', 'testWsConnection', 'ws', 'toggleWsJsonPreview') +
                 row(t('automation.jsonPathLabel'), inp('source-ws-path', 200, 'data.temperature', 'mono'), t('automation.jsonPathNoteWs')) +
                 row(t('automation.reconnectIntervalMs'), num('source-ws-reconnect', 100, 5000, 'min="1000"')))}
         </div>
         <div id="source-socketio-config" style="display:none">
-            ${cfgTitle(t('automation.sioConfigTitleFull'))}
-            ${testRow(t('automation.sioServerReq'), 'source-sio-url', t('automation.sioPlaceholder'), 'btn-test-sio', 'testSioConnection')}
-            ${testPanel('sio', 'toggleSioJsonPreview')}
-            ${gt(t('common.params'))}
+            ${gt(t('automation.connectionAndParams'))}
             ${grp(
+                testRow(t('automation.sioServerReq'), 'source-sio-url', t('automation.sioPlaceholder'), 'btn-test-sio', 'testSioConnection', 'sio', 'toggleSioJsonPreview', t('automation.sioV4Hint')) +
                 row(t('automation.eventNameLabel'), inp('source-sio-event', 200, t('automation.eventNameShort')), t('automation.eventNamePlaceholder')) +
                 row(t('automation.timeoutMs'), num('source-sio-timeout', 100, 15000, 'min="5000"')) +
                 row(t('automation.jsonPathLabel'), inp('source-sio-path', 200, 'cpu.avg_usage', 'mono'), t('automation.jsonPathNoteSio')) +
                 row(t('automation.autoDiscoverShort'), swc('source-sio-auto-discover', true), t('automation.autoDiscoverHint')))}
         </div>
         <div id="source-variable-config" class="gw" style="display:none">
-            <div class="gt">${t('automation.variableConfigTitle')}</div>
+            ${gt(t('automation.variableConfigTitle'))}
             ${grp(
                 row(t('automation.sshHostReq'), `<select id="source-ssh-host" class="field" style="width:190px" onchange="onSshHostChangeForSource()"><option value="">-- ${t('common.loading')} --</option></select>`, t('automation.sshHostNote')) +
                 row(t('automation.cmdRow'), `<select id="source-ssh-cmd" class="field" style="width:190px" onchange="onSshCmdChange()"><option value="">${t('automation.selectHostFirst')}</option></select>`, t('automation.cmdRowNote')) +
@@ -18332,38 +18472,40 @@ function switchSourceType(type) {
     // 更新隐藏字段
     document.getElementById('source-type').value = type;
     
-    // 更新分段控件与标题后缀
-    document.querySelectorAll('#source-type-tabs button').forEach(tab => tab.classList.toggle('on', tab.dataset.type === type));
-    const titleEl = document.getElementById('add-source-title');
-    if (titleEl) titleEl.textContent = t('automation.addSourceTitle') + ' · ' + ({ rest: 'REST API', websocket: 'WebSocket', socketio: 'Socket.IO', variable: t('automation.variableTab') }[type]);
-    
-    // 切换配置区块
-    document.getElementById('source-rest-config').style.display = type === 'rest' ? 'block' : 'none';
-    document.getElementById('source-websocket-config').style.display = type === 'websocket' ? 'block' : 'none';
-    const sioConfig = document.getElementById('source-socketio-config');
-    if (sioConfig) sioConfig.style.display = type === 'socketio' ? 'block' : 'none';
-    const varConfig = document.getElementById('source-variable-config');
-    if (varConfig) {
-        varConfig.style.display = type === 'variable' ? 'block' : 'none';
-        // 切换到指令变量类型时自动加载主机列表
-        if (type === 'variable') {
-            loadSshHostsForSource();
+    const sheetEl = document.querySelector('#add-source-modal > .sheet');
+    animateSheetHeight(sheetEl, () => {
+        // 更新分段控件与标题后缀
+        document.querySelectorAll('#source-type-tabs button').forEach(tab => tab.classList.toggle('on', tab.dataset.type === type));
+        const titleEl = document.getElementById('add-source-title');
+        if (titleEl) titleEl.textContent = t('automation.addSourceTitle') + ' · ' + ({ rest: 'REST API', websocket: 'WebSocket', socketio: 'Socket.IO', variable: t('automation.variableTab') }[type]);
+        
+        // 切换配置区块
+        document.getElementById('source-rest-config').style.display = type === 'rest' ? 'block' : 'none';
+        document.getElementById('source-websocket-config').style.display = type === 'websocket' ? 'block' : 'none';
+        const sioConfig = document.getElementById('source-socketio-config');
+        if (sioConfig) sioConfig.style.display = type === 'socketio' ? 'block' : 'none';
+        const varConfig = document.getElementById('source-variable-config');
+        if (varConfig) {
+            varConfig.style.display = type === 'variable' ? 'block' : 'none';
         }
-    }
-    
-    // 处理数据源 ID 输入框的只读状态
-    const sourceIdInput = document.getElementById('source-id');
-    if (sourceIdInput) {
-        if (type === 'variable') {
-            // 指令变量类型：ID 由选择的命令决定，设为只读
-            sourceIdInput.readOnly = true;
-            sourceIdInput.placeholder = typeof t === 'function' ? t('automationPage.autoFilledByCmd') : '由选择的指令自动填入';
-        } else {
-            // 其他类型：允许手动输入
-            sourceIdInput.readOnly = false;
-            sourceIdInput.placeholder = typeof t === 'function' ? t('automation.sourceIdPlaceholder') : '如: agx_temp';
-            sourceIdInput.value = '';  // 清空之前可能由指令填入的值
+        
+        // 处理数据源 ID 输入框的只读状态
+        const sourceIdInput = document.getElementById('source-id');
+        if (sourceIdInput) {
+            if (type === 'variable') {
+                // 指令变量类型：ID 由选择的命令决定，设为只读
+                sourceIdInput.readOnly = true;
+                sourceIdInput.placeholder = typeof t === 'function' ? t('automationPage.autoFilledByCmd') : '由选择的指令自动填入';
+            } else {
+                // 其他类型：允许手动输入
+                sourceIdInput.readOnly = false;
+                sourceIdInput.placeholder = typeof t === 'function' ? t('automation.sourceIdPlaceholder') : '如: agx_temp';
+                sourceIdInput.value = '';  // 清空之前可能由指令填入的值
+            }
         }
+    }, { resetScroll: true });
+    if (type === 'variable') {
+        loadSshHostsForSource();
     }
 }
 
@@ -20208,12 +20350,12 @@ window.confirmActionImport = confirmActionImport;
         const isNav = container.classList.contains('nav');
         const wasReady = lens.classList.contains('ready');
         const w = active.offsetWidth + 'px';
-        const h = isNav ? '' : (active.offsetHeight + 'px');
-        const tf = isNav ? `translateX(${active.offsetLeft}px)` : `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
+        const h = active.offsetHeight + 'px';
+        const tf = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
         if (created || !wasReady) {
             lens.style.transition = 'none';
             lens.style.width = w;
-            if (!isNav) lens.style.height = h;
+            lens.style.height = h;
             lens.style.transform = tf;
             void lens.offsetWidth;
             lens.classList.add('ready');
@@ -20221,7 +20363,7 @@ window.confirmActionImport = confirmActionImport;
             return;
         }
         if (lens.style.width !== w) lens.style.width = w;
-        if (!isNav && lens.style.height !== h) lens.style.height = h;
+        if (lens.style.height !== h) lens.style.height = h;
         if (lens.style.transform !== tf) lens.style.transform = tf;
         if (isNav) {
             const navKey = (active.getAttribute('href') || '') + '|' + (document.documentElement.lang || '') + '|' + active.textContent.trim();
@@ -20244,24 +20386,29 @@ window.confirmActionImport = confirmActionImport;
     let lensRaf = 0;
     let syncingLens = false;
     let mo = null;
+    function runLensSyncNow() {
+        if (syncingLens) return;
+        syncingLens = true;
+        try {
+            syncLens(document.querySelector('.nav'), 'a.active');
+            document.querySelectorAll('.seg').forEach(seg => syncLens(seg, 'button.on'));
+            enhanceAllSelects();
+            syncAllRovingGroups();
+            if (clearTarget && (!clearTarget.isConnected || document.activeElement !== clearTarget || !isClearableInput(clearTarget) || !clearTarget.value.length)) hideClearBtn();
+        } finally {
+            if (mo) mo.takeRecords();
+            syncingLens = false;
+        }
+    }
     function scheduleLensSync() {
         if (lensRaf || syncingLens) return;
         lensRaf = requestAnimationFrame(() => {
             lensRaf = 0;
-            syncingLens = true;
-            try {
-                syncLens(document.querySelector('.nav'), 'a.active');
-                document.querySelectorAll('.seg').forEach(seg => syncLens(seg, 'button.on'));
-                enhanceAllSelects();
-                syncAllRovingGroups();
-                if (clearTarget && (!clearTarget.isConnected || document.activeElement !== clearTarget || !isClearableInput(clearTarget) || !clearTarget.value.length)) hideClearBtn();
-            } finally {
-                if (mo) mo.takeRecords();
-                syncingLens = false;
-            }
+            runLensSyncNow();
         });
     }
     window.__lgSyncLens = scheduleLensSync;
+    window.__lgSyncNow = runLensSyncNow;
 
     function syncFooterLang() {
         const copyEl = document.getElementById('foot-copy');
@@ -20286,6 +20433,22 @@ window.confirmActionImport = confirmActionImport;
         document.addEventListener('gesturestart', blockPinch, { passive: false });
         document.addEventListener('gesturechange', blockPinch, { passive: false });
         document.addEventListener('gestureend', blockPinch, { passive: false });
+        const mainEl = document.querySelector('.main');
+        if (mainEl && document.body && typeof ResizeObserver === 'function') {
+            let lastMainH = 0;
+            let nudgeRaf = 0;
+            new ResizeObserver(() => {
+                const h = Math.round(mainEl.getBoundingClientRect().height);
+                if (h === lastMainH || h <= 0) return;
+                lastMainH = h;
+                if (nudgeRaf) return;
+                document.body.style.paddingBottom = '1px';
+                nudgeRaf = requestAnimationFrame(() => {
+                    nudgeRaf = 0;
+                    document.body.style.paddingBottom = '';
+                });
+            }).observe(mainEl);
+        }
     }
     window.addEventListener('resize', () => { closeSelectMenu(false); hideClearBtn(); scheduleLensSync(); });
     window.addEventListener('hashchange', () => { closeSelectMenu(false); hideClearBtn(); document.querySelectorAll('.modal.closing').forEach(m => m.remove()); scheduleLensSync(); });
