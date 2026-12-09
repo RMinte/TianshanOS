@@ -45,6 +45,7 @@ class WebTerminal {
         this.fitAddon = null;
         this.ws = null;
         this.connected = false;
+        this.shouldReconnect = false;
         this.commandRunning = false;
         this.inputBuffer = '';
         this.history = [];
@@ -64,6 +65,7 @@ class WebTerminal {
         };
         window.addEventListener('authChanged', this.authChanged);
         this.retry = new ConnectionRetry(5000);
+        this.probeTimer = null;
         this.busyNoticeShown = false;
     }
 
@@ -318,7 +320,8 @@ class WebTerminal {
      */
     connect() {
         if (this.destroyed) return;
-        if (this.ws) this.disconnect();
+        this.closeTransport(true);
+        this.shouldReconnect = true;
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${window.location.host}/ws`;
         
@@ -344,6 +347,7 @@ class WebTerminal {
         
         ws.onmessage = (event) => {
             if (!current()) return;
+            if (this.probeTimer) { clearTimeout(this.probeTimer); this.probeTimer = null; }
             try {
                 const msg = JSON.parse(event.data);
                 if (msg.type === 'auth_error' && msg.reason === 'session_expired') {
@@ -381,11 +385,11 @@ class WebTerminal {
             
             this.writeln('\r\n\x1b[1;31m' + (typeof t === 'function' ? t('terminal.connectionDisconnected') : '连接已断开') + '\x1b[0m');
             
-            if (event.code !== 1000) {
+            if (event.code !== 1000 && this.shouldReconnect) {
                 const seconds = Math.ceil(this.retry.nextDelay / 1000);
                 this.writeln('\x1b[33m' + t('terminal.reconnectWait', { seconds }) + '\x1b[0m');
                 this.retry.schedule(() => {
-                    if (!current() || this.connected) return;
+                    if (!current() || this.connected || !this.shouldReconnect) return;
                     this.writeln(t('terminal.reconnecting'));
                     this.connect();
                 });
@@ -811,29 +815,60 @@ class WebTerminal {
         }
     }
 
-    /**
-     * 断开连接
-     */
-    disconnect() {
+    probe() {
+        if (this.destroyed || !this.shouldReconnect) return;
+        const ws = this.ws;
+        if (!ws || ws.readyState >= WebSocket.CLOSING) {
+            if (!this.retry.timer && !this.retry.visibilityHandler) this.connect();
+            return;
+        }
+        if (ws.readyState !== WebSocket.OPEN || this.probeTimer) return;
+        try {
+            ws.send(JSON.stringify({ type: 'ping' }));
+        } catch {
+            if (this.shouldReconnect) this.connect();
+            return;
+        }
+        this.probeTimer = setTimeout(() => {
+            this.probeTimer = null;
+            if (!this.destroyed && this.shouldReconnect && this.ws === ws) this.connect();
+        }, 3000);
+    }
+
+    closeTransport(sendStop = true) {
         this.retry.cancel();
         clearTimeout(this.restoreTimer); this.restoring = false;
-        // 清除心跳
+        clearTimeout(this.probeTimer); this.probeTimer = null;
         if (this.pingInterval) {
             clearInterval(this.pingInterval);
             this.pingInterval = null;
         }
-        
         if (this.ws) {
-            // 发送停止终端会话请求
-            if (this.ws.readyState === WebSocket.OPEN) {
-                this.ws.send(JSON.stringify({ type: 'terminal_stop' }));
-            }
-            this.ws.close(1000, 'User disconnect'); // 正常关闭代码
+            const ws = this.ws;
             this.ws = null;
+            if (sendStop && ws.readyState === WebSocket.OPEN) {
+                ws.send(JSON.stringify({ type: 'terminal_stop' }));
+            }
+            ws.close(1000, 'User disconnect');
         }
         this.connected = false;
         this.commandRunning = false;
         this.sshMode = this.sshConnecting = this.sshDisconnecting = false;
+    }
+
+    /**
+     * 暂停连接（保留重连意图，供页面挂起后恢复）
+     */
+    suspend() {
+        this.closeTransport(true);
+    }
+
+    /**
+     * 断开连接（用户主动断开，后台恢复时不再自动重连）
+     */
+    disconnect() {
+        this.shouldReconnect = false;
+        this.closeTransport(true);
     }
 
     /**

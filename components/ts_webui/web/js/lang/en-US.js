@@ -342,6 +342,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         confirm: 'Confirm',
         cancel: 'Cancel',
         save: 'Save',
+        copy: 'Copy',
         delete: 'Delete',
         edit: 'Edit',
         add: 'Add',
@@ -627,6 +628,9 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         timeSourceNone: 'Not synced',
         timezone: 'Timezone',
         syncTime: 'Sync Time',
+        clockSync: 'Clock',
+        timeSettingsTitle: 'Time & Timezone',
+        syncFromBrowserHint: 'Calibrate device clock from browser time',
         
         // Services
         services: 'Services',

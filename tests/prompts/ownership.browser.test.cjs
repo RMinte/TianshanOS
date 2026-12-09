@@ -187,7 +187,10 @@ test('F60 normal: real webpage confirmation retains its 500ms API request',async
  const {page,context,errors,requests}=await sessionPage('en-US');try{
   await formLogin(page,'admin');await page.evaluate(()=>{void confirmReboot();});
   const response=page.waitForResponse('**/api/v1/system/reboot');
-  await page.locator('.confirm-sheet button[data-r="1"]').click();await response;
+  const slideThumb=page.locator('.confirm-sheet [data-lg-slide] .lg-slide-thumb');
+  if(await slideThumb.count()){await slideThumb.focus();await page.keyboard.press('End');}
+  else await page.locator('.confirm-sheet button[data-r="1"]').click();
+  await response;
   assert.deepEqual(requests.filter(r=>r.endpoint==='reboot'),[{endpoint:'reboot',params:{delay:500}}]);assert.deepEqual(errors,[]);
  }finally{await context.close();}
 });

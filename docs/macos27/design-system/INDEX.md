@@ -13,9 +13,9 @@
 
 ## 边界
 
-- 只做浅色，不做深色。
-- 数字不用 Quantify；Quantify 只用于品牌字标（SVG 描边）和页脚「TianshanOS · RMinte® AI」一段。
-- 只改样式，不改功能；`onclick` 处理函数、接口、路由、语言包 key 不动。新增文案中英文同时加。
+- 只做浅色（浅色陶瓷白面板 + Liquid Glass v3.1 控件，壁纸保持暖沙金到冰川天蓝，不引入紫色）。
+- 数字不用 Quantify；Quantify Bold（`web/fonts/quantify-bold.woff`）只用于商标字标 `RMinte`，网址 `RMinte.com` 使用标准无衬线 UI 字体且无下划线。
+- 只改样式与视觉交互增强，不改设备侧业务接口、路由与语言包 key；新增文案中英文双语同步。
 - 落地前逐页核对功能清单，见 Audit 第十二、十四节。
 
 ## 目录说明
