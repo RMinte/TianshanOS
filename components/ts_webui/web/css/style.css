@@ -992,7 +992,7 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .led-f{flex-wrap:wrap}
 .seg.full:not(.fan-modes):has(>button:nth-of-type(4)){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr;gap:3px;border-radius:14px}
 .seg.full:not(.fan-modes):has(>button:nth-of-type(4)) button,.seg.full:not(.fan-modes):has(>button:nth-of-type(4))>.glass-lens{border-radius:10px}
-.seg.full:not(.fan-modes):has(>button:nth-of-type(4)) button{min-height:34px;padding:5px 8px}
+.seg.full:not(.fan-modes):has(>button:nth-of-type(4)) button{min-height:36px;padding:5px 8px}
 .seg button{height:auto;min-height:28px;line-height:18px;padding:5px 8px;white-space:normal}
 .fans-grid>.fan-card:not(:only-child){padding-inline:12px}
 .seg.fan-modes button{padding-inline:2px;white-space:nowrap}
