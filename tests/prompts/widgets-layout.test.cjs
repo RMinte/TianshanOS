@@ -197,15 +197,23 @@ test('card widths and column counts stay stable while widening and narrowing',as
    const modelTracks=result.modelTracks.split(' ').map(Number.parseFloat),widgetTracks=result.widgetTracks.split(' ').map(Number.parseFloat);
    assert.equal(modelTracks.length,widgetTracks.length,`${width}px column counts differ`);
    assert(modelTracks.every((track,index)=>Math.abs(track-widgetTracks[index])<1),`${width}px tracks differ`);
-   assert(modelTracks.length<=3);
+   assert(modelTracks.length<=4);
    assert(widening?modelTracks.length>=previousColumns:modelTracks.length<=previousColumns,`${width}px reverses column count while resizing`);
    assert(widening?Number(result.fanBeside)>=Number(previousFanBeside):Number(result.fanBeside)<=Number(previousFanBeside),`${width}px reverses the fan arrangement while resizing`);
    previousColumns=modelTracks.length;
    previousFanBeside=result.fanBeside;
-   const summary={model:result.model,tracks:result.modelTracks,fanBeside:result.fanBeside};
-   if(widening)measurements.set(width,summary);else assert.deepEqual(summary,measurements.get(width),`${width}px depends on resize direction`);
-   assert(Math.abs(result.model.width-Math.min(292,result.grid.width))<1,`${width}px stretches a single-cell card`);
-   if(width>=1440)assert.equal(modelTracks.length,3,`${width}px desktop keeps three columns`);
+   const summary={model:result.model,tracks:modelTracks,fanBeside:result.fanBeside};
+   if(widening)measurements.set(width,summary);else{
+    const prev=measurements.get(width);
+    assert.equal(summary.fanBeside,prev.fanBeside,`${width}px fanBeside depends on resize direction`);
+    assert.equal(summary.tracks.length,prev.tracks.length,`${width}px column count depends on resize direction`);
+    assert(Math.abs(summary.model.x-prev.model.x)<0.5&&Math.abs(summary.model.width-prev.model.width)<0.5,`${width}px card box depends on resize direction`);
+    assert(summary.tracks.every((t,i)=>Math.abs(t-prev.tracks[i])<0.5),`${width}px tracks depend on resize direction`);
+   }
+   const expectedCellWidth=(result.grid.width-(modelTracks.length-1)*12)/modelTracks.length;
+   assert(Math.abs(result.model.width-expectedCellWidth)<1,`${width}px single-cell card does not fill fluid column`);
+   if(width>=1528)assert.equal(modelTracks.length,4,`${width}px wide desktop uses four columns`);
+   else if(width>=1236)assert.equal(modelTracks.length,3,`${width}px desktop keeps three columns`);
    assert(Math.abs(result.model.width-result.widget.width)<1,`${width}px widths differ`);
    assert(Math.abs(result.model.x-result.widget.x)<1,`${width}px starts differ`);
    for(const card of result.cards)assert(card.x+card.width<=result.grid.x+result.grid.width+1,`${width}px spanning widget escapes`);
@@ -224,7 +232,7 @@ test('card widths and column counts stay stable while widening and narrowing',as
     cardWidth:document.querySelector('.quick-action-card').getBoundingClientRect().width,
     fanBeside:Math.abs(document.querySelector('.fan-panel').getBoundingClientRect().y-document.querySelector('.device-panel').getBoundingClientRect().y)<1
    }));
-   assert(Math.abs(result.cardWidth-292)<.01,`${width}px fractional boundary compresses cards`);
+   assert(result.cardWidth>=291.9,`${width}px fractional boundary compresses cards below 292px: ${result.cardWidth}`);
    assert.equal(result.fanBeside,width>=992,`${width}px switches the fan before both panels fit`);
   }
  }finally{await page.close();}

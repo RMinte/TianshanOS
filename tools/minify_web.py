@@ -179,22 +179,35 @@ def asset_index_version(source: str, version: str) -> str:
     return source
 
 
+def manifest_asset_version(source: str, version: str) -> str:
+    return re.sub(r'("src"\s*:\s*"/[^"?#]+\?v=)[^"&]+',
+                  lambda match: match[1] + version, source)
+
+
 def stamp_assets(web_dir: str) -> str:
     """Hash packaged content; ignore existing compression and the stamp itself."""
     root = Path(web_dir)
     index = root / 'index.html'
     source = index.read_text(encoding='utf-8')
+    manifest = root / 'manifest.json'
+    manifest_source = manifest.read_text(encoding='utf-8') if manifest.is_file() else None
     digest = hashlib.sha256()
     for path in sorted(root.rglob('*')):
         if not path.is_file() or path.name.startswith('.') or path.suffix == '.gz':
             continue
-        content = (asset_index_version(source, '__ASSET_VERSION__').encode('utf-8')
-                   if path == index else path.read_bytes())
+        if path == index:
+            content = asset_index_version(source, '__ASSET_VERSION__').encode('utf-8')
+        elif path == manifest and manifest_source is not None:
+            content = manifest_asset_version(manifest_source, '__ASSET_VERSION__').encode('utf-8')
+        else:
+            content = path.read_bytes()
         digest.update(path.relative_to(root).as_posix().encode('utf-8') + b'\0')
         digest.update(len(content).to_bytes(8, 'big'))
         digest.update(content)
     version = digest.hexdigest()[:16]
     index.write_text(asset_index_version(source, version), encoding='utf-8')
+    if manifest_source is not None:
+        manifest.write_text(manifest_asset_version(manifest_source, version), encoding='utf-8')
     print(f"  Asset version: {version}")
     return version
 

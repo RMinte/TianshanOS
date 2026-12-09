@@ -1,0 +1,16 @@
+{
+  "name": "TianshanOS",
+  "short_name": "TianshanOS",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#cddbe7",
+  "theme_color": "#cddbe7",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png?v=1",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}
