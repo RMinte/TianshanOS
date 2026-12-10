@@ -280,8 +280,8 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .sw{width:30px;height:30px;border-radius:50%;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.2);flex:none}
 .sl{position:relative;flex:1;height:6px;margin:0 6px;border-radius:999px;background:rgba(15,28,48,.10);box-shadow:inset 0 1px 1px rgba(15,28,48,.08)}
 .sl>i{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:var(--accent)}
-.sl>b{position:absolute;top:-7px;width:22px;height:20px;border-radius:999px;background:linear-gradient(180deg,#fff 0%,#f5f8fc 100%);box-shadow:inset 0 1px 0 #fff,0 2px 6px rgba(15,28,48,.22),0 0 0 .5px rgba(15,28,48,.08);transition:transform .24s var(--spring-bounce),box-shadow .2s ease}
-.sl:active>b{transform:scale(1.14,.94);box-shadow:inset 0 1px 0 #fff,0 4px 12px rgba(15,28,48,.26),0 0 0 .5px rgba(15,28,48,.10)}
+.sl>b{position:absolute;top:-7px;width:20px;height:20px;border-radius:50%;background:linear-gradient(180deg,#fff 0%,#f5f8fc 100%);box-shadow:inset 0 1px 0 #fff,0 2px 6px rgba(15,28,48,.22),0 0 0 .5px rgba(15,28,48,.08);transition:transform .24s var(--spring-bounce),box-shadow .2s ease}
+.sl:active>b{transform:scale(1.1);box-shadow:inset 0 1px 0 #fff,0 4px 12px rgba(15,28,48,.26),0 0 0 .5px rgba(15,28,48,.10)}
 
 /* ===== 结构：Plain Panels 陶瓷白建筑感面板 / 键值行 / 表格行 / 分组表单 ===== */
 .card{background:var(--panel);border:1px solid var(--panel-border);box-shadow:var(--panel-shadow);border-radius:var(--r-card);padding:15px 19px;min-width:0}
@@ -568,7 +568,7 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .slrow>.t-value{width:36px;text-align:right}
 .sl>i{width:var(--p,0)}
 .sl>b{left:calc(var(--p,0%) - 10px)}
-.sl>input{position:absolute;left:0;right:0;top:-8px;width:100%;height:20px;margin:0;opacity:0;cursor:default;-webkit-appearance:none;appearance:none;background:transparent}
+.sl>input{position:absolute;left:0;right:0;top:-7px;width:100%;height:20px;margin:0;opacity:0;cursor:default;-webkit-appearance:none;appearance:none;background:transparent}
 .sl>input::-webkit-slider-thumb{-webkit-appearance:none;width:0;height:20px}
 .sl>input::-moz-range-thumb{width:0;height:20px;border:0}
 .led-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
@@ -635,7 +635,7 @@ input[type=radio]:checked{border:5px solid var(--accent-text)}
 /* ===== 页面：自动化 ===== */
 .stat-v{font-size:24px;line-height:30px;font-weight:500}
 .stat-st{display:inline-flex;align-items:center;gap:8px}
-.stat-st i{width:7px;height:7px;border-radius:50%;background:var(--ink-3)}
+.stat-st i{width:7px;height:7px;border-radius:50%;background:var(--ink-3);flex:none}
 .stat-st.ok{color:var(--ok)}
 .stat-st.ok i{background:var(--ok-dot)}
 .stat-st.warn{color:var(--warn)}
@@ -800,6 +800,7 @@ input[type=checkbox].switch{-webkit-appearance:none;appearance:none;position:rel
 input[type=checkbox].switch::after{content:"";position:absolute;left:2px;top:2px;width:20px;height:20px;border-radius:999px;background:linear-gradient(180deg,#fff 0%,#f7f9fc 100%);box-shadow:inset 0 1px 0 #fff,0 2px 5px rgba(15,28,48,.22),0 0 0 .5px rgba(15,28,48,.06);transition:transform .32s var(--spring-bounce),width .18s var(--spring)}
 input[type=checkbox].switch:checked{background:var(--ok-dot);border:0}
 input[type=checkbox].switch:checked::after{transform:translateX(18px)}
+input[type=checkbox].switch:checked:active:not(:disabled)::after{transform:translateX(14px)}
 input[type=checkbox].switch:disabled{opacity:.42;cursor:not-allowed}
 textarea.field{height:auto;padding:8px 12px;width:100%;resize:vertical}textarea.field:not(:placeholder-shown){line-height:1.4;padding-block:5.4px}
 .grp>.row.off{opacity:.42}
