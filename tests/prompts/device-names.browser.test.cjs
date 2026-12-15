@@ -36,8 +36,8 @@ async function verifyPowerReveal(page,selector,nameRe,statusRe){
  assert.equal(collapsed.inGroup,true);assert.equal(collapsed.outside,false);assert(collapsed.lblWidth>=0&&collapsed.lblWidth<2);
  await btn.hover();
  await page.waitForFunction(sel=>{
-  const el=document.querySelector(sel),lbl=el?.querySelector('.btn-lbl');
-  return lbl&&parseFloat(getComputedStyle(lbl).opacity)>0.95&&lbl.getBoundingClientRect().width>20;
+  const el=document.querySelector(sel),lbl=el?.querySelector('.btn-lbl'),inner=lbl?.firstElementChild;
+  return lbl&&inner&&parseFloat(getComputedStyle(lbl).opacity)>0.95&&lbl.getBoundingClientRect().width>=inner.scrollWidth-1&&lbl.getBoundingClientRect().width>20;
  },selector);
  const text=await btn.innerText();
  assert.match(text,nameRe);assert.match(text,statusRe);
@@ -50,6 +50,10 @@ async function verifyPowerReveal(page,selector,nameRe,statusRe){
  assert(Math.abs(expanded.headH-collapsed.headH)<=1,'power reveal must not reflow card header height');
  assert.deepEqual(await overflow(page,selector),[]);
  await page.mouse.move(0,0);
+ await page.waitForFunction(sel=>{
+  const lbl=document.querySelector(sel)?.querySelector('.btn-lbl');
+  return lbl&&lbl.getBoundingClientRect().width<0.5&&parseFloat(getComputedStyle(lbl).opacity)<0.05;
+ },selector);
 }
 for(const language of ['zh-CN','en-US'])for(const width of [375,768,1440])test(`${language} ${width}px: computer controls and network dialog retain complete names`,async()=>{
  const d=await kit.open(language,device(),{viewport:{width,height:1000}});
@@ -58,6 +62,9 @@ for(const language of ['zh-CN','en-US'])for(const width of [375,768,1440])test(`
   assert.equal(await d.page.evaluate(()=>document.getElementById('agx-power-btn')?.closest('.btn-group')===document.getElementById('lpmu-power-btn')?.closest('.btn-group')),true);
   await verifyPowerReveal(d.page,'#agx-power-btn',language==='zh-CN'?/推理计算机/:/Inference Computer/,language==='zh-CN'?/运行中/:/Running/);
   await verifyPowerReveal(d.page,'#lpmu-power-btn',language==='zh-CN'?/应用计算机/:/Application Computer/,language==='zh-CN'?/在线/:/Online/);
+  await d.page.evaluate(()=>{lpmuState='detecting';updateLpmuPowerButton(55);});
+  await verifyPowerReveal(d.page,'#lpmu-power-btn',language==='zh-CN'?/应用计算机/:/Application Computer/,/55s/);
+  await d.page.evaluate(()=>{lpmuState='online';updateLpmuPowerButton();});
   assert.deepEqual(await overflow(d.page,'#usb-mux-btn'),[]);
   if(width===1440){
    await d.page.locator('#lpmu-power-btn').click();
