@@ -222,9 +222,27 @@ code,pre,kbd,samp{font-family:var(--mono)}
 .btn.pw.ok .pw-dot{background:var(--ok-dot);box-shadow:0 0 0 2px rgba(52,199,89,.16)}
 .btn.pw.warn .pw-dot{background:var(--warn-dot);animation:lg-dot-pulse 1.4s ease-in-out infinite}
 .btn.pw.bad .pw-dot{background:var(--bad-dot)}
-.btn.pw .i{color:var(--ink-3)}
+.btn.pw .i{color:var(--ink-2);transition:color .18s ease}
+.btn.pw:hover:not(:disabled) .i,.btn.pw:focus-visible:not(:disabled) .i{color:var(--ink)}
+.btn.pw.reveal .pw-dot{margin-right:5px}
+.btn-group>.btn.icon.sm.reveal.pw{min-width:46px;padding:0 9px}
 .pw .nm{color:var(--ink)}
 .pw .st{font-weight:400;color:var(--ink-3)}
+.pw.reveal .st{margin-left:5px}
+.pw .st:empty{display:none}
+.device-panel>.card-h{container:device-panel-head / inline-size}
+.pw-slot{position:relative;display:inline-flex;flex:none;width:95px;height:var(--h-sm)}
+.pw-slot>.btn-group.pw-group{position:absolute;top:0;right:0;z-index:2;width:max-content;max-width:100cqi;background:linear-gradient(180deg,rgba(255,255,255,.96) 0%,rgba(243,247,252,.94) 100%)}
+.pw-slot>.btn-group.pw-group:has(>.btn:hover,>.btn:focus-visible){z-index:4;background:linear-gradient(180deg,#ffffff 0%,rgba(245,248,253,.98) 100%)}
+.pw-group>.btn.pw:hover:not(:disabled),.pw-group>.btn.pw:focus-visible:not(:disabled){flex:0 1 auto;min-width:0}
+.pw-group>.btn.pw>.btn-lbl{min-width:0}
+@container device-panel-head (width < 680px){
+.device-panel>.card-h>.acts{flex-basis:100%;justify-content:space-between}
+.pw-slot>.btn-group.pw-group{left:0;right:auto}
+.pw-group>.btn.pw>.btn-lbl>.pw-txt{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;min-width:0;text-align:left}
+.pw-group>.btn.pw .nm{font-size:12px;line-height:13px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.pw-group>.btn.pw .st{margin-left:0;font-size:11px;line-height:12px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--ink-3);flex:none}
 .dot.ok{background:var(--ok-dot)}
 .dot.warn{background:var(--warn-dot)}

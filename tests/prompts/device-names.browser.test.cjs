@@ -19,19 +19,60 @@ function device(){const d=fixture();return call=>{
 };}
 async function login(page){await page.evaluate(async()=>{api.token='fixture';api.username='root';api.level='root';updateAuthUI();router.appReady=true;await router.navigate();});}
 async function overflow(page,selector){return page.locator(selector).evaluateAll(nodes=>nodes.flatMap(el=>{
- const box=el.getBoundingClientRect(),card=el.closest('.card,.sheet')?.getBoundingClientRect();const errors=[];
+ const box=el.getBoundingClientRect(),card=el.closest('.card,.sheet')?.getBoundingClientRect(),grp=el.closest('.btn-group')?.getBoundingClientRect();const errors=[];
  if(card&&(box.left<card.left-1||box.right>card.right+1))errors.push(el.id+' outside card');
+ if(grp&&(box.left<grp.left-1||box.right>grp.right+1))errors.push(el.id+' clipped by btn-group');
  const range=document.createRange();range.selectNodeContents(el);
  for(const r of range.getClientRects())if(r.left<box.left-1||r.right>box.right+1||r.bottom>box.bottom+1)errors.push(el.id+' clipped text');
  return errors;
 }));}
+async function verifyPowerReveal(page,selector,nameRe,statusRe){
+ const btn=page.locator(selector);
+ assert.match((await btn.getAttribute('aria-label'))||'',nameRe);
+ const collapsed=await btn.evaluate(el=>{
+  const box=el.getBoundingClientRect(),card=el.closest('.card')?.getBoundingClientRect(),head=el.closest('.card-h')?.getBoundingClientRect(),lbl=el.querySelector('.btn-lbl')?.getBoundingClientRect();
+  return {inGroup:!!el.closest('.btn-group'),outside:!!(card&&(box.left<card.left-1||box.right>card.right+1)),lblWidth:lbl?lbl.width:-1,relY:card?box.top-card.top:0,headH:head?head.height:0};
+ });
+ assert.equal(collapsed.inGroup,true);assert.equal(collapsed.outside,false);assert(collapsed.lblWidth>=0&&collapsed.lblWidth<2);
+ await btn.hover();
+ await page.waitForFunction(sel=>{
+  const el=document.querySelector(sel),lbl=el?.querySelector('.btn-lbl'),inner=lbl?.firstElementChild;
+  return lbl&&inner&&parseFloat(getComputedStyle(lbl).opacity)>0.95&&lbl.getBoundingClientRect().width>=inner.scrollWidth-1&&lbl.getBoundingClientRect().width>20;
+ },selector);
+ const text=await btn.innerText();
+ assert.match(text,nameRe);assert.match(text,statusRe);
+ const expanded=await btn.evaluate(el=>{
+  const box=el.getBoundingClientRect(),card=el.closest('.card')?.getBoundingClientRect(),head=el.closest('.card-h')?.getBoundingClientRect();
+  return {transform:getComputedStyle(el).transform,relY:card?box.top-card.top:0,headH:head?head.height:0};
+ });
+ assert.equal(expanded.transform,'none');
+ assert(Math.abs(expanded.relY-collapsed.relY)<=1,'power reveal must not shift vertically on hover');
+ assert(Math.abs(expanded.headH-collapsed.headH)<=1,'power reveal must not reflow card header height');
+ assert.deepEqual(await overflow(page,selector),[]);
+ await page.mouse.move(0,0);
+ await page.waitForFunction(sel=>{
+  const lbl=document.querySelector(sel)?.querySelector('.btn-lbl');
+  return lbl&&lbl.getBoundingClientRect().width<0.5&&parseFloat(getComputedStyle(lbl).opacity)<0.05;
+ },selector);
+}
 for(const language of ['zh-CN','en-US'])for(const width of [375,768,1440])test(`${language} ${width}px: computer controls and network dialog retain complete names`,async()=>{
  const d=await kit.open(language,device(),{viewport:{width,height:1000}});
  try{
   await login(d.page);await d.page.locator('#agx-power-btn').waitFor();
-  assert.match(await d.page.locator('#agx-power-btn').innerText(),language==='zh-CN'?/推理计算机/:/Inference Computer/);
-  assert.match(await d.page.locator('#lpmu-power-btn').innerText(),language==='zh-CN'?/应用计算机/:/Application Computer/);
-  assert.deepEqual(await overflow(d.page,'#agx-power-btn,#lpmu-power-btn,#usb-mux-btn'),[]);
+  assert.equal(await d.page.evaluate(()=>document.getElementById('agx-power-btn')?.closest('.btn-group')===document.getElementById('lpmu-power-btn')?.closest('.btn-group')),true);
+  await verifyPowerReveal(d.page,'#agx-power-btn',language==='zh-CN'?/推理计算机/:/Inference Computer/,language==='zh-CN'?/运行中/:/Running/);
+  await verifyPowerReveal(d.page,'#lpmu-power-btn',language==='zh-CN'?/应用计算机/:/Application Computer/,language==='zh-CN'?/在线/:/Online/);
+  await d.page.evaluate(()=>{lpmuState='detecting';updateLpmuPowerButton(55);});
+  await verifyPowerReveal(d.page,'#lpmu-power-btn',language==='zh-CN'?/应用计算机/:/Application Computer/,/55s/);
+  await d.page.evaluate(()=>{lpmuState='online';updateLpmuPowerButton();});
+  assert.deepEqual(await overflow(d.page,'#usb-mux-btn'),[]);
+  if(width===1440){
+   await d.page.locator('#lpmu-power-btn').click();
+   await d.page.locator('.confirm-sheet [data-lg-slide]').waitFor();
+   assert.match(await d.page.locator('.confirm-sheet .sh .st').innerText(),language==='zh-CN'?/应用计算机电源/:/Application Computer Power/);
+   await d.page.locator('.confirm-sheet button[data-r="0"]').click();
+   assert.equal(d.calls.filter(c=>c.endpoint==='device/power').length,0);
+  }
   if(process.env.NAME_SCREENSHOTS){fs.mkdirSync(process.env.NAME_SCREENSHOTS,{recursive:true});await d.page.screenshot({path:path.join(process.env.NAME_SCREENSHOTS,`${language}-${width}-system.png`),fullPage:true});}
   await d.page.evaluate(()=>router.navigate('/network'));await d.page.locator('#network-lpmu-access-btn').waitFor();
   assert.deepEqual(await overflow(d.page,'#network-lpmu-access-btn'),[]);
@@ -77,6 +118,8 @@ for(const language of ['zh-CN','en-US'])test(`${language}: admin sees the same p
  const d=await kit.open(language,device());
  try{
   await d.page.evaluate(async()=>{api.token='fixture';api.username='admin';api.level='admin';updateAuthUI();router.appReady=true;await router.navigate();});
+  await d.page.locator('#lpmu-power-btn').hover();
+  await d.page.waitForFunction(()=>parseFloat(getComputedStyle(document.querySelector('#lpmu-power-btn .btn-lbl')).opacity)>0.95);
   assert.match(await d.page.locator('#lpmu-power-btn').innerText(),language==='zh-CN'?/应用计算机/:/Application Computer/);
   assert.equal(await d.page.locator('a[href="#/automation"]').isVisible(),false);
   assert.equal(await d.page.locator('#toast.toast-error.show').count(),0);
