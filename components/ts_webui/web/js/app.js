@@ -1138,8 +1138,28 @@ function handlePowerEvent(msg) {
 //                         系统页面（合并原首页+系统）
 // =========================================================================
 
-// 带状态的按钮（AGX / LPMU 电源键 · 方案 A）：仅 7px 指示灯 + 中性名称与状态
-const pwHtml = (nameKey, status) => `<span class="pw-dot" aria-hidden="true"></span><span class="nm">${t(nameKey).replace(/电源$/, '')}</span><span class="st">${status}</span>`;
+// 带状态的电源图标按钮（AGX / LPMU）：收起态为 7px 指示灯 + 设备图标，悬停/聚焦平滑展开设备名称与实时状态
+const pwName = device => t('computerNames.' + device);
+const pwAriaLabel = (nameKey, status) => `${t(nameKey)} · ${status}`;
+const pwHtml = (device, icon, status) => `<span class="pw-dot" aria-hidden="true"></span><svg class="i" aria-hidden="true"><use href="#${icon}"/></svg><span class="btn-lbl" aria-hidden="true"><span class="pw-txt"><span class="nm">${escapeHtml(pwName(device))}</span><span class="st">${escapeHtml(status)}</span></span></span>`;
+function syncPowerButton(btn, device, icon, nameKey, stateCls, status, title) {
+    if (!btn) return;
+    btn.classList.add('btn', 'sm', 'icon', 'reveal', 'pw');
+    btn.classList.toggle('ok', stateCls === 'ok');
+    btn.classList.toggle('warn', stateCls === 'warn');
+    btn.classList.toggle('bad', stateCls === 'bad');
+    const name = pwName(device);
+    const nm = btn.querySelector('.nm'), st = btn.querySelector('.st');
+    if (nm && st) {
+        if (nm.textContent !== name) nm.textContent = name;
+        if (st.textContent !== status) st.textContent = status;
+    } else {
+        btn.innerHTML = pwHtml(device, icon, status);
+    }
+    if (btn.title !== title) btn.title = title;
+    const aria = pwAriaLabel(nameKey, status);
+    if (btn.getAttribute('aria-label') !== aria) btn.setAttribute('aria-label', aria);
+}
 // 表格行内图标按钮（与设计稿的 btn icon sm 对应）
 // 图标来自 index.html 里的 SVG 精灵（<symbol id="ri-…">）；设备上持久化的组件图标仍是旧的 <i class="ri-…"></i> 字符串，渲染前用 iconize 转成 svg
 const ic = (name, cls = '') => `<svg class="i${cls ? ' ' + cls : ''}"><use href="#${name}"/></svg>`;
@@ -1329,9 +1349,11 @@ async function loadSystemPage() {
                     <div class="card-h">
                         <span class="t-section">${t('system.devicePanel')}</span>
                         <div class="acts">
-                            <button id="agx-power-btn" class="btn sm pw" onclick="toggleAgxPower()">${pwHtml('system.agxPowerName', t('system.powerOff'))}</button>
-                            <button id="lpmu-power-btn" class="btn sm pw warn" onclick="toggleLpmuPower()">${pwHtml('system.lpmuPowerName', t('system.lpmuUnknown'))}</button>
-                            ${api.isRoot() ? `<span class="btn-group sm"><button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button><button class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button></span>` : `<button class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button>`}
+                            <span class="pw-slot"><span class="btn-group sm pw-group">
+                                <button id="agx-power-btn" type="button" class="btn sm icon reveal pw" onclick="toggleAgxPower()" aria-label="${escapeHtml(pwAriaLabel('system.agxPowerName', t('system.powerOff')))}">${pwHtml('agx', 'ri-cpu-line', t('system.powerOff'))}</button>
+                                <button id="lpmu-power-btn" type="button" class="btn sm icon reveal pw warn" onclick="toggleLpmuPower()" aria-label="${escapeHtml(pwAriaLabel('system.lpmuPowerName', t('system.lpmuUnknown')))}">${pwHtml('lpmu', 'ri-computer-line', t('system.lpmuUnknown'))}</button>
+                            </span></span>
+                            ${api.isRoot() ? `<span class="btn-group sm"><button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button><button type="button" class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button></span>` : `<button type="button" class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button>`}
                         </div>
                     </div>
                     <div id="quick-actions-grid" class="qa-grid">
@@ -1721,12 +1743,9 @@ async function refreshAgxPowerState() {
 }
 
 function updateAgxPowerButton() {
-    const btn = document.getElementById('agx-power-btn');
-    if (!btn) return;
-
-    btn.className = 'btn sm pw' + (agxPowerState ? ' ok' : '');
-    btn.innerHTML = pwHtml('system.agxPowerName', t(agxPowerState ? 'system.powerRunning' : 'system.powerOff'));
-    btn.title = t(agxPowerState ? 'system.agxPowerOffTitle' : 'system.agxPowerOnTitle');
+    const status = t(agxPowerState ? 'system.powerRunning' : 'system.powerOff');
+    const title = t(agxPowerState ? 'system.agxPowerOffTitle' : 'system.agxPowerOnTitle');
+    syncPowerButton(document.getElementById('agx-power-btn'), 'agx', 'ri-cpu-line', 'system.agxPowerName', agxPowerState ? 'ok' : '', status, title);
 }
 
 async function toggleAgxPower() {
@@ -1767,7 +1786,12 @@ let lpmuPollingStartTime = 0;
 let lpmuPollingMode = 'startup'; // 'startup' | 'shutdown'
 
 async function toggleLpmuPower() {
-    if (!await confirmAction(t('system.lpmuTriggerConfirm'), { primary: t('common.trigger'), tone: 'neutral' })) {
+    if (!await confirmAction(t('system.lpmuTriggerConfirm'), {
+        title: t('system.lpmuPowerName'),
+        primary: t('common.trigger'),
+        tone: 'danger',
+        slide: true
+    })) {
         return;
     }
 
@@ -1875,16 +1899,11 @@ async function refreshLpmuState() {
 }
 
 function updateLpmuPowerButton(remainingSec = 0) {
-    const btn = document.getElementById('lpmu-power-btn');
-    if (!btn) return;
-
     let cls = 'warn', status = t('system.lpmuUnknown'), title = t('system.lpmuUnknownTitle');
     if (lpmuState === 'online') { cls = 'ok'; status = t('system.lpmuOnline'); title = t('system.lpmuOnlineTitle'); }
     else if (lpmuState === 'offline') { cls = 'bad'; status = t('system.lpmuOffline'); title = t('system.lpmuOfflineTitle'); }
     else if (lpmuState === 'detecting') { status = t('system.statusFetching') + (remainingSec > 0 ? ' (' + remainingSec + 's)' : ''); title = t('system.lpmuDetectingTitle'); }
-    btn.className = 'btn sm pw ' + cls;
-    btn.innerHTML = pwHtml('system.lpmuPowerName', status);
-    btn.title = title;
+    syncPowerButton(document.getElementById('lpmu-power-btn'), 'lpmu', 'ri-computer-line', 'system.lpmuPowerName', cls, status, title);
 }
 
 // 更新系统信息
