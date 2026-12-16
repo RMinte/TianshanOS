@@ -166,9 +166,12 @@ test('phone: certificate text, fan mode controls, service sheet and network erro
             return main.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
         });
         assert.equal(headerGap, 12, 'the main panel starts below the two-row header with a gap');
-        const tops = await modes.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().top));
-        assert.equal(tops.length, 4);
-        assert.equal(new Set(tops).size, 1);
+        const modeMeta = await modes.evaluateAll(buttons => buttons.map(button => ({
+            mode: button.dataset.mode,
+            top: button.getBoundingClientRect().top
+        })));
+        assert.deepEqual(modeMeta.map(m => m.mode), ['manual', 'smart', 'tti']);
+        assert.equal(new Set(modeMeta.map(m => m.top)).size, 1);
         assert(await modes.first().evaluate(button => {
             const style = getComputedStyle(button);
             const track = getComputedStyle(button.parentElement);

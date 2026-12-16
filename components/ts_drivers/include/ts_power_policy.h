@@ -183,6 +183,9 @@ esp_err_t ts_power_policy_stop(void);
  */
 esp_err_t ts_power_policy_get_status(ts_power_policy_status_t *status);
 
+/** Lock-free protection read for an external lease under the fan HAL lock. */
+bool ts_power_policy_research_is_normal(void);
+
 /**
  * @brief 检查是否已初始化
  * @return true 已初始化

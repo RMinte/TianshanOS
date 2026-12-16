@@ -397,6 +397,9 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .note-detail[hidden]{display:none}
 .toast .toast-detail{flex:0 1 auto;width:100%;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;margin:0;padding:8px 10px;border-radius:10px;background:rgba(0,0,0,.05);font:12px/18px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 .sheet{border-radius:var(--r-sheet);padding:18px 20px;animation:lg-rise .34s var(--spring-bounce)}
+.confirm-sheet .sh{margin-bottom:10px}
+.confirm-sheet .t-body{line-height:21px}
+.confirm-sheet .sheet:focus{outline:none}
 .sheet.is-morphing{transition:height .34s var(--spring-bounce)}
 .sheet.is-morphing>.sb{flex:1 1 auto;scrollbar-width:none}
 .sheet.is-morphing>.sb::-webkit-scrollbar{display:none}
@@ -529,59 +532,35 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .dw-log-debug-line{color:#9a9ca8}
 @container (max-width:240px){.dw-card[data-type=dual] .bigrow{flex-direction:column;align-items:center}}
 .fan-panel{min-width:0;overflow-anchor:none}
+.fan-panel>.card-h{margin-bottom:14px}
 .fan-body{flex:1;display:flex;flex-direction:column;gap:10px}
-.fan-body>.fan-test{margin-top:auto}
-.fan-test{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:12px;border-top:1px solid var(--hair)}
-.fan-test .t-label{white-space:nowrap;font-size:12.5px}
-.fan-test .btn,.fan-test .btn-group{flex:none}
 /* Keep room for the original control area while the rows change by mode. */
 .fans-grid{display:grid;grid-template-columns:minmax(0,1fr);align-content:start;gap:16px;min-block-size:240px}
 .fans-grid.has-multiple-fans{padding-block-end:30px}
 .fans-grid.has-multiple-fans>.fan-card{min-block-size:256px;padding-block:8px}
 .fan-modes button:disabled,.fan-modes button[aria-disabled=true]{opacity:.42;cursor:not-allowed}
-.fan-card>.slrow{margin-top:20px}
-.fan-request{margin-top:4px;min-height:16px;line-height:16px}
-.fan-meta{margin-top:4px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 12px;min-height:36px}
-.fan-stat{display:flex;flex-direction:column;min-width:0}
-.fan-stat i{font-style:normal;font-size:12px;line-height:16px;color:var(--ink-3);white-space:normal;overflow:visible;text-overflow:clip}
-.fan-stat b{font-weight:500;font-size:13px;line-height:18px;color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap}
-.fan-big{gap:6px;margin:14px 0 0}
-.fan-card>.fan-head{margin-bottom:10px;flex-wrap:nowrap}
+.fan-big{gap:6px;margin:0}
+.fan-card>.fan-head{min-height:20px;margin-bottom:6px;flex-wrap:nowrap;align-items:center}
+.fans-grid:not(.has-multiple-fans) .fan-card>.fan-head.is-empty{display:none}
 .fan-head>.inl,.fan-head .state{min-width:0}
-.fan-head .tti,.fan-temperature{flex:none}
-.fan-temperature{margin-inline-start:auto;white-space:nowrap;text-align:right}
-.fan-temperature .t-value{color:var(--ink)}
-.fan-temperature .t-value.warn{color:var(--warn)}
-.fan-temperature .t-value.bad{color:var(--bad)}
-.fan-temperature .t-value.muted{color:var(--ink-3)}
-.tti{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px 0 7px;border:1px solid rgba(15,28,48,.11);border-radius:999px;background:linear-gradient(180deg,rgba(255,255,255,.95) 0%,rgba(238,243,249,.84) 100%);box-shadow:inset 0 1.5px 0 #fff,0 1px 3px rgba(15,28,48,.06);color:var(--ink);font:600 11px/1 var(--font);letter-spacing:.7px;cursor:pointer;transition:transform .2s var(--spring-bounce),border-color .16s ease,box-shadow .16s ease,color .16s ease}
-.tti::before{content:"";width:5px;height:5px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#68b5ff 0%,#007aff 62%,#0052b8 100%);box-shadow:0 0 0 1.5px rgba(0,122,255,.16);flex:none}
-.tti:hover{border-color:rgba(0,102,214,.32);color:var(--accent-text);box-shadow:inset 0 1.5px 0 #fff,0 2px 8px rgba(0,102,214,.12)}
-.tti:active{transform:scale(.96)}
-.tti:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.38)}
-.fan-readout{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:4px 0 12px}
-.fan-rpm{padding-bottom:6px;white-space:nowrap}
-.fan-legend{display:inline-flex;align-items:center;gap:12px;font-size:12px;line-height:16px;color:var(--ink-2);padding-bottom:6px;white-space:nowrap}
-.fan-legend-item{display:inline-flex;align-items:center;gap:5px}
-.fan-legend-line{display:inline-block;width:12px;height:2px;border-radius:2px;background:var(--accent)}
+.fan-readout{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;margin:2px 0 18px}
+.fan-legend{display:inline-flex;align-items:center;gap:8px;font-size:11.5px;line-height:16px;color:var(--ink-2);padding-bottom:8px;white-space:nowrap;flex-shrink:0}
+.fan-legend-item{display:inline-flex;align-items:center;gap:4px}
+.fan-legend-line{display:inline-block;width:10px;height:2px;border-radius:2px;background:var(--accent)}
 .fan-legend-line.pred{background:none;border-top:2px dashed var(--warn-dot)}
-.fan-plot{background:linear-gradient(180deg,rgba(244,247,251,.85) 0%,rgba(248,250,253,.65) 100%);border:1px solid rgba(15,28,48,.06);border-radius:14px;padding:10px 10px 6px;margin:0 0 14px;contain:layout;overflow-anchor:none}
-.fan-plot svg{display:block;width:100%;aspect-ratio:420 / 126;height:auto;user-select:none}
-.fan-stat b.pred-val{color:var(--ink)}
-.fan-stat b.warn{color:var(--warn)}
+.fan-legend-step{display:inline-block;width:10px;height:7px;border-radius:2px 2px 1px 1px;background:rgba(15,28,48,.08);border-top:1.5px solid rgba(15,28,48,.30)}
+.fan-target-cue{display:inline-flex;align-items:center;margin-left:5px;padding-bottom:7px;font-size:13.5px;line-height:18px;font-weight:500;color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.fan-plot{background:linear-gradient(180deg,rgba(244,247,251,.85) 0%,rgba(248,250,253,.65) 100%);border:1px solid rgba(15,28,48,.06);border-radius:14px;padding:12px 12px 8px;margin:0 0 22px;contain:layout;overflow-anchor:none}
+.fan-plot svg{display:block;width:100%;aspect-ratio:420 / 168;height:auto;user-select:none}
 .fans-grid>.fan-card:only-child{background:none;border:0;box-shadow:none;border-radius:0;padding:0}
 .fans-grid>.fan-card:only-child .fan-head .t-section{display:none}
-.fans-grid>.fan-card:only-child .fan-head{margin-bottom:0}
-.fans-grid>.fan-card:only-child .t-big{font-size:52px;line-height:56px}
-.fans-grid>.fan-card:only-child .fan-big,.has-multiple-fans .fan-big{margin-top:6px}
-/* Multiple cards also need room for their fan number. Keep the temperature
-   beside the state by putting the number and TTI in the preceding row. */
+.fans-grid>.fan-card:only-child .fan-head{margin-bottom:2px}
+.fans-grid>.fan-card:only-child .t-big{font-size:64px;line-height:66px;letter-spacing:-2px}
+.fans-grid>.fan-card:only-child .fan-big .t-unit{font-size:18px;padding-bottom:6px}
+.fans-grid>.fan-card:only-child .fan-big,.has-multiple-fans .fan-big{margin-top:0}
 .has-multiple-fans .fan-card>.fan-head{display:grid;grid-template-columns:minmax(80px,1fr) minmax(0,auto);gap:0 8px;margin-bottom:0}
 .has-multiple-fans .fan-head>.inl{display:contents}
-.has-multiple-fans .fan-head .state{grid-area:2/1;justify-self:start;max-width:100%;overflow-wrap:anywhere}
-.has-multiple-fans .fan-head .tti{grid-area:1/2;justify-self:end}
-.has-multiple-fans .fan-temperature{grid-area:2/2;white-space:normal}
-.has-multiple-fans .fan-temperature b{white-space:nowrap;line-height:18px}
+.has-multiple-fans .fan-head .state{grid-area:1/2;justify-self:end;max-width:100%;overflow-wrap:anywhere}
 .slrow{display:flex;align-items:center;gap:12px;margin-top:16px}
 .slrow>.t-value{width:36px;text-align:right}
 .sl>i{width:var(--p,0)}
@@ -959,16 +938,13 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 /* Two device cells (596px), panel padding (40px), gap (16px), fan (340px). */
 @container system-page (width < 992px){
 .sys-mid{grid-template-columns:minmax(0,1fr)}
-.fan-body{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);grid-template-areas:"fan test";gap:16px 32px;align-content:start}
-.fan-body>.fans-grid{grid-area:fan;max-width:560px;min-block-size:210px}
+.fan-body{display:flex;flex-direction:column;gap:10px}
+.fan-body>.fans-grid{max-width:none;min-block-size:210px}
 .fan-body>.fans-grid.has-multiple-fans{padding-block-end:0}
-.fan-body>.fan-test{grid-area:test;border-top:0;padding-top:0;align-self:end}
 }
 @media (max-width:700px){
-.fan-panel>.fan-body{grid-template-columns:minmax(0,1fr);grid-template-areas:"fan" "test"}
-.fan-panel>.fan-body>.fans-grid{min-block-size:246px}
-.fan-panel>.fan-body>.fans-grid.has-multiple-fans{padding-block-end:36px}
-.fan-panel>.fan-body>.fan-test{justify-self:end;max-width:100%}
+.fan-panel>.fan-body>.fans-grid{min-block-size:220px}
+.fan-panel>.fan-body>.fans-grid.has-multiple-fans{padding-block-end:0}
 }
 @media (min-width:601px) and (max-width:819px){
 .stat{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:12px}
@@ -1167,10 +1143,47 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .lg-select-opt.active .lg-select-chk{opacity:1}
 .lg-select-group{padding:6px 10px 3px;font-size:11px;font-weight:600;color:var(--ink-3);letter-spacing:.4px}
 /* iOS 触控与独立模式：仅叶子交互控件禁误选、真触屏防输入放大（不阻塞输入聚焦与桌面缩窄布局） */
-.btn,.nav a,.seg button,.lg-slide,.switch,.chk,.quick-action-head,.lg-select-btn,.tti,.breadcrumb-btn,.command-toggle{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.btn,.nav a,.seg button,.lg-slide,.switch,.chk,.quick-action-head,.lg-select-btn,.breadcrumb-btn,.command-toggle{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 input,textarea,[contenteditable]{-webkit-user-select:text;user-select:text}
 @media (hover:none) and (pointer:coarse){
 input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]),textarea,textarea.field,textarea.field.sm,textarea.mono{font-size:16px}
 .fan-temp-wrap .field{width:58px}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}.btn:active:not(:disabled),.sl:active>b{transform:none!important}}
+
+/* ===== 温控三模式重构 & TTI 主卡片（Liquid Glass v3.2） ===== */
+.seg.fan-modes button{display:inline-flex;align-items:center;justify-content:center;gap:5px}
+.fan-mode-pane{margin-top:18px;display:flex;flex-direction:column;gap:8px;min-height:42px;justify-content:center}
+.fan-manual-row{display:flex;align-items:center;gap:10px;min-height:40px}
+.fan-manual-row .sl{flex:1;min-width:80px;margin:0 2px}
+.fan-duty-input-wrap{display:inline-flex;align-items:center;height:var(--h-sm);padding:0 8px 0 6px;border-radius:var(--r-ctl-sm);border:1px solid rgba(15,28,48,.13);background:linear-gradient(180deg,rgba(255,255,255,.94) 0%,rgba(243,247,252,.85) 100%);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.95),0 1px 2px rgba(15,28,48,.04);flex:none;transition:border-color .16s var(--spring),box-shadow .16s var(--spring)}
+.fan-duty-input-wrap:focus-within{border-color:var(--accent-text);box-shadow:0 0 0 3px rgba(0,122,255,.20),inset 0 1.5px 0 #fff}
+.fan-duty-input-wrap .field.sm{width:34px;height:100%;padding:0;border:0;background:transparent;box-shadow:none;text-align:right;font-variant-numeric:tabular-nums;font-weight:600;font-size:13px;color:var(--ink);-moz-appearance:textfield}
+.fan-duty-input-wrap .field.sm:focus{outline:none;box-shadow:none}
+.fan-duty-input-wrap .field.sm::-webkit-outer-spin-button,.fan-duty-input-wrap .field.sm::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+.fan-duty-input-wrap .t-unit{font-size:12px;color:var(--ink-3);margin-left:2px;user-select:none}
+.fan-curve-btn{flex:none}
+.fan-draft:empty{display:none}
+.fan-curve-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:40px}
+.fan-curve-summary{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+.fan-curve-summary-duty{font-size:12.5px;line-height:17px;color:var(--ink-2);white-space:nowrap}
+.fan-curve-summary-duty b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;margin-left:4px}
+.fan-curve-nodes-text{font:11px/15px var(--mono);color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.fan-test-pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;margin-right:4px;border-radius:999px;border:1px solid rgba(148,75,0,.24);background:rgba(255,149,0,.10);color:var(--warn);font:500 11px/1 var(--font);cursor:pointer;vertical-align:middle}
+.fan-test-pill:hover{background:rgba(255,149,0,.18)}
+.fan-mode-note{display:flex;flex-direction:column;gap:3px;min-height:40px;justify-content:center}
+.fan-mode-note-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:18px}
+.fan-mode-note-title{font-size:13px;line-height:18px;font-weight:500;letter-spacing:0;color:var(--ink-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fan-info-btn{flex:none;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:999px;background:transparent;color:var(--ink-3);cursor:pointer;transition:background .15s ease,color .15s ease}
+.fan-info-btn:hover{background:rgba(15,28,48,.06);color:var(--ink-2)}
+.fan-info-btn .i{width:14px;height:14px}
+.fan-mode-note-sub{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;font-weight:400;color:var(--ink-3);min-width:0;flex-wrap:wrap}
+.fan-mode-note-sub.is-live{color:var(--ink-2)}
+.tti-dot{width:6px;height:6px;border-radius:50%;flex:none}
+.tti-dot.active{background:var(--ok-dot);box-shadow:0 0 0 2.5px rgba(52,199,89,.16)}
+.tti-dot.standby{background:var(--ink-3);opacity:.5}
+.fan-lic-inline{padding:0;border:0;background:transparent;color:var(--accent-text);font:400 12px/16px var(--font);cursor:pointer;white-space:nowrap}
+.fan-lic-inline:hover{text-decoration:underline}
+.fan-help-body{display:flex;flex-direction:column;gap:14px}
+.fan-help-copy{margin:0;font-size:14px;line-height:23px;color:var(--ink-2)}
+.fan-help-foot{margin:0;padding-top:12px;border-top:1px solid var(--hair);font-size:12px;line-height:18px;color:var(--ink-3)}

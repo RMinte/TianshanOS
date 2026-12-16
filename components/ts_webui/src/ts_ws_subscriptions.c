@@ -4,6 +4,7 @@
 #include "ts_ws_transport.h"
 #include "ts_ws_operation.h"
 #include "ts_api.h"
+#include "ts_fan_overlay.h"
 #include "ts_ota.h"
 #include "ts_log.h"
 #include "esp_timer.h"
@@ -76,6 +77,30 @@ static int64_t after_ms(int64_t now, uint32_t ms)
 {
     int64_t delta = (int64_t)ms * 1000;
     return now > INT64_MAX - delta ? INT64_MAX : now + delta;
+}
+static bool s_fan_ui_was_active = false;
+static void sync_fan_ui_watching_locked(int64_t now_us, bool immediate_clear)
+{
+    bool any = false;
+    if (s_state == RUNNING) {
+        for (unsigned i = 0; i < MAX_SUBSCRIPTIONS; i++) {
+            if (s_subs[i].active &&
+                (topics[s_subs[i].topic].metric == -1 || topics[s_subs[i].topic].metric == 5)) {
+                any = true;
+                break;
+            }
+        }
+    }
+    if (any) {
+        s_fan_ui_was_active = true;
+        ts_fan_tti_set_ui_watching(true, 0);
+    } else if (immediate_clear) {
+        s_fan_ui_was_active = false;
+        ts_fan_tti_set_ui_watching(false, 0);
+    } else if (s_fan_ui_was_active) {
+        s_fan_ui_was_active = false;
+        ts_fan_tti_set_ui_watching(false, now_us + 3000000LL);
+    }
 }
 static void wake_locked(void) { if (s_worker) xTaskNotifyGive(s_worker); }
 void ts_ws_subscriptions_wake(void)
@@ -396,6 +421,7 @@ esp_err_t ts_ws_subscriptions_pause(void)
     if(s_state==RUNNING) {
         s_state=DRAINING;
         for(unsigned i=0;i<MAX_SUBSCRIPTIONS;i++) if(s_subs[i].topic<8) s_subs[i].active=false;
+        sync_fan_ui_watching_locked(esp_timer_get_time(), true);
         wake_locked();
     } else if(s_state!=DRAINING && s_state!=OFF) ret=ESP_ERR_INVALID_STATE;
     portEXIT_CRITICAL(&s_lock);
@@ -430,6 +456,7 @@ esp_err_t ts_ws_subscriptions_deinit(void)
     if(s_stop_owner || s_state==STARTING || s_worker==xTaskGetCurrentTaskHandle()) {portEXIT_CRITICAL(&s_lock);return ESP_ERR_INVALID_STATE;}
     s_stop_owner=true;s_state=STOPPING;
     for(unsigned i=0;i<MAX_SUBSCRIPTIONS;i++) s_subs[i].active=false;
+    sync_fan_ui_watching_locked(esp_timer_get_time(), true);
     wake_locked();portEXIT_CRITICAL(&s_lock);
     esp_err_t ret=ESP_OK;
     for(unsigned i=0;i<3;i++) if(s_handlers[i]) {
@@ -495,7 +522,9 @@ esp_err_t ts_ws_subscribe(ts_ws_peer_t peer,const char *topic,cJSON *params)
                 .interval=interval,.last_success=last,
                 .next_attempt=id<8?after_ms(last?last:now,interval):now};
         }
-        ret=ESP_OK;wake_locked();
+        ret=ESP_OK;
+        sync_fan_ui_watching_locked(now, false);
+        wake_locked();
     }
     portEXIT_CRITICAL(&s_lock);leave();return ret;
 }
@@ -508,12 +537,14 @@ esp_err_t ts_ws_unsubscribe(ts_ws_peer_t peer,const char *topic)
     for(unsigned i=0;i<MAX_SUBSCRIPTIONS;i++) if(s_subs[i].active && s_subs[i].topic==(unsigned)id && ts_ws_peer_equal(s_subs[i].peer,peer)) {
         s_subs[i].active=false;ret=ESP_OK;
     }
+    sync_fan_ui_watching_locked(esp_timer_get_time(), false);
     wake_locked();portEXIT_CRITICAL(&s_lock);leave();return ret;
 }
 void ts_ws_client_disconnected(ts_ws_peer_t peer)
 {
     portENTER_CRITICAL(&s_lock);
     for(unsigned i=0;i<MAX_SUBSCRIPTIONS;i++) if(s_subs[i].active && ts_ws_peer_equal(s_subs[i].peer,peer))s_subs[i].active=false;
+    sync_fan_ui_watching_locked(esp_timer_get_time(), false);
     wake_locked();portEXIT_CRITICAL(&s_lock);
 }
 void ts_ws_broadcast_to_topic(const char *topic,cJSON *data)

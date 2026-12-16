@@ -102,6 +102,25 @@ typedef struct {
 
 static power_policy_state_t s_pp = {0};
 
+/* The fan already holds its own HAL lock. Publish protection without taking the
+ * policy mutex, which can be held by paths that call the fan driver. */
+enum { RESEARCH_POWER_NORMAL = 1, RESEARCH_POWER_RUNNING = 2 };
+static atomic_uint s_research_power_state;
+
+static void set_policy_state(ts_power_policy_state_t state)
+{
+    if (state != TS_POWER_POLICY_STATE_NORMAL)
+        atomic_fetch_and(&s_research_power_state, ~((unsigned)RESEARCH_POWER_NORMAL));
+    s_pp.state = state;
+    if (state == TS_POWER_POLICY_STATE_NORMAL)
+        atomic_fetch_or(&s_research_power_state, RESEARCH_POWER_NORMAL);
+}
+
+bool ts_power_policy_research_is_normal(void)
+{
+    return atomic_load(&s_research_power_state) == (RESEARCH_POWER_NORMAL | RESEARCH_POWER_RUNNING);
+}
+
 static esp_err_t load_config_values(const char *key)
 {
     nvs_handle_t handle;
@@ -284,9 +303,9 @@ static void stop_all_fans(void)
     }
     
     for (int i = 0; i < TS_FAN_MAX; i++) {
-        esp_err_t ret = ts_fan_set_mode(i, TS_FAN_MODE_OFF);
+        esp_err_t ret = ts_fan_set_power_forced_off(i, true);
         if (ret == ESP_OK) {
-            TS_LOGI(TAG, "Fan %d stopped", i);
+            TS_LOGI(TAG, "Fan %d stopped (power protection)", i);
         }
     }
 }
@@ -381,7 +400,7 @@ esp_err_t ts_power_policy_init(const ts_power_policy_config_t *config)
     }
 
     /* 初始化状态 */
-    s_pp.state = TS_POWER_POLICY_STATE_NORMAL;
+    set_policy_state(TS_POWER_POLICY_STATE_NORMAL);
     s_pp.start_time_us = esp_timer_get_time();
     s_pp.test_mode = false;
     s_pp.test_voltage = 0.0f;
@@ -472,6 +491,7 @@ esp_err_t ts_power_policy_start(void)
         return ESP_FAIL;
     }
     
+    atomic_fetch_or(&s_research_power_state, RESEARCH_POWER_RUNNING);
     TS_LOGI(TAG, "Power policy monitoring started");
     atomic_store(&s_pp.control_busy, false);
     return ESP_OK;
@@ -480,6 +500,7 @@ esp_err_t ts_power_policy_start(void)
 static esp_err_t stop_pp_task(void)
 {
     if (s_pp.monitor_task_handle == xTaskGetCurrentTaskHandle()) return ESP_ERR_NOT_FINISHED;
+    atomic_fetch_and(&s_research_power_state, ~((unsigned)RESEARCH_POWER_RUNNING));
     s_pp.running = false;
     if (s_pp.monitor_task_handle) {
         xSemaphoreTake(s_pp.exit_done, portMAX_DELAY);
@@ -597,7 +618,10 @@ esp_err_t ts_power_policy_reset(void)
         
         /* 重置状态 */
         s_pp.test_mode = false;
-        s_pp.state = TS_POWER_POLICY_STATE_NORMAL;
+        set_policy_state(TS_POWER_POLICY_STATE_NORMAL);
+        for (int i = 0; i < TS_FAN_MAX; i++) {
+            ts_fan_set_power_forced_off(i, false);
+        }
         s_pp.countdown_remaining_sec = 0;
         s_pp.recovery_timer_sec = 0;
         
@@ -810,7 +834,7 @@ static void power_policy_task(void *pvParameters)
                         
                         if (s_pp.countdown_remaining_sec == 0) {
                             TS_LOGW(TAG, "Countdown complete, initiating shutdown");
-                            s_pp.state = TS_POWER_POLICY_STATE_SHUTDOWN;
+                            set_policy_state(TS_POWER_POLICY_STATE_SHUTDOWN);
                             trigger_event(TS_POWER_POLICY_EVENT_SHUTDOWN_START);
                         }
                     }
@@ -837,7 +861,7 @@ static void power_policy_task(void *pvParameters)
                     execute_shutdown();
                     if (!s_pp.running) goto task_exit;
                     if (xSemaphoreTake(s_pp.state_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
-                        s_pp.state = TS_POWER_POLICY_STATE_PROTECTED;
+                        set_policy_state(TS_POWER_POLICY_STATE_PROTECTED);
                         trigger_event(TS_POWER_POLICY_EVENT_PROTECTED);
                         TS_LOGW(TAG, "Entered protected state");
                     }
@@ -930,7 +954,7 @@ static void check_voltage(float voltage)
             if (voltage < s_pp.config.low_voltage_threshold) {
                 TS_LOGW(TAG, "[STATE] NORMAL -> LOW_VOLTAGE: %.2fV < %.2fV",
                         voltage, s_pp.config.low_voltage_threshold);
-                s_pp.state = TS_POWER_POLICY_STATE_LOW_VOLTAGE;
+                set_policy_state(TS_POWER_POLICY_STATE_LOW_VOLTAGE);
                 s_pp.countdown_remaining_sec = s_pp.config.shutdown_delay_sec;
                 s_pp.protection_count++;
                 trigger_event(TS_POWER_POLICY_EVENT_LOW_VOLTAGE);
@@ -942,7 +966,10 @@ static void check_voltage(float voltage)
             if (voltage >= s_pp.config.recovery_voltage_threshold) {
                 TS_LOGI(TAG, "[STATE] LOW_VOLTAGE -> NORMAL: %.2fV >= %.2fV (countdown canceled)",
                         voltage, s_pp.config.recovery_voltage_threshold);
-                s_pp.state = TS_POWER_POLICY_STATE_NORMAL;
+                set_policy_state(TS_POWER_POLICY_STATE_NORMAL);
+                for (int i = 0; i < TS_FAN_MAX; i++) {
+                    ts_fan_set_power_forced_off(i, false);
+                }
                 s_pp.countdown_remaining_sec = 0;
             }
             break;
@@ -952,7 +979,7 @@ static void check_voltage(float voltage)
             if (voltage >= s_pp.config.recovery_voltage_threshold) {
                 TS_LOGI(TAG, "[STATE] PROTECTED -> RECOVERY: %.2fV >= %.2fV",
                         voltage, s_pp.config.recovery_voltage_threshold);
-                s_pp.state = TS_POWER_POLICY_STATE_RECOVERY;
+                set_policy_state(TS_POWER_POLICY_STATE_RECOVERY);
                 s_pp.recovery_timer_sec = s_pp.config.recovery_hold_sec;
                 trigger_event(TS_POWER_POLICY_EVENT_RECOVERY_START);
             }
@@ -967,13 +994,13 @@ static void check_voltage(float voltage)
                     /* 电压再次过低，重新进入低电压倒计时（但设备已关机） */
                     TS_LOGW(TAG, "[STATE] RECOVERY -> LOW_VOLTAGE: %.2fV < %.2fV",
                             voltage, s_pp.config.low_voltage_threshold);
-                    s_pp.state = TS_POWER_POLICY_STATE_LOW_VOLTAGE;
+                    set_policy_state(TS_POWER_POLICY_STATE_LOW_VOLTAGE);
                     s_pp.countdown_remaining_sec = s_pp.config.shutdown_delay_sec;
                 } else {
                     /* 电压不够恢复阈值，回到保护状态继续等待 */
                     TS_LOGI(TAG, "[STATE] RECOVERY -> PROTECTED: %.2fV < %.2fV (voltage dropped)",
                             voltage, s_pp.config.recovery_voltage_threshold);
-                    s_pp.state = TS_POWER_POLICY_STATE_PROTECTED;
+                    set_policy_state(TS_POWER_POLICY_STATE_PROTECTED);
                 }
             }
             break;

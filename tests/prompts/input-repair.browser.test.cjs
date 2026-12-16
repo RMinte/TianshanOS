@@ -14,8 +14,8 @@ before(async()=>{
  browser=await chromium.launch({channel:'chrome',headless:true});
 });
 after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
-async function fixture(language='zh-CN'){
- const context=await browser.newContext({viewport:{width:1280,height:900}});
+async function fixture(language='zh-CN',options={}){
+ const context=await browser.newContext({viewport:{width:1280,height:900},...options});
  await context.addInitScript(language=>{localStorage.setItem('ts_language',language);const random=Math.random;Math.random=()=>{window.formulaRandomCalls=(window.formulaRandomCalls||0)+1;return window.formulaRandomValue??random();};class Socket{static OPEN=1;static CONNECTING=0;constructor(){this.readyState=0;}send(){}close(){this.readyState=3;}}window.WebSocket=Socket;},language);
  const page=await context.newPage(),errors=[];page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',async route=>{
@@ -323,8 +323,8 @@ for (const language of ['zh-CN', 'en-US']) {
             assert.equal(await page.locator('#fan-curve-modal').count(), 0);
             assert.equal(await page.evaluate(() => fanMode), 'curve');
             const first = await page.evaluate(() => fanWrites);
-            assert.deepEqual(first.map(write => write.endpoint), ['fan.limits','fan.curve','fan.mode']);
-            assert.deepEqual(first[1].params.curve, [{temp:50,duty:60},{temp:60,duty:80},{temp:70,duty:100}]);
+            assert.deepEqual(first.map(write => write.endpoint), ['fan.curve','fan.mode']);
+            assert.deepEqual(first[0].params.curve, [{temp:50,duty:60},{temp:60,duty:80},{temp:70,duty:100}]);
             await page.evaluate(() => showFanCurveModal(0));
             await rows.nth(1).locator('button').click();
             assert.equal(await rows.count(), 2);
@@ -342,8 +342,14 @@ for (const language of ['zh-CN', 'en-US']) {
             const f = await fixture(language);
             try {
                 await prepareFanCurveFixture(f.page, failed);
-                await f.page.evaluate(() => applyFanCurve());
-                assert.equal(await f.page.locator('#fan-curve-modal').count(), 1);
+                if (failed === 'fan.limits') {
+                    await f.page.evaluate(() => showFanSettingsModal(0));
+                    await f.page.evaluate(() => applyFanSettings());
+                    assert.equal(await f.page.locator('#fan-settings-modal').count(), 1);
+                } else {
+                    await f.page.evaluate(() => applyFanCurve());
+                    assert.equal(await f.page.locator('#fan-curve-modal').count(), 1);
+                }
                 if (failed === 'fan.mode') {
                     const warning = f.page.locator('#toast.toast-warning.show');
                     const message = language === 'zh-CN' ? '风扇模式已切换，但未保存。重启后可能恢复之前的模式。'
@@ -595,3 +601,169 @@ for(const language of ['zh-CN','en-US']) {
   }finally{await f.context.close();}
  });
 }
+
+async function manualFan(page) {
+    await page.evaluate(async () => {
+        const original = api.call;
+        window.fanWrites = [];
+        window.fanFrame = (duty = 14) => ({temperature: 45, temp_valid: true, fans: [
+            {id: 0, mode: 'manual', enabled: true, tti_capable: true, duty_valid: true, duty, requested_duty: 14}
+        ]});
+        api.call = async (method, params) => {
+            if (method === 'fan.status') return {code: 0, data: fanFrame()};
+            if (method === 'fan.config') return {code: 0, data: {curve: [{temp: 30, duty: 10}, {temp: 75, duty: 70}]}};
+            if (method === 'fan.set' || method === 'fan.mode') {
+                fanWrites.push([method, params]);
+                if (window.holdFirst && fanWrites.length === 1)
+                    await new Promise(resolve => { window.finishFirst = resolve; });
+                return {code: 0, data: {enabled: true, applied: true, persisted: true}};
+            }
+            return original(method, params);
+        };
+        await loadSystemPage();
+        updateFanInfo(fanFrame(), false);
+    });
+    const input = page.locator('.fan-duty-num');
+    assert.equal(await input.inputValue(), '14');
+    return input;
+}
+
+for (const language of ['zh-CN', 'en-US']) {
+    test(`${language}: manual fan edits survive live updates, Enter and blur each commit once`, async () => {
+        const f = await fixture(language);
+        try {
+            const {page} = f;
+            const input = await manualFan(page);
+            await input.focus();
+            await input.press('ControlOrMeta+a');
+            await input.press('ArrowRight');
+            await input.press('Backspace');
+            assert.equal(await input.inputValue(), '1');
+            await page.evaluate(() => {
+                updateFanInfo(fanFrame(15), true);
+                updateFanInfo(fanFrame(16), false);
+            });
+            assert.equal(await input.inputValue(), '1');
+            assert.equal(await page.locator('.fan-speed-num').textContent(), '16');
+            await page.keyboard.type('0');
+            assert.equal(await input.inputValue(), '10');
+            assert.deepEqual(await page.evaluate(() => fanWrites), []);
+            await input.press('Enter');
+            assert.deepEqual(await page.evaluate(() => fanWrites), [['fan.set', {id: 0, duty: 10}]]);
+            await page.mouse.click(1, 1);
+            await input.fill('26');
+            await page.mouse.click(1, 1);
+            assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[1].duty)), [10, 26]);
+            assert.deepEqual(f.errors, []);
+        } finally { await f.context.close(); }
+    });
+
+    test(`${language}: manual fan blank and invalid edits never become stop or full speed`, async () => {
+        const f = await fixture(language);
+        try {
+            const {page} = f;
+            const input = await manualFan(page);
+            await input.fill('');
+            await page.evaluate(() => updateFanInfo(fanFrame(), true));
+            assert.equal(await input.inputValue(), '');
+            await input.press('Tab');
+            assert.equal(await input.inputValue(), '14');
+            assert.equal(await page.locator('.confirm-sheet').count(), 0);
+            assert.equal(await page.locator('.toast.toast-warning').count(), 0);
+            for (const value of ['140', '-1', '1.5']) {
+                await input.fill(value);
+                await input.press('Enter');
+                assert.equal(await input.inputValue(), '14');
+                assert.match(await page.locator('.toast.toast-warning').last().textContent(), /0.*100/);
+                assert.equal(await page.locator('.confirm-sheet').count(), 0);
+            }
+            assert.deepEqual(await page.evaluate(() => fanWrites), []);
+            await input.fill('100');
+            await input.press('Enter');
+            assert.deepEqual(await page.evaluate(() => fanWrites), [['fan.set', {id: 0, duty: 100}]]);
+            assert.deepEqual(f.errors, []);
+        } finally { await f.context.close(); }
+    });
+
+    test(`${language}: manual fan zero uses slide confirmation and cancel restores the request`, async () => {
+        const f = await fixture(language);
+        try {
+            const {page} = f;
+            const input = await manualFan(page);
+            await input.fill('0');
+            await input.press('Enter');
+            const track = page.locator('.confirm-sheet [data-lg-slide]');
+            await track.waitFor();
+            await page.evaluate(() => updateFanInfo(fanFrame(), true));
+            await page.locator('.confirm-sheet button[data-r="0"]').click();
+            assert.equal(await input.inputValue(), '14');
+            assert.equal(await page.locator('.fan-slider').inputValue(), '14');
+            assert.deepEqual(await page.evaluate(() => fanWrites), []);
+            await input.fill('0');
+            await input.press('Tab');
+            await track.waitFor();
+            const thumb = await track.locator('.lg-slide-thumb').boundingBox();
+            const bar = await track.boundingBox();
+            await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(bar.x + bar.width - 3, bar.y + bar.height / 2, {steps: 15});
+            await page.mouse.up();
+            await page.waitForFunction(() => fanWrites.length > 0);
+            assert.deepEqual(await page.evaluate(() => fanWrites), [['fan.set', {id: 0, duty: 0}]]);
+            assert.deepEqual(f.errors, []);
+        } finally { await f.context.close(); }
+    });
+}
+
+for (const [button, tti] of [['[data-mode="tti"]', true], ['[data-mode="smart"]', false],
+    ['.fan-curve-btn'], ['.fan-settings-btn'], ['.fan-refresh-btn']]) {
+    test(`manual fan button ${button} discards an unfinished digit before focus moves`, async () => {
+        const f = await fixture();
+        try {
+            const {page} = f;
+            const input = await manualFan(page);
+            await input.fill('1');
+            await page.locator('.fan-panel button' + button).click();
+            const expected = tti == null ? [] : [['fan.mode', {id: 0, mode: 'auto', tti_enabled: tti}]];
+            assert.deepEqual(await page.evaluate(() => fanWrites), expected);
+            assert.equal(await input.inputValue(), '14');
+            assert.deepEqual(f.errors, []);
+        } finally { await f.context.close(); }
+    });
+}
+
+test('manual fan sends an explicit second request matching old telemetry while the first is in flight', async () => {
+    const f = await fixture();
+    try {
+        const {page} = f;
+        const input = await manualFan(page);
+        await page.evaluate(() => { window.holdFirst = true; });
+        await input.fill('10');
+        await input.press('Enter');
+        await page.waitForFunction(() => !!window.finishFirst);
+        await page.evaluate(() => updateFanInfo(fanFrame(), true));
+        await input.fill('14');
+        await input.press('Enter');
+        assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[1].duty)), [10, 14]);
+        await page.evaluate(() => finishFirst());
+        assert.deepEqual(f.errors, []);
+    } finally { await f.context.close(); }
+});
+
+test('manual fan touch blur commits once and tapping TTI discards the next draft', async () => {
+    const f = await fixture('zh-CN', {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
+    try {
+        const {page} = f;
+        const input = await manualFan(page);
+        await input.tap();
+        await input.fill('10');
+        await page.locator('.fan-speed-num').tap();
+        await input.tap();
+        await input.fill('1');
+        await page.locator('.fan-modes button[data-mode="tti"]').tap();
+        assert.deepEqual(await page.evaluate(() => fanWrites), [
+            ['fan.set', {id: 0, duty: 10}], ['fan.mode', {id: 0, mode: 'auto', tti_enabled: true}]
+        ]);
+        assert.deepEqual(f.errors, []);
+    } finally { await f.context.close(); }
+});

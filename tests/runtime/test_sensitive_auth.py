@@ -27,6 +27,7 @@ code = r'''
 #define TS_HTTP_POST 1
 #define TS_HTTP_PUT 2
 #define TS_HTTP_DELETE 3
+#define TS_TTI_HORIZON_REQ_MAX 512
 #define ESP_ERR_NOT_SUPPORTED 0x106
 #include <assert.h>
 #include <math.h>
@@ -69,6 +70,8 @@ static char *response;
 static const char *esp_err_to_name(int e) {(void)e; return "error";}
 static int64_t esp_timer_get_time(void) {return 0;}
 static void ts_httpd_set_body_receive_budget(uint32_t milliseconds){(void)milliseconds;}
+static bool host_chunked_header;
+static size_t httpd_req_get_hdr_value_len(httpd_req_t *r,const char *field){(void)r;return (host_chunked_header && field && !strcmp(field,"Transfer-Encoding")) ? 7 : 0;}
 static size_t httpd_req_get_url_query_len(httpd_req_t *r) {return r->query?strlen(r->query):0;}
 static esp_err_t httpd_req_get_url_query_str(httpd_req_t *r,char *b,size_t n) {assert(r->query&&strlen(r->query)<n);strcpy(b,r->query);return ESP_OK;}
 static esp_err_t ts_http_get_header(ts_http_request_t *r,const char *key,char *out,size_t n) {

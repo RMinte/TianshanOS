@@ -20,6 +20,7 @@ idf_component_register(
     PRIV_REQUIRES
         json
         ts_config_pack
+        ts_drivers
 )
 
 # ===========================================================================

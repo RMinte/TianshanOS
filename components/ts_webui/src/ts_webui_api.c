@@ -6,6 +6,7 @@
 #include "ts_webui.h"
 #include "ts_http_server.h"
 #include "ts_api.h"
+#include "ts_fan_overlay.h"
 #include "ts_security.h"
 #include "ts_storage.h"
 #include "ts_log.h"
@@ -195,6 +196,18 @@ static bool api_admit(ts_http_request_t *req, void *user_data)
             return false;
         }
         ts_httpd_set_body_receive_budget(10000);
+    } else if (strcmp(api_name, "fan.tti_horizon.set") == 0) {
+        if (!req->req || (req->uri && strchr(req->uri, '?') != NULL)) {
+            ts_http_send_error(req, 400, "Query string not allowed");
+            return false;
+        }
+        if (httpd_req_get_hdr_value_len(req->req, "Transfer-Encoding") > 0 ||
+            req->req->content_len == 0 ||
+            req->req->content_len > TS_TTI_HORIZON_REQ_MAX) {
+            ts_http_send_error(req, 413, "Content-Length required (1..512 bytes)");
+            return false;
+        }
+        ts_httpd_set_body_receive_budget(500);
     }
     return true;
 }
@@ -763,6 +776,7 @@ static esp_err_t ota_www_upload_handler(ts_http_request_t *req, void *user_data)
     (void)user_data;
     return ota_upload_reply(req, false);
 }
+
 esp_err_t ts_webui_api_init(void)
 {
     TS_LOGI(TAG, "Initializing API routes");

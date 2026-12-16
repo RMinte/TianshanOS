@@ -51,9 +51,11 @@ typedef struct {
     int16_t current_temp;
     uint32_t identity_revision;
     bool variable_valid;
+    int16_t variable_temp;
     int64_t variable_last_update_ms;
     int16_t variable_guard_temp;
     bool variable_guard_valid;
+    uint32_t variable_binding_revision;
     bool variable_partial_stale;
     uint8_t variable_valid_count;
     uint8_t variable_total_count;
@@ -77,6 +79,7 @@ typedef struct {
     int64_t reports_ms[TS_TEMP_MAX_BOUND_VARS];
     bool guard_valid;
     bool variable_busy;
+    bool variable_unusable;
     bool partial_stale;
     uint8_t valid_count;
     uint8_t total_count;
@@ -153,8 +156,10 @@ static bool has_positive_bound_weight(const ts_temp_bound_var_t *vars, uint8_t c
 
 static void store_variable_snapshot(const variable_temp_snapshot_t *snapshot)
 {
+    s_state.variable_binding_revision = ts_temp_auto_binding_revision();
     if (!snapshot) {
         s_state.variable_valid = false;
+        s_state.variable_temp = TS_TEMP_DEFAULT_VALUE;
         s_state.variable_last_update_ms = 0;
         s_state.variable_guard_temp = TS_TEMP_DEFAULT_VALUE;
         s_state.variable_guard_valid = false;
@@ -167,6 +172,7 @@ static void store_variable_snapshot(const variable_temp_snapshot_t *snapshot)
     }
 
     s_state.variable_valid = snapshot->valid;
+    s_state.variable_temp = snapshot->temp;
     s_state.variable_last_update_ms = snapshot->timestamp_ms;
     s_state.variable_guard_temp = snapshot->guard_temp;
     s_state.variable_guard_valid = snapshot->guard_valid;
@@ -180,29 +186,46 @@ static void store_variable_snapshot(const variable_temp_snapshot_t *snapshot)
 static esp_err_t read_fresh_variable_float(const char *name, double *value,
                                            int64_t *last_update_ms, int64_t max_age_ms, bool try_lock)
 {
-    ts_variable_info_t var = {0};
-    esp_err_t ret = try_lock ? ts_variable_get_info_try(name, &var)
-                             : ts_variable_get_info(name, &var);
-    if (ret != ESP_OK) return ret;
+    double temp_c = 0.0;
+    int64_t update_ms = 0;
+    bool numeric_valid = false;
+    bool got_from_watch = false;
 
+    {
+        esp_err_t wret = ts_variable_watch_read(name, &temp_c, &update_ms, &numeric_valid);
+        if (wret == ESP_OK) {
+            got_from_watch = true;
+        } else if (wret == ESP_ERR_NOT_FOUND) {
+            return ESP_ERR_NOT_FOUND;
+        }
+    }
+
+    if (!got_from_watch) {
+        ts_variable_info_t var = {0};
+        esp_err_t ret = try_lock ? ts_variable_get_info_try(name, &var)
+                                 : ts_variable_get_info(name, &var);
+        if (ret != ESP_OK) {
+            return ret;
+        }
+        update_ms = var.last_update_ms;
+        switch (var.value.type) {
+            case TS_AUTO_VAL_FLOAT: temp_c = var.value.float_val; numeric_valid = true; break;
+            case TS_AUTO_VAL_INT: temp_c = (double)var.value.int_val; numeric_valid = true; break;
+            default: numeric_valid = false; break;
+        }
+    }
+
+    *last_update_ms = update_ms;
     /* The writer stamps the variable under its lock. Take the clock after copying it. */
     int64_t now = get_current_ms();
-    if (var.last_update_ms <= 0 || var.last_update_ms > now ||
-        now - var.last_update_ms > max_age_ms) {
+    if (update_ms <= 0 || update_ms > now || now - update_ms > max_age_ms) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    double temp_c;
-    switch (var.value.type) {
-        case TS_AUTO_VAL_FLOAT: temp_c = var.value.float_val; break;
-        case TS_AUTO_VAL_INT: temp_c = (double)var.value.int_val; break;
-        default: return ESP_ERR_INVALID_STATE;
-    }
-    if (!(temp_c >= TS_TEMP_MIN_VALID / 10.0 && temp_c <= TS_TEMP_MAX_VALID / 10.0)) {
+    if (!numeric_valid || !(temp_c >= TS_TEMP_MIN_VALID / 10.0 && temp_c <= TS_TEMP_MAX_VALID / 10.0)) {
         return ESP_ERR_INVALID_STATE;
     }
 
-    *last_update_ms = var.last_update_ms;
     *value = temp_c;
     return ESP_OK;
 }
@@ -238,6 +261,7 @@ static bool read_variable_temp_snapshot(variable_temp_snapshot_t *snapshot,
                                                   &last_update_ms, max_age_ms, try_lock);
         if (ret != ESP_OK) {
             snapshot->variable_busy |= ret == ESP_ERR_TIMEOUT;
+            snapshot->variable_unusable |= ret != ESP_ERR_TIMEOUT;
             TS_LOGD(TAG, "Variable '%s' unavailable or stale",
                     s_state.bound_vars[i].name);
             continue;
@@ -345,6 +369,20 @@ static void sync_bound_variable_compat(void)
  * 2. 如果设置了 preferred_source 且该源可用，使用它
  * 3. 否则按默认优先级（VARIABLE > AGX > SENSOR > DEFAULT）
  */
+static bool is_cached_variable_fresh_locked(int64_t now, uint32_t rev)
+{
+    if (!s_state.variable_valid ||
+        s_state.variable_binding_revision != rev ||
+        s_state.variable_last_update_ms <= 0 ||
+        s_state.variable_partial_stale ||
+        s_state.variable_total_count == 0 ||
+        s_state.variable_valid_count < s_state.variable_total_count) {
+        return false;
+    }
+    int64_t age = now - s_state.variable_last_update_ms;
+    return age >= 0 && age < TS_TEMP_DATA_TIMEOUT_MS;
+}
+
 static void evaluate_active_source_with_lock_mode(bool try_variable_lock)
 {
     ts_temp_source_type_t best_source = TS_TEMP_SOURCE_DEFAULT;
@@ -353,7 +391,22 @@ static void evaluate_active_source_with_lock_mode(bool try_variable_lock)
     bool variable_snapshot_valid = read_variable_temp_snapshot(&variable_snapshot,
                                                                TS_TEMP_DATA_TIMEOUT_MS, try_variable_lock);
     int64_t now = get_current_ms();
-    store_variable_snapshot(&variable_snapshot);
+    uint32_t cur_rev = ts_temp_auto_binding_revision();
+    bool preserve_busy_cache = try_variable_lock && !variable_snapshot_valid &&
+                               variable_snapshot.variable_busy && !variable_snapshot.variable_unusable &&
+                               is_cached_variable_fresh_locked(now, cur_rev);
+    if (preserve_busy_cache) {
+        /* 锁忙不覆写同一绑定的有效缓存，也不重置/延长其时间戳 */
+        if (variable_snapshot.guard_valid &&
+            (!s_state.variable_guard_valid || variable_snapshot.guard_temp > s_state.variable_guard_temp)) {
+            s_state.variable_guard_temp = variable_snapshot.guard_temp;
+            s_state.variable_guard_valid = true;
+        }
+        variable_snapshot_valid = true;
+        variable_snapshot.temp = s_state.variable_temp;
+    } else {
+        store_variable_snapshot(&variable_snapshot);
+    }
     
     // 1. 手动模式最高优先级
     if (s_state.manual_mode) {
@@ -486,6 +539,16 @@ static void publish_temp_event(int16_t new_temp, ts_temp_source_type_t new_sourc
 /*                          Public API - Init                                 */
 /*===========================================================================*/
 
+static void sync_watch_vars_unlocked(const ts_temp_bound_var_t *vars, uint8_t count, uint32_t rev)
+{
+    const char *ptrs[TS_TEMP_MAX_BOUND_VARS] = {0};
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < count && i < TS_TEMP_MAX_BOUND_VARS; ++i) {
+        if (vars && vars[i].name[0]) ptrs[n++] = vars[i].name;
+    }
+    ts_variable_watch_set(ptrs, n, rev);
+}
+
 esp_err_t ts_temp_source_init(void)
 {
     if (s_state.initialized) {
@@ -517,7 +580,14 @@ esp_err_t ts_temp_source_init(void)
     if (load_ret != ESP_OK) { vSemaphoreDelete(s_state.mutex); s_state.mutex = NULL; return load_ret; }
     
     advance_auto_binding_revision();
+    uint32_t init_rev = ts_temp_auto_binding_revision();
+    ts_temp_bound_var_t init_vars[TS_TEMP_MAX_BOUND_VARS] = {0};
+    uint8_t init_count = s_state.bound_var_count;
+    if (init_count > 0) {
+        memcpy(init_vars, s_state.bound_vars, init_count * sizeof(ts_temp_bound_var_t));
+    }
     s_state.initialized = true;
+    sync_watch_vars_unlocked(init_vars, init_count, init_rev);
     
     TS_LOGI(TAG, "Temperature source manager initialized (v%s), preferred: %s", 
             TS_TEMP_SOURCE_VERSION, 
@@ -733,7 +803,7 @@ void ts_temp_read_auto_binding(ts_temp_auto_sample_t *sample)
         sample->timestamp_ms = snapshot.timestamp_ms;
         memcpy(sample->reports_ms, snapshot.reports_ms, sizeof(sample->reports_ms));
         sample->result = TS_TEMP_AUTO_VALID;
-    } else if (snapshot.variable_busy) {
+    } else if (snapshot.variable_busy && !snapshot.variable_unusable) {
         sample->result = TS_TEMP_AUTO_VARIABLE_BUSY;
     }
     sample->guard_value = snapshot.guard_temp;
@@ -1288,11 +1358,17 @@ esp_err_t ts_temp_bind_variables(const ts_temp_bound_var_t *vars, uint8_t count)
     s_state.bound_var_count = count;
     memcpy(s_state.bound_vars, validated_vars, count * sizeof(ts_temp_bound_var_t));
     sync_bound_variable_compat();
+    uint32_t snap_rev = ts_temp_auto_binding_revision();
+    ts_temp_bound_var_t snap_vars[TS_TEMP_MAX_BOUND_VARS] = {0};
+    memcpy(snap_vars, s_state.bound_vars, count * sizeof(ts_temp_bound_var_t));
 
     evaluate_active_source();
 
     xSemaphoreGive(s_state.mutex);
 
+    if (changed) {
+        sync_watch_vars_unlocked(snap_vars, count, snap_rev);
+    }
     esp_err_t saved = save_bound_vars_to_nvs();
 
     TS_LOGI(TAG, "Temperature bound to %d weighted variable(s)", count);
@@ -1356,11 +1432,13 @@ esp_err_t ts_temp_unbind_variable(void)
     s_state.bound_var_count = 0;
     memset(s_state.bound_vars, 0, sizeof(s_state.bound_vars));
     s_state.bound_variable[0] = '\0';
+    uint32_t snap_rev = ts_temp_auto_binding_revision();
     
     evaluate_active_source();
     
     xSemaphoreGive(s_state.mutex);
-    
+
+    sync_watch_vars_unlocked(NULL, 0, snap_rev);
     if (!was_bound) return ESP_OK;
     esp_err_t ret = save_bound_vars_to_nvs();
     if (ret == ESP_OK) TS_LOGI(TAG, "Temperature variable binding removed");

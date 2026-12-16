@@ -49,11 +49,31 @@ static int64_t integer_seen,time_seen;
 static double double_seen;
 static int16_t temp_seen;
 static ts_fan_config_t config={.min_duty=20,.max_duty=100,.hysteresis=30,.min_interval=2000};
+static bool fan_nvs_dirty, fan_module_dirty;
+static uint32_t fan_config_gen;
 esp_err_t ts_fan_get_config(ts_fan_id_t id,ts_fan_config_t *out) {(void)id;if(get_fail)return ESP_FAIL;*out=config;return ESP_OK;}
-esp_err_t ts_fan_set_limits(ts_fan_id_t id,uint8_t min,uint8_t max){(void)id;mutations++;min_seen=min;max_seen=max;return ESP_OK;}
-esp_err_t ts_fan_set_curve(ts_fan_id_t id,const ts_fan_curve_point_t *c,uint8_t n){(void)id;(void)c;(void)n;mutations++;return ESP_OK;}
-esp_err_t ts_fan_set_hysteresis(ts_fan_id_t id,int16_t h,uint32_t t){(void)id;assert(h>=0&&h<=200&&t>=100&&t<=60000);mutations++;return ESP_OK;}
-esp_err_t ts_fan_save_full_config(ts_fan_id_t id){(void)id;saves++;return ESP_OK;}
+esp_err_t ts_fan_set_limits(ts_fan_id_t id,uint8_t min,uint8_t max){(void)id;mutations++;min_seen=min;max_seen=max;config.min_duty=min;config.max_duty=max;return ESP_OK;}
+esp_err_t ts_fan_update_params(ts_fan_id_t id,bool has_min,uint8_t min_duty,bool has_max,uint8_t max_duty,bool has_hyst,int16_t hysteresis,bool has_interval,uint32_t min_interval,bool *runtime_changed){
+ (void)id;
+ uint8_t nmin=has_min?min_duty:config.min_duty;
+ uint8_t nmax=has_max?max_duty:config.max_duty;
+ int16_t nhyst=has_hyst?hysteresis:config.hysteresis;
+ uint32_t nint=has_interval?min_interval:config.min_interval;
+ if(nmin>100||nmax>100||nmin>nmax)return ESP_ERR_INVALID_ARG;
+ if(has_hyst&&(nhyst<0||nhyst>200))return ESP_ERR_INVALID_ARG;
+ if(has_interval&&(nint<100||nint>60000))return ESP_ERR_INVALID_ARG;
+ bool ch=(nmin!=config.min_duty)||(nmax!=config.max_duty)||(nhyst!=config.hysteresis)||(nint!=config.min_interval);
+ if(runtime_changed)*runtime_changed=ch;
+ if(ch){mutations++;config.min_duty=nmin;config.max_duty=nmax;config.hysteresis=nhyst;config.min_interval=nint;min_seen=nmin;max_seen=nmax;fan_nvs_dirty=true;fan_module_dirty=true;fan_config_gen++;}
+ return ESP_OK;
+}
+bool ts_fan_has_unsaved_config(ts_fan_id_t id){(void)id;return fan_nvs_dirty;}
+bool ts_fan_has_unsaved_module(ts_fan_id_t id){(void)id;return fan_module_dirty;}
+uint32_t ts_fan_get_config_gen(ts_fan_id_t id){(void)id;return fan_config_gen;}
+void ts_fan_clear_module_dirty_if_gen(ts_fan_id_t id,uint32_t gen){(void)id;if(fan_config_gen==gen)fan_module_dirty=false;}
+esp_err_t ts_fan_set_curve(ts_fan_id_t id,const ts_fan_curve_point_t *c,uint8_t n){(void)id;(void)c;(void)n;mutations++;fan_nvs_dirty=true;fan_module_dirty=true;fan_config_gen++;return ESP_OK;}
+esp_err_t ts_fan_set_hysteresis(ts_fan_id_t id,int16_t h,uint32_t t){(void)id;assert(h>=0&&h<=200&&t>=100&&t<=60000);mutations++;config.hysteresis=h;config.min_interval=t;fan_nvs_dirty=true;fan_module_dirty=true;fan_config_gen++;return ESP_OK;}
+esp_err_t ts_fan_save_full_config(ts_fan_id_t id){(void)id;saves++;fan_nvs_dirty=false;return ESP_OK;}
 static bool ts_config_module_is_registered(int m){(void)m;return true;}
 static int ts_config_module_persist(int m){(void)m;saves++;return ESP_OK;}
 static const char *resolve_device_name(const char *n){return n;}

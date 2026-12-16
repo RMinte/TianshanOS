@@ -1373,21 +1373,13 @@ async function loadSystemPage() {
                         <div class="acts">
                             <span class="btn-group sm">
                                 <button type="button" class="btn sm icon reveal fan-refresh-btn" onclick="refreshFans()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
-                                <button type="button" class="btn sm" onclick="showFanCurveModal()"><svg class="i"><use href="#ri-line-chart-line"/></svg>${t('fan.curve')}</button>
+                                <button type="button" class="btn sm icon reveal fan-settings-btn" onclick="showFanSettingsModal()" aria-label="${t('fanPage.settings')}"><svg class="i"><use href="#ri-settings-line"/></svg>${revealLbl(t('fanPage.settings'))}</button>
                             </span>
                         </div>
                     </div>
                     <div class="fan-body">
                         <div class="fans-grid" id="fans-grid">
                             <div class="loading"><span class="spin"></span><span>${t('common.loading')}</span></div>
-                        </div>
-                        <div class="fan-test">
-                            <span class="t-label">${t('fan.testTemp')}</span>
-                            <span class="fan-temp-wrap"><input type="number" id="fan-test-temp" class="field sm" placeholder="--" min="0" max="100" step="1" aria-label="${t('fan.testTemp')}"><span class="t-unit">°C</span></span>
-                            <span class="btn-group sm">
-                                <button type="button" class="btn sm" onclick="applyTestTemp()">${t('common.test')}</button>
-                                <button type="button" class="btn sm icon reveal" onclick="clearTestTemp()" aria-label="${t('fan.clearTest')}"><svg class="i"><use href="#ri-close-line"/></svg>${revealLbl(t('fan.clearTest'))}</button>
-                            </span>
                         </div>
                     </div>
                 </div>
@@ -2078,7 +2070,43 @@ function fanOutputKnown(fan) {
 const FAN_TEMPERATURE_UNKNOWN = '-- °C';
 const fanModeChanges = new Map();
 const fanSpeedWrites = new Map();
+const fanManualSubModes = new Map();
+const fanLoadedCurves = new Map();
+const fanZeroConfirmPending = new Set();
+const fanHorizonClock = new Map();
+const fanAcceptedFans = new Map();
+let fanAcceptedOrder = [];
+let fanAcceptedMeta = null;
+let fanLatestTempData = null;
 let fanStatusRead = null;
+
+function getKnownFanSnapshot(id) {
+    const snap = fanAcceptedFans.get(id);
+    return snap && fanOutputKnown(snap) ? snap : null;
+}
+
+function makeUnknownFanState(prev, id) {
+    return {
+        ...(prev || {}),
+        id,
+        duty_valid: false,
+        duty: null,
+        running: null,
+        predicted_temperature: null,
+        tti_target_duty: null,
+        tti_horizon: null,
+        horizon_age_s: null,
+        tti_state: prev?.tti_capable === true ? 'unknown' : (prev?.tti_state || 'unknown'),
+    };
+}
+
+function rebuildFanLatestTempData() {
+    if (!fanAcceptedMeta || !fanAcceptedOrder.length) return null;
+    return {
+        ...fanAcceptedMeta,
+        fans: fanAcceptedOrder.map(id => fanAcceptedFans.get(id)).filter(Boolean),
+    };
+}
 
 function fanModeBusy(id) {
     const phase = fanModeChanges.get(id);
@@ -2219,7 +2247,13 @@ function splitThermalSegments(items, getTs, getVal) {
     return segs;
 }
 
-function renderFanThermalSvg(fan, hist, showPred) {
+function fmtHorizonLabel(sec) {
+    const s = Math.round(sec);
+    if (s >= 60 && s % 60 === 0) return `+${s / 60}m`;
+    return `+${s}s`;
+}
+
+function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManualTemp = false) {
     if (!hist || !hist.samples || !hist.samples.length) return '';
     const samples = hist.samples;
     let lastValid = null;
@@ -2230,50 +2264,93 @@ function renderFanThermalSvg(fan, hist, showPred) {
     const isStale = fan.temp_stale === true || fan.temp_valid === false || samples[samples.length - 1].eff === null;
     const now = Math.max(Date.now(), lastValid.ts);
     const curEff = lastValid.eff;
-    const curPred = !isStale && typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature)
+
+    // 校验 TTI 未来视窗轨迹（最多截到 180s / +3m；超时 >= 15s 仅隐藏轨迹，绝不篡改底层状态）
+    const TTI_HORIZON_MAX_AGE_S = 15;
+    let ttiFuturePts = null;
+    let ttiHorizonMaxS = 0;
+    if (ttiHorizonOpts && Array.isArray(ttiHorizonOpts.points) && ttiHorizonOpts.points.length >= 2 && !isStale) {
+        const ageS = Number(ttiHorizonOpts.age_s);
+        if (Number.isFinite(ageS) && ageS >= 0 && ageS < TTI_HORIZON_MAX_AGE_S) {
+            const shifted = [];
+            let rawMaxDt = 0;
+            for (const item of ttiHorizonOpts.points) {
+                if (!Array.isArray(item) || item.length < 3) continue;
+                const rawDt = Number(item[0]);
+                if (Number.isFinite(rawDt) && rawDt > rawMaxDt) rawMaxDt = rawDt;
+                const dt = rawDt - ageS;
+                const tc = Number(item[1]);
+                const dp = Math.max(0, Math.min(100, Number(item[2])));
+                if (Number.isFinite(dt) && Number.isFinite(tc) && Number.isFinite(dp) && dt > 0 && dt <= 180) {
+                    shifted.push({ dt, temp: tc, duty: dp });
+                }
+            }
+            shifted.sort((a, b) => a.dt - b.dt);
+            if (shifted.length >= 1) {
+                const startDuty = Number.isFinite(ttiHorizonOpts.cur_duty) ? ttiHorizonOpts.cur_duty : (Number.isFinite(fan.duty) ? fan.duty : shifted[0].duty);
+                ttiFuturePts = [{ dt: 0, temp: curEff, duty: startDuty }, ...shifted];
+                ttiHorizonMaxS = Math.min(180, Math.max(60, Math.ceil(Math.min(180, rawMaxDt) / 30) * 30));
+            }
+        }
+    }
+    const useTtiChart = Boolean(ttiFuturePts && ttiFuturePts.length >= 2);
+
+    const curPred = !useTtiChart && !isStale && typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature)
         ? Math.max(15, Math.min(105, fan.predicted_temperature))
-        : (!isStale ? lastValid.pred : null);
-    const hasPred = Boolean(showPred && curPred !== null && Number.isFinite(curPred));
+        : (!useTtiChart && !isStale ? lastValid.pred : null);
+    const hasSmartPred = Boolean(!useTtiChart && showPred && curPred !== null && Number.isFinite(curPred));
+    const hasFuture = useTtiChart || hasSmartPred;
 
     const tMin = now - FAN_THERMAL_HIST_MS;
-    const tMax = hasPred ? now + FAN_THERMAL_PRED_MS : now;
-    const spanMs = tMax - tMin;
-    const x0 = 34, xEnd = 406, yTop = 14, yBot = 100;
-    const mapX = ts => x0 + ((ts - tMin) / spanMs) * (xEnd - x0);
-    const xNow = mapX(now);
+    const x0 = 34, xEnd = 406, yTop = 18, yBot = 138;
+    let xNow, mapHistX, mapFutX;
+    if (useTtiChart) {
+        xNow = x0 + (xEnd - x0) / 3;
+        mapHistX = ts => x0 + ((ts - tMin) / FAN_THERMAL_HIST_MS) * (xNow - x0);
+        mapFutX = dt => xNow + (Math.max(0, Math.min(ttiHorizonMaxS, dt)) / ttiHorizonMaxS) * (xEnd - xNow);
+    } else {
+        const tMax = hasSmartPred ? now + FAN_THERMAL_PRED_MS : now;
+        const spanMs = tMax - tMin;
+        mapHistX = ts => x0 + ((ts - tMin) / spanMs) * (xEnd - x0);
+        xNow = mapHistX(now);
+        mapFutX = () => xNow;
+    }
 
     const effWindow = samples.filter(s => s.ts >= tMin - 2000);
     const effSegs = splitThermalSegments(effWindow, s => s.ts, s => s.eff);
     if (!effSegs.length) return '';
 
-    const predWindow = hasPred ? samples.filter(s => (s.ts + FAN_THERMAL_PRED_MS) >= tMin - 2000) : [];
-    const predSegsRaw = hasPred ? splitThermalSegments(predWindow, s => s.ts + FAN_THERMAL_PRED_MS, s => (s.eff !== null ? (s.predSmooth ?? s.pred) : null)) : [];
-    // 对每个连续预测段做轻度 3 点高斯加权（[0.25, 0.5, 0.25]），彻底抚平孤立毛刺且不跨断档插值
+    const predWindow = hasSmartPred ? samples.filter(s => (s.ts + FAN_THERMAL_PRED_MS) >= tMin - 2000) : [];
+    const predSegsRaw = hasSmartPred ? splitThermalSegments(predWindow, s => s.ts + FAN_THERMAL_PRED_MS, s => (s.eff !== null ? (s.predSmooth ?? s.pred) : null)) : [];
     const predSegs = predSegsRaw.map(seg => seg.map((p, i) => {
         if (i === 0 || i === seg.length - 1) return p;
         return { ...p, val: 0.25 * seg[i - 1].val + 0.5 * p.val + 0.25 * seg[i + 1].val };
     }));
 
-    const allVals = effSegs.flatMap(seg => seg.map(p => p.val)).concat(predSegs.flatMap(seg => seg.map(p => p.val)));
+    const allVals = effSegs.flatMap(seg => seg.map(p => p.val))
+        .concat(predSegs.flatMap(seg => seg.map(p => p.val)))
+        .concat(useTtiChart ? ttiFuturePts.map(p => p.temp) : []);
     if (!allVals.length) allVals.push(curEff);
-    let minV = Math.floor((Math.min(...allVals) - 2) / 2) * 2;
-    let maxV = Math.ceil((Math.max(...allVals) + 2) / 2) * 2;
-    if (maxV - minV < 8) { minV -= 2; maxV += 2; }
+    const dataMin = Math.min(...allVals);
+    const dataMax = Math.max(...allVals);
+    const minV = Math.floor(dataMin) - 4;
+    const neededSpan = Math.max(15, Math.ceil(dataMax - minV + 2));
+    const stepV = Math.max(5, Math.ceil(neededSpan / 15) * 5);
+    const maxV = minV + stepV * 3;
     const mapY = v => yBot - ((v - minV) / (maxV - minV)) * (yBot - yTop);
 
-    const midV = (minV + maxV) / 2;
-    const gridHtml = [maxV, midV, minV].map(v => {
+    const gridTicks = [maxV, minV + stepV * 2, minV + stepV, minV];
+    const gridHtml = gridTicks.map(v => {
         const y = mapY(v).toFixed(1);
         return `<line x1="${x0}" y1="${y}" x2="${xEnd}" y2="${y}" stroke="rgba(15,28,48,0.065)" stroke-width="1"/><text x="${x0 - 5}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end">${v.toFixed(0)}°</text>`;
     }).join('');
 
     const gid = `fan-g-${fan.id}`;
-    // 蓝色有效温度：按连续有效采样分段绘制，传感器失联时保留真实断档
     let effAreaHtml = '';
     let effStrokeHtml = '';
     let effLastPt = null;
     for (const seg of effSegs) {
-        const pts = seg.map(p => ({ x: Math.max(x0, Math.min(xNow, mapX(p.ts))), y: mapY(p.val) }));
+        const pts = seg.map(p => ({ x: Math.max(x0, Math.min(xNow, mapHistX(p.ts))), y: mapY(p.val) }));
         if (pts.length === 1) pts.unshift({ x: Math.max(x0, pts[0].x - 4), y: pts[0].y });
         const d = monotoneSplinePath(pts);
         const firstX = pts[0].x.toFixed(1);
@@ -2282,18 +2359,68 @@ function renderFanThermalSvg(fan, hist, showPred) {
         effStrokeHtml += `<path d="${d}" fill="none" stroke="#007aff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
         effLastPt = lastPt;
     }
-    const effDotHtml = (!isStale && effLastPt && (now - lastValid.ts) <= FAN_THERMAL_GAP_MS)
-        ? `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="3.4" fill="#007aff" stroke="#fff" stroke-width="1.8"/>`
-        : '';
+    let effDotHtml = '';
+    if (!isStale && effLastPt && (now - lastValid.ts) <= FAN_THERMAL_GAP_MS) {
+        const effLabelY = effLastPt.y < 30 ? (effLastPt.y + 17) : (effLastPt.y - 10);
+        const effLabelX = effLastPt.x - (hasFuture ? 6 : 4);
+        const effColor = isManualTemp ? '#944b00' : '#0064d2';
+        effDotHtml =
+            `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="6.5" fill="#007aff" fill-opacity="0.14"/>` +
+            `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="3.4" fill="#007aff" stroke="#fff" stroke-width="1.8"/>` +
+            (typeof curEff === 'number' && Number.isFinite(curEff)
+                ? `<text x="${effLabelX.toFixed(1)}" y="${effLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="${effColor}" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curEff.toFixed(1)}°C</text>`
+                : '');
+    }
 
-    // 琥珀预测温度：按物理时间整体右移 +45s（s.ts + 45s），仅在有效连续段内绘制
+    let ttiStepHtml = '';
     let predHtml = '';
-    if (hasPred && predSegs.length) {
+    if (useTtiChart) {
+        const stepBandH = (yBot - yTop) * 0.42;
+        const mapDutyY = d => yBot - (Math.max(0, Math.min(100, d)) / 100) * stepBandH;
+        const stepPts = ttiFuturePts.map(p => ({ x: mapFutX(p.dt), y: mapDutyY(p.duty), duty: p.duty, dt: p.dt }));
+        let stepLineD = `M${stepPts[0].x.toFixed(1)},${stepPts[0].y.toFixed(1)}`;
+        let peakSeg = null;
+        let minStepDuty = stepPts[0].duty, maxStepDuty = stepPts[0].duty;
+        for (let i = 1; i < stepPts.length; i++) {
+            const prevX = stepPts[i - 1].x;
+            const curX = stepPts[i].x;
+            const curY = stepPts[i].y;
+            const dVal = stepPts[i].duty;
+            if (dVal < minStepDuty) minStepDuty = dVal;
+            if (dVal > maxStepDuty) {
+                maxStepDuty = dVal;
+                peakSeg = { xMid: (prevX + curX) / 2, y: curY, duty: dVal, w: curX - prevX };
+            }
+            stepLineD += ` L${prevX.toFixed(1)},${curY.toFixed(1)} L${curX.toFixed(1)},${curY.toFixed(1)}`;
+        }
+        const stepAreaD = `${stepLineD} L${stepPts[stepPts.length - 1].x.toFixed(1)},${yBot} L${stepPts[0].x.toFixed(1)},${yBot} Z`;
+        ttiStepHtml =
+            `<path class="fan-tti-step-area" d="${stepAreaD}" fill="rgba(15,28,48,0.055)"/>` +
+            `<path class="fan-tti-step-line" d="${stepLineD}" fill="none" stroke="rgba(15,28,48,0.24)" stroke-width="1.2" stroke-linejoin="round"/>`;
+
+        const futTempPts = ttiFuturePts.map(p => ({ x: mapFutX(p.dt), y: mapY(p.temp) }));
+        const futD = monotoneSplinePath(futTempPts);
+        const futLast = futTempPts[futTempPts.length - 1];
+        const futLastVal = ttiFuturePts[ttiFuturePts.length - 1].temp;
+        const futAreaD = `${futD} L${futLast.x.toFixed(1)},${yBot} L${futTempPts[0].x.toFixed(1)},${yBot} Z`;
+        const futLabelY = futLast.y < 30 ? (futLast.y + 17) : (futLast.y - 10);
+        if (peakSeg && (maxStepDuty - minStepDuty) >= 3 && peakSeg.w >= 26) {
+            const nearTempPt = futTempPts.reduce((best, p) => Math.abs(p.x - peakSeg.xMid) < Math.abs(best.x - peakSeg.xMid) ? p : best, futTempPts[0]);
+            const lblY = (nearTempPt && Math.abs(nearTempPt.y - (peakSeg.y - 5)) < 14) ? (peakSeg.y + 12) : (peakSeg.y - 4.5);
+            ttiStepHtml += `<text x="${peakSeg.xMid.toFixed(1)}" y="${lblY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="10" font-weight="500" fill="#656d78" stroke="rgba(246,248,252,0.88)" stroke-width="2.8" paint-order="stroke" text-anchor="middle">${Math.round(peakSeg.duty)}%</text>`;
+        }
+        predHtml =
+            `<path d="${futAreaD}" fill="url(#${gid}-tf)"/>` +
+            `<path class="fan-tti-pred-line" d="${futD}" fill="none" stroke="#ff9500" stroke-width="1.9" stroke-opacity="0.92" stroke-dasharray="4 3" stroke-linecap="round"/>` +
+            `<circle cx="${futLast.x.toFixed(1)}" cy="${futLast.y.toFixed(1)}" r="6.5" fill="#ff9500" fill-opacity="0.14"/>` +
+            `<circle cx="${futLast.x.toFixed(1)}" cy="${futLast.y.toFixed(1)}" r="3.2" fill="#ff9500" stroke="#fff" stroke-width="1.8"/>` +
+            `<text x="${(futLast.x - 4).toFixed(1)}" y="${futLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${futLastVal.toFixed(1)}°C</text>`;
+    } else if (hasSmartPred && predSegs.length) {
         let predLastPt = null;
         let predFirstX = Infinity;
         let predFirstPt = null;
         for (const seg of predSegs) {
-            const pts = seg.map(p => ({ x: Math.max(x0, Math.min(xEnd, mapX(p.ts))), y: mapY(p.val) }));
+            const pts = seg.map(p => ({ x: Math.max(x0, Math.min(xEnd, mapHistX(p.ts))), y: mapY(p.val) }));
             if (pts[0].x < predFirstX) { predFirstX = pts[0].x; predFirstPt = pts[0]; }
             const d = pts.length >= 2 ? monotoneSplinePath(pts) : '';
             const firstPt = pts[0];
@@ -2306,12 +2433,11 @@ function renderFanThermalSvg(fan, hist, showPred) {
             }
             predLastPt = lastPt;
         }
-        // 页面刚打开不足 45s 时的轻柔衔接引导线（攒满 45s 后自动消失）
         if (effLastPt && predFirstPt && predFirstPt.x > xNow + 2) {
             predHtml = `<line x1="${effLastPt.x.toFixed(1)}" y1="${effLastPt.y.toFixed(1)}" x2="${predFirstPt.x.toFixed(1)}" y2="${predFirstPt.y.toFixed(1)}" stroke="#ff9500" stroke-width="1.2" stroke-opacity="0.24" stroke-dasharray="2 3" stroke-linecap="round"/>` + predHtml;
         }
         if (predLastPt) {
-            const labelY = predLastPt.y < 28 ? (predLastPt.y + 17) : (predLastPt.y - 10);
+            const labelY = predLastPt.y < 30 ? (predLastPt.y + 17) : (predLastPt.y - 10);
             predHtml +=
                 `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="6.5" fill="#ff9500" fill-opacity="0.14"/>` +
                 `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="3.2" fill="#ff9500" stroke="#fff" stroke-width="1.8"/>` +
@@ -2322,41 +2448,57 @@ function renderFanThermalSvg(fan, hist, showPred) {
     const activeLang = (window.i18n && typeof window.i18n.getLanguage === 'function' ? window.i18n.getLanguage() : localStorage.getItem('ts_language')) || 'zh-CN';
     const isZh = activeLang.startsWith('zh');
     const lblNow = isZh ? '现在' : 'Now';
-    const lblPred = isZh ? '+45s 预测' : '+45s Pred';
-    const xMid30 = mapX(now - 30000);
-    return `<div class="fan-plot"><svg viewBox="0 0 420 126" role="img" aria-label="${escapeHtml(t('fan.effectiveTemp'))}">` +
+    const lblSmartPred = isZh ? '+45s 预测' : '+45s Pred';
+    let xAxisHtml = '';
+    if (useTtiChart) {
+        const xMidFut = (xNow + xEnd) / 2;
+        xAxisHtml =
+            `<text x="${x0}" y="158" text-anchor="start">-60s</text>` +
+            `<text x="${xNow.toFixed(1)}" y="158" text-anchor="middle" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
+            `<text x="${xMidFut.toFixed(1)}" y="158" text-anchor="middle">${fmtHorizonLabel(ttiHorizonMaxS / 2)}</text>` +
+            `<text x="${xEnd}" y="158" text-anchor="end" fill="#4f5761">${fmtHorizonLabel(ttiHorizonMaxS)}</text>`;
+    } else {
+        const xMid30 = mapHistX(now - 30000);
+        xAxisHtml =
+            `<text x="${x0}" y="158" text-anchor="start">-60s</text>` +
+            `<text x="${xMid30.toFixed(0)}" y="158" text-anchor="middle">-30s</text>` +
+            `<text x="${xNow.toFixed(1)}" y="158" text-anchor="${hasSmartPred ? 'middle' : 'end'}" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
+            (hasSmartPred ? `<text x="${xEnd}" y="158" text-anchor="end" fill="#4f5761">${lblSmartPred}</text>` : '');
+    }
+
+    return `<div class="fan-plot" data-chart-kind="${useTtiChart ? 'tti' : (hasSmartPred ? 'smart' : 'measured')}"><svg viewBox="0 0 420 168" role="img" aria-label="${escapeHtml(t('fanPage.tempSourceLabel'))}">` +
         `<defs>` +
         `<linearGradient id="${gid}-a" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#007aff" stop-opacity="0.16"/><stop offset="100%" stop-color="#007aff" stop-opacity="0"/></linearGradient>` +
-        (hasPred ? `<linearGradient id="${gid}-pf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff9500" stop-opacity="0.11"/><stop offset="100%" stop-color="#ff9500" stop-opacity="0"/></linearGradient>` +
-            `<clipPath id="${gid}-cl"><rect x="${x0}" y="0" width="${Math.max(0, xNow - x0).toFixed(1)}" height="110"/></clipPath>` +
-            `<clipPath id="${gid}-cr"><rect x="${xNow.toFixed(1)}" y="0" width="${Math.max(0, xEnd - xNow + 12).toFixed(1)}" height="110"/></clipPath>` : '') +
+        (useTtiChart ? `<linearGradient id="${gid}-tf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff9500" stop-opacity="0.095"/><stop offset="100%" stop-color="#ff9500" stop-opacity="0"/></linearGradient>` : '') +
+        (hasSmartPred ? `<linearGradient id="${gid}-pf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff9500" stop-opacity="0.105"/><stop offset="100%" stop-color="#ff9500" stop-opacity="0"/></linearGradient>` +
+            `<clipPath id="${gid}-cl"><rect x="${x0}" y="0" width="${Math.max(0, xNow - x0).toFixed(1)}" height="150"/></clipPath>` +
+            `<clipPath id="${gid}-cr"><rect x="${xNow.toFixed(1)}" y="0" width="${Math.max(0, xEnd - xNow + 12).toFixed(1)}" height="150"/></clipPath>` : '') +
         `</defs>` +
         `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="#656d78">${gridHtml}</g>` +
-        (hasPred ? `<line x1="${xNow.toFixed(1)}" y1="10" x2="${xNow.toFixed(1)}" y2="102" stroke="rgba(15,28,48,0.13)" stroke-width="1" stroke-dasharray="2.5 2.5"/>` : '') +
+        (hasFuture ? `<line x1="${xNow.toFixed(1)}" y1="12" x2="${xNow.toFixed(1)}" y2="140" stroke="rgba(15,28,48,0.13)" stroke-width="1" stroke-dasharray="2.5 2.5"/>` : '') +
+        ttiStepHtml +
         effAreaHtml +
         predHtml +
         effStrokeHtml +
         effDotHtml +
-        `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="#656d78">` +
-        `<text x="${x0}" y="119" text-anchor="start">-60s</text>` +
-        `<text x="${xMid30.toFixed(0)}" y="119" text-anchor="middle">-30s</text>` +
-        `<text x="${xNow.toFixed(1)}" y="119" text-anchor="${hasPred ? 'middle' : 'end'}" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
-        (hasPred ? `<text x="${xEnd}" y="119" text-anchor="end" fill="#4f5761">${lblPred}</text>` : '') +
-        `</g></svg></div>`;
+        `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="#656d78">${xAxisHtml}</g></svg></div>`;
 }
 
 function patchFanCardInPlace(old, card) {
     // 原地局部刷新读数与实时曲线，绝不销毁 .fan-modes 与 .glass-lens，彻底消除闪烁
     old.className = card.className;
     old.dataset.mode = card.dataset.mode;
+    old.dataset.uiMode = card.dataset.uiMode || '';
     for (const sel of ['.fan-head', '.fan-readout']) {
         const o = old.querySelector(sel), n = card.querySelector(sel);
-        if (o && n && o.innerHTML !== n.innerHTML) o.replaceChildren(...n.childNodes);
+        if (o && n) {
+            if (o.className !== n.className) o.className = n.className;
+            if (o.innerHTML !== n.innerHTML) o.replaceChildren(...n.childNodes);
+        }
     }
-    const oldReq = old.querySelector('.fan-request'), newReq = card.querySelector('.fan-request');
-    if (oldReq && newReq && oldReq.textContent !== newReq.textContent) oldReq.textContent = newReq.textContent;
     const oldPlot = old.querySelector('.fan-plot'), newPlot = card.querySelector('.fan-plot');
     if (oldPlot && newPlot) {
+        oldPlot.dataset.chartKind = newPlot.dataset.chartKind || '';
         if (oldPlot.innerHTML !== newPlot.innerHTML) {
             const oldSvg = oldPlot.firstElementChild, newSvg = newPlot.firstElementChild;
             if (oldSvg && newSvg) oldSvg.replaceWith(newSvg);
@@ -2367,7 +2509,6 @@ function patchFanCardInPlace(old, card) {
     } else if (oldPlot && !newPlot) {
         oldPlot.remove();
     }
-    // 同步分段控件激活态与禁用态，保留原 DOM 与滑块透镜实现丝滑弹簧滑行
     const oldSeg = old.querySelector('.fan-modes'), newSeg = card.querySelector('.fan-modes');
     if (oldSeg && newSeg) {
         const newBtns = new Map(Array.from(newSeg.querySelectorAll('button'), b => [b.dataset.mode, b]));
@@ -2385,52 +2526,192 @@ function patchFanCardInPlace(old, card) {
         });
         if (modeChanged && typeof window.__lgSyncLens === 'function') window.__lgSyncLens();
     }
-    // 手动滑块与 TTI 指标区块按需增删或原地更新
-    const oldSl = old.querySelector('.slrow'), newSl = card.querySelector('.slrow');
-    const oldDraft = old.querySelector('.fan-draft'), newDraft = card.querySelector('.fan-draft');
-    if (oldSl && newSl) {
-        const os = oldSl.querySelector('.fan-slider'), ns = newSl.querySelector('.fan-slider');
-        if (os && ns) {
-            os.value = ns.value;
-            os.disabled = ns.disabled;
-            os.parentElement.style.setProperty('--p', `${ns.value}%`);
+    const oldPane = old.querySelector('.fan-mode-pane'), newPane = card.querySelector('.fan-mode-pane');
+    const fanId = Number(old.dataset.fanId);
+    if (oldPane && newPane) {
+        const samePaneKind = oldPane.dataset.paneKind === newPane.dataset.paneKind;
+        if (samePaneKind && oldPane.dataset.paneKind === 'manual-fixed') {
+            const slider = oldPane.querySelector('.fan-slider');
+            const next = newPane.querySelector('.fan-slider');
+            const number = oldPane.querySelector('.fan-duty-num');
+            const editing = document.activeElement === number || document.activeElement === slider ||
+                fanSpeedDrafts.has(fanId) || fanZeroConfirmPending.has(fanId);
+            if (next.disabled || !editing) {
+                syncFanDutyControls(slider, next.value, next.disabled);
+            }
+        } else if (samePaneKind && oldPane.dataset.paneKind === 'manual-curve') {
+            const oDuty = oldPane.querySelector('.fan-curve-summary-duty'), nDuty = newPane.querySelector('.fan-curve-summary-duty');
+            if (oDuty && nDuty && oDuty.innerHTML !== nDuty.innerHTML) oDuty.innerHTML = nDuty.innerHTML;
+            const oTxt = oldPane.querySelector('.fan-curve-nodes-text'), nTxt = newPane.querySelector('.fan-curve-nodes-text');
+            if (oTxt && nTxt && oTxt.textContent !== nTxt.textContent) {
+                oTxt.textContent = nTxt.textContent;
+                oTxt.title = nTxt.title;
+            }
+        } else {
+            oldPane.replaceWith(newPane);
+            if (typeof window.__lgSyncLens === 'function') window.__lgSyncLens();
         }
-        const ov = oldSl.querySelector('.fan-slider-value'), nv = newSl.querySelector('.fan-slider-value');
-        if (ov && nv && ov.textContent !== nv.textContent) ov.textContent = nv.textContent;
-        if (oldDraft && newDraft && oldDraft.textContent !== newDraft.textContent) oldDraft.textContent = newDraft.textContent;
-    } else if (!oldSl && newSl) {
-        const req = old.querySelector('.fan-request');
-        if (req) { req.before(newSl); if (newDraft) req.before(newDraft); }
-    } else if (oldSl && !newSl) {
-        oldSl.remove();
-        oldDraft?.remove();
-    }
-    const oldMeta = old.querySelector('.fan-meta'), newMeta = card.querySelector('.fan-meta');
-    if (oldMeta && newMeta) {
-        if (oldMeta.innerHTML !== newMeta.innerHTML) oldMeta.replaceChildren(...newMeta.childNodes);
-    } else if (!oldMeta && newMeta) {
-        old.append(newMeta);
-    } else if (oldMeta && !newMeta) {
-        oldMeta.remove();
+    } else if (!oldPane && newPane) {
+        old.querySelector('.fan-modes')?.after(newPane);
+        if (typeof window.__lgSyncLens === 'function') window.__lgSyncLens();
+    } else if (oldPane && !newPane) {
+        oldPane.remove();
     }
     return old;
 }
 
-function updateFanInfo(data, dashboard = false, skipFans = null) {
+function resolveFanUiMode(fan) {
+    const rawMode = fan?.mode || 'auto';
+    if (fan?.tti_capable === true) {
+        if (rawMode === 'auto') return fan.tti_enabled === true ? 'tti' : 'smart';
+        return 'manual';
+    }
+    return rawMode === 'auto' ? 'smart' : 'manual';
+}
+
+function calcMiniCurveDuty(curve, temp) {
+    if (!Array.isArray(curve) || !curve.length || !Number.isFinite(temp)) return null;
+    if (temp <= curve[0].temp) return curve[0].duty;
+    if (temp >= curve[curve.length - 1].temp) return curve[curve.length - 1].duty;
+    for (let i = 0; i < curve.length - 1; i++) {
+        if (temp >= curve[i].temp && temp <= curve[i + 1].temp) {
+            const r = (temp - curve[i].temp) / Math.max(0.1, curve[i + 1].temp - curve[i].temp);
+            return Math.round(curve[i].duty + r * (curve[i + 1].duty - curve[i].duty));
+        }
+    }
+    return curve[curve.length - 1].duty;
+}
+
+function getTtiCardView(fan, alertStateText = '') {
+    const sc = fan?.tti_state;
+    if (sc === 'unlicensed') {
+        return { state: 'unlicensed', dotCls: 'standby', live: false, bar: t('fanPage.ttiBarUnlicensed'), showLicenseCta: true };
+    }
+    if (sc === 'active') {
+        return { state: 'active', dotCls: 'active', live: true, bar: t('fanPage.ttiBarActive'), showLicenseCta: false };
+    }
+    // 任意告警态（含 power_forced_off / guard_active / temp_stale / fault / !known）绝不同时宣称“已自动由智能模式护航”
+    if (alertStateText) {
+        return { state: 'alert', dotCls: 'standby', live: false, bar: alertStateText, showLicenseCta: false };
+    }
+    if (sc === 'standby') {
+        return { state: 'standby', dotCls: 'standby', live: false, bar: t('fanPage.ttiBarStandby'), showLicenseCta: false };
+    }
+    if (sc === 'not_ready' || fan?.tti_capable !== true) {
+        return { state: 'not_ready', dotCls: 'standby', live: false, bar: t('fanPage.ttiBarNotReady'), showLicenseCta: false };
+    }
+    // 未知枚举或未确认状态绝不默认当 active
+    return { state: 'unknown', dotCls: 'standby', live: false, bar: t('fan.outputUnknown'), showLicenseCta: false };
+}
+
+function computeEffectiveHorizonAgeS(fan) {
+    if (!fan || !Array.isArray(fan.tti_horizon) || fan.tti_horizon.length < 2) {
+        if (fan && typeof fan.id === 'number') fanHorizonClock.delete(fan.id);
+        return Infinity;
+    }
+    if (typeof fan.horizon_age_s !== 'number' || !Number.isFinite(fan.horizon_age_s) || fan.horizon_age_s < 0) {
+        fanHorizonClock.delete(fan.id);
+        return Infinity;
+    }
+    const nowPerf = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+        ? performance.now() : Date.now();
+    let entry = fanHorizonClock.get(fan.id);
+    if (!entry) {
+        entry = { baseAgeS: fan.horizon_age_s, rxPerfMs: nowPerf };
+        fanHorizonClock.set(fan.id, entry);
+        return fan.horizon_age_s;
+    }
+    return entry.baseAgeS + Math.max(0, (nowPerf - entry.rxPerfMs) / 1000);
+}
+
+function resolveTtiHorizon(fan, ttiView, curDuty) {
+    if (!ttiView.live) {
+        if (fan && typeof fan.id === 'number') fanHorizonClock.delete(fan.id);
+        return null;
+    }
+    if (!Array.isArray(fan?.tti_horizon) || fan.tti_horizon.length < 2) {
+        fanHorizonClock.delete(fan.id);
+        return null;
+    }
+    const ageS = computeEffectiveHorizonAgeS(fan);
+    return { points: fan.tti_horizon, age_s: ageS, cur_duty: curDuty };
+}
+
+function ensureFanCurveSummaryLoaded(fanId) {
+    if (fanLoadedCurves.has(fanId)) return;
+    fanLoadedCurves.set(fanId, null); // in-flight sentinel
+    api.call('fan.config', { id: fanId }, 'GET').then(r => {
+        if (r?.code === 0 && Array.isArray(r.data?.curve) && r.data.curve.length >= 2) {
+            fanLoadedCurves.set(fanId, r.data.curve);
+            if (fanLatestTempData && document.getElementById('fans-grid')) {
+                updateFanInfo(fanLatestTempData, false, null, true);
+            }
+        } else {
+            fanLoadedCurves.delete(fanId);
+        }
+    }).catch(() => { fanLoadedCurves.delete(fanId); });
+}
+
+function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = false) {
     const container = document.getElementById('fans-grid');
     if (!container) return;
     if (!Array.isArray(data?.fans)) {
         markFanOutputsUnknown();
         return;
     }
-    container.classList.toggle('has-multiple-fans', data.fans.length > 1);
-
+    const isLocalRedraw = localRedraw || data === fanLatestTempData;
+    const nowPerf = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+        ? performance.now() : Date.now();
     const oldCards = new Map(Array.from(container.querySelectorAll('.fan-card'),
         card => [Number(card.dataset.fanId), card]));
-    const temperature = fanCardTemperature(data);
-    const html = data.fans.map((fan, index) => {
-        const hist = recordFanThermalSample(fan, data);
-        return renderFanCard(fan, index === 0, temperature, hist);
+    const skippedIds = new Set();
+
+    if (!isLocalRedraw) {
+        const { fans: _ignoredFans, ...meta } = data;
+        fanAcceptedMeta = meta;
+        fanAcceptedOrder = data.fans.map(f => f.id);
+        const presentIds = new Set(fanAcceptedOrder);
+        for (const id of Array.from(fanAcceptedFans.keys())) {
+            if (!presentIds.has(id)) {
+                fanAcceptedFans.delete(id);
+                fanSpeedDrafts.delete(id);
+                fanHorizonClock.delete(id);
+            }
+        }
+        for (const f of data.fans) {
+            const old = oldCards.get(f.id);
+            const pending = fanModeChanges.get(f.id);
+            const rawMode = f.mode || 'auto';
+            const uiMode = resolveFanUiMode(f);
+            const changedByDashboard = Boolean(dashboard && old && (old.dataset.mode !== rawMode || old.dataset.uiMode !== uiMode));
+            if (pending || changedByDashboard || skipFans?.has(f.id)) {
+                skippedIds.add(f.id);
+                if (!fanAcceptedFans.has(f.id)) {
+                    fanAcceptedFans.set(f.id, makeUnknownFanState(f, f.id));
+                }
+                continue;
+            }
+            fanAcceptedFans.set(f.id, f);
+            if (f.tti_state === 'active' &&
+                Array.isArray(f.tti_horizon) && f.tti_horizon.length >= 2 &&
+                typeof f.horizon_age_s === 'number' && Number.isFinite(f.horizon_age_s) && f.horizon_age_s >= 0) {
+                fanHorizonClock.set(f.id, { baseAgeS: f.horizon_age_s, rxPerfMs: nowPerf });
+            } else {
+                fanHorizonClock.delete(f.id);
+            }
+            recordFanThermalSample(f, data);
+        }
+        fanLatestTempData = rebuildFanLatestTempData();
+    }
+
+    const renderData = isLocalRedraw ? data : (fanLatestTempData || data);
+    const renderFans = Array.isArray(renderData?.fans) ? renderData.fans : data.fans;
+    container.classList.toggle('has-multiple-fans', renderFans.length > 1);
+
+    const temperature = fanCardTemperature(renderData);
+    const html = renderFans.map((fan, index) => {
+        const hist = fanThermalHistory.get(fan.id) || null;
+        return renderFanCard(fan, index === 0, temperature, hist, renderData);
     }).join('');
     if (!html || !oldCards.size) {
         container.innerHTML = html || `<p class="t-note">${t('fanPage.noFans')}</p>`;
@@ -2441,15 +2722,16 @@ function updateFanInfo(data, dashboard = false, skipFans = null) {
     next.innerHTML = html;
     const active = document.activeElement;
     let needsModeRead = false;
-    const cards = data.fans.map((fan, index) => {
+    const cards = renderFans.map((fan, index) => {
         const old = oldCards.get(fan.id);
         const card = next.content.children[index];
         if (!old) return card;
-        // A queued dashboard message has no mode revision. Confirm a change
-        // before it can re-enable a manual control that a newer read hid.
+        const incoming = isLocalRedraw ? fan : (data.fans[index] || fan);
+        const incomingRawMode = incoming.mode || 'auto';
+        const incomingUiMode = resolveFanUiMode(incoming);
         const pending = fanModeChanges.get(fan.id);
-        const changedByDashboard = dashboard && old.dataset.mode !== card.dataset.mode;
-        if (pending || changedByDashboard || skipFans?.has(fan.id)) {
+        const changedByDashboard = !isLocalRedraw && dashboard && (old.dataset.mode !== incomingRawMode || old.dataset.uiMode !== incomingUiMode);
+        if (pending || changedByDashboard || skippedIds.has(fan.id) || skipFans?.has(fan.id)) {
             if (changedByDashboard && !pending) {
                 const slider = old.querySelector('.fan-slider');
                 if (slider) slider.disabled = true;
@@ -2461,42 +2743,6 @@ function updateFanInfo(data, dashboard = false, skipFans = null) {
                 needsModeRead = true;
             }
             setFanModeButtonsBusy(old, fanModeBusy(fan.id));
-            const oldTemperature = old.querySelector('.fan-temperature');
-            const newTemperature = card.querySelector('.fan-temperature');
-            oldTemperature?.remove();
-            if (newTemperature) old.querySelector('.fan-head').append(newTemperature);
-            return old;
-        }
-        const slider = old.querySelector('.fan-slider');
-        const nextSlider = card.querySelector('.fan-slider');
-        if (slider && nextSlider && !nextSlider.disabled &&
-            (active === slider || fanSpeedDrafts.has(fan.id))) {
-            for (const selector of ['.fan-head', '.fan-readout']) {
-                const o = old.querySelector(selector), n = card.querySelector(selector);
-                if (o && n && o.innerHTML !== n.innerHTML) o.replaceChildren(...n.childNodes);
-            }
-            const oReq = old.querySelector('.fan-request'), nReq = card.querySelector('.fan-request');
-            if (oReq && nReq && oReq.textContent !== nReq.textContent) oReq.textContent = nReq.textContent;
-            const oldPlot = old.querySelector('.fan-plot'), newPlot = card.querySelector('.fan-plot');
-            if (oldPlot && newPlot) {
-                if (oldPlot.innerHTML !== newPlot.innerHTML) {
-                    const oldSvg = oldPlot.firstElementChild, newSvg = newPlot.firstElementChild;
-                    if (oldSvg && newSvg) oldSvg.replaceWith(newSvg);
-                    else oldPlot.replaceChildren(...newPlot.childNodes);
-                }
-            } else if (!oldPlot && newPlot) {
-                old.querySelector('.fan-readout')?.after(newPlot);
-            } else if (oldPlot && !newPlot) {
-                oldPlot.remove();
-            }
-            if (!fanSpeedDrafts.has(fan.id)) {
-                slider.value = nextSlider.value;
-                slider.parentElement.style.setProperty('--p', `${nextSlider.value}%`);
-                old.querySelector('.fan-slider-value').textContent = `${nextSlider.value}%`;
-                old.querySelector('.fan-draft').textContent = '';
-            }
-            slider.disabled = false;
-            setFanModeButtonsBusy(old, false);
             return old;
         }
         return patchFanCardInPlace(old, card);
@@ -2520,77 +2766,156 @@ function updateFanInfo(data, dashboard = false, skipFans = null) {
     if (needsModeRead) void refreshFans();
 }
 
-function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null) {
-    const mode = fan.mode || 'auto';
-    // 所有模式的大读数都与已成功下发的 PWM 一致。
+function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null, data = null) {
+    const rawMode = fan.mode || 'auto';
     const known = fanOutputKnown(fan);
+    const uiMode = resolveFanUiMode(fan);
+    const manualSub = rawMode === 'curve' ? 'curve' : 'fixed';
+    if (uiMode === 'manual') fanManualSubModes.set(fan.id, manualSub);
+
+    // 大号读数始终严格展示已确认的实际 PWM 输出（duty_valid === false 时为 '--'）
     const displayDuty = known ? fan.duty : '--';
-    if (mode !== 'manual' || !known || fan.enabled === false) fanSpeedDrafts.delete(fan.id);
+    if (uiMode !== 'manual' || manualSub !== 'fixed' || !known || fan.enabled === false) {
+        fanSpeedDrafts.delete(fan.id);
+    }
     const draft = fanSpeedDrafts.get(fan.id);
-    const duty = draft?.value ?? (known ? fan.duty : 0);
-    const sliderText = `${draft?.value ?? displayDuty}%`;
-    const rpm = fan.rpm || 0;
-    const isManual = mode === 'manual' && fan.enabled !== false;
-    const isOff = mode === 'off';
-    const hasAutoTelemetry = mode === 'auto' && (
-        fan.auto_state ||
-        typeof fan.guard_temperature === 'number' ||
-        typeof fan.predicted_temperature === 'number' ||
-        fan.temp_stale === true ||
-        fan.guard_active === true
-    );
+    // 手动滑块与输入框严格绑定 requested_duty（保护拉满 100% 时仍保留用户设定的 0% 请求值）
+    const requestedDuty = (typeof fan.requested_duty === 'number' && Number.isFinite(fan.requested_duty))
+        ? Math.max(0, Math.min(100, Math.round(fan.requested_duty)))
+        : (rawMode === 'off' ? 0 : (known ? fan.duty : 0));
+    const sliderDuty = draft?.value ?? requestedDuty;
+    const isStopped = uiMode === 'manual' && manualSub === 'fixed' && requestedDuty === 0 && (!known || fan.duty === 0);
 
-    const _off = t('fanPage.modeOff'), _manual = t('fanPage.modeManual'), _smart = t('fanPage.modeSmart'), _curve = t('fanPage.modeCurve');
-    const autoHelpTitle = escapeHtml(t('fanPage.smartHelpTitle'));
-    const autoStateLabels = {
-        idle: t('fanPage.autoStateIdle'), baseline: t('fanPage.autoStateBaseline'), active: t('fanPage.autoStateSmart'),
-        guard: t('fanPage.autoStateGuard'), stale: t('fanPage.autoStateStale'), unknown: t('fanPage.autoStateUnknown')
-    };
-    const autoState = fan.auto_state || 'unknown';
     const disabled = fan.enabled === false;
-    const modeStatus = mode === 'auto' ? (autoStateLabels[autoState] || autoState) : ({off: _off, manual: _manual, curve: _curve}[mode] || mode);
-    const stateText = !known ? t('fan.outputUnknown') : fan.fault ? t('fan.adjustmentFailed') : disabled && !isOff ? t('common.disabled') : modeStatus;
-    const stateCls = !known || fan.fault ? ' bad' : isOff || disabled ? '' : fan.guard_active ? ' warn' : fan.temp_stale ? ' bad' : ' ok';
-    const stat = (label, value, cls = '') => `<span class="fan-stat"><i>${label}</i><b${cls ? ` class="${cls}"` : ''}>${value}</b></span>`;
-    const meta = hasAutoTelemetry ? '<div class="t-note fan-meta">' + (
-        (typeof fan.guard_temperature === 'number' ? stat(t('fanPage.guardTempBrief'), `${fan.guard_temperature.toFixed(1)} °C`) : '') +
-        (typeof fan.predicted_temperature === 'number' ? stat(t('fanPage.predictedTempBrief'), `${fan.predicted_temperature.toFixed(1)} °C`, fan.guard_active ? 'warn' : 'pred-val') : '') +
-        (typeof fan.slope_c_per_min === 'number' ? stat(t('fanPage.slopeTempShort'), `${fan.slope_c_per_min >= 0 ? '+' : ''}${fan.slope_c_per_min.toFixed(2)} ${t('fanPage.slopeTempUnit')}`) : '')) + '</div>' : '';
-    const modeBusy = fanModeBusy(fan.id);
-    const tab = (m, label) => `<button type="button" class="${mode === m ? 'on' : ''}" data-mode="${m}" aria-pressed="${mode === m}" ${modeBusy ? 'aria-disabled="true"' : ''} onclick="setFanMode(${fan.id}, '${m}')">${label}</button>`;
 
-    const tempValCls = temperatureText === FAN_TEMPERATURE_UNKNOWN ? (fan.temp_stale || fan.fault ? ' bad' : ' muted') : '';
-    const temperature = showTemperature ? `<span class="t-label fan-temperature">${t('fan.effectiveTemp')} <b class="t-value${tempValCls}">${temperatureText}</b></span>` : '';
-    const showPredLine = mode === 'auto' && !fan.temp_stale && typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature);
-    const plotHtml = thermalHist ? renderFanThermalSvg(fan, thermalHist, showPredLine) : '';
+    // 告警优先级：输出未知 > 调速故障 > 电源低电压停转 > 95°C 高温保护 > 测温超时 > 禁用
+    let alertStateText = '', alertStateCls = '';
+    if (!known) { alertStateText = t('fan.outputUnknown'); alertStateCls = ' bad'; }
+    else if (fan.fault) { alertStateText = t('fan.adjustmentFailed'); alertStateCls = ' bad'; }
+    else if (fan.power_forced_off === true) { alertStateText = t('fanPage.powerForcedOff'); alertStateCls = ' bad'; }
+    else if (fan.guard_active === true) { alertStateText = t('fanPage.autoStateGuard'); alertStateCls = ' warn'; }
+    else if (fan.temp_stale === true) { alertStateText = t('fanPage.autoStateStale'); alertStateCls = ' bad'; }
+    else if (disabled && rawMode !== 'off') { alertStateText = t('common.disabled'); alertStateCls = ''; }
+
+    const ttiView = getTtiCardView(fan, alertStateText);
+    const modeBusy = fanModeBusy(fan.id);
+    const tab = (m, label) => `<button type="button" class="${uiMode === m ? 'on' : ''}" data-mode="${m}" aria-pressed="${uiMode === m}" ${modeBusy ? 'aria-disabled="true"' : ''} onclick="setFanUiMode(${fan.id}, '${m}')">${label}</button>`;
+
+    const isManualTemp = data?.temp_manual === true;
+    const testTempBadge = (isManualTemp && typeof data?.temperature === 'number' && Number.isFinite(data.temperature))
+        ? `<button type="button" class="fan-test-pill" onclick="clearTestTemp()" title="${t('fan.clearTest')}">${t('fanPage.testTempActiveBadge')} ${data.temperature.toFixed(1)}°C ×</button>`
+        : '';
+
+    if (uiMode !== 'tti' || !ttiView.live) fanHorizonClock.delete(fan.id);
+    const ttiHorizon = (uiMode === 'tti' && ttiView.live) ? resolveTtiHorizon(fan, ttiView, known ? fan.duty : null) : null;
+    const ttiHasFreshCurve = Boolean(ttiHorizon && Array.isArray(ttiHorizon.points) && ttiHorizon.points.length >= 2 && Number.isFinite(ttiHorizon.age_s) && ttiHorizon.age_s >= 0 && ttiHorizon.age_s < 15);
+    // TTI 协同中但轨迹过期：只隐藏过期曲线，绝不回退 Smart +45s 假预测；Smart 或 TTI 非协同态且无告警/未过温源期：画 +45s 橙色预测
+    const showSmartPred = (uiMode === 'smart' || (uiMode === 'tti' && !ttiView.live)) && !fan.temp_stale && typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature);
+    const plotHtml = thermalHist ? renderFanThermalSvg(fan, thermalHist, showSmartPred, ttiHorizon, isManualTemp) : '';
     const activeLang = (window.i18n && typeof window.i18n.getLanguage === 'function' ? window.i18n.getLanguage() : localStorage.getItem('ts_language')) || 'zh-CN';
     const isZh = activeLang.startsWith('zh');
+    let legendItems = `<span class="fan-legend-item"><i class="fan-legend-line"></i>${t('fanPage.tempSourceLabel')}</span>`;
+    if (ttiHasFreshCurve) {
+        legendItems += `<span class="fan-legend-item"><i class="fan-legend-line pred"></i>${t('fanPage.legendPredShort')}</span><span class="fan-legend-item"><i class="fan-legend-step"></i>${t('fanPage.legendPlannedFan')}</span>`;
+    } else if (showSmartPred) {
+        legendItems += `<span class="fan-legend-item"><i class="fan-legend-line pred"></i>${isZh ? '+45s 预测' : '+45s Pred'}</span>`;
+    }
     const legendHtml = plotHtml
-        ? `<div class="fan-legend"><span class="fan-legend-item"><i class="fan-legend-line"></i>${isZh ? '有效温度' : 'Effective'}</span>${showPredLine ? `<span class="fan-legend-item"><i class="fan-legend-line pred"></i>${isZh ? '+45s 预测' : '+45s Pred'}</span>` : ''}</div>`
-        : `<div class="t-label num fan-rpm">${rpm > 0 ? rpm + ' RPM' : '&nbsp;'}</div>`;
+        ? `<div class="fan-legend">${testTempBadge}${legendItems}</div>`
+        : (testTempBadge ? `<div class="fan-legend">${testTempBadge}</div>` : '');
+
+    // 目标箭头：TTI 态严格只读 tti_target_duty（缺省或 null 隐藏，绝不回退 target_duty / 轨迹）；Smart 态读 target_duty
+    let activeTargetDuty = null;
+    if (known && !fan.fault && !fan.power_forced_off) {
+        if (uiMode === 'tti') {
+            if (ttiView.live && typeof fan.tti_target_duty === 'number' && Number.isFinite(fan.tti_target_duty)) {
+                activeTargetDuty = Math.round(fan.tti_target_duty);
+            }
+        } else if (uiMode === 'smart') {
+            if (typeof fan.target_duty === 'number' && Number.isFinite(fan.target_duty)) {
+                activeTargetDuty = Math.round(fan.target_duty);
+            }
+        }
+    }
+    const showTargetCue = activeTargetDuty !== null && Math.abs(activeTargetDuty - fan.duty) >= 2;
+    const targetCueHtml = showTargetCue ? `<span class="fan-target-cue" aria-label="${activeTargetDuty}%">→ ${activeTargetDuty}%</span>` : '';
+
+    let paneHtml = '';
+    if (uiMode === 'manual') {
+        const subFixed = manualSub === 'fixed';
+        if (!subFixed) ensureFanCurveSummaryLoaded(fan.id);
+        const curvePts = fanLoadedCurves.get(fan.id) || fanCurveConfig.curve;
+        const curTempNum = Number.isFinite(fan.temperature) ? fan.temperature : (Number.isFinite(data?.temperature) ? data.temperature : NaN);
+        const mappedDuty = calcMiniCurveDuty(curvePts, curTempNum);
+        const nodesText = Array.isArray(curvePts) ? curvePts.map(p => `${p.temp}°→${p.duty}%`).join(' ') : '';
+        const controlsDisabled = !known || fanModeChanges.has(fan.id) || disabled;
+        paneHtml = `
+        <div class="fan-mode-pane" data-pane-kind="manual-${manualSub}">
+            ${subFixed ? `
+            <div class="fan-manual-row">
+                <div class="sl" style="--p:${sliderDuty}%"><i></i><b></b><input type="range" class="fan-slider" min="0" max="100" value="${sliderDuty}" id="fan-slider-${fan.id}" oninput="updateFanSliderUI(${fan.id}, this.value)" onchange="setFanSpeed(${fan.id}, this.value)" aria-label="${t('fanPage.speedAdjust')}" ${controlsDisabled ? 'disabled' : ''}></div>
+                <span class="fan-duty-input-wrap"><input type="number" class="field sm fan-duty-num" min="0" max="100" step="1" value="${known ? sliderDuty : ''}"
+                    oninput="fanSpeedDrafts.set(${fan.id}, { text: this.value })"
+                    onchange="commitFanNumber(${fan.id}, this)" onblur="commitFanNumber(${fan.id}, this)" aria-label="${t('fanPage.speedAdjust')}" ${controlsDisabled ? 'disabled' : ''}><span class="t-unit">%</span></span>
+                <button type="button" class="btn sm fan-curve-btn" onclick="showFanCurveModal(${fan.id})"><svg class="i"><use href="#ri-line-chart-line"/></svg>${t('fanPage.curveBtn')}</button>
+            </div>
+            <div class="t-note fan-draft">${draft?.value != null ? t('fan.draftSetting', { speed: draft.value }) : ''}</div>
+            ` : `
+            <div class="fan-curve-bar">
+                <div class="fan-curve-summary">
+                    <span class="fan-curve-summary-duty">${mappedDuty !== null ? `${t('fanPage.currentMapping')}<b>${mappedDuty}%</b>` : t('fanPage.subCurve')}</span>
+                    <span class="fan-curve-nodes-text" title="${escapeHtml(nodesText)}">${escapeHtml(nodesText)}</span>
+                </div>
+                <span class="btn-group sm">
+                    <button type="button" class="btn sm" onclick="setFanManualSub(${fan.id}, 'fixed')" ${modeBusy ? 'disabled' : ''}>${t('fanPage.fixedShort')}</button>
+                    <button type="button" class="btn sm" onclick="showFanCurveModal(${fan.id})"><svg class="i"><use href="#ri-line-chart-line"/></svg>${t('fanPage.curveBtn')}</button>
+                </span>
+            </div>
+            `}
+        </div>`;
+    } else if (uiMode === 'smart') {
+        paneHtml = `
+        <div class="fan-mode-pane" data-pane-kind="smart">
+            <div class="fan-mode-note">
+                <div class="fan-mode-note-head">
+                    <span class="fan-mode-note-title">${t('fanPage.smartTitle')}</span>
+                    <button type="button" class="fan-info-btn" onclick="showFanModeHelpModal('smart')" aria-label="${t('fanPage.modeInfoLabel')}"><svg class="i"><use href="#ri-information-line"/></svg></button>
+                </div>
+                <div class="fan-mode-note-sub"><span>${t('fanPage.smartDesc')}</span></div>
+            </div>
+        </div>`;
+    } else {
+        paneHtml = `
+        <div class="fan-mode-pane" data-pane-kind="tti-${ttiView.state}">
+            <div class="fan-mode-note">
+                <div class="fan-mode-note-head">
+                    <span class="fan-mode-note-title">${t('fanPage.ttiTitle')}</span>
+                    <button type="button" class="fan-info-btn" onclick="showFanModeHelpModal('tti')" aria-label="${t('fanPage.modeInfoLabel')}"><svg class="i"><use href="#ri-information-line"/></svg></button>
+                </div>
+                <div class="fan-mode-note-sub${ttiView.live ? ' is-live' : ''}">
+                    <span class="tti-dot ${ttiView.dotCls}" aria-hidden="true"></span>
+                    <span>${escapeHtml(ttiView.bar)}</span>
+                    ${ttiView.showLicenseCta ? `<button type="button" class="fan-lic-inline" onclick="router.navigate('/security')">${t('fanPage.ttiGoLicenseShort')}</button>` : ''}
+                </div>
+            </div>
+        </div>`;
+    }
+
     return `
-    <div class="card in fan-card ${isOff ? 'is-off' : ''}" data-fan-id="${fan.id}" data-mode="${mode}">
-        <div class="card-h fan-head">
+    <div class="card in fan-card ${isStopped ? 'is-off' : ''}" data-fan-id="${fan.id}" data-mode="${rawMode}" data-ui-mode="${uiMode}">
+        <div class="card-h fan-head${alertStateText ? '' : ' is-empty'}">
             <span class="t-section">${t('fanPage.fanN', { id: fan.id })}</span>
-            <span class="inl"><span class="state${stateCls}">${stateText}</span>${mode === 'auto' ? `<button type="button" class="tti" onclick="showFanAutoHelpModal()" title="${autoHelpTitle}" aria-label="${autoHelpTitle}">TTI</button>` : ''}</span>
-            ${temperature}
+            ${alertStateText ? `<span class="inl"><span class="state${alertStateCls}">${alertStateText}</span></span>` : ''}
         </div>
-        <div class="fan-readout"><div class="bigrow fan-big"><span class="t-big fan-speed-num">${displayDuty}</span><span class="t-unit">%</span></div>${legendHtml}</div>
+        <div class="fan-readout"><div class="bigrow fan-big"><span class="t-big fan-speed-num">${displayDuty}</span><span class="t-unit">%</span>${targetCueHtml}</div>${legendHtml}</div>
         ${plotHtml}
-        <div class="seg full fan-modes">${tab('off', _off)}${tab('manual', _manual)}${tab('curve', _curve)}${tab('auto', _smart)}</div>
-        ${isManual ? `<div class="slrow">
-            <span class="t-label">${t('fanPage.speedAdjust')}</span>
-            <div class="sl" style="--p:${duty}%"><i></i><b></b><input type="range" class="fan-slider" min="0" max="100" value="${duty}" id="fan-slider-${fan.id}" onchange="setFanSpeed(${fan.id}, this.value)" oninput="updateFanSliderUI(${fan.id}, this.value)" aria-label="${t('fanPage.speedAdjust')}" ${!known || fanModeChanges.has(fan.id) ? 'disabled' : ''}></div>
-            <span class="t-value fan-slider-value">${sliderText}</span>
-        </div>
-        <div class="t-note fan-draft">${draft ? t('fan.draftSetting', {speed: draft.value}) : ''}</div>` : ''}
-        <div class="t-note fan-request">${known && Number.isFinite(fan.target_duty) && fan.target_duty !== fan.duty ? t('fan.requestedSetting', {speed: fan.target_duty}) : ''}</div>
-        ${meta}
+        <div class="seg full fan-modes">${tab('manual', t('fanPage.modeManual'))}${tab('smart', t('fanPage.modeSmart'))}${tab('tti', t('fanPage.modeTti'))}</div>
+        ${paneHtml}
     </div>
 `;
 }
 
-function showFanAutoHelpModal() {
+function showFanModeHelpModal(kind = 'smart') {
     const existing = document.getElementById('fan-auto-help-modal');
     if (existing) existing.remove();
 
@@ -2600,31 +2925,72 @@ function showFanAutoHelpModal() {
     modal.onclick = (event) => {
         if (event.target === modal) closeFanAutoHelpModal();
     };
-    modal.innerHTML = sheet(560, t('fanPage.smartHelpTitle'),
-        `<p class="t-body" style="color:var(--ink-2);line-height:22px;margin:0">${escapeHtml(t('fanPage.smartHelpBody'))}</p>`,
-        `<button class="btn lg primary" onclick="closeFanAutoHelpModal()">${t('fanPage.autoHelpGotIt')}</button>`);
+    const title = kind === 'tti' ? t('fanPage.ttiHelpTitle') : t('fanPage.smartHelpTitle');
+    const body = kind === 'tti' ? t('fanPage.ttiHelpBody') : t('fanPage.smartHelpBody');
+    const foot = t('fanPage.modeHelpFootnote');
+    modal.innerHTML = sheet(480, title,
+        `<div class="fan-help-body"><p class="fan-help-copy">${escapeHtml(body)}</p><p class="fan-help-foot">${escapeHtml(foot)}</p></div>`,
+        `<button class="btn lg primary" onclick="closeFanAutoHelpModal()">${t('fanPage.autoHelpGotIt')}</button>`,
+        'closeFanAutoHelpModal()');
     document.body.appendChild(modal);
 }
+
+function showFanAutoHelpModal() { showFanModeHelpModal('smart'); }
 
 function closeFanAutoHelpModal() {
     document.getElementById('fan-auto-help-modal')?.remove();
 }
 
-// 更新滑块 UI（实时反馈）
+// Show the requested duty only in the editor. The large readout belongs to telemetry.
+function syncFanDutyControls(slider, value, disabled = false, note = '') {
+    const card = slider.closest('.fan-card');
+    const number = card.querySelector('.fan-duty-num');
+    slider.disabled = disabled;
+    slider.value = value;
+    slider.parentElement.style.setProperty('--p', `${value}%`);
+    if (number) {
+        number.disabled = disabled;
+        number.value = disabled ? '' : value;
+    }
+    const draft = card.querySelector('.fan-draft');
+    if (draft) draft.textContent = note;
+}
+
 function updateFanSliderUI(fanId, value) {
     const slider = document.getElementById(`fan-slider-${fanId}`);
     if (!slider || slider.disabled || fanModeChanges.has(fanId)) return;
+    const speed = Number(value);
+    fanSpeedDrafts.set(fanId, { value: speed });
+    syncFanDutyControls(slider, speed, false, t('fan.draftSetting', { speed }));
+}
 
-    fanSpeedDrafts.set(fanId, {value: Number(value)});
-    const card = slider.closest('.fan-card');
-    if (card) {
-        // 更新滑块旁边的值
-        const valSpan = card.querySelector('.fan-slider-value');
-        if (valSpan) valSpan.textContent = value + '%';
-        const draftSpan = card.querySelector('.fan-draft');
-        if (draftSpan) draftSpan.textContent = t('fan.draftSetting', {speed: value});
-        slider.parentElement.style.setProperty('--p', value + '%');
+function restoreFanDuty(id, value) {
+    fanSpeedDrafts.delete(id);
+    const slider = document.getElementById(`fan-slider-${id}`);
+    if (slider && !slider.disabled) syncFanDutyControls(slider, value);
+}
+
+// A button or slider takes precedence over the change/blur caused by that pointer.
+document.addEventListener('pointerdown', event => {
+    const number = document.activeElement;
+    if (!number?.matches('.fan-duty-num') || !event.target.closest('button, [role="button"], .fan-slider')) return;
+    const id = Number(number.closest('.fan-card').dataset.fanId);
+    if (fanSpeedDrafts.get(id)?.text != null) restoreFanDuty(id, getCurrentFanRequestedDuty(id));
+}, true);
+
+function commitFanNumber(id, input) {
+    const draft = fanSpeedDrafts.get(id);
+    if (draft?.text == null) return;
+    const speed = input.valueAsNumber;
+    if (!input.validity.valid || draft.text === '') {
+        if (!input.validity.valid) showToast(t('fan.dutyRange'), 'warning');
+        restoreFanDuty(id, getCurrentFanRequestedDuty(id));
+        return;
     }
+    // Consume this edit once, even when change and blur fire together.
+    fanSpeedDrafts.set(id, { value: speed });
+    syncFanDutyControls(document.getElementById(`fan-slider-${id}`), speed);
+    void setFanSpeed(id, speed);
 }
 
 // 更新服务列表
@@ -2687,12 +3053,10 @@ async function applyTestTemp() {
     }
 
     try {
-        // 使用 temp.manual API 设置手动温度
         const result = await api.call('temp.manual', { temperature: temp }, 'POST');
 
         if (result.code === 0) {
             showToast((typeof t === 'function' ? t('fan.testTempSet', { temp }) : `测试温度已设置为 ${temp}°C`), 'success');
-            // 刷新风扇状态
             await refreshFans();
         } else {
             reportFailure({ op: 'fan.settest', result, write: true });
@@ -2708,13 +3072,12 @@ async function applyTestTemp() {
  */
 async function clearTestTemp() {
     try {
-        // 清除手动温度，恢复自动模式
         const result = await api.call('temp.select', { source: 'variable' }, 'POST');
 
         if (result.code === 0) {
             showToast((typeof t === 'function' ? t('fan.testTempCleared') : '测试温度已清除，恢复正常模式'), 'success');
-            document.getElementById('fan-test-temp').value = '';
-            // 刷新风扇状态
+            const input = document.getElementById('fan-test-temp');
+            if (input) input.value = '';
             await refreshFans();
         } else {
             reportFailure({ op: 'fan.cleartest', result, write: true });
@@ -2732,11 +3095,44 @@ function hideServicesModal() {
     document.getElementById('services-trigger')?.focus({ preventScroll: true });
 }
 
+function getCurrentFanRequestedDuty(id) {
+    const snap = getKnownFanSnapshot(id);
+    if (snap) {
+        if (typeof snap.requested_duty === 'number' && Number.isFinite(snap.requested_duty)) {
+            return Math.max(0, Math.min(100, Math.round(snap.requested_duty)));
+        }
+        if (snap.mode === 'off') return 0;
+        return snap.duty;
+    }
+    return 0;
+}
+
 async function setFanSpeed(id, speed) {
     const slider = document.getElementById(`fan-slider-${id}`);
     if (!slider || slider.disabled || fanModeChanges.has(id)) return;
-    const draft = fanSpeedDrafts.get(id);
     const requested = Number(speed);
+    const prevRequested = getCurrentFanRequestedDuty(id);
+
+    if (requested === 0 && prevRequested > 0) {
+        if (fanZeroConfirmPending.has(id)) return;
+        fanZeroConfirmPending.add(id);
+        try {
+            const confirmed = await confirmAction(t('fanPage.stopConfirmBody'), {
+                title: t('fanPage.stopConfirmTitle'),
+                primary: t('fanPage.stopConfirmAction'),
+                tone: 'danger',
+                slide: true
+            });
+            if (!confirmed) {
+                restoreFanDuty(id, prevRequested);
+                return;
+            }
+        } finally {
+            fanZeroConfirmPending.delete(id);
+        }
+    }
+
+    const draft = fanSpeedDrafts.get(id);
     try {
         const write = api.fanSet(id, requested);
         const outstanding = Promise.allSettled([fanSpeedWrites.get(id), write]);
@@ -2749,7 +3145,7 @@ async function setFanSpeed(id, speed) {
             console.error('fan.set rejected', result);
             reportFailure({ op: 'fan.setspeed', params: { id }, result, endpoint: 'fan.set', write: true });
         } else {
-            showToast(t(result.data?.enabled === false ? 'fan.settingDisabled' : 'fan.speedSet', {id, speed: requested}), 'success');
+            showToast(t(result.data?.enabled === false ? 'fan.settingDisabled' : 'fan.speedSet', { id, speed: requested }), 'success');
         }
         if (fanSpeedDrafts.get(id) === draft) fanSpeedDrafts.delete(id);
         if (!fanModeChanges.has(id)) await refreshFans();
@@ -2762,8 +3158,6 @@ async function setFanSpeed(id, speed) {
             return;
         }
         reportFailure({ op: 'fan.setspeed', params: { id }, error: e, endpoint: 'fan.set', write: true }, { type: 'warning' });
-        // Do not repeat a command whose outcome is unknown. A later status poll
-        // supplies a current snapshot; it cannot prove the outcome of this command.
         if (!fanModeChanges.has(id)) {
             fanStatusRead?.skipFans.add(id);
             markFanOutputsUnknown(id);
@@ -2771,15 +3165,48 @@ async function setFanSpeed(id, speed) {
     }
 }
 
-async function setFanMode(id, mode) {
+async function setFanUiMode(id, uiMode) {
+    if (fanModeBusy(id)) return;
+    const snap = getKnownFanSnapshot(id);
+    const ttiCapable = snap?.tti_capable === true;
+    const curUiMode = snap ? resolveFanUiMode(snap) : null;
+    if (uiMode === 'manual') {
+        if (curUiMode === 'manual') return; // 已在手动（含 off / manual / curve）时不改写后端状态
+        const sub = fanManualSubModes.get(id) === 'curve' ? 'curve' : 'manual';
+        await setFanMode(id, sub);
+        return;
+    }
+    if (uiMode === 'smart') {
+        await setFanMode(id, 'auto', ttiCapable ? false : undefined);
+        return;
+    }
+    if (uiMode === 'tti') {
+        if (!ttiCapable) {
+            showToast(t('fanPage.ttiBarNotReady'), 'warning');
+            return;
+        }
+        await setFanMode(id, 'auto', true);
+    }
+}
+
+async function setFanManualSub(id, sub) {
+    if (fanModeBusy(id) || sub !== 'fixed') return;
+    fanManualSubModes.set(id, 'fixed');
+    await setFanMode(id, 'manual');
+}
+
+async function setFanMode(id, mode, ttiEnabled = undefined) {
     if (fanModeBusy(id)) return;
     try {
-        await writeFanMode(id, mode);
-        showToast(typeof t === 'function' ? t('fan.modeSwitch', { id, mode: t({off:'common.disabled', manual:'common.manual', auto:'fanPage.modeSmart', curve:'fan.curve'}[mode] || 'common.unknown') }) : `风扇 ${id} 模式已切换为 ${mode}`, 'success');
+        await writeFanMode(id, mode, ttiEnabled);
+        const label = (mode === 'auto' && ttiEnabled === true)
+            ? t('fanPage.modeTti')
+            : t({ off: 'common.disabled', manual: 'common.manual', auto: 'fanPage.modeSmart', curve: 'fan.curve' }[mode] || 'common.unknown');
+        showToast(typeof t === 'function' ? t('fan.modeSwitch', { id, mode: label }) : `风扇 ${id} 模式已切换为 ${mode}`, 'success');
     } catch (e) { reportFanModeFailure(e); }
 }
 
-async function writeFanMode(id, mode) {
+async function writeFanMode(id, mode, ttiEnabled = undefined) {
     if (fanModeBusy(id)) throw pageFailure('busy');
     const pageCurrent = capturePageValidity();
     const container = document.getElementById('fans-grid');
@@ -2791,13 +3218,14 @@ async function writeFanMode(id, mode) {
     const slider = document.getElementById(`fan-slider-${id}`);
     if (slider) {
         slider.disabled = true;
-        slider.closest('.fan-card').querySelector('.fan-draft').textContent = '';
+        const draftEl = slider.closest('.fan-card')?.querySelector('.fan-draft');
+        if (draftEl) draftEl.textContent = '';
     }
     try {
-        // A speed write forces manual mode. Let any earlier write finish
-        // before sending this fan's mode change.
         await fanSpeedWrites.get(id);
-        return requireApiSuccess(await api.call('fan.mode', {id, mode}, 'POST'), 'fan.mode');
+        const payload = { id, mode };
+        if (typeof ttiEnabled === 'boolean') payload.tti_enabled = ttiEnabled;
+        return requireApiSuccess(await api.call('fan.mode', payload, 'POST'), 'fan.mode');
     } finally {
         if (container && pageCurrent() && document.getElementById('fans-grid') === container) {
             fanModeChanges.set(id, 'confirming');
@@ -2820,35 +3248,56 @@ function reportFanModeFailure(error, op = 'fan.setmode') {
 function markFanOutputsUnknown(id = null) {
     const container = document.getElementById('fans-grid');
     if (!container) return;
-    if (id === null) fanSpeedDrafts.clear();
-    else fanSpeedDrafts.delete(id);
-    const cards = container.querySelectorAll('.fan-card');
-    if (!cards.length && id === null) {
-        container.innerHTML = `<p class="t-note">${t('fan.statusUnavailable')}</p>`;
+    const cards = Array.from(container.querySelectorAll('.fan-card'));
+    if (id === null) {
+        const prevMap = new Map(fanAcceptedFans);
+        fanLatestTempData = null;
+        fanAcceptedMeta = null;
+        fanAcceptedOrder = [];
+        fanAcceptedFans.clear();
+        fanSpeedDrafts.clear();
+        fanHorizonClock.clear();
+        if (!cards.length) {
+            container.innerHTML = `<p class="t-note">${t('fan.statusUnavailable')}</p>`;
+            return;
+        }
+        cards.forEach((card, idx) => {
+            const fanId = Number(card.dataset.fanId);
+            const prev = prevMap.get(fanId) || {
+                id: fanId,
+                mode: card.dataset.mode || 'auto',
+                tti_enabled: card.dataset.uiMode === 'tti',
+                tti_capable: card.dataset.uiMode === 'tti',
+            };
+            const u = makeUnknownFanState(prev, fanId);
+            const next = document.createElement('template');
+            next.innerHTML = renderFanCard(u, idx === 0, FAN_TEMPERATURE_UNKNOWN, fanThermalHistory.get(fanId) || null, null);
+            const nextCard = next.content.firstElementChild;
+            if (nextCard) patchFanCardInPlace(card, nextCard);
+        });
+        return;
     }
-    for (const card of cards) {
-        const fanId = Number(card.dataset.fanId);
-        if (id !== null && fanId !== id) continue;
-        setFanModeButtonsBusy(card, fanModeBusy(fanId));
-        card.querySelector('.fan-speed-num').textContent = '--';
-        card.querySelector('.state').textContent = t('fan.outputUnknown');
-        card.querySelector('.state').className = 'state bad';
-        card.querySelector('.fan-request').textContent = '';
-        const slider = card.querySelector('.fan-slider');
-        if (slider) {
-            card.querySelector('.fan-slider-value').textContent = '--%';
-            card.querySelector('.fan-draft').textContent = '';
-            slider.disabled = true;
-        }
-        if (id === null) {
-            const temperature = card.querySelector('.fan-temperature b');
-            if (temperature) {
-                temperature.textContent = FAN_TEMPERATURE_UNKNOWN;
-                temperature.classList.add('warn');
-            }
-            card.querySelector('.fan-rpm').textContent = '\u00a0';
-            for (const value of card.querySelectorAll('.fan-stat b')) value.textContent = '--';
-        }
+
+    fanSpeedDrafts.delete(id);
+    fanHorizonClock.delete(id);
+    const card = container.querySelector(`.fan-card[data-fan-id="${id}"]`);
+    const prev = fanAcceptedFans.get(id) || (card ? {
+        id,
+        mode: card.dataset.mode || 'auto',
+        tti_enabled: card.dataset.uiMode === 'tti',
+        tti_capable: card.dataset.uiMode === 'tti',
+    } : null);
+    const u = makeUnknownFanState(prev, id);
+    if (fanAcceptedFans.has(id)) {
+        fanAcceptedFans.set(id, u);
+    }
+    fanLatestTempData = rebuildFanLatestTempData();
+    if (card) {
+        const next = document.createElement('template');
+        const tempText = fanAcceptedMeta ? fanCardTemperature(fanAcceptedMeta) : FAN_TEMPERATURE_UNKNOWN;
+        next.innerHTML = renderFanCard(u, card === container.firstElementChild, tempText, fanThermalHistory.get(id) || null, fanLatestTempData);
+        const nextCard = next.content.firstElementChild;
+        if (nextCard) patchFanCardInPlace(card, nextCard);
     }
 }
 
@@ -2951,22 +3400,37 @@ function fanCurveReadCurrent(owner, group, request) {
     return fanCurveModalCurrent(owner) && owner[group] === request;
 }
 
+function fanCurveHasCrossFanDraft(owner) {
+    return !owner.curveLoaded && fanCurveDraftSource !== null && fanCurveDraftSource !== fanCurveConfig.fanId;
+}
+
 function updateFanCurveControls(owner) {
     if (!fanCurveModalCurrent(owner)) return;
     const writing = owner.phase === 'writing';
+    const crossFanDraft = fanCurveHasCrossFanDraft(owner);
     for (const control of owner.modal.querySelectorAll('[data-fan-curve-controls] input, [data-fan-curve-controls] select, [data-fan-curve-controls] button')) {
+        control.disabled = writing || owner.curveLoading;
+    }
+    for (const control of owner.modal.querySelectorAll('[data-fan-limits-controls] input, [data-fan-limits-controls] select, [data-fan-limits-controls] button')) {
         control.disabled = writing || owner.curveLoading;
     }
     for (const control of owner.modal.querySelectorAll('[data-fan-binding-controls] input, [data-fan-binding-controls] select, [data-fan-binding-controls] button')) {
         control.disabled = writing || owner.bindingLoading || owner.bindingWriting;
     }
-    owner.modal.querySelector('#fan-curve-fan-select').disabled = writing;
-    owner.modal.querySelector('[onclick="applyFanCurve()"]').disabled = writing || owner.curveLoading;
+    const sel = owner.modal.querySelector('#fan-settings-fan-select');
+    if (sel) sel.disabled = writing;
+    const saveCurveBtn = owner.modal.querySelector('#fan-curve-save-btn');
+    if (saveCurveBtn) saveCurveBtn.disabled = writing || owner.curveLoading || crossFanDraft;
+    const saveSettingsBtn = owner.modal.querySelector('#fan-settings-save-btn');
+    if (saveSettingsBtn) saveSettingsBtn.disabled = writing || owner.curveLoading || crossFanDraft;
 }
 
-function fanCurveDraftNotice() {
-    return fanCurveDraftSource === null ? t('modalSettings.defaults') :
-        t('modalSettings.fanDraft', { id: fanCurveDraftSource });
+function fanCurveDraftNotice(owner = fanCurveModalOwner) {
+    if (fanCurveDraftSource === null) return t('modalSettings.defaults');
+    const key = owner && fanCurveHasCrossFanDraft(owner)
+        ? 'modalSettings.fanDraftLocked'
+        : 'modalSettings.fanDraft';
+    return t(key, { id: fanCurveDraftSource });
 }
 
 async function loadFanCurveConfig(owner, fanId) {
@@ -2976,11 +3440,12 @@ async function loadFanCurveConfig(owner, fanId) {
     owner.curveLoadingTimer = null;
     owner.fileRequest = null;
     owner.curveLoading = true;
+    owner.curveLoaded = false;
     owner.phase = 'loading';
     fanCurveConfig.fanId = fanId;
     const status = owner.modal.querySelector('#fan-curve-load-status');
     owner.curveLoadingTimer = setTimeout(() => {
-        if (fanCurveReadCurrent(owner, 'curveRequest', request) && owner.curveLoading) {
+        if (fanCurveReadCurrent(owner, 'curveRequest', request) && owner.curveLoading && status) {
             status.textContent = t('modalSettings.loading');
         }
     }, 150);
@@ -2991,28 +3456,36 @@ async function loadFanCurveConfig(owner, fanId) {
         clearTimeout(owner.curveLoadingTimer);
         owner.curveLoadingTimer = null;
         if (result.code !== 0 || !result.data) {
-            status.textContent = fanCurveDraftNotice();
+            if (status) status.textContent = fanCurveDraftNotice(owner);
             return;
         }
         const cfg = result.data;
-        if (cfg.curve && cfg.curve.length >= 2) fanCurveConfig.curve = cfg.curve;
+        if (cfg.curve && cfg.curve.length >= 2) {
+            fanCurveConfig.curve = cfg.curve;
+            fanLoadedCurves.set(fanId, cfg.curve);
+        }
         if (typeof cfg.hysteresis === 'number') fanCurveConfig.hysteresis = cfg.hysteresis;
         if (typeof cfg.min_interval === 'number') fanCurveConfig.minInterval = cfg.min_interval;
         if (typeof cfg.min_duty === 'number') fanCurveConfig.minDuty = cfg.min_duty;
         if (typeof cfg.max_duty === 'number') fanCurveConfig.maxDuty = cfg.max_duty;
-        owner.modal.querySelector('#fan-curve-hysteresis').value = fanCurveConfig.hysteresis;
-        owner.modal.querySelector('#fan-curve-interval').value = fanCurveConfig.minInterval;
-        owner.modal.querySelector('#fan-curve-min-duty').value = fanCurveConfig.minDuty;
-        owner.modal.querySelector('#fan-curve-max-duty').value = fanCurveConfig.maxDuty;
+        const hEl = owner.modal.querySelector('#fan-settings-hysteresis');
+        if (hEl) hEl.value = fanCurveConfig.hysteresis;
+        const iEl = owner.modal.querySelector('#fan-settings-interval');
+        if (iEl) iEl.value = fanCurveConfig.minInterval;
+        const minEl = owner.modal.querySelector('#fan-settings-min-duty');
+        if (minEl) minEl.value = fanCurveConfig.minDuty;
+        const maxEl = owner.modal.querySelector('#fan-settings-max-duty');
+        if (maxEl) maxEl.value = fanCurveConfig.maxDuty;
         fanCurveDraftSource = fanId;
-        refreshCurveEditor();
-        status.textContent = '';
+        owner.curveLoaded = true;
+        if (owner.modal.querySelector('#fan-curve-points')) refreshCurveEditor();
+        if (status) status.textContent = '';
     } catch (error) {
         if (!fanCurveReadCurrent(owner, 'curveRequest', request)) return;
         clearTimeout(owner.curveLoadingTimer);
         owner.curveLoadingTimer = null;
         console.warn('加载风扇配置失败:', error);
-        status.textContent = fanCurveDraftNotice();
+        if (status) status.textContent = fanCurveDraftNotice(owner);
     } finally {
         if (fanCurveReadCurrent(owner, 'curveRequest', request)) {
             clearTimeout(owner.curveLoadingTimer);
@@ -3024,7 +3497,136 @@ async function loadFanCurveConfig(owner, fanId) {
     }
 }
 
-async function showFanCurveModal(fanId = 0) {
+/**
+ * 显示风扇全局设置模态框（风扇选择 + 温控源绑定 + 转速限制/回差/间隔 + 测试温度）
+ */
+async function showFanSettingsModal(fanId = fanCurveConfig.fanId || 0) {
+    closeFanCurveModal();
+
+    const modal = document.createElement('div');
+    modal.id = 'fan-settings-modal';
+    modal.className = 'modal';
+    modal.onclick = (e) => { if (e.target === modal) closeFanCurveModal(); };
+
+    const fanOpts = [0, 1, 2, 3].map(i => `<option value="${i}">${t('fanPage.fanN', { id: i })}</option>`).join('');
+    const num = (id, w, val, attrs) => inp(id, w, '', 'sm num', `type="number" value="${val}" ${attrs}`);
+    const initDisplay = formatTempSourceDisplay(fanTempSourceState);
+    const testVal = (fanLatestTempData?.temp_manual === true && typeof fanLatestTempData?.temperature === 'number')
+        ? fanLatestTempData.temperature : '';
+    modal.innerHTML = sheet(600, t('fanPage.settingsTitle'), `
+        ${grp(row(t('fanPage.fanRow'), `<select class="field sm" id="fan-settings-fan-select" style="width:120px" onchange="onFanSettingsFanChange()">${fanOpts}</select>`))}
+        <div id="fan-curve-load-status" class="t-note modal-load-status" aria-live="polite"></div>
+        <div data-fan-binding-controls>
+        ${gt(t('fanPage.tempVarBindingTitle'))}
+        <div class="grp">
+            <div class="row"><div class="rl">${t('common.status')}</div><div class="rc"><span id="fan-curve-temp-current" class="t-note"${initDisplay.tempColor ? ` style="color:${initDisplay.tempColor}"` : ''}>${escapeHtml(initDisplay.tempText)}</span><span id="variable-bind-status" class="${initDisplay.statusClass}">${escapeHtml(initDisplay.statusText)}</span></div></div>
+            <div class="rows" id="temp-var-bindings-container"></div>
+            <div class="row"><div class="rl"></div><div class="rc"><span class="act-split"><span class="btn-group sm"><button type="button" class="btn sm" onclick="addTempVarBinding()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addVariable')}</button><button type="button" class="btn sm" onclick="bindTempVariable()">${t('fanPage.bind')}</button></span><button type="button" class="btn sm dg" onclick="unbindTempVariable()">${t('fanPage.unbindBtn')}</button></span></div></div>
+        </div>
+        <div id="temp-var-formula" class="t-note" style="display:none;margin:6px 4px 0"></div>
+        <div id="temp-var-weight-warn" class="t-note warn-t" style="display:none;margin:6px 4px 0"></div>
+        <div id="temp-source-hint" class="t-note" style="margin:6px 4px 0">${t('fanPage.selectVariableWeightHint')}</div>
+        </div>
+        <div data-fan-limits-controls>
+        ${gt(t('fanPage.speedLimits'))}
+        ${grp(
+            row(t('fanPage.minSpeed'), num('fan-settings-min-duty', 90, fanCurveConfig.minDuty, 'min="0" max="100" step="1"') + unit('%'), '', t('fanPage.minDutyHint')) +
+            row(t('fanPage.maxSpeed'), num('fan-settings-max-duty', 90, fanCurveConfig.maxDuty, 'min="0" max="100" step="1"') + unit('%'), '', t('fanPage.maxDutyHint')) +
+            row(t('fanPage.tempDiff'), num('fan-settings-hysteresis', 90, fanCurveConfig.hysteresis, 'min="0" max="20" step="0.5"') + unit('°C'), '', t('fanPage.hysteresisHint')) +
+            row(t('fanPage.minIntervalShort'), num('fan-settings-interval', 90, fanCurveConfig.minInterval, 'min="500" max="30000" step="100"') + unit('ms'), '', t('fanPage.intervalHint'))
+        )}
+        </div>
+        ${gt(t('fanPage.tempTestGroup'))}
+        ${grp(row(t('fan.testTemp'),
+            `<span class="fan-temp-wrap"><input type="number" id="fan-test-temp" class="field sm num" style="width:78px" placeholder="--" min="0" max="100" step="1" value="${testVal}" aria-label="${t('fan.testTemp')}"><span class="t-unit">°C</span></span>` +
+            `<span class="btn-group sm"><button type="button" class="btn sm" onclick="applyTestTemp()">${t('common.test')}</button><button type="button" class="btn sm" onclick="clearTestTemp()">${t('fan.clearTest')}</button></span>`
+        ))}`,
+        `<button type="button" class="btn lg" onclick="closeFanCurveModal()">${t('fanPage.cancel')}</button><button type="button" class="btn lg primary" id="fan-settings-save-btn" onclick="applyFanSettings()">${t('fanPage.saveSettings')}</button>`,
+        'closeFanCurveModal()');
+
+    document.body.appendChild(modal);
+
+    document.getElementById('fan-settings-fan-select').value = fanId;
+    renderTempVarBindings();
+
+    const owner = fanCurveModalOwner = { modal, kind: 'settings', phase: 'loading', pageCurrent: capturePageValidity(),
+        curveLoading: true, curveLoaded: false, bindingLoading: true, bindingWriting: false, curveLoadingTimer: null, bindingLoadingTimer: null };
+    if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeFanCurveModal(owner));
+    updateFanCurveControls(owner);
+    loadTempSourceStatus(owner);
+    loadFanCurveConfig(owner, fanId);
+}
+
+async function onFanSettingsFanChange() {
+    const owner = fanCurveModalOwner;
+    if (!fanCurveModalCurrent(owner) || owner.phase === 'writing') return;
+    const sel = owner.modal.querySelector('#fan-settings-fan-select');
+    if (!sel) return;
+    const fanId = parseInt(sel.value, 10);
+    if (fanId !== fanCurveConfig.fanId) await loadFanCurveConfig(owner, fanId);
+}
+
+async function applyFanSettings() {
+    const owner = fanCurveModalOwner;
+    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading || fanCurveHasCrossFanDraft(owner)) return;
+    const fanId = parseInt(document.getElementById('fan-settings-fan-select')?.value ?? fanCurveConfig.fanId, 10);
+    const minDuty = parseInt(document.getElementById('fan-settings-min-duty')?.value, 10);
+    const maxDuty = parseInt(document.getElementById('fan-settings-max-duty')?.value, 10);
+    const hysteresis = parseFloat(document.getElementById('fan-settings-hysteresis')?.value);
+    const minInterval = parseInt(document.getElementById('fan-settings-interval')?.value, 10);
+
+    if (isNaN(minDuty) || isNaN(maxDuty) || minDuty < 0 || maxDuty > 100 || minDuty > maxDuty) {
+        showToast(typeof t === 'function' ? t('fanPage.dutyOrderError') : '最小占空比不能大于最大占空比', 'error');
+        return;
+    }
+    if (isNaN(hysteresis) || hysteresis < 0 || hysteresis > 20) {
+        showToast(typeof t === 'function' ? t('fanPage.hysteresisRangeError') : '温度迟滞必须在 0-20°C 范围内', 'error');
+        return;
+    }
+    if (isNaN(minInterval) || minInterval < 500 || minInterval > 30000) {
+        showToast(typeof t === 'function' ? t('fanPage.intervalRangeError') : '最小间隔必须在 500-30000ms 范围内', 'error');
+        return;
+    }
+
+    owner.phase = 'writing';
+    updateFanCurveControls(owner);
+    const saveBtn = document.getElementById('fan-settings-save-btn');
+    setActionBtnState(saveBtn, 'pending');
+    try {
+        // 原子写入限制/回差/间隔，绝不调用 fan.curve 或 fan.mode，不切出当前模式
+        const limitsResult = await api.call('fan.limits', {
+            id: fanId,
+            min_duty: minDuty,
+            max_duty: maxDuty,
+            hysteresis: hysteresis,
+            min_interval: minInterval
+        }, 'POST');
+        requireApiSuccess(limitsResult, 'fan.limits');
+
+        fanCurveConfig.fanId = fanId;
+        fanCurveConfig.minDuty = minDuty;
+        fanCurveConfig.maxDuty = maxDuty;
+        fanCurveConfig.hysteresis = hysteresis;
+        fanCurveConfig.minInterval = minInterval;
+
+        setActionBtnState(saveBtn, 'idle');
+        showToast(t('common.saved'), 'success');
+        if (fanCurveModalCurrent(owner)) closeFanCurveModal(owner);
+        await refreshFans();
+    } catch (e) {
+        setActionBtnState(saveBtn, 'idle');
+        console.error('保存风扇设置失败:', e);
+        reportFailure({ op: 'fanpage.savesettings', error: e, write: true });
+    } finally {
+        setActionBtnState(saveBtn, 'idle');
+        if (fanCurveModalCurrent(owner)) {
+            owner.phase = 'ready';
+            updateFanCurveControls(owner);
+        }
+    }
+}
+
+async function showFanCurveModal(fanId = fanCurveConfig.fanId || 0) {
     closeFanCurveModal();
 
     const modal = document.createElement('div');
@@ -3032,47 +3634,23 @@ async function showFanCurveModal(fanId = 0) {
     modal.className = 'modal';
     modal.onclick = (e) => { if (e.target === modal) closeFanCurveModal(); };
 
-    const fanOpts = [0, 1, 2, 3].map(i => `<option value="${i}">${t('fanPage.fanN', { id: i })}</option>`).join('');
-    const num = (id, w, val, attrs) => inp(id, w, '', 'sm num', `type="number" value="${val}" ${attrs}`);
-    const initDisplay = formatTempSourceDisplay(fanTempSourceState);
-    modal.innerHTML = sheet(660, t('fanPage.curveManagement'), `
-        ${grp(row(t('fanPage.fanRow'), `<select class="field sm" id="fan-curve-fan-select" style="width:120px" onchange="updateFanCurvePreview()">${fanOpts}</select>`))}
+    modal.innerHTML = sheet(660, t('fanPage.curveEditorTitle', { id: fanId }), `
         <div id="fan-curve-load-status" class="t-note modal-load-status" aria-live="polite"></div>
-        <div data-fan-binding-controls>
-        ${gt(t('fanPage.tempVarBindingTitle'))}
-        <div class="grp">
-            <div class="row"><div class="rl">${t('common.status')}</div><div class="rc"><span id="fan-curve-temp-current" class="t-note"${initDisplay.tempColor ? ` style="color:${initDisplay.tempColor}"` : ''}>${escapeHtml(initDisplay.tempText)}</span><span id="variable-bind-status" class="${initDisplay.statusClass}">${escapeHtml(initDisplay.statusText)}</span></div></div>
-            <div class="rows" id="temp-var-bindings-container"></div>
-            <div class="row"><div class="rl"></div><div class="rc"><span class="act-split"><span class="btn-group sm"><button class="btn sm" onclick="addTempVarBinding()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addVariable')}</button><button class="btn sm" onclick="bindTempVariable()">${t('fanPage.bind')}</button></span><button class="btn sm dg" onclick="unbindTempVariable()">${t('fanPage.unbindBtn')}</button></span></div></div>
-        </div>
-        <div id="temp-var-formula" class="t-note" style="display:none;margin:6px 4px 0"></div>
-        <div id="temp-var-weight-warn" class="t-note warn-t" style="display:none;margin:6px 4px 0"></div>
-        <div id="temp-source-hint" class="t-note" style="margin:6px 4px 0">${t('fanPage.selectVariableWeightHint')}</div>
-        </div>
         <div data-fan-curve-controls>
-        <div class="sec-h" style="margin:18px 4px 6px"><span class="t-label">${t('fanPage.curveNodes')}</span><span class="acts"><span class="btn-group sm"><button class="btn icon sm" onclick="importFanCurveConfig()" title="${t('fan.importConfig')}" aria-label="${t('fan.importConfig')}"><svg class="i"><use href="#ri-upload-line"/></svg></button><button class="btn icon sm" onclick="exportFanCurveConfig()" title="${t('fan.exportConfig')}" aria-label="${t('fan.exportConfig')}"><svg class="i"><use href="#ri-download-line"/></svg></button></span><button class="btn sm" onclick="addCurvePoint()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addNode')}</button></span></div>
+        <div class="sec-h" style="margin:4px 4px 6px"><span class="t-label">${t('fanPage.curveNodes')}</span><span class="acts"><span class="btn-group sm"><button type="button" class="btn icon sm" onclick="importFanCurveConfig()" title="${t('fan.importConfig')}" aria-label="${t('fan.importConfig')}"><svg class="i"><use href="#ri-upload-line"/></svg></button><button type="button" class="btn icon sm" onclick="exportFanCurveConfig()" title="${t('fan.exportConfig')}" aria-label="${t('fan.exportConfig')}"><svg class="i"><use href="#ri-download-line"/></svg></button></span><button type="button" class="btn sm" onclick="addCurvePoint()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addNode')}</button></span></div>
         <div class="grp" id="fan-curve-points">${renderCurvePoints()}</div>
         <div class="t-note" style="margin:6px 4px 0">${t('fanPage.curveHint')}</div>
         ${gt(t('fanPage.curvePreview'))}
-        <div class="cvbox"><canvas id="fan-curve-canvas" width="1240" height="160"></canvas></div>
-        ${gt(t('fanPage.limits'))}
-        ${grp(
-            row(t('fanPage.minSpeed'), num('fan-curve-min-duty', 90, fanCurveConfig.minDuty, 'min="0" max="100" step="1"') + unit('%'), '', t('fanPage.minDutyHint')) +
-            row(t('fanPage.maxSpeed'), num('fan-curve-max-duty', 90, fanCurveConfig.maxDuty, 'min="0" max="100" step="1"') + unit('%'), '', t('fanPage.maxDutyHint')) +
-            row(t('fanPage.tempDiff'), num('fan-curve-hysteresis', 90, fanCurveConfig.hysteresis, 'min="0" max="20" step="0.5"') + unit('°C'), '', t('fanPage.hysteresisHint')) +
-            row(t('fanPage.minIntervalShort'), num('fan-curve-interval', 90, fanCurveConfig.minInterval, 'min="500" max="30000" step="100"') + unit('ms'), '', t('fanPage.intervalHint')))}</div>`,
-        `<button class="btn lg" onclick="closeFanCurveModal()">${t('fanPage.cancel')}</button><button class="btn lg primary" id="fan-curve-save-btn" onclick="applyFanCurve()">${t('fanPage.saveCurve')}</button>`);
+        <div class="cvbox"><canvas id="fan-curve-canvas" width="1240" height="160"></canvas></div></div>`,
+        `<button type="button" class="btn lg" onclick="closeFanCurveModal()">${t('fanPage.cancel')}</button><button type="button" class="btn lg primary" id="fan-curve-save-btn" onclick="applyFanCurve()">${t('fanPage.applyCurve')}</button>`,
+        'closeFanCurveModal()');
 
     document.body.appendChild(modal);
 
-    document.getElementById('fan-curve-fan-select').value = fanId;
-    renderTempVarBindings();
-
-    const owner = fanCurveModalOwner = { modal, phase: 'loading', pageCurrent: capturePageValidity(),
-        curveLoading: true, bindingLoading: true, bindingWriting: false, curveLoadingTimer: null, bindingLoadingTimer: null };
+    const owner = fanCurveModalOwner = { modal, kind: 'curve', fanId, phase: 'loading', pageCurrent: capturePageValidity(),
+        curveLoading: true, curveLoaded: false, bindingLoading: false, bindingWriting: false, curveLoadingTimer: null, bindingLoadingTimer: null };
     if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeFanCurveModal(owner));
     updateFanCurveControls(owner);
-    loadTempSourceStatus(owner);
     loadFanCurveConfig(owner, fanId);
     const drawRequest = owner.curveRequest;
     setTimeout(() => { if (fanCurveReadCurrent(owner, 'curveRequest', drawRequest)) drawCurvePreview(); }, 50);
@@ -3673,12 +4251,8 @@ async function unbindTempVariable() {
  */
 async function applyFanCurve() {
     const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading) return;
-    const fanId = parseInt(document.getElementById('fan-curve-fan-select').value);
-    const hysteresis = parseFloat(document.getElementById('fan-curve-hysteresis').value);
-    const minInterval = parseInt(document.getElementById('fan-curve-interval').value);
-    const minDuty = parseInt(document.getElementById('fan-curve-min-duty').value);
-    const maxDuty = parseInt(document.getElementById('fan-curve-max-duty').value);
+    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading || fanCurveHasCrossFanDraft(owner)) return;
+    const fanId = typeof owner.fanId === 'number' ? owner.fanId : fanCurveConfig.fanId;
 
     // 验证
     if (fanCurveConfig.curve.length < 2) {
@@ -3686,24 +4260,8 @@ async function applyFanCurve() {
         return;
     }
 
-    if (minDuty > maxDuty) {
-        showToast(typeof t === 'function' ? t('fanPage.dutyOrderError') : '最小占空比不能大于最大占空比', 'error');
-        return;
-    }
-
-    // 验证温度迟滞和最小间隔（防止 NaN 导致保存失败）
-    if (isNaN(hysteresis) || hysteresis < 0 || hysteresis > 20) {
-        showToast(typeof t === 'function' ? t('fanPage.hysteresisRangeError') : '温度迟滞必须在 0-20°C 范围内', 'error');
-        return;
-    }
-
-    if (isNaN(minInterval) || minInterval < 500 || minInterval > 30000) {
-        showToast(typeof t === 'function' ? t('fanPage.intervalRangeError') : '最小间隔必须在 500-30000ms 范围内', 'error');
-        return;
-    }
-
     // 排序曲线点
-    const sortedCurve = fanCurveConfig.curve.map(point => ({temp: point.temp, duty: point.duty})).sort((a, b) => a.temp - b.temp);
+    const sortedCurve = fanCurveConfig.curve.map(point => ({ temp: point.temp, duty: point.duty })).sort((a, b) => a.temp - b.temp);
 
     owner.fileRequest = null;
     owner.phase = 'writing';
@@ -3711,26 +4269,17 @@ async function applyFanCurve() {
     const saveBtn = document.getElementById('fan-curve-save-btn');
     setActionBtnState(saveBtn, 'pending');
     try {
-        // 1. 设置占空比限制
-        const limitsResult = await api.call('fan.limits', {
-            id: fanId,
-            min_duty: minDuty,
-            max_duty: maxDuty
-        }, 'POST');
-
-        requireApiSuccess(limitsResult, 'fan.limits');
-
-        // 2. 设置曲线（同时传递 hysteresis 和 min_interval，会自动保存到 NVS）
+        // 1. 仅保存曲线节点（不覆盖设置弹窗里的限制/回差/间隔）
         const curveResult = await api.call('fan.curve', {
             id: fanId,
-            curve: sortedCurve,
-            hysteresis: hysteresis,
-            min_interval: minInterval
+            curve: sortedCurve
         }, 'POST');
 
         requireApiSuccess(curveResult, 'fan.curve');
+        fanLoadedCurves.set(fanId, sortedCurve);
+        fanManualSubModes.set(fanId, 'curve');
 
-        // 3. 切换到曲线模式
+        // 2. 切换到曲线模式
         await writeFanMode(fanId, 'curve');
 
         setActionBtnState(saveBtn, 'idle');
@@ -3757,22 +4306,18 @@ async function applyFanCurve() {
 async function exportFanCurveConfig() {
     const owner = fanCurveModalOwner;
     if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading) return;
-    const fanId = parseInt(document.getElementById('fan-curve-fan-select').value);
-    const hysteresis = parseFloat(document.getElementById('fan-curve-hysteresis').value);
-    const minInterval = parseInt(document.getElementById('fan-curve-interval').value);
-    const minDuty = parseInt(document.getElementById('fan-curve-min-duty').value);
-    const maxDuty = parseInt(document.getElementById('fan-curve-max-duty').value);
+    const fanId = typeof owner.fanId === 'number' ? owner.fanId : fanCurveConfig.fanId;
 
     // 构建导出配置
     const config = {
         version: 1,
         type: 'fan_curve_config',
         fan_id: fanId,
-        curve: fanCurveConfig.curve.map(point => ({temp: point.temp, duty: point.duty})).sort((a, b) => a.temp - b.temp),
-        hysteresis: hysteresis,
-        min_interval: minInterval,
-        min_duty: minDuty,
-        max_duty: maxDuty,
+        curve: fanCurveConfig.curve.map(point => ({ temp: point.temp, duty: point.duty })).sort((a, b) => a.temp - b.temp),
+        hysteresis: fanCurveConfig.hysteresis,
+        min_interval: fanCurveConfig.minInterval,
+        min_duty: fanCurveConfig.minDuty,
+        max_duty: fanCurveConfig.maxDuty,
         exported_at: new Date().toISOString()
     };
 
@@ -3839,26 +4384,17 @@ function importFanCurveConfig() {
             }
 
             fanCurveDraftSource = fanCurveConfig.fanId;
-            owner.modal.querySelector('#fan-curve-load-status').textContent = '';
+            owner.curveLoaded = true;
+            updateFanCurveControls(owner);
+            const loadStatus = owner.modal.querySelector('#fan-curve-load-status');
+            if (loadStatus) loadStatus.textContent = '';
             // 应用配置到当前界面
             fanCurveConfig.curve = config.curve.sort((a, b) => a.temp - b.temp);
 
-            if (typeof config.hysteresis === 'number') {
-                fanCurveConfig.hysteresis = config.hysteresis;
-                document.getElementById('fan-curve-hysteresis').value = config.hysteresis;
-            }
-            if (typeof config.min_interval === 'number') {
-                fanCurveConfig.minInterval = config.min_interval;
-                document.getElementById('fan-curve-interval').value = config.min_interval;
-            }
-            if (typeof config.min_duty === 'number') {
-                fanCurveConfig.minDuty = config.min_duty;
-                document.getElementById('fan-curve-min-duty').value = config.min_duty;
-            }
-            if (typeof config.max_duty === 'number') {
-                fanCurveConfig.maxDuty = config.max_duty;
-                document.getElementById('fan-curve-max-duty').value = config.max_duty;
-            }
+            if (typeof config.hysteresis === 'number') fanCurveConfig.hysteresis = config.hysteresis;
+            if (typeof config.min_interval === 'number') fanCurveConfig.minInterval = config.min_interval;
+            if (typeof config.min_duty === 'number') fanCurveConfig.minDuty = config.min_duty;
+            if (typeof config.max_duty === 'number') fanCurveConfig.maxDuty = config.max_duty;
 
             // 刷新曲线编辑器和预览
             refreshCurveEditor();
@@ -3881,9 +4417,13 @@ function importFanCurveConfig() {
 async function updateFanCurvePreview() {
     const owner = fanCurveModalOwner;
     if (!fanCurveModalCurrent(owner) || owner.phase === 'writing') return;
-    const fanId = parseInt(owner.modal.querySelector('#fan-curve-fan-select').value);
-    if (fanId !== fanCurveConfig.fanId) await loadFanCurveConfig(owner, fanId);
-    else drawCurvePreview();
+    const sel = owner.modal.querySelector('#fan-settings-fan-select');
+    if (sel) {
+        const fanId = parseInt(sel.value, 10);
+        if (fanId !== fanCurveConfig.fanId) await loadFanCurveConfig(owner, fanId);
+        return;
+    }
+    drawCurvePreview();
 }
 
 async function serviceAction(name, action) {
@@ -13554,8 +14094,10 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
             window.addEventListener('hashchange', onAbort);
             window.addEventListener('authExpired', onAbort);
         }
-        // 破坏性确认默认聚焦"取消"，避免误触
-        modal.querySelector((tone === 'danger' || slide) ? 'button[data-r="0"]' : 'button[data-r="1"]')?.focus();
+        // 非滑动确认弹窗保留默认焦点（破坏性确认默认聚焦"取消"）；滑动确认不自动画蓝环
+        if (!slide) {
+            modal.querySelector(tone === 'danger' ? 'button[data-r="0"]' : 'button[data-r="1"]')?.focus();
+        }
     });
 }
 
@@ -20477,7 +21019,7 @@ window.confirmActionImport = confirmActionImport;
         if (!target || !target.closest) return false;
         const cl = target.classList;
         if (cl && (cl.contains('glass-lens') || cl.contains('has-lens') || cl.contains('lg-select') || cl.contains('lg-select-menu') || cl.contains('lg-clear-btn') || cl.contains('toast-stack'))) return true;
-        return !!target.closest('.fan-plot, .fan-readout, .fan-meta, .dw-log-container, .dw-ring, .xterm, .terminal-container, #modal-log-content');
+        return !!target.closest('.fan-plot, .fan-readout, .fan-mode-note, .dw-log-container, .dw-ring, .xterm, .terminal-container, #modal-log-content');
     }
     function mutationTouchesControls(m) {
         if (m.type === 'attributes') {

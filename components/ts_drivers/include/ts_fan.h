@@ -59,6 +59,15 @@ typedef enum {
     TS_FAN_AUTO_STATE_STALE,         /**< Temperature input stale/invalid */
 } ts_fan_auto_state_t;
 
+/** TTI runtime state adjudicated locally by ESP32 */
+typedef enum {
+    TS_FAN_TTI_DISABLED = 0,         /**< User did not select TTI */
+    TS_FAN_TTI_UNLICENSED,           /**< TTI selected, offline license inactive */
+    TS_FAN_TTI_NOT_READY,            /**< Licensed, no active lease & host offline */
+    TS_FAN_TTI_STANDBY,              /**< Licensed, AUTO active/returning & host online */
+    TS_FAN_TTI_ACTIVE,               /**< Licensed, applied unexpired external lease active */
+} ts_fan_tti_state_t;
+
 /** Temperature curve point */
 typedef struct {
     int16_t temp;           /**< Temperature in 0.1°C (e.g., 350 = 35.0°C) */
@@ -99,8 +108,14 @@ typedef struct {
     float controller_gain;       /**< AUTO 自适应增益 */
     float cooling_response;      /**< AUTO 最近散热响应 °C/min */
     ts_fan_auto_state_t auto_state; /**< AUTO 控制状态 */
-    bool guard_active;           /**< AUTO 硬保护是否激活 */
-    bool temp_stale;             /**< 本拍 AUTO 无可用温度；不等于已下发 25% */
+    bool guard_active;           /**< 实测高温保护是否激活 */
+    bool temp_stale;             /**< 本拍无可用温度；不等于已下发 25% */
+    bool power_forced_off;       /**< 电源策略强制停扇（优先于热保护与用户模式） */
+    uint8_t requested_duty;      /**< 用户请求的占空比（保护期间不被覆盖） */
+    bool tti_enabled;            /**< 用户是否开启 TTI 模式（仅 mode=auto 时有效） */
+    ts_fan_tti_state_t tti_state; /**< ESP32 本地裁决的 TTI 状态 */
+    bool tti_target_valid;       /**< tti_target_duty 是否有效（仅 active 生效时） */
+    uint8_t tti_target_duty;     /**< 当前已生效 active.command.target_pp */
 } ts_fan_status_t;
 
 /*===========================================================================*/
@@ -152,6 +167,16 @@ void ts_fan_get_default_config(ts_fan_config_t *config);
  * @brief Set fan mode
  */
 esp_err_t ts_fan_set_mode(ts_fan_id_t fan, ts_fan_mode_t mode);
+
+/**
+ * @brief Set fan mode with explicit TTI toggle (tti_enabled only valid when mode == AUTO)
+ */
+esp_err_t ts_fan_set_mode_ex(ts_fan_id_t fan, ts_fan_mode_t mode, bool tti_enabled);
+
+/**
+ * @brief Power-policy forced shutdown control (higher priority than thermal guard and user modes)
+ */
+esp_err_t ts_fan_set_power_forced_off(ts_fan_id_t fan, bool forced_off);
 
 /**
  * @brief Get fan mode
@@ -206,6 +231,39 @@ esp_err_t ts_fan_set_hysteresis(ts_fan_id_t fan, int16_t hysteresis, uint32_t mi
  * @return ESP_OK on success
  */
 esp_err_t ts_fan_set_limits(ts_fan_id_t fan, uint8_t min_duty, uint8_t max_duty);
+
+/**
+ * @brief Atomically validate and update optional limits/hysteresis/min_interval without changing mode.
+ *
+ * Sets *runtime_changed = false when all provided fields match current runtime values.
+ * Only bumps external lease config generation when effective lease bounds change.
+ */
+esp_err_t ts_fan_update_params(ts_fan_id_t fan,
+                               bool has_min, uint8_t min_duty,
+                               bool has_max, uint8_t max_duty,
+                               bool has_hyst, int16_t hysteresis,
+                               bool has_interval, uint32_t min_interval,
+                               bool *runtime_changed);
+
+/**
+ * @brief Check whether fan has unsaved NVS state (e.g. after a prior persistence failure)
+ */
+bool ts_fan_has_unsaved_config(ts_fan_id_t fan);
+
+/**
+ * @brief Check whether fan has unsaved config-module persistence state
+ */
+bool ts_fan_has_unsaved_module(ts_fan_id_t fan);
+
+/**
+ * @brief Return monotonic config generation counter for race-safe persistence tracking
+ */
+uint32_t ts_fan_get_config_gen(ts_fan_id_t fan);
+
+/**
+ * @brief Clear unsaved config-module flag only if config generation still matches gen
+ */
+void ts_fan_clear_module_dirty_if_gen(ts_fan_id_t fan, uint32_t gen);
 
 /*===========================================================================*/
 /*                          Status                                            */

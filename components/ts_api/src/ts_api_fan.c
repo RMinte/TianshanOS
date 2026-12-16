@@ -9,9 +9,11 @@
 
 #include "ts_api.h"
 #include "ts_fan.h"
+#include "ts_fan_overlay.h"
 #include "ts_temp_source.h"
 #include "ts_config_module.h"
 #include "ts_log.h"
+#include <stdio.h>
 #include <string.h>
 #include <math.h>
 #include <stdint.h>
@@ -45,17 +47,30 @@ static const char *auto_state_to_string(ts_fan_auto_state_t state)
     }
 }
 
-static ts_fan_mode_t string_to_mode(const char *str)
+static const char *tti_state_to_string(ts_fan_tti_state_t state)
 {
-    if (!str) return TS_FAN_MODE_MANUAL;
-    if (strcmp(str, "off") == 0)    return TS_FAN_MODE_OFF;
-    if (strcmp(str, "manual") == 0) return TS_FAN_MODE_MANUAL;
-    if (strcmp(str, "auto") == 0)   return TS_FAN_MODE_AUTO;
-    if (strcmp(str, "curve") == 0)  return TS_FAN_MODE_CURVE;
-    return TS_FAN_MODE_MANUAL;
+    switch (state) {
+        case TS_FAN_TTI_DISABLED:   return "disabled";
+        case TS_FAN_TTI_UNLICENSED: return "unlicensed";
+        case TS_FAN_TTI_NOT_READY:  return "not_ready";
+        case TS_FAN_TTI_STANDBY:    return "standby";
+        case TS_FAN_TTI_ACTIVE:     return "active";
+        default:                    return "unknown";
+    }
 }
 
-static cJSON *status_to_json(ts_fan_id_t fan_id, const ts_fan_status_t *status)
+static bool parse_mode_string(const char *str, ts_fan_mode_t *out)
+{
+    if (!str || !out) return false;
+    if (strcmp(str, "off") == 0)    { *out = TS_FAN_MODE_OFF; return true; }
+    if (strcmp(str, "manual") == 0) { *out = TS_FAN_MODE_MANUAL; return true; }
+    if (strcmp(str, "auto") == 0)   { *out = TS_FAN_MODE_AUTO; return true; }
+    if (strcmp(str, "curve") == 0)  { *out = TS_FAN_MODE_CURVE; return true; }
+    return false;
+}
+
+static cJSON *status_to_json_with_horizon(ts_fan_id_t fan_id, const ts_fan_status_t *status,
+                                          const ts_tti_horizon_pt_t *hpts, uint8_t hcnt, int hage)
 {
     cJSON *obj = cJSON_CreateObject();
     cJSON_AddNumberToObject(obj, "id", fan_id);
@@ -69,6 +84,7 @@ static cJSON *status_to_json(ts_fan_id_t fan_id, const ts_fan_status_t *status)
         cJSON_AddNullToObject(obj, "applied_duty_pp");
     cJSON_AddBoolToObject(obj, "ramp_active", status->ramp_active);
     cJSON_AddNumberToObject(obj, "target_duty", status->target_duty);
+    cJSON_AddNumberToObject(obj, "requested_duty", status->requested_duty);
     cJSON_AddNumberToObject(obj, "rpm", status->rpm);
     cJSON_AddNumberToObject(obj, "temperature", status->temp / 10.0);
     cJSON_AddBoolToObject(obj, "enabled", status->enabled);
@@ -84,7 +100,38 @@ static cJSON *status_to_json(ts_fan_id_t fan_id, const ts_fan_status_t *status)
     cJSON_AddStringToObject(obj, "auto_state", auto_state_to_string(status->auto_state));
     cJSON_AddBoolToObject(obj, "guard_active", status->guard_active);
     cJSON_AddBoolToObject(obj, "temp_stale", status->temp_stale);
+    cJSON_AddBoolToObject(obj, "power_forced_off", status->power_forced_off);
+    /* Safe public TTI telemetry (no boot/owner/seq/config leaked) */
+    cJSON_AddBoolToObject(obj, "tti_capable", true);
+    cJSON_AddBoolToObject(obj, "tti_enabled", status->tti_enabled);
+    cJSON_AddStringToObject(obj, "tti_state", tti_state_to_string(status->tti_state));
+    if (status->tti_target_valid)
+        cJSON_AddNumberToObject(obj, "tti_target_duty", status->tti_target_duty);
+    else
+        cJSON_AddNullToObject(obj, "tti_target_duty");
+    if (status->tti_state == TS_FAN_TTI_ACTIVE && hpts && hcnt >= 2) {
+        cJSON_AddNumberToObject(obj, "horizon_age_s", hage);
+        cJSON *arr = cJSON_AddArrayToObject(obj, "tti_horizon");
+        if (arr) {
+            for (uint8_t i = 0; i < hcnt; ++i) {
+                cJSON *row = cJSON_CreateArray();
+                if (!row) break;
+                cJSON_AddItemToArray(row, cJSON_CreateNumber(hpts[i].dt_s));
+                cJSON_AddItemToArray(row, cJSON_CreateNumber(hpts[i].temp_deci_c / 10.0));
+                cJSON_AddItemToArray(row, cJSON_CreateNumber(hpts[i].duty_pct));
+                cJSON_AddItemToArray(arr, row);
+            }
+        }
+    } else {
+        cJSON_AddNullToObject(obj, "horizon_age_s");
+        cJSON_AddNullToObject(obj, "tti_horizon");
+    }
     return obj;
+}
+
+static cJSON *status_to_json(ts_fan_id_t fan_id, const ts_fan_status_t *status)
+{
+    return status_to_json_with_horizon(fan_id, status, NULL, 0, 0);
 }
 
 /*===========================================================================*/
@@ -110,20 +157,30 @@ static esp_err_t api_fan_status(const cJSON *params, ts_api_result_t *result)
         }
         
         ts_fan_status_t status;
-        esp_err_t ret = ts_fan_get_status(fan_id, &status);
+        ts_tti_horizon_pt_t hpts[TS_TTI_HORIZON_MAX_POINTS];
+        uint8_t hcnt = 0;
+        int hage = 0;
+        bool has_horizon = false;
+        esp_err_t ret = ts_fan_get_status_with_horizon(fan_id, &status, hpts, &hcnt, &hage, &has_horizon);
         if (ret != ESP_OK) {
             ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to get fan status");
             return ret;
         }
         
-        ts_api_result_ok(result, status_to_json(fan_id, &status));
+        ts_api_result_ok(result, status_to_json_with_horizon(fan_id, &status,
+                                                             has_horizon ? hpts : NULL, hcnt, hage));
     } else {
         /* All fans */
         cJSON *arr = cJSON_CreateArray();
         for (int i = 0; i < TS_FAN_MAX; i++) {
             ts_fan_status_t status;
-            if (ts_fan_get_status(i, &status) == ESP_OK) {
-                cJSON_AddItemToArray(arr, status_to_json(i, &status));
+            ts_tti_horizon_pt_t hpts[TS_TTI_HORIZON_MAX_POINTS];
+            uint8_t hcnt = 0;
+            int hage = 0;
+            bool has_horizon = false;
+            if (ts_fan_get_status_with_horizon(i, &status, hpts, &hcnt, &hage, &has_horizon) == ESP_OK) {
+                cJSON_AddItemToArray(arr, status_to_json_with_horizon(i, &status,
+                                                                      has_horizon ? hpts : NULL, hcnt, hage));
             }
         }
         
@@ -135,6 +192,9 @@ static esp_err_t api_fan_status(const cJSON *params, ts_api_result_t *result)
         if (ts_temp_get_status(&temp_status) == ESP_OK) {
             cJSON_AddNumberToObject(data, "temperature", temp_status.current_temp / 10.0f);
             cJSON_AddBoolToObject(data, "temp_valid", temp_status.current_valid);
+            if (temp_status.active_source == TS_TEMP_SOURCE_MANUAL) {
+                cJSON_AddBoolToObject(data, "temp_manual", true);
+            }
             if (temp_status.bound_variable[0] != '\0') {
                 cJSON_AddStringToObject(data, "temp_source", temp_status.bound_variable);
             }
@@ -215,14 +275,25 @@ static esp_err_t api_fan_mode(const cJSON *params, ts_api_result_t *result)
     }
     
     int fan_id = id_item->valueint;
-    ts_fan_mode_t mode = string_to_mode(mode_item->valuestring);
+    ts_fan_mode_t mode;
+    if (!parse_mode_string(mode_item->valuestring, &mode)) {
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid fan mode");
+        return ESP_ERR_INVALID_ARG;
+    }
     
     if (fan_id < 0 || fan_id >= TS_FAN_MAX) {
         ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid fan ID");
         return ESP_ERR_INVALID_ARG;
     }
+
+    const cJSON *tti_item = cJSON_GetObjectItem(params, "tti_enabled");
+    if (tti_item && !cJSON_IsBool(tti_item)) {
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid tti_enabled flag");
+        return ESP_ERR_INVALID_ARG;
+    }
+    bool tti_enabled = (mode == TS_FAN_MODE_AUTO) && cJSON_IsTrue(tti_item);
     
-    esp_err_t ret = ts_fan_set_mode(fan_id, mode);
+    esp_err_t ret = ts_fan_set_mode_ex(fan_id, mode, tti_enabled);
     if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to set fan mode");
         return ret;
@@ -234,6 +305,7 @@ static esp_err_t api_fan_mode(const cJSON *params, ts_api_result_t *result)
     cJSON *data = cJSON_CreateObject();
     cJSON_AddNumberToObject(data, "id", fan_id);
     cJSON_AddStringToObject(data, "mode", mode_to_string(mode));
+    cJSON_AddBoolToObject(data, "tti_enabled", tti_enabled);
     cJSON_AddBoolToObject(data, "applied", true);
     cJSON_AddBoolToObject(data, "persisted", ret == ESP_OK);
     if (ret != ESP_OK) {
@@ -297,6 +369,8 @@ static esp_err_t api_fan_limits(const cJSON *params, ts_api_result_t *result)
     const cJSON *id_item = cJSON_GetObjectItem(params, "id");
     const cJSON *min_item = cJSON_GetObjectItem(params, "min_duty");
     const cJSON *max_item = cJSON_GetObjectItem(params, "max_duty");
+    const cJSON *hyst_item = cJSON_GetObjectItem(params, "hysteresis");
+    const cJSON *interval_item = cJSON_GetObjectItem(params, "min_interval");
     
     if (!cJSON_IsNumber(id_item)) {
         ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Missing required parameter: id");
@@ -319,45 +393,76 @@ static esp_err_t api_fan_limits(const cJSON *params, ts_api_result_t *result)
             return ESP_ERR_INVALID_ARG;
         }
     }
-    
-    // 获取当前配置作为默认值
+    if (hyst_item && (!cJSON_IsNumber(hyst_item) || !isfinite(hyst_item->valuedouble) ||
+                      hyst_item->valuedouble < 0 || hyst_item->valuedouble > 20)) {
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid fan hysteresis");
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (interval_item && (!cJSON_IsNumber(interval_item) || !isfinite(interval_item->valuedouble) ||
+                          interval_item->valuedouble < 100 || interval_item->valuedouble > 60000 ||
+                          floor(interval_item->valuedouble) != interval_item->valuedouble)) {
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid fan min_interval");
+        return ESP_ERR_INVALID_ARG;
+    }
+
     ts_fan_config_t cfg;
     esp_err_t ret = ts_fan_get_config(fan_id, &cfg);
     if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to get fan config");
         return ret;
     }
-    
-    uint8_t min_duty = cfg.min_duty;
-    uint8_t max_duty = cfg.max_duty;
-    
-    if (cJSON_IsNumber(min_item)) {
-        min_duty = (uint8_t)min_item->valueint;
-    }
-    if (cJSON_IsNumber(max_item)) {
-        max_duty = (uint8_t)max_item->valueint;
-    }
-    
-    if (min_duty > 100 || max_duty > 100 || min_duty > max_duty) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid duty limits (0-100, min <= max)");
+
+    uint8_t min_duty = cJSON_IsNumber(min_item) ? (uint8_t)min_item->valueint : cfg.min_duty;
+    uint8_t max_duty = cJSON_IsNumber(max_item) ? (uint8_t)max_item->valueint : cfg.max_duty;
+    int16_t hysteresis = cJSON_IsNumber(hyst_item) ? (int16_t)llround(hyst_item->valuedouble * 10.0) : cfg.hysteresis;
+    uint32_t min_interval = cJSON_IsNumber(interval_item) ? (uint32_t)interval_item->valuedouble : cfg.min_interval;
+
+    if (min_duty > 100 || max_duty > 100 || min_duty > max_duty ||
+        (hyst_item && (hysteresis < 0 || hysteresis > 200)) ||
+        (interval_item && (min_interval < 100 || min_interval > 60000))) {
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid fan parameters");
         return ESP_ERR_INVALID_ARG;
     }
-    
-    ret = ts_fan_set_limits(fan_id, min_duty, max_duty);
+
+    bool runtime_changed = false;
+    ret = ts_fan_update_params(fan_id,
+                               min_item != NULL, min_duty,
+                               max_item != NULL, max_duty,
+                               hyst_item != NULL, hysteresis,
+                               interval_item != NULL, min_interval,
+                               &runtime_changed);
     if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to set fan limits");
+        cJSON *data = cJSON_CreateObject();
+        if (data) {
+            cJSON_AddNumberToObject(data, "id", fan_id);
+            cJSON_AddBoolToObject(data, "applied", false);
+            cJSON_AddBoolToObject(data, "persisted", false);
+        }
+        ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to update fan parameters");
+        result->data = data;
         return ret;
     }
-    
-    // 保存风扇配置及已注册的模块配置
-    ret = ts_fan_save_full_config(fan_id);
-    if (ret == ESP_OK && ts_config_module_is_registered(TS_CONFIG_MODULE_FAN))
-        ret = ts_config_module_persist(TS_CONFIG_MODULE_FAN);
-    
+
+    /* No-op when runtime and persisted values both match; retry only the dirty persistence step */
+    bool need_nvs = runtime_changed || ts_fan_has_unsaved_config(fan_id);
+    bool need_module = runtime_changed || ts_fan_has_unsaved_module(fan_id);
+    if (need_nvs) {
+        ret = ts_fan_save_full_config(fan_id);
+    }
+    if (ret == ESP_OK && need_module) {
+        uint32_t module_gen = ts_fan_get_config_gen(fan_id);
+        if (ts_config_module_is_registered(TS_CONFIG_MODULE_FAN))
+            ret = ts_config_module_persist(TS_CONFIG_MODULE_FAN);
+        if (ret == ESP_OK)
+            ts_fan_clear_module_dirty_if_gen(fan_id, module_gen);
+    }
+
     cJSON *data = cJSON_CreateObject();
     cJSON_AddNumberToObject(data, "id", fan_id);
     cJSON_AddNumberToObject(data, "min_duty", min_duty);
     cJSON_AddNumberToObject(data, "max_duty", max_duty);
+    cJSON_AddNumberToObject(data, "hysteresis", hysteresis / 10.0);
+    cJSON_AddNumberToObject(data, "min_interval", min_interval);
     cJSON_AddBoolToObject(data, "applied", true);
     cJSON_AddBoolToObject(data, "persisted", ret == ESP_OK);
     if (ret != ESP_OK) {
@@ -458,7 +563,14 @@ static esp_err_t api_fan_curve(const cJSON *params, ts_api_result_t *result)
 
     esp_err_t ret = ts_fan_set_curve(fan_id, curve, count);
     if (ret != ESP_OK) {
+        cJSON *data = cJSON_CreateObject();
+        if (data) {
+            cJSON_AddNumberToObject(data, "id", fan_id);
+            cJSON_AddBoolToObject(data, "applied", false);
+            cJSON_AddBoolToObject(data, "persisted", false);
+        }
         ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to set fan curve");
+        result->data = data;
         return ret;
     }
     
@@ -473,8 +585,11 @@ static esp_err_t api_fan_curve(const cJSON *params, ts_api_result_t *result)
     
     // 保存风扇配置及已注册的模块配置
     ret = ts_fan_save_full_config(fan_id);
+    uint32_t module_gen = ts_fan_get_config_gen(fan_id);
     if (ret == ESP_OK && ts_config_module_is_registered(TS_CONFIG_MODULE_FAN))
         ret = ts_config_module_persist(TS_CONFIG_MODULE_FAN);
+    if (ret == ESP_OK)
+        ts_fan_clear_module_dirty_if_gen(fan_id, module_gen);
     
     cJSON *data = cJSON_CreateObject();
     cJSON_AddNumberToObject(data, "id", fan_id);
@@ -513,8 +628,18 @@ static esp_err_t api_fan_save(const cJSON *params, ts_api_result_t *result)
     }
     
     // 保存已注册的模块配置
+    uint32_t module_gens[TS_FAN_MAX] = {0};
+    for (int i = 0; i < TS_FAN_MAX; ++i) module_gens[i] = ts_fan_get_config_gen(i);
     if (ret == ESP_OK && ts_config_module_is_registered(TS_CONFIG_MODULE_FAN))
         ret = ts_config_module_persist(TS_CONFIG_MODULE_FAN);
+    if (ret == ESP_OK) {
+        if (cJSON_IsNumber(id_item)) {
+            ts_fan_clear_module_dirty_if_gen(id_item->valueint, module_gens[id_item->valueint]);
+        } else {
+            for (int i = 0; i < TS_FAN_MAX; ++i)
+                ts_fan_clear_module_dirty_if_gen(i, module_gens[i]);
+        }
+    }
     
     if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to save fan config");
@@ -587,7 +712,21 @@ static esp_err_t api_fan_config(const cJSON *params, ts_api_result_t *result)
 /*                          Registration                                      */
 /*===========================================================================*/
 
+#include "ts_fan_overlay_api.inc"
+
 static const ts_api_endpoint_t s_fan_endpoints[] = {
+    {.name = "fan.target_lease.status", .external_access = TS_API_ACCESS_READ, .allowed_methods = TS_API_METHOD_READ,
+     .description = "Get external fan target lease status", .category = TS_API_CAT_FAN,
+     .handler = api_target_lease_status, .requires_auth = true},
+    {.name = "fan.target_lease.set", .external_access = TS_API_ACCESS_ADMIN, .allowed_methods = TS_API_METHOD_WRITE,
+     .description = "Set external fan target lease", .category = TS_API_CAT_FAN,
+     .handler = api_target_lease_set, .requires_auth = true},
+    {.name = "fan.target_lease.release", .external_access = TS_API_ACCESS_ADMIN, .allowed_methods = TS_API_METHOD_WRITE,
+     .description = "Release external fan target lease", .category = TS_API_CAT_FAN,
+     .handler = api_target_lease_release, .requires_auth = true},
+    {.name = "fan.tti_horizon.set", .external_access = TS_API_ACCESS_ADMIN, .allowed_methods = TS_API_METHOD_POST,
+     .description = "Set TTI display trajectory (Channel 2)", .category = TS_API_CAT_FAN,
+     .handler = api_tti_horizon_set, .requires_auth = true},
     {
         .name = "fan.status",
         .external_access = TS_API_ACCESS_PUBLIC,
