@@ -2073,7 +2073,7 @@ const fanModeChanges = new Map();
 const fanSpeedWrites = new Map();
 const fanManualSubModes = new Map();
 const fanLoadedCurves = new Map();
-const fanZeroConfirmPending = new Set();
+const fanStopConfirmations = new Map();
 const fanHorizonClock = new Map();
 const TTI_HORIZON_MAX_AGE_S = 15;
 let fanHorizonTimer;
@@ -2083,12 +2083,18 @@ let fanAcceptedMeta = null;
 let fanLatestTempData = null;
 let fanStatusRead = null;
 
+function endFanEdit(id) {
+    fanSpeedDrafts.delete(id);
+    fanStopConfirmations.get(id)?.abort();
+}
+
 function clearFanSnapshots() {
     clearTimeout(fanHorizonTimer);
     fanHorizonClock.clear();
     fanAcceptedFans.clear();
     fanAcceptedOrder = [];
     fanAcceptedMeta = fanLatestTempData = null;
+    for (const stop of fanStopConfirmations.values()) stop.abort();
     fanSpeedDrafts.clear();
 }
 
@@ -2551,7 +2557,7 @@ function patchFanCardInPlace(old, card) {
             const next = newPane.querySelector('.fan-slider');
             const number = oldPane.querySelector('.fan-duty-num');
             const editing = document.activeElement === number || document.activeElement === slider ||
-                fanSpeedDrafts.has(fanId) || fanZeroConfirmPending.has(fanId);
+                fanSpeedDrafts.has(fanId) || fanStopConfirmations.has(fanId);
             if (next.disabled || !editing) {
                 syncFanDutyControls(slider, next.value, next.disabled);
             }
@@ -2713,7 +2719,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
         for (const id of Array.from(fanAcceptedFans.keys())) {
             if (!presentIds.has(id)) {
                 fanAcceptedFans.delete(id);
-                fanSpeedDrafts.delete(id);
+                endFanEdit(id);
                 fanHorizonClock.delete(id);
             }
         }
@@ -2776,7 +2782,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
             if (changedByDashboard && !pending) {
                 const slider = old.querySelector('.fan-slider');
                 if (slider) slider.disabled = true;
-                fanSpeedDrafts.delete(fan.id);
+                endFanEdit(fan.id);
                 fanModeChanges.set(fan.id, 'confirming');
                 needsModeRead = true;
             } else if (dashboard && pending === 'unconfirmed') {
@@ -2817,7 +2823,7 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
     // 大号读数始终严格展示已确认的实际 PWM 输出（duty_valid === false 时为 '--'）
     const displayDuty = known ? fan.duty : '--';
     if (uiMode !== 'manual' || manualSub !== 'fixed' || !known || fan.enabled === false) {
-        fanSpeedDrafts.delete(fan.id);
+        endFanEdit(fan.id);
     }
     const draft = fanSpeedDrafts.get(fan.id);
     // 手动滑块与输入框严格绑定 requested_duty（保护拉满 100% 时仍保留用户设定的 0% 请求值）
@@ -3014,7 +3020,7 @@ function restoreFanDuty(id, value) {
 // A button or slider takes precedence over the change/blur caused by that pointer.
 document.addEventListener('pointerdown', event => {
     const number = document.activeElement;
-    if (!number?.matches('.fan-duty-num') || !event.target.closest('button, [role="button"], .fan-slider')) return;
+    if (!number?.matches('.fan-duty-num') || !event.target.closest('button, [role="button"], a[href], .fan-slider')) return;
     const id = Number(number.closest('.fan-card').dataset.fanId);
     if (fanSpeedDrafts.get(id)?.text != null) restoreFanDuty(id, getCurrentFanRequestedDuty(id));
 }, true);
@@ -3137,6 +3143,8 @@ function hideServicesModal() {
 }
 
 function getCurrentFanRequestedDuty(id) {
+    const pending = fanSpeedWrites.get(id);
+    if (pending) return pending.requested;
     const snap = getKnownFanSnapshot(id);
     if (snap) {
         if (typeof snap.requested_duty === 'number' && Number.isFinite(snap.requested_duty)) {
@@ -3152,40 +3160,41 @@ async function setFanSpeed(id, speed) {
     const slider = document.getElementById(`fan-slider-${id}`);
     if (!slider || slider.disabled || fanModeChanges.has(id)) return;
     const requested = Number(speed);
-    const prevRequested = getCurrentFanRequestedDuty(id);
-
-    if (requested === 0 && prevRequested > 0) {
-        if (fanZeroConfirmPending.has(id)) return;
-        fanZeroConfirmPending.add(id);
+    if (requested === 0 && getCurrentFanRequestedDuty(id) > 0) {
+        if (fanStopConfirmations.has(id)) return;
+        const stop = new AbortController();
+        fanStopConfirmations.set(id, stop);
         try {
             const confirmed = await confirmAction(t('fanPage.stopConfirmBody'), {
                 title: t('fanPage.stopConfirmTitle'),
                 primary: t('fanPage.stopConfirmAction'),
                 tone: 'danger',
-                slide: true
+                slide: true,
+                signal: stop.signal
             });
+            if (stop.signal.aborted) return;
             if (!confirmed) {
-                restoreFanDuty(id, prevRequested);
+                restoreFanDuty(id, getCurrentFanRequestedDuty(id));
                 return;
             }
         } finally {
-            fanZeroConfirmPending.delete(id);
+            fanStopConfirmations.delete(id);
         }
     }
 
     const draft = fanSpeedDrafts.get(id);
+    // Send each explicit edit immediately. Only the latest owns the feedback,
+    // while a mode change still waits for every outstanding write.
+    const write = api.fanSet(id, requested);
+    const done = Promise.allSettled([fanSpeedWrites.get(id)?.done, write]);
+    const submission = {requested, done};
+    fanSpeedWrites.set(id, submission);
     try {
-        const write = api.fanSet(id, requested);
-        const outstanding = Promise.allSettled([fanSpeedWrites.get(id), write]);
-        fanSpeedWrites.set(id, outstanding);
-        void outstanding.then(() => {
-            if (fanSpeedWrites.get(id) === outstanding) fanSpeedWrites.delete(id);
-        });
         const result = await write;
         if (!result || result.code !== 0 || (result.httpStatus && result.httpStatus >= 400)) {
             console.error('fan.set rejected', result);
             reportFailure({ op: 'fan.setspeed', params: { id }, result, endpoint: 'fan.set', write: true });
-        } else {
+        } else if (fanSpeedWrites.get(id) === submission) {
             showToast(t(result.data?.enabled === false ? 'fan.settingDisabled' : 'fan.speedSet', { id, speed: requested }), 'success');
         }
         if (fanSpeedDrafts.get(id) === draft) fanSpeedDrafts.delete(id);
@@ -3199,10 +3208,14 @@ async function setFanSpeed(id, speed) {
             return;
         }
         reportFailure({ op: 'fan.setspeed', params: { id }, error: e, endpoint: 'fan.set', write: true }, { type: 'warning' });
-        if (!fanModeChanges.has(id)) {
+        if (fanSpeedWrites.get(id) === submission && !fanModeChanges.has(id)) {
             fanStatusRead?.skipFans.add(id);
             markFanOutputsUnknown(id);
         }
+    } finally {
+        void done.then(() => {
+            if (fanSpeedWrites.get(id) === submission) fanSpeedWrites.delete(id);
+        });
     }
 }
 
@@ -3253,7 +3266,7 @@ async function writeFanMode(id, mode, ttiEnabled = undefined) {
     const container = document.getElementById('fans-grid');
     fanModeChanges.set(id, 'writing');
     fanStatusRead?.skipFans.add(id);
-    fanSpeedDrafts.delete(id);
+    endFanEdit(id);
     const card = container?.querySelector(`.fan-card[data-fan-id="${id}"]`);
     if (card) setFanModeButtonsBusy(card, true);
     const slider = document.getElementById(`fan-slider-${id}`);
@@ -3263,7 +3276,7 @@ async function writeFanMode(id, mode, ttiEnabled = undefined) {
         if (draftEl) draftEl.textContent = '';
     }
     try {
-        await fanSpeedWrites.get(id);
+        await fanSpeedWrites.get(id)?.done;
         const payload = { id, mode };
         if (typeof ttiEnabled === 'boolean') payload.tti_enabled = ttiEnabled;
         return requireApiSuccess(await api.call('fan.mode', payload, 'POST'), 'fan.mode');
@@ -3314,7 +3327,7 @@ function markFanOutputsUnknown(id = null) {
         return;
     }
 
-    fanSpeedDrafts.delete(id);
+    endFanEdit(id);
     fanHorizonClock.delete(id);
     const card = container.querySelector(`.fan-card[data-fan-id="${id}"]`);
     const prev = fanAcceptedFans.get(id) || (card ? {
@@ -3620,12 +3633,12 @@ async function applyFanSettings() {
     const owner = fanCurveModalOwner;
     if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading || fanCurveHasCrossFanDraft(owner)) return;
     const fanId = parseInt(document.getElementById('fan-settings-fan-select')?.value ?? fanCurveConfig.fanId, 10);
-    const minDuty = parseInt(document.getElementById('fan-settings-min-duty')?.value, 10);
-    const maxDuty = parseInt(document.getElementById('fan-settings-max-duty')?.value, 10);
+    const minDuty = document.getElementById('fan-settings-min-duty').valueAsNumber;
+    const maxDuty = document.getElementById('fan-settings-max-duty').valueAsNumber;
     const hysteresis = parseFloat(document.getElementById('fan-settings-hysteresis')?.value);
-    const minInterval = parseInt(document.getElementById('fan-settings-interval')?.value, 10);
+    const minInterval = document.getElementById('fan-settings-interval').valueAsNumber;
 
-    if (isNaN(minDuty) || isNaN(maxDuty) || minDuty < 0 || maxDuty > 100 || minDuty > maxDuty) {
+    if (!Number.isInteger(minDuty) || !Number.isInteger(maxDuty) || minDuty < 0 || maxDuty > 100 || minDuty > maxDuty) {
         showToast(typeof t === 'function' ? t('fanPage.dutyOrderError') : '最小占空比不能大于最大占空比', 'error');
         return;
     }
@@ -3633,7 +3646,7 @@ async function applyFanSettings() {
         showToast(typeof t === 'function' ? t('fanPage.hysteresisRangeError') : '温度迟滞必须在 0-20°C 范围内', 'error');
         return;
     }
-    if (isNaN(minInterval) || minInterval < 500 || minInterval > 30000) {
+    if (!Number.isInteger(minInterval) || minInterval < 500 || minInterval > 30000) {
         showToast(typeof t === 'function' ? t('fanPage.intervalRangeError') : '最小间隔必须在 500-30000ms 范围内', 'error');
         return;
     }
@@ -14100,7 +14113,7 @@ function bindSlideToConfirm(track, onConfirm) {
 
 // 确认弹窗（替代原生 confirm）：返回 Promise。tone='danger' 时主按钮为红色且不响应 Enter；third 为中间的第二选项（返回 'alt'）；slide=true 时启用高危滑动确认条
 let confirmSheetSeq = 0;
-function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutral', secondary, third, width = 420, slide = false } = {}) {
+function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutral', secondary, third, width = 420, slide = false, signal } = {}) {
     return new Promise(resolve => {
         const modal = document.createElement('div');
         modal.className = 'modal confirm-sheet';
@@ -14110,6 +14123,7 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
         const finish = v => {
             if (settled) return;
             settled = true;
+            signal?.removeEventListener('abort', onAbort);
             document.removeEventListener('keydown', onKey, true);
             if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
                 window.removeEventListener('hashchange', onAbort);
@@ -14139,6 +14153,7 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
         };
         document.body.appendChild(modal);
         if (slide) bindSlideToConfirm(modal.querySelector('[data-lg-slide]'), () => finish(true));
+        signal?.addEventListener('abort', onAbort);
         document.addEventListener('keydown', onKey, true);
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
             window.addEventListener('hashchange', onAbort);
@@ -14156,7 +14171,7 @@ async function confirmAction(message, opts = {}) {
         showToast(i18n.unavailable(), 'error');
         return false;
     }
-    return confirmSheet({ title: opts.title || t('common.confirm'), body: message, primary: opts.primary, tone: opts.tone, secondary: opts.secondary, slide: opts.slide });
+    return confirmSheet({ title: opts.title || t('common.confirm'), body: message, primary: opts.primary, tone: opts.tone, secondary: opts.secondary, slide: opts.slide, signal: opts.signal });
 }
 
 let toastTimer = null;

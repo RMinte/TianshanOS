@@ -777,6 +777,87 @@ async function fanFlow(run) {
     } finally { await f.context.close(); }
 }
 
+for (const control of ['number', 'slider']) {
+    test('fan flow: 0 to 60 to 0 needs confirmation before the first reply, ' + control, () => fanFlow(async (page, input) => {
+        await page.evaluate(() => {
+            window.holdFirst = true;
+            window.fanFrame = () => ({fans: [{id:0, mode:'manual', enabled:true, duty:0, requested_duty:0}]});
+            updateFanInfo(fanFrame());
+        });
+        await input.fill('60');
+        await input.press('Enter');
+        await page.waitForFunction(() => !!window.finishFirst);
+        if (control === 'slider') await page.locator('.fan-slider').press('Home');
+        else { await input.fill('0'); await input.press('Enter'); }
+        assert.equal(await page.locator('.confirm-sheet').count(), 1);
+        assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[1].duty)), [60]);
+        await page.locator('.confirm-sheet [data-r="0"]').click();
+        assert.equal(await input.inputValue(), '60');
+        await page.evaluate(() => finishFirst());
+    }));
+}
+
+test('fan flow: accepting TTI closes the old manual stop without writing', () => fanFlow(async (page, input) => {
+    await input.fill('0');
+    await input.press('Enter');
+    assert.equal(await page.locator('.confirm-sheet').count(), 1);
+    await page.evaluate(async () => {
+        const data = fanFrame(45);
+        Object.assign(data.fans[0], {mode:'auto', tti_enabled:true, tti_state:'active', tti_target_duty:70});
+        api.fanStatus = async () => ({code:0, data});
+        updateFanInfo(data, true);
+    });
+    await page.locator('.fan-card[data-ui-mode="tti"]').waitFor();
+    assert.equal(await page.locator('.confirm-sheet').count(), 0);
+    assert.deepEqual(await page.evaluate(() => fanWrites), []);
+}));
+
+test('fan flow: cancel uses the current request and navigation discards an unfinished edit', () => fanFlow(async (page, input) => {
+    await input.fill('0');
+    await input.press('Enter');
+    await page.evaluate(() => {
+        const data = fanFrame(80);
+        data.fans[0].requested_duty = 80;
+        updateFanInfo(data, true);
+        const a = document.createElement('a');
+        a.href = '#next'; a.id = 'navigation-test'; a.textContent = 'Next';
+        a.onclick = e => e.preventDefault();
+        document.querySelector('.fan-panel').prepend(a);
+    });
+    await page.locator('.confirm-sheet [data-r="0"]').click();
+    assert.equal(await input.inputValue(), '80');
+    await input.fill('8');
+    await page.locator('#navigation-test').click();
+    assert.deepEqual(await page.evaluate(() => fanWrites), []);
+}));
+
+test('fan flow: delayed speed success cannot replace the latest success', () => fanFlow(async (page, input) => {
+    await page.evaluate(() => { window.holdFirst = true; });
+    for (const value of ['10','14']) { await input.fill(value); await input.press('Enter'); }
+    await page.evaluate(() => finishFirst());
+    assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[1].duty)), [10,14]);
+    assert.match(await page.locator('#toast').innerText(), /14%/);
+}));
+
+test('fan flow: limits use the complete numeric value', () => fanFlow(async page => {
+    await page.evaluate(async () => {
+        const original = api.call;
+        api.call = async (op, params) => {
+            if (op === 'fan.limits') fanWrites.push(params);
+            return original(op, params);
+        };
+        await showFanSettingsModal(0);
+    });
+    await page.locator('#fan-settings-min-duty').fill('0');
+    const max = page.locator('#fan-settings-max-duty');
+    await max.fill('20.9');
+    await page.evaluate(() => applyFanSettings());
+    assert.equal(await page.evaluate(() => fanWrites.length), 0);
+    await max.fill('1e2');
+    await page.evaluate(() => applyFanSettings());
+    assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w.max_duty)), [100]);
+}));
+
 test('fan flow: old HTTP may confirm one mode without rolling back another fan or the temperature', () => fanFlow(async page => {
     const values = await page.evaluate(async () => {
         const second = duty => ({id:1, mode:'manual', enabled:true, duty, requested_duty:duty});
