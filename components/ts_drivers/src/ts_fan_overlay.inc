@@ -254,6 +254,14 @@ static bool overlay_ordinary_auto_return(const fan_instance_t *f)
     return f->overlay.restore_pending && f->overlay.restore_outcome == FAN_RESTORE_IN_PROGRESS;
 }
 
+/* An interrupted return can still owe AUTO its first write with both slots empty. */
+static bool overlay_awaiting_auto_takeover(const fan_instance_t *f)
+{
+    return f->overlay.restore_pending && !overlay_ordinary_auto_return(f) &&
+           !f->fault && !f->guard_active &&
+           s_auto_temp_enabled && ts_power_policy_research_is_normal();
+}
+
 static bool overlay_retire_active(fan_instance_t *f, const char *reason, int64_t now)
 {
     ts_fan_overlay_status_t *s = &f->overlay;
@@ -465,7 +473,7 @@ static bool fan_needs_microstep(const fan_instance_t *f)
 {
     return f->mode == TS_FAN_MODE_AUTO && f->enabled && !f->power_forced_off &&
            (f->overlay.active.command.seq || (overlay_ordinary_auto_return(f) && !f->fault) ||
-            f->pwm_ramp_active);
+            overlay_awaiting_auto_takeover(f) || f->pwm_ramp_active);
 }
 
 static bool fan_output_out_of_bounds(const fan_instance_t *f)

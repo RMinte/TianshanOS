@@ -1,4 +1,4 @@
-/* Host ASan+UBSan acceptance tests for TianshanOS v3.2 (F1-F7). */
+/* Host ASan+UBSan acceptance tests for TianshanOS v3.2 (F1-F11). */
 #include <assert.h>
 #include <math.h>
 #include <pthread.h>
@@ -2070,6 +2070,145 @@ static void check_source_after_read(enum handoff_stage stage, fan_obs_kind_t kin
     }
 }
 
+/* F11: a rejected set must not change the next observation, even if the
+ * command slots were already empty when the temperature report expired. */
+static fan_instance_t *lease_at_125s(uint8_t target, int64_t expires_ms)
+{
+    fan_instance_t *f = start_cool_lease(10, target, expires_ms);
+    for (int t = 122400; t <= 125000; t += 200) {
+        if (t % CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS == 0) step_1s(t, 25, true);
+        step_200ms(t, 25, true);
+    }
+    assert(f->current_duty == target && f->auto_duty == 10 && f->overlay.active.command.seq == 1);
+    return f;
+}
+
+enum stale_path { STILL_ACTIVE, DURING_RELEASE, DURING_EXPIRY };
+
+static void check_stale_takeover(enum stale_path path, bool send_request, int hot_at_ms)
+{
+    const int base = 125000;
+    fan_instance_t *f = lease_at_125s(path == STILL_ACTIVE ? 15 : 60,
+                                     path == DURING_EXPIRY ? base + 200 : 134000);
+    /* The last report expires at +6050, between the +6000 and +6200 callbacks. */
+    set_time_ms(base + 50);
+    host_var_set_float("cpu.tj", 25, base + 50);
+    if (path != STILL_ACTIVE)
+        finish_lease(path == DURING_RELEASE ? RELEASE : EXPIRE, base + 200);
+    for (int t = base + 200; t <= base + 6000; t += 200) {
+        step_200ms(t, 0, false);
+        if (t % CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS == 0) step_1s(t, 0, false);
+    }
+    assert(f->auto_input_ms == base + 50 && !f->temp_stale);
+    if (path == STILL_ACTIVE) assert(f->overlay.active.command.seq == 1);
+    else assert(!overlay_live(f) && overlay_ordinary_auto_return(f));
+
+    unsigned writes = host_pwm_writes;
+    if (send_request) {
+        set_time_ms(base + 6150);
+        ts_fan_overlay_command_t next = make_cmd(2, 45, base + 7100, base + 13000);
+        assert(ts_fan_target_lease_set(0, &next) == ESP_ERR_INVALID_STATE);
+        assert(!overlay_live(f) && f->overlay.restore_pending && !f->overlay.restored_ms);
+        assert(host_pwm_writes == writes);
+    }
+    if (hot_at_ms == 6190) {
+        set_time_ms(base + hot_at_ms);
+        host_var_set_float("cpu.tj", 96, base + hot_at_ms);
+    }
+    step_200ms(base + 6200, 0, false);
+    assert(host_pwm_writes == writes + 1 && !f->overlay.restore_pending);
+    assert(f->overlay.restored_ms == base + 6200 && !fan_needs_microstep(f));
+    assert(f->guard_active == (hot_at_ms == 6190));
+    assert(host_pwm_raw == (f->guard_active ? FAN_PWM_MAX_RAW : 255));
+
+    /* A later report belongs to independent Smart, after the 25% write. */
+    if (hot_at_ms == 6300) {
+        set_time_ms(base + hot_at_ms);
+        host_var_set_float("cpu.tj", 96, base + hot_at_ms);
+        step_200ms(base + 6400, 0, false);
+        assert(host_pwm_writes == writes + 1 && host_pwm_raw == 255 && !f->guard_active);
+        if (CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS == 1000) {
+            step_1s(base + 7000, 0, false);
+            assert(f->guard_active && host_pwm_raw == FAN_PWM_MAX_RAW);
+        }
+    }
+}
+
+enum takeover_sample { SAME_SOURCE, REPLACED_HOT, REPLACED_COOL, WEIGHTED, CURVE_CHANGED, CURVE_HOT };
+
+static void check_takeover_sample(enum takeover_sample input)
+{
+    fan_instance_t *f = lease_at_125s(60, 134000);
+    unsigned writes = host_pwm_writes;
+    set_time_ms(125100);
+    if (input == CURVE_CHANGED || input == CURVE_HOT) {
+        const ts_fan_curve_point_t curve[] = {{300, 30}, {700, 70}};
+        assert(ts_fan_set_curve(0, curve, 2) == ESP_OK);
+    } else {
+        host_var_unregister("cpu.tj");
+    }
+    step_200ms(125200, 0, false);
+    assert(!overlay_live(f) && f->overlay.restore_pending && !overlay_ordinary_auto_return(f));
+    assert(host_pwm_writes == writes && host_pwm_raw == 613);
+
+    set_time_ms(125400);
+    host_var_set_float("cpu.tj", input == WEIGHTED ? 20 : 35, 125400);
+    if (input == REPLACED_HOT) {
+        host_var_set_float("gpu.tj", 96, 125400);
+        host_rebind_after_read = true;
+    } else if (input == REPLACED_COOL) {
+        host_var_set_float("gpu.tj", 50, 125400);
+        bind_gpu();
+    } else if (input == WEIGHTED) {
+        const ts_temp_bound_var_t vars[] = { { .name = "cpu.tj", .weight = 0.25f },
+                                            { .name = "gpu.tj", .weight = 0.75f } };
+        host_var_set_float("gpu.tj", 60, 125400);
+        assert(ts_temp_bind_variables(vars, 2) == ESP_OK);
+    }
+    step_200ms(125400, 0, false);
+    ts_fan_overlay_status_t s;
+    assert(ts_fan_target_lease_status(0, &s) == ESP_OK);
+    assert(!host_rebind_after_read && host_pwm_writes == writes && host_pwm_raw == 613);
+    assert(s.restore_pending && !s.ordinary_auto_return && s.restore_outcome == FAN_RESTORE_NONE);
+    assert(!s.restore_applied_ms && !s.restored_ms && fan_needs_microstep(f));
+    if (input == REPLACED_HOT) {
+        assert(!s.auto_learning.report_ms);
+        step_200ms(125600, 0, false);
+        assert(f->guard_active && host_pwm_raw == FAN_PWM_MAX_RAW && !f->overlay.restore_pending);
+        return;
+    }
+
+    int control = (input == REPLACED_COOL || input == WEIGHTED) ? 500 : 350;
+    assert(!s.temp_stale && s.auto_learning.report_ms == 125400);
+    assert(s.auto_learning.control_temp_decic == control);
+    assert(s.auto_learning.guard_temp_decic == (input == WEIGHTED ? 600 : control));
+    assert(f->auto_reports_ms[0] < 125400);
+    set_time_ms(125450);
+    ts_fan_overlay_command_t next = make_cmd(2, 45, 126100, 133000);
+    assert(ts_fan_target_lease_set(0, &next) == ESP_ERR_INVALID_STATE);
+    if (input == CURVE_HOT) {
+        step_200ms(125600, 95, true);
+        assert(f->guard_active && host_pwm_raw == FAN_PWM_MAX_RAW && !f->overlay.restore_pending);
+        return;
+    }
+    if (input == WEIGHTED) {
+        set_time_ms(125600);
+        host_var_set_float("gpu.tj", 96, 125600);
+        step_200ms(125600, 20, true);
+        assert(f->control_temperature == 770 && f->guard_temperature == 960);
+        assert(f->guard_active && host_pwm_raw == FAN_PWM_MAX_RAW);
+        return;
+    }
+    step_200ms(125600, 0, false);
+    step_200ms(125800, 0, false);
+    assert(host_pwm_writes == writes && f->overlay.restore_pending);
+    if (CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS == 1000) {
+        step_1s(126000, 0, false);
+        assert(f->auto_reports_ms[0] == 125400 && f->control_temperature == control);
+        assert(!f->overlay.restore_pending && f->overlay.restored_ms == 126000);
+    }
+}
+
 static void test_F11_source_handoff(void)
 {
     for (int returning = 0; returning <= 1; ++returning) {
@@ -2089,7 +2228,21 @@ static void test_F11_source_handoff(void)
     check_source_after_read(LEASE_RELEASED, FAN_OBS_MICROSTEP, GPU_MISSING);
     check_source_after_read(LEASE_RELEASED, FAN_OBS_MICROSTEP, GPU_BUSY);
     check_source_after_read(LEASE_RELEASED, FAN_OBS_TICK, GPU_HOT);
-    puts("PASS F11: source changes before/after sampling and during TTI and AUTO writes");
+    check_stale_takeover(STILL_ACTIVE, true, 0);
+    for (int mode = DURING_RELEASE; mode <= DURING_EXPIRY; ++mode) {
+        for (int send = 0; send <= 1; ++send) {
+            check_stale_takeover(mode, send, 0);
+            check_stale_takeover(mode, send, 6190);
+            check_stale_takeover(mode, send, 6300);
+        }
+    }
+    check_takeover_sample(SAME_SOURCE);
+    check_takeover_sample(REPLACED_HOT);
+    check_takeover_sample(REPLACED_COOL);
+    check_takeover_sample(WEIGHTED);
+    check_takeover_sample(CURVE_CHANGED);
+    check_takeover_sample(CURVE_HOT);
+    puts("PASS F11: source changes, pending takeover, stale deadline and weighted guard");
 }
 
 int main(void) {

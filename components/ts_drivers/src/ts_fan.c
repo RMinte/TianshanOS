@@ -850,11 +850,12 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
     bool was_guard = fan->guard_active;
     bool was_in_stale_state = fan->auto_state == TS_FAN_AUTO_STATE_STALE;
     uint8_t old_duty = auto_policy_duty(fan);
+    const bool awaiting_takeover = overlay_awaiting_auto_takeover(fan);
     fan_temp_obs_t obs = {0};
     fan_observe_temp_locked(fan, sample, now_ms, binding_revision, kind, &obs);
-    /* A superseded sample says nothing about the new source. Leave the
-     * ordinary return in progress so its next microstep samples that source. */
-    if (obs.result == FAN_TEMP_SUPERSEDED && overlay_ordinary_auto_return(fan) &&
+    /* Neither kind of handback can decide source loss from the old binding. */
+    if (obs.result == FAN_TEMP_SUPERSEDED &&
+        (overlay_ordinary_auto_return(fan) || awaiting_takeover) &&
         !fan->guard_active && !fan->fault && ts_power_policy_research_is_normal()) {
         return ESP_OK;
     }
@@ -864,11 +865,14 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
     int64_t max_report_gap_ms = obs.max_report_gap_ms;
 
     fan->temp_stale = !valid;
+    /* Pair the control reading with its report time without consuming the
+     * sample for Smart until the regular tick. */
+    if (new_report || (ramp_only && awaiting_takeover && valid))
+        fan->control_temperature = sample->value;
     bool slope_valid = false;
     if (new_report) {
         memcpy(fan->auto_reports_ms, sample->reports_ms, sizeof(fan->auto_reports_ms));
         fan->temperature = sample->value;
-        fan->control_temperature = sample->value;
         record_auto_temp_sample(fan, sample->value, now_ms);
         slope_valid = calculate_auto_slope(fan, sample->value, now_ms,
                                            FAN_AUTO_MIN_SAMPLE_MS, &fan->slope_c_per_min);
@@ -921,6 +925,9 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
 
     overlay_tick(fan, sample, now_ms);
     if (ramp_only) {
+        /* Guard and stale have already acted. Only a control tick may
+         * replace the held PWM with a new Smart demand. */
+        if (awaiting_takeover) return ESP_OK;
         if (fan->overlay.active.command.seq || fan->overlay.restore_pending)
             return overlay_commit(fan, sample, fan->auto_duty, now_ms, kind, false);
 
