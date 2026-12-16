@@ -135,8 +135,14 @@ typedef enum {
     FAN_OBS_COMMAND,
 } fan_obs_kind_t;
 
+typedef enum {
+    FAN_TEMP_UNAVAILABLE = 0,
+    FAN_TEMP_VALID,
+    FAN_TEMP_SUPERSEDED,
+} fan_temp_result_t;
+
 typedef struct {
-    bool valid;
+    fan_temp_result_t result;
     bool new_report;
     int64_t sample_age_ms;
     int64_t max_report_gap_ms;
@@ -772,7 +778,9 @@ static void fan_observe_temp_locked(fan_instance_t *fan, const ts_temp_auto_samp
         }
     }
 
-    obs.valid = valid;
+    /* A busy source read has no binding revision to compare. */
+    if (valid) obs.result = FAN_TEMP_VALID;
+    else if (sample->binding_revision && !current_binding) obs.result = FAN_TEMP_SUPERSEDED;
     obs.new_report = valid && new_report && kind == FAN_OBS_TICK;
     obs.sample_age_ms = sample_age_ms;
     obs.max_report_gap_ms = max_report_gap_ms;
@@ -844,7 +852,13 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
     uint8_t old_duty = auto_policy_duty(fan);
     fan_temp_obs_t obs = {0};
     fan_observe_temp_locked(fan, sample, now_ms, binding_revision, kind, &obs);
-    bool valid = obs.valid;
+    /* A superseded sample says nothing about the new source. Leave the
+     * ordinary return in progress so its next microstep samples that source. */
+    if (obs.result == FAN_TEMP_SUPERSEDED && overlay_ordinary_auto_return(fan) &&
+        !fan->guard_active && !fan->fault && ts_power_policy_research_is_normal()) {
+        return ESP_OK;
+    }
+    bool valid = obs.result == FAN_TEMP_VALID;
     bool new_report = obs.new_report;
     int64_t sample_age_ms = obs.sample_age_ms;
     int64_t max_report_gap_ms = obs.max_report_gap_ms;

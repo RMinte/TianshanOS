@@ -301,8 +301,30 @@ static void nvs_close(nvs_handle_t h) { (void)h; }
 static bool ts_config_module_is_registered(int m) { (void)m; return false; }
 static esp_err_t ts_config_module_persist(int m) { (void)m; return ESP_OK; }
 
+static void bind_gpu(void)
+{
+    ts_temp_bound_var_t gpu = {.name = "gpu.tj", .weight = 1};
+    assert(ts_temp_bind_variables(&gpu, 1) == ESP_OK);
+}
+
+/* F11: change the binding after the temperature lock is released, before
+ * the caller takes the fan lock. Hand the original snapshot to the driver. */
+static bool host_rebind_after_read;
+static void host_read_auto_binding(ts_temp_auto_sample_t *sample)
+{
+    ts_temp_read_auto_binding(sample);
+    if (!host_rebind_after_read) return;
+    host_rebind_after_read = false;
+    assert(sample->result == TS_TEMP_AUTO_VALID);
+    assert(sample->binding_revision == ts_temp_auto_binding_revision());
+    bind_gpu();
+    assert(sample->binding_revision != ts_temp_auto_binding_revision());
+}
+
 static esp_err_t update_pwm(fan_instance_t *fan, uint8_t duty);
+#define ts_temp_read_auto_binding host_read_auto_binding
 #include "fan_core.inc"
+#undef ts_temp_read_auto_binding
 
 #define TS_API_ERR_INVALID_ARG 1
 #define TS_API_ERR_HARDWARE 9
@@ -1865,8 +1887,7 @@ static void check_source_return(bool returning, int floor, bool hot_next)
     assert(before == f->applied_raw && before > fan_duty_to_raw(f, floor));
     set_time_ms(122600);
     host_var_set_float("gpu.tj", 91, 122600);
-    ts_temp_bound_var_t gpu = {.name = "gpu.tj", .weight = 1};
-    assert(ts_temp_bind_variables(&gpu, 1) == ESP_OK);
+    bind_gpu();
     fan_pwm_ramp_callback(NULL);
     assert(!overlay_live(f) && f->overlay_config == config + 1);
     assert(f->guard_temperature == 910 && host_pwm_raw == before && f->applied_raw == before);
@@ -1899,8 +1920,7 @@ static void check_source_return(bool returning, int floor, bool hot_next)
 static void bind_gpu_on_write(void)
 {
     host_pwm_write_hook = NULL;
-    ts_temp_bound_var_t gpu = {.name = "gpu.tj", .weight = 1};
-    assert(ts_temp_bind_variables(&gpu, 1) == ESP_OK);
+    bind_gpu();
 }
 
 static void check_source_during_write(void)
@@ -1994,6 +2014,62 @@ static void check_source_on_return_finish(void)
     assert(0 && "return never reached the original 10% target");
 }
 
+enum handoff_stage { LEASE_ACTIVE, LEASE_RELEASED, SMART_SELECTED };
+enum gpu_input { GPU_HOT, GPU_COOL, GPU_MISSING, GPU_BUSY };
+
+static void check_source_after_read(enum handoff_stage stage, fan_obs_kind_t kind, enum gpu_input input)
+{
+    reset_env(80, 25);
+    step_1s(11000, 25, true);
+    set_time_ms(59100);
+    host_var_set_float("cpu.tj", 25, 59100);
+    ts_fan_overlay_command_t cmd = make_cmd(1, 80, 60500, 65000);
+    assert(ts_fan_target_lease_set(0, &cmd) == ESP_OK);
+    step_1s(60000, 25, true);
+    fan_instance_t *f = &s_fans[0];
+    assert(f->overlay.active.command.seq == 1 && f->applied_raw == 818);
+    if (stage != LEASE_ACTIVE) finish_lease(stage == LEASE_RELEASED ? RELEASE : TO_SMART, 60100);
+    int64_t first = f->overlay.restore_applied_ms;
+    assert(first == (stage == LEASE_ACTIVE ? 0 : 60100));
+    uint32_t config = f->overlay_config;
+    unsigned writes = host_pwm_writes;
+
+    set_time_ms(60200);
+    host_var_set_float("cpu.tj", 25, 60200);
+    int gpu_temp = input == GPU_HOT ? 96 : 45;
+    if (input != GPU_MISSING) host_var_set_float("gpu.tj", gpu_temp, 60200);
+    host_rebind_after_read = true;
+    if (kind == FAN_OBS_TICK) fan_update_callback(NULL);
+    else fan_pwm_ramp_callback(NULL);
+    assert(!host_rebind_after_read && !overlay_live(f) && f->overlay_config == config + 1);
+    assert(host_pwm_writes == writes && host_pwm_raw == 818 && f->applied_raw == 818);
+    assert(f->observed_binding_revision == ts_temp_auto_binding_revision() && !f->auto_input_ms);
+    ts_fan_overlay_status_t status;
+    assert(ts_fan_target_lease_status(0, &status) == ESP_OK);
+    assert(!status.temp_stale && !status.ramp_active && fan_needs_microstep(f));
+    assert(status.restore_pending && status.ordinary_auto_return && !status.restored_ms);
+    assert(status.restore_outcome == FAN_RESTORE_IN_PROGRESS && status.restore_applied_ms == first);
+
+    /* Lock contention returns revision zero, not another superseded sample. */
+    if (input == GPU_BUSY) assert(pthread_mutex_lock(&s_temp_mux) == 0);
+    step_200ms(60400, 25, false);
+    if (input == GPU_BUSY) assert(pthread_mutex_unlock(&s_temp_mux) == 0);
+    assert(f->overlay_config == config + 1);
+    if (input == GPU_MISSING || input == GPU_BUSY) {
+        /* No usable report from the new binding and no grace from the old one. */
+        assert(f->temp_stale && host_pwm_raw == 255 && !f->overlay.restore_pending);
+    } else if (input == GPU_HOT) {
+        assert(f->guard_active && host_pwm_raw == FAN_PWM_MAX_RAW && !f->overlay.restore_pending);
+    } else {
+        assert(!f->temp_stale && host_pwm_writes == writes && overlay_ordinary_auto_return(f));
+        int64_t tick = 60000 + CONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS;
+        set_time_ms(tick);
+        host_var_set_float("gpu.tj", gpu_temp, tick);
+        fan_update_callback(NULL);
+        assert(f->control_temperature == gpu_temp * 10 && !f->temp_stale);
+    }
+}
+
 static void test_F11_source_handoff(void)
 {
     for (int returning = 0; returning <= 1; ++returning) {
@@ -2006,7 +2082,14 @@ static void test_F11_source_handoff(void)
     check_source_on_return_start(false);
     check_source_on_return_start(true);
     check_source_on_return_finish();
-    puts("PASS F11: source changes during TTI and AUTO first, held and last writes");
+    check_source_after_read(LEASE_ACTIVE, FAN_OBS_MICROSTEP, GPU_HOT);
+    check_source_after_read(LEASE_RELEASED, FAN_OBS_MICROSTEP, GPU_HOT);
+    check_source_after_read(SMART_SELECTED, FAN_OBS_MICROSTEP, GPU_HOT);
+    check_source_after_read(LEASE_RELEASED, FAN_OBS_MICROSTEP, GPU_COOL);
+    check_source_after_read(LEASE_RELEASED, FAN_OBS_MICROSTEP, GPU_MISSING);
+    check_source_after_read(LEASE_RELEASED, FAN_OBS_MICROSTEP, GPU_BUSY);
+    check_source_after_read(LEASE_RELEASED, FAN_OBS_TICK, GPU_HOT);
+    puts("PASS F11: source changes before/after sampling and during TTI and AUTO writes");
 }
 
 int main(void) {
