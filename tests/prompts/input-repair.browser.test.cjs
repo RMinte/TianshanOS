@@ -916,3 +916,49 @@ for (const pending of [false,true]) {
         assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[0])), pending ? ['fan.mode'] : []);
     }));
 }
+
+test('fan flow: cancelled curve changes stay out of the confirmed summary', () => fanFlow(async page => {
+    await page.evaluate(async () => {
+        const data = fanFrame();
+        data.fans[0].mode = 'curve';
+        updateFanInfo(data);
+        await showFanCurveModal(0);
+    });
+    const duty = page.locator('#fan-curve-points input').nth(1);
+    await duty.fill('80');
+    await duty.press('Tab');
+    await page.evaluate(() => { closeFanCurveModal(); updateFanInfo(fanLatestTempData,false,null,true); });
+    assert.match(await page.locator('.fan-curve-nodes-text').innerText(), /30°→10%/);
+    assert.deepEqual(await page.evaluate(() => fanWrites), []);
+}));
+
+test('fan flow: older summary cannot undo a curve save, no extra config read', () => fanFlow(async page => {
+    await page.evaluate(() => {
+        const data = fanFrame();
+        data.fans[0].mode = 'curve';
+        api.fanStatus = async () => ({code:0,data:structuredClone(data)});
+        const original = api.call;
+        window.configReads = 0;
+        api.call = async (op, params) => {
+            if (op === 'fan.curve') {
+                fanWrites.push([op, structuredClone(params)]);
+                return {code:0,data:{applied:true,persisted:true}};
+            }
+            if (op === 'fan.config' && ++window.configReads === 1)
+                return new Promise(resolve => { window.oldSummary = () => resolve({code:0,data:{curve:[{temp:30,duty:20},{temp:60,duty:40}]}}); });
+            return original(op,params);
+        };
+        updateFanInfo(data);
+    });
+    assert.equal(await page.locator('.fan-curve-nodes-text').textContent(), '');
+    await page.evaluate(() => showFanCurveModal(0));
+    await page.waitForFunction(() => fanCurveModalOwner.phase === 'ready');
+    await page.evaluate(async () => {
+        fanCurveConfig.curve = [{temp:50.09,duty:90},{temp:40.09,duty:20}];
+        await applyFanCurve();
+        oldSummary();
+    });
+    assert.equal(await page.locator('.fan-curve-nodes-text').textContent(), '40°→20% 50°→90%');
+    assert.equal(await page.evaluate(() => configReads), 2);
+    assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[0])), ['fan.curve','fan.mode']);
+}));

@@ -1372,7 +1372,7 @@ async function loadSystemPage() {
                         <span class="t-section">${t('fan.title')}</span>
                         <div class="acts">
                             <span class="btn-group sm">
-                                <button type="button" class="btn sm icon reveal fan-refresh-btn" onclick="refreshFans()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
+                                <button type="button" class="btn sm icon reveal fan-refresh-btn" onclick="refreshFans(true)" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                                 <button type="button" class="btn sm icon reveal fan-settings-btn" onclick="showFanSettingsModal()" aria-label="${t('fanPage.settings')}"><svg class="i"><use href="#ri-settings-line"/></svg>${revealLbl(t('fanPage.settings'))}</button>
                             </span>
                         </div>
@@ -2101,6 +2101,7 @@ function clearFanSnapshots() {
 function disposeFanPanel() {
     clearFanSnapshots();
     fanStatusRead = null;
+    fanLoadedCurves.clear();
 }
 
 function getKnownFanSnapshot(id) {
@@ -2681,19 +2682,20 @@ function scheduleFanHorizonExpiry() {
     if (next < Infinity) fanHorizonTimer = setTimeout(scheduleFanHorizonExpiry, Math.ceil(next * 1000));
 }
 
-function ensureFanCurveSummaryLoaded(fanId) {
-    if (fanLoadedCurves.has(fanId)) return;
-    fanLoadedCurves.set(fanId, null); // in-flight sentinel
-    api.call('fan.config', { id: fanId }, 'GET').then(r => {
-        if (r?.code === 0 && Array.isArray(r.data?.curve) && r.data.curve.length >= 2) {
-            fanLoadedCurves.set(fanId, r.data.curve);
-            if (fanLatestTempData && document.getElementById('fans-grid')) {
-                updateFanInfo(fanLatestTempData, false, null, true);
-            }
-        } else {
-            fanLoadedCurves.delete(fanId);
-        }
-    }).catch(() => { fanLoadedCurves.delete(fanId); });
+async function ensureFanCurveSummaryLoaded(fanId, refresh = false) {
+    const previous = fanLoadedCurves.get(fanId);
+    if (previous && !refresh) return;
+    // Only the read that still owns this entry can publish or remove it.
+    const entry = { curve: previous?.curve };
+    fanLoadedCurves.set(fanId, entry);
+    try {
+        const r = await api.call('fan.config', { id: fanId }, 'GET');
+        if (fanLoadedCurves.get(fanId) !== entry) return;
+        entry.curve = requireApiSuccess(r, 'fan.config').data.curve;
+        if (fanLatestTempData) updateFanInfo(fanLatestTempData, false, null, true);
+    } catch {
+        if (fanLoadedCurves.get(fanId) === entry && !entry.curve) fanLoadedCurves.delete(fanId);
+    }
 }
 
 function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = false) {
@@ -2720,6 +2722,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
             if (!presentIds.has(id)) {
                 fanAcceptedFans.delete(id);
                 endFanEdit(id);
+                fanLoadedCurves.delete(id);
                 fanHorizonClock.delete(id);
             }
         }
@@ -2737,6 +2740,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
                 continue;
             }
             if (dashboard) fanStatusRead?.skipFans.add(f.id);
+            if (f.mode === 'curve' && fanAcceptedFans.get(f.id)?.mode !== 'curve') void ensureFanCurveSummaryLoaded(f.id);
             fanAcceptedFans.set(f.id, f);
             if (f.tti_state === 'active' &&
                 Array.isArray(f.tti_horizon) && f.tti_horizon.length >= 2 &&
@@ -2890,8 +2894,7 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
     let paneHtml = '';
     if (uiMode === 'manual') {
         const subFixed = manualSub === 'fixed';
-        if (!subFixed) ensureFanCurveSummaryLoaded(fan.id);
-        const curvePts = fanLoadedCurves.get(fan.id) || fanCurveConfig.curve;
+        const curvePts = fanLoadedCurves.get(fan.id)?.curve;
         const curTempNum = Number.isFinite(fan.temperature) ? fan.temperature : (Number.isFinite(data?.temperature) ? data.temperature : NaN);
         const mappedDuty = calcMiniCurveDuty(curvePts, curTempNum);
         const nodesText = Array.isArray(curvePts) ? curvePts.map(p => `${p.temp}°→${p.duty}%`).join(' ') : '';
@@ -3350,7 +3353,7 @@ function markFanOutputsUnknown(id = null) {
     }
 }
 
-async function refreshFans() {
+async function refreshFans(refreshCurves = false) {
     const pageCurrent = capturePageValidity();
     const container = document.getElementById('fans-grid');
     if (!container) return;
@@ -3371,6 +3374,11 @@ async function refreshFans() {
         else fanModeChanges.set(id, 'unconfirmed');
     }
     if (!pageCurrent() || document.getElementById('fans-grid') !== container) return;
+    if (refreshCurves) {
+        for (const [id, fan] of fanAcceptedFans) {
+            if (fan.mode === 'curve') void ensureFanCurveSummaryLoaded(id, true);
+        }
+    }
     // After a push, retain its membership and common temperature. A read may
     // still own the mode confirmation of another fan in the same response.
     if (read.hasDashboard) {
@@ -3524,8 +3532,8 @@ async function loadFanCurveConfig(owner, fanId) {
         }
         const cfg = result.data;
         if (cfg.curve && cfg.curve.length >= 2) {
-            fanCurveConfig.curve = cfg.curve;
-            fanLoadedCurves.set(fanId, cfg.curve);
+            fanCurveConfig.curve = cfg.curve.map(point => ({...point}));
+            fanLoadedCurves.set(fanId, {curve: cfg.curve});
         }
         if (typeof cfg.hysteresis === 'number') fanCurveConfig.hysteresis = cfg.hysteresis;
         if (typeof cfg.min_interval === 'number') fanCurveConfig.minInterval = cfg.min_interval;
@@ -4338,8 +4346,12 @@ async function applyFanCurve() {
             curve: sortedCurve
         }, 'POST');
 
+        if (curveResult.code === 0 || curveResult.data?.applied) {
+            // fan.curve stores signed tenths of a degree, truncating toward zero.
+            for (const point of sortedCurve) point.temp = Math.trunc(point.temp * 10) / 10;
+            fanLoadedCurves.set(fanId, {curve: sortedCurve});
+        }
         requireApiSuccess(curveResult, 'fan.curve');
-        fanLoadedCurves.set(fanId, sortedCurve);
         fanManualSubModes.set(fanId, 'curve');
 
         // 2. 切换到曲线模式
