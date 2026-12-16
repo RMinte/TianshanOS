@@ -4346,7 +4346,13 @@ async function applyFanCurve() {
             curve: sortedCurve
         }, 'POST');
 
-        if (curveResult.code === 0 || curveResult.data?.applied) {
+        const applied = curveResult.data?.applied;
+        if (applied === false) {
+            // PWM can fail after the driver has already installed new runtime nodes.
+            fanLoadedCurves.delete(fanId);
+            if (fanLatestTempData) updateFanInfo(fanLatestTempData, false, null, true);
+            void ensureFanCurveSummaryLoaded(fanId);
+        } else if (curveResult.code === 0 || applied) {
             // fan.curve stores signed tenths of a degree, truncating toward zero.
             for (const point of sortedCurve) point.temp = Math.trunc(point.temp * 10) / 10;
             fanLoadedCurves.set(fanId, {curve: sortedCurve});

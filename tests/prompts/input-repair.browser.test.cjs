@@ -962,3 +962,46 @@ test('fan flow: older summary cannot undo a curve save, no extra config read', (
     assert.equal(await page.evaluate(() => configReads), 2);
     assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[0])), ['fan.curve','fan.mode']);
 }));
+
+test('fan flow: failed curve PWM reads the runtime nodes without retrying or switching mode', () => fanFlow(async page => {
+    await page.evaluate(async () => {
+        const data = fanFrame(30);
+        Object.assign(data.fans[0], {mode:'curve', temperature:40});
+        const old = [{temp:30,duty:20},{temp:50,duty:40}];
+        window.runtimeRead = Promise.withResolvers();
+        window.callsAfterSubmit = [];
+        let submitted = false;
+        api.call = async (op, params) => {
+            if (op === 'fan.curve') submitted = true;
+            if (submitted) callsAfterSubmit.push([op, params.id]);
+            if (op === 'fan.config') return submitted ? runtimeRead.promise : {code:0,data:{curve:structuredClone(old)}};
+            return {code:9,error:'Failed to set fan curve',data:{id:0,applied:false,persisted:false}};
+        };
+        updateFanInfo(data);
+        await showFanCurveModal(0);
+    });
+    await page.waitForFunction(() => fanCurveModalOwner.phase === 'ready');
+    const points = page.locator('#fan-curve-points input');
+    await points.nth(1).fill('80');
+    await points.nth(3).fill('88');
+    await points.nth(3).press('Tab');
+    await page.evaluate(() => applyFanCurve());
+    assert.deepEqual(await page.evaluate(() => callsAfterSubmit), [['fan.curve',0],['fan.config',0]]);
+    assert.equal(await page.locator('#fan-curve-modal').count(), 1);
+    assert.equal(await page.locator('.fan-curve-nodes-text').textContent(), '');
+    assert.equal(await page.locator('.fan-speed-num').textContent(), '30');
+    await page.evaluate(() => {
+        closeFanCurveModal();
+        runtimeRead.resolve({code:0,data:{curve:[{temp:30,duty:80},{temp:50,duty:88}]}});
+    });
+    await page.waitForFunction(() => document.querySelector('.fan-curve-summary-duty b')?.textContent === '84%');
+    assert.equal(await page.locator('.fan-speed-num').textContent(), '30');
+    await page.evaluate(() => {
+        const frame = fanFrame(84);
+        Object.assign(frame.fans[0], {mode:'curve',temperature:40});
+        updateFanInfo(frame, true);
+    });
+    assert.equal(await page.locator('.fan-speed-num').textContent(), '84');
+    assert.equal(await page.locator('.fan-curve-summary-duty b').textContent(), '84%');
+    assert.deepEqual(await page.evaluate(() => callsAfterSubmit), [['fan.curve',0],['fan.config',0]]);
+}));
