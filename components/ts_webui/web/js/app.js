@@ -1408,6 +1408,7 @@ async function loadSystemPage() {
 
     mountPageModals(content);
     syncSysOtaBadge();
+    if (typeof router !== 'undefined') router.navigation?.onDispose(disposeFanPanel);
 
     // 初始加载（不含快捷操作，避免 ssh.commands.list 慢响应阻塞）
     await refreshSystemPageOnce();
@@ -2074,11 +2075,27 @@ const fanManualSubModes = new Map();
 const fanLoadedCurves = new Map();
 const fanZeroConfirmPending = new Set();
 const fanHorizonClock = new Map();
+const TTI_HORIZON_MAX_AGE_S = 15;
+let fanHorizonTimer;
 const fanAcceptedFans = new Map();
 let fanAcceptedOrder = [];
 let fanAcceptedMeta = null;
 let fanLatestTempData = null;
 let fanStatusRead = null;
+
+function clearFanSnapshots() {
+    clearTimeout(fanHorizonTimer);
+    fanHorizonClock.clear();
+    fanAcceptedFans.clear();
+    fanAcceptedOrder = [];
+    fanAcceptedMeta = fanLatestTempData = null;
+    fanSpeedDrafts.clear();
+}
+
+function disposeFanPanel() {
+    clearFanSnapshots();
+    fanStatusRead = null;
+}
 
 function getKnownFanSnapshot(id) {
     const snap = fanAcceptedFans.get(id);
@@ -2266,7 +2283,6 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
     const curEff = lastValid.eff;
 
     // 校验 TTI 未来视窗轨迹（最多截到 180s / +3m；超时 >= 15s 仅隐藏轨迹，绝不篡改底层状态）
-    const TTI_HORIZON_MAX_AGE_S = 15;
     let ttiFuturePts = null;
     let ttiHorizonMaxS = 0;
     if (ttiHorizonOpts && Array.isArray(ttiHorizonOpts.points) && ttiHorizonOpts.points.length >= 2 && !isStale) {
@@ -2637,6 +2653,28 @@ function resolveTtiHorizon(fan, ttiView, curDuty) {
     return { points: fan.tti_horizon, age_s: ageS, cur_duty: curDuty };
 }
 
+// A deadline changes only the chart, including while mode confirmation holds the card.
+function scheduleFanHorizonExpiry() {
+    clearTimeout(fanHorizonTimer);
+    let next = Infinity;
+    for (const [id, clock] of fanHorizonClock) {
+        if (clock.expired) continue;
+        const fan = fanAcceptedFans.get(id);
+        const remaining = TTI_HORIZON_MAX_AGE_S - computeEffectiveHorizonAgeS(fan);
+        if (remaining > 0) {
+            next = Math.min(next, remaining);
+            continue;
+        }
+        clock.expired = true;
+        const card = document.querySelector(`#fans-grid .fan-card[data-fan-id="${id}"]`);
+        const plot = card?.querySelector('.fan-plot[data-chart-kind="tti"]');
+        if (!plot) continue;
+        plot.outerHTML = renderFanThermalSvg(fan, fanThermalHistory.get(id), false, null, fanAcceptedMeta.temp_manual === true);
+        for (const item of card.querySelectorAll('.fan-legend [data-tti-forecast]')) item.remove();
+    }
+    if (next < Infinity) fanHorizonTimer = setTimeout(scheduleFanHorizonExpiry, Math.ceil(next * 1000));
+}
+
 function ensureFanCurveSummaryLoaded(fanId) {
     if (fanLoadedCurves.has(fanId)) return;
     fanLoadedCurves.set(fanId, null); // in-flight sentinel
@@ -2667,6 +2705,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
     const skippedIds = new Set();
 
     if (!isLocalRedraw) {
+        if (dashboard && fanStatusRead) fanStatusRead.hasDashboard = true;
         const { fans: _ignoredFans, ...meta } = data;
         fanAcceptedMeta = meta;
         fanAcceptedOrder = data.fans.map(f => f.id);
@@ -2691,6 +2730,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
                 }
                 continue;
             }
+            if (dashboard) fanStatusRead?.skipFans.add(f.id);
             fanAcceptedFans.set(f.id, f);
             if (f.tti_state === 'active' &&
                 Array.isArray(f.tti_horizon) && f.tti_horizon.length >= 2 &&
@@ -2702,6 +2742,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
             recordFanThermalSample(f, data);
         }
         fanLatestTempData = rebuildFanLatestTempData();
+        scheduleFanHorizonExpiry();
     }
 
     const renderData = isLocalRedraw ? data : (fanLatestTempData || data);
@@ -2808,7 +2849,7 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
 
     if (uiMode !== 'tti' || !ttiView.live) fanHorizonClock.delete(fan.id);
     const ttiHorizon = (uiMode === 'tti' && ttiView.live) ? resolveTtiHorizon(fan, ttiView, known ? fan.duty : null) : null;
-    const ttiHasFreshCurve = Boolean(ttiHorizon && Array.isArray(ttiHorizon.points) && ttiHorizon.points.length >= 2 && Number.isFinite(ttiHorizon.age_s) && ttiHorizon.age_s >= 0 && ttiHorizon.age_s < 15);
+    const ttiHasFreshCurve = ttiHorizon && ttiHorizon.age_s < TTI_HORIZON_MAX_AGE_S;
     // TTI 协同中但轨迹过期：只隐藏过期曲线，绝不回退 Smart +45s 假预测；Smart 或 TTI 非协同态且无告警/未过温源期：画 +45s 橙色预测
     const showSmartPred = (uiMode === 'smart' || (uiMode === 'tti' && !ttiView.live)) && !fan.temp_stale && typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature);
     const plotHtml = thermalHist ? renderFanThermalSvg(fan, thermalHist, showSmartPred, ttiHorizon, isManualTemp) : '';
@@ -2816,7 +2857,7 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
     const isZh = activeLang.startsWith('zh');
     let legendItems = `<span class="fan-legend-item"><i class="fan-legend-line"></i>${t('fanPage.tempSourceLabel')}</span>`;
     if (ttiHasFreshCurve) {
-        legendItems += `<span class="fan-legend-item"><i class="fan-legend-line pred"></i>${t('fanPage.legendPredShort')}</span><span class="fan-legend-item"><i class="fan-legend-step"></i>${t('fanPage.legendPlannedFan')}</span>`;
+        legendItems += `<span class="fan-legend-item" data-tti-forecast><i class="fan-legend-line pred"></i>${t('fanPage.legendPredShort')}</span><span class="fan-legend-item" data-tti-forecast><i class="fan-legend-step"></i>${t('fanPage.legendPlannedFan')}</span>`;
     } else if (showSmartPred) {
         legendItems += `<span class="fan-legend-item"><i class="fan-legend-line pred"></i>${isZh ? '+45s 预测' : '+45s Pred'}</span>`;
     }
@@ -3251,12 +3292,7 @@ function markFanOutputsUnknown(id = null) {
     const cards = Array.from(container.querySelectorAll('.fan-card'));
     if (id === null) {
         const prevMap = new Map(fanAcceptedFans);
-        fanLatestTempData = null;
-        fanAcceptedMeta = null;
-        fanAcceptedOrder = [];
-        fanAcceptedFans.clear();
-        fanSpeedDrafts.clear();
-        fanHorizonClock.clear();
+        clearFanSnapshots();
         if (!cards.length) {
             container.innerHTML = `<p class="t-note">${t('fan.statusUnavailable')}</p>`;
             return;
@@ -3321,7 +3357,21 @@ async function refreshFans() {
         if (Array.isArray(data?.fans)) fanModeChanges.delete(id);
         else fanModeChanges.set(id, 'unconfirmed');
     }
-    if (pageCurrent() && document.getElementById('fans-grid') === container) updateFanInfo(data, false, read.skipFans);
+    if (!pageCurrent() || document.getElementById('fans-grid') !== container) return;
+    // After a push, retain its membership and common temperature. A read may
+    // still own the mode confirmation of another fan in the same response.
+    if (read.hasDashboard) {
+        const ids = fanAcceptedOrder.filter(id => !read.skipFans.has(id));
+        if (!ids.length) return;
+        if (!Array.isArray(data?.fans)) {
+            ids.forEach(id => markFanOutputsUnknown(id));
+            return;
+        }
+        const reply = new Map(data.fans.map(f => [f.id, f]));
+        const fans = fanAcceptedOrder.map(id => read.skipFans.has(id) ? fanAcceptedFans.get(id) : reply.get(id)).filter(Boolean);
+        data = {...fanAcceptedMeta, fans};
+    }
+    updateFanInfo(data, false, read.skipFans);
 }
 
 /*===========================================================================*/

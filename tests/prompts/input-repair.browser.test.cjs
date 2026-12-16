@@ -767,3 +767,71 @@ test('manual fan touch blur commits once and tapping TTI discards the next draft
         assert.deepEqual(f.errors, []);
     } finally { await f.context.close(); }
 });
+
+async function fanFlow(run) {
+    const f = await fixture();
+    try {
+        const input = await manualFan(f.page);
+        await run(f.page, input);
+        assert.deepEqual(f.errors, []);
+    } finally { await f.context.close(); }
+}
+
+test('fan flow: old HTTP may confirm one mode without rolling back another fan or the temperature', () => fanFlow(async page => {
+    const values = await page.evaluate(async () => {
+        const second = duty => ({id:1, mode:'manual', enabled:true, duty, requested_duty:duty});
+        const old = fanFrame();
+        old.fans.push(second(33));
+        updateFanInfo(old);
+        const reply = structuredClone(old);
+        reply.fans[0].mode = 'auto';
+        const read = Promise.withResolvers();
+        const started = Promise.withResolvers();
+        api.fanStatus = () => { started.resolve(); return read.promise; };
+        const change = writeFanMode(0,'auto',false);
+        await started.promise;
+        updateFanInfo({...reply,temp_manual:true,temperature:75,fans:[reply.fans[0],second(62)]},true);
+        read.resolve({code:0,data:reply});
+        await change;
+        return [document.querySelector('.fan-card').dataset.uiMode,
+            document.querySelector('[data-fan-id="1"] .fan-speed-num').textContent,
+            document.querySelector('.fan-test-pill')?.textContent.includes('75.0')];
+    });
+    assert.deepEqual(values, ['smart','62',true]);
+}));
+
+test('fan flow: a failed late HTTP refresh cannot clear an accepted dashboard frame', () => fanFlow(async page => {
+    await page.evaluate(async () => {
+        let release;
+        api.fanStatus = () => new Promise(resolve => { release = () => resolve({code:9}); });
+        const read = refreshFans();
+        updateFanInfo(fanFrame(62),true);
+        release();
+        await read;
+    });
+    assert.equal(await page.locator('.fan-speed-num').textContent(), '62');
+}));
+
+for (const pending of [false,true]) {
+    test('fan flow: TTI expires without a frame even during mode confirmation, pending=' + pending, () => fanFlow(async page => {
+        await page.clock.install();
+        await page.evaluate(async pending => {
+            const d = fanFrame(45);
+            Object.assign(d.fans[0], {mode:'auto',tti_enabled:true,tti_state:'active',tti_target_duty:70,
+                horizon_age_s:14,tti_horizon:[[20,47,55],[60,50,70]]});
+            updateFanInfo(d);
+            if (pending) {
+                api.fanStatus = () => new Promise(resolve => { window.reply = resolve; });
+                void writeFanMode(0,'auto',false);
+            }
+        },pending);
+        const plot = page.locator('.fan-plot');
+        assert.equal(await plot.getAttribute('data-chart-kind'), 'tti');
+        await page.clock.fastForward(1200);
+        assert.equal(await plot.getAttribute('data-chart-kind'), 'measured');
+        assert.equal(await page.locator('.fan-legend-item').count(), 1);
+        assert.equal(await page.locator('.tti-dot.active').count(), 1);
+        assert.match(await page.locator('.fan-target-cue').textContent(), /70%/);
+        assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[0])), pending ? ['fan.mode'] : []);
+    }));
+}
