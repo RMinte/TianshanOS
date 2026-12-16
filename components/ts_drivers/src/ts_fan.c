@@ -848,7 +848,7 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
 
     bool was_stale = fan->temp_stale;
     bool was_guard = fan->guard_active;
-    bool recovered_from_stale = fan->auto_state == TS_FAN_AUTO_STATE_STALE;
+    bool was_in_stale_state = fan->auto_state == TS_FAN_AUTO_STATE_STALE;
     uint8_t old_duty = auto_policy_duty(fan);
     fan_temp_obs_t obs = {0};
     fan_observe_temp_locked(fan, sample, now_ms, binding_revision, kind, &obs);
@@ -884,17 +884,15 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
     if (fan->guard_active) return fan_commit_guard(fan, sample, now_ms);
 
     if (!valid) {
-        int64_t last_age_ms = now_ms - fan->auto_input_ms;
+        clear_auto_learning_window(fan);
         bool brief_return_gap = !fan->overlay.active.command.seq &&
                                 fan->overlay.restore_pending &&
-                                !recovered_from_stale &&
                                 auto_can_hold_brief_return_gap(fan, now_ms);
         if (brief_return_gap) {
             /* Transient missing sample (< 6 s) during AUTO return: hold confirmed
              * output and keep ramp paused without writing lower background target. */
             fan->pwm_ramp_calc_us = now_us;
             if (!ramp_only) fan->last_auto_update_ms = now_ms;
-            clear_auto_learning_window(fan);
             return ESP_OK;
         }
         bool lease_owned = overlay_live(fan) || fan->overlay.restore_pending;
@@ -902,15 +900,14 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
         else fan->pwm_ramp_calc_us = now_us;
         overlay_end(fan, "temperature_unusable");
         if (!ramp_only || lease_owned) fan->last_auto_update_ms = now_ms;
-        clear_auto_learning_window(fan);
-        if (s_auto_temp_enabled && fan->duty_valid && !recovered_from_stale &&
-            fan->auto_input_ms > 0 && last_age_ms >= 0 && last_age_ms < TS_TEMP_AUTO_STALE_MS) {
+        if (s_auto_temp_enabled && fan->duty_valid && !was_in_stale_state &&
+            auto_report_in_window(fan, now_ms)) {
             return ESP_OK;
         }
-        if (!recovered_from_stale) {
+        if (!was_in_stale_state) {
             TS_LOGI(TAG, "AUTO fallback t=%lld binding=%lu read=%d last_report=%lld last_age=%lld duty=%u target=%u",
                     (long long)now_ms, (unsigned long)binding_revision, sample->result,
-                    (long long)fan->auto_input_ms, fan->auto_input_ms > 0 ? (long long)last_age_ms : -1LL,
+                    (long long)fan->auto_input_ms, fan->auto_input_ms > 0 ? (long long)(now_ms - fan->auto_input_ms) : -1LL,
                     fan->current_duty, FAN_AUTO_STALE_DUTY);
         }
         fan->safety_temp_stale = true;
@@ -1005,11 +1002,11 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
     bool allow_down = (guard_temp <= FAN_AUTO_GUARD_RELEASE_TEMP) && policy_allow_down;
     fan->auto_allow_down = policy_allow_down;
     uint8_t bounded_old = apply_duty_limits(fan, old_duty);
-    if (target < bounded_old && !allow_down && !recovered_from_stale) {
+    if (target < bounded_old && !allow_down && !was_in_stale_state) {
         target = bounded_old;
     }
 
-    if (recovered_from_stale && target < old_duty) {
+    if (was_in_stale_state && target < old_duty) {
         fan->auto_fall_credit = 0.0f;
         fan->last_auto_update_ms = now_ms;
     } else {
@@ -1021,7 +1018,7 @@ static esp_err_t apply_adaptive_auto(fan_instance_t *fan, const ts_temp_auto_sam
         fan->pwm_ramp_goal < fan->applied_raw)
         cancel_pwm_ramp(fan);
     bool native_immediate = fan->auto_state == TS_FAN_AUTO_STATE_GUARD ||
-                            recovered_from_stale || fan->auto_resume_pending ||
+                            was_in_stale_state || fan->auto_resume_pending ||
                             (native_auto_write && fan_output_out_of_bounds(fan));
     fan->auto_ramp_slope_valid = slope_valid;
     esp_err_t ret = overlay_commit(fan, sample, target, now_ms, kind, native_immediate);

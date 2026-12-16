@@ -350,6 +350,12 @@ static bool auto_input_busy(const ts_temp_auto_sample_t *sample)
            sample->result == TS_TEMP_AUTO_VARIABLE_BUSY;
 }
 
+static bool auto_report_in_window(const fan_instance_t *f, int64_t now)
+{
+    return f->auto_input_ms > 0 && now >= f->auto_input_ms &&
+           now - f->auto_input_ms < TS_TEMP_AUTO_STALE_MS;
+}
+
 /* A busy read adds no evidence. Only the existing, same-binding report may
  * cover a held output, and only until its original deadline. */
 static bool auto_can_hold_busy(const fan_instance_t *f,
@@ -362,8 +368,7 @@ static bool auto_can_hold_busy(const fan_instance_t *f,
            ts_power_policy_research_is_normal() &&
            f->auto_binding_revision == binding &&
            (sample->result == TS_TEMP_AUTO_SOURCE_BUSY || sample->binding_revision == binding) &&
-           f->auto_input_ms > 0 && now >= f->auto_input_ms &&
-           now - f->auto_input_ms < TS_TEMP_AUTO_STALE_MS;
+           auto_report_in_window(f, now);
 }
 
 /* During AUTO handback, a transient single missing sample (< 6 s since last valid
@@ -376,8 +381,7 @@ static bool auto_can_hold_brief_return_gap(const fan_instance_t *f, int64_t now)
            f->auto_state != TS_FAN_AUTO_STATE_STALE && !f->guard_active &&
            ts_power_policy_research_is_normal() &&
            f->auto_binding_revision == binding &&
-           f->auto_input_ms > 0 && now >= f->auto_input_ms &&
-           now - f->auto_input_ms < TS_TEMP_AUTO_STALE_MS;
+           auto_report_in_window(f, now);
 }
 
 static void overlay_tick(fan_instance_t *f, const ts_temp_auto_sample_t *sample, int64_t now)
