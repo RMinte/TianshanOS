@@ -87,17 +87,18 @@ const CHECK = () => {
   return out;
 };
 
-// 4) jump：风扇卡在 手动 / 关闭 / 曲线 / 智能（无遥测、带满遥测）之间切换时，状态标签、大数字、模式按钮、滑块、测试行的位置必须不变（否则切换时界面会「一跳一跳」）
+// 4) jump：风扇卡在 手动 / 曲线 / 智能 / TTI 之间切换时，大数字、模式按钮、底栏位置必须稳定不变
 const JUMP = `(async () => {
   const mk = m => ({ temperature: 41.5, temp_valid: true, fans: [m] });
   const cases = {
-    manual: { id: 0, mode: 'manual', duty: 19, target_duty: 19, rpm: 0 },
-    off: { id: 0, mode: 'off', duty: 0, target_duty: 0, rpm: 0 },
-    curve: { id: 0, mode: 'curve', duty: 35, target_duty: 35, rpm: 1500 },
-    smart: { id: 0, mode: 'auto', duty: 40, target_duty: 40, rpm: 1800, auto_state: 'baseline' },
-    smartFull: { id: 0, mode: 'auto', duty: 62, target_duty: 62, rpm: 3120, auto_state: 'active', guard_temperature: 44, predicted_temperature: 43.2, slope_c_per_min: 0.8 },
+    manual: { id: 0, mode: 'manual', duty: 19, duty_valid: true, requested_duty: 19, target_duty: 19, rpm: 0, tti_capable: true, tti_enabled: false },
+    off: { id: 0, mode: 'off', duty: 0, duty_valid: true, requested_duty: 0, target_duty: 0, rpm: 0, tti_capable: true, tti_enabled: false },
+    curve: { id: 0, mode: 'curve', duty: 35, duty_valid: true, target_duty: 35, rpm: 1500, tti_capable: true, tti_enabled: false },
+    smart: { id: 0, mode: 'auto', duty: 40, duty_valid: true, target_duty: 40, rpm: 1800, auto_state: 'active', predicted_temperature: 43.2, tti_capable: true, tti_enabled: false, tti_state: 'disabled' },
+    ttiActive: { id: 0, mode: 'auto', duty: 30, duty_valid: true, target_duty: 15, rpm: 1400, tti_capable: true, tti_enabled: true, tti_state: 'active', tti_target_duty: 70, tti_horizon: [[5,42.5,40],[20,44.0,55],[90,46.0,70],[180,43.5,45]], horizon_age_s: 1 },
+    ttiStandby: { id: 0, mode: 'auto', duty: 30, duty_valid: true, target_duty: 30, predicted_temperature: 42.0, tti_capable: true, tti_enabled: true, tti_state: 'standby' },
   };
-  const sels = { state: '.fan-card .fan-head .state', big: '.fan-card .fan-big', seg: '.fan-card .seg', slider: '.fan-card .slrow', test: '.fan-test' };
+  const sels = { big: '.fan-card .fan-big', seg: '.fan-card .seg', pane: '.fan-card .fan-mode-pane' };
   const pos = {};
   for (const [name, c] of Object.entries(cases)) {
     updateFanInfo(mk(c)); await new Promise(r => setTimeout(r, 60));

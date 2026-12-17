@@ -505,11 +505,14 @@ for (const language of ['zh-CN', 'en-US']) {
         });
     });
     test(`${language}: minimal partition response is not sent to full card rendering`, async () => {
-        await otaPage(language, 'manual-public-view', async ({page, state}) => {
-            const errors=[];page.on('pageerror', error=>errors.push(error.message));
-            await page.route('**/api/v1/ota/partitions', route => route.fulfill({json:{code:0,data:{running:{label:'ota_0',version:state.running.version,project:'TianShanOS'}}}}));
-            await page.evaluate(() => {document.getElementById('ota-partitions').innerHTML='';return loadOtaData();});
-            assert.equal(await page.locator('#ota-partitions .partition-card').count(),0);assert.deepEqual(errors,[]);
+        const running = {label:'ota_0', version:'0.6.1+old', project:'TianShanOS'};
+        await kit.withPage(language, call => {
+            if (call.endpoint === 'ota/partitions') return {code:0, data:{running}};
+        }, async ({page, calls}) => {
+            await page.evaluate(() => loadOtaPage());
+            assert.equal(calls.filter(c => c.endpoint === 'ota/partitions').length, 1);
+            assert.ok(calls.some(c => c.endpoint === 'ota/progress'), 'page load continued past partition rendering');
+            assert.equal(await page.locator('#ota-partitions .partition-card').count(), 0);
         });
     });
 }

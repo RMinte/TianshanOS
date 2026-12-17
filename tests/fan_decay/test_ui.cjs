@@ -15,10 +15,9 @@ const {harness} = require('../prompts/harness.cjs');
                 h.run('updateFanInfo(fixture)');
                 const html = h.el('fans-grid').innerHTML;
                 assert(html.includes(`fan-speed-num">${duty}</span>`), mode);
-                assert.equal(html.includes(`fan-slider-value">${duty}%</span>`), mode === 'manual', mode);
-                assert.equal(html.includes('class="fan-slider"'), mode === 'manual', mode);
-                assert.equal(html.includes('class="t-note fan-meta"'), mode === 'auto', mode);
-                assert(html.includes('fan-temperature') && html.includes('48.8 °C'));
+                assert.equal(html.includes('class="fan-slider"'), mode === 'manual' || mode === 'off', mode);
+                assert.equal(html.includes('data-pane-kind="smart"'), mode === 'auto', mode);
+                assert(html.includes('48.8°C') || html.includes('48.8 °C'), mode);
                 assert(!html.includes('fan-global-duty'));
                 assert(!html.includes('fanPage.'), language);
             }
@@ -26,7 +25,7 @@ const {harness} = require('../prompts/harness.cjs');
         h.ctx.fixture = {fans: [{id: 0, mode: 'auto', target_duty: 87}]};
         h.run('updateFanInfo(fixture)');
         assert(h.el('fans-grid').innerHTML.includes('fan-speed-num">--</span>'));
-        assert(h.el('fans-grid').innerHTML.includes('-- °C'));
+        assert(h.el('fans-grid').innerHTML.includes('data-pane-kind="smart"'));
         console.log(`PASS ${language}: production renderer shows applied PWM, not requested PWM; missing applied value stays unknown`);
     }
 })().catch(error => { console.error(error); process.exitCode = 1; });

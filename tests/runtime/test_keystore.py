@@ -51,6 +51,7 @@ prefix=r'''
 #define TS_HTTP_POST 1
 #define TS_HTTP_PUT 2
 #define TS_HTTP_DELETE 3
+#define TS_TTI_HORIZON_REQ_MAX 512
 #define TS_API_MALLOC malloc
 typedef struct {size_t content_len,query_len;} test_http_req_t;
 typedef struct {const char *uri;const char *body;size_t body_len;int method;test_http_req_t *req;} ts_http_request_t;
@@ -71,6 +72,7 @@ cJSON *ts_api_get_info(const char *name) {
 esp_err_t ts_storage_check_write_path(const char *path,bool internal) {(void)path;(void)internal;assert(!"unexpected storage read in keystore test");return ESP_FAIL;}
 esp_err_t ts_api_get_access(const char *name,ts_api_access_t *access){(void)name;access->requires_auth=true;access->minimum_level=TS_PERM_READ;access->allowed_methods=TS_API_METHOD_ALL;return ESP_OK;}
 static size_t httpd_req_get_url_query_len(void *p){return p?((test_http_req_t *)p)->query_len:0;}
+static size_t httpd_req_get_hdr_value_len(void *p,const char *f){(void)p;(void)f;return 0;}
 static esp_err_t httpd_req_get_url_query_str(void *p,char *b,size_t n){return ESP_FAIL;}
 esp_err_t ts_http_send_json(ts_http_request_t *,int,const char *);
 esp_err_t ts_http_send_error(ts_http_request_t *,int,const char *);

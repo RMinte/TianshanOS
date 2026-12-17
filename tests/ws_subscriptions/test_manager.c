@@ -105,12 +105,19 @@ int main(void) {
  cJSON_Hooks hooks={tracked_malloc,tracked_free};cJSON_InitHooks(&hooks);
  start();run_batch();assert(total_reads()==0);assert(next_wait()==portMAX_DELAY);
  ts_ws_peer_t a=open_peer(1),b=open_peer(2);open_peer(3);
- subscribe(a,"system.dashboard",1000);subscribe(b,"system.dashboard",10000);
+ subscribe(a,"system.dashboard",1000);
+ assert(s_stub_ui_watching_active && s_stub_ui_watching_grace_until_us == 0);
+ subscribe(b,"system.dashboard",10000);
+ assert(s_stub_ui_watching_active && s_stub_ui_watching_grace_until_us == 0);
  run_batch();assert(total_reads()==0);test_now+=1000000;run_batch();assert(total_reads()==7);assert(queued==1);pump();assert(frames[1]==1&&frames[2]==0&&frames[3]==0);
  unsigned n=total_reads();run_batch();assert(total_reads()==n);
  subscribe(a,"system.dashboard",1000);run_batch();assert(total_reads()==n); /* idempotent */
- ts_ws_unsubscribe(a,"system.dashboard");test_now+=1000000;run_batch();assert(total_reads()==n);
- ts_ws_unsubscribe(b,"system.dashboard");test_now+=10000000;run_batch();assert(total_reads()==n);assert(next_wait()==portMAX_DELAY);
+ ts_ws_unsubscribe(a,"system.dashboard");
+ assert(s_stub_ui_watching_active && s_stub_ui_watching_grace_until_us == 0);
+ test_now+=1000000;run_batch();assert(total_reads()==n);
+ ts_ws_unsubscribe(b,"system.dashboard");
+ assert(!s_stub_ui_watching_active && s_stub_ui_watching_grace_until_us == test_now + 3000000LL);
+ test_now+=10000000;run_batch();assert(total_reads()==n);assert(next_wait()==portMAX_DELAY);
  puts("PASS T01 T02 T05 T06 T07 T08: demand, independent intervals, targeted fanout");
  subscribe(a,"system.dashboard",1000);subscribe(b,"system.cpu",1000);test_now+=1000000;unsigned cpu=reads[0];run_batch();assert(reads[0]==cpu+1);assert(queued==1 && s_outstanding==2);
  ts_ws_unsubscribe(a,"system.dashboard");subscribe(a,"system.dashboard",10000);pump();assert(frames[1]==1&&frames[2]==1);assert(!s_subs[0].pending);

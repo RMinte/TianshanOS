@@ -18,6 +18,44 @@ menu "TianShanOS Drivers Configuration"
         default 1000
         depends on TS_DRIVERS_FAN_ENABLE
 
+    config TS_DRIVERS_FAN_OVERLAY_MAX_MS
+        int "External target lease maximum lifetime (0 disables)"
+        range 0 15000
+        default 0
+
+    config TS_DRIVERS_FAN_OVERLAY_MIN_TARGET
+        int "External target lease minimum PWM floor (%)"
+        range 0 90
+        default 15
+
+    config TS_DRIVERS_FAN_OVERLAY_MAX_TARGET
+        int "External target lease maximum PWM ceiling (0 disables)"
+        range 0 90
+        default 0
+
+    config TS_DRIVERS_FAN_OVERLAY_SLEW
+        int "Legacy symmetric lease slew in PWM points/s"
+        range 0 100
+        default 0
+
+    config TS_DRIVERS_FAN_OVERLAY_SLEW_UP_DECIPP_S
+        int "External lease rise slew (tenths of a PWM point/s)"
+        range 0 1000
+        default 0
+        help
+            Set both directional rates to enable the asymmetric profile.
+            When both are zero, use the legacy symmetric rate.
+
+    config TS_DRIVERS_FAN_OVERLAY_SLEW_DOWN_DECIPP_S
+        int "External lease fall slew (tenths of a PWM point/s)"
+        range 0 1000
+        default 0
+
+    config TS_DRIVERS_FAN_OVERLAY_MAX_TJ
+        int "External lease upper TJ cutoff in tenths C (0 disables)"
+        range 0 950
+        default 0
+
     config TS_DRIVERS_POWER_ENABLE
         bool "Enable Power Monitor"
         default y

@@ -8,6 +8,7 @@
 #include <stdarg.h>
 #include "ts_fan.h"
 #include "ts_temp_source.h"
+#include "ts_fan_overlay.h"
 #include "cJSON.h"
 typedef void *ts_pwm_handle_t;
 typedef void *ts_gpio_handle_t;
@@ -46,7 +47,7 @@ static bool s_initialized = true;
 typedef struct {int id; const void *data;} ts_event_t;
 #define TS_EVENT_BASE_TEMP 1
 typedef void *esp_timer_handle_t, *ts_event_handler_handle_t;
-typedef struct {void (*callback)(void *);const char *name;bool skip_unhandled_events;} esp_timer_create_args_t;
+typedef struct {void (*callback)(void *);void *arg;const char *name;bool skip_unhandled_events;} esp_timer_create_args_t;
 static esp_timer_handle_t s_update_timer;
 static ts_event_handler_handle_t s_temp_event_handle;
 static SemaphoreHandle_t xSemaphoreCreateMutexStatic(StaticSemaphore_t *storage){return storage;}
@@ -60,8 +61,13 @@ static int esp_timer_start_periodic(void *timer,unsigned us){
 #endif
     return ESP_OK;
 }
+static int esp_timer_start_once(void *timer,uint64_t us){return ESP_OK;}
+static int esp_timer_restart(void *timer,uint64_t us){return ESP_OK;}
+static bool esp_timer_is_active(void *timer){return timer != NULL;}
 static int esp_timer_stop(void *timer){return ESP_OK;}
 static int esp_timer_delete(void *timer){return ESP_OK;}
+#define TS_HOST_ESP_TIMER_DEFINED 1
+static uint32_t esp_random(void) { return 0xA5A55A5Au; }
 static void temp_event_handler(const ts_event_t *,void *);
 static int ts_event_register(int base,int id,void (*handler)(const ts_event_t *,void *),void *arg,void **handle){*handle=(void*)1;return ESP_OK;}
 static int ts_event_unregister(void *handle){return ESP_OK;}
@@ -159,6 +165,19 @@ static esp_err_t nvs_get_blob(nvs_handle_t nvs,const char *key,void *data,size_t
     if(!have_saved||strcmp(key,"fan0"))return ESP_ERR_NOT_FOUND;
     memcpy(data,&saved,sizeof(saved));return ESP_OK;
 }
+static uint8_t saved_tti_flag;
+static bool have_saved_tti;
+static esp_err_t nvs_set_u8(nvs_handle_t nvs,const char *key,uint8_t value) {
+    assert(!host_locks_held);
+    if (!strcmp(key,"fan0_tti")) { saved_tti_flag = value; have_saved_tti = true; }
+    return ESP_OK;
+}
+static esp_err_t nvs_get_u8(nvs_handle_t nvs,const char *key,uint8_t *out) {
+    assert(!host_locks_held);
+    if (!have_saved_tti || strcmp(key,"fan0_tti")) return ESP_ERR_NOT_FOUND;
+    *out = saved_tti_flag;
+    return ESP_OK;
+}
 static esp_err_t nvs_commit(nvs_handle_t nvs) {assert(!host_locks_held);++commit_calls;return nvs_commit_result;}
 static void nvs_close(nvs_handle_t nvs) {assert(!host_locks_held);++close_calls;}
 #if SLEW_IMPL
@@ -167,6 +186,7 @@ static esp_err_t ts_pwm_set_duty_raw(ts_pwm_handle_t pwm, uint32_t raw) {
 }
 #endif
 static esp_err_t update_pwm(fan_instance_t *f,uint8_t duty);
+#include "../fan_monitor/overlay_host.h"
 #include "fan_core.inc"
 #define TS_API_ERR_INVALID_ARG 1
 #define TS_API_ERR_HARDWARE 9
@@ -192,7 +212,7 @@ static void ts_api_result_free(ts_api_result_t *result){}
 
 static void setup(int duty) {
     s_initialized=true;
-    memset(s_fans,0,sizeof(s_fans));now_ms=100000;hal_result=ESP_OK;have_saved=false;
+    memset(s_fans,0,sizeof(s_fans));now_ms=100000;hal_result=ESP_OK;have_saved=false;have_saved_tti=false;saved_tti_flag=0;
     nvs_open_result=nvs_commit_result=module_result=ESP_OK;
     blob_calls=commit_calls=close_calls=module_calls=fail_blob_call=0;module_registered=true;
     fan_instance_t *f=&s_fans[0];f->initialized=f->enabled=true;f->pwm=(void *)1;f->mode=TS_FAN_MODE_AUTO;
@@ -353,15 +373,21 @@ static void check_handoffs(void) {
         if(action==3)assert(!s_fans[0].enabled&&output[0]==0);
         char label[64];snprintf(label,sizeof(label),"F69_handoff_stage%d_action%d",stage,action);record(label,0);
     }
-    /* A/B: normal API handoff and subsequent manual/high-temperature cycles,
-     * then resume AUTO and prove it is still calculating. */
+    /* A/B: normal API handoff below 95C preserves manual speed; >=95C triggers
+     * v3.2 all-mode rescue (100% PWM while preserving requested_duty), then
+     * after 30s <=90C guard releases and AUTO resumes normal control. */
     setup(37);tick(100000,488,true);set_api_duty(60);
-    for(int cycle=1;cycle<=5;cycle++) {tick(100000+cycle*1000,980,true);assert_manual(60);}
-    record("F69_A_manual60_five_hot_cycles",0);
-    set_api_duty(0);tick(106000,980,true);assert_manual(0);
-    set_api_duty(100);tick(107000,980,true);assert_manual(100);
-    tick(108000,488,true);assert(ts_fan_set_mode(0,TS_FAN_MODE_AUTO)==ESP_OK);tick(109000,488,true);
-    assert(s_fans[0].mode==TS_FAN_MODE_AUTO&&output[0]<100);record("F69_B_manual0_100_resume_auto",0);
+    for(int cycle=1;cycle<=5;cycle++) {tick(100000+cycle*1000,850,true);assert_manual(60);}
+    record("F69_A_manual60_five_warm_cycles",0);
+    tick(106000,980,true);
+    { ts_fan_status_t st; assert(ts_fan_get_status(0,&st)==ESP_OK && st.guard_active && st.duty_percent==100 && st.requested_duty==60); }
+    set_api_duty(0);tick(107000,980,true);
+    { ts_fan_status_t st; assert(ts_fan_get_status(0,&st)==ESP_OK && st.guard_active && st.duty_percent==100 && st.requested_duty==0); }
+    set_api_duty(100);tick(108000,980,true);assert_manual(100);
+    for(int sec=1;sec<=32;sec++) tick(108000+sec*1000,488,true);
+    assert(!s_fans[0].guard_active);
+    assert(ts_fan_set_mode(0,TS_FAN_MODE_AUTO)==ESP_OK);tick(141000,488,true);
+    assert(s_fans[0].mode==TS_FAN_MODE_AUTO&&output[0]<100);record("F69_B_manual0_100_guard_resume_auto",0);
     /* C: disabled setting and inverted physical PWM retain the existing rules. */
     for(int inverted=0;inverted<2;inverted++) {
         setup(37);s_fans[0].config.invert_pwm=inverted;
@@ -611,5 +637,59 @@ int main(int argc,char **argv) {
         tick(101000+interval*1000,400,true);snprintf(label,sizeof(label),"R3_dt%d_next",interval);record(label,0);
         if(check)assert(s_fans[0].current_duty==14&&s_fans[0].auto_fall_credit>0&&s_fans[0].auto_fall_credit<1);
     }
+
+    /* R4: Empty-NVS cold factory boot keeps min_duty across 1s ticks (#1) and accepts limits with factory min_interval=0 (#6a) */
+    s_initialized=false;now_ms=10000;hal_result=ESP_OK;have_saved=false;have_saved_tti=false;
+    nvs_open_result=nvs_commit_result=module_result=ESP_OK;
+    blob_calls=commit_calls=close_calls=module_calls=fail_blob_call=0;module_registered=true;
+    memset(s_fans,0,sizeof(s_fans));
+    assert(ts_fan_init()==ESP_OK);
+    ts_fan_config_t factory_cfg={.gpio_pwm=0,.gpio_tach=-1,.min_duty=20,.max_duty=100,.curve_points=0,.min_interval=0};
+    assert(ts_fan_configure(0,&factory_cfg)==ESP_OK);
+    assert(!have_saved&&ts_fan_load_config()==ESP_OK);
+    nvs_open_result=ESP_ERR_NOT_FOUND;
+    assert(ts_fan_load_config()==ESP_ERR_NOT_FOUND);
+    nvs_open_result=ESP_OK;
+    for(int n=0;n<3;n++){
+        if(n)tick(10000+n*1000,405,true);
+        ts_fan_status_t st={0};assert(ts_fan_get_status(0,&st)==ESP_OK);
+        if(check)assert(st.mode==TS_FAN_MODE_MANUAL&&st.duty_valid&&st.requested_duty==20&&st.duty_percent==20&&st.target_duty==20&&output[0]==20.0f);
+    }
+    record("R4_cold_factory_boot",0);
+
+    cJSON *lim_params=cJSON_Parse("{\"id\":0,\"min_duty\":22,\"max_duty\":95}");
+    ts_api_result_t lim_res={0};
+    ret=api_fan_limits(lim_params,&lim_res);
+    record("R4_factory_limits_zero_interval",ret);
+    if(check)assert(ret==ESP_OK&&lim_res.code==0&&s_fans[0].config.min_duty==22&&s_fans[0].config.max_duty==95);
+    cJSON_Delete(lim_res.data);
+
+    /* R4: Step-2 ts_config_module_persist failure retries cleanly without redundant NVS flash commit or false persisted=true (#6b) */
+    setup(37);
+    module_result=ESP_FAIL;
+    for(int attempt=1;attempt<=2;attempt++){
+        lim_res=(ts_api_result_t){0};
+        ret=api_fan_limits(lim_params,&lim_res);
+        if(check){
+            assert(ret==ESP_FAIL&&lim_res.code==TS_API_ERR_HARDWARE);
+            assert(commit_calls==1&&module_calls==(unsigned)attempt);
+            assert(lim_res.data&&!cJSON_IsTrue(cJSON_GetObjectItem(lim_res.data,"persisted")));
+        }
+        cJSON_Delete(lim_res.data);
+    }
+    module_result=ESP_OK;
+    lim_res=(ts_api_result_t){0};
+    ret=api_fan_limits(lim_params,&lim_res);
+    record("R4_module_persist_retry_ok",ret);
+    if(check){
+        assert(ret==ESP_OK&&lim_res.code==0&&commit_calls==1&&module_calls==3);
+        assert(lim_res.data&&cJSON_IsTrue(cJSON_GetObjectItem(lim_res.data,"persisted")));
+    }
+    cJSON_Delete(lim_res.data);
+    lim_res=(ts_api_result_t){0};
+    ret=api_fan_limits(lim_params,&lim_res);
+    if(check)assert(ret==ESP_OK&&commit_calls==1&&module_calls==3);
+    cJSON_Delete(lim_res.data);
+    cJSON_Delete(lim_params);
     return 0;
 }

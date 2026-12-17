@@ -191,6 +191,28 @@ esp_err_t ts_variable_get_info(const char *name, ts_variable_info_t *info);
  */
 esp_err_t ts_variable_get_info_try(const char *name, ts_variable_info_t *info);
 
+/** Maximum number of watched scalar variables for lock-free thermal reads */
+#define TS_VARIABLE_WATCH_MAX 8
+
+/**
+ * @brief Register watched variable names for low-contention scalar reads.
+ *
+ * Safe to call before ts_variable_init() (names are pre-registered and hydrated
+ * once variable storage initializes). Stale binding_revision calls are ignored.
+ */
+esp_err_t ts_variable_watch_set(const char *const *names, size_t count, uint32_t binding_revision);
+
+/**
+ * @brief Read a watched variable's cached scalar value without taking storage mutex.
+ *
+ * @return ESP_OK if watched and present (check *numeric_valid),
+ *         ESP_ERR_NOT_FOUND if watched but not currently registered,
+ *         ESP_ERR_NOT_SUPPORTED if name is not in the watch set,
+ *         ESP_ERR_INVALID_STATE if variable storage is not initialized.
+ */
+esp_err_t ts_variable_watch_read(const char *name, double *value, int64_t *last_update_ms,
+                                 bool *numeric_valid);
+
 /*===========================================================================*/
 /*                           Value Modification                               */
 /*===========================================================================*/

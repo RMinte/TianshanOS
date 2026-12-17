@@ -73,22 +73,22 @@ for name in ('ts_http_authorize_route','ts_http_admit_body','ts_http_receive_bod
  if name+'(' in http:code+=function(http,name)
 code+=function(https,'https_handler_wrapper')
 code+=r'''
-static ts_http_route_t registered[12];static unsigned registered_count;
-static esp_err_t ts_http_server_register_route(const ts_http_route_t *r){assert(registered_count<12);registered[registered_count++]=*r;return ESP_OK;}
+static ts_http_route_t registered[16];static unsigned registered_count;
+static esp_err_t ts_http_server_register_route(const ts_http_route_t *r){assert(registered_count<16);registered[registered_count++]=*r;return ESP_OK;}
 '''
 for name in ('login_handler','logout_handler','options_handler','file_upload_handler','ota_firmware_upload_handler','ota_www_upload_handler'):
  code+='static esp_err_t '+name+'(ts_http_request_t *r,void *u){(void)u;calls++;assert(r->body_len==r->req->content_len);if(body_wire&&r->body_len)assert(!memcmp(r->body,body_wire,r->body_len));status=200;return ESP_OK;}\n'
 code+=function(web,'ts_webui_api_init')
 code+=r'''
-static void reset(void){ts_httpd_receive_end();ts_httpd_receive_begin();body_oom=revoke_after_read=downgrade_after_read=root_downgraded=false;session_live=true;receives=body_allocations=0;body_position=0;status=calls=0;free(response);response=NULL;}
+static void reset(void){ts_httpd_receive_end();ts_httpd_receive_begin();host_chunked_header=false;body_oom=revoke_after_read=downgrade_after_read=root_downgraded=false;session_live=true;receives=body_allocations=0;body_position=0;status=calls=0;free(response);response=NULL;}
 static void request(unsigned transport,const char *uri,const char *auth,int method,const char *body,size_t n,int expected,bool admitted){
- reset();body_wire=body;body_wire_len=n;ts_http_route_t *route=NULL;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler&&registered[i].method==method)route=&registered[i];assert(route);
+ reset();body_wire=body;body_wire_len=n;ts_http_route_t *route=NULL;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler&&registered[i].method==method&&strstr(registered[i].uri,"/*"))route=&registered[i];assert(route);
  httpd_req_t req={.user_ctx=route,.uri=uri,.method=method,.auth=auth,.content_len=n};const char *q=strchr(uri,'?');req.query=q?q+1:NULL;
  int result=transport?https_handler_wrapper(&req):http_handler_wrapper(&req);
  if(status!=expected)fprintf(stderr,"HTTP %s auth=%s transport=%u expected=%d actual=%d allocations=%u reads=%u calls=%d\n",uri,auth?auth:"none",transport,expected,status,body_allocations,receives,calls);
  check(status==expected,"response status retained");
  if(!admitted){check(receives==0&&body_allocations==0,"rejected request has zero body receive/allocation");check(calls==0&&result==ESP_FAIL,"rejected unread request closes before business");}
- else{check(body_position==n&&body_allocations==(n>0),"authorized body received exactly once");check(calls==1&&result==ESP_OK,"normal registered business executed once");check(selected_body_budget()==(!strncmp(uri,"/api/v1/auth",12)?10000:30000),"actual SDK owner selects the correct body deadline once");}
+ else{uint32_t exp_budget=!strncmp(uri,"/api/v1/auth",12)?10000:(!strncmp(uri,"/api/v1/fan/tti_horizon/set",27)||!strncmp(uri,"/api/v1/fan.tti_horizon.set",27))?500:30000;check(body_position==n&&body_allocations==(n>0),"authorized body received exactly once");check(calls==1&&result==ESP_OK,"normal registered business executed once");check(selected_body_budget()==exp_budget,"actual SDK owner selects the correct body deadline once");}
 }
 static void special_request(unsigned transport,ts_http_route_t *route,const char *auth,const char *body,size_t length,bool allowed){
  reset();body_wire=body;body_wire_len=length;httpd_req_t req={.user_ctx=route,.uri=route->uri,.method=route->method,.auth=auth,.content_len=length};
@@ -152,8 +152,28 @@ int main(void){
   int result=w?https_handler_wrapper(&req):http_handler_wrapper(&req);check(result==ESP_FAIL&&status==401&&calls==0&&body_position==strlen(payload),"revocation during receive rechecked before business");
   reset();body_oom=true;result=w?https_handler_wrapper(&req):http_handler_wrapper(&req);check(result==ESP_FAIL&&status==500&&calls==0&&!receives,"authorized allocation failure has no body read/effect");
   char large[100001];memset(large,' ',sizeof(large)-1);large[0]='{';large[1]='}';large[sizeof(large)-1]=0;request(w,"/api/v1/ui/widgets/set","admin",TS_HTTP_POST,large,strlen(large),200,true);
+  /* B5: Unified Channel 2 (fan.tti_horizon.set) contract across both slash and dot paths */
+  char h512[513];memset(h512,' ',512);h512[0]='{';h512[1]='}';h512[512]=0;
+  const char *h_uris[]={"/api/v1/fan/tti_horizon/set","/api/v1/fan.tti_horizon.set"};
+  for(unsigned u=0;u<2;u++){
+   request(w,h_uris[u],"admin",TS_HTTP_POST,h512,512,200,true);
+   request(w,h_uris[u],"admin",TS_HTTP_POST,NULL,513,413,false);
+   request(w,h_uris[u],"admin",TS_HTTP_POST,NULL,0,413,false);
+   request(w,h_uris[u],"admin",TS_HTTP_PUT,h512,512,405,false);
+   request(w,h_uris[u],"admin",TS_HTTP_DELETE,h512,512,405,false);
+   request(w,h_uris[u],NULL,TS_HTTP_POST,h512,512,401,false);
+   request(w,h_uris[u],"read",TS_HTTP_POST,h512,512,403,false);
+   /* Chunked Transfer-Encoding rejected before body allocation */
+   reset();host_chunked_header=true;
+   ts_http_route_t *post_r=NULL;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler&&registered[i].method==TS_HTTP_POST)post_r=&registered[i];assert(post_r);
+   httpd_req_t ch_req={.user_ctx=post_r,.uri=h_uris[u],.method=TS_HTTP_POST,.auth="admin",.content_len=64};
+   int ch_ret=w?https_handler_wrapper(&ch_req):http_handler_wrapper(&ch_req);
+   check(ch_ret==ESP_FAIL&&status==413&&receives==0&&body_allocations==0&&calls==0,"Channel 2 rejects chunked Transfer-Encoding before body allocation");
+  }
+  request(w,"/api/v1/fan/tti_horizon/set?x=1","admin",TS_HTTP_POST,h512,512,400,false);
+  request(w,"/api/v1/fan.tti_horizon.set?x=1","admin",TS_HTTP_POST,h512,512,400,false);
  }
- reset();ts_http_request_t bad={.uri="/not-api/time/force_sync",.method=TS_HTTP_POST,.auth="root"};if(registered[6].admit){check(!registered[6].admit(&bad,NULL)&&status==404,"wrong API prefix cannot alias registered policy");}
+ reset();ts_http_request_t bad={.uri="/not-api/time/force_sync",.method=TS_HTTP_POST,.auth="root"};ts_http_route_t *wild=NULL;for(unsigned i=0;i<registered_count;i++)if(strstr(registered[i].uri,"/*")&&registered[i].admit){wild=&registered[i];break;}if(wild){check(!wild->admit(&bad,NULL)&&status==404,"wrong API prefix cannot alias registered policy");}
  cJSON_Delete(received_params);free(response);fprintf(stdout,"%u checks, %u failures: actual API registration/policy owner/HTTP+HTTPS pre-body ordering; synthetic SDK auth and effects; no device\n",checks,failures);return failures?1:0;
 }
 '''

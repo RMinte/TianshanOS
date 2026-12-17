@@ -261,9 +261,12 @@ static void xSemaphoreGive(SemaphoreHandle_t s) {(void)s;}
 static unsigned available_variables;
 static esp_err_t read_fresh_variable_float(const char *name, double *value, int64_t *updated, int64_t max_age_ms, bool try_lock)
 {
+    (void)max_age_ms;
     (void)try_lock;
     unsigned i = !strcmp(name, "second");
-    if (!(available_variables & (1u << i))) return ESP_ERR_NOT_FOUND;
+    if (!(available_variables & (1u << i))) {
+        return ESP_ERR_NOT_FOUND;
+    }
     *value = i ? 50 : 40;
     *updated = 990;
     return ESP_OK;

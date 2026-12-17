@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -6,6 +7,7 @@
 #include <string.h>
 #include "ts_fan.h"
 #include "ts_temp_source.h"
+#include "ts_fan_overlay.h"
 
 typedef void *ts_pwm_handle_t;
 typedef void *ts_gpio_handle_t;
@@ -91,7 +93,16 @@ static esp_err_t ts_pwm_set_duty_raw(ts_pwm_handle_t pwm, uint32_t raw) {
     return pwm_error;
 }
 #define ESP_ERR_INVALID_SIZE 0x104
+#include "overlay_host.h"
+static esp_timer_handle_t s_update_timer = NULL;
 static bool ts_variable_exists(const char *name){return true;}
+static esp_err_t ts_variable_watch_read(const char *name, double *out_val, int64_t *out_ms, bool *out_numeric_valid) {
+    (void)name; (void)out_val; (void)out_ms; (void)out_numeric_valid;
+    return ESP_ERR_NOT_SUPPORTED;
+}
+static void ts_variable_watch_set(const char *const *names, size_t count, uint32_t binding_revision) {
+    (void)names; (void)count; (void)binding_revision;
+}
 static esp_err_t save_bound_vars_to_nvs(void){return ESP_OK;}
 static esp_err_t save_bound_variable_to_nvs(const char *name){return ESP_OK;}
 static void export_temp_config_to_sdcard(void){}
@@ -147,6 +158,7 @@ static void setup(ts_fan_mode_t mode) {
     f->pwm = (void *)1;
     f->mode = mode;
     f->current_duty = 37;
+    f->requested_duty = mode == TS_FAN_MODE_OFF ? 0 : 37;
     f->config.min_duty = 20;
     f->config.max_duty = 100;
     f->config.hysteresis = 30;
@@ -229,7 +241,7 @@ static void check_auto_read_continuity(void) {
         inside_timer = false;
         assert(sample.result == (busy == 0 ? TS_TEMP_AUTO_SOURCE_BUSY : TS_TEMP_AUTO_VARIABLE_BUSY));
         tick(3000, 49.0, false);
-        assert_output(duties[d],false,true);
+        assert_output(duties[d],false,false);
         assert(pwm_writes == writes && s_fans[0].temp_history_count == history &&
                s_fans[0].auto_input_ms == report);
         temp_mutex_busy = variable_mutex_busy = false;
@@ -362,7 +374,7 @@ static void check_auto_guard_continuity(void) {
     ts_temp_bound_var_t replacement={.name="new.temperature",.weight=1.0f};
     assert(ts_temp_bind_variables(&replacement,1)==ESP_OK);
     assert(stale_binding.binding_revision!=ts_temp_auto_binding_revision());
-    assert(apply_adaptive_auto(&s_fans[0], &stale_binding, false) == ESP_OK);
+    assert(apply_adaptive_auto(&s_fans[0], &stale_binding, FAN_OBS_TICK) == ESP_OK);
     assert_output(100,true,true);
     assert(s_fans[0].guard_release_since_ms==0);
     tick(33000,89,true);
@@ -683,8 +695,13 @@ static void check_long_pwm_ramps(void)
     start_long_ramp(80, 20);
     uint16_t before_hot = s_fans[0].applied_raw;
     step_long_ramp(68000, 91.0, true);
-    assert(!s_fans[0].guard_active && !s_fans[0].pwm_ramp_active);
+    assert(!s_fans[0].guard_active && s_fans[0].pwm_ramp_active);
     assert(s_fans[0].applied_raw == before_hot);
+    step_long_ramp(68200, 91.0, true);
+    assert(!s_fans[0].guard_active && s_fans[0].applied_raw == before_hot);
+    step_long_ramp(68400, 95.0, true);
+    assert_output(100, true, false);
+    assert(!s_fans[0].pwm_ramp_active);
 
     start_long_ramp(80, 20);
     step_long_ramp(67800, 49.0, true);
@@ -752,7 +769,16 @@ int main(void) {
         temp_mutex_busy=busy==0;variable_mutex_busy=busy==1;
         tick(2000, 49.5, true);
         ts_temp_data_t unavailable;inside_timer=true;ts_temp_get_effective_nonblocking(&unavailable);inside_timer=false;
-        assert(!unavailable.valid&&s_fans[0].current_duty==37);
+        if (busy == 0) {
+            assert(!unavailable.valid && s_fans[0].current_duty == 37);
+        } else {
+            /* Bug #1 fix: transient variable_busy preserves fresh same-binding cache without extending timestamp */
+            assert(unavailable.valid && unavailable.value == 512 && unavailable.timestamp_ms == 1000 && s_fans[0].current_duty == 37);
+            now_ms = 11500;
+            inside_timer = true; ts_temp_get_effective_nonblocking(&unavailable); inside_timer = false;
+            assert(!unavailable.valid);
+            now_ms = 2000;
+        }
         temp_mutex_busy=variable_mutex_busy=false;
         tick(3000, 49.5, true);assert_temperature(495, true);
     }

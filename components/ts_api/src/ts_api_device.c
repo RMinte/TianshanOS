@@ -242,6 +242,23 @@ static esp_err_t api_device_fan_status(const cJSON *params, ts_api_result_t *res
             cJSON_AddStringToObject(fan, "auto_state", fan_auto_state_to_str(status.auto_state));
             cJSON_AddBoolToObject(fan, "guard_active", status.guard_active);
             cJSON_AddBoolToObject(fan, "temp_stale", status.temp_stale);
+            cJSON_AddBoolToObject(fan, "power_forced_off", status.power_forced_off);
+            cJSON_AddNumberToObject(fan, "requested_duty", status.requested_duty);
+            cJSON_AddBoolToObject(fan, "tti_capable", true);
+            cJSON_AddBoolToObject(fan, "tti_enabled", status.tti_enabled);
+            const char *tti_s = "disabled";
+            switch (status.tti_state) {
+                case TS_FAN_TTI_UNLICENSED: tti_s = "unlicensed"; break;
+                case TS_FAN_TTI_NOT_READY:  tti_s = "not_ready"; break;
+                case TS_FAN_TTI_STANDBY:    tti_s = "standby"; break;
+                case TS_FAN_TTI_ACTIVE:     tti_s = "active"; break;
+                default:                    tti_s = "disabled"; break;
+            }
+            cJSON_AddStringToObject(fan, "tti_state", tti_s);
+            if (status.tti_target_valid)
+                cJSON_AddNumberToObject(fan, "tti_target_duty", status.tti_target_duty);
+            else
+                cJSON_AddNullToObject(fan, "tti_target_duty");
             cJSON_AddItemToArray(fans, fan);
         }
     }
