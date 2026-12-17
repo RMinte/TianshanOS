@@ -51,7 +51,7 @@ for(const language of ['zh-CN','en-US']){
     window.protectionRunning=false;window.protectionWrites=[];
     api.powerProtectionStatus=async()=>({code:0,data:{initialized:true,running:protectionRunning}});
     api.powerProtectionSet=async params=>{protectionWrites.push(params.enable);protectionRunning=params.enable;return {code:0,data:{initialized:true,running:protectionRunning}};};
-    await loadSystemPage();await refreshSystemPageOnce();
+    await loadSystemPage();await refreshSystemPageOnce();await showShutdownSettingsModal();
    });
    const toggle=f.page.locator('#protection-toggle');
    assert.equal(new URL(f.page.url()).origin,base);assert.match(await f.page.title(),/TianShanOS/i);
@@ -817,16 +817,17 @@ for (const [language, mode] of [['zh-CN','tti'], ['en-US','smart']]) {
             for (const width of [1280, 390, 320]) {
                 await page.setViewportSize({width,height:900});
                 const layout = await page.locator('.fan-config-actions').evaluate(actions => {
-                    const group = actions.closest('.grp');
-                    const picker = group.querySelector('#fan-settings-fan-select').closest('.rc');
+                    const foot = actions.closest('.sf');
+                    const fr = foot.getBoundingClientRect();
+                    const ar = actions.getBoundingClientRect();
                     const [a,b] = actions.querySelectorAll('button');
                     return {
-                        right: Math.abs(picker.getBoundingClientRect().right - actions.getBoundingClientRect().right),
-                        gap: b.getBoundingClientRect().left - a.getBoundingClientRect().right,
+                        inside: ar.left >= fr.left - 1 && ar.right <= fr.right + 1,
+                        gap: Math.round(b.getBoundingClientRect().left - a.getBoundingClientRect().right),
                         fits: [a,b].every(btn => btn.scrollWidth <= btn.clientWidth && btn.querySelector('svg'))
                     };
                 });
-                assert.ok(layout.right <= 1 && layout.gap === 0 && layout.fits, JSON.stringify(layout));
+                assert.ok(layout.inside && layout.gap === 0 && layout.fits, JSON.stringify(layout));
             }
             assert.equal(await page.locator('#fan-import-btn').innerText(),language==='zh-CN'?'导入配置':'Import Config');
             assert.equal(await page.locator('#fan-export-btn').innerText(),language==='zh-CN'?'导出配置':'Export Config');

@@ -1003,7 +1003,7 @@ function setupWebSocket() {
     ws = new TianShanWS(
         (msg) => handleEvent(msg),
         () => { renderWsStatus(true); subscriptionManager?.restore(); },
-        () => renderWsStatus(false)
+        () => { resetCpuSmoother(); renderWsStatus(false); }
     );
     ws.connect();
 
@@ -1264,26 +1264,32 @@ async function loadSystemPage() {
 
     // 停止服务状态刷新（切换页面时会重新启动）
     stopServiceStatusRefresh();
+    stopFanPlotResizeObserver();
+    resetCpuSmoother();
+    if (typeof router !== 'undefined') router.navigation?.onDispose(() => {
+        stopFanPlotResizeObserver();
+        resetCpuSmoother();
+    });
 
     const content = document.getElementById('page-content');
     content.innerHTML = `
         <div class="page page-system">
             <div class="sys-top">
                 <!-- 资源监控 -->
-                <div class="card">
+                <div class="card sys-res-card">
                     <div class="card-h">
                         <span class="t-section">${t('system.resourceMonitorOob')}</span>
-                        <button class="btn sm" id="services-trigger" aria-haspopup="dialog" onclick="showServicesModal()"><span>${t('system.services')} <span id="services-running">-</span> / <span id="services-total">-</span></span></button>
+                        <button type="button" class="btn sm icon reveal" id="services-trigger" aria-haspopup="dialog" aria-label="${escapeHtml(t('system.services'))}" onclick="showServicesModal()"><svg class="i" aria-hidden="true"><use href="#ri-stack-line"/></svg><span class="btn-lbl"><span>${t('system.services')} <span id="services-running">-</span> / <span id="services-total">-</span></span></span></button>
                     </div>
                     <div class="cols g20">
-                        <div>
-                            <div class="t-label">${t('system.cpuUsage')}</div>
+                        <div class="sys-res-col">
+                            <div class="between sys-res-head"><span class="t-label" title="${escapeHtml(t('system.cpuUsage'))}">${t('system.cpuUsage')}</span></div>
                             <div class="bigrow"><span class="t-big" id="cpu-avg">-</span><span class="t-unit">%</span></div>
                             <div id="cpu-cores"></div>
                         </div>
                         <hr class="sep v">
-                        <div>
-                            <div class="between"><span class="t-label">${t('system.memory')}</span><button class="btn sm quiet" onclick="showMemoryDetailModal()" title="${t('system.memoryDetail')}">${t('system.detail')}</button></div>
+                        <div class="sys-res-col">
+                            <div class="between sys-res-head"><span class="t-label">${t('system.memory')}</span><button class="btn sm quiet sys-res-link" onclick="showMemoryDetailModal()" title="${t('system.memoryDetail')}">${t('system.detail')}</button></div>
                             <div class="mblock first"><div class="kv"><span>DRAM</span><span id="heap-pct">-</span></div><div class="bar"><i id="heap-progress"></i></div><div class="t-note num" id="heap-text">-</div></div>
                             <div class="mblock"><div class="kv"><span>PSRAM</span><span id="psram-pct">-</span></div><div class="bar"><i id="psram-progress"></i></div><div class="t-note num" id="psram-text">-</div></div>
                         </div>
@@ -1295,18 +1301,17 @@ async function loadSystemPage() {
                     <div class="card-h">
                         <span class="t-section">${t('system.title')}</span>
                         <div class="acts">
-                            <button class="btn sm" onclick="showShutdownSettingsModal()" title="${t('system.shutdownSettings')}"><svg class="i"><use href="#ri-shut-down-line"/></svg>${t('system.shutdownSettings')}</button>
                             <button id="usb-mux-btn" class="btn sm" onclick="toggleUsbMux()" title="USB"><svg class="i"><use href="#ri-usb-line"/></svg><span id="usb-mux-target">-</span></button>
-                            <button class="btn sm dg" onclick="confirmReboot()"><svg class="i"><use href="#ri-restart-line"/></svg>${t('system.reboot')}</button>
+                            <button type="button" class="btn sm icon reveal" onclick="showShutdownSettingsModal()" aria-label="${escapeHtml(t('system.shutdownSettings'))}"><svg class="i" aria-hidden="true"><use href="#ri-shut-down-line"/></svg>${revealLbl(t('system.shutdownSettings'))}</button>
+                            <button type="button" class="btn sm icon reveal dg" onclick="confirmReboot()" aria-label="${escapeHtml(t('system.reboot'))}"><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${revealLbl(t('system.reboot'))}</button>
                         </div>
                     </div>
                     <div class="cols">
                         <div>
                             ${kvRow(t('system.chip'), '-', 'sys-chip')}
-                            ${kvRow(t('system.firmware'), '-', 'sys-version')}
+                            <div class="kv"><span>${t('system.firmware')}</span><span class="sys-ver-wrap" id="sys-version-wrap" tabindex="0"><span id="sys-version" class="sys-ver-txt">-</span></span></div>
                             ${kvRow('ESP-IDF', '-', 'sys-idf')}
-                            ${kvRow(t('system.uptime'), '-', 'sys-uptime')}
-                            <div class="t-note" id="sys-compile" hidden></div>
+                            <div class="kv"><span class="sys-kv-lbl">${t('system.uptime')}<span class="sys-info-tip" id="sys-compile" tabindex="0" role="note" hidden><svg class="i" aria-hidden="true"><use href="#ri-information-line"/></svg><span class="sys-info-pop" id="sys-compile-pop"></span></span></span><span id="sys-uptime">-</span></div>
                         </div>
                         <hr class="sep v">
                         <div>
@@ -1314,7 +1319,6 @@ async function loadSystemPage() {
                             ${kvRow(t('system.internalVoltage'), '-', 'internal-voltage')}
                             ${kvRow(t('system.current'), '-', 'current')}
                             ${kvRow(t('system.wattage'), '-', 'power-watts')}
-                            <div class="kv"><span>${t('system.protection')}</span><button id="protection-toggle" class="switch" role="switch" aria-checked="false" aria-label="${t('system.protection')}" title="${t('system.toggleProtectionTitle')}" onclick="toggleProtection()"></button></div>
                         </div>
                     </div>
                 </div>
@@ -1324,14 +1328,13 @@ async function loadSystemPage() {
                     <div class="card-h">
                         <span class="t-section">${t('system.networkTime')}</span>
                         <div class="acts">
-                            <button type="button" class="btn sm" onclick="showTimezoneModal()" title="${escapeHtml(t('system.timeSettingsTitle'))}"><svg class="i"><use href="#ri-time-line"/></svg>${t('system.clockSync')}</button>
-                            <span class="lg-badge-anchor"><button id="sys-ota-btn" type="button" class="btn sm" onclick="router.navigate('/ota')"><svg class="i"><use href="#ri-upload-line"/></svg>${t('nav.ota')}</button></span>
+                            <button type="button" class="btn sm icon reveal" onclick="showTimezoneModal()" aria-label="${escapeHtml(t('system.timeSettingsTitle'))}"><svg class="i" aria-hidden="true"><use href="#ri-time-line"/></svg>${revealLbl(t('system.clockSync'))}</button>
+                            <span class="lg-badge-anchor"><button id="sys-ota-btn" type="button" class="btn sm icon reveal" onclick="router.navigate('/ota')" aria-label="${escapeHtml(t('nav.ota'))}"><svg class="i" aria-hidden="true"><use href="#ri-upload-line"/></svg>${revealLbl(t('nav.ota'))}</button></span>
                         </div>
                     </div>
                     <div class="cols sys-net-cols">
                         <div>
-                            <div class="kv"><span>${t('system.ethernet')}</span><span><span class="state" id="eth-status">-</span></span></div>
-                            <div class="kv"><span>${t('system.wifi')}</span><span><span class="state" id="wifi-status">-</span></span></div>
+                            <div class="kv"><span>${t('system.networkLinks')}</span><span class="inl sys-net-links"><button type="button" class="net-link-lamp" id="eth-status" onclick="router.navigate('/network')" aria-label="${escapeHtml(t('system.ethernet'))}"><span class="net-link-nm">${t('system.ethernet')}</span><span class="net-link-st"><span>-</span></span></button><button type="button" class="net-link-lamp" id="wifi-status" onclick="router.navigate('/network')" aria-label="${escapeHtml(t('system.wifi'))}"><span class="net-link-nm">${t('system.wifi')}</span><span class="net-link-st"><span>-</span></span></button></span></div>
                             ${kvRow(t('system.ipAddress'), '-', 'ip-addr')}
                         </div>
                         <hr class="sep v">
@@ -1392,7 +1395,7 @@ async function loadSystemPage() {
                     <div class="acts">
                         <span class="btn-group sm">
                             <button type="button" class="btn sm icon reveal led-refresh-btn" onclick="refreshSystemLeds()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
-                            <button class="btn sm system-led-cc-btn" id="system-led-cc-btn" onclick="openLedModal('matrix', 'colorcorrection')" style="display:none"><svg class="i"><use href="#ri-contrast-line"/></svg>${t('ledPage.colorCorrectionTitle')}</button>
+                            <button type="button" class="btn sm icon reveal system-led-cc-btn" id="system-led-cc-btn" aria-label="${escapeHtml(t('ledPage.colorCorrectionTitle'))}" onclick="openLedModal('matrix', 'colorcorrection')" style="display:none"><svg class="i" aria-hidden="true"><use href="#ri-contrast-line"/></svg>${revealLbl(t('ledPage.colorCorrectionTitle'))}</button>
                         </span>
                         <button class="btn sm dg" onclick="allLedsOff()">${t('led.allOff')}</button>
                     </div>
@@ -1530,8 +1533,8 @@ async function refreshSystemPageOnce() {
         }
     } catch (e) {
         if (!pageCurrent()) return;
-        document.getElementById('eth-status').textContent = '-';
-        document.getElementById('wifi-status').textContent = '-';
+        setNetLinkState('eth-status', t('system.ethernet'), null);
+        setNetLinkState('wifi-status', t('system.wifi'), null);
     }
 
     // 电源
@@ -1639,13 +1642,16 @@ function updateUsbMuxButton() {
 }
 
 /**
- * 更新保护状态 UI（图标和文字）
+ * 更新保护状态 UI（关机设置弹窗内的保护总开关）
  */
+let lastProtectionRunning = false;
+let protectionToggleSeq = 0;
 function updateProtectionUI(running) {
+    lastProtectionRunning = !!running;
     const sw = document.getElementById('protection-toggle');
     if (sw) {
-        sw.classList.toggle('on', !!running);
-        sw.setAttribute('aria-checked', running ? 'true' : 'false');
+        sw.classList.toggle('on', lastProtectionRunning);
+        sw.setAttribute('aria-checked', lastProtectionRunning ? 'true' : 'false');
     }
 }
 
@@ -1653,6 +1659,7 @@ function updateProtectionUI(running) {
  * 切换电压保护状态
  */
 async function toggleProtection() {
+    ++protectionToggleSeq;
     const icon = document.getElementById('protection-toggle');
 
     // 获取当前状态
@@ -1899,23 +1906,67 @@ function updateLpmuPowerButton(remainingSec = 0) {
     syncPowerButton(document.getElementById('lpmu-power-btn'), 'lpmu', 'ri-computer-line', 'system.lpmuPowerName', cls, status, title);
 }
 
+// 格式化启动日期时间（由当前时间减去 uptime_ms 推算具体年月日与时间）
+function formatBootTimestamp(uptimeMs) {
+    const ms = Number(uptimeMs);
+    if (!Number.isFinite(ms) || ms < 0) return '';
+    const d = new Date(Date.now() - ms);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    const y = d.getFullYear(), mo = d.getMonth() + 1, day = d.getDate();
+    const tm = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    const lang = (window.i18n && typeof window.i18n.getLanguage === 'function' ? window.i18n.getLanguage() : localStorage.getItem('ts_language')) || 'zh-CN';
+    if (lang.startsWith('zh')) {
+        return `${y}年${mo}月${day}日 ${tm}`;
+    }
+    return `${y}-${pad(mo)}-${pad(day)} ${tm}`;
+}
+
 // 更新系统信息
 function updateSystemInfo(data) {
     if (!data) return;
     document.getElementById('sys-chip').textContent = data.chip?.model || '-';
     const verEl = document.getElementById('sys-version');
-    verEl.textContent = data.app?.version || '-';
-    verEl.title = verEl.textContent;
+    const verWrap = document.getElementById('sys-version-wrap');
+    const verText = data.app?.version || '-';
+    verEl.textContent = verText;
+    if (verWrap) {
+        verWrap.title = verText;
+        verWrap.setAttribute('aria-label', verText);
+        const syncVerScroll = () => {
+            if (!verWrap.isConnected) return;
+            const overflow = Math.ceil(verWrap.scrollWidth - verWrap.clientWidth);
+            if (overflow > 1) {
+                verWrap.classList.add('is-overflow');
+                verWrap.style.setProperty('--ver-shift', `-${overflow + 4}px`);
+                verWrap.style.setProperty('--ver-dur', `${Math.max(2.8, Math.min(8, overflow / 30 + 1.6)).toFixed(2)}s`);
+            } else {
+                verWrap.classList.remove('is-overflow');
+                verWrap.style.removeProperty('--ver-shift');
+                verWrap.style.removeProperty('--ver-dur');
+            }
+        };
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncVerScroll);
+        else syncVerScroll();
+    }
     syncSysOtaBadge(data.app);
     document.getElementById('sys-idf').textContent = data.app?.idf_version || '-';
-    const compileEl = document.getElementById('sys-compile');
-    compileEl.textContent = ((data.app?.compile_date || '') + ' ' + (data.app?.compile_time || '')).trim();
-    compileEl.hidden = !compileEl.textContent;
 
-    // 直接显示服务器提供的运行时间（不再前端计算）
+    // 直接显示服务器提供的运行时间（悬停 ⓘ 查看具体启动年月日与时间）
     const uptimeElem = document.getElementById('sys-uptime');
+    const bootTip = document.getElementById('sys-compile');
+    const bootPop = document.getElementById('sys-compile-pop');
     if (uptimeElem && data.uptime_ms !== undefined) {
         uptimeElem.textContent = formatUptime(data.uptime_ms);
+        const bootStr = formatBootTimestamp(data.uptime_ms);
+        if (bootTip) {
+            const label = bootStr ? `${t('system.bootTimePrefix')}${bootStr}` : '';
+            if (bootPop) bootPop.textContent = label;
+            bootTip.setAttribute('aria-label', label);
+            bootTip.hidden = !bootStr;
+        }
+    } else if (bootTip) {
+        bootTip.hidden = true;
     }
 }
 
@@ -1996,9 +2047,68 @@ function updateMemoryInfo(data) {
     else document.getElementById('psram-text').textContent = typeof t === 'function' ? t('ui.psramUnavailable') : '不可用';
 }
 
-// 更新 CPU 信息
+// CPU 平滑滤波器（10s 线性时间加权滑窗 + 温和 EMA + 0.7% 死区 + 阈值迟滞）
+const CPU_SMOOTH_WINDOW_MS = 10000;
+const CPU_SMOOTH_GAP_MS = 12000;
+const CPU_SMOOTH_ALPHA = 0.35;
+const CPU_SMOOTH_DEADBAND = 0.7;
+const cpuSmoothState = { lastTs: 0, total: null, cores: new Map() };
+
+function resetCpuSmoother() {
+    cpuSmoothState.lastTs = 0;
+    cpuSmoothState.total = null;
+    cpuSmoothState.cores.clear();
+}
+
+function clampCpuUsage(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return 0;
+    return Math.max(0, Math.min(100, n));
+}
+
+function stepCpuChannel(ch, rawVal, now) {
+    const val = clampCpuUsage(rawVal);
+    if (!ch) {
+        const rounded = Math.round(val);
+        return {
+            samples: [{ ts: now, val }],
+            ema: val,
+            shown: rounded,
+            level: rounded > 80 ? 'bad' : (rounded > 50 ? 'warn' : '')
+        };
+    }
+    ch.samples.push({ ts: now, val });
+    const cutoff = now - CPU_SMOOTH_WINDOW_MS;
+    while (ch.samples.length > 1 && (ch.samples[0].ts < cutoff || ch.samples.length > 24)) {
+        ch.samples.shift();
+    }
+    let wSum = 0, wTotal = 0;
+    for (const s of ch.samples) {
+        const age = Math.max(0, Math.min(CPU_SMOOTH_WINDOW_MS, now - s.ts));
+        const w = 0.5 + 0.5 * (1 - age / CPU_SMOOTH_WINDOW_MS);
+        wSum += s.val * w;
+        wTotal += w;
+    }
+    const winAvg = wTotal > 0 ? (wSum / wTotal) : val;
+    ch.ema = ch.ema + CPU_SMOOTH_ALPHA * (winAvg - ch.ema);
+    if (Math.abs(ch.ema - ch.shown) >= CPU_SMOOTH_DEADBAND) {
+        ch.shown = Math.max(0, Math.min(100, Math.round(ch.ema)));
+    }
+    if (ch.level === 'bad') {
+        if (ch.shown <= 76) ch.level = ch.shown > 50 ? 'warn' : '';
+    } else if (ch.level === 'warn') {
+        if (ch.shown > 80) ch.level = 'bad';
+        else if (ch.shown <= 46) ch.level = '';
+    } else {
+        if (ch.shown > 80) ch.level = 'bad';
+        else if (ch.shown > 50) ch.level = 'warn';
+    }
+    return ch;
+}
+
+// 更新 CPU 信息（原地平滑更新，保留进度条过渡动画）
 function updateCpuInfo(data) {
-    if (!data || !data.cores) {
+    if (!data || !Array.isArray(data.cores)) {
         console.log('CPU data missing cores:', data);
         return;
     }
@@ -2006,13 +2116,71 @@ function updateCpuInfo(data) {
     const container = document.getElementById('cpu-cores');
     if (!container) return;
 
-    container.innerHTML = data.cores.map((core, i) => {
-        const usage = Math.round(core.usage || 0);
-        return `<div class="meter"><div class="kv"><span>Core ${core.id ?? i}</span><span>${usage}%</span></div><div class="bar"><i class="${usage > 80 ? 'bad' : usage > 50 ? 'warn' : ''}" style="width:${usage}%"></i></div></div>`;
-    }).join('');
+    const now = Date.now();
+    if (cpuSmoothState.lastTs && (now - cpuSmoothState.lastTs) > CPU_SMOOTH_GAP_MS) {
+        resetCpuSmoother();
+    }
+    cpuSmoothState.lastTs = now;
+
+    const coreIds = data.cores.map((core, i) => String(core.id ?? i));
+    const sig = coreIds.join(',');
+    const existingRows = container.dataset.coreSig === sig
+        ? Array.from(container.querySelectorAll(':scope > .meter'))
+        : [];
+    const canPatch = existingRows.length === data.cores.length && data.cores.length > 0;
+
+    if (!canPatch) {
+        const keepIds = new Set(coreIds);
+        for (const key of cpuSmoothState.cores.keys()) {
+            if (!keepIds.has(key)) cpuSmoothState.cores.delete(key);
+        }
+    }
+
+    const smoothedCores = data.cores.map((core, i) => {
+        const key = coreIds[i];
+        const ch = stepCpuChannel(cpuSmoothState.cores.get(key) || null, core.usage || 0, now);
+        cpuSmoothState.cores.set(key, ch);
+        return { id: key, ch };
+    });
+
+    if (canPatch) {
+        smoothedCores.forEach(({ ch }, i) => {
+            const row = existingRows[i];
+            const pctEl = row.querySelector('.kv > span:last-child');
+            if (pctEl) pctEl.textContent = `${ch.shown}%`;
+            const barEl = row.querySelector('.bar > i');
+            if (barEl) {
+                if (barEl.className !== ch.level) barEl.className = ch.level;
+                barEl.style.width = `${ch.ema.toFixed(1)}%`;
+            }
+        });
+    } else {
+        container.dataset.coreSig = sig;
+        container.innerHTML = smoothedCores.map(({ id, ch }) =>
+            `<div class="meter" data-core-id="${escapeHtml(id)}"><div class="kv"><span>Core ${escapeHtml(id)}</span><span>${ch.shown}%</span></div><div class="bar"><i class="${ch.level}" style="width:${ch.ema.toFixed(1)}%"></i></div></div>`
+        ).join('');
+    }
+
+    const rawTotal = data.total_usage != null
+        ? data.total_usage
+        : (data.cores.length ? data.cores.reduce((sum, c) => sum + clampCpuUsage(c.usage || 0), 0) / data.cores.length : 0);
+    cpuSmoothState.total = stepCpuChannel(cpuSmoothState.total, rawTotal, now);
 
     const avgEl = document.getElementById('cpu-avg');
-    if (avgEl) avgEl.textContent = Math.round(data.total_usage ?? data.cores.reduce((sum, c) => sum + (c.usage || 0), 0) / data.cores.length);
+    if (avgEl) avgEl.textContent = String(cpuSmoothState.total.shown);
+}
+
+// 更新单个网络链路状态灯（悬停展开连接状态，点击跳网络页）
+function setNetLinkState(id, name, ok) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const isOk = ok === true;
+    const statusText = ok === null ? '-' : (isOk ? t('status.connected') : t('status.disconnected'));
+    el.className = isOk ? 'net-link-lamp ok' : 'net-link-lamp';
+    el.setAttribute('aria-label', `${name}: ${statusText}`);
+    const st = el.querySelector('.net-link-st>span');
+    if (st) st.textContent = statusText;
+    else el.textContent = statusText;
 }
 
 // 更新网络信息
@@ -2020,14 +2188,10 @@ function updateNetworkInfo(data) {
     if (!data) return;
     const eth = data.ethernet || {};
     const wifi = data.wifi || {};
-    const setState = (id, ok) => {
-        const el = document.getElementById(id);
-        el.className = ok ? 'state ok' : 'state';
-        el.textContent = ok ? t('status.connected') : t('status.disconnected');
-    };
-    setState('eth-status', eth.status === 'connected');
-    setState('wifi-status', !!wifi.connected);
-    document.getElementById('ip-addr').textContent = eth.ip || wifi.ip || '-';
+    setNetLinkState('eth-status', t('system.ethernet'), eth.status === 'connected');
+    setNetLinkState('wifi-status', t('system.wifi'), !!wifi.connected);
+    const ipEl = document.getElementById('ip-addr');
+    if (ipEl) ipEl.textContent = eth.ip || wifi.ip || '-';
 }
 
 // 更新电源信息
@@ -2277,8 +2441,84 @@ function fmtHorizonLabel(sec) {
     return `+${s}s`;
 }
 
-function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManualTemp = false) {
+const fanLastChartArgs = new Map();
+let fanPlotResizeObserver = null;
+let fanPlotResizeRaf = 0;
+
+function measureFanPlotBox(fanId, container = null) {
+    if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return null;
+    const root = container || document;
+    const plot = root.querySelector(`.fan-card[data-fan-id="${fanId}"] .fan-plot`);
+    if (!plot) return null;
+    const cs = getComputedStyle(plot);
+    const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    const padY = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const w = Math.round(plot.clientWidth - padX);
+    const h = Math.round(plot.clientHeight - padY);
+    if (w < 120 || h < 80) return null;
+    return { w: Math.max(200, Math.min(1400, w)), h: Math.max(120, Math.min(420, h)) };
+}
+
+function syncFanPlotSvgSizes(container = null) {
+    if (typeof document === 'undefined') return;
+    const root = container || document.getElementById('fans-grid');
+    if (!root) return;
+    root.querySelectorAll('.fan-card[data-fan-id]').forEach(card => {
+        const fanId = Number(card.dataset.fanId);
+        const args = fanLastChartArgs.get(fanId);
+        const plot = card.querySelector('.fan-plot');
+        const oldSvg = plot?.firstElementChild;
+        if (!args || !plot || !oldSvg) return;
+        const box = measureFanPlotBox(fanId, root);
+        if (!box) return;
+        const curW = Number(oldSvg.dataset.vbW || 0);
+        const curH = Number(oldSvg.dataset.vbH || 0);
+        if (Math.abs(curW - box.w) < 2 && Math.abs(curH - box.h) < 2) return;
+        const nextHtml = renderFanThermalSvg(args.fan, args.hist, args.showPred, args.ttiHorizonOpts, args.isManualTemp, box);
+        if (!nextHtml) return;
+        const tpl = document.createElement('template');
+        tpl.innerHTML = nextHtml;
+        const nextSvg = tpl.content.querySelector('svg');
+        if (nextSvg) oldSvg.replaceWith(nextSvg);
+    });
+}
+
+function stopFanPlotResizeObserver() {
+    if (fanPlotResizeRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(fanPlotResizeRaf);
+    }
+    fanPlotResizeRaf = 0;
+    if (fanPlotResizeObserver) {
+        fanPlotResizeObserver.disconnect();
+        fanPlotResizeObserver = null;
+    }
+}
+
+function ensureFanPlotResizeObserver(container) {
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    stopFanPlotResizeObserver();
+    fanPlotResizeObserver = new ResizeObserver(() => {
+        if (!container.isConnected) {
+            stopFanPlotResizeObserver();
+            return;
+        }
+        if (fanPlotResizeRaf) return;
+        fanPlotResizeRaf = requestAnimationFrame(() => {
+            fanPlotResizeRaf = 0;
+            if (!container.isConnected) {
+                stopFanPlotResizeObserver();
+                return;
+            }
+            syncFanPlotSvgSizes(container);
+        });
+    });
+    fanPlotResizeObserver.observe(container);
+    container.querySelectorAll('.fan-plot').forEach(plot => fanPlotResizeObserver.observe(plot));
+}
+
+function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManualTemp = false, boxSize = null) {
     if (!hist || !hist.samples || !hist.samples.length) return '';
+    fanLastChartArgs.set(fan.id, { fan, hist, showPred, ttiHorizonOpts, isManualTemp });
     const samples = hist.samples;
     let lastValid = null;
     for (let i = samples.length - 1; i >= 0; i--) {
@@ -2325,7 +2565,11 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
     const hasFuture = useTtiChart || hasSmartPred;
 
     const tMin = now - FAN_THERMAL_HIST_MS;
-    const x0 = 34, xEnd = 406, yTop = 18, yBot = 138;
+    const vbW = Math.max(200, Math.round(boxSize?.w || 420));
+    const vbH = Math.max(120, Math.round(boxSize?.h || 168));
+    const x0 = 34, xEnd = vbW - 14, yTop = 18, yBot = vbH - 30;
+    const xAxisY = vbH - 10;
+    const clipH = vbH - 18;
     let xNow, mapHistX, mapFutX;
     if (useTtiChart) {
         xNow = x0 + (xEnd - x0) / 3;
@@ -2476,29 +2720,29 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
     if (useTtiChart) {
         const xMidFut = (xNow + xEnd) / 2;
         xAxisHtml =
-            `<text x="${x0}" y="158" text-anchor="start">-60s</text>` +
-            `<text x="${xNow.toFixed(1)}" y="158" text-anchor="middle" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
-            `<text x="${xMidFut.toFixed(1)}" y="158" text-anchor="middle">${fmtHorizonLabel(ttiHorizonMaxS / 2)}</text>` +
-            `<text x="${xEnd}" y="158" text-anchor="end" fill="#4f5761">${fmtHorizonLabel(ttiHorizonMaxS)}</text>`;
+            `<text x="${x0}" y="${xAxisY}" text-anchor="start">-60s</text>` +
+            `<text x="${xNow.toFixed(1)}" y="${xAxisY}" text-anchor="middle" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
+            `<text x="${xMidFut.toFixed(1)}" y="${xAxisY}" text-anchor="middle">${fmtHorizonLabel(ttiHorizonMaxS / 2)}</text>` +
+            `<text x="${xEnd}" y="${xAxisY}" text-anchor="end" fill="#4f5761">${fmtHorizonLabel(ttiHorizonMaxS)}</text>`;
     } else {
         const xMid30 = mapHistX(now - 30000);
         xAxisHtml =
-            `<text x="${x0}" y="158" text-anchor="start">-60s</text>` +
-            `<text x="${xMid30.toFixed(0)}" y="158" text-anchor="middle">-30s</text>` +
-            `<text x="${xNow.toFixed(1)}" y="158" text-anchor="${hasSmartPred ? 'middle' : 'end'}" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
-            (hasSmartPred ? `<text x="${xEnd}" y="158" text-anchor="end" fill="#4f5761">${lblSmartPred}</text>` : '');
+            `<text x="${x0}" y="${xAxisY}" text-anchor="start">-60s</text>` +
+            `<text x="${xMid30.toFixed(0)}" y="${xAxisY}" text-anchor="middle">-30s</text>` +
+            `<text x="${xNow.toFixed(1)}" y="${xAxisY}" text-anchor="${hasSmartPred ? 'middle' : 'end'}" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
+            (hasSmartPred ? `<text x="${xEnd}" y="${xAxisY}" text-anchor="end" fill="#4f5761">${lblSmartPred}</text>` : '');
     }
 
-    return `<div class="fan-plot" data-chart-kind="${useTtiChart ? 'tti' : (hasSmartPred ? 'smart' : 'measured')}"><svg viewBox="0 0 420 168" role="img" aria-label="${escapeHtml(t('fanPage.tempSourceLabel'))}">` +
+    return `<div class="fan-plot" data-chart-kind="${useTtiChart ? 'tti' : (hasSmartPred ? 'smart' : 'measured')}"><svg viewBox="0 0 ${vbW} ${vbH}" data-vb-w="${vbW}" data-vb-h="${vbH}" role="img" aria-label="${escapeHtml(t('fanPage.tempSourceLabel'))}">` +
         `<defs>` +
         `<linearGradient id="${gid}-a" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#007aff" stop-opacity="0.16"/><stop offset="100%" stop-color="#007aff" stop-opacity="0"/></linearGradient>` +
         (useTtiChart ? `<linearGradient id="${gid}-tf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff9500" stop-opacity="0.095"/><stop offset="100%" stop-color="#ff9500" stop-opacity="0"/></linearGradient>` : '') +
         (hasSmartPred ? `<linearGradient id="${gid}-pf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff9500" stop-opacity="0.105"/><stop offset="100%" stop-color="#ff9500" stop-opacity="0"/></linearGradient>` +
-            `<clipPath id="${gid}-cl"><rect x="${x0}" y="0" width="${Math.max(0, xNow - x0).toFixed(1)}" height="150"/></clipPath>` +
-            `<clipPath id="${gid}-cr"><rect x="${xNow.toFixed(1)}" y="0" width="${Math.max(0, xEnd - xNow + 12).toFixed(1)}" height="150"/></clipPath>` : '') +
+            `<clipPath id="${gid}-cl"><rect x="${x0}" y="0" width="${Math.max(0, xNow - x0).toFixed(1)}" height="${clipH}"/></clipPath>` +
+            `<clipPath id="${gid}-cr"><rect x="${xNow.toFixed(1)}" y="0" width="${Math.max(0, xEnd - xNow + 12).toFixed(1)}" height="${clipH}"/></clipPath>` : '') +
         `</defs>` +
         `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="#656d78">${gridHtml}</g>` +
-        (hasFuture ? `<line x1="${xNow.toFixed(1)}" y1="12" x2="${xNow.toFixed(1)}" y2="140" stroke="rgba(15,28,48,0.13)" stroke-width="1" stroke-dasharray="2.5 2.5"/>` : '') +
+        (hasFuture ? `<line x1="${xNow.toFixed(1)}" y1="12" x2="${xNow.toFixed(1)}" y2="${yBot + 2}" stroke="rgba(15,28,48,0.13)" stroke-width="1" stroke-dasharray="2.5 2.5"/>` : '') +
         ttiStepHtml +
         effAreaHtml +
         predHtml +
@@ -2676,7 +2920,10 @@ function scheduleFanHorizonExpiry() {
         const card = document.querySelector(`#fans-grid .fan-card[data-fan-id="${id}"]`);
         const plot = card?.querySelector('.fan-plot[data-chart-kind="tti"]');
         if (!plot) continue;
-        plot.outerHTML = renderFanThermalSvg(fan, fanThermalHistory.get(id), false, null, fanAcceptedMeta.temp_manual === true);
+        const box = measureFanPlotBox(id);
+        plot.outerHTML = renderFanThermalSvg(fan, fanThermalHistory.get(id), false, null, fanAcceptedMeta.temp_manual === true, box);
+        const grid = document.getElementById('fans-grid');
+        if (grid) ensureFanPlotResizeObserver(grid);
         for (const item of card.querySelectorAll('.fan-legend [data-tti-forecast]')) item.remove();
     }
     if (next < Infinity) fanHorizonTimer = setTimeout(scheduleFanHorizonExpiry, Math.ceil(next * 1000));
@@ -2773,6 +3020,10 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
     }).join('');
     if (!html || !oldCards.size) {
         container.innerHTML = html || `<p class="t-note">${t('fanPage.noFans')}</p>`;
+        if (html) {
+            ensureFanPlotResizeObserver(container);
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncFanPlotSvgSizes(container));
+        }
         return;
     }
 
@@ -2821,6 +3072,8 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
         cards.find(card => card.dataset.fanId === focusId)
             ?.querySelector(`.fan-modes [data-mode="${focusMode}"]`)?.focus({preventScroll: true});
     }
+    ensureFanPlotResizeObserver(container);
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncFanPlotSvgSizes(container));
     if (needsModeRead) void refreshFans();
 }
 
@@ -2869,7 +3122,8 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
     const ttiHasFreshCurve = ttiHorizon && ttiHorizon.age_s < TTI_HORIZON_MAX_AGE_S;
     // TTI 协同中但轨迹过期：只隐藏过期曲线，绝不回退 Smart +45s 假预测；Smart 或 TTI 非协同态且无告警/未过温源期：画 +45s 橙色预测
     const showSmartPred = (uiMode === 'smart' || (uiMode === 'tti' && !ttiView.live)) && !fan.temp_stale && typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature);
-    const plotHtml = thermalHist ? renderFanThermalSvg(fan, thermalHist, showSmartPred, ttiHorizon, isManualTemp) : '';
+    const plotBox = measureFanPlotBox(fan.id);
+    const plotHtml = thermalHist ? renderFanThermalSvg(fan, thermalHist, showSmartPred, ttiHorizon, isManualTemp, plotBox) : '';
     const activeLang = (window.i18n && typeof window.i18n.getLanguage === 'function' ? window.i18n.getLanguage() : localStorage.getItem('ts_language')) || 'zh-CN';
     const isZh = activeLang.startsWith('zh');
     let legendItems = `<span class="fan-legend-item"><i class="fan-legend-line"></i>${t('fanPage.tempSourceLabel')}</span>`;
@@ -3063,6 +3317,8 @@ function updateServiceList(data) {
     const totalElem = document.getElementById('services-total');
     if (runningElem) runningElem.textContent = runningCount;
     if (totalElem) totalElem.textContent = totalCount;
+    const svcTrigger = document.getElementById('services-trigger');
+    if (svcTrigger) svcTrigger.setAttribute('aria-label', `${t('system.services')} ${runningCount} / ${totalCount}`);
 
     // 更新模态框列表
     const tbody = document.getElementById('services-body');
@@ -3114,6 +3370,7 @@ async function applyTestTemp() {
 
         if (result.code === 0) {
             showToast((typeof t === 'function' ? t('fan.testTempSet', { temp }) : `测试温度已设置为 ${temp}°C`), 'success');
+            syncFanTestChip(temp);
             await refreshFans();
         } else {
             reportFailure({ op: 'fan.settest', result, write: true });
@@ -3135,6 +3392,7 @@ async function clearTestTemp() {
             showToast((typeof t === 'function' ? t('fan.testTempCleared') : '测试温度已清除，恢复正常模式'), 'success');
             const input = document.getElementById('fan-test-temp');
             if (input) input.value = '';
+            syncFanTestChip(null);
             await refreshFans();
         } else {
             reportFailure({ op: 'fan.cleartest', result, write: true });
@@ -3439,9 +3697,48 @@ function formatTempSourceDisplay(state) {
 // 可用变量列表缓存（加载后填充）
 let availableTempVars = [];
 
+// 单风扇收敛：RM-01 统一控制风扇 0（后端协议保留 id 字段以维持向下兼容）
+const FAN_PRIMARY_ID = 0;
+
+function serializeTempVarBindings(list) {
+    return JSON.stringify((list || []).map(b => ({
+        name: (b.name || '').trim(),
+        weight: Math.round(Math.max(0, Math.min(1, Number(b.weight) || 0)) * 1000) / 1000
+    })));
+}
+
+function syncTempSourceReadout(display, modalRoot = document) {
+    const statusEl = modalRoot.querySelector('#variable-bind-status');
+    const tempEl = modalRoot.querySelector('#fan-curve-temp-current');
+    const hasReading = /\d|\?/.test(display.tempText || '');
+    if (statusEl) {
+        statusEl.textContent = hasReading ? '' : display.statusText;
+        statusEl.className = display.statusClass + (hasReading ? ' is-dot-only' : '');
+    }
+    if (tempEl) {
+        tempEl.textContent = hasReading ? display.tempText : '';
+        tempEl.style.color = display.tempColor || '';
+        tempEl.style.display = hasReading ? '' : 'none';
+    }
+}
+
+function syncFanTestChip(tempVal) {
+    const chip = document.getElementById('fan-test-active-chip');
+    if (!chip) return;
+    if (typeof tempVal === 'number' && Number.isFinite(tempVal)) {
+        chip.textContent = t('fanPage.tempTestActive', { temp: tempVal.toFixed(1) });
+        chip.style.display = '';
+        const fold = chip.closest('.fan-debug-fold');
+        if (fold) fold.open = true;
+    } else {
+        chip.textContent = '';
+        chip.style.display = 'none';
+    }
+}
+
 // 存储当前编辑的风扇曲线配置
 let fanCurveConfig = {
-    fanId: 0,
+    fanId: FAN_PRIMARY_ID,
     hysteresis: 3.0,
     minInterval: 2000,
     minDuty: 20,
@@ -3487,11 +3784,9 @@ function updateFanCurveControls(owner) {
     for (const control of owner.modal.querySelectorAll('[data-fan-limits-controls] input, [data-fan-limits-controls] select, [data-fan-limits-controls] button')) {
         control.disabled = writing || owner.curveLoading;
     }
-    for (const control of owner.modal.querySelectorAll('[data-fan-binding-controls] input, [data-fan-binding-controls] select, [data-fan-binding-controls] button')) {
+    for (const control of owner.modal.querySelectorAll('[data-fan-binding-controls] input, [data-fan-binding-controls] select, [data-fan-binding-controls] button:not(#temp-source-help-btn)')) {
         control.disabled = writing || owner.bindingLoading || owner.bindingWriting;
     }
-    const sel = owner.modal.querySelector('#fan-settings-fan-select');
-    if (sel) sel.disabled = writing;
     const importBtn = owner.modal.querySelector('#fan-import-btn');
     const exportBtn = owner.modal.querySelector('#fan-export-btn');
     if (importBtn) importBtn.disabled = writing || owner.curveLoading || owner.bindingWriting;
@@ -3499,7 +3794,7 @@ function updateFanCurveControls(owner) {
     const saveCurveBtn = owner.modal.querySelector('#fan-curve-save-btn');
     if (saveCurveBtn) saveCurveBtn.disabled = writing || owner.curveLoading || crossFanDraft;
     const saveSettingsBtn = owner.modal.querySelector('#fan-settings-save-btn');
-    if (saveSettingsBtn) saveSettingsBtn.disabled = writing || owner.curveLoading || crossFanDraft;
+    if (saveSettingsBtn) saveSettingsBtn.disabled = writing || owner.curveLoading || owner.bindingLoading || owner.bindingWriting || crossFanDraft;
 }
 
 function fanCurveDraftNotice(owner = fanCurveModalOwner) {
@@ -3526,7 +3821,8 @@ function acceptFanConfig(fanId, cfg) {
     fanCurveDraftSource = fanId;
 }
 
-async function loadFanCurveConfig(owner, fanId) {
+async function loadFanCurveConfig(owner, fanId = FAN_PRIMARY_ID) {
+    fanId = FAN_PRIMARY_ID;
     if (!fanCurveModalCurrent(owner)) return;
     const request = owner.curveRequest = Symbol('curve');
     clearTimeout(owner.curveLoadingTimer);
@@ -3584,10 +3880,39 @@ async function loadFanCurveConfig(owner, fanId) {
 }
 
 /**
- * 显示风扇全局设置模态框（风扇选择 + 温控源绑定 + 转速限制/回差/间隔 + 测试温度）
+ * 显示温控源与多传感器加权说明弹窗
  */
-async function showFanSettingsModal(fanId = fanCurveConfig.fanId || 0) {
+function showTempSourceHelpModal() {
+    const existing = document.getElementById('fan-temp-help-modal');
+    if (existing) existing.remove();
+
+    const modal = document.createElement('div');
+    modal.id = 'fan-temp-help-modal';
+    modal.className = 'modal';
+    modal.onclick = (event) => {
+        if (event.target === modal) closeTempSourceHelpModal();
+    };
+    modal.innerHTML = sheet(480, t('fanPage.tempSourceHelpTitle'),
+        `<div class="fan-help-body">
+            <p class="fan-help-copy">${escapeHtml(t('fanPage.tempSourceHelpBody'))}</p>
+            <div class="fan-help-example">${escapeHtml(t('fanPage.tempSourceHelpExample'))}</div>
+            <p class="fan-help-foot">${escapeHtml(t('fanPage.tempSourceHelpFoot'))}</p>
+        </div>`,
+        `<button type="button" class="btn lg primary" onclick="closeTempSourceHelpModal()">${t('fanPage.autoHelpGotIt')}</button>`,
+        'closeTempSourceHelpModal()');
+    document.body.appendChild(modal);
+}
+
+function closeTempSourceHelpModal() {
+    document.getElementById('fan-temp-help-modal')?.remove();
+}
+
+/**
+ * 显示风扇设置模态框（单风扇收敛：温控源 + 调速参数 + 折叠温度调试 + 底部统一保存与导入/导出）
+ */
+async function showFanSettingsModal() {
     closeFanCurveModal();
+    const fanId = FAN_PRIMARY_ID;
 
     const modal = document.createElement('div');
     modal.id = 'fan-settings-modal';
@@ -3605,74 +3930,100 @@ async function showFanSettingsModal(fanId = fanCurveConfig.fanId || 0) {
         }
     };
 
-    const fanOpts = [0, 1, 2, 3].map(i => `<option value="${i}">${t('fanPage.fanN', { id: i })}</option>`).join('');
-    const num = (id, w, val, attrs) => inp(id, w, '', 'sm num', `type="number" value="${val}" ${attrs}`);
+    const num = (id, w, val, attrs, aria) => inp(id, w, '', 'sm num', `type="number" value="${val}" ${attrs}${aria ? ` aria-label="${escapeHtml(aria)}"` : ''}`);
     const initDisplay = formatTempSourceDisplay(fanTempSourceState);
+    const hasInitReading = /\d|\?/.test(initDisplay.tempText || '');
     const testVal = (fanLatestTempData?.temp_manual === true && typeof fanLatestTempData?.temperature === 'number')
         ? fanLatestTempData.temperature : '';
-    modal.innerHTML = sheet(600, t('fanPage.settingsTitle'), `
-        ${grp(
-            row(t('fanPage.fanRow'), `<select class="field sm" id="fan-settings-fan-select" style="width:120px" onchange="onFanSettingsFanChange()">${fanOpts}</select>`) +
-            row(t('fanPage.configManagement'), `<span class="btn-group sm fan-config-actions">
-                <button type="button" class="btn sm" id="fan-import-btn" onclick="importFanCurveConfig()"><svg class="i" aria-hidden="true"><use href="#ri-upload-line"/></svg>${t('fan.importConfig')}</button>
-                <button type="button" class="btn sm" id="fan-export-btn" onclick="exportFanCurveConfig()"><svg class="i" aria-hidden="true"><use href="#ri-download-line"/></svg>${t('fan.exportConfig')}</button>
-            </span>`, t('fanPage.configContents'))
-        )}
+    const hasActiveTest = testVal !== '';
+
+    const body = `
         <div id="fan-curve-load-status" class="t-note modal-load-status" aria-live="polite"></div>
         <div data-fan-binding-controls>
-        ${gt(t('fanPage.tempVarBindingTitle'))}
-        <div class="grp">
-            <div class="row"><div class="rl">${t('common.status')}</div><div class="rc"><span id="fan-curve-temp-current" class="t-note"${initDisplay.tempColor ? ` style="color:${initDisplay.tempColor}"` : ''}>${escapeHtml(initDisplay.tempText)}</span><span id="variable-bind-status" class="${initDisplay.statusClass}">${escapeHtml(initDisplay.statusText)}</span></div></div>
-            <div class="rows" id="temp-var-bindings-container"></div>
-            <div class="row"><div class="rl"></div><div class="rc"><span class="act-split"><span class="btn-group sm"><button type="button" class="btn sm" onclick="addTempVarBinding()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addVariable')}</button><button type="button" class="btn sm" onclick="bindTempVariable()">${t('fanPage.bind')}</button></span><button type="button" class="btn sm dg" onclick="unbindTempVariable()">${t('fanPage.unbindBtn')}</button></span></div></div>
-        </div>
-        <div id="temp-var-formula" class="t-note" style="display:none;margin:6px 4px 0"></div>
-        <div id="temp-var-weight-warn" class="t-note warn-t" style="display:none;margin:6px 4px 0"></div>
-        <div id="temp-source-hint" class="t-note" style="margin:6px 4px 0">${t('fanPage.selectVariableWeightHint')}</div>
+            <div class="fan-sec-head">
+                <span class="fan-sec-title">
+                    <span class="gt-inline">${t('fanPage.tempSourceLabel')}</span>
+                    <button type="button" class="fan-info-btn" id="temp-source-help-btn" onclick="showTempSourceHelpModal()" aria-label="${t('fanPage.tempSourceHelpLabel')}" title="${t('fanPage.tempSourceHelpLabel')}"><svg class="i"><use href="#ri-question-line"/></svg></button>
+                </span>
+                <span class="fan-temp-readout"><span id="variable-bind-status" class="${initDisplay.statusClass}${hasInitReading ? ' is-dot-only' : ''}">${hasInitReading ? '' : escapeHtml(initDisplay.statusText)}</span><span id="fan-curve-temp-current" class="fan-temp-val"${initDisplay.tempColor ? ` style="color:${initDisplay.tempColor}"` : ''}${hasInitReading ? '' : ' style="display:none"'}>${hasInitReading ? escapeHtml(initDisplay.tempText) : ''}</span></span>
+            </div>
+            <div class="grp">
+                <div class="rows" id="temp-var-bindings-container"></div>
+            </div>
+            <div class="fan-bind-foot">
+                <button type="button" class="btn sm fan-add-var-btn" onclick="addTempVarBinding()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addVariable')}</button>
+                <span class="fan-bind-alerts">
+                    <span id="temp-var-weight-warn" class="t-note warn-t" style="display:none"></span>
+                    <span id="temp-source-hint" class="t-note" style="display:none"></span>
+                </span>
+            </div>
         </div>
         <div data-fan-limits-controls>
-        ${gt(t('fanPage.speedLimits'))}
-        ${grp(
-            row(t('fanPage.minSpeed'), num('fan-settings-min-duty', 90, fanCurveConfig.minDuty, 'min="0" max="100" step="1"') + unit('%'), '', t('fanPage.minDutyHint')) +
-            row(t('fanPage.maxSpeed'), num('fan-settings-max-duty', 90, fanCurveConfig.maxDuty, 'min="0" max="100" step="1"') + unit('%'), '', t('fanPage.maxDutyHint')) +
-            row(t('fanPage.tempDiff'), num('fan-settings-hysteresis', 90, fanCurveConfig.hysteresis, 'min="0" max="20" step="0.5"') + unit('°C'), '', t('fanPage.hysteresisHint')) +
-            row(t('fanPage.minIntervalShort'), num('fan-settings-interval', 90, fanCurveConfig.minInterval, 'min="500" max="30000" step="100"') + unit('ms'), '', t('fanPage.intervalHint'))
-        )}
+            ${gt(t('fanPage.speedLimits'))}
+            <div class="grp fan-limits-grp">
+                <div class="fan-limits-grid">
+                    <div class="fan-limit-cell">
+                        <span class="fan-limit-lbl">${t('fanPage.minSpeed')}</span>
+                        <span class="fan-limit-ctl">${num('fan-settings-min-duty', 72, fanCurveConfig.minDuty, 'min="0" max="100" step="1"', t('fanPage.minSpeed'))}<span class="fan-limit-unit">%</span></span>
+                    </div>
+                    <div class="fan-limit-cell">
+                        <span class="fan-limit-lbl">${t('fanPage.maxSpeed')}</span>
+                        <span class="fan-limit-ctl">${num('fan-settings-max-duty', 72, fanCurveConfig.maxDuty, 'min="0" max="100" step="1"', t('fanPage.maxSpeed'))}<span class="fan-limit-unit">%</span></span>
+                    </div>
+                    <div class="fan-limit-cell">
+                        <span class="fan-limit-lbl">${t('fanPage.tempDiff')}</span>
+                        <span class="fan-limit-ctl">${num('fan-settings-hysteresis', 72, fanCurveConfig.hysteresis, 'min="0" max="20" step="0.5"', t('fanPage.tempDiff'))}<span class="fan-limit-unit">°C</span></span>
+                    </div>
+                    <div class="fan-limit-cell">
+                        <span class="fan-limit-lbl">${t('fanPage.minIntervalShort')}</span>
+                        <span class="fan-limit-ctl">${num('fan-settings-interval', 72, fanCurveConfig.minInterval, 'min="500" max="30000" step="100"', t('fanPage.minIntervalShort'))}<span class="fan-limit-unit">ms</span></span>
+                    </div>
+                </div>
+            </div>
         </div>
-        ${gt(t('fanPage.tempTestGroup'))}
-        ${grp(row(t('fan.testTemp'),
-            `<span class="fan-temp-wrap"><input type="number" id="fan-test-temp" class="field sm num" style="width:78px" placeholder="--" min="0" max="100" step="1" value="${testVal}" aria-label="${t('fan.testTemp')}"><span class="t-unit">°C</span></span>` +
-            `<span class="btn-group sm"><button type="button" class="btn sm" onclick="applyTestTemp()">${t('common.test')}</button><button type="button" class="btn sm" onclick="clearTestTemp()">${t('fan.clearTest')}</button></span>`
-        ))}`,
-        `<button type="button" class="btn lg" onclick="closeFanCurveModal()">${t('fanPage.cancel')}</button><button type="button" class="btn lg primary" id="fan-settings-save-btn" onclick="applyFanSettings()">${t('fanPage.saveSettings')}</button>`,
-        'closeFanCurveModal()');
+        <details class="grp fan-debug-fold"${hasActiveTest ? ' open' : ''}>
+            <summary class="fan-debug-sum">
+                <span class="fan-debug-title">${t('fanPage.tempTestDrawer')}</span>
+                <span id="fan-test-active-chip" class="state warn fan-debug-chip"${hasActiveTest ? '' : ' style="display:none"'}>${hasActiveTest ? escapeHtml(t('fanPage.tempTestActive', { temp: Number(testVal).toFixed(1) })) : ''}</span>
+            </summary>
+            <div class="fan-debug-body">
+                ${row(t('fan.testTemp'),
+                    `<span class="fan-temp-wrap"><input type="number" id="fan-test-temp" class="field sm num" style="width:78px" placeholder="--" min="0" max="100" step="1" value="${testVal}" aria-label="${t('fan.testTemp')}"><span class="t-unit">°C</span></span>` +
+                    `<span class="btn-group sm"><button type="button" class="btn sm" onclick="applyTestTemp()">${t('common.test')}</button><button type="button" class="btn sm" onclick="clearTestTemp()">${t('fan.clearTest')}</button></span>`
+                )}
+                <div class="t-note fan-debug-note">${t('fanPage.tempTestTransientNote')}</div>
+            </div>
+        </details>`;
+
+    const foot = `
+        <span class="btn-group fan-config-actions">
+            <button type="button" class="btn" id="fan-import-btn" onclick="importFanCurveConfig()"><svg class="i" aria-hidden="true"><use href="#ri-upload-line"/></svg>${t('fan.importConfig')}</button>
+            <button type="button" class="btn" id="fan-export-btn" onclick="exportFanCurveConfig()"><svg class="i" aria-hidden="true"><use href="#ri-download-line"/></svg>${t('fan.exportConfig')}</button>
+        </span>
+        <span class="fan-foot-primary">
+            <button type="button" class="btn lg" onclick="closeFanCurveModal()">${t('fanPage.cancel')}</button>
+            <button type="button" class="btn lg primary" id="fan-settings-save-btn" onclick="applyFanSettings()">${t('fanPage.saveSettings')}</button>
+        </span>`;
+
+    modal.innerHTML = sheet(600, t('fanPage.settingsTitle'), body, foot, 'closeFanCurveModal()', 'fan-settings-sheet');
 
     document.body.appendChild(modal);
 
-    document.getElementById('fan-settings-fan-select').value = fanId;
     renderTempVarBindings();
 
-    const owner = fanCurveModalOwner = { modal, kind: 'settings', phase: 'loading', pageCurrent: capturePageValidity(),
-        curveLoading: true, curveLoaded: false, bindingLoading: true, bindingWriting: false, curveLoadingTimer: null, bindingLoadingTimer: null };
+    const owner = fanCurveModalOwner = { modal, kind: 'settings', fanId, phase: 'loading', pageCurrent: capturePageValidity(),
+        curveLoading: true, curveLoaded: false, bindingLoading: true, bindingLoaded: false, bindingWriting: false,
+        initialBindings: null, curveLoadingTimer: null, bindingLoadingTimer: null };
     if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeFanCurveModal(owner));
     updateFanCurveControls(owner);
     loadTempSourceStatus(owner);
     loadFanCurveConfig(owner, fanId);
 }
 
-async function onFanSettingsFanChange() {
-    const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase === 'writing') return;
-    const sel = owner.modal.querySelector('#fan-settings-fan-select');
-    if (!sel) return;
-    const fanId = parseInt(sel.value, 10);
-    if (fanId !== fanCurveConfig.fanId) await loadFanCurveConfig(owner, fanId);
-}
-
 async function applyFanSettings() {
     const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading || fanCurveHasCrossFanDraft(owner)) return;
-    const fanId = parseInt(document.getElementById('fan-settings-fan-select')?.value ?? fanCurveConfig.fanId, 10);
+    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading || owner.bindingLoading || owner.bindingWriting || fanCurveHasCrossFanDraft(owner)) return;
+    const fanId = FAN_PRIMARY_ID;
     const minDuty = document.getElementById('fan-settings-min-duty').valueAsNumber;
     const maxDuty = document.getElementById('fan-settings-max-duty').valueAsNumber;
     const hysteresis = parseFloat(document.getElementById('fan-settings-hysteresis')?.value);
@@ -3691,13 +4042,20 @@ async function applyFanSettings() {
         return;
     }
 
+    const bindingsChanged = owner.bindingLoaded && !owner.bindingLoading &&
+        serializeTempVarBindings(tempVarBindings) !== owner.initialBindings;
+    if (bindingsChanged && tempVarBindings.some(b => !b.name || !b.name.trim())) {
+        showToast(t('fanPage.incompleteVarBinding'), 'warning');
+        return;
+    }
+
     owner.fileRequest = null;
     owner.phase = 'writing';
     updateFanCurveControls(owner);
     const saveBtn = document.getElementById('fan-settings-save-btn');
     setActionBtnState(saveBtn, 'pending');
     try {
-        // 原子写入限制/回差/间隔，绝不调用 fan.curve 或 fan.mode，不切出当前模式
+        // 1. 写入调速限制/回差/间隔（绝不切出当前模式）
         const limitsResult = await api.call('fan.limits', {
             id: fanId,
             min_duty: minDuty,
@@ -3709,6 +4067,24 @@ async function applyFanSettings() {
             acceptFanLimits(limitsResult.data);
         }
         requireApiSuccess(limitsResult, 'fan.limits');
+
+        // 2. 若温控源绑定有改动，一并提交
+        if (bindingsChanged) {
+            const validBindings = tempVarBindings.filter(b => b.name && b.name.trim() !== '');
+            const variables = validBindings.map(b => ({
+                name: b.name.trim(),
+                weight: Math.max(0, Math.min(1, Number(b.weight) || 0))
+            }));
+            const bindResult = await api.call('temp.bind', { variables }, 'POST');
+            requireApiSuccess(bindResult, 'temp.bind');
+            if (variables.length > 0) {
+                requireApiSuccess(await api.call('temp.select', { source: 'variable' }, 'POST'), 'temp.select');
+            }
+            if (fanCurveModalCurrent(owner)) {
+                owner.initialBindings = serializeTempVarBindings(tempVarBindings);
+            }
+            void refreshFans();
+        }
 
         setActionBtnState(saveBtn, 'idle');
         showToast(t('common.saved'), 'success');
@@ -3727,15 +4103,16 @@ async function applyFanSettings() {
     }
 }
 
-async function showFanCurveModal(fanId = fanCurveConfig.fanId || 0) {
+async function showFanCurveModal() {
     closeFanCurveModal();
+    const fanId = FAN_PRIMARY_ID;
 
     const modal = document.createElement('div');
     modal.id = 'fan-curve-modal';
     modal.className = 'modal';
     modal.onclick = (e) => { if (e.target === modal) closeFanCurveModal(); };
 
-    modal.innerHTML = sheet(660, t('fanPage.curveEditorTitle', { id: fanId }), `
+    modal.innerHTML = sheet(660, t('fanPage.curveEditorTitleSingle'), `
         <div id="fan-curve-load-status" class="t-note modal-load-status" aria-live="polite"></div>
         <div data-fan-curve-controls>
         <div class="sec-h" style="margin:4px 4px 6px"><span class="t-label">${t('fanPage.curveNodes')}</span><span class="acts"><button type="button" class="btn sm" onclick="addCurvePoint()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addNode')}</button></span></div>
@@ -3766,6 +4143,7 @@ function closeFanCurveModal(owner = fanCurveModalOwner) {
     clearTimeout(owner.bindingLoadingTimer);
     owner.phase = 'closed';
     owner.modal.remove();
+    closeTempSourceHelpModal();
     if (fanCurveModalOwner === owner) fanCurveModalOwner = null;
 }
 
@@ -3777,15 +4155,18 @@ function renderTempVarBindings() {
     if (!container) return;
 
     if (tempVarBindings.length === 0) {
-        container.innerHTML = row(t('dataWidget.tempVariables'), `<span class="t-note">${t('fanPage.unbound')}</span>`);
+        container.innerHTML = `<div class="row fan-bind-empty"><span class="t-note">${t('fanPage.unbound')}</span></div>`;
         updateWeightedTempFormula();
         return;
     }
 
-    container.innerHTML = tempVarBindings.map((binding, index) => row(index === 0 ? t('dataWidget.tempVariables') : '',
-        `<select class="field sm" style="width:170px" onchange="updateTempVarName(${index}, this.value)"><option value="">${t('fanPage.selectVariable')}</option>${buildVarSelectOptions(binding.name)}</select>` +
-        `<input type="number" class="field sm num" style="width:64px" value="${binding.weight}" min="0" max="1" step="0.05" title="${t('fanPage.weight')}" aria-label="${t('fanPage.weight')}" onchange="updateTempVarWeight(${index}, this.value)" oninput="updateWeightedTempFormula()">` +
-        `<button class="btn icon sm dg" onclick="removeTempVarBinding(${index})" title="${t('common.delete')}" aria-label="${t('common.delete')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg></button>`)).join('');
+    const multi = tempVarBindings.length > 1;
+    container.innerHTML = tempVarBindings.map((binding, index) => `
+        <div class="row fan-bind-row">
+            <select class="field sm fan-bind-select" aria-label="${escapeHtml(t('dataWidget.tempVariables'))}" onchange="updateTempVarName(${index}, this.value)"><option value="">${t('fanPage.selectVariable')}</option>${buildVarSelectOptions(binding.name)}</select>
+            <span class="fan-weight-wrap${multi ? '' : ' is-single'}"><span class="fan-weight-lbl">${t('fanPage.weight')}</span><input type="number" class="field sm num" value="${binding.weight}" min="0" max="1" step="0.05" title="${t('fanPage.weight')}" aria-label="${t('fanPage.weight')}" oninput="updateTempVarWeight(${index}, this.value)" onchange="updateTempVarWeight(${index}, this.value)"></span>
+            <button type="button" class="btn icon sm dg" onclick="removeTempVarBinding(${index})" title="${t('common.delete')}" aria-label="${t('common.delete')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg></button>
+        </div>`).join('');
 
     updateWeightedTempFormula();
 }
@@ -3885,57 +4266,20 @@ function updateTempVarWeight(index, weight) {
  * 更新加权温度公式展示
  */
 function updateWeightedTempFormula() {
-    const formulaEl = document.getElementById('temp-var-formula');
     const warnEl = document.getElementById('temp-var-weight-warn');
-    if (!formulaEl) return;
+    if (!warnEl) return;
 
     const validBindings = tempVarBindings.filter(b => b.name && b.weight > 0);
-
-    if (validBindings.length === 0) {
-        formulaEl.style.display = 'none';
-        if (warnEl) warnEl.style.display = 'none';
-        return;
-    }
-
-    /* 从缓存的变量列表获取当前值 */
-    let parts = [];
-    let weightedSum = 0;
-    let totalWeight = 0;
-    let allValuesKnown = true;
-
-    validBindings.forEach(b => {
-        const varInfo = availableTempVars.find(v => v.name === b.name);
-        const val = varInfo?.value;
-        if (typeof val === 'number') {
-            parts.push(`${val.toFixed(1)}°C × ${b.weight}`);
-            weightedSum += val * b.weight;
-        } else {
-            allValuesKnown = false;
-            parts.push(`--°C × ${b.weight}`);
-        }
-        totalWeight += b.weight;
-    });
-
-    let formula = parts.join(' + ');
-    if (allValuesKnown && totalWeight > 0.001) {
-        formula += ` = <span class="result">${(weightedSum / totalWeight).toFixed(1)}°C</span>`;
-    } else {
-        formula += ` = <span class="result">${t('fanPage.variableNoData')}</span>`;
-    }
-
-    formulaEl.innerHTML = `${t('fanPage.weightedTemp')}: ${formula}`;
-    formulaEl.style.display = 'block';
-
-    /* 权重总和警告 */
-    if (warnEl) {
-        const sum = tempVarBindings.reduce((s, b) => s + (b.weight || 0), 0);
-        if (Math.abs(sum - 1.0) > 0.01 && tempVarBindings.length > 0) {
+    if (tempVarBindings.length > 1 && validBindings.length > 0) {
+        const sum = tempVarBindings.reduce((s, b) => s + (Number(b.weight) || 0), 0);
+        if (Math.abs(sum - 1.0) > 0.01) {
             warnEl.textContent = t('fanPage.weightSumWarning', { sum: sum.toFixed(2) });
-            warnEl.style.display = 'block';
-        } else {
-            warnEl.style.display = 'none';
+            warnEl.style.display = 'inline';
+            return;
         }
     }
+    warnEl.textContent = '';
+    warnEl.style.display = 'none';
 }
 
 /**
@@ -4025,12 +4369,16 @@ function drawCurvePreview() {
     const font = getComputedStyle(document.body).fontFamily || 'system-ui';
 
     // 网格（20 为一格）+ 坐标轴刻度数字：横轴温度 °C，纵轴转速 %
+    const isDark = document.documentElement.dataset.theme === 'dark';
+    const accent = isDark ? '#4da3ff' : '#007aff';
     ctx.lineWidth = 1;
     ctx.font = '11px ' + font;
-    ctx.fillStyle = '#5f6670';
+    ctx.fillStyle = isDark ? '#c2c8c6' : '#5f6670';
     for (let v = 0; v <= 100; v += 20) {
         const x = Math.round(px(v)) + 0.5, y = Math.round(py(v)) + 0.5;
-        ctx.strokeStyle = v === 0 ? 'rgba(60,60,67,.32)' : 'rgba(60,60,67,.12)';
+        ctx.strokeStyle = isDark
+            ? (v === 0 ? 'rgba(255,255,255,.32)' : 'rgba(255,255,255,.16)')
+            : (v === 0 ? 'rgba(60,60,67,.32)' : 'rgba(60,60,67,.12)');
         ctx.beginPath(); ctx.moveTo(x, pad.top); ctx.lineTo(x, pad.top + ph); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + pw, y); ctx.stroke();
         ctx.textAlign = 'center';
@@ -4051,34 +4399,34 @@ function drawCurvePreview() {
     ctx.lineTo(pad.left, base);
     ctx.closePath();
     const grad = ctx.createLinearGradient(0, pad.top, 0, base);
-    grad.addColorStop(0, 'rgba(0,122,255,.18)');
-    grad.addColorStop(1, 'rgba(0,122,255,0)');
+    grad.addColorStop(0, isDark ? 'rgba(59,158,255,.24)' : 'rgba(0,122,255,.18)');
+    grad.addColorStop(1, isDark ? 'rgba(59,158,255,0)' : 'rgba(0,122,255,0)');
     ctx.fillStyle = grad;
     ctx.fill();
     ctx.beginPath();
     ctx.moveTo(pad.left, py(points[0].duty));
     points.forEach(pt => ctx.lineTo(px(pt.temp), py(pt.duty)));
     ctx.lineTo(right, py(points[points.length - 1].duty));
-    ctx.strokeStyle = '#007aff';
+    ctx.strokeStyle = accent;
     ctx.lineWidth = 2.5;
     ctx.lineJoin = 'round';
     ctx.stroke();
 
-    // 节点：白底蓝圈 + 「温度°/转速%」标注：优先放在点左上方（折线向右上走，不压线），放不下再居中 / 靠左，仍冲突放到点下方
+    // 节点：底色实心 + 蓝圈 + 「温度°/转速%」标注
     const boxes = [];
     const hit = (r) => boxes.some(q => r.x < q.x + q.w && r.x + r.w > q.x && r.y < q.y + q.h && r.y + r.h > q.y);
     points.forEach(pt => {
         const x = px(pt.temp), y = py(pt.duty);
         ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#fff'; ctx.fill();
-        ctx.lineWidth = 2; ctx.strokeStyle = '#007aff'; ctx.stroke();
+        ctx.fillStyle = isDark ? '#111414' : '#fff'; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = accent; ctx.stroke();
         const label = `${pt.temp}°/${pt.duty}%`;
         ctx.font = '600 10.5px ' + font;
         const tw = ctx.measureText(label).width, th = 12;
         const tries = [[x + 6 - tw, y - 20, 'right', x + 6], [x - tw / 2, y - 20, 'center', x], [x - 6, y - 20, 'left', x - 6], [x + 6 - tw, y + 8, 'right', x + 6], [x - tw / 2, y + 8, 'center', x]];
         let pick = tries.find(([lx, ly]) => lx >= pad.left - 2 && lx + tw <= right + 6 && ly >= 2 && ly + th <= H - 18 && !hit({ x: lx, y: ly, w: tw, h: th })) || tries[1];
         boxes.push({ x: pick[0], y: pick[1], w: tw, h: th });
-        ctx.fillStyle = '#1d1d1f'; ctx.textAlign = pick[2];
+        ctx.fillStyle = isDark ? '#f2f4f3' : '#1d1d1f'; ctx.textAlign = pick[2];
         ctx.fillText(label, pick[3], pick[1] + 10);
     });
 }
@@ -4097,6 +4445,7 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
     owner.bindingLoadingTimer = setTimeout(() => {
         if (fanCurveReadCurrent(owner, 'bindingRequest', request) && owner.bindingLoading && hintEl) {
             hintEl.textContent = t('modalSettings.loading');
+            hintEl.style.display = 'inline';
         }
     }, 150);
     updateFanCurveControls(owner);
@@ -4246,16 +4595,10 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
             }
 
             const display = formatTempSourceDisplay(nextState);
-            if (statusEl) {
-                statusEl.textContent = display.statusText;
-                statusEl.className = display.statusClass;
-            }
-            const tempEl = document.getElementById('fan-curve-temp-current');
-            if (tempEl && (hasWeightedTemp || positiveCount > 0 || typeof data.temperature_c === 'number')) {
-                tempEl.textContent = display.tempText;
-                tempEl.style.color = display.tempColor;
-            }
+            syncTempSourceReadout(display, owner.modal);
             fanTempSourceState = nextState;
+            owner.bindingLoaded = true;
+            owner.initialBindings = serializeTempVarBindings(tempVarBindings);
         }
     } else {
         owner.bindingError = true;
@@ -4265,8 +4608,13 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
     if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
     owner.bindingLoading = false;
     if (hintEl) {
-        hintEl.textContent = owner.bindingError ?
-            t('modalSettings.bindingDraft') : t('fanPage.selectVariableWeightHint');
+        if (owner.bindingError) {
+            hintEl.textContent = t('modalSettings.bindingDraft');
+            hintEl.style.display = 'inline';
+        } else {
+            hintEl.textContent = '';
+            hintEl.style.display = 'none';
+        }
     }
     animateSheetHeight(owner.modal.querySelector('.sheet'), () => renderTempVarBindings());
     updateFanCurveControls(owner);
@@ -4613,12 +4961,6 @@ async function applyFanImport() {
 async function updateFanCurvePreview() {
     const owner = fanCurveModalOwner;
     if (!fanCurveModalCurrent(owner) || owner.phase === 'writing') return;
-    const sel = owner.modal.querySelector('#fan-settings-fan-select');
-    if (sel) {
-        const fanId = parseInt(sel.value, 10);
-        if (fanId !== fanCurveConfig.fanId) await loadFanCurveConfig(owner, fanId);
-        return;
-    }
     drawCurvePreview();
 }
 
@@ -8329,7 +8671,8 @@ async function refreshNetworkPage() {
             const mark = (id, ok) => {
                 const el = document.getElementById(id);
                 el.innerHTML = '<svg class="i"><use href="#' + (ok ? 'ri-check-line' : 'ri-close-line') + '"/></svg>';
-                el.style.color = ok ? 'var(--ok)' : 'var(--ink-3)';
+                el.classList.toggle('is-ok', !!ok);
+                el.classList.toggle('is-off', !ok);
             };
             mark('net-nat-wifi', wifiConnected);
             mark('net-nat-eth', ethUp);
@@ -18618,8 +18961,10 @@ async function showShutdownSettingsModal() {
     if (!modal) return;
     
     const num = (id, ph, extra) => inp(id, 90, ph, 'num', `type="number" ${extra}`);
+    const protSw = `<button id="protection-toggle" type="button" class="switch${lastProtectionRunning ? ' on' : ''}" role="switch" aria-checked="${lastProtectionRunning ? 'true' : 'false'}" aria-label="${escapeHtml(t('system.protection'))}" title="${escapeHtml(t('system.toggleProtectionTitle'))}" onclick="toggleProtection()"></button>`;
     modal.innerHTML = sheet(600, t('system.shutdownSettings'),
         grp(
+            row(t('system.protection'), protSw, t('system.protectionNote')) +
             row(t('system.lowVoltageLabel'), num('ss-low-voltage', '12.6', 'step="0.1" min="10" max="24"') + unit('V'), t('system.lowVoltageNote')) +
             row(t('system.recoveryVoltageLabel'), num('ss-recovery-voltage', '18.0', 'step="0.1" min="10" max="30"') + unit('V'), '', t('system.recoveryVoltageThresholdHint')) +
             row(t('system.shutdownDelayLabel'), num('ss-shutdown-delay', '60', 'step="1" min="10" max="600"') + unit(t('common.seconds')), t('system.shutdownDelayNote')) +
@@ -18641,6 +18986,12 @@ async function showShutdownSettingsModal() {
         if (current() && owner.phase === 'loading') status.textContent = t('modalSettings.loading');
     }, 150);
     updateShutdownSettingsControls(owner);
+    const initProtSeq = protectionToggleSeq;
+    api.powerProtectionStatus().then((protRes) => {
+        if (current() && protectionToggleSeq === initProtSeq && protRes?.code === 0 && protRes.data && typeof protRes.data.running === 'boolean') {
+            updateProtectionUI(protRes.data.running);
+        }
+    }).catch(() => {});
     try {
         const result = await api.powerProtectionConfig();
         if (!current()) return;
