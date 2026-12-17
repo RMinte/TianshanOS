@@ -3458,6 +3458,7 @@ let fanCurveConfig = {
  */
 let fanCurveModalOwner = null;
 let fanCurveDraftSource = null; // null: original defaults; otherwise the fan whose draft is displayed.
+const exportingFanIds = new Set(); // Each fan has one SD file, shared across settings dialogs.
 
 function fanCurveModalCurrent(owner) {
     return owner && fanCurveModalOwner === owner && owner.phase !== 'closed' &&
@@ -3470,6 +3471,10 @@ function fanCurveReadCurrent(owner, group, request) {
 
 function fanCurveHasCrossFanDraft(owner) {
     return !owner.curveLoaded && fanCurveDraftSource !== null && fanCurveDraftSource !== fanCurveConfig.fanId;
+}
+
+function canExportFanConfig(owner) {
+    return owner.kind === 'settings' && owner.curveLoaded && !exportingFanIds.has(owner.fanId);
 }
 
 function updateFanCurveControls(owner) {
@@ -3490,7 +3495,7 @@ function updateFanCurveControls(owner) {
     const importBtn = owner.modal.querySelector('#fan-import-btn');
     const exportBtn = owner.modal.querySelector('#fan-export-btn');
     if (importBtn) importBtn.disabled = writing || owner.curveLoading || owner.bindingWriting;
-    if (exportBtn) exportBtn.disabled = writing || !owner.curveLoaded;
+    if (exportBtn) exportBtn.disabled = writing || !canExportFanConfig(owner);
     const saveCurveBtn = owner.modal.querySelector('#fan-curve-save-btn');
     if (saveCurveBtn) saveCurveBtn.disabled = writing || owner.curveLoading || crossFanDraft;
     const saveSettingsBtn = owner.modal.querySelector('#fan-settings-save-btn');
@@ -4436,8 +4441,19 @@ async function readFanConfigForFile(id) {
 
 async function exportFanCurveConfig() {
     const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.phase !== 'ready' || !owner.curveLoaded) return;
+    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || !canExportFanConfig(owner)) return;
     const fanId = owner.fanId;
+    exportingFanIds.add(fanId);
+    updateFanCurveControls(owner);
+    try {
+        await writeFanConfigBackup(fanId);
+    } finally {
+        exportingFanIds.delete(fanId);
+        updateFanCurveControls(fanCurveModalOwner);
+    }
+}
+
+async function writeFanConfigBackup(fanId) {
     let device;
     try {
         device = await readFanConfigForFile(fanId);

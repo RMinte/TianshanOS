@@ -962,6 +962,38 @@ for (const language of ['zh-CN','en-US']) {
             assert.deepEqual(await page.evaluate(() => b06.writes), []);
             assert.equal(downloads.length, 0);
             await kit.toastIs(page, 'error');
+            assert.equal(await page.locator('#fan-export-btn').isEnabled(), true);
+        });
+    });
+    test(`${language}: one export per fan from configuration read through SD upload`, async () => {
+        await kit.withPage(language, () => ({}), async ({page}) => {
+            await prepareSettingsModalFixture(page);
+            const button = page.locator('#fan-export-btn');
+            const open = async id => {
+                await page.evaluate(id => showFanSettingsModal(id), id);
+                await page.locator('#fan-settings-save-btn:enabled').waitFor();
+            };
+            await open(0);
+            await page.evaluate(() => {
+                api.fileUpload = () => b06.defer(b06.pendingWrites);
+                b06.options.delayFan = true;
+                b06.exporting = exportFanCurveConfig();
+                b06.options.delayFan = false;
+            });
+            assert.equal(await button.isDisabled(), true);
+            await open(0);
+            assert.equal(await button.isDisabled(), true);
+            await open(1);
+            assert.equal(await button.isEnabled(), true);
+            await page.evaluate(() => b06.fan[0].resolve({code:0, data:b06.config(0)}));
+            await page.waitForFunction(() => b06.pendingWrites.length === 1);
+            await open(0);
+            assert.equal(await button.isDisabled(), true);
+            await page.evaluate(async () => {
+                b06.pendingWrites[0].reject(new Error('SD write failed'));
+                await b06.exporting;
+            });
+            assert.equal(await button.isEnabled(), true);
         });
     });
     test(`${language}: settings modal export keeps submitted local and SD snapshot after close`,async()=>{
