@@ -35,7 +35,7 @@ function install() {
     });
 }
 
-async function open(language, respond = () => undefined, {viewport} = {}) {
+async function open(language, respond = () => undefined, {viewport, hasTouch = false} = {}) {
     const calls = [], errors = [];
     const handler = (req, res) => {
         const url = new URL(req.url, 'http://local');
@@ -76,7 +76,7 @@ async function open(language, respond = () => undefined, {viewport} = {}) {
     let context;
     const close = async () => { await context?.close(); server.closeAllConnections?.(); await new Promise(resolve => server.close(resolve)); };
     try {
-    context = await browser.newContext({locale: language, ...(viewport ? {viewport} : {})});
+    context = await browser.newContext({locale: language, hasTouch, ...(viewport ? {viewport} : {})});
     await context.addInitScript(language => {
         localStorage.setItem('ts_language', language);
         window.__NativeWebSocket = window.WebSocket;

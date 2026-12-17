@@ -51,7 +51,7 @@ for(const language of ['zh-CN','en-US']){
     window.protectionRunning=false;window.protectionWrites=[];
     api.powerProtectionStatus=async()=>({code:0,data:{initialized:true,running:protectionRunning}});
     api.powerProtectionSet=async params=>{protectionWrites.push(params.enable);protectionRunning=params.enable;return {code:0,data:{initialized:true,running:protectionRunning}};};
-    await loadSystemPage();await refreshSystemPageOnce();
+    await loadSystemPage();await refreshSystemPageOnce();await showShutdownSettingsModal();
    });
    const toggle=f.page.locator('#protection-toggle');
    assert.equal(new URL(f.page.url()).origin,base);assert.match(await f.page.title(),/TianShanOS/i);
@@ -344,6 +344,7 @@ for (const language of ['zh-CN', 'en-US']) {
                 await prepareFanCurveFixture(f.page, failed);
                 if (failed === 'fan.limits') {
                     await f.page.evaluate(() => showFanSettingsModal(0));
+                    await f.page.locator('#fan-settings-min-duty').fill('25');
                     await f.page.evaluate(() => applyFanSettings());
                     assert.equal(await f.page.locator('#fan-settings-modal').count(), 1);
                 } else {
@@ -629,6 +630,55 @@ async function manualFan(page) {
 }
 
 for (const language of ['zh-CN', 'en-US']) {
+    test(`${language}: Smart to TTI keeps target, legend and mode highlight inside the fan card`, async () => {
+        const {page, context, errors} = await fixture(language);
+        try {
+            await manualFan(page);
+            await page.setViewportSize({width:320, height:900});
+            const manualHeight = await page.locator('.fan-readout').evaluate(el => el.offsetHeight);
+            await page.evaluate(() => {
+                api.fanStatus = async () => {
+                    const data = fanFrame(27);
+                    Object.assign(data.fans[0], {mode:'auto', target_duty:40, tti_enabled:fanWrites.at(-1)[1].tti_enabled,
+                        tti_state:'active', tti_target_duty:15, horizon_age_s:0, tti_horizon:[[20,47,55],[60,50,70]]});
+                    return {code:0, data};
+                };
+            });
+            await page.locator('.fan-modes [data-mode="smart"]').click();
+            await page.locator('.fan-card[data-ui-mode="smart"] .fan-modes [data-mode="tti"]').click();
+            await page.locator('.fan-card[data-ui-mode="tti"] .fan-target-cue').waitFor();
+            assert.deepEqual(await page.evaluate(() => fanWrites.map(([,p]) => p.tti_enabled)), [false, true]);
+
+            for (const width of [1920, 1280, 900, 1024, 390, 360, 320, 340]) {
+                await page.setViewportSize({width, height:900});
+                if (width === 320) {
+                    assert.equal(await page.locator('.fan-readout').evaluate(el => el.offsetHeight), manualHeight);
+                }
+                const fits = await page.evaluate(async width => {
+                    if (width === 340) {
+                        const {data} = await api.fanStatus();
+                        data.fans[0].duty = 100;
+                        data.temp_manual = true;
+                        updateFanInfo(data);
+                    }
+                    await new Promise(requestAnimationFrame);
+                    const card = document.querySelector('.fan-card');
+                    const rect = sel => card.querySelector(sel).getBoundingClientRect();
+                    const row = rect('.fan-readout'), cue = rect('.fan-target-cue'), unit = rect('.fan-big .t-unit');
+                    const items = [...card.querySelectorAll('.fan-legend > *')].map(el => el.getBoundingClientRect());
+                    return cue.left >= unit.right && cue.top >= row.top + row.height / 2 &&
+                        cue.bottom <= row.bottom + 1 && items.length === (width === 340 ? 4 : 3) &&
+                        items.every((r, i) => r.width > 0 && r.right <= row.right + 1 && r.left >= cue.right &&
+                            r.top >= row.top - 1 && r.bottom <= row.bottom + 1 && Math.abs(r.left - items[0].left) < 1 &&
+                            (i === 0 || r.top >= items[i - 1].bottom)) &&
+                        rect('.fan-modes .glass-lens').right <= rect('.fan-modes').right + 1;
+                }, width);
+                assert.ok(fits, `fan readout or highlight escaped at ${width}px`);
+            }
+            assert.deepEqual(errors, []);
+        } finally { await context.close(); }
+    });
+
     test(`${language}: manual fan edits survive live updates, Enter and blur each commit once`, async () => {
         const f = await fixture(language);
         try {
@@ -817,16 +867,17 @@ for (const [language, mode] of [['zh-CN','tti'], ['en-US','smart']]) {
             for (const width of [1280, 390, 320]) {
                 await page.setViewportSize({width,height:900});
                 const layout = await page.locator('.fan-config-actions').evaluate(actions => {
-                    const group = actions.closest('.grp');
-                    const picker = group.querySelector('#fan-settings-fan-select').closest('.rc');
+                    const foot = actions.closest('.sf');
+                    const fr = foot.getBoundingClientRect();
+                    const ar = actions.getBoundingClientRect();
                     const [a,b] = actions.querySelectorAll('button');
                     return {
-                        right: Math.abs(picker.getBoundingClientRect().right - actions.getBoundingClientRect().right),
-                        gap: b.getBoundingClientRect().left - a.getBoundingClientRect().right,
+                        inside: ar.left >= fr.left - 1 && ar.right <= fr.right + 1,
+                        gap: Math.round(b.getBoundingClientRect().left - a.getBoundingClientRect().right),
                         fits: [a,b].every(btn => btn.scrollWidth <= btn.clientWidth && btn.querySelector('svg'))
                     };
                 });
-                assert.ok(layout.right <= 1 && layout.gap === 0 && layout.fits, JSON.stringify(layout));
+                assert.ok(layout.inside && layout.gap === 0 && layout.fits, JSON.stringify(layout));
             }
             assert.equal(await page.locator('#fan-import-btn').innerText(),language==='zh-CN'?'导入配置':'Import Config');
             assert.equal(await page.locator('#fan-export-btn').innerText(),language==='zh-CN'?'导出配置':'Export Config');
@@ -1016,12 +1067,12 @@ test('fan flow: limits use the complete numeric value', () => fanFlow(async page
     await max.fill('20.9');
     await page.evaluate(() => applyFanSettings());
     assert.equal(await page.evaluate(() => fanWrites.length), 0);
-    await max.fill('1e2');
+    await max.fill('9e1');
     await page.evaluate(() => applyFanSettings());
-    assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w.max_duty)), [100]);
+    assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w.max_duty)), [90]);
 }));
 
-test('fan flow: old HTTP may confirm one mode without rolling back another fan or the temperature', () => fanFlow(async page => {
+test('fan flow: old HTTP confirms Fan 0 without rolling back temperature and ignores non-primary fans', () => fanFlow(async page => {
     const values = await page.evaluate(async () => {
         const second = duty => ({id:1, mode:'manual', enabled:true, duty, requested_duty:duty});
         const old = fanFrame();
@@ -1038,10 +1089,11 @@ test('fan flow: old HTTP may confirm one mode without rolling back another fan o
         read.resolve({code:0,data:reply});
         await change;
         return [document.querySelector('.fan-card').dataset.uiMode,
-            document.querySelector('[data-fan-id="1"] .fan-speed-num').textContent,
+            document.querySelectorAll('.fan-card').length,
+            document.querySelector('[data-fan-id="1"]') === null,
             document.querySelector('.fan-test-pill')?.textContent.includes('75.0')];
     });
-    assert.deepEqual(values, ['smart','62',true]);
+    assert.deepEqual(values, ['smart',1,true,true]);
 }));
 
 test('fan flow: a failed late HTTP refresh cannot clear an accepted dashboard frame', () => fanFlow(async page => {
@@ -1058,6 +1110,7 @@ test('fan flow: a failed late HTTP refresh cannot clear an accepted dashboard fr
 
 for (const pending of [false,true]) {
     test('fan flow: TTI expires without a frame even during mode confirmation, pending=' + pending, () => fanFlow(async page => {
+        if (pending) await page.setViewportSize({width:320, height:900});
         await page.clock.install();
         await page.evaluate(async pending => {
             const d = fanFrame(45);
@@ -1074,6 +1127,8 @@ for (const pending of [false,true]) {
         await page.clock.fastForward(1200);
         assert.equal(await plot.getAttribute('data-chart-kind'), 'measured');
         assert.equal(await page.locator('.fan-legend-item').count(), 1);
+        assert.ok(await page.evaluate(() => document.querySelector('.fan-legend-item').getBoundingClientRect().left >=
+            document.querySelector('.fan-target-cue').getBoundingClientRect().right));
         assert.equal(await page.locator('.tti-dot.active').count(), 1);
         assert.match(await page.locator('.fan-target-cue').textContent(), /70%/);
         assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[0])), pending ? ['fan.mode'] : []);

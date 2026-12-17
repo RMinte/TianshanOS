@@ -13,6 +13,13 @@ spec.loader.exec_module(module)
 
 
 class CssMinifyTests(unittest.TestCase):
+    def test_quoted_css_values_are_literal(self):
+        selector = '.modal:not([style*="display:none"]):not([style*="display: none"])'
+        content = r'"a \" /* literal */  : b"'
+        icon = "url('data:image/svg+xml,<svg viewBox=\"0  0 1 1\"> </svg>')"
+        css = f'/* "comment" */ {selector} {{ content: {content}; background: {icon}; }}'
+        self.assertEqual(module.minify_css(css), f'{selector}{{content:{content};background:{icon}}}')
+
     def test_calculation_operators_keep_required_spaces(self):
         result = module.minify_css('.slider { width: calc(100% + 2px); left: calc(50% - 1px); }')
         self.assertIn('calc(100% + 2px)', result)
