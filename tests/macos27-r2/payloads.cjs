@@ -74,7 +74,7 @@ const SC = [
   { name: 'sys/timezone-select', route: '/', setup: "showTimezoneModal()", steps: ["document.getElementById('timezone-select').value='JST-9'", 'applyTimezone()'] },
   { name: 'sys/timezone-custom', route: '/', setup: "showTimezoneModal()", steps: ["document.getElementById('timezone-custom').value='XYZ-3'", 'applyTimezone()'] },
   { name: 'sys/fan-curve', route: '/', setup: "showFanCurveModal(0)", fill: '#fan-curve-modal', steps: ['addCurvePoint()', 'applyFanCurve()'], wait: 1400 },
-  { name: 'sys/fan-unbind', route: '/', setup: "showFanCurveModal(0)", steps: ['unbindTempVariable()'] },
+  { name: 'sys/fan-unbind', route: '/', setup: "fanConfirmedBindings=[{name:'cpu_temp',weight:1}];showFanSettingsModal(0)", steps: ['removeTempVarBinding(0)', 'applyFanSettings()'] },
   { name: 'sys/widget-add-save', route: '/', setup: "showWidgetManager();addWidgetFromPreset('cpu');0",
     fill: { head: '#dw-manager-main', cur: '#widget-edit-modal' },
     steps: ["saveWidgetEdit(dataWidgets[dataWidgets.length-1].id)"],

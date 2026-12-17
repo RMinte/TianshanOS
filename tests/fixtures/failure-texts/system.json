@@ -38,12 +38,12 @@
   "fan.setspeed.rejected": {
     "zh-CN": {
       "type": "error",
-      "text": "设置风扇 2 的转速失败：设备认为这次提交的内容不合要求。请检查填写的内容后再试。",
+      "text": "设置风扇 0 的转速失败：设备认为这次提交的内容不合要求。请检查填写的内容后再试。",
       "details": "原因代号：invalid_request\n接口：fan.set\n原始信息：Invalid fan id\n时间：<time>"
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to set the speed of fan 2: the device rejected the request as invalid. Check what you entered and try again.",
+      "text": "Failed to set the speed of fan 0: the device rejected the request as invalid. Check what you entered and try again.",
       "details": "Reason code: invalid_request\nAPI: fan.set\nOriginal text: Invalid fan id\nTime: <time>"
     }
   },

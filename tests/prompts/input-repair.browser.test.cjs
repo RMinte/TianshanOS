@@ -344,6 +344,7 @@ for (const language of ['zh-CN', 'en-US']) {
                 await prepareFanCurveFixture(f.page, failed);
                 if (failed === 'fan.limits') {
                     await f.page.evaluate(() => showFanSettingsModal(0));
+                    await f.page.locator('#fan-settings-min-duty').fill('25');
                     await f.page.evaluate(() => applyFanSettings());
                     assert.equal(await f.page.locator('#fan-settings-modal').count(), 1);
                 } else {
@@ -1017,12 +1018,12 @@ test('fan flow: limits use the complete numeric value', () => fanFlow(async page
     await max.fill('20.9');
     await page.evaluate(() => applyFanSettings());
     assert.equal(await page.evaluate(() => fanWrites.length), 0);
-    await max.fill('1e2');
+    await max.fill('9e1');
     await page.evaluate(() => applyFanSettings());
-    assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w.max_duty)), [100]);
+    assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w.max_duty)), [90]);
 }));
 
-test('fan flow: old HTTP may confirm one mode without rolling back another fan or the temperature', () => fanFlow(async page => {
+test('fan flow: old HTTP confirms Fan 0 without rolling back temperature and ignores non-primary fans', () => fanFlow(async page => {
     const values = await page.evaluate(async () => {
         const second = duty => ({id:1, mode:'manual', enabled:true, duty, requested_duty:duty});
         const old = fanFrame();
@@ -1039,10 +1040,11 @@ test('fan flow: old HTTP may confirm one mode without rolling back another fan o
         read.resolve({code:0,data:reply});
         await change;
         return [document.querySelector('.fan-card').dataset.uiMode,
-            document.querySelector('[data-fan-id="1"] .fan-speed-num').textContent,
+            document.querySelectorAll('.fan-card').length,
+            document.querySelector('[data-fan-id="1"]') === null,
             document.querySelector('.fan-test-pill')?.textContent.includes('75.0')];
     });
-    assert.deepEqual(values, ['smart','62',true]);
+    assert.deepEqual(values, ['smart',1,true,true]);
 }));
 
 test('fan flow: a failed late HTTP refresh cannot clear an accepted dashboard frame', () => fanFlow(async page => {

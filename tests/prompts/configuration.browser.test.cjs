@@ -605,10 +605,10 @@ for(const language of ['zh-CN','en-US']) {
     test(`${language}: settings modal old fan read cannot replace new fan window draft`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
             await prepareSettingsModalFixture(page,{delayFan:true});
-            await page.evaluate(async()=>{await showFanSettingsModal(0);closeFanCurveModal();await showFanSettingsModal(1);});
-            await page.evaluate(async()=>{b06.fan[1].resolve({code:0,data:b06.config(1)});await b06.fan[1].promise;});
+            await page.evaluate(async()=>{await showFanSettingsModal(0);closeFanCurveModal();await showFanSettingsModal(0);});
+            await page.evaluate(async()=>{b06.fan[1].resolve({code:0,data:b06.config(0)});await b06.fan[1].promise;});
             await page.locator('#fan-settings-min-duty').fill('36');
-            await page.evaluate(async()=>{b06.fan[0].resolve({code:0,data:b06.config(0)});await b06.fan[0].promise;});
+            await page.evaluate(async()=>{b06.fan[0].resolve({code:0,data:{...b06.config(0),min_duty:11}});await b06.fan[0].promise;});
             assert.equal(await page.locator('#fan-settings-min-duty').inputValue(),'36');
         });
     });
@@ -621,13 +621,14 @@ for(const language of ['zh-CN','en-US']) {
             const apply=await page.locator('#fan-settings-modal [onclick="applyFanSettings()"]').isEnabled();
             const binding=await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isDisabled();
             assert.deepEqual({before,cancel,apply,binding},{before:true,cancel:true,apply:true,binding:true});
-            await page.evaluate(()=>applyFanSettings());
+            await page.locator('#fan-settings-min-duty').fill('25');
+            await page.locator('#fan-settings-save-btn').click();
+            await page.waitForFunction(()=>document.querySelectorAll('#fan-settings-modal').length===0);
             assert.deepEqual(await page.evaluate(()=>b06.writes.map(w=>w.endpoint)),['fan.limits']);
-            assert.equal(await page.locator('#fan-settings-modal').count(),0);
             await page.evaluate(async()=>{b06.binding[0].resolve({code:0,data:{temperature_c:88,valid:true}});await b06.binding[0].promise;});
         });
     });
-    test(`${language}: settings modal old accepted save cannot close newly opened power window`,async()=>{
+    test(`${language}: settings modal old accepted save cannot close newly opened power window and reloads fresh state`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
             await prepareSettingsModalFixture(page,{delayWrite:true});await page.evaluate(()=>showShutdownSettingsModal());
             await page.locator('#ss-shutdown-delay').fill('124');await page.evaluate(()=>{b06.saving=saveShutdownSettings();});
@@ -635,10 +636,16 @@ for(const language of ['zh-CN','en-US']) {
             assert.equal(await page.locator('#shutdown-settings-modal [onclick="closeShutdownSettingsModal()"]').isEnabled(),true);
             await page.evaluate(()=>saveShutdownSettings());assert.equal(await page.evaluate(()=>b06.pendingWrites.length),1);
             await page.evaluate(()=>closeShutdownSettingsModal());
-            await page.evaluate(()=>showShutdownSettingsModal());await page.locator('#ss-shutdown-delay').fill('222');
-            await page.evaluate(async()=>{b06.pendingWrites[0].resolve();await b06.saving;});
+            await page.evaluate(()=>{b06.reopening=showShutdownSettingsModal();});
+            assert.equal(await page.locator('#ss-shutdown-delay').isDisabled(),true);
+            assert.equal(await page.locator('#protection-toggle').isDisabled(),true);
+            await page.evaluate(async()=>{b06.pendingWrites[0].resolve();await b06.saving;await b06.reopening;});
             assert.equal(await page.locator('#shutdown-settings-modal').evaluate(el=>el.classList.contains('hidden')),false);
-            assert.equal(await page.locator('#ss-shutdown-delay').inputValue(),'222');assert.equal(await page.evaluate(()=>b06.db.shutdown_delay_sec),124);
+            assert.equal(await page.locator('#ss-shutdown-delay').isDisabled(),false);
+            assert.equal(await page.locator('#ss-shutdown-delay').inputValue(),'124');
+            assert.equal(await page.evaluate(()=>b06.db.shutdown_delay_sec),124);
+            await page.locator('#ss-shutdown-delay').fill('222');
+            assert.equal(await page.locator('#ss-shutdown-delay').inputValue(),'222');
         });
     });
     test(`${language}: settings modal old file.text result cannot import into new fan window`,async()=>{
@@ -712,7 +719,7 @@ for(const language of ['zh-CN','en-US']) {
             assert.equal(await page.evaluate(()=>b06.writes.length),0);
         });
     });
-    test(`${language}: settings modal normal binding writes immediately and curve cancel preserves accepted binding`,async()=>{
+    test(`${language}: settings modal normal binding writes via unified save and cancel preserves accepted binding`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
             await prepareSettingsModalFixture(page);await page.evaluate(async()=>{
                 b06.bound=[];b06.selected=null;const call=api.call;
@@ -725,13 +732,18 @@ for(const language of ['zh-CN','en-US']) {
                     if(endpoint==='temp.select'){b06.selected=params.source;b06.writes.push({endpoint,params:structuredClone(params)});return Promise.resolve({code:0,data:{}});}
                     return call(endpoint,params);
                 };
-                await showFanSettingsModal(0);await loadTempSourceStatus();
-                tempVarBindings=[{name:'cpu_temp',weight:0.75}];renderTempVarBindings();await bindTempVariable();
+                await showFanSettingsModal(0);
             });
+            await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').waitFor();
+            await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').click();
+            await page.locator('#temp-var-bindings-container select').selectOption('cpu_temp');
+            await page.locator('#temp-var-bindings-container input[type="number"]').fill('0.75');
+            await page.locator('#fan-settings-save-btn').click();
+            await page.waitForFunction(()=>document.querySelectorAll('#fan-settings-modal').length===0);
             assert.deepEqual(await page.evaluate(()=>b06.writes.map(w=>w.endpoint)),['temp.bind','temp.select']);
-            await page.evaluate(()=>{closeFanCurveModal();return showFanSettingsModal(0);});
-            await page.evaluate(()=>loadTempSourceStatus());
-            assert.deepEqual(await page.evaluate(()=>[b06.bound,b06.selected,tempVarBindings]),[[{name:'cpu_temp',weight:0.75}],'variable',[{name:'cpu_temp',weight:0.75}]]);
+            await page.evaluate(()=>showFanSettingsModal(0));
+            await page.locator('#temp-var-bindings-container select').waitFor();
+            assert.deepEqual(await page.evaluate(()=>[b06.bound,b06.selected,fanConfirmedBindings]),[[{name:'cpu_temp',weight:0.75}],'variable',[{name:'cpu_temp',weight:0.75}]]);
             assert.equal(await page.locator('#temp-var-bindings-container select').inputValue(),'cpu_temp');
         });
     });
@@ -749,7 +761,7 @@ for(const language of ['zh-CN','en-US']) {
             assert.equal(await page.locator('#ss-shutdown-delay').inputValue(),'222');
         });
     });
-    test(`${language}: settings modal accepted fan apply keeps submitted snapshot and cannot close new window`,async()=>{
+    test(`${language}: settings modal accepted fan apply keeps submitted snapshot and gates reopened window`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
             await prepareSettingsModalFixture(page);await page.evaluate(async()=>{
                 const call=api.call;api.call=(endpoint,params)=>{
@@ -762,10 +774,13 @@ for(const language of ['zh-CN','en-US']) {
             await page.evaluate(()=>applyFanCurve());assert.equal(await page.evaluate(()=>b06.writes.length),1);
             assert.equal(await page.locator('#fan-curve-points input').first().isDisabled(),true);
             assert.equal(await page.locator('#fan-curve-modal .btn.lg[onclick="closeFanCurveModal()"]').isEnabled(),true);
-            await page.evaluate(()=>{closeFanCurveModal();return showFanCurveModal(1);});
-            await page.locator('#fan-curve-points .row').nth(0).locator('input').nth(1).fill('36');
+            await page.evaluate(()=>{closeFanCurveModal();return showFanCurveModal(0);});
+            assert.equal(await page.locator('#fan-curve-points input').first().isDisabled(),true);
+            assert.equal(await page.locator('#fan-curve-modal .btn.lg[onclick="closeFanCurveModal()"]').isEnabled(),true);
             await page.evaluate(async()=>{b06.curveDone({code:0,data:{applied:true,persisted:true}});await b06.applying;});
+            await page.locator('#fan-curve-save-btn:enabled').waitFor();
             assert.equal(await page.locator('#fan-curve-modal').count(),1);
+            await page.locator('#fan-curve-points .row').nth(0).locator('input').nth(1).fill('36');
             assert.equal(await page.locator('#fan-curve-points .row').nth(0).locator('input').nth(1).inputValue(),'36');
             assert.deepEqual(await page.evaluate(()=>b06.writes.map(w=>[w.endpoint,w.params.id])),[['fan.curve',0],['fan.mode',0]]);
             assert.deepEqual(await page.evaluate(()=>b06.writes[0].params),{id:0,curve:[{temp:30,duty:30},{temp:50,duty:60},{temp:70,duty:100}]});
@@ -794,19 +809,56 @@ for (const language of ['zh-CN','en-US']) {
             assert.deepEqual(await page.evaluate(()=>b06.writes.slice(1).map(w=>[w.endpoint,w.params.id])),[['fan.limits',0]]);
         });
     });
-    test(`${language}: settings modal converges to fan 0, opens weighting help, and unifies save`,async()=>{
+    test(`${language}: settings modal rejects non-zero fan IDs, opens accessible weighting help, and unifies save`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
-            await prepareSettingsModalFixture(page,{delayFan:true});await page.evaluate(()=>showFanSettingsModal(2));
+            await prepareSettingsModalFixture(page,{delayFan:true});
+            await page.evaluate(()=>{
+                const call=api.call;
+                api.call=(endpoint,params)=>{
+                    if(endpoint==='automation.variables.list')return Promise.resolve({code:0,data:{variables:[{name:'cpu_temp',type:'float',value:45}]}});
+                    if(endpoint==='temp.bind'){
+                        if(params?.variables){b06.writes.push({endpoint,params:structuredClone(params)});return Promise.resolve({code:0,data:{bound_variables:params.variables}});}
+                        return Promise.resolve({code:0,data:{bound_variables:[]}});
+                    }
+                    if(endpoint==='temp.select'){b06.writes.push({endpoint,params:structuredClone(params)});return Promise.resolve({code:0,data:{}});}
+                    return call(endpoint,params);
+                };
+                showFanSettingsModal(2);
+                showFanCurveModal(2);
+            });
+            assert.equal(await page.locator('#fan-settings-modal').count(),0);
+            assert.equal(await page.locator('#fan-curve-modal').count(),0);
+            assert.equal(await page.evaluate(()=>b06.fan.length),0);
+            await page.evaluate(()=>showFanSettingsModal(0));
             assert.equal(await page.locator('#fan-settings-fan-select').count(),0);
             await page.evaluate(async()=>{b06.fan[0].resolve({code:0,data:b06.config(0)});await b06.fan[0].promise;});
             assert.equal(await page.evaluate(()=>fanCurveConfig.fanId),0);
             assert.equal(await page.locator('#fan-curve-load-status').innerText(),'');
-            await page.locator('#temp-source-help-btn').click();
-            assert.equal(await page.locator('#fan-temp-help-modal').count(),1);
-            await page.evaluate(()=>closeTempSourceHelpModal());
+            await page.locator('#temp-source-help-btn').focus();
+            await page.keyboard.press('Enter');
+            const helpModal=page.locator('#fan-temp-help-modal');
+            assert.equal(await helpModal.count(),1);
+            assert.equal(await helpModal.getAttribute('role'),'dialog');
+            assert.equal(await helpModal.getAttribute('aria-modal'),'true');
+            assert.equal(await helpModal.getAttribute('aria-labelledby'),'fan-temp-help-title');
+            assert.equal(await page.locator('#fan-temp-help-title').count(),1);
+            assert.equal(await page.evaluate(()=>document.getElementById('fan-temp-help-modal')?.contains(document.activeElement)),true);
+            await page.keyboard.press('Tab');
+            assert.equal(await page.evaluate(()=>document.getElementById('fan-temp-help-modal')?.contains(document.activeElement)),true);
+            await page.keyboard.press('Escape');
+            assert.equal(await helpModal.count(),0);
+            assert.equal(await page.locator('#fan-settings-modal').count(),1);
+            assert.equal(await page.evaluate(()=>document.activeElement?.id),'temp-source-help-btn');
             await page.locator('#fan-settings-min-duty').fill('31');
-            await page.evaluate(()=>applyFanSettings());
-            assert.deepEqual(await page.evaluate(()=>b06.writes.map(w=>[w.endpoint,w.params.id])),[['fan.limits',0]]);
+            await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').click();
+            await page.locator('#temp-var-bindings-container select').selectOption('cpu_temp');
+            await page.locator('#fan-settings-save-btn').click();
+            await page.waitForFunction(()=>document.querySelectorAll('#fan-settings-modal').length===0);
+            assert.deepEqual(await page.evaluate(()=>b06.writes),[
+                {endpoint:'fan.limits',params:{id:0,min_duty:31}},
+                {endpoint:'temp.bind',params:{variables:[{name:'cpu_temp',weight:1}]}},
+                {endpoint:'temp.select',params:{source:'variable'}}
+            ]);
         });
     });
     for(const endpoint of ['temp.status','automation.variables.list','temp.bind']) for(const rejected of [false,true]) {
@@ -831,7 +883,8 @@ for (const language of ['zh-CN','en-US']) {
                 await page.waitForFunction(()=>b06.bindingReads.length===2);
                 await page.evaluate(async()=>{b06.bindingReads[1].resolve(b06.bindingResponse('current'));await b06.newBinding;});
                 await page.evaluate(async rejected=>{if(rejected)b06.bindingReads[0].reject(new Error('old binding query'));else b06.bindingReads[0].resolve(b06.bindingResponse('old'));await b06.oldBinding;},rejected);
-                assert.deepEqual(await page.evaluate(()=>tempVarBindings),[{name:'current',weight:1}]);
+                assert.deepEqual(await page.evaluate(()=>fanConfirmedBindings),[{name:'current',weight:1}]);
+                assert.equal(await page.locator('#temp-var-bindings-container select').inputValue(),'current');
                 assert.deepEqual(await page.evaluate(()=>availableTempVars.map(v=>v.name)),['current']);
                 assert.equal(await page.locator('#fan-curve-temp-current').innerText(),'77.0°C');
                 assert.equal(await page.locator('#temp-source-hint').innerText(),'');
@@ -847,59 +900,74 @@ for (const language of ['zh-CN','en-US']) {
                 const timeout=window.setTimeout;b06.draws=[];
                 window.setTimeout=(fn,delay,...args)=>delay===50?(b06.draws.push(fn),0):timeout(fn,delay,...args);
                 b06.opening=showShutdownSettingsModal();showFanSettingsModal(0);window.setTimeout=timeout;
-                b06.oldCurve=structuredClone(fanCurveConfig);b06.oldBinding=structuredClone(tempVarBindings);
+                b06.oldCurve=structuredClone(fanCurveConfig);b06.oldBinding=structuredClone(fanConfirmedBindings);
                 router.navigation.dispose();b06.draws.forEach(fn=>fn());
             });
             assert.equal(await page.locator('#fan-settings-modal').count(),0);
             assert.equal(await page.locator('#shutdown-settings-modal').evaluate(el=>el.classList.contains('hidden')),true);
             await page.evaluate(async()=>{b06.fan[0].resolve({code:0,data:{...b06.config(0),min_duty:11}});b06.binding[0].reject(new Error('late status'));b06.power[0].reject(new Error('late power'));await b06.opening;await b06.fan[0].promise;});
-            assert.deepEqual(await page.evaluate(()=>[fanCurveConfig,tempVarBindings]),await page.evaluate(()=>[b06.oldCurve,b06.oldBinding]));
+            assert.deepEqual(await page.evaluate(()=>[fanCurveConfig,fanConfirmedBindings]),await page.evaluate(()=>[b06.oldCurve,b06.oldBinding]));
         });
     });
 }
 for (const language of ['zh-CN','en-US']) {
-    for (const rejected of [false,true]) test(`${language}: settings modal accepted default write ${rejected?'unconfirmed result':'success'} cannot refill reopened window`,async()=>{
+    for (const rejected of [false,true]) test(`${language}: settings modal accepted default write ${rejected?'unconfirmed result':'success'} gates and reloads reopened window`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
             await prepareSettingsModalFixture(page,{delayWrite:true});await page.evaluate(()=>showShutdownSettingsModal());
             await page.evaluate(()=>{b06.resetting=resetShutdownSettings();});await kit.confirmSheet(page,true);
             await page.waitForFunction(()=>b06.pendingWrites.length===1);
-            await page.evaluate(()=>{closeShutdownSettingsModal();return showShutdownSettingsModal();});await page.locator('#ss-shutdown-delay').fill('222');
-            await page.evaluate(async rejected=>{if(rejected)b06.pendingWrites[0].reject(new Error('default write failed'));else b06.pendingWrites[0].resolve();await b06.resetting;},rejected);
-            assert.equal(await page.locator('#ss-shutdown-delay').inputValue(),'222');
+            await page.evaluate(()=>{closeShutdownSettingsModal();b06.reopening=showShutdownSettingsModal();});
+            assert.equal(await page.locator('#ss-shutdown-delay').isDisabled(),true);
+            await page.evaluate(async rejected=>{if(rejected)b06.pendingWrites[0].reject(new Error('default write failed'));else b06.pendingWrites[0].resolve();await b06.resetting;await b06.reopening;},rejected);
+            assert.equal(await page.locator('#ss-shutdown-delay').isDisabled(),false);
+            assert.equal(await page.locator('#ss-shutdown-delay').inputValue(),rejected?'123':'60');
             assert.equal(await page.locator('#shutdown-settings-modal').evaluate(el=>el.classList.contains('hidden')),false);
             assert.equal(await page.evaluate(()=>b06.db.shutdown_delay_sec),rejected?123:60);
             await kit.toastIs(page,rejected?'warning':'success');
         });
     });
-    test(`${language}: settings modal accepted binding finishes without reading into new owner`,async()=>{
+    test(`${language}: settings modal accepted binding gates reopened window and preserves serial CPU then GPU order`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
             await prepareSettingsModalFixture(page);await page.evaluate(async()=>{
                 b06.bound=[];b06.bindGets=0;const call=api.call;
                 api.call=(endpoint,params)=>{
                     if(endpoint==='automation.variables.list')return Promise.resolve({code:0,data:{variables:['cpu_temp','gpu_temp'].map(name=>({name,type:'float',value:45}))}});
                     if(endpoint==='temp.bind'){
-                        if(params?.variables){b06.writes.push({endpoint,params:structuredClone(params)});return new Promise(resolve=>b06.bindDone=()=>{b06.bound=structuredClone(params.variables);resolve({code:0,data:{}});});}
-                        ++b06.bindGets;return Promise.resolve({code:0,data:{bound_variables:b06.bound}});
+                        if(params?.variables){
+                            b06.writes.push({endpoint,params:structuredClone(params)});
+                            if(b06.writes.filter(w=>w.endpoint==='temp.bind').length===1){
+                                return new Promise(resolve=>{b06.bindDone=()=>{b06.bound=structuredClone(params.variables);resolve({code:0,data:{}});};});
+                            }
+                            b06.bound=structuredClone(params.variables);
+                            return Promise.resolve({code:0,data:{}});
+                        }
+                        ++b06.bindGets;return Promise.resolve({code:0,data:{bound_variables:b06.bound.map(b=>({...b,valid:true,value:45})),weighted_temp_c:45}});
                     }
                     if(endpoint==='temp.select'){b06.writes.push({endpoint,params:structuredClone(params)});return Promise.resolve({code:0,data:{}});}
                     return call(endpoint,params);
                 };
-                await showFanSettingsModal(0);await loadTempSourceStatus();
+                await showFanSettingsModal(0);
             });
+            await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').waitFor();
             await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').click();
             await page.locator('#temp-var-bindings-container select').selectOption('cpu_temp');
-            await page.evaluate(()=>{b06.bindingSaving=bindTempVariable();});
+            await page.evaluate(()=>{b06.bindingSaving=applyFanSettings();});
             assert.equal(await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isDisabled(),true);
-            await page.evaluate(()=>{closeFanCurveModal();return showFanSettingsModal(1);});await page.evaluate(()=>loadTempSourceStatus());
-            await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').click();
-            await page.locator('#temp-var-bindings-container select').selectOption('gpu_temp');
-            const reads=await page.evaluate(()=>b06.bindGets);
+            await page.evaluate(()=>{closeFanCurveModal();showFanSettingsModal(0);});
+            assert.equal(await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isDisabled(),true);
+            assert.equal(await page.locator('#fan-settings-save-btn').isDisabled(),true);
             await page.evaluate(async()=>{b06.bindDone();await b06.bindingSaving;});
-            assert.equal(await page.evaluate(()=>b06.bindGets),reads);
-            assert.equal(await page.locator('#temp-var-bindings-container select').inputValue(),'gpu_temp');
-            assert.equal(await page.evaluate(()=>tempVarBindings[0].name),'gpu_temp');
-            assert.equal(await page.evaluate(()=>b06.bound[0].name),'cpu_temp');
-            assert.deepEqual(await page.evaluate(()=>b06.writes.map(w=>w.endpoint)),['temp.bind','temp.select']);
+            await page.locator('#fan-settings-save-btn:enabled').waitFor();
+            assert.equal(await page.locator('#temp-var-bindings-container select').inputValue(),'cpu_temp');
+            await page.locator('#temp-var-bindings-container select').selectOption('gpu_temp');
+            await page.locator('#fan-settings-save-btn').click();
+            await page.waitForFunction(()=>document.querySelectorAll('#fan-settings-modal').length===0);
+            assert.deepEqual(await page.evaluate(()=>b06.writes),[
+                {endpoint:'temp.bind',params:{variables:[{name:'cpu_temp',weight:1}]}},
+                {endpoint:'temp.select',params:{source:'variable'}},
+                {endpoint:'temp.bind',params:{variables:[{name:'gpu_temp',weight:1}]}},
+                {endpoint:'temp.select',params:{source:'variable'}}
+            ]);
         });
     });
     for (const failure of ['PWM', 'storage']) test(`${language}: fan export reads runtime settings after ${failure} failure`, async () => {
@@ -976,8 +1044,8 @@ for (const language of ['zh-CN','en-US']) {
             assert.equal(await button.isDisabled(), true);
             await open(0);
             assert.equal(await button.isDisabled(), true);
-            await open(1);
-            assert.equal(await button.isEnabled(), true);
+            await page.evaluate(() => showFanSettingsModal(1));
+            assert.equal(await button.isDisabled(), true);
             await page.evaluate(() => b06.fan[0].resolve({code:0, data:b06.config(0)}));
             await page.waitForFunction(() => b06.pendingWrites.length === 1);
             await open(0);
@@ -998,7 +1066,7 @@ for (const language of ['zh-CN','en-US']) {
             await page.locator('#fan-export-btn').click();
             const file=await downloaded;
             assert.equal(file.suggestedFilename(),'fan_curve_config_0.json');
-            await page.evaluate(()=>{closeFanCurveModal();return showFanSettingsModal(1);});
+            await page.evaluate(()=>{closeFanCurveModal();return showFanSettingsModal(0);});
             await page.locator('#fan-settings-min-duty').fill('36');
             await page.evaluate(()=>b06.exportDone({code:0}));
             const exported=await page.evaluate(async()=>({path:b06.exported.path,config:JSON.parse(await b06.exported.blob.text())}));
@@ -1013,25 +1081,29 @@ for (const language of ['zh-CN','en-US']) {
     });
 }
 for(const language of ['zh-CN','en-US']) for(const rejected of [false,true]) {
-    test(`${language}: settings modal failed current binding reads allow manual binding (${rejected?'exception':'response'})`,async()=>{
+    test(`${language}: settings modal failed current binding reads allow manual binding via unified save (${rejected?'exception':'response'})`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
             await prepareSettingsModalFixture(page);await page.evaluate(async rejected=>{
-                availableTempVars=[{name:'cpu_temp',type:'float',value:45}];tempVarBindings=[{name:'cpu_temp',weight:0.75}];
+                availableTempVars=[{name:'cpu_temp',type:'float',value:45},{name:'gpu_temp',type:'float',value:55}];
+                fanConfirmedBindings=[{name:'cpu_temp',weight:0.75}];
                 const call=api.call;api.call=(endpoint,params)=>{
                     if(endpoint==='temp.bind'&&params?.variables){b06.writes.push({endpoint,params:structuredClone(params)});return Promise.resolve({code:0,data:{}});}
                     if(endpoint==='temp.select'){b06.writes.push({endpoint,params:structuredClone(params)});return Promise.resolve({code:0,data:{}});}
                     if(['temp.status','automation.variables.list','temp.bind'].includes(endpoint))return rejected?Promise.reject(new Error('current binding read failed')):Promise.resolve({code:9});
                     return call(endpoint,params);
                 };
-                await showFanSettingsModal(0);await loadTempSourceStatus();
+                await showFanSettingsModal(0);
             },rejected);
+            await page.waitForFunction(()=>document.getElementById('temp-source-hint')?.innerText.length>0);
             assert.equal(await page.locator('#temp-source-hint').innerText(),await page.evaluate(()=>t('modalSettings.bindingDraft')));
             assert.equal(await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isEnabled(),true);
-            assert.equal(await page.locator('#fan-settings-modal [onclick="applyFanSettings()"]').isEnabled(),true);
+            assert.equal(await page.locator('#fan-settings-save-btn').isEnabled(),true);
             assert.equal(await page.locator('#temp-var-bindings-container select').inputValue(),'cpu_temp');
-            await page.evaluate(()=>bindTempVariable());
+            await page.locator('#temp-var-bindings-container select').selectOption('gpu_temp');
+            await page.locator('#fan-settings-save-btn').click();
+            await page.waitForFunction(()=>document.querySelectorAll('#fan-settings-modal').length===0);
             assert.deepEqual(await page.evaluate(()=>b06.writes),[
-                {endpoint:'temp.bind',params:{variables:[{name:'cpu_temp',weight:0.75}]}},
+                {endpoint:'temp.bind',params:{variables:[{name:'gpu_temp',weight:0.75}]}},
                 {endpoint:'temp.select',params:{source:'variable'}}
             ]);
         });
