@@ -570,7 +570,7 @@ async function prepareSettingsModalFixture(page, options={}) {
             if(endpoint==='temp.status')return options.delayBinding?b06.defer(b06.binding):Promise.resolve({code:0,data:{temperature_c:42,valid:true}});
             if(endpoint==='automation.variables.list')return Promise.resolve({code:0,data:{variables:[]}});
             if(endpoint==='temp.bind')return Promise.resolve({code:0,data:{bound_variables:[]}});
-            if(['fan.limits','fan.curve','fan.mode'].includes(endpoint)){b06.writes.push({endpoint,params:structuredClone(params)});return Promise.resolve({code:0,data:{applied:true,persisted:true}});}
+            if(['fan.limits','fan.curve','fan.mode','fan.import_config'].includes(endpoint)){b06.writes.push({endpoint,params:structuredClone(params)});return Promise.resolve({code:0,data:{applied:true,persisted:true}});}
             if(endpoint==='fan.status')return Promise.resolve({code:0,data:{fans:[]}});
             return Promise.resolve({code:0,data:{}});
         };
@@ -643,7 +643,7 @@ for(const language of ['zh-CN','en-US']) {
     });
     test(`${language}: settings modal old file.text result cannot import into new fan window`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
-            await prepareSettingsModalFixture(page);await page.evaluate(()=>showFanCurveModal(0));
+            await prepareSettingsModalFixture(page);await page.evaluate(()=>showFanSettingsModal(0));
             await page.evaluate(()=>{
                 const click=HTMLInputElement.prototype.click;let chooser;
                 HTMLInputElement.prototype.click=function(){if(this.type==='file')chooser=this;else return click.call(this);};
@@ -653,8 +653,8 @@ for(const language of ['zh-CN','en-US']) {
                 const handler=chooser.onchange;chooser.onchange=e=>b06.importing=handler(e);chooser.dispatchEvent(new Event('change'));
                 closeFanCurveModal();
             });
-            await page.evaluate(()=>showFanCurveModal(1));
-            await page.evaluate(async()=>{b06.fileDone(JSON.stringify({type:'fan_curve_config',curve:[{temp:20,duty:10},{temp:80,duty:90}],min_duty:11}));await b06.importing;});
+            await page.evaluate(()=>showFanSettingsModal(1));
+            await page.evaluate(async()=>{b06.fileDone(JSON.stringify({...b06.config(0),version:1,type:'fan_curve_config',min_duty:11}));await b06.importing;});
             assert.equal(await page.evaluate(()=>fanCurveConfig.minDuty),35);
             assert.equal(await page.evaluate(()=>b06.writes.length),0);
         });
@@ -664,7 +664,7 @@ for(const language of ['zh-CN','en-US']) {
 for(const language of ['zh-CN','en-US']) {
     for(const rejectOld of [false,true])test(`${language}: settings modal same-window latest file wins over old ${rejectOld?'failure':'success'}`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
-            await prepareSettingsModalFixture(page);await page.evaluate(()=>showFanCurveModal(0));
+            await prepareSettingsModalFixture(page);await page.evaluate(()=>showFanSettingsModal(0));
             await page.evaluate(()=>{
                 b06.files=[];b06.failures=0;const report=reportFailure;reportFailure=(...args)=>{++b06.failures;return report(...args);};
                 b06.choose=()=>{
@@ -678,32 +678,38 @@ for(const language of ['zh-CN','en-US']) {
                     request.finished=chooser.onchange({target:chooser});
                 };
                 b06.choose();b06.choose();
-                b06.imported=min=>JSON.stringify({type:'fan_curve_config',curve:[{temp:20,duty:10},{temp:80,duty:90}],min_duty:min});
+                b06.imported=min=>JSON.stringify({...b06.config(0),version:1,type:'fan_curve_config',min_duty:min});
             });
             await page.evaluate(async()=>{b06.files[1].resolve(b06.imported(36));await b06.files[1].finished;});
-            assert.equal(await page.evaluate(()=>fanCurveConfig.minDuty),36);
+            assert.deepEqual(await page.evaluate(()=>[fanCurveConfig.minDuty,fanCurveModalOwner.importPreview.min_duty]),[20,36]);
             await page.evaluate(async rejectOld=>{if(rejectOld)b06.files[0].reject(new Error('old file failure'));else b06.files[0].resolve(b06.imported(11));await b06.files[0].finished;},rejectOld);
-            assert.equal(await page.evaluate(()=>fanCurveConfig.minDuty),36);
+            assert.deepEqual(await page.evaluate(()=>[fanCurveConfig.minDuty,fanCurveModalOwner.importPreview.min_duty]),[20,36]);
             assert.equal(await page.evaluate(()=>b06.failures),0,'stale file error does not report failure for current draft');
             assert.equal(await page.evaluate(()=>b06.writes.length),0);
         });
     });
 }
 for(const language of ['zh-CN','en-US']) {
-    test(`${language}: settings modal normal import is draft-only and cancel/reopen restores current fan config`,async()=>{
+    test(`${language}: cancelling a preview leaves settings edits and device values untouched`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
-            await prepareSettingsModalFixture(page);await page.evaluate(()=>showFanCurveModal(0));
-            await page.evaluate(async()=>{
-                const click=HTMLInputElement.prototype.click;let chooser;
-                HTMLInputElement.prototype.click=function(){if(this.type==='file')chooser=this;else return click.call(this);};
-                importFanCurveConfig();HTMLInputElement.prototype.click=click;
-                const transfer=new DataTransfer();transfer.items.add(new File([JSON.stringify({type:'fan_curve_config',curve:[{temp:25,duty:30},{temp:75,duty:90}],min_duty:55})],'ordinary.json',{type:'application/json'}));
-                chooser.files=transfer.files;await chooser.onchange({target:chooser});
-            });
-            assert.equal(await page.evaluate(()=>fanCurveConfig.minDuty),55);
-            assert.equal(await page.evaluate(()=>b06.writes.length),0);
-            await page.evaluate(()=>{closeFanCurveModal();return showFanCurveModal(0);});
+            await prepareSettingsModalFixture(page);
+            await page.evaluate(()=>showFanSettingsModal(0));
+            const min = page.locator('#fan-settings-min-duty');
+            await min.fill('26');
+            const [chooser] = await Promise.all([page.waitForEvent('filechooser'),page.locator('#fan-import-btn').click()]);
+            const file = await page.evaluate(()=>({...b06.config(1),version:1,type:'fan_curve_config',fan_id:1,min_duty:55}));
+            await chooser.setFiles({name:'v1.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(file))});
+            await page.locator('#fan-import-apply').waitFor();
+            assert.equal(await page.locator('#fan-settings-save-btn').isVisible(),false);
             assert.equal(await page.evaluate(()=>fanCurveConfig.minDuty),20);
+            await page.keyboard.press('Escape');
+            assert.equal(await min.inputValue(),'26');
+            assert.equal(await page.evaluate(()=>document.activeElement.id),'fan-import-btn');
+            await page.evaluate(()=>{closeFanCurveModal();b06.options.delayFan=true;return showFanSettingsModal(0);});
+            await page.evaluate(()=>b06.fan[0].resolve({code:9}));
+            assert.equal(await min.inputValue(),'20');
+            assert.equal(await page.locator('#fan-export-btn').isDisabled(),true);
+            assert.equal(await page.evaluate(()=>b06.writes.length),0);
         });
     });
     test(`${language}: settings modal normal binding writes immediately and curve cancel preserves accepted binding`,async()=>{
@@ -783,6 +789,7 @@ for (const language of ['zh-CN','en-US']) {
             await page.evaluate(()=>showFanSettingsModal(0));
             await page.evaluate(async rejected=>{if(rejected)b06.fan[0].reject(new Error('read failed'));else b06.fan[0].resolve({code:9});await b06.fan[0].promise.catch(()=>{});},rejected);
             assert.equal(await page.locator('#fan-curve-load-status').innerText(),await page.evaluate(()=>t('modalSettings.defaults')));
+            assert.equal(await page.locator('#fan-export-btn').isDisabled(),true);
             await page.locator('#fan-settings-min-duty').fill('21');await page.evaluate(()=>applyFanSettings());
             assert.deepEqual(await page.evaluate(()=>b06.writes.slice(1).map(w=>[w.endpoint,w.params.id])),[['fan.limits',0]]);
         });
@@ -798,6 +805,7 @@ for (const language of ['zh-CN','en-US']) {
             assert.equal(await page.locator('#fan-curve-load-status').innerText(),await page.evaluate(()=>t('modalSettings.fanDraftLocked',{id:0})));
             assert.equal(await page.locator('#fan-settings-min-duty').inputValue(),'31');
             assert.equal(await page.locator('#fan-settings-save-btn').isDisabled(),true);
+            assert.equal(await page.locator('#fan-export-btn').isDisabled(),true);
             await page.evaluate(()=>{document.getElementById('fan-settings-fan-select').value='2';b06.secondSwitch=onFanSettingsFanChange();document.getElementById('fan-settings-fan-select').value='3';b06.thirdSwitch=onFanSettingsFanChange();});
             await page.evaluate(async()=>{b06.fan[3].resolve({code:0,data:{...b06.config(3),min_duty:43}});await b06.thirdSwitch;});
             await page.locator('#fan-settings-min-duty').fill('44');
@@ -901,21 +909,58 @@ for (const language of ['zh-CN','en-US']) {
             assert.deepEqual(await page.evaluate(()=>b06.writes.map(w=>w.endpoint)),['temp.bind','temp.select']);
         });
     });
+    for (const applied of [true, false]) test(`${language}: fan export after settings save error uses confirmed limits (applied=${applied})`, async () => {
+        const initial = {curve:[{temp:30,duty:20},{temp:70,duty:80}], min_duty:10, max_duty:100, hysteresis:2, min_interval:1000};
+        const limits = {min_duty:31, max_duty:67, hysteresis:6.5, min_interval:4200};
+        await kit.withPage(language, ({endpoint}) => {
+            if (endpoint === 'fan/config') return {code:0, data:{id:0, ...initial}};
+            if (endpoint === 'fan/limits') return {code:9,
+                error:applied ? 'fan_config_save_failed' : 'Failed to update fan parameters',
+                data:{id:0, applied, persisted:false, ...(applied ? limits : {})}};
+        }, async ({page, calls}) => {
+            await page.evaluate(() => {
+                api.fileUpload = async (path, blob) => { window.sdExport = {path, file:JSON.parse(await blob.text())}; };
+                return showFanSettingsModal(0);
+            });
+            await page.locator('#fan-settings-min-duty').fill('31');
+            await page.locator('#fan-settings-max-duty').fill('67');
+            // fan.limits rounds the submitted hysteresis to tenths of a degree.
+            await page.locator('#fan-settings-hysteresis').fill('6.46');
+            await page.locator('#fan-settings-interval').fill('4200');
+            await page.locator('#fan-settings-save-btn').click();
+            await page.locator('#toast.toast-error.show').waitFor();
+            await page.locator('#fan-settings-min-duty').fill('35');
+            const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#fan-export-btn').click()]);
+            const file = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
+            await page.waitForFunction(() => !!window.sdExport);
+            assert.deepEqual(await page.evaluate(() => sdExport), {path:'/sdcard/config/fan_curve_config_0.json', file});
+            const {exported_at, ...content} = file;
+            assert.deepEqual(content, {version:1, type:'fan_curve_config', fan_id:0, ...initial, ...(applied ? limits : {})});
+            const fanCalls = calls.filter(c => c.endpoint.startsWith('fan/'));
+            assert.deepEqual(fanCalls.map(c => c.endpoint), ['fan/config','fan/limits']);
+            assert.equal(fanCalls[1].params.hysteresis, 6.46);
+        });
+    });
     test(`${language}: settings modal export keeps submitted local and SD snapshot after close`,async()=>{
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
-            await prepareSettingsModalFixture(page);await page.evaluate(()=>showFanCurveModal(0));
-            await page.locator('#fan-curve-points .row').nth(0).locator('input').nth(1).fill('21');
-            await page.locator('#fan-curve-points .row').nth(0).locator('input').nth(1).press('Tab');
+            await prepareSettingsModalFixture(page);await page.evaluate(()=>showFanSettingsModal(0));
+            await page.locator('#fan-settings-min-duty').fill('21');
             await page.evaluate(()=>{api.fileUpload=(path,blob)=>{b06.exported={path,blob};return new Promise(resolve=>b06.exportDone=resolve);};});
             const downloaded=page.waitForEvent('download');
-            await page.evaluate(()=>{b06.exporting=exportFanCurveConfig();});
-            assert.equal((await downloaded).suggestedFilename(),'fan_curve_config_0.json');
-            await page.evaluate(()=>{closeFanCurveModal();return showFanCurveModal(1);});await page.locator('#fan-curve-points .row').nth(0).locator('input').nth(1).fill('36');
-            await page.evaluate(async()=>{b06.exportDone({code:0});await b06.exporting;});
+            await page.locator('#fan-export-btn').click();
+            const file=await downloaded;
+            assert.equal(file.suggestedFilename(),'fan_curve_config_0.json');
+            await page.evaluate(()=>{closeFanCurveModal();return showFanSettingsModal(1);});
+            await page.locator('#fan-settings-min-duty').fill('36');
+            await page.evaluate(()=>b06.exportDone({code:0}));
             const exported=await page.evaluate(async()=>({path:b06.exported.path,config:JSON.parse(await b06.exported.blob.text())}));
             assert.equal(exported.path,'/sdcard/config/fan_curve_config_0.json');
-            assert.deepEqual([exported.config.fan_id,exported.config.curve[0].duty,exported.config.hysteresis,exported.config.min_interval],[0,21,4,2500]);
-            assert.equal(await page.locator('#fan-curve-points .row').nth(0).locator('input').nth(1).inputValue(),'36');assert.equal(await page.evaluate(()=>b06.writes.length),0);
+            assert.deepEqual(exported.config,JSON.parse(fs.readFileSync(await file.path(),'utf8')));
+            const {exported_at,...content}=exported.config;
+            assert.ok(Date.parse(exported_at));
+            assert.deepEqual(content,{version:1,type:'fan_curve_config',fan_id:0,...await page.evaluate(()=>b06.config(0))});
+            assert.equal(await page.locator('#fan-settings-min-duty').inputValue(),'36');
+            assert.equal(await page.evaluate(()=>b06.writes.length),0);
         });
     });
 }

@@ -768,6 +768,130 @@ test('manual fan touch blur commits once and tapping TTI discards the next draft
     } finally { await f.context.close(); }
 });
 
+async function chooseFanConfig(page, file) {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#fan-import-btn').click()]);
+    await chooser.setFiles({name:'fan_curve_config_3.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(file))});
+}
+
+const legacyFanConfig = {
+    type:'fan_curve_config', version:1, fan_id:3,
+    curve:[{temp:65,duty:61},{temp:30.59,duty:35}], min_duty:31, max_duty:67, hysteresis:6.5, min_interval:4200
+};
+
+async function openFanSettings(page, mode) {
+    await manualFan(page);
+    await page.evaluate(mode => {
+        window.deviceMode = mode;
+        window.config = {id:0, curve:[{temp:30,duty:20},{temp:65,duty:80}], min_duty:10, max_duty:90, hysteresis:2, min_interval:1000};
+        const frame = fanFrame;
+        window.fanFrame = () => {
+            const data = frame(43);
+            Object.assign(data.fans[0], {mode:deviceMode === 'curve' ? 'curve' : 'auto',
+                tti_enabled:deviceMode==='tti',tti_state:deviceMode==='tti'?'active':'disabled'});
+            return data;
+        };
+        const call = api.call;
+        api.call = async (op, params, method) => {
+            if (op === 'fan.config') return {code:0,data:structuredClone(config)};
+            if (op === 'fan.import_config') {
+                fanWrites.push([op, params, method]);
+                if (window.importError) return window.importError;
+                deviceMode = 'curve';
+                window.config = structuredClone(params);
+                return {code:0,data:{applied:true,persisted:true}};
+            }
+            return call(op, params, method);
+        };
+        updateFanInfo(fanFrame());
+    }, mode);
+    assert.equal(await page.locator('.fan-card').getAttribute('data-ui-mode'),mode);
+    await page.locator('.fan-settings-btn').click();
+    await page.locator('#fan-export-btn:enabled').waitFor();
+}
+
+for (const [language, mode] of [['zh-CN','tti'], ['en-US','smart']]) {
+    test(`${language}: complete fan import from ${mode} only changes mode on confirmation`,async()=>{
+        const {page, context, errors} = await fixture(language);
+        try {
+            await openFanSettings(page, mode);
+            for (const width of [1280, 390, 320]) {
+                await page.setViewportSize({width,height:900});
+                const layout = await page.locator('.fan-config-actions').evaluate(actions => {
+                    const group = actions.closest('.grp');
+                    const picker = group.querySelector('#fan-settings-fan-select').closest('.rc');
+                    const [a,b] = actions.querySelectorAll('button');
+                    return {
+                        right: Math.abs(picker.getBoundingClientRect().right - actions.getBoundingClientRect().right),
+                        gap: b.getBoundingClientRect().left - a.getBoundingClientRect().right,
+                        fits: [a,b].every(btn => btn.scrollWidth <= btn.clientWidth && btn.querySelector('svg'))
+                    };
+                });
+                assert.ok(layout.right <= 1 && layout.gap === 0 && layout.fits, JSON.stringify(layout));
+            }
+            assert.equal(await page.locator('#fan-import-btn').innerText(),language==='zh-CN'?'导入配置':'Import Config');
+            assert.equal(await page.locator('#fan-export-btn').innerText(),language==='zh-CN'?'导出配置':'Export Config');
+            await chooseFanConfig(page, legacyFanConfig);
+            const panel = page.locator('.fan-import-preview');
+            await panel.waitFor();
+            assert.match(await panel.innerText(),/30.5°C/);
+            assert.match(await panel.innerText(),/4200 ms/);
+            assert.match(await panel.innerText(),/TTI/);
+            await panel.locator('.sf button').first().click();
+            assert.equal(await page.locator('.fan-card').getAttribute('data-ui-mode'),mode);
+            assert.deepEqual(await page.evaluate(()=>fanWrites),[]);
+            await chooseFanConfig(page,legacyFanConfig);
+            await page.locator('#fan-import-apply').click();
+            await page.locator('#fan-settings-modal').waitFor({state:'detached'});
+            assert.deepEqual(await page.evaluate(()=>fanWrites),[['fan.import_config',
+                {id:0,curve:[{temp:30.5,duty:35},{temp:65,duty:61}],min_duty:31,max_duty:67,hysteresis:6.5,min_interval:4200},'POST']]);
+            assert.equal(await page.locator('.fan-card').getAttribute('data-mode'),'curve');
+            assert.match(await page.locator('.fan-curve-nodes-text').innerText(),/30.5°→35%/);
+            await page.locator('.fan-card [onclick^="showFanCurveModal"]').click();
+            assert.equal(await page.locator('#fan-curve-modal [onclick*="FanCurveConfig"]').count(),0);
+            assert.deepEqual(errors,[]);
+        } finally { await context.close(); }
+    });
+}
+
+test('complete fan import rejects invalid files without changing the target',async()=>{
+    const {page,context,errors} = await fixture('zh-CN');
+    try {
+        await openFanSettings(page,'tti');
+        await page.evaluate(()=>{window.problems=[]; showToast=text=>problems.push(text);});
+        for (const patch of [{version:2},{min_interval:undefined},{min_duty:90},{max_duty:45.5},
+            {hysteresis:-1},{curve:Array(11).fill({temp:25,duty:14})},{curve:[{temp:0,duty:0},{temp:50,duty:100.5}]}]) {
+            await page.evaluate(()=>problems.length=0);
+            await chooseFanConfig(page,{...legacyFanConfig,...patch});
+            await page.waitForFunction(()=>problems.length===1);
+            assert.equal(await page.locator('.fan-import-preview').count(),0);
+        }
+        assert.deepEqual(await page.evaluate(()=>fanWrites),[]);
+        assert.deepEqual(errors,[]);
+    } finally { await context.close(); }
+});
+
+for (const [error,key] of [[{code:2},'importUnsupported'],
+    [{code:7,error:'result_unknown'},'importUnconfirmed'],
+    [{code:9,data:{applied:false,persisted:false}},'importOutputFailed'],
+    [{code:9,data:{applied:true,persisted:false}},'importNotSaved']]) {
+    test('complete fan import reports '+key+' without split writes',async()=>{
+        const {page,context,errors} = await fixture('en-US');
+        try {
+            await openFanSettings(page,'smart');
+            await page.evaluate(error=>{window.importError=error; showToast=text=>window.lastImport=text;},error);
+            await chooseFanConfig(page,legacyFanConfig);
+            await page.locator('#fan-import-apply').click();
+            await page.waitForFunction(key=>window.lastImport===t('fanPage.'+key),key);
+            assert.deepEqual(await page.evaluate(()=>fanWrites.map(w=>w[0])),['fan.import_config']);
+            if (error.data?.applied) {
+                assert.equal(await page.evaluate(()=>fanCurveConfig.minDuty),31);
+                assert.equal(await page.evaluate(()=>fanLoadedCurves.get(0).curve[0].duty),35);
+            }
+            assert.deepEqual(errors,[]);
+        } finally { await context.close(); }
+    });
+}
+
 async function fanFlow(run) {
     const f = await fixture();
     try {

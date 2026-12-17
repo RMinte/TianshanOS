@@ -74,6 +74,9 @@ void ts_fan_clear_module_dirty_if_gen(ts_fan_id_t id,uint32_t gen){(void)id;if(f
 esp_err_t ts_fan_set_curve(ts_fan_id_t id,const ts_fan_curve_point_t *c,uint8_t n){(void)id;(void)c;(void)n;mutations++;fan_nvs_dirty=true;fan_module_dirty=true;fan_config_gen++;return ESP_OK;}
 esp_err_t ts_fan_set_hysteresis(ts_fan_id_t id,int16_t h,uint32_t t){(void)id;assert(h>=0&&h<=200&&t>=100&&t<=60000);mutations++;config.hysteresis=h;config.min_interval=t;fan_nvs_dirty=true;fan_module_dirty=true;fan_config_gen++;return ESP_OK;}
 esp_err_t ts_fan_save_full_config(ts_fan_id_t id){(void)id;saves++;fan_nvs_dirty=false;return ESP_OK;}
+esp_err_t ts_fan_import_config(ts_fan_id_t id,const ts_fan_config_t *c,ts_fan_import_result_t *r){
+ (void)id;mutations++;config=*c;*r=(ts_fan_import_result_t){.installed=true,.applied=true,.generation=++fan_config_gen};return ESP_OK;
+}
 static bool ts_config_module_is_registered(int m){(void)m;return true;}
 static int ts_config_module_persist(int m){(void)m;saves++;return ESP_OK;}
 static const char *resolve_device_name(const char *n){return n;}
@@ -125,7 +128,7 @@ esp_err_t ts_temp_get_status(ts_temp_status_t *status){memset(status,0,sizeof *s
 for f in ["ts_api_result_ok","ts_api_result_error","ts_api_result_free"]:
     code+=body("components/ts_api/src/ts_api.c",f)
 for file,names in [
-    ("ts_api_fan.c",["api_fan_limits","api_fan_curve"]),
+    ("ts_api_fan.c",["fan_integer","fan_hysteresis_valid","parse_fan_curve","api_fan_limits","api_fan_curve","api_fan_import_config"]),
     ("ts_api_led.c",["api_led_brightness"]),
     ("ts_api_temp.c",["api_temp_manual"]),
     ("ts_api_time.c",["api_time_sync"]),
@@ -154,8 +157,25 @@ static void json(handler h,const char *text,bool valid){request(h,cJSON_Parse(te
 static cJSON *number(const char *base,const char *key,double n){cJSON *p=cJSON_Parse(base),*v=cJSON_CreateNumber(isfinite(n)?n:0);v->valuedouble=n;cJSON_AddItemToObject(p,key,v);return p;}
 int main(void){
  binding_policy_checks();
+ const char *profile="{\"id\":0,\"min_duty\":0,\"max_duty\":100,\"hysteresis\":6.5,\"min_interval\":4200,\"curve\":[{\"temp\":-20.5,\"duty\":0},{\"temp\":80,\"duty\":100}]}";
+ json(api_fan_import_config,profile,true);
+ check(config.curve[0].temp==-205 && config.hysteresis==65 && config.min_interval==4200,"complete fan configuration");
+ const char *fields[]={"id","curve","min_duty","max_duty","hysteresis","min_interval"};
+ for(unsigned i=0;i<sizeof fields/sizeof *fields;i++){
+  cJSON *p=cJSON_Parse(profile);cJSON_DeleteItemFromObject(p,fields[i]);
+  request(api_fan_import_config,p,false,"partial import");
+ }
+ cJSON *many=cJSON_Parse(profile),*points=cJSON_GetObjectItem(many,"curve");
+ for(int i=2;i<=TS_FAN_MAX_CURVE_POINTS;i++)cJSON_AddItemToArray(points,cJSON_Duplicate(cJSON_GetArrayItem(points,0),true));
+ request(api_fan_import_config,many,false,"too many curve nodes");
  double bad[]={-256,256,300,1e30,NAN,INFINITY,-INFINITY,1.5};
  for(unsigned i=0;i<sizeof bad/sizeof *bad;i++){
+  cJSON *profile_bad=cJSON_Parse(profile);
+  cJSON_GetObjectItem(profile_bad,"min_duty")->valuedouble=bad[i];
+  request(api_fan_import_config,profile_bad,false,"invalid import limit");
+  profile_bad=cJSON_Parse(profile);
+  cJSON_GetObjectItem(cJSON_GetArrayItem(cJSON_GetObjectItem(profile_bad,"curve"),0),"duty")->valuedouble=bad[i];
+  request(api_fan_import_config,profile_bad,false,"invalid import duty");
   request(api_fan_limits,number("{\"id\":0}","min_duty",bad[i]),false,"fan min boundary");
   request(api_fan_limits,number("{\"id\":0}","max_duty",bad[i]),false,"fan max boundary");
   request(api_led_brightness,number("{\"device\":\"matrix\"}","brightness",bad[i]),false,"LED boundary");

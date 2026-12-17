@@ -359,6 +359,17 @@ static esp_err_t api_fan_enable(const cJSON *params, ts_api_result_t *result)
     return ESP_OK;
 }
 
+static bool fan_integer(const cJSON *item, int min, int max)
+{
+    return cJSON_IsNumber(item) && item->valuedouble >= min && item->valuedouble <= max &&
+           floor(item->valuedouble) == item->valuedouble;
+}
+
+static bool fan_hysteresis_valid(const cJSON *item)
+{
+    return cJSON_IsNumber(item) && item->valuedouble >= 0 && item->valuedouble <= 20;
+}
+
 /**
  * @brief fan.limits - Set duty cycle limits
  * 
@@ -383,24 +394,15 @@ static esp_err_t api_fan_limits(const cJSON *params, ts_api_result_t *result)
         return ESP_ERR_INVALID_ARG;
     }
     int fan_id = (int)id;
-    const cJSON *limits[] = { min_item, max_item };
-    for (unsigned i = 0; i < 2; ++i) {
-        const cJSON *item = limits[i];
-        if (item && (!cJSON_IsNumber(item) || !isfinite(item->valuedouble) ||
-                     item->valuedouble < 0 || item->valuedouble > 100 ||
-                     floor(item->valuedouble) != item->valuedouble)) {
-            ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid duty limits (0-100, min <= max)");
-            return ESP_ERR_INVALID_ARG;
-        }
+    if ((min_item && !fan_integer(min_item, 0, 100)) || (max_item && !fan_integer(max_item, 0, 100))) {
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid duty limits (0-100, min <= max)");
+        return ESP_ERR_INVALID_ARG;
     }
-    if (hyst_item && (!cJSON_IsNumber(hyst_item) || !isfinite(hyst_item->valuedouble) ||
-                      hyst_item->valuedouble < 0 || hyst_item->valuedouble > 20)) {
+    if (hyst_item && !fan_hysteresis_valid(hyst_item)) {
         ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid fan hysteresis");
         return ESP_ERR_INVALID_ARG;
     }
-    if (interval_item && (!cJSON_IsNumber(interval_item) || !isfinite(interval_item->valuedouble) ||
-                          interval_item->valuedouble < 100 || interval_item->valuedouble > 60000 ||
-                          floor(interval_item->valuedouble) != interval_item->valuedouble)) {
+    if (interval_item && !fan_integer(interval_item, 100, 60000)) {
         ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid fan min_interval");
         return ESP_ERR_INVALID_ARG;
     }
@@ -475,6 +477,31 @@ static esp_err_t api_fan_limits(const cJSON *params, ts_api_result_t *result)
     return ESP_OK;
 }
 
+static esp_err_t parse_fan_curve(const cJSON *array, ts_fan_curve_point_t *curve,
+                                 uint8_t *count, ts_api_result_t *result)
+{
+    int n = cJSON_GetArraySize(array);
+    if (n > TS_FAN_MAX_CURVE_POINTS) {
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Too many curve points");
+        return ESP_ERR_INVALID_ARG;
+    }
+    for (int i = 0; i < n; ++i) {
+        const cJSON *point = cJSON_GetArrayItem(array, i);
+        const cJSON *temp = cJSON_GetObjectItem(point, "temp");
+        const cJSON *duty = cJSON_GetObjectItem(point, "duty");
+        if (!cJSON_IsNumber(temp) || !isfinite(temp->valuedouble) ||
+            temp->valuedouble < INT16_MIN / 10.0 || temp->valuedouble > INT16_MAX / 10.0 ||
+            !fan_integer(duty, 0, 100)) {
+            ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid curve point format");
+            return ESP_ERR_INVALID_ARG;
+        }
+        curve[i].temp = (int16_t)(temp->valuedouble * 10);
+        curve[i].duty = (uint8_t)duty->valueint;
+    }
+    *count = (uint8_t)n;
+    return ESP_OK;
+}
+
 /**
  * @brief fan.curve - Set temperature curve
  * 
@@ -505,45 +532,16 @@ static esp_err_t api_fan_curve(const cJSON *params, ts_api_result_t *result)
     }
     int fan_id = (int)id;
     
-    int count = cJSON_GetArraySize(curve_item);
-    if (count > TS_FAN_MAX_CURVE_POINTS) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Too many curve points");
-        return ESP_ERR_INVALID_ARG;
-    }
-    
     ts_fan_curve_point_t curve[TS_FAN_MAX_CURVE_POINTS];
-    for (int i = 0; i < count; i++) {
-        cJSON *point = cJSON_GetArrayItem(curve_item, i);
-        cJSON *temp = cJSON_GetObjectItem(point, "temp");
-        cJSON *duty = cJSON_GetObjectItem(point, "duty");
-        
-        if (!cJSON_IsNumber(temp) || !cJSON_IsNumber(duty)) {
-            ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid curve point format");
-            return ESP_ERR_INVALID_ARG;
-        }
-        if (!isfinite(temp->valuedouble) || temp->valuedouble < INT16_MIN / 10.0 ||
-            temp->valuedouble > INT16_MAX / 10.0 ||
-            !isfinite(duty->valuedouble) || duty->valuedouble < 0 ||
-            duty->valuedouble > 100 || floor(duty->valuedouble) != duty->valuedouble) {
-            ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid curve point format");
-            return ESP_ERR_INVALID_ARG;
-        }
-        
-        curve[i].temp = (int16_t)(temp->valuedouble * 10);  /* Convert to 0.1°C */
-        curve[i].duty = (uint8_t)duty->valueint;
-    }
-    
+    uint8_t count;
+    if (parse_fan_curve(curve_item, curve, &count, result) != ESP_OK) return ESP_ERR_INVALID_ARG;
+
     bool set_hysteresis = hysteresis_item || interval_item;
     int16_t hysteresis = 0;
     uint32_t min_interval = 0;
     if (set_hysteresis) {
-        if ((hysteresis_item && (!cJSON_IsNumber(hysteresis_item) ||
-             !isfinite(hysteresis_item->valuedouble) || hysteresis_item->valuedouble < 0 ||
-             hysteresis_item->valuedouble > 20)) ||
-            (interval_item && (!cJSON_IsNumber(interval_item) ||
-             !isfinite(interval_item->valuedouble) || interval_item->valuedouble < 100 ||
-             interval_item->valuedouble > 60000 ||
-             floor(interval_item->valuedouble) != interval_item->valuedouble))) {
+        if ((hysteresis_item && !fan_hysteresis_valid(hysteresis_item)) ||
+            (interval_item && !fan_integer(interval_item, 100, 60000))) {
             ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid fan hysteresis or interval");
             return ESP_ERR_INVALID_ARG;
         }
@@ -602,6 +600,57 @@ static esp_err_t api_fan_curve(const cJSON *params, ts_api_result_t *result)
         return ret;
     }
     
+    ts_api_result_ok(result, data);
+    return ESP_OK;
+}
+
+/* A complete v1 transfer always selects CURVE. The target comes from the
+ * device picker. File metadata, bindings and hardware settings stay local. */
+static esp_err_t api_fan_import_config(const cJSON *params, ts_api_result_t *result)
+{
+    const cJSON *id = cJSON_GetObjectItem(params, "id");
+    const cJSON *curve = cJSON_GetObjectItem(params, "curve");
+    const cJSON *min = cJSON_GetObjectItem(params, "min_duty");
+    const cJSON *max = cJSON_GetObjectItem(params, "max_duty");
+    const cJSON *hyst = cJSON_GetObjectItem(params, "hysteresis");
+    const cJSON *interval = cJSON_GetObjectItem(params, "min_interval");
+    if (!fan_integer(id, 0, TS_FAN_MAX - 1) || !cJSON_IsArray(curve) || cJSON_GetArraySize(curve) < 2 ||
+        !fan_integer(min, 0, 100) || !fan_integer(max, min->valueint, 100) ||
+        !fan_hysteresis_valid(hyst) || !fan_integer(interval, 100, 60000)) {
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid fan configuration");
+        return ESP_ERR_INVALID_ARG;
+    }
+    ts_fan_config_t cfg = {
+        .min_duty = min->valueint,
+        .max_duty = max->valueint,
+        .hysteresis = (int16_t)(hyst->valuedouble * 10), /* v1 fan.curve units */
+        .min_interval = interval->valueint,
+    };
+    esp_err_t ret = parse_fan_curve(curve, cfg.curve, &cfg.curve_points, result);
+    if (ret != ESP_OK) return ret;
+
+    ts_fan_id_t fan = id->valueint;
+    ts_fan_import_result_t state;
+    ret = ts_fan_import_config(fan, &cfg, &state);
+    if (!state.installed) {
+        ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to configure fan");
+        return ret;
+    }
+    if (ret == ESP_OK && ts_config_module_is_registered(TS_CONFIG_MODULE_FAN))
+        ret = ts_config_module_persist(TS_CONFIG_MODULE_FAN);
+    if (ret == ESP_OK) ts_fan_clear_module_dirty_if_gen(fan, state.generation);
+
+    cJSON *data = cJSON_CreateObject();
+    cJSON_AddNumberToObject(data, "id", fan);
+    cJSON_AddStringToObject(data, "mode", "curve");
+    cJSON_AddBoolToObject(data, "applied", state.applied);
+    cJSON_AddBoolToObject(data, "persisted", ret == ESP_OK);
+    if (ret != ESP_OK) {
+        ts_api_result_error(result, TS_API_ERR_HARDWARE,
+                            state.applied ? "fan_config_save_failed" : "fan_import_output_failed");
+        result->data = data;
+        return ret;
+    }
     ts_api_result_ok(result, data);
     return ESP_OK;
 }
@@ -779,6 +828,15 @@ static const ts_api_endpoint_t s_fan_endpoints[] = {
         .description = "Set temperature curve for fan",
         .category = TS_API_CAT_FAN,
         .handler = api_fan_curve,
+        .requires_auth = true,
+    },
+    {
+        .name = "fan.import_config",
+        .external_access = TS_API_ACCESS_ADMIN,
+        .allowed_methods = TS_API_METHOD_POST,
+        .description = "Apply a complete fan curve and its settings, select curve mode and save",
+        .category = TS_API_CAT_FAN,
+        .handler = api_fan_import_config,
         .requires_auth = true,
     },
     {

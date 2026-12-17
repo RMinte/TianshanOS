@@ -87,6 +87,13 @@ typedef struct {
     bool invert_pwm;        /**< PWM 反转 */
 } ts_fan_config_t;
 
+/** Results of applying a complete curve configuration to one fan. */
+typedef struct {
+    bool installed;       /**< Runtime configuration and mode changed. */
+    bool applied;         /**< Hardware accepted the resulting output. */
+    uint32_t generation;  /**< Configuration captured for persistence. */
+} ts_fan_import_result_t;
+
 /** Fan status */
 typedef struct {
     ts_fan_mode_t mode;         /**< 当前模式 */
@@ -214,6 +221,11 @@ esp_err_t ts_fan_set_temperature(ts_fan_id_t fan, int16_t temp_01c);
  * @param points Number of points (max TS_FAN_MAX_CURVE_POINTS)
  */
 esp_err_t ts_fan_set_curve(ts_fan_id_t fan, const ts_fan_curve_point_t *curve, uint8_t points);
+
+/** Install curve, limits, hysteresis and interval, select CURVE and save once.
+ * GPIO, polarity and enablement remain properties of the target fan. */
+esp_err_t ts_fan_import_config(ts_fan_id_t fan, const ts_fan_config_t *config,
+                               ts_fan_import_result_t *result);
 
 /**
  * @brief Configure temperature hysteresis and rate limiting

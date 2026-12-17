@@ -48,8 +48,9 @@ with tempfile.TemporaryDirectory(prefix='fan-review-') as tmp:
              'ts_fan_get_config_gen', 'ts_fan_clear_module_dirty_if_gen',
              'ts_fan_enable', 'ts_fan_get_status',
              'ts_fan_get_status_with_horizon', 'ts_fan_emergency_full',
+             'fan_snapshot_locked', 'write_fan_snapshot', 'persist_fan_snapshot',
              'ts_fan_save_config', 'ts_fan_save_full_config', 'ts_fan_load_config',
-             'ts_fan_get_config', 'ts_fan_set_temperature', 'temp_event_handler', 'ts_fan_set_limits', 'ts_fan_set_curve', 'ts_fan_set_hysteresis']
+             'ts_fan_get_config', 'ts_fan_set_temperature', 'temp_event_handler', 'ts_fan_set_limits', 'install_curve_locked', 'ts_fan_set_curve', 'ts_fan_set_hysteresis', 'ts_fan_import_config']
     bound_auto = 'ts_temp_read_auto_binding(' in source
     if bound_auto:
         names = [n for n in names if n not in ('is_auto_temp_data_usable', 'get_adaptive_temperatures')]
@@ -75,7 +76,11 @@ with tempfile.TemporaryDirectory(prefix='fan-review-') as tmp:
     anchor = 'static void record_auto_temp_sample('
     fan_core = fan_core.replace(anchor, '#include "ts_fan_overlay.inc"\n\n' + anchor, 1)
     (out / 'fan_core.inc').write_text(fan_core)
-    (out / 'api_core.inc').write_text('\n\n'.join(function(api, n) for n in ['mode_to_string', 'auto_state_to_string', 'tti_state_to_string', 'parse_mode_string', 'status_to_json_with_horizon', 'status_to_json', 'api_fan_set', 'api_fan_mode', 'api_fan_limits', 'api_fan_curve', 'api_fan_save']))
+    api_names = ['mode_to_string', 'auto_state_to_string', 'tti_state_to_string', 'parse_mode_string',
+                 'status_to_json_with_horizon', 'status_to_json', 'api_fan_set', 'api_fan_mode',
+                 'fan_integer', 'fan_hysteresis_valid', 'parse_fan_curve', 'api_fan_limits',
+                 'api_fan_curve', 'api_fan_import_config', 'api_fan_save']
+    (out / 'api_core.inc').write_text('\n\n'.join(function(api, n) for n in api_names))
     (out / 'device_core.inc').write_text('\n\n'.join(function(device_api, n) for n in ['fan_mode_to_str', 'fan_auto_state_to_str', 'api_device_fan_status']))
     console = args.console.read_text()
     (out / 'console_core.inc').write_text('\n\n'.join(function(console, n) for n in ['mode_to_str', 'do_fan_status']))

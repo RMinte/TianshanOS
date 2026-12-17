@@ -17,7 +17,7 @@ async function client() {
 
 test('default calls fit every real registered API, including parameterless writes', async () => {
     const h = await client();
-    assert.equal(Object.keys(contract).length, 281);
+    assert.equal(Object.keys(contract).length, 282);
     for (const [name, methods] of Object.entries(contract)) {
         for (const params of [null, {}, {probe: 'x'}]) {
             const call = await h.run(`api.call(${JSON.stringify(name)}, ${JSON.stringify(params)})`);

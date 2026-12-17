@@ -202,7 +202,7 @@ static atomic_bool s_auto_temp_enabled = true;
 static void tach_isr_callback(ts_gpio_handle_t handle, void *arg);
 static void fan_update_callback(void *arg);
 static uint8_t calc_duty_from_curve(fan_instance_t *fan, int16_t temp);
-static esp_err_t apply_curve_with_hysteresis(fan_instance_t *fan, uint8_t fan_id);
+static esp_err_t apply_curve_with_hysteresis(fan_instance_t *fan, bool initial);
 static esp_err_t update_pwm(fan_instance_t *fan, uint8_t duty);
 static uint8_t auto_policy_duty(const fan_instance_t *fan);
 static void temp_event_handler(const ts_event_t *event, void *user_data);
@@ -1080,10 +1080,8 @@ static esp_err_t apply_auto_immediate(fan_instance_t *fan, const ts_temp_auto_sa
 /**
  * @brief 应用曲线（带迟滞控制）
  */
-static esp_err_t apply_curve_with_hysteresis(fan_instance_t *fan, uint8_t fan_id)
+static esp_err_t apply_curve_with_hysteresis(fan_instance_t *fan, bool initial)
 {
-    (void)fan_id;
-
     if (fan->config.curve_points == 0) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -1108,8 +1106,10 @@ static esp_err_t apply_curve_with_hysteresis(fan_instance_t *fan, uint8_t fan_id
                        (current_time - fan->last_speed_change_time) >= fan->config.min_interval;
     
     // 决定是否调速（仅在硬件写入确认成功后推进迟滞基准）
-    if (significant_change && enough_time) {
-        if (fan_enforce_safety_duty(fan, target) != fan->current_duty) {
+    if (initial || (significant_change && enough_time)) {
+        /* An explicit takeover needs a confirmed write, even at the same
+         * displayed percentage as the previous 10-bit output. */
+        if (initial || fan_enforce_safety_duty(fan, target) != fan->current_duty) {
             esp_err_t ret = update_pwm(fan, target);
             if (ret != ESP_OK) {
                 return ret;
@@ -1256,7 +1256,7 @@ static void fan_update_callback(void *arg)
             break;
             
         case TS_FAN_MODE_CURVE:
-            apply_curve_with_hysteresis(fan, i);
+            apply_curve_with_hysteresis(fan, false);
             break;
             
         case TS_FAN_MODE_OFF:
@@ -1649,7 +1649,7 @@ esp_err_t ts_fan_set_power_forced_off(ts_fan_id_t fan, bool forced_off)
         } else if (f->mode == TS_FAN_MODE_CURVE) {
             f->last_stable_temp = -1000;
             f->last_speed_change_time = 0;
-            ret = apply_curve_with_hysteresis(f, fan);
+            ret = apply_curve_with_hysteresis(f, false);
         }
     }
     fan_unlock(fan);
@@ -1761,6 +1761,29 @@ esp_err_t ts_fan_set_temperature(ts_fan_id_t fan, int16_t temp_01c)
     return ESP_OK;
 }
 
+static void install_curve_locked(fan_instance_t *f, const ts_fan_curve_point_t *curve, uint8_t points)
+{
+    overlay_changed(f);
+    cancel_pwm_ramp(f);
+    f->config.curve_points = points;
+    /* Stable insertion order for equal temperatures. */
+    for (int i = 0; i < points; ++i) {
+        int j = i;
+        while (j > 0 && f->config.curve[j - 1].temp > curve[i].temp) {
+            f->config.curve[j] = f->config.curve[j - 1];
+            --j;
+        }
+        f->config.curve[j] = curve[i];
+    }
+    f->nvs_dirty = true;
+    f->module_dirty = true;
+    ++f->config_gen;
+    if (f->mode == TS_FAN_MODE_CURVE) {
+        f->last_stable_temp = -1000;
+        f->last_speed_change_time = 0;
+    }
+}
+
 esp_err_t ts_fan_set_curve(ts_fan_id_t fan, const ts_fan_curve_point_t *curve, uint8_t points)
 {
     if (fan >= TS_FAN_MAX || !curve || points > TS_FAN_MAX_CURVE_POINTS) {
@@ -1768,34 +1791,12 @@ esp_err_t ts_fan_set_curve(ts_fan_id_t fan, const ts_fan_curve_point_t *curve, u
     }
     
     if (!fan_lock(fan)) return ESP_ERR_INVALID_STATE;
-    // 复制曲线点
-    overlay_changed(&s_fans[fan]);
-    memcpy(s_fans[fan].config.curve, curve, points * sizeof(ts_fan_curve_point_t));
-    cancel_pwm_ramp(&s_fans[fan]);
-    s_fans[fan].config.curve_points = points;
-    s_fans[fan].nvs_dirty = true;
-    s_fans[fan].module_dirty = true;
-    s_fans[fan].config_gen++;
-    
-    // 按温度排序（冒泡）
-    for (int i = 0; i < points - 1; i++) {
-        for (int j = 0; j < points - i - 1; j++) {
-            if (s_fans[fan].config.curve[j].temp > s_fans[fan].config.curve[j + 1].temp) {
-                ts_fan_curve_point_t tmp = s_fans[fan].config.curve[j];
-                s_fans[fan].config.curve[j] = s_fans[fan].config.curve[j + 1];
-                s_fans[fan].config.curve[j + 1] = tmp;
-            }
-        }
-    }
-    
+    fan_instance_t *f = &s_fans[fan];
+    install_curve_locked(f, curve, points);
     esp_err_t ret = ESP_OK;
-    if (s_fans[fan].mode == TS_FAN_MODE_CURVE) {
-        s_fans[fan].last_stable_temp = -1000;
-        s_fans[fan].last_speed_change_time = 0;
-        if (s_fans[fan].enabled && !s_fans[fan].power_forced_off &&
-            !s_fans[fan].guard_active && points > 0) {
-            ret = apply_curve_with_hysteresis(&s_fans[fan], fan);
-        }
+    if (f->mode == TS_FAN_MODE_CURVE && f->enabled && !f->power_forced_off &&
+        !f->guard_active && points > 0) {
+        ret = apply_curve_with_hysteresis(f, false);
     }
 
     TS_LOGI(TAG, "Fan %d curve set with %d points (ret=%d)", fan, points, (int)ret);
@@ -1889,7 +1890,7 @@ esp_err_t ts_fan_update_params(ts_fan_id_t fan,
             f->last_speed_change_time = 0;
             if (f->enabled && !f->power_forced_off && !f->guard_active &&
                 f->config.curve_points > 0) {
-                ret = apply_curve_with_hysteresis(f, fan);
+                ret = apply_curve_with_hysteresis(f, false);
             }
         }
     }
@@ -2089,6 +2090,35 @@ typedef struct {
     bool invert_pwm;
 } fan_nvs_config_t;
 
+static fan_nvs_config_t fan_snapshot_locked(const fan_instance_t *f)
+{
+    fan_nvs_config_t cfg = {
+        .version = FAN_CONFIG_VERSION,
+        .mode = f->mode,
+        .duty = f->mode == TS_FAN_MODE_MANUAL ? f->requested_duty : f->current_duty,
+        .enabled = f->enabled,
+        .curve_points = f->config.curve_points,
+        .hysteresis = f->config.hysteresis,
+        .min_interval = f->config.min_interval,
+        .min_duty = f->config.min_duty,
+        .max_duty = f->config.max_duty,
+        .invert_pwm = f->config.invert_pwm,
+    };
+    memcpy(cfg.curve, f->config.curve, cfg.curve_points * sizeof(*cfg.curve));
+    return cfg;
+}
+
+static esp_err_t write_fan_snapshot(nvs_handle_t nvs, ts_fan_id_t fan,
+                                    const fan_nvs_config_t *cfg, bool tti_enabled)
+{
+    char key[20];
+    snprintf(key, sizeof(key), "fan%d", fan);
+    esp_err_t ret = nvs_set_blob(nvs, key, cfg, sizeof(*cfg));
+    if (ret != ESP_OK) return ret;
+    snprintf(key, sizeof(key), "fan%d_tti", fan);
+    return nvs_set_u8(nvs, key, tti_enabled);
+}
+
 esp_err_t ts_fan_save_config(void)
 {
     if (!fan_save_lock()) return ESP_ERR_INVALID_STATE;
@@ -2111,35 +2141,12 @@ esp_err_t ts_fan_save_config(void)
             continue;
         }
         
-        char key[16];
-        snprintf(key, sizeof(key), "fan%d", i);
-        
-        fan_nvs_config_t cfg = {
-            .version = FAN_CONFIG_VERSION,
-            .mode = s_fans[i].mode,
-            .duty = s_fans[i].mode == TS_FAN_MODE_MANUAL
-                    ? s_fans[i].requested_duty : s_fans[i].current_duty,
-            .enabled = s_fans[i].enabled,
-            .curve_points = s_fans[i].config.curve_points,
-            .hysteresis = s_fans[i].config.hysteresis,
-            .min_interval = s_fans[i].config.min_interval,
-            .min_duty = s_fans[i].config.min_duty,
-            .max_duty = s_fans[i].config.max_duty,
-            .invert_pwm = s_fans[i].config.invert_pwm,
-        };
-        uint8_t tti_flag = s_fans[i].tti_enabled ? 1 : 0;
+        fan_nvs_config_t cfg = fan_snapshot_locked(&s_fans[i]);
+        uint8_t tti_flag = s_fans[i].tti_enabled;
         snap_gen[i] = s_fans[i].config_gen;
         saved_mask[i] = true;
-        memcpy(cfg.curve, s_fans[i].config.curve, 
-               s_fans[i].config.curve_points * sizeof(ts_fan_curve_point_t));
-        
         fan_unlock(i);
-        char tti_key[20];
-        snprintf(tti_key, sizeof(tti_key), "fan%d_tti", i);
-        ret = nvs_set_blob(nvs, key, &cfg, sizeof(cfg));
-        if (ret == ESP_OK) {
-            ret = nvs_set_u8(nvs, tti_key, tti_flag);
-        }
+        ret = write_fan_snapshot(nvs, i, &cfg, tti_flag);
         if (ret != ESP_OK) {
             TS_LOGE(TAG, "Failed to save fan %d: %s", i, esp_err_to_name(ret));
             if (save_error == ESP_OK) save_error = ret;
@@ -2166,68 +2173,95 @@ esp_err_t ts_fan_save_config(void)
     return save_error != ESP_OK ? save_error : ret;
 }
 
+/* Called with the save mutex held and the fan mutex released. */
+static esp_err_t persist_fan_snapshot(ts_fan_id_t fan, const fan_nvs_config_t *cfg,
+                                      bool tti_enabled, uint32_t generation)
+{
+    nvs_handle_t nvs;
+    esp_err_t ret = nvs_open(FAN_NVS_NAMESPACE, NVS_READWRITE, &nvs);
+    if (ret != ESP_OK) return ret;
+    ret = write_fan_snapshot(nvs, fan, cfg, tti_enabled);
+    if (ret == ESP_OK) ret = nvs_commit(nvs);
+    nvs_close(nvs);
+    if (ret == ESP_OK && fan_lock(fan)) {
+        if (s_fans[fan].config_gen == generation) s_fans[fan].nvs_dirty = false;
+        fan_unlock(fan);
+    }
+    return ret;
+}
+
 esp_err_t ts_fan_save_full_config(ts_fan_id_t fan)
 {
     if (fan >= TS_FAN_MAX) return ESP_ERR_INVALID_ARG;
     if (!fan_save_lock()) return ESP_ERR_INVALID_STATE;
-    
-    nvs_handle_t nvs;
-    esp_err_t ret = nvs_open(FAN_NVS_NAMESPACE, NVS_READWRITE, &nvs);
-    if (ret != ESP_OK) {
-        fan_save_unlock();
-        return ret;
-    }
-    
-    char key[16];
-    snprintf(key, sizeof(key), "fan%d", fan);
-    
-    if (!fan_lock(fan)) {
-        nvs_close(nvs);
-        fan_save_unlock();
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (!s_fans[fan].initialized) {
-        fan_unlock(fan);
-        nvs_close(nvs);
-        fan_save_unlock();
-        return ESP_ERR_INVALID_STATE;
-    }
-    fan_nvs_config_t cfg = {
-        .version = FAN_CONFIG_VERSION,
-        .mode = s_fans[fan].mode,
-        .duty = s_fans[fan].mode == TS_FAN_MODE_MANUAL
-                    ? s_fans[fan].requested_duty : s_fans[fan].current_duty,
-        .enabled = s_fans[fan].enabled,
-        .curve_points = s_fans[fan].config.curve_points,
-        .hysteresis = s_fans[fan].config.hysteresis,
-        .min_interval = s_fans[fan].config.min_interval,
-        .min_duty = s_fans[fan].config.min_duty,
-        .max_duty = s_fans[fan].config.max_duty,
-        .invert_pwm = s_fans[fan].config.invert_pwm,
-    };
-    uint8_t tti_flag = s_fans[fan].tti_enabled ? 1 : 0;
-    uint32_t snap_gen = s_fans[fan].config_gen;
-    memcpy(cfg.curve, s_fans[fan].config.curve, 
-           s_fans[fan].config.curve_points * sizeof(ts_fan_curve_point_t));
-    
-    fan_unlock(fan);
-    char tti_key[20];
-    snprintf(tti_key, sizeof(tti_key), "fan%d_tti", fan);
-    ret = nvs_set_blob(nvs, key, &cfg, sizeof(cfg));
-    if (ret == ESP_OK) {
-        ret = nvs_set_u8(nvs, tti_key, tti_flag);
-    }
-    if (ret == ESP_OK) {
-        ret = nvs_commit(nvs);
-    }
-    if (ret == ESP_OK && fan_lock(fan)) {
-        if (s_fans[fan].config_gen == snap_gen) {
-            s_fans[fan].nvs_dirty = false;
+    esp_err_t ret = ESP_ERR_INVALID_STATE;
+    if (fan_lock(fan)) {
+        const fan_instance_t *f = &s_fans[fan];
+        if (f->initialized) {
+            fan_nvs_config_t cfg = fan_snapshot_locked(f);
+            bool tti_enabled = f->tti_enabled;
+            uint32_t generation = f->config_gen;
+            fan_unlock(fan);
+            ret = persist_fan_snapshot(fan, &cfg, tti_enabled, generation);
+        } else {
+            fan_unlock(fan);
         }
-        fan_unlock(fan);
     }
-    
-    nvs_close(nvs);
+    fan_save_unlock();
+    return ret;
+}
+
+esp_err_t ts_fan_import_config(ts_fan_id_t fan, const ts_fan_config_t *config,
+                               ts_fan_import_result_t *result)
+{
+    if (!result) return ESP_ERR_INVALID_ARG;
+    *result = (ts_fan_import_result_t){0};
+    if ((unsigned)fan >= TS_FAN_MAX || !config ||
+        config->curve_points < 2 || config->curve_points > TS_FAN_MAX_CURVE_POINTS ||
+        config->min_duty > config->max_duty || config->max_duty > 100 ||
+        config->hysteresis < 0 || config->hysteresis > 200 ||
+        config->min_interval < 100 || config->min_interval > 60000)
+        return ESP_ERR_INVALID_ARG;
+    for (unsigned i = 0; i < config->curve_points; ++i)
+        if (config->curve[i].duty > 100) return ESP_ERR_INVALID_ARG;
+
+    if (!fan_save_lock()) return ESP_ERR_INVALID_STATE;
+    ts_temp_data_t temp = {0};
+    ts_temp_auto_sample_t sample = {0};
+    if (s_auto_temp_enabled) {
+        ts_temp_read_auto_binding(&sample);
+        ts_temp_get_effective_nonblocking(&temp);
+    }
+    if (!fan_lock(fan)) {
+        fan_save_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+    fan_instance_t *f = &s_fans[fan];
+    if (!f->initialized) {
+        fan_unlock(fan);
+        fan_save_unlock();
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    fan_observe_temp_locked(f, &sample, esp_timer_get_time() / 1000,
+                            ts_temp_auto_binding_revision(), FAN_OBS_COMMAND, NULL);
+    if (is_temp_data_basic_valid(&temp)) f->temperature = temp.value;
+    f->mode = TS_FAN_MODE_CURVE;
+    f->tti_enabled = false;
+    f->config.min_duty = config->min_duty;
+    f->config.max_duty = config->max_duty;
+    f->config.hysteresis = config->hysteresis;
+    f->config.min_interval = config->min_interval;
+    install_curve_locked(f, config->curve, config->curve_points);
+    result->installed = true;
+    result->generation = f->config_gen;
+
+    esp_err_t ret = (!f->enabled || f->power_forced_off || f->guard_active)
+                  ? update_pwm(f, 0) : apply_curve_with_hysteresis(f, true);
+    result->applied = ret == ESP_OK;
+    fan_nvs_config_t snapshot = fan_snapshot_locked(f);
+    fan_unlock(fan);
+    if (ret == ESP_OK) ret = persist_fan_snapshot(fan, &snapshot, false, result->generation);
     fan_save_unlock();
     return ret;
 }

@@ -431,7 +431,7 @@ int main(void) {
         }
     }
     puts("PASS configuration privacy across actual HTTP/core/local proxy: language bootstrap, authenticated admin raw reads, both module shapes and forged JSON");
-    const char *hardware_ops[]={"fan.status","fan.config","gpio.list","gpio.info","fan.set","fan.mode","fan.enable","fan.limits","fan.curve","fan.save","gpio.set","gpio.toggle"};
+    const char *hardware_ops[]={"fan.status","fan.config","gpio.list","gpio.info","fan.set","fan.mode","fan.enable","fan.limits","fan.curve","fan.import_config","fan.save","gpio.set","gpio.toggle"};
     for(unsigned n=0;n<sizeof(hardware_ops)/sizeof(*hardware_ops);n++)for(unsigned identity=0;identity<4;identity++)for(unsigned get=0;get<2;get++){
         bool control=n>=4,allowed=n==0||(identity>0&&(!control||identity>=2));
         int expected=!allowed?(identity?403:401):control&&get?405:200;bool dispatch=expected==200;
@@ -441,7 +441,7 @@ int main(void) {
         ts_api_result_t result={0};previous=calls;ts_api_automation_proxy_fetch_for_session(input,privacy_sid[identity],&result);
         assert((result.code==TS_API_OK)==dispatch&&calls==previous+dispatch);ts_api_result_free(&result);cJSON_Delete(input);
     }
-    puts("PASS twelve actual fan/GPIO descriptor policies through HTTP and local proxy: minimal public/read metadata, Admin controls, GET no side effects");
+    puts("PASS thirteen actual fan/GPIO descriptor policies through HTTP and local proxy: minimal public/read metadata, Admin controls, GET no side effects");
     const char *power_public[]={"device.status","device.fan.status","device.power.status","device.usb.status","power.status","power.voltage","power.chip","power.protection.status"};
     const char *power_reads[]={"power.stats","power.protection.config"};
     const char *power_controls[]={"device.power","device.reset","device.fan.set","device.usb.set","device.ping","power.stats.reset","power.threshold.set","power.interval.set","power.debug","power.protection.set","power.monitor.start","power.monitor.stop"};

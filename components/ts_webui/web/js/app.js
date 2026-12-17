@@ -2682,6 +2682,13 @@ function scheduleFanHorizonExpiry() {
     if (next < Infinity) fanHorizonTimer = setTimeout(scheduleFanHorizonExpiry, Math.ceil(next * 1000));
 }
 
+// PWM may fail after the driver installs new runtime nodes.
+function reloadFanCurveSummary(fanId) {
+    fanLoadedCurves.delete(fanId);
+    if (fanLatestTempData) updateFanInfo(fanLatestTempData, false, null, true);
+    void ensureFanCurveSummaryLoaded(fanId);
+}
+
 async function ensureFanCurveSummaryLoaded(fanId, refresh = false) {
     const previous = fanLoadedCurves.get(fanId);
     if (previous && !refresh) return;
@@ -3266,6 +3273,14 @@ async function setFanMode(id, mode, ttiEnabled = undefined) {
 }
 
 async function writeFanMode(id, mode, ttiEnabled = undefined) {
+    const payload = { id, mode };
+    if (typeof ttiEnabled === 'boolean') payload.tti_enabled = ttiEnabled;
+    return withFanModeChange(id, async () =>
+        requireApiSuccess(await api.call('fan.mode', payload, 'POST'), 'fan.mode'));
+}
+
+// Both explicit mode selection and full imports replace the current controller.
+async function withFanModeChange(id, write) {
     if (fanModeBusy(id)) throw pageFailure('busy');
     const pageCurrent = capturePageValidity();
     const container = document.getElementById('fans-grid');
@@ -3282,9 +3297,7 @@ async function writeFanMode(id, mode, ttiEnabled = undefined) {
     }
     try {
         await fanSpeedWrites.get(id)?.done;
-        const payload = { id, mode };
-        if (typeof ttiEnabled === 'boolean') payload.tti_enabled = ttiEnabled;
-        return requireApiSuccess(await api.call('fan.mode', payload, 'POST'), 'fan.mode');
+        return await write();
     } finally {
         if (container && pageCurrent() && document.getElementById('fans-grid') === container) {
             fanModeChanges.set(id, 'confirming');
@@ -3474,6 +3487,10 @@ function updateFanCurveControls(owner) {
     }
     const sel = owner.modal.querySelector('#fan-settings-fan-select');
     if (sel) sel.disabled = writing;
+    const importBtn = owner.modal.querySelector('#fan-import-btn');
+    const exportBtn = owner.modal.querySelector('#fan-export-btn');
+    if (importBtn) importBtn.disabled = writing || owner.curveLoading || owner.bindingWriting;
+    if (exportBtn) exportBtn.disabled = writing || !owner.deviceConfig;
     const saveCurveBtn = owner.modal.querySelector('#fan-curve-save-btn');
     if (saveCurveBtn) saveCurveBtn.disabled = writing || owner.curveLoading || crossFanDraft;
     const saveSettingsBtn = owner.modal.querySelector('#fan-settings-save-btn');
@@ -3488,12 +3505,32 @@ function fanCurveDraftNotice(owner = fanCurveModalOwner) {
     return t(key, { id: fanCurveDraftSource });
 }
 
+function acceptFanLimits(cfg, deviceConfig) {
+    const fields = {min_duty: 'minDuty', max_duty: 'maxDuty', hysteresis: 'hysteresis', min_interval: 'minInterval'};
+    for (const [key, field] of Object.entries(fields)) {
+        if (typeof cfg[key] !== 'number') continue;
+        fanCurveConfig[field] = cfg[key];
+        if (deviceConfig) deviceConfig[key] = cfg[key];
+    }
+}
+
+function acceptFanConfig(fanId, cfg) {
+    if (cfg.curve && cfg.curve.length >= 2) {
+        fanCurveConfig.curve = cfg.curve.map(point => ({...point}));
+        fanLoadedCurves.set(fanId, {curve: cfg.curve});
+    }
+    acceptFanLimits(cfg);
+    fanCurveDraftSource = fanId;
+}
+
 async function loadFanCurveConfig(owner, fanId) {
     if (!fanCurveModalCurrent(owner)) return;
     const request = owner.curveRequest = Symbol('curve');
     clearTimeout(owner.curveLoadingTimer);
     owner.curveLoadingTimer = null;
     owner.fileRequest = null;
+    owner.fanId = fanId;
+    owner.deviceConfig = null;
     owner.curveLoading = true;
     owner.curveLoaded = false;
     owner.phase = 'loading';
@@ -3515,14 +3552,8 @@ async function loadFanCurveConfig(owner, fanId) {
             return;
         }
         const cfg = result.data;
-        if (cfg.curve && cfg.curve.length >= 2) {
-            fanCurveConfig.curve = cfg.curve.map(point => ({...point}));
-            fanLoadedCurves.set(fanId, {curve: cfg.curve});
-        }
-        if (typeof cfg.hysteresis === 'number') fanCurveConfig.hysteresis = cfg.hysteresis;
-        if (typeof cfg.min_interval === 'number') fanCurveConfig.minInterval = cfg.min_interval;
-        if (typeof cfg.min_duty === 'number') fanCurveConfig.minDuty = cfg.min_duty;
-        if (typeof cfg.max_duty === 'number') fanCurveConfig.maxDuty = cfg.max_duty;
+        if (owner.kind === 'settings' && !fanConfigProblem(cfg)) owner.deviceConfig = fanConfigValues(cfg);
+        acceptFanConfig(fanId, cfg);
         const hEl = owner.modal.querySelector('#fan-settings-hysteresis');
         if (hEl) hEl.value = fanCurveConfig.hysteresis;
         const iEl = owner.modal.querySelector('#fan-settings-interval');
@@ -3531,7 +3562,6 @@ async function loadFanCurveConfig(owner, fanId) {
         if (minEl) minEl.value = fanCurveConfig.minDuty;
         const maxEl = owner.modal.querySelector('#fan-settings-max-duty');
         if (maxEl) maxEl.value = fanCurveConfig.maxDuty;
-        fanCurveDraftSource = fanId;
         owner.curveLoaded = true;
         if (owner.modal.querySelector('#fan-curve-points')) refreshCurveEditor();
         if (status) status.textContent = '';
@@ -3561,7 +3591,18 @@ async function showFanSettingsModal(fanId = fanCurveConfig.fanId || 0) {
     const modal = document.createElement('div');
     modal.id = 'fan-settings-modal';
     modal.className = 'modal';
-    modal.onclick = (e) => { if (e.target === modal) closeFanCurveModal(); };
+    modal.onclick = (e) => {
+        if (e.target !== modal) return;
+        if (owner.importPreview) cancelFanImport();
+        else closeFanCurveModal(owner);
+    };
+    modal.onkeydown = e => {
+        if (owner.importPreview && e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelFanImport();
+        }
+    };
 
     const fanOpts = [0, 1, 2, 3].map(i => `<option value="${i}">${t('fanPage.fanN', { id: i })}</option>`).join('');
     const num = (id, w, val, attrs) => inp(id, w, '', 'sm num', `type="number" value="${val}" ${attrs}`);
@@ -3569,7 +3610,13 @@ async function showFanSettingsModal(fanId = fanCurveConfig.fanId || 0) {
     const testVal = (fanLatestTempData?.temp_manual === true && typeof fanLatestTempData?.temperature === 'number')
         ? fanLatestTempData.temperature : '';
     modal.innerHTML = sheet(600, t('fanPage.settingsTitle'), `
-        ${grp(row(t('fanPage.fanRow'), `<select class="field sm" id="fan-settings-fan-select" style="width:120px" onchange="onFanSettingsFanChange()">${fanOpts}</select>`))}
+        ${grp(
+            row(t('fanPage.fanRow'), `<select class="field sm" id="fan-settings-fan-select" style="width:120px" onchange="onFanSettingsFanChange()">${fanOpts}</select>`) +
+            row(t('fanPage.configManagement'), `<span class="btn-group sm fan-config-actions">
+                <button type="button" class="btn sm" id="fan-import-btn" onclick="importFanCurveConfig()"><svg class="i" aria-hidden="true"><use href="#ri-upload-line"/></svg>${t('fan.importConfig')}</button>
+                <button type="button" class="btn sm" id="fan-export-btn" onclick="exportFanCurveConfig()"><svg class="i" aria-hidden="true"><use href="#ri-download-line"/></svg>${t('fan.exportConfig')}</button>
+            </span>`, t('fanPage.configContents'))
+        )}
         <div id="fan-curve-load-status" class="t-note modal-load-status" aria-live="polite"></div>
         <div data-fan-binding-controls>
         ${gt(t('fanPage.tempVarBindingTitle'))}
@@ -3643,6 +3690,7 @@ async function applyFanSettings() {
         return;
     }
 
+    owner.fileRequest = null;
     owner.phase = 'writing';
     updateFanCurveControls(owner);
     const saveBtn = document.getElementById('fan-settings-save-btn');
@@ -3656,13 +3704,11 @@ async function applyFanSettings() {
             hysteresis: hysteresis,
             min_interval: minInterval
         }, 'POST');
+        // Export follows the confirmed runtime values even when persistence fails.
+        if (limitsResult.data?.applied === true && fanCurveModalCurrent(owner)) {
+            acceptFanLimits(limitsResult.data, owner.deviceConfig);
+        }
         requireApiSuccess(limitsResult, 'fan.limits');
-
-        fanCurveConfig.fanId = fanId;
-        fanCurveConfig.minDuty = minDuty;
-        fanCurveConfig.maxDuty = maxDuty;
-        fanCurveConfig.hysteresis = hysteresis;
-        fanCurveConfig.minInterval = minInterval;
 
         setActionBtnState(saveBtn, 'idle');
         showToast(t('common.saved'), 'success');
@@ -3692,7 +3738,7 @@ async function showFanCurveModal(fanId = fanCurveConfig.fanId || 0) {
     modal.innerHTML = sheet(660, t('fanPage.curveEditorTitle', { id: fanId }), `
         <div id="fan-curve-load-status" class="t-note modal-load-status" aria-live="polite"></div>
         <div data-fan-curve-controls>
-        <div class="sec-h" style="margin:4px 4px 6px"><span class="t-label">${t('fanPage.curveNodes')}</span><span class="acts"><span class="btn-group sm"><button type="button" class="btn icon sm" onclick="importFanCurveConfig()" title="${t('fan.importConfig')}" aria-label="${t('fan.importConfig')}"><svg class="i"><use href="#ri-upload-line"/></svg></button><button type="button" class="btn icon sm" onclick="exportFanCurveConfig()" title="${t('fan.exportConfig')}" aria-label="${t('fan.exportConfig')}"><svg class="i"><use href="#ri-download-line"/></svg></button></span><button type="button" class="btn sm" onclick="addCurvePoint()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addNode')}</button></span></div>
+        <div class="sec-h" style="margin:4px 4px 6px"><span class="t-label">${t('fanPage.curveNodes')}</span><span class="acts"><button type="button" class="btn sm" onclick="addCurvePoint()"><svg class="i"><use href="#ri-add-line"/></svg>${t('fanPage.addNode')}</button></span></div>
         <div class="grp" id="fan-curve-points">${renderCurvePoints()}</div>
         <div class="t-note" style="margin:6px 4px 0">${t('fanPage.curveHint')}</div>
         ${gt(t('fanPage.curvePreview'))}
@@ -4307,7 +4353,7 @@ async function unbindTempVariable() {
 async function applyFanCurve() {
     const owner = fanCurveModalOwner;
     if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading || fanCurveHasCrossFanDraft(owner)) return;
-    const fanId = typeof owner.fanId === 'number' ? owner.fanId : fanCurveConfig.fanId;
+    const fanId = owner.fanId;
 
     // 验证
     if (fanCurveConfig.curve.length < 2) {
@@ -4318,7 +4364,6 @@ async function applyFanCurve() {
     // 排序曲线点
     const sortedCurve = fanCurveConfig.curve.map(point => ({ temp: point.temp, duty: point.duty })).sort((a, b) => a.temp - b.temp);
 
-    owner.fileRequest = null;
     owner.phase = 'writing';
     updateFanCurveControls(owner);
     const saveBtn = document.getElementById('fan-curve-save-btn');
@@ -4332,10 +4377,7 @@ async function applyFanCurve() {
 
         const applied = curveResult.data?.applied;
         if (applied === false) {
-            // PWM can fail after the driver has already installed new runtime nodes.
-            fanLoadedCurves.delete(fanId);
-            if (fanLatestTempData) updateFanInfo(fanLatestTempData, false, null, true);
-            void ensureFanCurveSummaryLoaded(fanId);
+            reloadFanCurveSummary(fanId);
         } else if (curveResult.code === 0 || applied) {
             // fan.curve stores signed tenths of a degree, truncating toward zero.
             for (const point of sortedCurve) point.temp = Math.trunc(point.temp * 10) / 10;
@@ -4365,27 +4407,40 @@ async function applyFanCurve() {
     }
 }
 
-/**
- * 导出风扇曲线配置到本地 JSON 文件，并同时保存到 SD 卡 /sdcard/config
- */
+// v1 uses signed tenths of a degree, truncated toward zero by fan.curve.
+function fanConfigProblem(cfg) {
+    if (!Array.isArray(cfg?.curve) || cfg.curve.length < 2 || cfg.curve.length > 10)
+        return 'fanPage.invalidCurvePoints';
+    if (!cfg.curve.every(p => Number.isFinite(p?.temp) && p.temp >= -3276.8 && p.temp <= 3276.7 &&
+            Number.isInteger(p.duty) && p.duty >= 0 && p.duty <= 100))
+        return 'fanPage.curvePointFormatError';
+    if (!Number.isInteger(cfg.min_duty) || !Number.isInteger(cfg.max_duty) ||
+        cfg.min_duty < 0 || cfg.max_duty > 100 || cfg.min_duty > cfg.max_duty)
+        return 'fanPage.invalidConfigLimits';
+    if (!Number.isFinite(cfg.hysteresis) || cfg.hysteresis < 0 || cfg.hysteresis > 20)
+        return 'fanPage.hysteresisRangeError';
+    if (!Number.isInteger(cfg.min_interval) || cfg.min_interval < 100 || cfg.min_interval > 60000)
+        return 'fanPage.invalidConfigInterval';
+    return null;
+}
+
+function fanConfigValues(cfg) {
+    const curve = cfg.curve.map(({temp, duty}) => ({temp: Math.trunc(temp * 10) / 10, duty}));
+    curve.sort((a, b) => a.temp - b.temp);
+    return {
+        curve, min_duty: cfg.min_duty, max_duty: cfg.max_duty,
+        hysteresis: Math.trunc(cfg.hysteresis * 10) / 10, min_interval: cfg.min_interval
+    };
+}
+
 async function exportFanCurveConfig() {
     const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading) return;
-    const fanId = typeof owner.fanId === 'number' ? owner.fanId : fanCurveConfig.fanId;
-
-    // 构建导出配置
+    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || !owner.deviceConfig) return;
+    const fanId = owner.fanId;
     const config = {
-        version: 1,
-        type: 'fan_curve_config',
-        fan_id: fanId,
-        curve: fanCurveConfig.curve.map(point => ({ temp: point.temp, duty: point.duty })).sort((a, b) => a.temp - b.temp),
-        hysteresis: fanCurveConfig.hysteresis,
-        min_interval: fanCurveConfig.minInterval,
-        min_duty: fanCurveConfig.minDuty,
-        max_duty: fanCurveConfig.maxDuty,
-        exported_at: new Date().toISOString()
+        version: 1, type: 'fan_curve_config', fan_id: fanId,
+        ...owner.deviceConfig, exported_at: new Date().toISOString()
     };
-
     const json = JSON.stringify(config, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
 
@@ -4409,71 +4464,127 @@ async function exportFanCurveConfig() {
     }
 }
 
-/**
- * 导入风扇曲线配置（从本地 JSON 文件）
- */
+function previewFanImport(owner, file, current) {
+    const values = fanConfigValues(file);
+    const node = p => p ? `${p.temp}°C → ${p.duty}%` : '—';
+    const compare = (name, before, after) =>
+        `<tr><th scope="row">${name}</th><td>${before}</td><td>${after}</td></tr>`;
+    const settings = [
+        ['minSpeed', 'min_duty', '%'], ['maxSpeed', 'max_duty', '%'],
+        ['tempDiff', 'hysteresis', '°C'], ['minIntervalShort', 'min_interval', ' ms']
+    ].map(([label, key, suffix]) => compare(t('fanPage.' + label), current[key] + suffix, values[key] + suffix));
+    const points = Array.from({length: Math.max(current.curve.length, values.curve.length)}, (_, i) =>
+        compare(t('fanPage.nodeN', {n: i + 1}), node(current.curve[i]), node(values.curve[i])));
+    const origin = Number.isInteger(file.fan_id) ? t('fanPage.importSource', {id:file.fan_id}) : '';
+    const body = `<p class="t-body">${origin} ${t('fanPage.importMode')}</p>
+        <div class="grp"><table class="fan-import-table">
+            <thead><tr><th>${t('fanPage.importItem')}</th><th>${t('fanPage.importCurrent')}</th><th>${t('fanPage.importFile')}</th></tr></thead>
+            <tbody>${settings.join('')}${points.join('')}</tbody>
+        </table></div>`;
+    const foot = `<button type="button" class="btn lg" onclick="cancelFanImport()">${t('fanPage.cancel')}</button>
+        <button type="button" class="btn lg primary" id="fan-import-apply" onclick="applyFanImport()">${t('fanPage.applyImport')}</button>`;
+    owner.importPreview = values;
+    owner.phase = 'preview';
+    owner.modal.firstElementChild.hidden = true;
+    owner.modal.insertAdjacentHTML('beforeend', sheet(600, t('fanPage.importTitle', {id:owner.fanId}), body, foot, '', 'fan-import-preview'));
+    owner.modal.querySelector('.fan-import-preview .sf button').focus();
+}
+
+function cancelFanImport() {
+    const owner = fanCurveModalOwner;
+    if (!fanCurveModalCurrent(owner) || owner.phase !== 'preview') return;
+    owner.importPreview = null;
+    owner.phase = 'ready';
+    owner.modal.querySelector('.fan-import-preview').remove();
+    owner.modal.firstElementChild.hidden = false;
+    owner.modal.querySelector('#fan-import-btn').focus();
+}
+
 function importFanCurveConfig() {
     const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading) return;
+    if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.phase !== 'ready') return;
+    const id = owner.fanId;
+    const request = owner.fileRequest = Symbol('file');
+    const current = () => fanCurveReadCurrent(owner, 'fileRequest', request) && owner.phase === 'ready';
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json';
-
-    input.onchange = async (e) => {
-        if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading) return;
-        const request = owner.fileRequest = Symbol('file');
-        const file = e.target.files[0];
-        if (!file) return;
-
+    input.onchange = async () => {
+        const file = input.files[0];
+        if (!file || !current()) return;
+        let cfg;
         try {
-            const text = await file.text();
-            if (!fanCurveReadCurrent(owner, 'fileRequest', request)) return;
-            const config = JSON.parse(text);
-
-            // 验证配置格式
-            if (config.type !== 'fan_curve_config') {
-                showToast(typeof t === 'function' ? t('fanPage.invalidConfigFormat') : '无效的配置文件格式', 'error');
-                return;
-            }
-
-            if (!config.curve || !Array.isArray(config.curve) || config.curve.length < 2) {
-                showToast(typeof t === 'function' ? t('fanPage.invalidCurvePoints') : '配置文件中曲线点无效', 'error');
-                return;
-            }
-
-            for (const point of config.curve) {
-                if (typeof point.temp !== 'number' || typeof point.duty !== 'number') {
-                    showToast(typeof t === 'function' ? t('fanPage.curvePointFormatError') : '曲线点格式错误', 'error');
-                    return;
-                }
-            }
-
-            fanCurveDraftSource = fanCurveConfig.fanId;
-            owner.curveLoaded = true;
-            updateFanCurveControls(owner);
-            const loadStatus = owner.modal.querySelector('#fan-curve-load-status');
-            if (loadStatus) loadStatus.textContent = '';
-            // 应用配置到当前界面
-            fanCurveConfig.curve = config.curve.sort((a, b) => a.temp - b.temp);
-
-            if (typeof config.hysteresis === 'number') fanCurveConfig.hysteresis = config.hysteresis;
-            if (typeof config.min_interval === 'number') fanCurveConfig.minInterval = config.min_interval;
-            if (typeof config.min_duty === 'number') fanCurveConfig.minDuty = config.min_duty;
-            if (typeof config.max_duty === 'number') fanCurveConfig.maxDuty = config.max_duty;
-
-            // 刷新曲线编辑器和预览
-            refreshCurveEditor();
-            drawCurvePreview();
-
-            showToast(typeof t === 'function' ? t('fanPage.configImported', { name: file.name }) : `已导入配置文件: ${file.name}`, 'success');
-        } catch (err) {
-            if (!fanCurveReadCurrent(owner, 'fileRequest', request)) return;
-            console.error('导入配置失败:', err);
-            reportFailure({ op: 'fanpage.importcurve', error: err, write: true });
+            cfg = JSON.parse(await file.text());
+        } catch {
+            if (current()) showToast(t('fanPage.invalidConfigFormat'), 'error');
+            return;
         }
+        if (!current()) return;
+        const problem = cfg?.type === 'fan_curve_config' && cfg.version === 1
+            ? fanConfigProblem(cfg) : 'fanPage.invalidConfigFormat';
+        if (problem) {
+            showToast(t(problem), 'error');
+            return;
+        }
+        let device;
+        try {
+            device = requireApiSuccess(await api.call('fan.config', {id}, 'GET'), 'fan.config').data;
+        } catch {
+            if (current()) showToast(t('fanPage.importReadFailed'), 'error');
+            return;
+        }
+        if (!current()) return;
+        if (fanConfigProblem(device)) {
+            showToast(t('fanPage.importReadFailed'), 'error');
+            return;
+        }
+        previewFanImport(owner, cfg, device);
     };
-
     input.click();
+}
+
+async function applyFanImport() {
+    const owner = fanCurveModalOwner;
+    if (!fanCurveModalCurrent(owner) || owner.phase !== 'preview') return;
+    const id = owner.fanId;
+    const values = owner.importPreview;
+    const apply = owner.modal.querySelector('#fan-import-apply');
+    const cancel = owner.modal.querySelector('.fan-import-preview .sf button');
+    owner.phase = 'writing';
+    cancel.disabled = true;
+    setActionBtnState(apply, 'pending');
+    try {
+        const result = await withFanModeChange(id, async () => {
+            const reply = await api.call('fan.import_config', {id, ...values}, 'POST');
+            if (reply.data?.applied !== true) requireApiSuccess(reply, 'fan.import_config');
+            // Publish the installed runtime values before the mode refresh, even
+            // when only the separate persistence step failed.
+            if (fanCurveModalCurrent(owner)) acceptFanConfig(id, values);
+            return reply;
+        });
+        if (!fanCurveModalCurrent(owner)) return;
+        if (result.data.persisted) showToast(t('fanPage.configImported', {id}), 'success');
+        else showToast(t('fanPage.importNotSaved'), 'warning');
+        closeFanCurveModal(owner);
+    } catch (error) {
+        if (!fanCurveModalCurrent(owner)) return;
+        const unknown = error.uncertain || error.rawMessage === 'result_unknown';
+        if (error.data?.applied === false || unknown) {
+            reloadFanCurveSummary(id);
+            showToast(t(unknown ? 'fanPage.importUnconfirmed' : 'fanPage.importOutputFailed'), 'warning');
+            closeFanCurveModal(owner);
+        } else if (error.httpStatus === 404 || error.code === 2) {
+            showToast(t('fanPage.importUnsupported'), 'error');
+        } else {
+            reportFailure({op:'fanpage.importcurve', error, endpoint:'fan.import_config', write:true});
+        }
+    } finally {
+        setActionBtnState(apply, 'idle');
+        if (fanCurveModalCurrent(owner)) {
+            owner.phase = 'preview';
+            cancel.disabled = false;
+        }
+    }
 }
 
 /**

@@ -58,9 +58,10 @@ def main():
             'ts_fan_has_unsaved_module',
             'ts_fan_get_config_gen', 'ts_fan_clear_module_dirty_if_gen',
             'ts_fan_enable', 'ts_fan_get_status',
-            'ts_fan_get_status_with_horizon', 'ts_fan_save_config', 'ts_fan_save_full_config',
+            'ts_fan_get_status_with_horizon', 'fan_snapshot_locked', 'write_fan_snapshot', 'persist_fan_snapshot',
+            'ts_fan_save_config', 'ts_fan_save_full_config',
             'ts_fan_load_config', 'ts_fan_get_config', 'ts_fan_get_default_config', 'ts_fan_set_limits',
-            'ts_fan_set_curve', 'ts_fan_set_hysteresis',
+            'install_curve_locked', 'ts_fan_set_curve', 'ts_fan_set_hysteresis', 'ts_fan_import_config',
         ]
         fan_core = ('\n\n'.join(function(fan_src, n) for n in pre_names)
                     + '\n\n#include "ts_fan_overlay.inc"\n\n'
@@ -88,7 +89,8 @@ def main():
         # Extract API functions (mode + limits + curve + status)
         api_names = ['mode_to_string', 'auto_state_to_string', 'tti_state_to_string',
                      'parse_mode_string', 'status_to_json_with_horizon', 'status_to_json',
-                     'api_fan_status', 'api_fan_mode', 'api_fan_limits', 'api_fan_curve']
+                     'api_fan_status', 'api_fan_mode', 'fan_integer', 'fan_hysteresis_valid', 'parse_fan_curve',
+                     'api_fan_limits', 'api_fan_curve', 'api_fan_import_config']
         (out / 'api_core.inc').write_text('\n\n'.join(function(api_src, n) for n in api_names))
 
         # Extract real watch-mirror core from ts_variable.c for F6 multithreaded concurrency test

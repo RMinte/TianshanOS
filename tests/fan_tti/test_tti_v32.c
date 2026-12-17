@@ -2360,6 +2360,101 @@ static void test_F11_source_handoff(void)
     puts("PASS F11: source changes, pending takeover, stale deadline and weighted guard");
 }
 
+static ts_api_result_t import_curve(int duty)
+{
+    char json[256];
+    snprintf(json, sizeof(json),
+             "{\"id\":0,\"min_duty\":31,\"max_duty\":67,\"hysteresis\":6.5,\"min_interval\":4200,"
+             "\"curve\":[{\"temp\":75,\"duty\":%d},{\"temp\":30.5,\"duty\":%d}]}", duty, duty);
+    cJSON *p = cJSON_Parse(json);
+    ts_api_result_t r = {0};
+    api_fan_import_config(p, &r);
+    cJSON_Delete(p);
+    return r;
+}
+
+static void change_during_import_save(const char *key)
+{
+    assert(!strcmp(key, "fan0"));
+    host_nvs_write_hook = NULL;
+    assert(ts_fan_set_hysteresis(0, 12, 1234) == ESP_OK);
+}
+
+static void test_complete_import(void)
+{
+    fan_instance_t *f = &s_fans[0];
+    for (int scenario = 0; scenario < 8; ++scenario) {
+        reset_env(20, 40);
+        if (scenario == 0) {
+            const ts_fan_curve_point_t old[] = {{300, 20}, {800, 20}};
+            assert(ts_fan_set_curve(0, old, 2) == ESP_OK);
+            assert(ts_fan_set_mode(0, TS_FAN_MODE_CURVE) == ESP_OK);
+            step_1s(11000, 40, true);
+            assert(f->current_duty == 20);
+        } else if (scenario <= 3) {
+            start_cool_lease(33, 90, 134000);
+            if (scenario == 2) assert(release_lease(42, 1) == ESP_OK);
+            if (scenario == 3) assert(write_pwm_raw(f, 515) == ESP_OK);
+        } else if (scenario == 4) {
+            assert(ts_fan_set_power_forced_off(0, true) == ESP_OK);
+        } else if (scenario == 5) {
+            host_var_set_float("cpu.tj", 96, 10000);
+        } else if (scenario == 6) {
+            assert(ts_fan_enable(0, false) == ESP_OK);
+        } else {
+            step_1s(11000, 40, true);
+            ts_fan_overlay_command_t cmd = make_cmd(1, 70, 12500, 24000);
+            assert(ts_fan_target_lease_set(0, &cmd) == ESP_OK);
+        }
+        int goal = scenario == 3 ? 50 : 61;
+        uint32_t gen = f->config_gen, epoch = f->overlay_config;
+        unsigned writes = host_pwm_writes, saves = host_nvs_commits;
+        ts_api_result_t r = import_curve(goal);
+        assert(!r.code && cJSON_IsTrue(cJSON_GetObjectItem(r.data, "persisted")));
+        cJSON_Delete(r.data);
+        assert(host_pwm_writes == writes + 1 && host_nvs_commits == saves + 1);
+        assert(f->mode == TS_FAN_MODE_CURVE && !f->tti_enabled && !host_saved_tti);
+        assert(!overlay_live(f) && !f->overlay.restore_pending && !f->pwm_ramp_active);
+        assert(f->config_gen == gen + 1 && f->overlay_config == epoch + 1);
+        assert(f->current_duty == ((scenario == 4 || scenario == 6) ? 0 : scenario == 5 ? 100 : goal));
+        assert(!f->nvs_dirty && !f->module_dirty && host_saved_nvs.mode == TS_FAN_MODE_CURVE);
+        assert(host_saved_nvs.min_duty == 31 && host_saved_nvs.max_duty == 67 &&
+               host_saved_nvs.hysteresis == 65 && host_saved_nvs.min_interval == 4200 &&
+               host_saved_nvs.curve_points == 2 && host_saved_nvs.curve[0].temp == 305 &&
+               host_saved_nvs.curve[1].temp == 750 && host_saved_nvs.curve[0].duty == goal);
+        if (scenario == 3) assert(host_pwm_raw == fan_duty_to_raw(f, 50));
+        if (scenario == 0) {
+            f->config = (ts_fan_config_t){0};
+            assert(ts_fan_load_config() == ESP_OK && f->config.min_duty == 31 &&
+                   f->config.max_duty == 67 && f->config.curve[0].duty == goal &&
+                   f->config.hysteresis == 65 && f->config.min_interval == 4200);
+        }
+    }
+    start_cool_lease(33, 90, 134000);
+    unsigned writes = host_pwm_writes;
+    ts_api_result_t r = import_curve(101);
+    assert(r.code == TS_API_ERR_INVALID_ARG && f->overlay.active.command.seq == 1);
+    assert(host_pwm_writes == writes && !host_nvs_commits);
+    host_pwm_err = ESP_FAIL;
+    r = import_curve(61);
+    assert(r.code && cJSON_IsFalse(cJSON_GetObjectItem(r.data, "applied")));
+    assert(f->config.min_duty == 31 && f->overlay.restore_pending && !host_nvs_commits);
+    cJSON_Delete(r.data);
+    reset_env(20, 40);
+    host_nvs_commit_err = ESP_FAIL;
+    r = import_curve(61);
+    assert(r.code && cJSON_IsTrue(cJSON_GetObjectItem(r.data, "applied")) &&
+           cJSON_IsFalse(cJSON_GetObjectItem(r.data, "persisted")) && f->nvs_dirty);
+    cJSON_Delete(r.data);
+    reset_env(20, 40);
+    host_nvs_write_hook = change_during_import_save;
+    r = import_curve(61);
+    assert(!r.code && host_saved_nvs.hysteresis == 65 && f->config.hysteresis == 12);
+    assert(f->nvs_dirty && f->module_dirty);
+    cJSON_Delete(r.data);
+    puts("PASS complete import: one final output, one save, ownership, protection and error results");
+}
+
 int main(void) {
     printf("SIZEOF ts_var_watch_slot_t=%zu (x%d=%zu B), ts_tti_horizon_slot_t=%zu (x%d=%zu B), fan_instance_t=%zu (x%d=%zu B)\n",
            sizeof(ts_var_watch_slot_t), TS_VARIABLE_WATCH_MAX, sizeof(s_watch_slots),
@@ -2378,6 +2473,7 @@ int main(void) {
     test_F9_round3_consolidation();
     test_F10_round4_first_principles();
     test_F11_source_handoff();
+    test_complete_import();
     puts("ALL v3.2 F1-F11 ACCEPTANCE TESTS PASSED");
     return 0;
 }

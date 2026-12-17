@@ -112,6 +112,7 @@
     "fan.config": 3,
     "fan.curve": 14,
     "fan.enable": 14,
+    "fan.import_config": 2,
     "fan.limits": 14,
     "fan.mode": 14,
     "fan.save": 14,

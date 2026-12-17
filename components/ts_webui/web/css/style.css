@@ -784,6 +784,18 @@ input[type=radio]:checked{border:5px solid var(--accent-text)}
 .sheet>.sb>.gt:first-child,.card>.gt:first-child{margin-top:2px}
 .sheet>.sb>.seg{margin-bottom:16px}
 .sheet>.sb>.seg+.gt,.sheet>.sb>.seg+input[type=hidden]+.gt,.sheet>.sb>.seg+*>.gt:first-child{margin-top:0}
+.row .rc:has(>.fan-config-actions){flex:none}
+@media(max-width:360px){
+.fan-config-actions>.btn.sm{padding-inline:8px}
+}
+.fan-import-preview .t-body{margin:0 0 12px;color:var(--ink-2)}
+.fan-import-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px;line-height:18px;font-variant-numeric:tabular-nums}
+.fan-import-table th,.fan-import-table td{padding:9px 2px;text-align:right;overflow-wrap:anywhere}
+.fan-import-table th{font-weight:500;color:var(--ink-2)}
+.fan-import-table th:first-child{text-align:left;width:32%}
+.fan-import-table tbody tr{border-top:1px solid var(--hair)}
+.fan-import-table td:last-child{font-weight:600}
+.fan-import-preview .sf .btn{white-space:normal;height:auto;min-height:var(--h-md);padding-block:8px}
 .modal-load-status:empty{display:none}
 .modal-load-status:not(:empty){margin:8px 4px 0}
 .sheet .xbtn{width:var(--h-sm);height:var(--h-sm);flex:none;border-color:rgba(255,255,255,.78);background:rgba(255,255,255,.58);box-shadow:inset 0 1px 0 #fff,0 2px 6px rgba(15,28,48,.08)}
