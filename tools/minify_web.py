@@ -101,10 +101,22 @@ def minify_js(source: str) -> str:
 
 def minify_css(source: str) -> str:
     """CSS 压缩：移除注释和多余空白"""
-    # 移除注释
-    result = re.sub(r'/\*.*?\*/', '', source, flags=re.DOTALL)
-    # 移除多余空白
-    result = re.sub(r'\s+', ' ', result)
+    # 引号内的空格、标点和注释样式文本都是数据。一次识别字符串和注释，避免互相干扰。
+    parts = re.split(r"""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|/\*.*?\*/""", source, flags=re.DOTALL)
+    result = []
+    plain = [parts[0]]
+    for literal, tail in zip(parts[1::2], parts[2::2]):
+        if literal is None:  # 注释两侧的代码连起来压缩
+            plain.append(tail)
+        else:
+            result.extend((_compact_css(''.join(plain)), literal))
+            plain = [tail]
+    result.append(_compact_css(''.join(plain)))
+    return ''.join(result).strip()
+
+
+def _compact_css(source: str) -> str:
+    result = re.sub(r'\s+', ' ', source)
     # 移除 { } ; : , 前后多余空格
     result = re.sub(r'\s*([{}:;,>~])\s*', r'\1', result)
     # 恢复某些必要的空格（如 "and (" in media queries）
@@ -112,7 +124,7 @@ def minify_css(source: str) -> str:
     result = re.sub(r'(?<!:)\bnot\(', 'not (', result)
     # 移除末尾分号（在 } 前）
     result = result.replace(';}', '}')
-    return result.strip()
+    return result
 
 
 def process_directory(web_dir: str) -> None:

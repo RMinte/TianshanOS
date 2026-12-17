@@ -64,6 +64,8 @@ class WebTerminal {
             if (!this.destroyed && this.ws) { this.disconnect(); this.connect(); }
         };
         window.addEventListener('authChanged', this.authChanged);
+        this.themeChanged = () => { if (!this.destroyed) this.applyTheme(); };
+        window.addEventListener('themeChanged', this.themeChanged);
         this.retry = new ConnectionRetry(5000);
         this.probeTimer = null;
         this.busyNoticeShown = false;
@@ -102,29 +104,7 @@ class WebTerminal {
             fontSize: 13,
             lineHeight: 20 / 13,
             fontFamily: '"SF Mono", Menlo, monospace',
-            theme: {
-                background: '#1e1f2b',
-                foreground: '#e6e6ef',
-                cursor: '#e6e6ef',
-                cursorAccent: '#1e1f2b',
-                selectionBackground: '#4a4d63',
-                black: '#45475a',
-                red: '#f38ba8',
-                green: '#8ee59a',
-                yellow: '#ffd98a',
-                blue: '#89b4fa',
-                magenta: '#f5c2e7',
-                cyan: '#57c7c0',
-                white: '#bac2de',
-                brightBlack: '#585b70',
-                brightRed: '#f38ba8',
-                brightGreen: '#8ee59a',
-                brightYellow: '#ffd98a',
-                brightBlue: '#89b4fa',
-                brightMagenta: '#f5c2e7',
-                brightCyan: '#57c7c0',
-                brightWhite: '#e6e6ef'
-            },
+            theme: this.getTheme(),
             scrollback: 1000,
             convertEol: true
         });
@@ -871,12 +851,51 @@ class WebTerminal {
         this.closeTransport(true);
     }
 
+    getTheme() {
+        const dark = document.documentElement.dataset.theme === 'dark';
+        const bg = dark ? '#0c0e0e' : '#1e1f2b';
+        return {
+            background: bg,
+            foreground: dark ? '#f2f4f3' : '#e6e6ef',
+            cursor: dark ? '#f2f4f3' : '#e6e6ef',
+            cursorAccent: bg,
+            selectionBackground: dark ? 'rgba(77,163,255,0.34)' : '#4a4d63',
+            black: dark ? '#2d3131' : '#45475a',
+            red: '#f38ba8',
+            green: '#8ee59a',
+            yellow: '#ffd98a',
+            blue: '#89b4fa',
+            magenta: '#f5c2e7',
+            cyan: '#57c7c0',
+            white: '#bac2de',
+            brightBlack: dark ? '#6e7573' : '#585b70',
+            brightRed: '#f38ba8',
+            brightGreen: '#8ee59a',
+            brightYellow: '#ffd98a',
+            brightBlue: '#89b4fa',
+            brightMagenta: '#f5c2e7',
+            brightCyan: '#57c7c0',
+            brightWhite: dark ? '#f2f4f3' : '#e6e6ef'
+        };
+    }
+
+    applyTheme() {
+        if (!this.terminal) return;
+        const theme = this.getTheme();
+        if (this.terminal.options) {
+            this.terminal.options.theme = theme;
+        } else if (typeof this.terminal.setOption === 'function') {
+            this.terminal.setOption('theme', theme);
+        }
+    }
+
     /**
      * 销毁终端
      */
     destroy() {
         this.destroyed = true;
         window.removeEventListener('authChanged', this.authChanged);
+        window.removeEventListener('themeChanged', this.themeChanged);
         this.disconnect();
         if (this.terminal) {
             this.terminal.dispose();
