@@ -98,12 +98,12 @@
   "led.brightness.device-not-found": {
     "zh-CN": {
       "type": "error",
-      "text": "设置 LED 矩阵屏 (16x16) 的亮度失败：找不到这个 LED 设备。请刷新页面，或检查设备配置。",
+      "text": "设置 LED 矩阵屏 (32×32) 的亮度失败：找不到这个 LED 设备。请刷新页面，或检查设备配置。",
       "details": "原因代号：led_device_not_found\n接口：led.brightness\n原始信息：Device not found\n时间：<time>"
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to set the brightness of LED Matrix (16x16): the LED device was not found. Refresh the page, or check the device configuration.",
+      "text": "Failed to set the brightness of LED Matrix (32×32): the LED device was not found. Refresh the page, or check the device configuration.",
       "details": "Reason code: led_device_not_found\nAPI: led.brightness\nOriginal text: Device not found\nTime: <time>"
     }
   },
