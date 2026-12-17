@@ -119,6 +119,9 @@ jobs:
           node tests/fan_review/test_ui.cjs "$RUNNER_TEMP/fan-review.jsonl"
           python3 tests/fan_decay/run_host.py --csv "$RUNNER_TEMP/fan-decay.csv"
           node tests/fan_decay/test_ui.cjs
+          python3 tests/fan_tti/run_host.py --cjson-dir "$IDF_PATH/components/json/cJSON" --period-ms 1000
+          python3 tests/fan_tti/run_host.py --cjson-dir "$IDF_PATH/components/json/cJSON" --period-ms 60000
+          node tests/fan_tti/test_webui_v32.cjs
       - name: Certificate and current service-stop regressions
         run: |
           cmake -S "$IDF_PATH/components/mbedtls/mbedtls" -B "$RUNNER_TEMP/mbedtls" -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF

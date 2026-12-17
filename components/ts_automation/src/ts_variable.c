@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <inttypes.h>
+#include <math.h>
 
 static const char *TAG = "ts_variable";
 
@@ -59,6 +60,123 @@ static ts_variable_ctx_t s_var_ctx = {
 static StaticSemaphore_t registration_storage;
 static SemaphoreHandle_t registration;
 static uint64_t next_definition_instance;
+
+/* Static scalar mirror for bound thermal variables (lock order: s_var_ctx.mutex -> s_watch_mux) */
+typedef struct {
+    int64_t last_update_ms;
+    double  numeric_value;
+    char    name[TS_AUTO_NAME_MAX_LEN];
+    bool    present;
+    bool    numeric_valid;
+} ts_var_watch_slot_t;
+
+static portMUX_TYPE s_watch_mux = portMUX_INITIALIZER_UNLOCKED;
+static ts_var_watch_slot_t s_watch_slots[TS_VARIABLE_WATCH_MAX];
+static uint8_t s_watch_count = 0;
+static uint32_t s_watch_revision = 0;
+static int find_variable_index(const char *name);
+
+static bool watch_extract_numeric(const ts_auto_value_t *val, double *out)
+{
+    if (!val || !out) return false;
+    double v = 0.0;
+    if (val->type == TS_AUTO_VAL_FLOAT) {
+        v = val->float_val;
+    } else if (val->type == TS_AUTO_VAL_INT) {
+        v = (double)val->int_val;
+    } else {
+        return false;
+    }
+    if (!isfinite(v)) return false;
+    *out = v;
+    return true;
+}
+
+static void watch_sync_var_locked(const ts_auto_variable_t *var)
+{
+    if (!var) return;
+    double num = 0.0;
+    bool num_ok = watch_extract_numeric(&var->value, &num);
+    portENTER_CRITICAL(&s_watch_mux);
+    for (uint8_t i = 0; i < s_watch_count; ++i) {
+        if (strcmp(s_watch_slots[i].name, var->name) == 0) {
+            s_watch_slots[i].present = true;
+            s_watch_slots[i].numeric_valid = num_ok;
+            s_watch_slots[i].numeric_value = num_ok ? num : 0.0;
+            s_watch_slots[i].last_update_ms = var->last_update_ms;
+        }
+    }
+    portEXIT_CRITICAL(&s_watch_mux);
+}
+
+static void watch_invalidate_name_locked(const char *name)
+{
+    if (!name) return;
+    portENTER_CRITICAL(&s_watch_mux);
+    for (uint8_t i = 0; i < s_watch_count; ++i) {
+        if (strcmp(s_watch_slots[i].name, name) == 0) {
+            s_watch_slots[i].present = false;
+            s_watch_slots[i].numeric_valid = false;
+            s_watch_slots[i].numeric_value = 0.0;
+            s_watch_slots[i].last_update_ms = 0;
+        }
+    }
+    portEXIT_CRITICAL(&s_watch_mux);
+}
+
+static void watch_clear_values(void)
+{
+    portENTER_CRITICAL(&s_watch_mux);
+    for (uint8_t i = 0; i < s_watch_count; ++i) {
+        s_watch_slots[i].present = false;
+        s_watch_slots[i].numeric_valid = false;
+        s_watch_slots[i].numeric_value = 0.0;
+        s_watch_slots[i].last_update_ms = 0;
+    }
+    portEXIT_CRITICAL(&s_watch_mux);
+}
+
+/* Must be called with s_var_ctx.mutex held. */
+static void watch_resync_all_locked(void)
+{
+    char names[TS_VARIABLE_WATCH_MAX][TS_AUTO_NAME_MAX_LEN];
+    uint8_t count = 0;
+    uint32_t rev = 0;
+
+    portENTER_CRITICAL(&s_watch_mux);
+    count = s_watch_count;
+    rev = s_watch_revision;
+    for (uint8_t i = 0; i < count; ++i) {
+        memcpy(names[i], s_watch_slots[i].name, TS_AUTO_NAME_MAX_LEN);
+    }
+    portEXIT_CRITICAL(&s_watch_mux);
+
+    ts_var_watch_slot_t hydrated[TS_VARIABLE_WATCH_MAX];
+    memset(hydrated, 0, sizeof(hydrated));
+    for (uint8_t i = 0; i < count; ++i) {
+        memcpy(hydrated[i].name, names[i], TS_AUTO_NAME_MAX_LEN);
+        int idx = find_variable_index(names[i]);
+        if (idx >= 0) {
+            double num = 0.0;
+            bool num_ok = watch_extract_numeric(&s_var_ctx.variables[idx].value, &num);
+            hydrated[i].present = true;
+            hydrated[i].numeric_valid = num_ok;
+            hydrated[i].numeric_value = num_ok ? num : 0.0;
+            hydrated[i].last_update_ms = s_var_ctx.variables[idx].last_update_ms;
+        }
+    }
+
+    portENTER_CRITICAL(&s_watch_mux);
+    if (s_watch_revision == rev && s_watch_count == count) {
+        for (uint8_t i = 0; i < count; ++i) {
+            s_watch_slots[i].present = hydrated[i].present;
+            s_watch_slots[i].numeric_valid = hydrated[i].numeric_valid;
+            s_watch_slots[i].numeric_value = hydrated[i].numeric_value;
+            s_watch_slots[i].last_update_ms = hydrated[i].last_update_ms;
+        }
+    }
+    portEXIT_CRITICAL(&s_watch_mux);
+}
 
 struct ts_variable_config_view {
     ts_auto_variable_t *variables;
@@ -169,6 +287,9 @@ esp_err_t ts_variable_init(void)
     s_var_ctx.count = 0;
     if (!registration) registration = xSemaphoreCreateRecursiveMutexStatic(&registration_storage);
     s_var_ctx.initialized = true;
+    xSemaphoreTake(s_var_ctx.mutex, portMAX_DELAY);
+    watch_resync_all_locked();
+    xSemaphoreGive(s_var_ctx.mutex);
 
     ESP_LOGD(TAG, "Variable storage initialized");
     return ESP_OK;
@@ -192,6 +313,7 @@ esp_err_t ts_variable_deinit(void)
 
     s_var_ctx.count = 0;
     s_var_ctx.initialized = false;
+    watch_clear_values();
 
     if (s_var_ctx.mutex) {
         xSemaphoreGive(s_var_ctx.mutex);
@@ -249,6 +371,7 @@ static esp_err_t register_variable(const ts_auto_variable_t *var)
         s_var_ctx.variables[idx].runtime_instance=identity;
         s_var_ctx.variables[idx].last_change_ms = last_change_ms;
         s_var_ctx.variables[idx].last_update_ms = last_update_ms;
+        watch_sync_var_locked(&s_var_ctx.variables[idx]);
         xSemaphoreGive(s_var_ctx.mutex);
         ESP_LOGD(TAG, "Updated variable: %s (type=%d)", var->name, var->value.type);
         return ESP_OK;
@@ -267,6 +390,7 @@ static esp_err_t register_variable(const ts_auto_variable_t *var)
     s_var_ctx.variables[s_var_ctx.count].runtime_instance=++next_definition_instance;
     s_var_ctx.variables[s_var_ctx.count].last_change_ms = now_ms;
     s_var_ctx.variables[s_var_ctx.count].last_update_ms = 0;
+    watch_sync_var_locked(&s_var_ctx.variables[s_var_ctx.count]);
     s_var_ctx.count++;
 
     xSemaphoreGive(s_var_ctx.mutex);
@@ -314,6 +438,7 @@ static esp_err_t upsert_variable(const ts_auto_variable_t *var)
         s_var_ctx.variables[idx].runtime_instance=identity;
         s_var_ctx.variables[idx].last_change_ms = last_change_ms;
         s_var_ctx.variables[idx].last_update_ms = now_ms;
+        watch_sync_var_locked(&s_var_ctx.variables[idx]);
     } else {
         if (s_var_ctx.count >= s_var_ctx.capacity) {
             xSemaphoreGive(s_var_ctx.mutex);
@@ -324,6 +449,7 @@ static esp_err_t upsert_variable(const ts_auto_variable_t *var)
         s_var_ctx.variables[s_var_ctx.count].runtime_instance=++next_definition_instance;
         s_var_ctx.variables[s_var_ctx.count].last_change_ms = now_ms;
         s_var_ctx.variables[s_var_ctx.count].last_update_ms = now_ms;
+        watch_sync_var_locked(&s_var_ctx.variables[s_var_ctx.count]);
         s_var_ctx.count++;
     }
 
@@ -365,6 +491,7 @@ static esp_err_t unregister_variable(const char *name)
                 (s_var_ctx.count - idx - 1) * sizeof(ts_auto_variable_t));
     }
     s_var_ctx.count--;
+    watch_invalidate_name_locked(name);
 
     xSemaphoreGive(s_var_ctx.mutex);
 
@@ -396,11 +523,10 @@ static int unregister_source(const char *source_id)
         }
     }
 
-    xSemaphoreGive(s_var_ctx.mutex);
-
     if (removed > 0) {
-        ESP_LOGD(TAG, "Removed %d variables for source: %s", removed, source_id);
+        watch_resync_all_locked();
     }
+    xSemaphoreGive(s_var_ctx.mutex);
     return removed;
 }
 
@@ -594,6 +720,87 @@ esp_err_t ts_variable_get_info_try(const char *name, ts_variable_info_t *info)
     return variable_get_info_impl(name, info, 0);
 }
 
+esp_err_t ts_variable_watch_set(const char *const *names, size_t count, uint32_t binding_revision)
+{
+    if (count > TS_VARIABLE_WATCH_MAX || (count > 0 && !names)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ts_var_watch_slot_t next_slots[TS_VARIABLE_WATCH_MAX];
+    memset(next_slots, 0, sizeof(next_slots));
+    uint8_t n = 0;
+    for (size_t i = 0; i < count; ++i) {
+        if (!names[i] || !names[i][0]) continue;
+        strncpy(next_slots[n].name, names[i], sizeof(next_slots[n].name) - 1);
+        next_slots[n].name[sizeof(next_slots[n].name) - 1] = '\0';
+        n++;
+    }
+
+    if (s_var_ctx.initialized && s_var_ctx.mutex) {
+        xSemaphoreTake(s_var_ctx.mutex, portMAX_DELAY);
+        if (s_var_ctx.initialized) {
+            for (uint8_t i = 0; i < n; ++i) {
+                int idx = find_variable_index(next_slots[i].name);
+                if (idx >= 0) {
+                    double num = 0.0;
+                    bool num_ok = watch_extract_numeric(&s_var_ctx.variables[idx].value, &num);
+                    next_slots[i].present = true;
+                    next_slots[i].numeric_valid = num_ok;
+                    next_slots[i].numeric_value = num_ok ? num : 0.0;
+                    next_slots[i].last_update_ms = s_var_ctx.variables[idx].last_update_ms;
+                }
+            }
+        }
+        portENTER_CRITICAL(&s_watch_mux);
+        if (binding_revision >= s_watch_revision) {
+            s_watch_revision = binding_revision;
+            memcpy(s_watch_slots, next_slots, sizeof(s_watch_slots));
+            s_watch_count = n;
+        }
+        portEXIT_CRITICAL(&s_watch_mux);
+        xSemaphoreGive(s_var_ctx.mutex);
+        return ESP_OK;
+    }
+
+    portENTER_CRITICAL(&s_watch_mux);
+    if (binding_revision >= s_watch_revision) {
+        s_watch_revision = binding_revision;
+        memcpy(s_watch_slots, next_slots, sizeof(s_watch_slots));
+        s_watch_count = n;
+    }
+    portEXIT_CRITICAL(&s_watch_mux);
+    return ESP_OK;
+}
+
+esp_err_t ts_variable_watch_read(const char *name, double *value, int64_t *last_update_ms,
+                                 bool *numeric_valid)
+{
+    if (!name || !value || !last_update_ms || !numeric_valid) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_var_ctx.initialized) {
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    esp_err_t ret = ESP_ERR_NOT_SUPPORTED;
+    portENTER_CRITICAL(&s_watch_mux);
+    for (uint8_t i = 0; i < s_watch_count; ++i) {
+        if (strcmp(s_watch_slots[i].name, name) == 0) {
+            if (!s_watch_slots[i].present) {
+                ret = ESP_ERR_NOT_FOUND;
+            } else {
+                *value = s_watch_slots[i].numeric_value;
+                *last_update_ms = s_watch_slots[i].last_update_ms;
+                *numeric_valid = s_watch_slots[i].numeric_valid;
+                ret = ESP_OK;
+            }
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&s_watch_mux);
+    return ret;
+}
+
 /*===========================================================================*/
 /*                              值修改                                        */
 /*===========================================================================*/
@@ -636,12 +843,15 @@ static esp_err_t variable_set_impl(const char *name, const ts_auto_value_t *valu
         ts_auto_value_t old_value = var->value;
         var->value = *value;
         var->last_change_ms = now_ms;
+        watch_sync_var_locked(var);
 
         xSemaphoreGive(s_var_ctx.mutex);
 
         // 发送变化通知
         notify_change(name, &old_value, value);
     } else {
+        /* 同值上报亦同步更新镜像时间戳 */
+        watch_sync_var_locked(var);
         xSemaphoreGive(s_var_ctx.mutex);
     }
 
@@ -975,6 +1185,7 @@ void ts_variable_config_publish(ts_variable_config_view_t *view)
     ts_auto_variable_t *previous = s_var_ctx.variables;
     s_var_ctx.variables = view->variables;
     s_var_ctx.count = view->count;
+    watch_resync_all_locked();
     xSemaphoreGive(s_var_ctx.mutex);
     free(previous); free(view);
     xSemaphoreGiveRecursive(registration);
@@ -993,7 +1204,9 @@ void ts_variable_config_clear(const ts_auto_document_t *previous)
         if(!removed)s_var_ctx.variables[retained++]=*value;
     }
     memset(s_var_ctx.variables+retained,0,(s_var_ctx.count-retained)*sizeof(*s_var_ctx.variables));
-    s_var_ctx.count=retained;xSemaphoreGive(s_var_ctx.mutex);ts_variable_registration_end();
+    s_var_ctx.count=retained;
+    watch_resync_all_locked();
+    xSemaphoreGive(s_var_ctx.mutex);ts_variable_registration_end();
 }
 
 uint64_t ts_variable_instance(const char *name)

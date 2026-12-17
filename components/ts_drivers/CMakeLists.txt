@@ -19,6 +19,7 @@ idf_component_register(
         driver
         esp_adc
         esp_timer
+        esp_hw_support
         esp_websocket_client
         esp_http_client
         json

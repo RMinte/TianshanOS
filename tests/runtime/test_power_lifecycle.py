@@ -71,6 +71,11 @@ static int ts_device_get_status(int device,ts_device_status_t *status) {(void)de
 static int ts_device_power_off(int device) {if(device==TS_DEVICE_AGX){++agx_off;record('A');}else{++lpmu_off;record('L');}return ESP_OK;}
 static bool ping_host(const char *ip,int timeout) {(void)ip;assert(timeout==2000);record('P');if(hold_ping){xSemaphoreGive(ping_entered);assert(xSemaphoreTake(ping_release,portMAX_DELAY));}return true;}
 static void stop_all_fans(void) {record('F');}
+enum { RESEARCH_POWER_NORMAL = 1, RESEARCH_POWER_RUNNING = 2 };
+static atomic_uint s_research_power_state;
+static void set_policy_state(ts_power_policy_state_t state);
+static int ts_fan_set_power_forced_off(int fan, bool forced) {(void)fan;(void)forced;return ESP_OK;}
+#define TS_FAN_MAX 4
 static void esp_restart(void) {++restarts;record('R');s_pp.running=false;}
 static void fixture_delay(unsigned ticks) {
     if(current_task==s_pp.monitor_task_handle&&ticks==100){record('D');if(hold_recovery){xSemaphoreGive(recovery_entered);assert(xSemaphoreTake(recovery_release,portMAX_DELAY));}}
@@ -84,7 +89,7 @@ for name in ['ts_power_monitor_get_default_config', 'ts_power_monitor_init', 'ts
              'update_statistics', 'trigger_event', 'ts_power_monitor_get_voltage_data',
              'ts_power_monitor_read_voltage_now']:
     code += body(monitor, name).replace('trigger_event(', 'monitor_trigger_event(')
-for name in ['ts_power_policy_get_default_config', 'ts_power_policy_init', 'ts_power_policy_deinit',
+for name in ['set_policy_state', 'ts_power_policy_get_default_config', 'ts_power_policy_init', 'ts_power_policy_deinit',
              'ts_power_policy_start', 'stop_pp_task', 'ts_power_policy_stop',
              'ts_power_policy_is_initialized', 'ts_power_policy_is_running', 'ts_power_policy_should_auto_start',
              'ts_power_policy_get_status', 'trigger_event', 'check_voltage', 'check_device_status',

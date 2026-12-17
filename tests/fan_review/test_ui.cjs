@@ -16,7 +16,7 @@ const records = fs.readFileSync(input, 'utf8').trim().split('\n').map(JSON.parse
   }
   for(const mode of ['auto','curve','manual','off']){
    h.ctx.fixture={fans:[{id:0,mode,target_duty:70,enabled:true}]};h.run('updateFanInfo(fixture)');
-   test(`unknown_${mode}`,()=>{const html=h.el('fans-grid').innerHTML;assert(html.includes('fan-speed-num">--</span>'));assert.equal(html.includes('fan-slider-value">--%</span>'),mode==='manual');});
+   test(`unknown_${mode}`,()=>{const html=h.el('fans-grid').innerHTML;assert(html.includes('fan-speed-num">--</span>'));assert.equal(html.includes('fan-duty-num'),mode==='manual'||mode==='off');});
   }
   const num=h.el('test-big');num.textContent='37';const value=h.el('test-slider-value');value.textContent='37%';
   const slider=h.el('fan-slider-0');slider.parentElement={style:{setProperty(){}}};slider.closest=()=>({querySelector:s=>s==='.fan-speed-num'?num:s==='.fan-slider-value'?value:null});

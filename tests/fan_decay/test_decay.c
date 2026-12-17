@@ -7,6 +7,7 @@
 #include <math.h>
 #include "ts_fan.h"
 #include "ts_temp_source.h"
+#include "ts_fan_overlay.h"
 
 typedef void *ts_pwm_handle_t;
 typedef void *ts_gpio_handle_t;
@@ -59,6 +60,8 @@ static esp_err_t ts_pwm_set_duty_raw(ts_pwm_handle_t pwm, uint32_t raw) {
 }
 #endif
 static esp_err_t update_pwm(fan_instance_t *fan, uint8_t duty);
+#include "../fan_monitor/overlay_host.h"
+static esp_timer_handle_t s_update_timer = NULL;
 #include "fan_core.inc"
 
 static void setup(int current, bool invert) {

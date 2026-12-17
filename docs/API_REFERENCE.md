@@ -709,6 +709,27 @@ POST /api/v1/fan.limits
 }
 ```
 
+### fan.import_config
+
+管理员通过 `POST /api/v1/fan/import_config` 一次导入完整风扇配置。所有字段都必填。`id` 取用户选中的目标风扇，旧版 `fan_curve_config` 文件的 `fan_id` 仅标记来源。
+
+```json
+{
+  "id": 0,
+  "curve": [{"temp": 30, "duty": 35}, {"temp": 65, "duty": 61}],
+  "min_duty": 31,
+  "max_duty": 67,
+  "hysteresis": 6.5,
+  "min_interval": 4200
+}
+```
+
+曲线包含 2 至 10 个节点。风速和上下限均为 0 至 100 的整数，最低值不能超过最高值。温度与回差按 0.1°C 保存，沿用 v1 的向零截取规则。回差范围为 0 至 20°C，调速间隔为 100 至 60000 毫秒的整数。
+
+确认后，设备同时安装曲线和四项设置，切换到曲线模式并退出 TTI。温源、硬件配置、风扇启用状态与保护优先级保持不变。日常独立编辑仍使用 `fan.limits` 和 `fan.curve`。
+
+成功时 `data` 返回 `id`、`mode: "curve"`、`applied: true` 和 `persisted: true`。参数错误时设备维持原配置。若返回 `fan_import_output_failed`，运行配置已更新，但输出未确认且未保存。若 `applied` 为真而 `persisted` 为假，配置已生效但未完整保存。
+
 ### fan.config
 获取风扇完整配置。
 

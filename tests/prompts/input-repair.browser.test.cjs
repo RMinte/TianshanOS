@@ -14,8 +14,8 @@ before(async()=>{
  browser=await chromium.launch({channel:'chrome',headless:true});
 });
 after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
-async function fixture(language='zh-CN'){
- const context=await browser.newContext({viewport:{width:1280,height:900}});
+async function fixture(language='zh-CN',options={}){
+ const context=await browser.newContext({viewport:{width:1280,height:900},...options});
  await context.addInitScript(language=>{localStorage.setItem('ts_language',language);const random=Math.random;Math.random=()=>{window.formulaRandomCalls=(window.formulaRandomCalls||0)+1;return window.formulaRandomValue??random();};class Socket{static OPEN=1;static CONNECTING=0;constructor(){this.readyState=0;}send(){}close(){this.readyState=3;}}window.WebSocket=Socket;},language);
  const page=await context.newPage(),errors=[];page.setDefaultTimeout(5000);page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',async route=>{
@@ -323,8 +323,8 @@ for (const language of ['zh-CN', 'en-US']) {
             assert.equal(await page.locator('#fan-curve-modal').count(), 0);
             assert.equal(await page.evaluate(() => fanMode), 'curve');
             const first = await page.evaluate(() => fanWrites);
-            assert.deepEqual(first.map(write => write.endpoint), ['fan.limits','fan.curve','fan.mode']);
-            assert.deepEqual(first[1].params.curve, [{temp:50,duty:60},{temp:60,duty:80},{temp:70,duty:100}]);
+            assert.deepEqual(first.map(write => write.endpoint), ['fan.curve','fan.mode']);
+            assert.deepEqual(first[0].params.curve, [{temp:50,duty:60},{temp:60,duty:80},{temp:70,duty:100}]);
             await page.evaluate(() => showFanCurveModal(0));
             await rows.nth(1).locator('button').click();
             assert.equal(await rows.count(), 2);
@@ -342,8 +342,14 @@ for (const language of ['zh-CN', 'en-US']) {
             const f = await fixture(language);
             try {
                 await prepareFanCurveFixture(f.page, failed);
-                await f.page.evaluate(() => applyFanCurve());
-                assert.equal(await f.page.locator('#fan-curve-modal').count(), 1);
+                if (failed === 'fan.limits') {
+                    await f.page.evaluate(() => showFanSettingsModal(0));
+                    await f.page.evaluate(() => applyFanSettings());
+                    assert.equal(await f.page.locator('#fan-settings-modal').count(), 1);
+                } else {
+                    await f.page.evaluate(() => applyFanCurve());
+                    assert.equal(await f.page.locator('#fan-curve-modal').count(), 1);
+                }
                 if (failed === 'fan.mode') {
                     const warning = f.page.locator('#toast.toast-warning.show');
                     const message = language === 'zh-CN' ? '风扇模式已切换，但未保存。重启后可能恢复之前的模式。'
@@ -595,3 +601,570 @@ for(const language of ['zh-CN','en-US']) {
   }finally{await f.context.close();}
  });
 }
+
+async function manualFan(page) {
+    await page.evaluate(async () => {
+        const original = api.call;
+        window.fanWrites = [];
+        window.fanFrame = (duty = 14) => ({temperature: 45, temp_valid: true, fans: [
+            {id: 0, mode: 'manual', enabled: true, tti_capable: true, duty_valid: true, duty, requested_duty: 14}
+        ]});
+        api.call = async (method, params) => {
+            if (method === 'fan.status') return {code: 0, data: fanFrame()};
+            if (method === 'fan.config') return {code: 0, data: {curve: [{temp: 30, duty: 10}, {temp: 75, duty: 70}]}};
+            if (method === 'fan.set' || method === 'fan.mode') {
+                fanWrites.push([method, params]);
+                if (window.holdFirst && fanWrites.length === 1)
+                    await new Promise(resolve => { window.finishFirst = resolve; });
+                return {code: 0, data: {enabled: true, applied: true, persisted: true}};
+            }
+            return original(method, params);
+        };
+        await loadSystemPage();
+        updateFanInfo(fanFrame(), false);
+    });
+    const input = page.locator('.fan-duty-num');
+    assert.equal(await input.inputValue(), '14');
+    return input;
+}
+
+for (const language of ['zh-CN', 'en-US']) {
+    test(`${language}: manual fan edits survive live updates, Enter and blur each commit once`, async () => {
+        const f = await fixture(language);
+        try {
+            const {page} = f;
+            const input = await manualFan(page);
+            await input.focus();
+            await input.press('ControlOrMeta+a');
+            await input.press('ArrowRight');
+            await input.press('Backspace');
+            assert.equal(await input.inputValue(), '1');
+            await page.evaluate(() => {
+                updateFanInfo(fanFrame(15), true);
+                updateFanInfo(fanFrame(16), false);
+            });
+            assert.equal(await input.inputValue(), '1');
+            assert.equal(await page.locator('.fan-speed-num').textContent(), '16');
+            await page.keyboard.type('0');
+            assert.equal(await input.inputValue(), '10');
+            assert.deepEqual(await page.evaluate(() => fanWrites), []);
+            await input.press('Enter');
+            assert.deepEqual(await page.evaluate(() => fanWrites), [['fan.set', {id: 0, duty: 10}]]);
+            await page.mouse.click(1, 1);
+            await input.fill('26');
+            await page.mouse.click(1, 1);
+            assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[1].duty)), [10, 26]);
+            assert.deepEqual(f.errors, []);
+        } finally { await f.context.close(); }
+    });
+
+    test(`${language}: manual fan blank and invalid edits never become stop or full speed`, async () => {
+        const f = await fixture(language);
+        try {
+            const {page} = f;
+            const input = await manualFan(page);
+            await input.fill('');
+            await page.evaluate(() => updateFanInfo(fanFrame(), true));
+            assert.equal(await input.inputValue(), '');
+            await input.press('Tab');
+            assert.equal(await input.inputValue(), '14');
+            assert.equal(await page.locator('.confirm-sheet').count(), 0);
+            assert.equal(await page.locator('.toast.toast-warning').count(), 0);
+            for (const value of ['140', '-1', '1.5']) {
+                await input.fill(value);
+                await input.press('Enter');
+                assert.equal(await input.inputValue(), '14');
+                assert.match(await page.locator('.toast.toast-warning').last().textContent(), /0.*100/);
+                assert.equal(await page.locator('.confirm-sheet').count(), 0);
+            }
+            assert.deepEqual(await page.evaluate(() => fanWrites), []);
+            await input.fill('100');
+            await input.press('Enter');
+            assert.deepEqual(await page.evaluate(() => fanWrites), [['fan.set', {id: 0, duty: 100}]]);
+            assert.deepEqual(f.errors, []);
+        } finally { await f.context.close(); }
+    });
+
+    test(`${language}: manual fan zero uses slide confirmation and cancel restores the request`, async () => {
+        const f = await fixture(language);
+        try {
+            const {page} = f;
+            const input = await manualFan(page);
+            await input.fill('0');
+            await input.press('Enter');
+            const track = page.locator('.confirm-sheet [data-lg-slide]');
+            await track.waitFor();
+            await page.evaluate(() => updateFanInfo(fanFrame(), true));
+            await page.locator('.confirm-sheet button[data-r="0"]').click();
+            assert.equal(await input.inputValue(), '14');
+            assert.equal(await page.locator('.fan-slider').inputValue(), '14');
+            assert.deepEqual(await page.evaluate(() => fanWrites), []);
+            await input.fill('0');
+            await input.press('Tab');
+            await track.waitFor();
+            const thumb = await track.locator('.lg-slide-thumb').boundingBox();
+            const bar = await track.boundingBox();
+            await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(bar.x + bar.width - 3, bar.y + bar.height / 2, {steps: 15});
+            await page.mouse.up();
+            await page.waitForFunction(() => fanWrites.length > 0);
+            assert.deepEqual(await page.evaluate(() => fanWrites), [['fan.set', {id: 0, duty: 0}]]);
+            assert.deepEqual(f.errors, []);
+        } finally { await f.context.close(); }
+    });
+}
+
+for (const [button, tti] of [['[data-mode="tti"]', true], ['[data-mode="smart"]', false],
+    ['.fan-curve-btn'], ['.fan-settings-btn'], ['.fan-refresh-btn']]) {
+    test(`manual fan button ${button} discards an unfinished digit before focus moves`, async () => {
+        const f = await fixture();
+        try {
+            const {page} = f;
+            const input = await manualFan(page);
+            await input.fill('1');
+            await page.locator('.fan-panel button' + button).click();
+            const expected = tti == null ? [] : [['fan.mode', {id: 0, mode: 'auto', tti_enabled: tti}]];
+            assert.deepEqual(await page.evaluate(() => fanWrites), expected);
+            assert.equal(await input.inputValue(), '14');
+            assert.deepEqual(f.errors, []);
+        } finally { await f.context.close(); }
+    });
+}
+
+test('manual fan sends an explicit second request matching old telemetry while the first is in flight', async () => {
+    const f = await fixture();
+    try {
+        const {page} = f;
+        const input = await manualFan(page);
+        await page.evaluate(() => { window.holdFirst = true; });
+        await input.fill('10');
+        await input.press('Enter');
+        await page.waitForFunction(() => !!window.finishFirst);
+        await page.evaluate(() => updateFanInfo(fanFrame(), true));
+        await input.fill('14');
+        await input.press('Enter');
+        assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[1].duty)), [10, 14]);
+        await page.evaluate(() => finishFirst());
+        assert.deepEqual(f.errors, []);
+    } finally { await f.context.close(); }
+});
+
+test('manual fan touch blur commits once and tapping TTI discards the next draft', async () => {
+    const f = await fixture('zh-CN', {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
+    try {
+        const {page} = f;
+        const input = await manualFan(page);
+        await input.tap();
+        await input.fill('10');
+        await page.locator('.fan-speed-num').tap();
+        await input.tap();
+        await input.fill('1');
+        await page.locator('.fan-modes button[data-mode="tti"]').tap();
+        assert.deepEqual(await page.evaluate(() => fanWrites), [
+            ['fan.set', {id: 0, duty: 10}], ['fan.mode', {id: 0, mode: 'auto', tti_enabled: true}]
+        ]);
+        assert.deepEqual(f.errors, []);
+    } finally { await f.context.close(); }
+});
+
+async function chooseFanConfig(page, file) {
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.locator('#fan-import-btn').click()]);
+    await chooser.setFiles({name:'fan_curve_config_3.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(file))});
+}
+
+const legacyFanConfig = {
+    type:'fan_curve_config', version:1, fan_id:3,
+    curve:[{temp:65,duty:61},{temp:30.59,duty:35}], min_duty:31, max_duty:67, hysteresis:6.5, min_interval:4200
+};
+
+async function openFanSettings(page, mode) {
+    await manualFan(page);
+    await page.evaluate(mode => {
+        window.deviceMode = mode;
+        window.config = {id:0, curve:[{temp:30,duty:20},{temp:65,duty:80}], min_duty:10, max_duty:90, hysteresis:2, min_interval:1000};
+        const frame = fanFrame;
+        window.fanFrame = () => {
+            const data = frame(43);
+            Object.assign(data.fans[0], {mode:deviceMode === 'curve' ? 'curve' : 'auto',
+                tti_enabled:deviceMode==='tti',tti_state:deviceMode==='tti'?'active':'disabled'});
+            return data;
+        };
+        const call = api.call;
+        api.call = async (op, params, method) => {
+            if (op === 'fan.config') return {code:0,data:structuredClone(config)};
+            if (op === 'fan.import_config') {
+                fanWrites.push([op, params, method]);
+                if (window.importError) return window.importError;
+                deviceMode = 'curve';
+                window.config = structuredClone(params);
+                return {code:0,data:{applied:true,persisted:true}};
+            }
+            return call(op, params, method);
+        };
+        updateFanInfo(fanFrame());
+    }, mode);
+    assert.equal(await page.locator('.fan-card').getAttribute('data-ui-mode'),mode);
+    await page.locator('.fan-settings-btn').click();
+    await page.locator('#fan-export-btn:enabled').waitFor();
+}
+
+for (const [language, mode] of [['zh-CN','tti'], ['en-US','smart']]) {
+    test(`${language}: complete fan import from ${mode} only changes mode on confirmation`,async()=>{
+        const {page, context, errors} = await fixture(language);
+        try {
+            await openFanSettings(page, mode);
+            for (const width of [1280, 390, 320]) {
+                await page.setViewportSize({width,height:900});
+                const layout = await page.locator('.fan-config-actions').evaluate(actions => {
+                    const group = actions.closest('.grp');
+                    const picker = group.querySelector('#fan-settings-fan-select').closest('.rc');
+                    const [a,b] = actions.querySelectorAll('button');
+                    return {
+                        right: Math.abs(picker.getBoundingClientRect().right - actions.getBoundingClientRect().right),
+                        gap: b.getBoundingClientRect().left - a.getBoundingClientRect().right,
+                        fits: [a,b].every(btn => btn.scrollWidth <= btn.clientWidth && btn.querySelector('svg'))
+                    };
+                });
+                assert.ok(layout.right <= 1 && layout.gap === 0 && layout.fits, JSON.stringify(layout));
+            }
+            assert.equal(await page.locator('#fan-import-btn').innerText(),language==='zh-CN'?'导入配置':'Import Config');
+            assert.equal(await page.locator('#fan-export-btn').innerText(),language==='zh-CN'?'导出配置':'Export Config');
+            await chooseFanConfig(page, legacyFanConfig);
+            const panel = page.locator('.fan-import-preview');
+            await panel.waitFor();
+            assert.match(await panel.innerText(),/30.5°C/);
+            assert.match(await panel.innerText(),/4200 ms/);
+            assert.match(await panel.innerText(),/TTI/);
+            await panel.locator('.sf button').first().click();
+            assert.equal(await page.locator('.fan-card').getAttribute('data-ui-mode'),mode);
+            assert.deepEqual(await page.evaluate(()=>fanWrites),[]);
+            await chooseFanConfig(page,legacyFanConfig);
+            await page.locator('#fan-import-apply').click();
+            await page.locator('#fan-settings-modal').waitFor({state:'detached'});
+            assert.deepEqual(await page.evaluate(()=>fanWrites),[['fan.import_config',
+                {id:0,curve:[{temp:30.5,duty:35},{temp:65,duty:61}],min_duty:31,max_duty:67,hysteresis:6.5,min_interval:4200},'POST']]);
+            assert.equal(await page.locator('.fan-card').getAttribute('data-mode'),'curve');
+            assert.match(await page.locator('.fan-curve-nodes-text').innerText(),/30.5°→35%/);
+            await page.locator('.fan-card [onclick^="showFanCurveModal"]').click();
+            assert.equal(await page.locator('#fan-curve-modal [onclick*="FanCurveConfig"]').count(),0);
+            assert.deepEqual(errors,[]);
+        } finally { await context.close(); }
+    });
+}
+
+test('complete fan import rejects invalid files without changing the target',async()=>{
+    const {page,context,errors} = await fixture('zh-CN');
+    try {
+        await openFanSettings(page,'tti');
+        await page.evaluate(()=>{window.problems=[]; showToast=text=>problems.push(text);});
+        for (const patch of [{version:2},{min_interval:undefined},{min_duty:90},{max_duty:45.5},
+            {hysteresis:-1},{curve:Array(11).fill({temp:25,duty:14})},{curve:[{temp:0,duty:0},{temp:50,duty:100.5}]}]) {
+            await page.evaluate(()=>problems.length=0);
+            await chooseFanConfig(page,{...legacyFanConfig,...patch});
+            await page.waitForFunction(()=>problems.length===1);
+            assert.equal(await page.locator('.fan-import-preview').count(),0);
+        }
+        assert.deepEqual(await page.evaluate(()=>fanWrites),[]);
+        assert.deepEqual(errors,[]);
+    } finally { await context.close(); }
+});
+
+for (const [error,key] of [[{code:2},'importUnsupported'],
+    [{code:7,error:'result_unknown'},'importUnconfirmed'],
+    [{code:9,data:{applied:false,persisted:false}},'importOutputFailed'],
+    [{code:9,data:{applied:true,persisted:false}},'importNotSaved']]) {
+    test('complete fan import reports '+key+' without split writes',async()=>{
+        const {page,context,errors} = await fixture('en-US');
+        try {
+            await openFanSettings(page,'smart');
+            await page.evaluate(error=>{window.importError=error; showToast=text=>window.lastImport=text;},error);
+            await chooseFanConfig(page,legacyFanConfig);
+            await page.locator('#fan-import-apply').click();
+            await page.waitForFunction(key=>window.lastImport===t('fanPage.'+key),key);
+            assert.deepEqual(await page.evaluate(()=>fanWrites.map(w=>w[0])),['fan.import_config']);
+            if (error.data?.applied) {
+                assert.equal(await page.evaluate(()=>fanCurveConfig.minDuty),31);
+                assert.equal(await page.evaluate(()=>fanLoadedCurves.get(0).curve[0].duty),35);
+            }
+            assert.deepEqual(errors,[]);
+        } finally { await context.close(); }
+    });
+}
+
+async function fanFlow(run) {
+    const f = await fixture();
+    try {
+        const input = await manualFan(f.page);
+        await run(f.page, input);
+        assert.deepEqual(f.errors, []);
+    } finally { await f.context.close(); }
+}
+
+for (const reason of ['write', 'status', 'refresh']) {
+    test('fan flow: TTI remains selectable with unknown duty after ' + reason, () => fanFlow(async (page, input) => {
+        if (reason === 'write') {
+            await page.evaluate(() => { api.fanSet = async () => { throw new Error('lost response'); }; });
+            await input.fill('20');
+            await input.press('Enter');
+        } else if (reason === 'refresh') {
+            await page.evaluate(async () => {
+                api.fanStatus = async () => ({code:9});
+                await refreshFans();
+            });
+        } else {
+            await page.evaluate(() => {
+                const frame = fanFrame();
+                Object.assign(frame.fans[0], {duty_valid:false, duty:null});
+                updateFanInfo(frame);
+            });
+        }
+        await page.waitForFunction(() => document.querySelector('.fan-speed-num').textContent === '--');
+        await page.evaluate(() => { api.fanStatus = () => new Promise(() => {}); });
+        await page.locator('.fan-modes [data-mode="tti"]').click();
+        assert.deepEqual(await page.evaluate(() => fanWrites), [['fan.mode',{id:0, mode:'auto', tti_enabled:true}]]);
+        assert.equal(await page.locator('.fan-speed-num').textContent(), '--');
+        assert.equal(await page.locator('.tti-dot.active').count(), 0);
+    }));
+}
+
+test('fan flow: a legacy snapshot replaces earlier TTI capability', () => fanFlow(async page => {
+    await page.evaluate(() => {
+        const frame = fanFrame();
+        delete frame.fans[0].tti_capable;
+        updateFanInfo(frame);
+    });
+    await page.locator('.fan-modes [data-mode="tti"]').click();
+    assert.deepEqual(await page.evaluate(() => fanWrites), []);
+    await page.locator('.fan-modes [data-mode="smart"]').click();
+    assert.deepEqual(await page.evaluate(() => fanWrites), [['fan.mode',{id:0, mode:'auto'}]]);
+}));
+
+for (const control of ['number', 'slider']) {
+    test('fan flow: 0 to 60 to 0 needs confirmation before the first reply, ' + control, () => fanFlow(async (page, input) => {
+        await page.evaluate(() => {
+            window.holdFirst = true;
+            window.fanFrame = () => ({fans: [{id:0, mode:'manual', enabled:true, duty:0, requested_duty:0}]});
+            updateFanInfo(fanFrame());
+        });
+        await input.fill('60');
+        await input.press('Enter');
+        await page.waitForFunction(() => !!window.finishFirst);
+        if (control === 'slider') await page.locator('.fan-slider').press('Home');
+        else { await input.fill('0'); await input.press('Enter'); }
+        assert.equal(await page.locator('.confirm-sheet').count(), 1);
+        assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[1].duty)), [60]);
+        await page.locator('.confirm-sheet [data-r="0"]').click();
+        assert.equal(await input.inputValue(), '60');
+        await page.evaluate(() => finishFirst());
+    }));
+}
+
+test('fan flow: accepting TTI closes the old manual stop without writing', () => fanFlow(async (page, input) => {
+    await input.fill('0');
+    await input.press('Enter');
+    assert.equal(await page.locator('.confirm-sheet').count(), 1);
+    await page.evaluate(async () => {
+        const data = fanFrame(45);
+        Object.assign(data.fans[0], {mode:'auto', tti_enabled:true, tti_state:'active', tti_target_duty:70});
+        api.fanStatus = async () => ({code:0, data});
+        updateFanInfo(data, true);
+    });
+    await page.locator('.fan-card[data-ui-mode="tti"]').waitFor();
+    assert.equal(await page.locator('.confirm-sheet').count(), 0);
+    assert.deepEqual(await page.evaluate(() => fanWrites), []);
+}));
+
+test('fan flow: cancel uses the current request and navigation discards an unfinished edit', () => fanFlow(async (page, input) => {
+    await input.fill('0');
+    await input.press('Enter');
+    await page.evaluate(() => {
+        const data = fanFrame(80);
+        data.fans[0].requested_duty = 80;
+        updateFanInfo(data, true);
+        const a = document.createElement('a');
+        a.href = '#next'; a.id = 'navigation-test'; a.textContent = 'Next';
+        a.onclick = e => e.preventDefault();
+        document.querySelector('.fan-panel').prepend(a);
+    });
+    await page.locator('.confirm-sheet [data-r="0"]').click();
+    assert.equal(await input.inputValue(), '80');
+    await input.fill('8');
+    await page.locator('#navigation-test').click();
+    assert.deepEqual(await page.evaluate(() => fanWrites), []);
+}));
+
+test('fan flow: delayed speed success cannot replace the latest success', () => fanFlow(async (page, input) => {
+    await page.evaluate(() => { window.holdFirst = true; });
+    for (const value of ['10','14']) { await input.fill(value); await input.press('Enter'); }
+    await page.evaluate(() => finishFirst());
+    assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[1].duty)), [10,14]);
+    assert.match(await page.locator('#toast').innerText(), /14%/);
+}));
+
+test('fan flow: limits use the complete numeric value', () => fanFlow(async page => {
+    await page.evaluate(async () => {
+        const original = api.call;
+        api.call = async (op, params) => {
+            if (op === 'fan.limits') fanWrites.push(params);
+            return original(op, params);
+        };
+        await showFanSettingsModal(0);
+    });
+    await page.locator('#fan-settings-min-duty').fill('0');
+    const max = page.locator('#fan-settings-max-duty');
+    await max.fill('20.9');
+    await page.evaluate(() => applyFanSettings());
+    assert.equal(await page.evaluate(() => fanWrites.length), 0);
+    await max.fill('1e2');
+    await page.evaluate(() => applyFanSettings());
+    assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w.max_duty)), [100]);
+}));
+
+test('fan flow: old HTTP may confirm one mode without rolling back another fan or the temperature', () => fanFlow(async page => {
+    const values = await page.evaluate(async () => {
+        const second = duty => ({id:1, mode:'manual', enabled:true, duty, requested_duty:duty});
+        const old = fanFrame();
+        old.fans.push(second(33));
+        updateFanInfo(old);
+        const reply = structuredClone(old);
+        reply.fans[0].mode = 'auto';
+        const read = Promise.withResolvers();
+        const started = Promise.withResolvers();
+        api.fanStatus = () => { started.resolve(); return read.promise; };
+        const change = writeFanMode(0,'auto',false);
+        await started.promise;
+        updateFanInfo({...reply,temp_manual:true,temperature:75,fans:[reply.fans[0],second(62)]},true);
+        read.resolve({code:0,data:reply});
+        await change;
+        return [document.querySelector('.fan-card').dataset.uiMode,
+            document.querySelector('[data-fan-id="1"] .fan-speed-num').textContent,
+            document.querySelector('.fan-test-pill')?.textContent.includes('75.0')];
+    });
+    assert.deepEqual(values, ['smart','62',true]);
+}));
+
+test('fan flow: a failed late HTTP refresh cannot clear an accepted dashboard frame', () => fanFlow(async page => {
+    await page.evaluate(async () => {
+        let release;
+        api.fanStatus = () => new Promise(resolve => { release = () => resolve({code:9}); });
+        const read = refreshFans();
+        updateFanInfo(fanFrame(62),true);
+        release();
+        await read;
+    });
+    assert.equal(await page.locator('.fan-speed-num').textContent(), '62');
+}));
+
+for (const pending of [false,true]) {
+    test('fan flow: TTI expires without a frame even during mode confirmation, pending=' + pending, () => fanFlow(async page => {
+        await page.clock.install();
+        await page.evaluate(async pending => {
+            const d = fanFrame(45);
+            Object.assign(d.fans[0], {mode:'auto',tti_enabled:true,tti_state:'active',tti_target_duty:70,
+                horizon_age_s:14,tti_horizon:[[20,47,55],[60,50,70]]});
+            updateFanInfo(d);
+            if (pending) {
+                api.fanStatus = () => new Promise(resolve => { window.reply = resolve; });
+                void writeFanMode(0,'auto',false);
+            }
+        },pending);
+        const plot = page.locator('.fan-plot');
+        assert.equal(await plot.getAttribute('data-chart-kind'), 'tti');
+        await page.clock.fastForward(1200);
+        assert.equal(await plot.getAttribute('data-chart-kind'), 'measured');
+        assert.equal(await page.locator('.fan-legend-item').count(), 1);
+        assert.equal(await page.locator('.tti-dot.active').count(), 1);
+        assert.match(await page.locator('.fan-target-cue').textContent(), /70%/);
+        assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[0])), pending ? ['fan.mode'] : []);
+    }));
+}
+
+test('fan flow: cancelled curve changes stay out of the confirmed summary', () => fanFlow(async page => {
+    await page.evaluate(async () => {
+        const data = fanFrame();
+        data.fans[0].mode = 'curve';
+        updateFanInfo(data);
+        await showFanCurveModal(0);
+    });
+    const duty = page.locator('#fan-curve-points input').nth(1);
+    await duty.fill('80');
+    await duty.press('Tab');
+    await page.evaluate(() => { closeFanCurveModal(); updateFanInfo(fanLatestTempData,false,null,true); });
+    assert.match(await page.locator('.fan-curve-nodes-text').innerText(), /30°→10%/);
+    assert.deepEqual(await page.evaluate(() => fanWrites), []);
+}));
+
+test('fan flow: older summary cannot undo a curve save, no extra config read', () => fanFlow(async page => {
+    await page.evaluate(() => {
+        const data = fanFrame();
+        data.fans[0].mode = 'curve';
+        api.fanStatus = async () => ({code:0,data:structuredClone(data)});
+        const original = api.call;
+        window.configReads = 0;
+        api.call = async (op, params) => {
+            if (op === 'fan.curve') {
+                fanWrites.push([op, structuredClone(params)]);
+                return {code:0,data:{applied:true,persisted:true}};
+            }
+            if (op === 'fan.config' && ++window.configReads === 1)
+                return new Promise(resolve => { window.oldSummary = () => resolve({code:0,data:{curve:[{temp:30,duty:20},{temp:60,duty:40}]}}); });
+            return original(op,params);
+        };
+        updateFanInfo(data);
+    });
+    assert.equal(await page.locator('.fan-curve-nodes-text').textContent(), '');
+    await page.evaluate(() => showFanCurveModal(0));
+    await page.waitForFunction(() => fanCurveModalOwner.phase === 'ready');
+    await page.evaluate(async () => {
+        fanCurveConfig.curve = [{temp:50.09,duty:90},{temp:40.09,duty:20}];
+        await applyFanCurve();
+        oldSummary();
+    });
+    assert.equal(await page.locator('.fan-curve-nodes-text').textContent(), '40°→20% 50°→90%');
+    assert.equal(await page.evaluate(() => configReads), 2);
+    assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[0])), ['fan.curve','fan.mode']);
+}));
+
+test('fan flow: failed curve PWM reads the runtime nodes without retrying or switching mode', () => fanFlow(async page => {
+    await page.evaluate(async () => {
+        const data = fanFrame(30);
+        Object.assign(data.fans[0], {mode:'curve', temperature:40});
+        const old = [{temp:30,duty:20},{temp:50,duty:40}];
+        window.runtimeRead = Promise.withResolvers();
+        window.callsAfterSubmit = [];
+        let submitted = false;
+        api.call = async (op, params) => {
+            if (op === 'fan.curve') submitted = true;
+            if (submitted) callsAfterSubmit.push([op, params.id]);
+            if (op === 'fan.config') return submitted ? runtimeRead.promise : {code:0,data:{curve:structuredClone(old)}};
+            return {code:9,error:'Failed to set fan curve',data:{id:0,applied:false,persisted:false}};
+        };
+        updateFanInfo(data);
+        await showFanCurveModal(0);
+    });
+    await page.waitForFunction(() => fanCurveModalOwner.phase === 'ready');
+    const points = page.locator('#fan-curve-points input');
+    await points.nth(1).fill('80');
+    await points.nth(3).fill('88');
+    await points.nth(3).press('Tab');
+    await page.evaluate(() => applyFanCurve());
+    assert.deepEqual(await page.evaluate(() => callsAfterSubmit), [['fan.curve',0],['fan.config',0]]);
+    assert.equal(await page.locator('#fan-curve-modal').count(), 1);
+    assert.equal(await page.locator('.fan-curve-nodes-text').textContent(), '');
+    assert.equal(await page.locator('.fan-speed-num').textContent(), '30');
+    await page.evaluate(() => {
+        closeFanCurveModal();
+        runtimeRead.resolve({code:0,data:{curve:[{temp:30,duty:80},{temp:50,duty:88}]}});
+    });
+    await page.waitForFunction(() => document.querySelector('.fan-curve-summary-duty b')?.textContent === '84%');
+    assert.equal(await page.locator('.fan-speed-num').textContent(), '30');
+    await page.evaluate(() => {
+        const frame = fanFrame(84);
+        Object.assign(frame.fans[0], {mode:'curve',temperature:40});
+        updateFanInfo(frame, true);
+    });
+    assert.equal(await page.locator('.fan-speed-num').textContent(), '84');
+    assert.equal(await page.locator('.fan-curve-summary-duty b').textContent(), '84%');
+    assert.deepEqual(await page.evaluate(() => callsAfterSubmit), [['fan.curve',0],['fan.config',0]]);
+}));
