@@ -754,13 +754,21 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
             showFailureToast(longText + '1', 'Detail line\n'.repeat(20), { id: 'e1' });
             showFailureToast(longText + '2', 'Detail line\n'.repeat(20), { id: 'e2' });
             showFailureToast(longText + '3', 'Detail line\n'.repeat(20), { id: 'e3' });
-            setToastInside(true);
         });
 
-        for (const vp of [{ width: 1280, height: 720 }, { width: 667, height: 375 }, { width: 390, height: 640 }]) {
-            await page.setViewportSize(vp);
-            await page.evaluate(() => layoutToastStack());
-            await page.waitForTimeout(350);
+        // Resizing can move the stack away from the pointer. Re-enter through the visible front toast.
+        async function hoverToastStack(viewport) {
+            await page.setViewportSize(viewport);
+            await page.locator('#toast .toast-msg').hover();
+            await page.waitForFunction(() => {
+                const toasts = document.querySelectorAll('#toast-stack.expanded .toast.show');
+                return toasts.length === 3 && [...toasts].every(el => el.getAnimations().length === 0);
+            });
+        }
+
+        const desktop = { width: 1280, height: 720 };
+        for (const vp of [desktop, { width: 667, height: 375 }, { width: 390, height: 640 }]) {
+            await hoverToastStack(vp);
             const check = await page.evaluate(() => {
                 const sf = document.querySelector('#fan-settings-modal .sf').getBoundingClientRect();
                 const exportBtn = document.getElementById('fan-export-btn').getBoundingClientRect();
@@ -787,18 +795,18 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
             assert.deepEqual(check, { atLeastOneVisible: true, noOverlap: true, allAboveSf: true, exportClickable: true, saveClickable: true }, `Failed at ${vp.width}x${vp.height}`);
         }
 
-        // Expand oldest toast in 1280x720 -> higher-z-index front toasts become inert so close button works cleanly
-        await page.setViewportSize({ width: 1280, height: 720 });
-        await page.evaluate(() => layoutToastStack());
-        await page.waitForTimeout(300);
-        await page.locator('#toast-stack .toast').nth(0).locator('.toast-more').click();
-        const hiddenInert = await page.evaluate(() => {
-            const front = document.querySelectorAll('#toast-stack .toast')[2];
-            return { inert: front.inert, pe: front.style.pointerEvents };
-        });
-        assert.deepEqual(hiddenInert, { inert: true, pe: 'none' });
-        await page.locator('#toast-stack .toast').nth(0).locator('.toast-close').click();
-        await page.waitForTimeout(300);
+        // Start collapsed, then reach the oldest notification through normal pointer interaction.
+        await page.mouse.move(0, 0);
+        await page.locator('#toast-stack:not(.expanded)').waitFor();
+        await hoverToastStack(desktop);
+        const oldest = page.locator('#toast-stack .toast').filter({ has: page.locator('.toast-msg', { hasText: /line 1$/ }) });
+        await oldest.locator('.toast-more').click();
+        await oldest.locator('.toast-detail').waitFor({ state: 'visible' });
+        const hiddenInert = await page.locator('#toast-stack .toast').evaluateAll(toasts =>
+            toasts.slice(1).map(el => ({ inert: el.inert, pe: el.style.pointerEvents })));
+        assert.deepEqual(hiddenInert, [{ inert: true, pe: 'none' }, { inert: true, pe: 'none' }]);
+        await oldest.locator('.toast-close').click();
+        await oldest.waitFor({ state: 'detached' });
         assert.deepEqual(await page.evaluate(() => ({
             domCount: document.querySelectorAll('#toast-stack .toast').length,
             activeCount: toastItems.length
