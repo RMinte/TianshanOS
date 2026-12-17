@@ -847,6 +847,72 @@ static void test_F4_brief_gap_hal_retry_and_params(void) {
 /* =========================================================================
  * F5: All-mode 95C safety rescue, guard+stale, power_forced_off, OFF+stale
  * ========================================================================= */
+static void check_power_cooling(void)
+{
+    fan_instance_t *f = &s_fans[0];
+    for (int during = 0; during < 2; ++during) {
+        reset_env(30, 40);
+        ts_fan_tti_set_license_provider(NULL);
+        step_1s(11000, 40, true);
+        if (during) assert(ts_fan_set_power_forced_off(0, true) == ESP_OK);
+        step_1s(12000, 96, true);
+        if (!during) assert(ts_fan_set_power_forced_off(0, true) == ESP_OK);
+        assert(f->guard_active);
+        int64_t consumed = f->auto_reports_ms[0];
+        unsigned history = f->temp_history_next;
+        for (int t = 13000; t < 43000; t += 1000) {
+            step_1s(t, 45, true);
+            assert(f->guard_active && !host_pwm_raw);
+        }
+        step_1s(42999, 45, true);
+        assert(f->guard_active);
+        step_1s(43000, 45, true);
+        assert(!f->guard_active && !host_pwm_raw);
+        assert(f->control_temperature == 450 && f->auto_input_ms == 43000);
+        assert(f->auto_reports_ms[0] == consumed && f->temp_history_next == history);
+        assert(ts_fan_set_power_forced_off(0, false) == ESP_OK && !host_pwm_raw);
+        step_1s(44000, 45, false);
+        assert(f->auto_reports_ms[0] == 43000 && f->temp_history_next != history);
+        history = f->temp_history_next;
+        step_1s(45000, 45, false);
+        assert(f->temp_history_next == history);
+    }
+
+    /* Continuous observations survive a mode change while cooling. */
+    reset_env(30, 40);
+    step_1s(11000, 95, true);
+    for (int t = 12000; t <= 42000; t += 1000) {
+        if (t == 22000) assert(ts_fan_set_mode(0, TS_FAN_MODE_MANUAL) == ESP_OK);
+        if (t == 27000) {
+            set_time_ms(t - 500);
+            assert(ts_fan_set_mode(0, TS_FAN_MODE_AUTO) == ESP_OK);
+        }
+        step_1s(t, 90, true);
+        assert(f->guard_active == (t < 42000));
+    }
+
+    /* Guard follows the hottest member. A single source cannot prove cooling. */
+    reset_env(30, 40);
+    step_1s(11000, 40, true);
+    assert(ts_fan_set_power_forced_off(0, true) == ESP_OK);
+    ts_temp_bound_var_t vars[] = {{.name="cpu.tj", .weight=0.25f}, {.name="gpu.tj", .weight=0.75f}};
+    assert(ts_temp_bind_variables(vars, 2) == ESP_OK);
+    host_var_set_float("gpu.tj", 96, 12000);
+    step_1s(12000, 20, true);
+    assert(f->guard_active && f->control_temperature == 770 && f->guard_temperature == 960);
+    for (int t = 13000; t <= 45000; t += 1000) {
+        if (t < 18000 || t >= 28000) host_var_set_float("gpu.tj", 40, t);
+        step_1s(t, 20, true);
+        assert(f->guard_active && !host_pwm_raw);
+    }
+    bind_gpu();
+    for (int t = 46000; t <= 76000; t += 1000) {
+        host_var_set_float("gpu.tj", 40, t);
+        step_1s(t, 20, false);
+        assert(f->guard_active == (t < 76000) && !host_pwm_raw);
+    }
+}
+
 static void test_F5_all_mode_safety_gate(void) {
     /* 96C triggers 100% rescue in MANUAL 0%, OFF, CURVE, and survives load_config & set_duty(0) */
     reset_env(0, 45.0);
@@ -2305,6 +2371,7 @@ int main(void) {
     test_F3_ascent_stop_and_warm_hold();
     test_F4_brief_gap_hal_retry_and_params();
     test_F5_all_mode_safety_gate();
+    check_power_cooling();
     test_F6_watch_mirror_concurrency();
     test_F7_channel2_license_and_api();
     test_F8_pr80_regressions();

@@ -112,6 +112,7 @@ typedef struct {
     int64_t guard_release_since_ms;
     int64_t guard_last_observation_ms;
     int64_t auto_input_ms;     /* Sole verified raw report timestamp across all modes/timers. */
+    int64_t guard_reports_ms[TS_TEMP_MAX_BOUND_VARS]; /* Last complete AUTO observation, even while powered off. */
     int64_t auto_reports_ms[TS_TEMP_MAX_BOUND_VARS]; /* Samples consumed by AUTO policy. */
     uint32_t auto_binding_revision; /* Binding shared by AUTO demand and its external commands. */
     bool auto_resume_pending;
@@ -714,6 +715,10 @@ static void fan_observe_temp_locked(fan_instance_t *fan, const ts_temp_auto_samp
         fan->safety_temp_stale = false;
         fan->temp_stale = false;
     }
+    /* Non-AUTO modes track the aggregate timestamp. Keep the release
+     * interval itself across mode changes, never compare unrelated slots. */
+    if (fan->mode != TS_FAN_MODE_AUTO || fan->observed_binding_revision != binding_revision)
+        memset(fan->guard_reports_ms, 0, sizeof(fan->guard_reports_ms));
     fan->observed_binding_revision = binding_revision;
 
     if (!s_auto_temp_enabled) {
@@ -739,30 +744,38 @@ static void fan_observe_temp_locked(fan_instance_t *fan, const ts_temp_auto_samp
     int64_t max_report_gap_ms = max_poll_gap_ms > FAN_AUTO_REPORT_GAP_MS
                               ? max_poll_gap_ms : FAN_AUTO_REPORT_GAP_MS;
 
-    bool new_report = false;
+    bool auto_report = false;
+    bool guard_report = false;
     bool report_gap = false;
     if (valid) {
         if (fan->mode == TS_FAN_MODE_AUTO) {
             for (size_t i = 0; i < TS_TEMP_MAX_BOUND_VARS; i++) {
-                int64_t previous = fan->auto_reports_ms[i];
+                int64_t previous = fan->guard_reports_ms[i];
                 int64_t current = sample->reports_ms[i];
                 if (current < previous) {
                     valid = false;
                     break;
                 }
-                new_report |= current > previous;
+                guard_report |= current > previous;
+                auto_report |= current > fan->auto_reports_ms[i];
                 report_gap |= previous > 0 && current - previous > max_report_gap_ms;
             }
         } else {
-            new_report = sample->timestamp_ms > fan->auto_input_ms;
+            guard_report = sample->timestamp_ms > fan->auto_input_ms;
             report_gap = fan->auto_input_ms > 0 &&
                          (sample->timestamp_ms - fan->auto_input_ms) > max_report_gap_ms;
         }
     }
 
-    update_guard_observation(fan, sample, kind, guard_valid, valid, valid && new_report,
+    update_guard_observation(fan, sample, kind, guard_valid, valid, valid && guard_report,
                              report_gap, now_ms, max_poll_gap_ms, max_report_gap_ms);
 
+    /* Safety observes every regular tick. Smart consumes only the reports
+     * that reach apply_adaptive_auto, including the first one after resume. */
+    if (valid && kind == FAN_OBS_TICK && fan->mode == TS_FAN_MODE_AUTO && guard_report) {
+        memcpy(fan->guard_reports_ms, sample->reports_ms, sizeof(fan->guard_reports_ms));
+        if (fan->power_forced_off) fan->control_temperature = sample->value;
+    }
     if (kind != FAN_OBS_COMMAND) {
         if (valid) {
             if (sample->timestamp_ms > fan->auto_input_ms) {
@@ -781,7 +794,7 @@ static void fan_observe_temp_locked(fan_instance_t *fan, const ts_temp_auto_samp
     /* A busy source read has no binding revision to compare. */
     if (valid) obs.result = FAN_TEMP_VALID;
     else if (sample->binding_revision && !current_binding) obs.result = FAN_TEMP_SUPERSEDED;
-    obs.new_report = valid && new_report && kind == FAN_OBS_TICK;
+    obs.new_report = valid && auto_report && kind == FAN_OBS_TICK;
     obs.sample_age_ms = sample_age_ms;
     obs.max_report_gap_ms = max_report_gap_ms;
     if (out) *out = obs;
