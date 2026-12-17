@@ -3490,7 +3490,7 @@ function updateFanCurveControls(owner) {
     const importBtn = owner.modal.querySelector('#fan-import-btn');
     const exportBtn = owner.modal.querySelector('#fan-export-btn');
     if (importBtn) importBtn.disabled = writing || owner.curveLoading || owner.bindingWriting;
-    if (exportBtn) exportBtn.disabled = writing || !owner.deviceConfig;
+    if (exportBtn) exportBtn.disabled = writing || !owner.curveLoaded;
     const saveCurveBtn = owner.modal.querySelector('#fan-curve-save-btn');
     if (saveCurveBtn) saveCurveBtn.disabled = writing || owner.curveLoading || crossFanDraft;
     const saveSettingsBtn = owner.modal.querySelector('#fan-settings-save-btn');
@@ -3505,12 +3505,10 @@ function fanCurveDraftNotice(owner = fanCurveModalOwner) {
     return t(key, { id: fanCurveDraftSource });
 }
 
-function acceptFanLimits(cfg, deviceConfig) {
+function acceptFanLimits(cfg) {
     const fields = {min_duty: 'minDuty', max_duty: 'maxDuty', hysteresis: 'hysteresis', min_interval: 'minInterval'};
     for (const [key, field] of Object.entries(fields)) {
-        if (typeof cfg[key] !== 'number') continue;
-        fanCurveConfig[field] = cfg[key];
-        if (deviceConfig) deviceConfig[key] = cfg[key];
+        if (typeof cfg[key] === 'number') fanCurveConfig[field] = cfg[key];
     }
 }
 
@@ -3530,7 +3528,6 @@ async function loadFanCurveConfig(owner, fanId) {
     owner.curveLoadingTimer = null;
     owner.fileRequest = null;
     owner.fanId = fanId;
-    owner.deviceConfig = null;
     owner.curveLoading = true;
     owner.curveLoaded = false;
     owner.phase = 'loading';
@@ -3552,7 +3549,6 @@ async function loadFanCurveConfig(owner, fanId) {
             return;
         }
         const cfg = result.data;
-        if (owner.kind === 'settings' && !fanConfigProblem(cfg)) owner.deviceConfig = fanConfigValues(cfg);
         acceptFanConfig(fanId, cfg);
         const hEl = owner.modal.querySelector('#fan-settings-hysteresis');
         if (hEl) hEl.value = fanCurveConfig.hysteresis;
@@ -3704,9 +3700,8 @@ async function applyFanSettings() {
             hysteresis: hysteresis,
             min_interval: minInterval
         }, 'POST');
-        // Export follows the confirmed runtime values even when persistence fails.
         if (limitsResult.data?.applied === true && fanCurveModalCurrent(owner)) {
-            acceptFanLimits(limitsResult.data, owner.deviceConfig);
+            acceptFanLimits(limitsResult.data);
         }
         requireApiSuccess(limitsResult, 'fan.limits');
 
@@ -4433,13 +4428,27 @@ function fanConfigValues(cfg) {
     };
 }
 
+async function readFanConfigForFile(id) {
+    const {data} = requireApiSuccess(await api.call('fan.config', {id}, 'GET'), 'fan.config');
+    if (fanConfigProblem(data)) throw pageFailure('invalid_response');
+    return data;
+}
+
 async function exportFanCurveConfig() {
     const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || !owner.deviceConfig) return;
+    if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.phase !== 'ready' || !owner.curveLoaded) return;
     const fanId = owner.fanId;
+    let device;
+    try {
+        device = await readFanConfigForFile(fanId);
+    } catch (error) {
+        reportFailure({ op: 'pack.export', params: { name: t('fanPage.fanN', {id: fanId}), kind: 'JSON' },
+            error, endpoint: 'fan.config', write: false });
+        return;
+    }
     const config = {
         version: 1, type: 'fan_curve_config', fan_id: fanId,
-        ...owner.deviceConfig, exported_at: new Date().toISOString()
+        ...fanConfigValues(device), exported_at: new Date().toISOString()
     };
     const json = JSON.stringify(config, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
@@ -4458,7 +4467,7 @@ async function exportFanCurveConfig() {
     const sdcardPath = `/sdcard/config/fan_curve_config_${fanId}.json`;
     try {
         await api.fileUpload(sdcardPath, blob);
-        showToast(typeof t === 'function' ? t('fanPage.curveExported', { id: fanId, path: sdcardPath }) : `风扇 ${fanId} 曲线配置已导出（本地 + SD 卡 ${sdcardPath}）`, 'success');
+        showToast(t('fanPage.curveExported', { id: fanId, path: sdcardPath }), 'success');
     } catch (e) {
         reportFailure({ op: 'fanpage.curveexportsdfailed', params: { id: fanId }, error: e, write: false }, { type: 'warning' });
     }
@@ -4528,17 +4537,12 @@ function importFanCurveConfig() {
         }
         let device;
         try {
-            device = requireApiSuccess(await api.call('fan.config', {id}, 'GET'), 'fan.config').data;
+            device = await readFanConfigForFile(id);
         } catch {
             if (current()) showToast(t('fanPage.importReadFailed'), 'error');
             return;
         }
-        if (!current()) return;
-        if (fanConfigProblem(device)) {
-            showToast(t('fanPage.importReadFailed'), 'error');
-            return;
-        }
-        previewFanImport(owner, cfg, device);
+        if (current()) previewFanImport(owner, cfg, device);
     };
     input.click();
 }

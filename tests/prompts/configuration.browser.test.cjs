@@ -909,36 +909,59 @@ for (const language of ['zh-CN','en-US']) {
             assert.deepEqual(await page.evaluate(()=>b06.writes.map(w=>w.endpoint)),['temp.bind','temp.select']);
         });
     });
-    for (const applied of [true, false]) test(`${language}: fan export after settings save error uses confirmed limits (applied=${applied})`, async () => {
+    for (const failure of ['PWM', 'storage']) test(`${language}: fan export reads runtime settings after ${failure} failure`, async () => {
         const initial = {curve:[{temp:30,duty:20},{temp:70,duty:80}], min_duty:10, max_duty:100, hysteresis:2, min_interval:1000};
-        const limits = {min_duty:31, max_duty:67, hysteresis:6.5, min_interval:4200};
+        const limits = {min_duty:10, max_duty:20, hysteresis:6.5, min_interval:4200};
+        let runtime = initial;
         await kit.withPage(language, ({endpoint}) => {
-            if (endpoint === 'fan/config') return {code:0, data:{id:0, ...initial}};
-            if (endpoint === 'fan/limits') return {code:9,
-                error:applied ? 'fan_config_save_failed' : 'Failed to update fan parameters',
-                data:{id:0, applied, persisted:false, ...(applied ? limits : {})}};
+            if (endpoint === 'fan/config') return {code:0, data:{id:0, ...runtime}};
+            if (endpoint === 'fan/limits') {
+                // The driver installs the limits before writing PWM or saving to flash.
+                runtime = {...initial, ...limits};
+                return failure === 'PWM'
+                    ? {code:9, error:'Failed to update fan parameters', data:{id:0, applied:false, persisted:false}}
+                    : {code:9, error:'fan_config_save_failed', data:{id:0, applied:true, persisted:false, ...limits}};
+            }
         }, async ({page, calls}) => {
             await page.evaluate(() => {
                 api.fileUpload = async (path, blob) => { window.sdExport = {path, file:JSON.parse(await blob.text())}; };
                 return showFanSettingsModal(0);
             });
-            await page.locator('#fan-settings-min-duty').fill('31');
-            await page.locator('#fan-settings-max-duty').fill('67');
+            await page.locator('#fan-settings-max-duty').fill('20');
             // fan.limits rounds the submitted hysteresis to tenths of a degree.
             await page.locator('#fan-settings-hysteresis').fill('6.46');
             await page.locator('#fan-settings-interval').fill('4200');
             await page.locator('#fan-settings-save-btn').click();
             await page.locator('#toast.toast-error.show').waitFor();
-            await page.locator('#fan-settings-min-duty').fill('35');
+            assert.deepEqual(calls.filter(c => c.endpoint.startsWith('fan/')).map(c => c.endpoint), ['fan/config','fan/limits']);
+            await page.locator('#fan-settings-max-duty').fill('35');
             const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#fan-export-btn').click()]);
             const file = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
             await page.waitForFunction(() => !!window.sdExport);
             assert.deepEqual(await page.evaluate(() => sdExport), {path:'/sdcard/config/fan_curve_config_0.json', file});
             const {exported_at, ...content} = file;
-            assert.deepEqual(content, {version:1, type:'fan_curve_config', fan_id:0, ...initial, ...(applied ? limits : {})});
+            assert.deepEqual(content, {version:1, type:'fan_curve_config', fan_id:0, ...runtime});
+            assert.equal(await page.locator('#fan-settings-max-duty').inputValue(), '35');
             const fanCalls = calls.filter(c => c.endpoint.startsWith('fan/'));
-            assert.deepEqual(fanCalls.map(c => c.endpoint), ['fan/config','fan/limits']);
+            assert.deepEqual(fanCalls.map(c => c.endpoint), ['fan/config','fan/limits','fan/config']);
             assert.equal(fanCalls[1].params.hysteresis, 6.46);
+        });
+    });
+    test(`${language}: fan export without a complete device read creates no file`, async () => {
+        await kit.withPage(language, () => ({}), async ({page}) => {
+            await prepareSettingsModalFixture(page);
+            await page.evaluate(() => showFanSettingsModal(0));
+            await page.locator('#fan-export-btn:enabled').waitFor();
+            const downloads = [];
+            page.on('download', file => downloads.push(file));
+            await page.evaluate(async () => {
+                api.fileUpload = async path => b06.writes.push(path);
+                api.call = async () => ({code:9});
+                await exportFanCurveConfig();
+            });
+            assert.deepEqual(await page.evaluate(() => b06.writes), []);
+            assert.equal(downloads.length, 0);
+            await kit.toastIs(page, 'error');
         });
     });
     test(`${language}: settings modal export keeps submitted local and SD snapshot after close`,async()=>{
