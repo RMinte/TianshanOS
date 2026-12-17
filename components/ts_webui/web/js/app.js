@@ -3507,7 +3507,7 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
             <span class="t-section">${t('fanPage.fanN', { id: fan.id })}</span>
             ${alertStateText ? `<span class="inl"><span class="state${alertStateCls}">${alertStateText}</span></span>` : ''}
         </div>
-        <div class="fan-readout"><div class="bigrow fan-big"><span class="t-big fan-speed-num">${displayDuty}</span><span class="t-unit">%</span>${targetCueHtml}</div>${legendHtml}</div>
+        <div class="fan-readout"><div class="bigrow fan-big"><span class="t-big fan-speed-num">${displayDuty}</span><span class="t-unit">%</span></div>${targetCueHtml}${legendHtml}</div>
         ${plotHtml}
         <div class="seg full fan-modes">${tab('manual', t('fanPage.modeManual'))}${tab('smart', t('fanPage.modeSmart'))}${tab('tti', t('fanPage.modeTti'))}</div>
         ${paneHtml}
@@ -22147,7 +22147,7 @@ window.confirmActionImport = confirmActionImport;
     });
 
     let lastNavActiveKey = '';
-    function syncLens(container, activeSel) {
+    function syncLens(container, activeSel, snap = false) {
         if (!container) return;
         let lens = container.querySelector(':scope > .glass-lens');
         let created = false;
@@ -22169,7 +22169,8 @@ window.confirmActionImport = confirmActionImport;
         const w = active.offsetWidth + 'px';
         const h = active.offsetHeight + 'px';
         const tf = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
-        if (created || !wasReady) {
+        // 分段控件重新排版时直接对齐，避免高亮从旧宽度滑出容器。
+        if (created || !wasReady || (snap && lens.style.width !== w)) {
             lens.style.transition = 'none';
             lens.style.width = w;
             lens.style.height = h;
@@ -22203,12 +22204,12 @@ window.confirmActionImport = confirmActionImport;
     let lensRaf = 0;
     let syncingLens = false;
     let mo = null;
-    function runLensSyncNow() {
+    function runLensSyncNow(resizing = false) {
         if (syncingLens) return;
         syncingLens = true;
         try {
             syncLens(document.querySelector('.nav'), 'a.active');
-            document.querySelectorAll('.seg').forEach(seg => syncLens(seg, 'button.on'));
+            document.querySelectorAll('.seg').forEach(seg => syncLens(seg, 'button.on', resizing));
             enhanceAllSelects();
             syncAllRovingGroups();
             if (clearTarget && (!clearTarget.isConnected || document.activeElement !== clearTarget || !isClearableInput(clearTarget) || !clearTarget.value.length)) hideClearBtn();
@@ -22267,7 +22268,7 @@ window.confirmActionImport = confirmActionImport;
             }).observe(mainEl);
         }
     }
-    window.addEventListener('resize', () => { closeSelectMenu(false); hideClearBtn(); scheduleLensSync(); });
+    window.addEventListener('resize', () => { closeSelectMenu(false); hideClearBtn(); runLensSyncNow(true); });
     window.addEventListener('hashchange', () => { closeSelectMenu(false); hideClearBtn(); document.querySelectorAll('.modal.closing').forEach(m => m.remove()); scheduleLensSync(); });
     window.addEventListener('languageChanged', () => { clearAllActionBtnStates(); syncFooterLang(); hideClearBtn(); scheduleLensSync(); });
     document.addEventListener('click', scheduleLensSync);

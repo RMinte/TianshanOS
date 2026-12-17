@@ -630,6 +630,55 @@ async function manualFan(page) {
 }
 
 for (const language of ['zh-CN', 'en-US']) {
+    test(`${language}: Smart to TTI keeps target, legend and mode highlight inside the fan card`, async () => {
+        const {page, context, errors} = await fixture(language);
+        try {
+            await manualFan(page);
+            await page.setViewportSize({width:320, height:900});
+            const manualHeight = await page.locator('.fan-readout').evaluate(el => el.offsetHeight);
+            await page.evaluate(() => {
+                api.fanStatus = async () => {
+                    const data = fanFrame(27);
+                    Object.assign(data.fans[0], {mode:'auto', target_duty:40, tti_enabled:fanWrites.at(-1)[1].tti_enabled,
+                        tti_state:'active', tti_target_duty:15, horizon_age_s:0, tti_horizon:[[20,47,55],[60,50,70]]});
+                    return {code:0, data};
+                };
+            });
+            await page.locator('.fan-modes [data-mode="smart"]').click();
+            await page.locator('.fan-card[data-ui-mode="smart"] .fan-modes [data-mode="tti"]').click();
+            await page.locator('.fan-card[data-ui-mode="tti"] .fan-target-cue').waitFor();
+            assert.deepEqual(await page.evaluate(() => fanWrites.map(([,p]) => p.tti_enabled)), [false, true]);
+
+            for (const width of [1280, 900, 1024, 390, 320, 340]) {
+                await page.setViewportSize({width, height:900});
+                if (width === 320) {
+                    assert.equal(await page.locator('.fan-readout').evaluate(el => el.offsetHeight), manualHeight);
+                }
+                const fits = await page.evaluate(async width => {
+                    if (width === 340) {
+                        const {data} = await api.fanStatus();
+                        data.fans[0].duty = 100;
+                        data.temp_manual = true;
+                        updateFanInfo(data);
+                    }
+                    await new Promise(requestAnimationFrame);
+                    const card = document.querySelector('.fan-card');
+                    const rect = sel => card.querySelector(sel).getBoundingClientRect();
+                    const row = rect('.fan-readout'), cue = rect('.fan-target-cue'), main = rect('.fan-big');
+                    const items = [...card.querySelectorAll('.fan-legend > *')];
+                    return cue.left >= main.right && cue.top < main.top + main.height / 2 &&
+                        cue.right <= row.right + 1 && items.length === (width === 340 ? 4 : 3) &&
+                        items.every(el => {
+                            const r = el.getBoundingClientRect();
+                            return r.width > 0 && r.top >= cue.bottom && r.left >= main.right && r.right <= row.right + 1;
+                        }) && rect('.fan-modes .glass-lens').right <= rect('.fan-modes').right + 1;
+                }, width);
+                assert.ok(fits, `fan readout or highlight escaped at ${width}px`);
+            }
+            assert.deepEqual(errors, []);
+        } finally { await context.close(); }
+    });
+
     test(`${language}: manual fan edits survive live updates, Enter and blur each commit once`, async () => {
         const f = await fixture(language);
         try {
