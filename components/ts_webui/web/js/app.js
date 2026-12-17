@@ -3225,7 +3225,7 @@ async function setFanSpeed(id, speed) {
 async function setFanUiMode(id, uiMode) {
     if (fanModeBusy(id)) return;
     const snap = getKnownFanSnapshot(id);
-    const ttiCapable = snap?.tti_capable === true;
+    const capability = fanAcceptedFans.get(id)?.tti_capable;
     const curUiMode = snap ? resolveFanUiMode(snap) : null;
     if (uiMode === 'manual') {
         if (curUiMode === 'manual') return; // 已在手动（含 off / manual / curve）时不改写后端状态
@@ -3234,12 +3234,12 @@ async function setFanUiMode(id, uiMode) {
         return;
     }
     if (uiMode === 'smart') {
-        await setFanMode(id, 'auto', ttiCapable ? false : undefined);
+        await setFanMode(id, 'auto', capability === true ? false : undefined);
         return;
     }
     if (uiMode === 'tti') {
-        if (!ttiCapable) {
-            showToast(t('fanPage.ttiBarNotReady'), 'warning');
+        if (capability !== true) {
+            showToast(t(capability === false ? 'fanPage.ttiUnsupported' : 'fanPage.ttiCapabilityUnknown'), 'warning');
             return;
         }
         await setFanMode(id, 'auto', true);
@@ -3256,10 +3256,12 @@ async function setFanMode(id, mode, ttiEnabled = undefined) {
     if (fanModeBusy(id)) return;
     try {
         await writeFanMode(id, mode, ttiEnabled);
-        const label = (mode === 'auto' && ttiEnabled === true)
-            ? t('fanPage.modeTti')
-            : t({ off: 'common.disabled', manual: 'common.manual', auto: 'fanPage.modeSmart', curve: 'fan.curve' }[mode] || 'common.unknown');
-        showToast(typeof t === 'function' ? t('fan.modeSwitch', { id, mode: label }) : `风扇 ${id} 模式已切换为 ${mode}`, 'success');
+        if (mode === 'auto' && ttiEnabled === true) {
+            showToast(t('fanPage.ttiSelected', { id }), 'success');
+        } else {
+            const label = t({ off: 'common.disabled', manual: 'common.manual', auto: 'fanPage.modeSmart', curve: 'fan.curve' }[mode]);
+            showToast(t('fan.modeSwitch', { id, mode: label }), 'success');
+        }
     } catch (e) { reportFanModeFailure(e); }
 }
 
@@ -3305,49 +3307,31 @@ function reportFanModeFailure(error, op = 'fan.setmode') {
 function markFanOutputsUnknown(id = null) {
     const container = document.getElementById('fans-grid');
     if (!container) return;
-    const cards = Array.from(container.querySelectorAll('.fan-card'));
+    // An unavailable read invalidates live output, not the device's capabilities.
     if (id === null) {
-        const prevMap = new Map(fanAcceptedFans);
-        clearFanSnapshots();
-        if (!cards.length) {
-            container.innerHTML = `<p class="t-note">${t('fan.statusUnavailable')}</p>`;
-            return;
-        }
-        cards.forEach((card, idx) => {
-            const fanId = Number(card.dataset.fanId);
-            const prev = prevMap.get(fanId) || {
-                id: fanId,
-                mode: card.dataset.mode || 'auto',
-                tti_enabled: card.dataset.uiMode === 'tti',
-                tti_capable: card.dataset.uiMode === 'tti',
-            };
-            const u = makeUnknownFanState(prev, fanId);
-            const next = document.createElement('template');
-            next.innerHTML = renderFanCard(u, idx === 0, FAN_TEMPERATURE_UNKNOWN, fanThermalHistory.get(fanId) || null, null);
-            const nextCard = next.content.firstElementChild;
-            if (nextCard) patchFanCardInPlace(card, nextCard);
-        });
-        return;
+        clearTimeout(fanHorizonTimer);
+        fanAcceptedMeta = null;
     }
-
-    endFanEdit(id);
-    fanHorizonClock.delete(id);
-    const card = container.querySelector(`.fan-card[data-fan-id="${id}"]`);
-    const prev = fanAcceptedFans.get(id) || (card ? {
-        id,
-        mode: card.dataset.mode || 'auto',
-        tti_enabled: card.dataset.uiMode === 'tti',
-        tti_capable: card.dataset.uiMode === 'tti',
-    } : null);
-    const u = makeUnknownFanState(prev, id);
-    if (fanAcceptedFans.has(id)) {
-        fanAcceptedFans.set(id, u);
+    for (const [fanId, fan] of fanAcceptedFans) {
+        if (id !== null && id !== fanId) continue;
+        endFanEdit(fanId);
+        fanHorizonClock.delete(fanId);
+        fanAcceptedFans.set(fanId, makeUnknownFanState(fan, fanId));
     }
     fanLatestTempData = rebuildFanLatestTempData();
-    if (card) {
+    const cards = container.querySelectorAll('.fan-card');
+    if (id === null && !cards.length) {
+        container.innerHTML = `<p class="t-note">${t('fan.statusUnavailable')}</p>`;
+        return;
+    }
+    const tempText = fanAcceptedMeta ? fanCardTemperature(fanAcceptedMeta) : FAN_TEMPERATURE_UNKNOWN;
+    for (const card of cards) {
+        const fanId = Number(card.dataset.fanId);
+        if (id !== null && id !== fanId) continue;
+        const fan = fanAcceptedFans.get(fanId);
+        if (!fan) continue;
         const next = document.createElement('template');
-        const tempText = fanAcceptedMeta ? fanCardTemperature(fanAcceptedMeta) : FAN_TEMPERATURE_UNKNOWN;
-        next.innerHTML = renderFanCard(u, card === container.firstElementChild, tempText, fanThermalHistory.get(id) || null, fanLatestTempData);
+        next.innerHTML = renderFanCard(fan, card === container.firstElementChild, tempText, fanThermalHistory.get(fanId) || null, fanLatestTempData);
         const nextCard = next.content.firstElementChild;
         if (nextCard) patchFanCardInPlace(card, nextCard);
     }

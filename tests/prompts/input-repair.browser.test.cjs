@@ -777,6 +777,45 @@ async function fanFlow(run) {
     } finally { await f.context.close(); }
 }
 
+for (const reason of ['write', 'status', 'refresh']) {
+    test('fan flow: TTI remains selectable with unknown duty after ' + reason, () => fanFlow(async (page, input) => {
+        if (reason === 'write') {
+            await page.evaluate(() => { api.fanSet = async () => { throw new Error('lost response'); }; });
+            await input.fill('20');
+            await input.press('Enter');
+        } else if (reason === 'refresh') {
+            await page.evaluate(async () => {
+                api.fanStatus = async () => ({code:9});
+                await refreshFans();
+            });
+        } else {
+            await page.evaluate(() => {
+                const frame = fanFrame();
+                Object.assign(frame.fans[0], {duty_valid:false, duty:null});
+                updateFanInfo(frame);
+            });
+        }
+        await page.waitForFunction(() => document.querySelector('.fan-speed-num').textContent === '--');
+        await page.evaluate(() => { api.fanStatus = () => new Promise(() => {}); });
+        await page.locator('.fan-modes [data-mode="tti"]').click();
+        assert.deepEqual(await page.evaluate(() => fanWrites), [['fan.mode',{id:0, mode:'auto', tti_enabled:true}]]);
+        assert.equal(await page.locator('.fan-speed-num').textContent(), '--');
+        assert.equal(await page.locator('.tti-dot.active').count(), 0);
+    }));
+}
+
+test('fan flow: a legacy snapshot replaces earlier TTI capability', () => fanFlow(async page => {
+    await page.evaluate(() => {
+        const frame = fanFrame();
+        delete frame.fans[0].tti_capable;
+        updateFanInfo(frame);
+    });
+    await page.locator('.fan-modes [data-mode="tti"]').click();
+    assert.deepEqual(await page.evaluate(() => fanWrites), []);
+    await page.locator('.fan-modes [data-mode="smart"]').click();
+    assert.deepEqual(await page.evaluate(() => fanWrites), [['fan.mode',{id:0, mode:'auto'}]]);
+}));
+
 for (const control of ['number', 'slider']) {
     test('fan flow: 0 to 60 to 0 needs confirmation before the first reply, ' + control, () => fanFlow(async (page, input) => {
         await page.evaluate(() => {
