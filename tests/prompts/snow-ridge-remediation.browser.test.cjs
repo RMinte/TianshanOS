@@ -156,7 +156,7 @@ test('Group 2: partial success retry, standalone temp.select retry, P1-02 unbind
     await kit.withPage('zh-CN', () => ({ code: 0, data: {} }), async ({ page }) => {
         await page.evaluate(async () => {
             window.__t2 = {
-                writes: [], failLimitsOnce: false, failBindOnce: true, failSelectOnce: true,
+                writes: [], bindReads: 0, failLimitsOnce: false, failBindOnce: true, failSelectOnce: true,
                 unbindNvsFailOnce: false, runtimeBound: [{ name: 'cpu_temp', weight: 1 }], nvsBound: [{ name: 'cpu_temp', weight: 1 }]
             };
             api.fanStatus = async () => ({ code: 0, data: { fans: [{ id: 0, mode: 'auto', duty: 25, duty_valid: true, enabled: true }] } });
@@ -197,6 +197,11 @@ test('Group 2: partial success retry, standalone temp.select retry, P1-02 unbind
                         }
                         __t2.nvsBound = structuredClone(params.variables);
                         return { code: 0, data: { bound_variables: __t2.runtimeBound } };
+                    }
+                    __t2.bindReads++;
+                    if (__t2.dropRead) {
+                        __t2.dropRead = false;
+                        throw new Error('read offline');
                     }
                     if (__t2.holdRead) {
                         __t2.holdRead = false;
@@ -289,21 +294,38 @@ test('Group 2: partial success retry, standalone temp.select retry, P1-02 unbind
         await page.locator('#fan-settings-modal').waitFor({state:'detached'});
         assert.deepEqual(await page.evaluate(() => __t2.writes.map(w => w.endpoint)), ['temp.bind']);
 
-        // Only a positive readback allows retry of an unbind that never reached the device.
-        await page.evaluate(() => {
-            __t2.writes = [];
-            __t2.dropUnbind = true;
-            clearAllToasts();
-            showFanSettingsModal();
-        });
-        await page.locator('#temp-var-bindings-container button[onclick^="removeTempVarBinding"]').click();
-        await save.click();
-        await page.waitForFunction(() => document.querySelector('#temp-source-hint').textContent === t('fanPage.unbindRetry'));
-        assert.equal(await page.evaluate(() => __t2.writes.length), 1);
-        await save.click();
-        await page.locator('#fan-settings-modal').waitFor({state:'detached'});
-        assert.deepEqual(await page.evaluate(() => __t2.writes.map(w => w.params.variables)), [[], []]);
-        assert.deepEqual(await page.evaluate(() => __t2.nvsBound), []);
+        // A dropped unbind needs a positive readback before an explicit retry, even after saving limits.
+        for (const recovery of ['immediate', 'save', 'save limits']) {
+            await page.evaluate(() => {
+                __t2.writes = [];
+                __t2.dropUnbind = true;
+                __t2.runtimeBound = [{ name: 'gpu_temp', weight: 1 }];
+                __t2.nvsBound = structuredClone(__t2.runtimeBound);
+                clearAllToasts();
+                showFanSettingsModal();
+            });
+            await page.locator('#temp-var-bindings-container button[onclick^="removeTempVarBinding"]').click();
+            await page.evaluate(drop => { __t2.bindReads = 0; __t2.dropRead = drop; }, recovery !== 'immediate');
+            await save.click();
+            await page.locator('#fan-settings-save-btn:enabled').waitFor();
+            const expected = [{ endpoint: 'temp.bind', params: { variables: [] } }];
+            if (recovery !== 'immediate') {
+                assert.equal(await page.evaluate(() => __t2.bindReads), 1);
+                if (recovery === 'save limits') {
+                    await page.locator('#fan-settings-min-duty').fill('33');
+                    expected.push({ endpoint: 'fan.limits', params: { id: 0, min_duty: 33 } });
+                }
+                await save.click();
+                await page.locator('#fan-settings-save-btn:enabled').waitFor();
+                assert.equal(await page.evaluate(() => __t2.bindReads), 2, recovery);
+            }
+            await page.waitForFunction(() => document.querySelector('#temp-source-hint').textContent === t('fanPage.unbindRetry'));
+            assert.deepEqual(await page.evaluate(() => __t2.writes), expected);
+            await save.click();
+            await page.locator('#fan-settings-modal').waitFor({state:'detached'});
+            assert.deepEqual(await page.evaluate(() => __t2.writes), [...expected, expected[0]]);
+            assert.deepEqual(await page.evaluate(() => __t2.nvsBound), []);
+        }
 
         // P1-02: Unbind NVS failure -> explicit persistence warning, 2nd Save MUST NOT replay [] or close with fake Saved!
         await page.evaluate(() => {
@@ -321,10 +343,9 @@ test('Group 2: partial success retry, standalone temp.select retry, P1-02 unbind
         const unbindWarn1 = await page.evaluate(() => document.getElementById('toast')?.textContent || '');
         assert.match(unbindWarn1, /闪存持久化未确认|重启/);
         assert.equal(await page.locator('#fan-settings-modal').count(), 1);
-        // Second click on Save MUST NOT blindly replay variables:[] or close modal with success!
-        await page.evaluate(() => { __t2.writes = []; clearAllToasts(); });
-        await page.locator('#fan-settings-save-btn').click();
-        await page.waitForTimeout(80);
+        // A known empty runtime cannot establish persistence. Neither save path should query or unbind again.
+        await page.evaluate(() => { __t2.writes = []; __t2.bindReads = 0; clearAllToasts(); });
+        await save.click();
         assert.equal(await page.evaluate(() => __t2.writes.length), 0);
         assert.equal(await page.locator('#fan-settings-modal').count(), 1);
         const unbindWarn2 = await page.evaluate(() => ({
@@ -333,6 +354,13 @@ test('Group 2: partial success retry, standalone temp.select retry, P1-02 unbind
         }));
         assert.match(unbindWarn2.cls, /toast-warning/);
         assert.match(unbindWarn2.txt, /闪存持久化未确认|重启/);
+        await page.locator('#fan-settings-min-duty').fill('33');
+        await save.click();
+        await page.locator('#fan-settings-save-btn:enabled').waitFor();
+        assert.equal(await page.evaluate(() => __t2.bindReads), 0);
+        assert.deepEqual(await page.evaluate(() => __t2.writes), [
+            { endpoint: 'fan.limits', params: { id: 0, min_duty: 33 } }
+        ]);
     });
 });
 

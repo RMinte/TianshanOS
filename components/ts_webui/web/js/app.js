@@ -4542,20 +4542,23 @@ async function applyFanSettings() {
         return;
     }
 
-    if (!limitsFields.size && !binding.variables && !binding.select) {
+    const hasWrites = limitsFields.size > 0 || !!binding.variables || !!binding.select;
+    // 无改动和写入成功共用收尾逻辑，调速成功不能代替解绑确认。
+    function finishSave() {
         if (binding.verifyUnbind) {
             showToast(t('fanPage.unbindPersistenceUncertain'), 'warning', 8000);
-            // 上一次回读也断线时，允许重新查询，不重放解绑。
+            // 仅在运行态未知时重新查询，绝不重放空解绑。
             if (owner.serverBindingsSig === null) void loadTempSourceStatus(owner, { readoutOnly: true });
             return;
         }
-        if (!owner.curveLoaded && !owner.bindingLoaded) {
+        if (!hasWrites && !owner.curveLoaded && !owner.bindingLoaded) {
             showToast(fanCurveDraftNotice(), 'warning');
             return;
         }
-        closeFanCurveModal(owner);
-        return;
+        if (hasWrites) showToast(t('common.saved'), 'success');
+        if (fanCurveModalCurrent(owner)) closeFanCurveModal(owner);
     }
+    if (!hasWrites) return finishSave();
 
     // 1. 原始表单前置校验（零网络请求）
     let limitsPayload = null;
@@ -4654,12 +4657,7 @@ async function applyFanSettings() {
             }
 
             setActionBtnState(saveBtn, 'idle');
-            if (snapshot.binding.verifyUnbind) {
-                showToast(t('fanPage.unbindPersistenceUncertain'), 'warning', 8000);
-            } else {
-                showToast(t('common.saved'), 'success');
-                if (fanCurveModalCurrent(owner)) closeFanCurveModal(owner);
-            }
+            finishSave();
             await refreshFans();
         } catch (e) {
             setActionBtnState(saveBtn, 'idle');
