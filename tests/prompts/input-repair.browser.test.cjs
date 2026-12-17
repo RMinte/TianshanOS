@@ -649,7 +649,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.locator('.fan-card[data-ui-mode="tti"] .fan-target-cue').waitFor();
             assert.deepEqual(await page.evaluate(() => fanWrites.map(([,p]) => p.tti_enabled)), [false, true]);
 
-            for (const width of [1280, 900, 1024, 390, 320, 340]) {
+            for (const width of [1920, 1280, 900, 1024, 390, 360, 320, 340]) {
                 await page.setViewportSize({width, height:900});
                 if (width === 320) {
                     assert.equal(await page.locator('.fan-readout').evaluate(el => el.offsetHeight), manualHeight);
@@ -664,14 +664,14 @@ for (const language of ['zh-CN', 'en-US']) {
                     await new Promise(requestAnimationFrame);
                     const card = document.querySelector('.fan-card');
                     const rect = sel => card.querySelector(sel).getBoundingClientRect();
-                    const row = rect('.fan-readout'), cue = rect('.fan-target-cue'), main = rect('.fan-big');
-                    const items = [...card.querySelectorAll('.fan-legend > *')];
-                    return cue.left >= main.right && cue.top < main.top + main.height / 2 &&
-                        cue.right <= row.right + 1 && items.length === (width === 340 ? 4 : 3) &&
-                        items.every(el => {
-                            const r = el.getBoundingClientRect();
-                            return r.width > 0 && r.top >= cue.bottom && r.left >= main.right && r.right <= row.right + 1;
-                        }) && rect('.fan-modes .glass-lens').right <= rect('.fan-modes').right + 1;
+                    const row = rect('.fan-readout'), cue = rect('.fan-target-cue'), unit = rect('.fan-big .t-unit');
+                    const items = [...card.querySelectorAll('.fan-legend > *')].map(el => el.getBoundingClientRect());
+                    return cue.left >= unit.right && cue.top >= row.top + row.height / 2 &&
+                        cue.bottom <= row.bottom + 1 && items.length === (width === 340 ? 4 : 3) &&
+                        items.every((r, i) => r.width > 0 && r.right <= row.right + 1 && r.left >= cue.right &&
+                            r.top >= row.top - 1 && r.bottom <= row.bottom + 1 && Math.abs(r.left - items[0].left) < 1 &&
+                            (i === 0 || r.top >= items[i - 1].bottom)) &&
+                        rect('.fan-modes .glass-lens').right <= rect('.fan-modes').right + 1;
                 }, width);
                 assert.ok(fits, `fan readout or highlight escaped at ${width}px`);
             }
@@ -1110,6 +1110,7 @@ test('fan flow: a failed late HTTP refresh cannot clear an accepted dashboard fr
 
 for (const pending of [false,true]) {
     test('fan flow: TTI expires without a frame even during mode confirmation, pending=' + pending, () => fanFlow(async page => {
+        if (pending) await page.setViewportSize({width:320, height:900});
         await page.clock.install();
         await page.evaluate(async pending => {
             const d = fanFrame(45);
@@ -1126,6 +1127,8 @@ for (const pending of [false,true]) {
         await page.clock.fastForward(1200);
         assert.equal(await plot.getAttribute('data-chart-kind'), 'measured');
         assert.equal(await page.locator('.fan-legend-item').count(), 1);
+        assert.ok(await page.evaluate(() => document.querySelector('.fan-legend-item').getBoundingClientRect().left >=
+            document.querySelector('.fan-target-cue').getBoundingClientRect().right));
         assert.equal(await page.locator('.tti-dot.active').count(), 1);
         assert.match(await page.locator('.fan-target-cue').textContent(), /70%/);
         assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[0])), pending ? ['fan.mode'] : []);
