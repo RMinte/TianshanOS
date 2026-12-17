@@ -449,11 +449,24 @@ static bool overlay_check_binding(fan_instance_t *f, int64_t now)
     return false;
 }
 
-static const char *overlay_commit_block(const fan_instance_t *f)
+typedef enum {
+    OVERLAY_WRITE_ALLOWED,
+    OVERLAY_WRITE_REVOKED,
+    OVERLAY_WRITE_POWER_BLOCKED,
+} overlay_write_result_t;
+
+/* The same ownership decision applies before and after the hardware write. */
+static overlay_write_result_t overlay_check_write(fan_instance_t *f, int64_t now)
 {
-    if (f->power_forced_off || !ts_power_policy_research_is_normal()) return "power_protection";
-    if (!f->tti_enabled || !ts_fan_tti_is_licensed()) return "revoked";
-    return NULL;
+    if (f->power_forced_off || !ts_power_policy_research_is_normal()) {
+        overlay_end(f, "power_protection");
+        return OVERLAY_WRITE_POWER_BLOCKED;
+    }
+    if (!f->tti_enabled || !ts_fan_tti_is_licensed()) {
+        overlay_cancel_commands(f, "revoked", now);
+        return OVERLAY_WRITE_REVOKED;
+    }
+    return OVERLAY_WRITE_ALLOWED;
 }
 
 static uint8_t overlay_slew(const fan_instance_t *f, uint8_t target, int64_t now)
@@ -613,16 +626,9 @@ static esp_err_t overlay_commit(fan_instance_t *f, const ts_temp_auto_sample_t *
     if (write_ms > now) now = write_ms;
     bool external = overlay_live(f) || overlay_ordinary_auto_return(f);
     if (external && !overlay_check_binding(f, now)) return ESP_OK;
-    const char *blocked = external ? overlay_commit_block(f) : NULL;
-    if (!blocked && overlay_live(f) && !overlay_enabled(f)) blocked = "actuator_unavailable";
-    if (blocked) {
-        if (strcmp(blocked, "revoked") == 0 && overlay_live(f)) {
-            overlay_cancel_commands(f, blocked, now);
-        } else if (strcmp(blocked, "revoked") != 0) {
-            overlay_end(f, blocked);
-        }
-    } else {
-        overlay_expire(f, now);
+    if (!external || overlay_check_write(f, now) == OVERLAY_WRITE_ALLOWED) {
+        if (overlay_live(f) && !overlay_enabled(f)) overlay_end(f, "actuator_unavailable");
+        else overlay_expire(f, now);
     }
     bool promote = kind == FAN_OBS_TICK && s->pending.command.seq;
     ts_fan_overlay_slot_t *chosen = promote ? &s->pending : &s->active;
@@ -656,11 +662,16 @@ static esp_err_t overlay_commit(fan_instance_t *f, const ts_temp_auto_sample_t *
         /* A pending command that never took ownership cannot leave a write behind. */
         return s->restore_pending ? ESP_OK : write_pwm_raw(f, previous_raw);
     }
-    blocked = overlay_commit_block(f);
-    if (blocked || checked >= chosen->command.expires_ms ||
+    overlay_write_result_t result = overlay_check_write(f, checked);
+    if (result == OVERLAY_WRITE_REVOKED) {
+        /* Retirement already started a return for an active owner. Discard
+         * a trial ramp from a pending promotion, without inventing ownership. */
+        if (promote) cancel_pwm_ramp(f);
+        return overlay_commit_auto(f, sample, auto_pp, checked, true);
+    }
+    if (result == OVERLAY_WRITE_POWER_BLOCKED || checked >= chosen->command.expires_ms ||
         (promote && checked > chosen->command.start_by_ms)) {
-        if (blocked) overlay_end(f, blocked);
-        else {
+        if (result == OVERLAY_WRITE_ALLOWED) {
             if (promote) overlay_finish(s, &s->pending, "late_apply", checked);
             overlay_expire(f, checked);
         }

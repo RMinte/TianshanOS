@@ -624,6 +624,55 @@ static fan_instance_t *start_cool_lease(uint8_t floor, uint8_t target, int64_t e
     return f;
 }
 
+static uint16_t revoked_raw;
+
+static void revoke_during_write(void)
+{
+    revoked_raw = host_pwm_raw;
+    host_tti_licensed = false;
+    host_pwm_write_hook = NULL;
+}
+
+static void check_write_revocation(void)
+{
+    /* Active alone, replacement in flight, and a new command during return. */
+    for (int scenario = 0; scenario < 3; ++scenario) {
+        fan_instance_t *f = start_cool_lease(33, 90, 134000);
+        set_time_ms(122400);
+        if (scenario == 2) assert(release_lease(42, 1) == ESP_OK);
+        int64_t first = f->overlay.restore_applied_ms;
+        if (scenario) {
+            ts_fan_overlay_command_t next = make_cmd(2, 85, 123500, 135000);
+            assert(ts_fan_target_lease_set(0, &next) == ESP_OK);
+        }
+        uint16_t before = host_pwm_raw;
+        host_pwm_write_hook = revoke_during_write;
+        if (scenario) step_1s(123000, 25, true);
+        else step_200ms(123000, 25, true);
+        assert(!host_pwm_write_hook && revoked_raw > before);
+        assert(!overlay_live(f) && !strcmp(f->overlay.last_terminal.reason, "revoked"));
+        assert(overlay_ordinary_auto_return(f) && !f->overlay.restored_ms);
+        assert(host_pwm_raw == revoked_raw && f->applied_raw == revoked_raw);
+        assert(f->overlay.restore_applied_ms == (first ? first : 123000));
+        ts_fan_tti_on_license_changed(false);
+        for (int t = 123200; t <= 124000; t += 200) step_200ms(t, 25, true);
+        assert(host_pwm_raw == revoked_raw - 15 && overlay_ordinary_auto_return(f));
+        assert(f->overlay.restore_applied_ms == (first ? first : 123000));
+    }
+
+    /* The very first command never became active. Restore native output. */
+    reset_env(20, 50);
+    step_1s(11000, 50, true);
+    ts_fan_overlay_command_t cmd = make_cmd(1, 75, 12500, 24000);
+    assert(ts_fan_target_lease_set(0, &cmd) == ESP_OK);
+    host_pwm_write_hook = revoke_during_write;
+    step_1s(12000, 50, true);
+    fan_instance_t *f = &s_fans[0];
+    assert(!host_pwm_write_hook && !overlay_live(f) && !f->overlay.restore_pending);
+    assert(!f->overlay.restore_applied_ms && !f->overlay.applied_ms);
+    assert(f->current_duty == f->auto_duty && !f->pwm_ramp_active);
+}
+
 static void check_zero_return(enum return_path path, int temp)
 {
     fan_instance_t *f = start_cool_lease(0, 40, path == EXPIRE ? 122600 : 134000);
@@ -2252,6 +2301,7 @@ int main(void) {
            sizeof(fan_instance_t), TS_FAN_MAX, sizeof(s_fans));
     test_F1_queue_cancel_equivalence();
     test_F2_smooth_release_and_edges();
+    check_write_revocation();
     test_F3_ascent_stop_and_warm_hold();
     test_F4_brief_gap_hal_retry_and_params();
     test_F5_all_mode_safety_gate();
