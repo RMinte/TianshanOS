@@ -639,17 +639,17 @@ html[data-theme="dark"] .foot-sub{color:#949d9a}
 .fans-grid.has-multiple-fans{padding-block-end:30px}
 .fans-grid.has-multiple-fans>.fan-card{min-block-size:256px;padding-block:8px}
 .fan-modes button:disabled,.fan-modes button[aria-disabled=true]{opacity:.42;cursor:not-allowed}
-.fan-big{grid-area:1/1/3/2;align-self:center;gap:6px;margin:0}
+.fan-big{gap:6px;margin:0}
 .fan-card>.fan-head{min-height:20px;margin-bottom:6px;flex-wrap:nowrap;align-items:center}
 .fans-grid:not(.has-multiple-fans) .fan-card>.fan-head.is-empty{display:none}
 .fan-head>.inl,.fan-head .state{min-width:0}
-.fan-readout{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 6px;margin:4px 0 22px}
-.fan-legend{grid-area:2/2;align-self:center;display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:2px 8px;font-size:11.5px;line-height:16px;color:var(--ink-2);white-space:nowrap}
+.fan-readout{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin:4px 0 22px}
+.fan-legend{display:flex;flex-direction:column;align-items:flex-start;gap:2px;margin-left:auto;font-size:11.5px;line-height:16px;color:var(--ink-2);white-space:nowrap}
 .fan-legend-item{display:inline-flex;align-items:center;gap:4px}
 .fan-legend-line{display:inline-block;width:10px;height:2px;border-radius:2px;background:var(--accent)}
 .fan-legend-line.pred{background:none;border-top:2px dashed var(--warn-dot)}
 .fan-legend-step{display:inline-block;width:10px;height:7px;border-radius:2px 2px 1px 1px;background:rgba(15,28,48,.08);border-top:1.5px solid rgba(15,28,48,.30)}
-.fan-target-cue{grid-area:1/2;place-self:center start;font-size:13.5px;line-height:18px;font-weight:500;color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.fan-target-cue{font-size:13.5px;line-height:18px;font-weight:500;color:var(--ink-3);font-variant-numeric:tabular-nums;white-space:nowrap}
 .fan-plot{background:linear-gradient(180deg,rgba(244,247,251,.85) 0%,rgba(248,250,253,.65) 100%);border:1px solid rgba(15,28,48,.06);border-radius:14px;padding:12px 12px 8px;margin:0 0 22px;height:180px;display:flex;flex-direction:column;contain:layout;overflow-anchor:none}
 .fan-plot svg{display:block;width:100%;height:100%;flex:1 1 auto;user-select:none}
 .fans-grid>.fan-card:only-child{flex:1;display:flex;flex-direction:column;background:none;border:0;box-shadow:none;border-radius:0;padding:0}
@@ -1296,7 +1296,7 @@ input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])
 .fan-curve-summary-duty{font-size:12.5px;line-height:17px;color:var(--ink-2);white-space:nowrap}
 .fan-curve-summary-duty b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums;margin-left:4px}
 .fan-curve-nodes-text{font:11px/15px var(--mono);color:var(--ink-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.fan-test-pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;margin-right:4px;border-radius:999px;border:1px solid rgba(148,75,0,.24);background:rgba(255,149,0,.10);color:var(--warn);font:500 11px/1 var(--font);cursor:pointer;vertical-align:middle}
+.fan-test-pill{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:999px;border:1px solid rgba(148,75,0,.24);background:rgba(255,149,0,.10);color:var(--warn);font:500 11px/1 var(--font);cursor:pointer;vertical-align:middle}
 .fan-test-pill:hover{background:rgba(255,149,0,.18)}
 .fan-mode-note{display:flex;flex-direction:column;gap:3px;min-height:40px;justify-content:center}
 .fan-mode-note-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:18px}

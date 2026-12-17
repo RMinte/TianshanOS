@@ -3507,7 +3507,7 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
             <span class="t-section">${t('fanPage.fanN', { id: fan.id })}</span>
             ${alertStateText ? `<span class="inl"><span class="state${alertStateCls}">${alertStateText}</span></span>` : ''}
         </div>
-        <div class="fan-readout"><div class="bigrow fan-big"><span class="t-big fan-speed-num">${displayDuty}</span><span class="t-unit">%</span></div>${targetCueHtml}${legendHtml}</div>
+        <div class="fan-readout"><div class="bigrow fan-big"><span class="t-big fan-speed-num">${displayDuty}</span><span class="t-unit">%</span>${targetCueHtml}</div>${legendHtml}</div>
         ${plotHtml}
         <div class="seg full fan-modes">${tab('manual', t('fanPage.modeManual'))}${tab('smart', t('fanPage.modeSmart'))}${tab('tti', t('fanPage.modeTti'))}</div>
         ${paneHtml}
