@@ -4033,10 +4033,6 @@ function normalizeTempBindings(list) {
     }));
 }
 
-function serializeTempVarBindings(list) {
-    return JSON.stringify(normalizeTempBindings(list));
-}
-
 function cloneConfirmedTempBindings() {
     if (!Array.isArray(fanConfirmedBindings)) return [];
     return fanConfirmedBindings.map(b => ({
@@ -4047,7 +4043,8 @@ function cloneConfirmedTempBindings() {
 }
 
 function validateRawTempBindings(rawList) {
-    if (!Array.isArray(rawList) || rawList.length === 0) {
+    if (!Array.isArray(rawList)) return { ok: false, message: t('fanPage.incompleteVarBinding') };
+    if (rawList.length === 0) {
         return { ok: true, variables: [], sig: '[]' };
     }
     if (rawList.length > 8) {
@@ -4188,10 +4185,7 @@ function acceptFanConfig(fanId, cfg) {
 }
 
 function getFanLimitBaseline(owner, field) {
-    if (owner.curveLoaded && owner.serverLimits && typeof owner.serverLimits[field] === 'number') {
-        return owner.serverLimits[field];
-    }
-    return owner.initialLimits?.[field];
+    return owner.serverLimits?.[field] ?? owner.initialLimits?.[field];
 }
 
 function onFanLimitInput(field, inputEl) {
@@ -4200,11 +4194,8 @@ function onFanLimitInput(field, inputEl) {
     const raw = inputEl?.value;
     const val = parseStrictFiniteNumber(raw);
     const base = getFanLimitBaseline(owner, field);
-    if (Number.isFinite(val) && typeof base === 'number' && Math.abs(val - base) < 1e-9 && !owner.uncertainLimitFields?.has(field)) {
+    if (Number.isFinite(val) && typeof base === 'number' && Math.abs(val - base) < 1e-9) {
         owner.dirtyLimitFields.delete(field);
-        if (!owner.unpersistedLimitFields.has(field)) {
-            owner.pendingLimitsFields.delete(field);
-        }
     } else {
         owner.dirtyLimitFields.add(field);
     }
@@ -4262,9 +4253,7 @@ async function loadFanCurveConfig(owner, fanId = FAN_PRIMARY_ID) {
         };
         owner.initialLimits = { ...owner.serverLimits };
         if (owner.dirtyLimitFields) owner.dirtyLimitFields.clear();
-        if (owner.pendingLimitsFields) owner.pendingLimitsFields.clear();
-        if (owner.unpersistedLimitFields) owner.unpersistedLimitFields.clear();
-        if (owner.uncertainLimitFields) owner.uncertainLimitFields.clear();
+        owner.retryLimitFields?.clear();
         const hEl = owner.modal.querySelector('#fan-settings-hysteresis');
         if (hEl) hEl.value = fanCurveConfig.hysteresis;
         const iEl = owner.modal.querySelector('#fan-settings-interval');
@@ -4489,20 +4478,12 @@ async function showFanSettingsModal(fanId = FAN_PRIMARY_ID) {
             min_interval: fanCurveConfig.minInterval
         },
         dirtyLimitFields: new Set(),
-        pendingLimitsFields: new Set(),
-        unpersistedLimitFields: new Set(),
-        uncertainLimitFields: new Set(),
-        bindingLoading: true, bindingLoaded: false, bindingError: false,
+        retryLimitFields: new Set(),
+        bindingLoading: true, bindingLoaded: false,
         serverBindingsSig: null,
-        initialDraftSig: JSON.stringify(normalizeTempBindings(initialDraft)),
-        initialDraftNonEmpty: initialDraft.length > 0,
         draftBindings: initialDraft,
-        bindingsDirty: false,
-        pendingBind: null,
-        pendingBindUnpersisted: false,
-        unbindPersistenceUncertain: false,
-        pendingSelect: false,
-        lastConfirmedBindSig: null,
+        editBindingsSig: JSON.stringify(normalizeTempBindings(initialDraft)),
+        failedBinding: null, pendingSelect: false,
         curveLoadingTimer: null, bindingLoadingTimer: null,
         curveRequest: null, bindingRequest: null, bindingReadoutRequest: null, fileRequest: null
     };
@@ -4517,18 +4498,55 @@ async function showFanSettingsModal(fanId = FAN_PRIMARY_ID) {
     });
 }
 
+// 表单只和上次展示或提交成功的值比较。后台回读只能确认运行态，不能替用户增删变量。
+function planFanBindings(owner) {
+    if (owner.bindingLoading) return {};
+    const draft = validateRawTempBindings(owner.draftBindings);
+    if (!draft.ok) return { error: draft.message };
+    const changed = draft.sig !== owner.editBindingsSig;
+    const failed = owner.failedBinding;
+    const matchesRuntime = owner.serverBindingsSig === draft.sig;
+    if (!draft.variables.length) {
+        // 运行态已空或未知时，不能用第二次空解绑证明上次写入已持久化。
+        if (failed?.variables.length === 0 && (matchesRuntime || owner.serverBindingsSig === null)) {
+            return { verifyUnbind: true };
+        }
+        if (changed) return { variables: [], sig: draft.sig };
+        // 初始表单为空，撤销一次失败的新建不代表用户要删除设备上的绑定。
+        if (failed && !matchesRuntime) return { error: t('fanPage.checkBindings') };
+        return {};
+    }
+    // 保留失败目标要重试持久化。撤销到原值时，若回读也确认原值则无需重写。
+    if (changed || (failed && (failed.sig === draft.sig || !matchesRuntime))) {
+        return { variables: draft.variables, sig: draft.sig, select: true };
+    }
+    return { select: owner.pendingSelect };
+}
+
+function requireFanWrite(result, endpoint) {
+    requireApiSuccess(result, endpoint);
+    if (result.data?.applied === false) throw pageFailure('result_unknown');
+    if (result.data?.persisted === false) {
+        throw pageFailure(endpoint === 'fan.limits' ? 'fan_config_save_failed' : 'result_unknown');
+    }
+}
+
 async function applyFanSettings() {
     const owner = fanCurveModalOwner;
     if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.phase !== 'ready' || owner.curveLoading || activeFanWritePromise) return;
 
-    const limitsFields = new Set([...owner.dirtyLimitFields, ...owner.pendingLimitsFields]);
-    const canTouchBindings = !owner.bindingLoading;
-    const needBind = canTouchBindings && (owner.bindingsDirty || owner.pendingBind !== null);
-    const needSelectOnly = canTouchBindings && !needBind && owner.pendingSelect && owner.draftBindings.length > 0;
+    const limitsFields = new Set([...owner.dirtyLimitFields, ...owner.retryLimitFields]);
+    const binding = planFanBindings(owner);
+    if (binding.error) {
+        showToast(binding.error, 'warning');
+        return;
+    }
 
-    if (limitsFields.size === 0 && !needBind && !needSelectOnly) {
-        if (owner.unbindPersistenceUncertain) {
+    if (!limitsFields.size && !binding.variables && !binding.select) {
+        if (binding.verifyUnbind) {
             showToast(t('fanPage.unbindPersistenceUncertain'), 'warning', 8000);
+            // 上一次回读也断线时，允许重新查询，不重放解绑。
+            if (owner.serverBindingsSig === null) void loadTempSourceStatus(owner, { readoutOnly: true });
             return;
         }
         if (!owner.curveLoaded && !owner.bindingLoaded) {
@@ -4578,25 +4596,8 @@ async function applyFanSettings() {
         if (limitsFields.has('min_interval')) limitsPayload.min_interval = rawInt;
     }
 
-    let validatedBindings = null;
-    if (needBind) {
-        validatedBindings = validateRawTempBindings(owner.draftBindings);
-        if (!validatedBindings.ok) {
-            showToast(validatedBindings.message, 'warning');
-            return;
-        }
-    }
-
-    // 2. 首次 await 前冻结不可变快照（彻底杜绝跨弹窗串台）
-    const snapshot = {
-        fanId: FAN_PRIMARY_ID,
-        limitsFields: Array.from(limitsFields),
-        limitsPayload: limitsPayload ? { ...limitsPayload } : null,
-        writeBindings: needBind,
-        variables: needBind ? validatedBindings.variables.map(v => ({ ...v })) : null,
-        bindingSig: needBind ? validatedBindings.sig : null,
-        needSelect: needBind ? (validatedBindings.variables.length > 0) : needSelectOnly
-    };
+    // 校验产生的新对象就是本次提交的快照，不再从表单或全局缓存读取请求参数。
+    const snapshot = { limitsFields: [...limitsFields], limitsPayload, binding };
 
     owner.fileRequest = null;
     owner.phase = 'writing';
@@ -4611,106 +4612,49 @@ async function applyFanSettings() {
         try {
             // Step 1: 写入改动过的调速字段（不覆盖未修改参数，不切出当前模式）
             if (snapshot.limitsPayload) {
-                failedOp = 'fanpage.savesettings';
-                for (const f of snapshot.limitsFields) owner.pendingLimitsFields.add(f);
-                const limitsResult = await api.call('fan.limits', snapshot.limitsPayload, 'POST');
-                if (limitsResult.data?.applied === true) {
-                    acceptFanLimits(limitsResult.data);
-                    if (fanCurveModalCurrent(owner)) {
-                        owner.serverLimits = {
-                            ...(owner.serverLimits || owner.initialLimits),
-                            ...Object.fromEntries(snapshot.limitsFields.map(f => [f, snapshot.limitsPayload[f]]))
-                        };
-                    }
-                }
-                if (limitsResult.data?.applied === true && limitsResult.data?.persisted === false) {
-                    if (fanCurveModalCurrent(owner)) {
-                        for (const f of snapshot.limitsFields) {
-                            owner.dirtyLimitFields.delete(f);
-                            owner.pendingLimitsFields.add(f);
-                            owner.unpersistedLimitFields.add(f);
-                        }
-                    }
-                    requireApiSuccess(limitsResult, 'fan.limits');
-                }
-                requireApiSuccess(limitsResult, 'fan.limits');
-                acceptFanLimits(snapshot.limitsPayload);
+                const result = await api.call('fan.limits', snapshot.limitsPayload, 'POST');
+                const confirmed = { ...snapshot.limitsPayload, ...result.data };
+                if (result.data?.applied === true) acceptFanLimits(confirmed);
+                requireFanWrite(result, 'fan.limits');
+                if (result.data?.applied === undefined) acceptFanLimits(confirmed);
                 if (fanCurveModalCurrent(owner)) {
-                    owner.serverLimits = {
-                        ...(owner.serverLimits || owner.initialLimits),
-                        ...Object.fromEntries(snapshot.limitsFields.map(f => [f, snapshot.limitsPayload[f]]))
-                    };
+                    owner.serverLimits ??= {};
                     for (const f of snapshot.limitsFields) {
+                        owner.serverLimits[f] = confirmed[f];
                         owner.dirtyLimitFields.delete(f);
-                        owner.pendingLimitsFields.delete(f);
-                        owner.unpersistedLimitFields.delete(f);
-                        owner.uncertainLimitFields?.delete(f);
+                        owner.retryLimitFields.delete(f);
                     }
                 }
                 limitsDone = true;
             }
 
-            // Step 2: 写入温控源绑定
-            if (snapshot.writeBindings) {
-                failedOp = snapshot.variables.length === 0 ? 'fanpage.unbind' : 'fanpage.bind';
-                owner.pendingBind = { variables: snapshot.variables, sig: snapshot.bindingSig };
-                const bindResult = await api.call('temp.bind', { variables: snapshot.variables }, 'POST');
-                if (bindResult.code !== 0) {
-                    if (snapshot.variables.length === 0) {
-                        // C 端 ts_temp_unbind_variable 首次 NVS 失败后运行时已解绑，禁止盲目重放空解绑造成假成功
-                        const isRejectedBeforeWrite = bindResult.code === 1 || bindResult.code === 3;
-                        if (!isRejectedBeforeWrite && fanCurveModalCurrent(owner)) {
-                            owner.unbindPersistenceUncertain = true;
-                            owner.bindingsDirty = false;
-                            owner.pendingBind = null;
-                            owner.pendingSelect = false;
-                        }
-                    }
-                    requireApiSuccess(bindResult, 'temp.bind');
-                }
-                if (bindResult.data?.persisted === false) {
-                    if (fanCurveModalCurrent(owner)) {
-                        if (snapshot.variables.length === 0) {
-                            owner.unbindPersistenceUncertain = true;
-                            owner.bindingsDirty = false;
-                            owner.pendingBind = null;
-                            owner.pendingSelect = false;
-                        } else {
-                            owner.pendingBind = { variables: snapshot.variables, sig: snapshot.bindingSig };
-                            owner.pendingBindUnpersisted = true;
-                        }
-                    }
-                    requireApiSuccess(bindResult, 'temp.bind');
-                }
-                fanConfirmedBindings = snapshot.variables.map(v => ({ ...v }));
+            // Step 2: 写入温控源绑定。旧回读不再有权发布前一次写入的状态。
+            if (snapshot.binding.variables) {
+                const { variables, sig } = snapshot.binding;
+                failedOp = variables.length ? 'fanpage.bind' : 'fanpage.unbind';
+                owner.bindingReadoutRequest = null;
+                requireFanWrite(await api.call('temp.bind', { variables }, 'POST'), 'temp.bind');
+                fanConfirmedBindings = variables.map(v => ({ ...v }));
                 if (fanCurveModalCurrent(owner)) {
-                    owner.serverBindingsSig = snapshot.bindingSig;
-                    owner.initialDraftSig = snapshot.bindingSig;
-                    owner.initialDraftNonEmpty = snapshot.variables.length > 0;
-                    owner.lastConfirmedBindSig = snapshot.bindingSig;
+                    owner.serverBindingsSig = sig;
+                    owner.editBindingsSig = sig;
                     owner.bindingLoaded = true;
-                    owner.bindingError = false;
-                    owner.bindingsDirty = false;
-                    owner.pendingBind = null;
-                    owner.pendingBindUnpersisted = false;
-                    if (snapshot.variables.length > 0) owner.unbindPersistenceUncertain = false;
-                    owner.pendingSelect = snapshot.variables.length > 0;
+                    owner.failedBinding = null;
+                    owner.pendingSelect = variables.length > 0;
+                    owner.modal.querySelector('#temp-source-hint').style.display = 'none';
                 }
                 bindDone = true;
             }
 
             // Step 3: 切换首选温控源到 variable（仅绑定非空时）
-            if (snapshot.needSelect) {
+            if (snapshot.binding.select) {
                 failedOp = 'fanpage.bind';
-                const selectResult = await api.call('temp.select', { source: 'variable' }, 'POST');
-                requireApiSuccess(selectResult, 'temp.select');
-                if (fanCurveModalCurrent(owner)) {
-                    owner.pendingSelect = false;
-                }
+                requireFanWrite(await api.call('temp.select', { source: 'variable' }, 'POST'), 'temp.select');
+                if (fanCurveModalCurrent(owner)) owner.pendingSelect = false;
             }
 
             setActionBtnState(saveBtn, 'idle');
-            if (fanCurveModalCurrent(owner) && owner.unbindPersistenceUncertain) {
+            if (snapshot.binding.verifyUnbind) {
                 showToast(t('fanPage.unbindPersistenceUncertain'), 'warning', 8000);
             } else {
                 showToast(t('common.saved'), 'success');
@@ -4720,31 +4664,24 @@ async function applyFanSettings() {
         } catch (e) {
             setActionBtnState(saveBtn, 'idle');
             console.error('保存风扇设置失败:', e);
-            if (failedOp === 'fanpage.savesettings' && snapshot.limitsPayload && !limitsDone && fanCurveModalCurrent(owner)) {
-                const isParamRejected = e?.code === 1 || e?.code === 3;
-                if (!isParamRejected) {
-                    for (const f of snapshot.limitsFields) {
-                        owner.uncertainLimitFields?.add(f);
-                        owner.unpersistedLimitFields?.add(f);
-                    }
+            // 参数或权限拒绝发生在设备写入前。其余失败可能已修改运行态。
+            const rejected = e?.code === 1 || e?.code === 3;
+            if (!rejected && fanCurveModalCurrent(owner)) {
+                if (failedOp === 'fanpage.savesettings') {
+                    for (const f of snapshot.limitsFields) owner.retryLimitFields.add(f);
+                } else if (!bindDone && snapshot.binding.variables) {
+                    owner.serverBindingsSig = null;
+                    owner.failedBinding = snapshot.binding;
                 }
             }
-            if (failedOp === 'fanpage.unbind' && !bindDone) {
-                const isRejectedBeforeWrite = e?.code === 1 || e?.code === 3;
-                if (!isRejectedBeforeWrite && fanCurveModalCurrent(owner)) {
-                    owner.unbindPersistenceUncertain = true;
-                    owner.bindingsDirty = false;
-                    owner.pendingBind = null;
-                    owner.pendingSelect = false;
-                    const hintEl = owner.modal.querySelector('#temp-source-hint');
-                    if (hintEl) {
-                        hintEl.textContent = t('fanPage.unbindPersistenceUncertain');
-                        hintEl.style.display = 'inline';
-                    }
+            if (failedOp === 'fanpage.unbind' && !rejected) {
+                const warning = t('fanPage.unbindPersistenceUncertain');
+                if (fanCurveModalCurrent(owner)) {
+                    const hint = owner.modal.querySelector('#temp-source-hint');
+                    hint.textContent = warning;
+                    hint.style.display = 'inline';
                 }
-                const baseMsg = failureText({ op: 'fanpage.unbind', error: e, write: true });
-                const msg = isRejectedBeforeWrite ? baseMsg : `${baseMsg} ${t('fanPage.unbindPersistenceUncertain')}`;
-                showToast(msg, 'warning', 8000);
+                showToast(failureText({ op: failedOp, error: e, write: true }) + ' ' + warning, 'warning', 8000);
             } else if (limitsDone || bindDone) {
                 const detail = failureText({ op: failedOp, error: e, write: true });
                 const prefix = typeof i18n !== 'undefined' && i18n.getLanguage?.().startsWith('en')
@@ -4754,7 +4691,7 @@ async function applyFanSettings() {
             } else {
                 reportFailure({ op: failedOp, error: e, write: true });
             }
-            // 失败时仅做只读温度状态刷新，绝不覆盖用户未提交表单草稿（不额外重拉 fan.config，不确定调速字段由 uncertainLimitFields 保护）
+            // 刷新运行态，保留表单和未完成步骤。
             void refreshFans();
             if (fanCurveModalCurrent(owner) && !owner.bindingLoading) {
                 void loadTempSourceStatus(owner, { readoutOnly: true });
@@ -4832,29 +4769,6 @@ function getActiveTempBindings(owner = fanCurveModalOwner) {
         return owner.draftBindings;
     }
     return [];
-}
-
-function syncOwnerBindingDirty(owner = fanCurveModalOwner) {
-    if (!owner || owner.kind !== 'settings') return;
-    const list = owner.draftBindings || [];
-    // 新编辑替代旧绑定待办；删除全部变量立即撤销旧 pendingSelect
-    owner.pendingBind = null;
-    if (list.length === 0) {
-        owner.pendingSelect = false;
-    }
-    const check = validateRawTempBindings(list);
-    const baselineSig = owner.bindingLoaded ? owner.serverBindingsSig : owner.initialDraftSig;
-    if (check.ok && baselineSig !== null && check.sig === baselineSig && !owner.pendingBindUnpersisted) {
-        owner.bindingsDirty = false;
-    } else if (!owner.bindingLoaded && list.length === 0 && !owner.initialDraftNonEmpty) {
-        // 未确认设备真实绑定且初始草稿本为空时，增删临时空行回到空态绝不视作解绑设备
-        owner.bindingsDirty = false;
-    } else {
-        owner.bindingsDirty = true;
-    }
-    if (!check.ok || check.sig !== owner.lastConfirmedBindSig) {
-        owner.pendingSelect = false;
-    }
 }
 
 /**
@@ -4944,7 +4858,6 @@ function addTempVarBinding() {
     }
     const defaultWeight = owner.draftBindings.length === 0 ? 1.0 : 0.5;
     owner.draftBindings.push({ name: '', weight: defaultWeight, weightRaw: String(defaultWeight) });
-    syncOwnerBindingDirty(owner);
     renderTempVarBindings(owner);
 }
 
@@ -4956,7 +4869,6 @@ function removeTempVarBinding(index) {
     if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.bindingLoading || owner.phase === 'writing' || activeFanWritePromise) return;
     if (index >= 0 && index < owner.draftBindings.length) {
         owner.draftBindings.splice(index, 1);
-        syncOwnerBindingDirty(owner);
         renderTempVarBindings(owner);
     }
 }
@@ -4969,7 +4881,6 @@ function updateTempVarName(index, name) {
     if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.bindingLoading || owner.phase === 'writing' || activeFanWritePromise) return;
     if (index >= 0 && index < owner.draftBindings.length) {
         owner.draftBindings[index].name = name;
-        syncOwnerBindingDirty(owner);
         updateWeightedTempFormula(owner);
     }
 }
@@ -4986,7 +4897,6 @@ function updateTempVarWeight(index, weight) {
         if (Number.isFinite(parsed)) {
             owner.draftBindings[index].weight = Math.max(0, Math.min(1, parsed));
         }
-        syncOwnerBindingDirty(owner);
         updateWeightedTempFormula(owner);
     }
 }
@@ -5184,7 +5094,6 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = 
         clearTimeout(owner.bindingLoadingTimer);
         owner.bindingLoadingTimer = null;
         owner.bindingLoading = true;
-        owner.bindingError = false;
         owner.bindingLoadingTimer = setTimeout(() => {
             if (fanCurveReadCurrent(owner, 'bindingRequest', request) && owner.bindingLoading && hintEl) {
                 hintEl.textContent = t('modalSettings.loading');
@@ -5347,13 +5256,12 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = 
             owner.bindingLoaded = true;
             if (!readoutOnly) {
                 owner.draftBindings = cloneConfirmedTempBindings();
-                owner.initialDraftSig = owner.serverBindingsSig;
-                owner.initialDraftNonEmpty = owner.draftBindings.length > 0;
-                owner.bindingsDirty = false;
-                owner.pendingBind = null;
-                owner.pendingBindUnpersisted = false;
-                owner.unbindPersistenceUncertain = false;
+                owner.editBindingsSig = owner.serverBindingsSig;
+                owner.failedBinding = null;
                 owner.pendingSelect = false;
+            } else if (owner.failedBinding?.variables.length === 0 && hintEl) {
+                hintEl.textContent = t(serverList.length ? 'fanPage.unbindRetry' : 'fanPage.unbindPersistenceUncertain');
+                hintEl.style.display = 'inline';
             }
         }
     } else {
@@ -5364,10 +5272,9 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = 
     if (!fanCurveReadCurrent(owner, reqKey, request)) return;
     if (readoutOnly) return;
 
-    owner.bindingError = readFailed;
     owner.bindingLoading = false;
     if (hintEl) {
-        if (owner.bindingError) {
+        if (readFailed) {
             hintEl.textContent = t('modalSettings.bindingDraft');
             hintEl.style.display = 'inline';
         } else {
@@ -5472,7 +5379,8 @@ async function readFanConfigForFile(id) {
     return data;
 }
 
-async function exportFanCurveConfig() {
+async function exportFanCurveConfig(requestedFanId = FAN_PRIMARY_ID) {
+    if (!isPrimaryFanId(requestedFanId)) return;
     const owner = fanCurveModalOwner;
     if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || !canExportFanConfig(owner)) return;
     const fanId = owner.fanId;
@@ -5487,6 +5395,7 @@ async function exportFanCurveConfig() {
 }
 
 async function writeFanConfigBackup(fanId) {
+    if (!isPrimaryFanId(fanId)) throw pageFailure('invalid_request');
     let device;
     try {
         device = await readFanConfigForFile(fanId);
