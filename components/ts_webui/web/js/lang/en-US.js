@@ -3110,6 +3110,8 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         tempSourceHelpFoot: 'For a single variable, keep weight at 1. When combining multiple variables, keep weights summing to 1.0. Changes are applied together when you click Save Settings.',
         incompleteVarBinding: 'Select a variable for every added row, or remove empty rows',
         invalidWeightError: 'Enter a valid weight number between 0 and 1',
+        checkBindings: 'Binding not confirmed. Reopen Fan Settings and check the temperature source before continuing.',
+        unbindRetry: 'Temperature variables are still bound. Click Save Settings again to remove them.',
         unbindPersistenceUncertain: 'Temperature binding may have been cleared at runtime, but flash persistence is unconfirmed; the previous binding may return after reboot.',
         subFixed: 'Fixed Speed',
         subCurve: 'Custom Curve',

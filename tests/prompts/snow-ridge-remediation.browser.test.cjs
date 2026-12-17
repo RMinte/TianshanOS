@@ -63,6 +63,24 @@ test('Group 1: fan settings truth table, field-level limits, P1-01 empty-draft a
         assert.deepEqual(await page.evaluate(() => __t1.writes), [{ endpoint: 'fan.limits', params: { id: 0, min_duty: 33 } }]);
         assert.deepEqual(await page.evaluate(() => __t1.bound), [{ name: 'cpu_temp', weight: 1 }]);
 
+        // A readout after a failed limits write can discover a binding never shown in this form.
+        await page.evaluate(() => {
+            __t1.writes = [];
+            __t1.pwmFailOnce = true;
+            showFanSettingsModal();
+        });
+        await page.locator('.fan-add-var-btn:enabled').waitFor();
+        await page.evaluate(() => { __t1.bindQueryFails = false; });
+        await page.locator('#fan-settings-min-duty').fill('34');
+        await page.locator('#fan-settings-save-btn').click();
+        await page.waitForFunction(() => fanCurveModalOwner.bindingLoaded);
+        await page.locator('.fan-add-var-btn').click();
+        await page.locator('#temp-var-bindings-container button[onclick^="removeTempVarBinding"]').last().click();
+        await page.locator('#fan-settings-save-btn').click();
+        await page.locator('#fan-settings-modal').waitFor({state:'detached'});
+        assert.deepEqual(await page.evaluate(() => __t1.writes.map(w => w.endpoint)), ['fan.limits', 'fan.limits']);
+        assert.deepEqual(await page.evaluate(() => __t1.bound), [{name:'cpu_temp',weight:1}]);
+
         // 1) Normal load: no-op save AND edit-then-revert save both send ZERO writes
         await page.evaluate(() => { __t1.writes = []; __t1.bindQueryFails = false; __t1.serverLimits.min_duty = 20; showFanSettingsModal(0); });
         await page.locator('#fan-settings-save-btn:enabled').waitFor();
@@ -146,7 +164,11 @@ test('Group 2: partial success retry, standalone temp.select retry, P1-02 unbind
                 if (endpoint === 'fan.config') return { code: 0, data: { id: 0, min_duty: 20, max_duty: 100, hysteresis: 3, min_interval: 2000, curve: [{ temp: 30, duty: 20 }, { temp: 70, duty: 100 }] } };
                 if (endpoint === 'fan.limits') {
                     __t2.writes.push({ endpoint, params: structuredClone(params) });
-                    if (__t2.failLimitsOnce) { __t2.failLimitsOnce = false; return { code: 7, error: 'limits_failed', data: { applied: true, persisted: false } }; }
+                    if (__t2.failLimitsOnce) {
+                        __t2.failLimitsOnce = false;
+                        return { code: 7, error: 'limits_failed', data: { applied: true, persisted: false } };
+                    }
+                    if (__t2.runtimeOnly) return { code: 0, data: { applied: true, persisted: false } };
                     return { code: 0, data: { applied: true, persisted: true, ...params } };
                 }
                 if (endpoint === 'temp.status') return { code: 0, data: { temperature_c: 45, valid: true } };
@@ -155,6 +177,10 @@ test('Group 2: partial success retry, standalone temp.select retry, P1-02 unbind
                     if (params && Object.prototype.hasOwnProperty.call(params, 'variables')) {
                         __t2.writes.push({ endpoint, params: structuredClone(params) });
                         if (params.variables.length === 0) {
+                            if (__t2.dropUnbind) {
+                                __t2.dropUnbind = false;
+                                throw new Error('not delivered');
+                            }
                             const wasBound = __t2.runtimeBound.length > 0;
                             __t2.runtimeBound = [];
                             if (!wasBound) return { code: 0, data: { bound_variables: [] } }; // real C ts_temp_unbind_variable quirk!
@@ -164,8 +190,17 @@ test('Group 2: partial success retry, standalone temp.select retry, P1-02 unbind
                         }
                         if (__t2.failBindOnce) { __t2.failBindOnce = false; return { code: 9, error: 'bind_failed' }; }
                         __t2.runtimeBound = structuredClone(params.variables);
+                        if (__t2.failAfterApply) {
+                            __t2.failAfterApply = false;
+                            __t2.holdRead = true;
+                            return {code:7, error:'Failed to bind variables'};
+                        }
                         __t2.nvsBound = structuredClone(params.variables);
                         return { code: 0, data: { bound_variables: __t2.runtimeBound } };
+                    }
+                    if (__t2.holdRead) {
+                        __t2.holdRead = false;
+                        await new Promise(resolve => { __t2.resumeRead = resolve; });
                     }
                     return { code: 0, data: { bound_variables: __t2.runtimeBound.map(b => ({ ...b, valid: true, value: 45 })), weighted_temp_c: 45 } };
                 }
@@ -210,7 +245,65 @@ test('Group 2: partial success retry, standalone temp.select retry, P1-02 unbind
         const p203Toast = await page.evaluate(() => document.getElementById('toast')?.textContent || '');
         assert.equal(p203Toast.includes('解除温度变量绑定'), false, `Unexpected unbind toast on limits failure: ${p203Toast}`);
         assert.deepEqual(await page.evaluate(() => __t2.writes.map(w => w.endpoint)), ['fan.limits']);
-        await page.evaluate(() => closeFanCurveModal());
+        // A success code with persisted:false must also stop before the unbind.
+        await page.evaluate(() => { __t2.runtimeOnly = true; });
+        await page.locator('#fan-settings-save-btn').click();
+        await page.locator('#fan-settings-save-btn:enabled').waitFor();
+        assert.deepEqual(await page.evaluate(() => __t2.writes.map(w => w.endpoint)), ['fan.limits', 'fan.limits']);
+        await page.evaluate(() => { __t2.runtimeOnly = false; closeFanCurveModal(); });
+
+        // Runtime changes before NVS fails. Restore the old value while the readout is delayed.
+        await page.evaluate(() => {
+            __t2.writes = [];
+            __t2.failAfterApply = true;
+            clearAllToasts();
+            showFanSettingsModal();
+        });
+        const select = page.locator('#temp-var-bindings-container select');
+        const save = page.locator('#fan-settings-save-btn');
+        await select.selectOption('cpu_temp');
+        await save.click();
+        await page.waitForFunction(() => !!__t2.resumeRead);
+        await select.selectOption('gpu_temp');
+        await page.evaluate(() => __t2.resumeRead());
+        await page.waitForFunction(() => fanConfirmedBindings[0]?.name === 'cpu_temp');
+        assert.equal(await select.inputValue(), 'gpu_temp');
+        await save.click();
+        await page.locator('#fan-settings-modal').waitFor({state:'detached'});
+        assert.deepEqual(await page.evaluate(() => __t2.writes.map(w => w.params.variables?.[0].name ?? w.endpoint)),
+            ['cpu_temp', 'gpu_temp', 'temp.select']);
+        assert.deepEqual(await page.evaluate(() => __t2.runtimeBound), [{name:'gpu_temp',weight:1}]);
+
+        // A failed bind with no runtime change followed by Undo must not switch temperature sources.
+        await page.evaluate(() => {
+            __t2.writes = [];
+            __t2.failBindOnce = true;
+            clearAllToasts();
+            showFanSettingsModal();
+        });
+        await select.selectOption('cpu_temp');
+        await save.click();
+        await page.waitForFunction(() => __t2.writes.length && fanCurveModalOwner.serverBindingsSig?.includes('gpu_temp'));
+        await select.selectOption('gpu_temp');
+        await save.click();
+        await page.locator('#fan-settings-modal').waitFor({state:'detached'});
+        assert.deepEqual(await page.evaluate(() => __t2.writes.map(w => w.endpoint)), ['temp.bind']);
+
+        // Only a positive readback allows retry of an unbind that never reached the device.
+        await page.evaluate(() => {
+            __t2.writes = [];
+            __t2.dropUnbind = true;
+            clearAllToasts();
+            showFanSettingsModal();
+        });
+        await page.locator('#temp-var-bindings-container button[onclick^="removeTempVarBinding"]').click();
+        await save.click();
+        await page.waitForFunction(() => document.querySelector('#temp-source-hint').textContent === t('fanPage.unbindRetry'));
+        assert.equal(await page.evaluate(() => __t2.writes.length), 1);
+        await save.click();
+        await page.locator('#fan-settings-modal').waitFor({state:'detached'});
+        assert.deepEqual(await page.evaluate(() => __t2.writes.map(w => w.params.variables)), [[], []]);
+        assert.deepEqual(await page.evaluate(() => __t2.nvsBound), []);
 
         // P1-02: Unbind NVS failure -> explicit persistence warning, 2nd Save MUST NOT replay [] or close with fake Saved!
         await page.evaluate(() => {
@@ -277,10 +370,28 @@ test('Group 3: cross-modal write gate rejection wakeup, frozen snapshot isolatio
         await page.locator('#fan-settings-min-duty').fill('33');
         await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').click();
         await page.locator('#temp-var-bindings-container select').selectOption('cpu_temp');
-        // Start save A, mutate draftBindings (snapshot isolation), close A and open C
+        // Resolve the limits request so the second step actually consumes the frozen snapshot.
+        await page.evaluate(() => {
+            __t3.saving = applyFanSettings();
+            fanCurveModalOwner.draftBindings[0].name = 'gpu_temp';
+        });
+        await page.waitForFunction(() => !!__t3.limitsDeferred);
+        await page.evaluate(async () => {
+            __t3.limitsDeferred.res({code:0,data:{applied:true,persisted:true,min_duty:33}});
+            await __t3.saving;
+        });
+        assert.deepEqual(await page.evaluate(() => __t3.writes[1]), {
+            endpoint:'temp.bind', params:{variables:[{name:'cpu_temp',weight:1}]}
+        });
+        await page.evaluate(() => {
+            __t3.configReads = 0;
+            __t3.limitsDeferred = null;
+            showFanSettingsModal();
+        });
+        await page.locator('#fan-settings-min-duty').fill('35');
+        // A separate rejected write must wake the new owner too.
         await page.evaluate(() => {
             __t3.savingA = applyFanSettings();
-            fanCurveModalOwner.draftBindings[0].name = 'gpu_temp';
         });
         await page.waitForFunction(() => !!__t3.limitsDeferred);
         await page.evaluate(() => { closeFanCurveModal(); showFanSettingsModal(0); });
@@ -395,16 +506,28 @@ test('Group 5: Fan 0 full-boundary guard (P2-06), C-layer weight & Nit-01 (no Na
             await setFanSpeed(1, 50);
             await setFanMode(1, 'auto');
             await showFanSettingsModal(1);
-            await applyFanCurve(2);
             try { await writeFanMode(1, 'manual'); } catch { __t5.modeRejected = true; }
         });
         assert.equal(await page.evaluate(() => __t5.modeRejected), true);
         assert.equal(await page.locator('#fans-grid .fan-card').count(), 0);
         assert.equal(await page.evaluate(() => __t5.writes.length), 0);
 
+        // Check explicit IDs with a ready owner. A missing owner would mask an absent ID guard.
+        await page.evaluate(() => showFanCurveModal(0));
+        await page.locator('#fan-curve-save-btn:enabled').waitFor();
+        await page.evaluate(async () => { await applyFanCurve(2); closeFanCurveModal(); });
+        assert.deepEqual(await page.evaluate(() => __t5.writes), []);
+
         // Weight boundary + Nit-01 invalid weight must NOT show NaN
         await page.evaluate(() => { clearAllToasts(); showFanSettingsModal(0); });
         await page.locator('#fan-settings-save-btn:enabled').waitFor();
+        await page.locator('#fan-export-btn:enabled').waitFor();
+        await page.evaluate(async () => {
+            api.fileUpload = async path => { __t5.writes.push({ path }); };
+            await exportFanCurveConfig(1);
+        });
+        assert.deepEqual(await page.evaluate(() => __t5.writes), []);
+
         await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').click();
         await page.locator('#temp-var-bindings-container select').nth(0).selectOption('cpu_temp');
         await page.evaluate(() => updateTempVarWeight(0, 'abc'));
@@ -472,8 +595,7 @@ test('Group 6: CPU smoother strict parsing, P2-04 empty-cores transition, real W
             // Real WS disconnect callback (wired in setupWebSocket) clears internal cache while keeping DOM last frame
             updateCpuInfo({ total_usage: 65, cores: [{ id: 2, usage: 65 }] });
             const domBeforeWsClose = document.getElementById('cpu-avg').textContent;
-            if (ws && typeof ws.onDisconnect === 'function') ws.onDisconnect();
-            else resetCpuSmoother();
+            ws.onDisconnect();
             const afterDisconnectDom = document.getElementById('cpu-avg').textContent;
             const cacheCleared = cpuSmoothState.total === null && cpuSmoothState.cores.size === 0;
             updateCpuInfo({ total_usage: 12, cores: [{ id: 2, usage: 12 }] });
@@ -507,13 +629,33 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
         });
         assert.deepEqual(pwrMetrics, { text: '140.0 W', fits: true, lbl: 'PD Power' });
 
-        // 2) Touch ⓘ click toggle -> check real popover opacity
-        await page.locator('#sys-compile').click();
-        await page.waitForTimeout(220);
-        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#sys-compile .sys-info-pop')).opacity), '1');
-        await page.locator('#sys-compile').click();
-        await page.waitForTimeout(220);
-        assert.equal(await page.evaluate(() => document.getElementById('sys-compile').classList.contains('is-open')), false);
+        // 2) Exercise the no-hover media query in a touch context.
+        const touch = await kit.open('en-US', undefined, {hasTouch:true, viewport:{width:390, height:844}});
+        try {
+            const mobile = touch.page;
+            await mobile.emulateMedia({reducedMotion:'reduce'});
+            await mobile.evaluate(async () => {
+                await loadSystemPage();
+                updateSystemInfo({app:{version:'0.7.1-snow-ridge-long-version-abcdef1234'}, uptime_ms:9000000});
+            });
+            assert.ok(await mobile.evaluate(() => matchMedia('(hover:none)').matches));
+            for (const [id, open] of [['sys-compile',true],['sys-compile',false],['sys-compile',true],['sys-uptime',false]]) {
+                await mobile.locator('#' + id).tap();
+                await mobile.waitForFunction(visible => {
+                    const opacity = Number(getComputedStyle(document.querySelector('.sys-info-pop')).opacity);
+                    return visible ? opacity > 0.99 : opacity < 0.01;
+                }, open);
+            }
+            const reachesEnd = await mobile.locator('#sys-version-wrap').evaluate(el => {
+                el.scrollLeft = el.scrollWidth;
+                return getComputedStyle(el).overflowX === 'auto' && el.scrollLeft > 0 &&
+                    el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+            });
+            assert.ok(reachesEnd);
+            assert.deepEqual(touch.errors, []);
+        } finally {
+            await touch.close();
+        }
 
         // 3) Dark mode .btn.quiet:focus-visible
         await page.evaluate(() => { document.documentElement.setAttribute('data-theme', 'dark'); });
@@ -531,13 +673,18 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
             api.ledList = async () => ({ code: 0, data: { devices: [{ name: 'touch', description: 'WS2812×1', brightness: 128, current: { on: true, color: { r: 255, g: 0, b: 0 } } }] } });
             await refreshSystemLeds();
         });
-        await page.locator('.led-device-card .sl.hue input').focus();
-        await page.locator('.led-device-card .sl.sat').hover();
-        await page.waitForTimeout(300);
-        assert.deepEqual(await page.evaluate(() => [
-            getComputedStyle(document.querySelector('.led-device-card .sl.hue'), '::before').opacity,
-            getComputedStyle(document.querySelector('.led-device-card .sl.sat'), '::before').opacity
-        ]), ['1', '0']);
+        async function checkSliders(root) {
+            const hue = page.locator(root + ' .sl.hue input');
+            await hue.scrollIntoViewIfNeeded();
+            await hue.focus();
+            assert.ok(await hue.evaluate(el => el.matches(':focus-visible')));
+            await page.locator(root + ' .sl.sat input').hover();
+            await page.waitForFunction(root => {
+                const opacity = cls => Number(getComputedStyle(document.querySelector(root + ' .sl.' + cls), '::before').opacity);
+                return opacity('hue') > 0.99 && opacity('sat') < 0.01;
+            }, root);
+        }
+        await checkSliders('.led-device-card');
 
         await page.evaluate(async () => {
             showAddActionModal();
@@ -547,33 +694,26 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
             await loadLedDevicesForAction();
             updateActionLedTypeFields();
         });
-        await page.locator('#action-led-params .sl.hue input').focus();
-        await page.locator('#action-led-params .sl.sat').hover();
-        await page.waitForTimeout(300);
-        assert.deepEqual(await page.evaluate(() => [
-            getComputedStyle(document.querySelector('#action-led-params .sl.hue'), '::before').opacity,
-            getComputedStyle(document.querySelector('#action-led-params .sl.sat'), '::before').opacity
-        ]), ['1', '0']);
+        await checkSliders('#action-led-params');
         await page.evaluate(() => document.getElementById('action-modal')?.remove());
 
-        // 5) Reduced-motion firmware version scroll + ResizeObserver incremental cleanup
-        await page.emulateMedia({ reducedMotion: 'reduce' });
-        assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('sys-version-wrap')).overflowX), 'auto');
-        await page.emulateMedia({ reducedMotion: 'no-preference' });
-
-        const roMetrics = await page.evaluate(() => {
-            updateFanInfo({ fans: [{ id: 0, duty: 40, duty_valid: true, enabled: true, mode: 'auto', rpm: 1800, temp: 44.0, temp_valid: true }], temp: { effective: 44.0, valid: true } });
-            const firstPlot = document.querySelector('#fans-grid .fan-plot');
-            const firstSize = observedFanPlots.size;
-            const container = document.getElementById('fans-grid');
-            firstPlot.outerHTML = '<div class="fan-plot"><svg viewBox="0 0 100 50"></svg></div>';
-            ensureFanPlotResizeObserver(container);
-            const secondPlot = document.querySelector('#fans-grid .fan-plot');
-            const afterSwap = { firstSize, secondSize: observedFanPlots.size, hasOld: observedFanPlots.has(firstPlot), hasNew: observedFanPlots.has(secondPlot) };
-            disposeFanPanel();
-            return { ...afterSwap, afterDispose: observedFanPlots.size };
+        // Let the production TTI timer replace the plot, then resize without calling the observer helper.
+        await page.evaluate(() => {
+            updateFanInfo({temperature:44, temp_valid:true, fans:[{id:0, duty:40, duty_valid:true, enabled:true,
+                mode:'auto', tti_capable:true, tti_enabled:true, tti_state:'active', tti_target_duty:70,
+                horizon_age_s:14, tti_horizon:[[20,47,55],[60,50,70]]}]});
+            window.firstPlot = document.querySelector('.fan-plot[data-chart-kind="tti"]');
         });
-        assert.deepEqual(roMetrics, { firstSize: 1, secondSize: 1, hasOld: false, hasNew: true, afterDispose: 0 });
+        await page.locator('.fan-plot[data-chart-kind="measured"]').waitFor();
+        assert.equal(await page.evaluate(() => firstPlot && !firstPlot.isConnected && !observedFanPlots.has(firstPlot)), true);
+        await page.setViewportSize({width:390,height:800});
+        await page.waitForFunction(() => {
+            const svg = document.querySelector('.fan-plot svg');
+            return svg && observedFanPlots.has(svg.parentNode) && svg.clientWidth > 0 &&
+                Math.abs(svg.viewBox.baseVal.width - svg.clientWidth) < 2 &&
+                Math.abs(svg.viewBox.baseVal.height - svg.clientHeight) < 2;
+        });
+        assert.equal(await page.evaluate(() => { disposeFanPanel(); return observedFanPlots.size; }), 0);
 
         // 6) P2-05: Strict non-overlap (prev.bottom <= next.top) + footer button hit-test in 1280x720, 667x375, and 390x640 with 3 long toasts!
         await page.evaluate(async () => {

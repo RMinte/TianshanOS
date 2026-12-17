@@ -3071,6 +3071,8 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         tempSourceHelpFoot: '若仅绑定单个变量，权重保持 1 即可；绑定多个变量时，建议各权重总和为 1.0。修改温控源后点击底部「保存设置」一并生效。',
         incompleteVarBinding: '请为已添加的温控变量选择变量名，或删除空白行',
         invalidWeightError: '请输入 0–1 之间的有效权重数值',
+        checkBindings: '绑定结果未确认。请重新打开风扇设置，核对当前温控源后再操作。',
+        unbindRetry: '设备仍有温控变量绑定。确认要解绑，请再次点击“保存设置”。',
         unbindPersistenceUncertain: '温度绑定可能已在运行中解除，但闪存持久化未确认，设备重启后可能恢复原绑定。',
         subFixed: '固定转速',
         subCurve: '自定义曲线',
