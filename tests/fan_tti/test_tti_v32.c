@@ -850,6 +850,7 @@ static void test_F4_brief_gap_hal_retry_and_params(void) {
 static void check_power_cooling(void)
 {
     fan_instance_t *f = &s_fans[0];
+    ts_fan_status_t st;
     for (int during = 0; during < 2; ++during) {
         reset_env(30, 40);
         ts_fan_tti_set_license_provider(NULL);
@@ -858,6 +859,7 @@ static void check_power_cooling(void)
         step_1s(12000, 96, true);
         if (!during) assert(ts_fan_set_power_forced_off(0, true) == ESP_OK);
         assert(f->guard_active);
+        assert(ts_fan_get_status(0, &st) == ESP_OK && !st.temp_stale && st.temp == 960);
         int64_t consumed = f->auto_reports_ms[0];
         unsigned history = f->temp_history_next;
         for (int t = 13000; t < 43000; t += 1000) {
@@ -869,6 +871,7 @@ static void check_power_cooling(void)
         step_1s(43000, 45, true);
         assert(!f->guard_active && !host_pwm_raw);
         assert(f->control_temperature == 450 && f->auto_input_ms == 43000);
+        assert(ts_fan_get_status(0, &st) == ESP_OK && !st.temp_stale && st.temp == 450);
         assert(f->auto_reports_ms[0] == consumed && f->temp_history_next == history);
         assert(ts_fan_set_power_forced_off(0, false) == ESP_OK && !host_pwm_raw);
         step_1s(44000, 45, false);
@@ -900,6 +903,7 @@ static void check_power_cooling(void)
     host_var_set_float("gpu.tj", 96, 12000);
     step_1s(12000, 20, true);
     assert(f->guard_active && f->control_temperature == 770 && f->guard_temperature == 960);
+    assert(ts_fan_get_status(0, &st) == ESP_OK && st.temp == 770 && st.guard_temp == 960);
     for (int t = 13000; t <= 45000; t += 1000) {
         if (t < 18000 || t >= 28000) host_var_set_float("gpu.tj", 40, t);
         step_1s(t, 20, true);

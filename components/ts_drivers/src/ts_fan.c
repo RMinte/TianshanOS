@@ -774,7 +774,10 @@ static void fan_observe_temp_locked(fan_instance_t *fan, const ts_temp_auto_samp
      * that reach apply_adaptive_auto, including the first one after resume. */
     if (valid && kind == FAN_OBS_TICK && fan->mode == TS_FAN_MODE_AUTO && guard_report) {
         memcpy(fan->guard_reports_ms, sample->reports_ms, sizeof(fan->guard_reports_ms));
-        if (fan->power_forced_off) fan->control_temperature = sample->value;
+        if (fan->power_forced_off) {
+            fan->temperature = sample->value;
+            fan->control_temperature = sample->value;
+        }
     }
     if (kind != FAN_OBS_COMMAND) {
         if (valid) {
