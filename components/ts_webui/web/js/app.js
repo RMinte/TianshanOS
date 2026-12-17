@@ -1437,18 +1437,56 @@ async function loadSystemPage() {
 
             const data = msg.data;
 
-            // 分发到各个更新函数
-            if (data.info) updateSystemInfo(data.info);
-            if (data.memory) updateMemoryInfo(data.memory);
-            if (data.cpu) updateCpuInfo(data.cpu);
-            if (data.network) updateNetworkInfo(data.network);
-            if (data.power) updatePowerInfo(data.power);
-            updateFanInfo(data.fan, true);
-            if (data.services) updateServiceList(data.services);
+            // 分发到各个更新函数（单模块异常隔离，避免阻断同帧其余遥测刷新）
+            const safeUpdate = (label, fn) => {
+                try { fn(); } catch (err) { console.error(`[System Page] ${label} update failed:`, err); }
+            };
+            if (data.info) safeUpdate('info', () => updateSystemInfo(data.info));
+            if (data.memory) safeUpdate('memory', () => updateMemoryInfo(data.memory));
+            if (data.cpu) safeUpdate('cpu', () => updateCpuInfo(data.cpu));
+            if (data.network) safeUpdate('network', () => updateNetworkInfo(data.network));
+            if (data.power) safeUpdate('power', () => updatePowerInfo(data.power));
+            safeUpdate('fan', () => updateFanInfo(data.fan, true));
+            if (data.services) safeUpdate('services', () => updateServiceList(data.services));
         };
         const manager = subscriptionManager;
         manager.subscribe('system.dashboard', dashboardCallback, {interval: 1000});
         if (typeof router !== 'undefined') router.navigation?.onDispose(() => manager.unsubscribe('system.dashboard', dashboardCallback));
+    }
+
+    // 触摸端 ⓘ 启动时间提示：支持点击开关、点击外部或按 Escape 收起（不依赖纯 hover）
+    const bootTipEl = document.getElementById('sys-compile');
+    if (bootTipEl && typeof document !== 'undefined') {
+        const closeBootTip = (blur = false) => {
+            bootTipEl.classList.remove('is-open');
+            bootTipEl.setAttribute('aria-expanded', 'false');
+            if (blur && document.activeElement === bootTipEl) bootTipEl.blur();
+        };
+        const onBootTipClick = (e) => {
+            e.stopPropagation();
+            const open = !bootTipEl.classList.contains('is-open');
+            bootTipEl.classList.toggle('is-open', open);
+            bootTipEl.setAttribute('aria-expanded', open ? 'true' : 'false');
+            if (!open) bootTipEl.blur();
+        };
+        const onDocClick = (e) => {
+            if (!bootTipEl.contains(e.target)) closeBootTip(false);
+        };
+        const onDocKeydown = (e) => {
+            if (e.key === 'Escape' && (bootTipEl.classList.contains('is-open') || document.activeElement === bootTipEl)) {
+                closeBootTip(true);
+            }
+        };
+        bootTipEl.addEventListener('click', onBootTipClick);
+        document.addEventListener('click', onDocClick);
+        document.addEventListener('keydown', onDocKeydown);
+        if (typeof router !== 'undefined') {
+            router.navigation?.onDispose(() => {
+                bootTipEl.removeEventListener('click', onBootTipClick);
+                document.removeEventListener('click', onDocClick);
+                document.removeEventListener('keydown', onDocKeydown);
+            });
+        }
     }
 
     // 启动浏览器本地时间更新定时器
@@ -1544,12 +1582,7 @@ async function refreshSystemPageOnce() {
         if (powerStatus.data) {
             updatePowerInfo(powerStatus.data);
         }
-        const protStatus = await api.powerProtectionStatus();
-        if (!pageCurrent()) return;
-        if (protStatus.data) {
-            const running = protStatus.data.running;
-            updateProtectionUI(running);
-        }
+        await fetchProtectionStatus();
     } catch (e) {
         if (!pageCurrent()) return;
         document.getElementById('voltage').textContent = '-';
@@ -1642,58 +1675,141 @@ function updateUsbMuxButton() {
 }
 
 /**
- * 更新保护状态 UI（关机设置弹窗内的保护总开关）
+ * 电压保护四态权威状态机（unknown / uninitialized / on / off）+ 电源写操作统一互斥门禁
  */
-let lastProtectionRunning = false;
-let protectionToggleSeq = 0;
-function updateProtectionUI(running) {
-    lastProtectionRunning = !!running;
+const powerProtectionState = {
+    status: 'unknown',
+    writing: false,
+    writeEpoch: 0,
+    readSeq: 0,
+    activeWritePromise: null
+};
+
+function renderProtectionSwitchState(owner = shutdownSettingsOwner) {
     const sw = document.getElementById('protection-toggle');
-    if (sw) {
-        sw.classList.toggle('on', lastProtectionRunning);
-        sw.setAttribute('aria-checked', lastProtectionRunning ? 'true' : 'false');
+    if (!sw) return;
+    const isOn = powerProtectionState.status === 'on';
+    const actionable = powerProtectionState.status === 'on' || powerProtectionState.status === 'off';
+    const modalBusy = Boolean(owner && shutdownSettingsCurrent(owner) && (owner.phase === 'waiting' || owner.phase === 'writing'));
+    sw.classList.toggle('on', isOn);
+    sw.setAttribute('aria-checked', isOn ? 'true' : 'false');
+    sw.setAttribute('aria-busy', (powerProtectionState.writing || powerProtectionState.status === 'unknown') ? 'true' : 'false');
+    sw.disabled = !actionable || powerProtectionState.writing || modalBusy;
+}
+
+function updateProtectionUI(running, initialized = true) {
+    if (initialized === false) {
+        powerProtectionState.status = 'uninitialized';
+    } else if (typeof running === 'boolean') {
+        powerProtectionState.status = running ? 'on' : 'off';
+    } else {
+        powerProtectionState.status = 'unknown';
+    }
+    renderProtectionSwitchState();
+}
+
+async function runPowerWriteGate(fn) {
+    if (powerProtectionState.activeWritePromise || powerProtectionState.writing) {
+        return { gated: true, result: undefined };
+    }
+    let releaseGate;
+    const gate = new Promise(resolve => { releaseGate = resolve; });
+    powerProtectionState.activeWritePromise = gate;
+    powerProtectionState.writing = true;
+    powerProtectionState.writeEpoch += 1;
+    if (shutdownSettingsOwner && shutdownSettingsCurrent(shutdownSettingsOwner)) {
+        updateShutdownSettingsControls(shutdownSettingsOwner);
+    } else {
+        renderProtectionSwitchState();
+    }
+    try {
+        return { gated: false, result: await fn() };
+    } finally {
+        powerProtectionState.writeEpoch += 1;
+        powerProtectionState.writing = false;
+        if (powerProtectionState.activeWritePromise === gate) {
+            powerProtectionState.activeWritePromise = null;
+        }
+        releaseGate();
+        if (shutdownSettingsOwner && shutdownSettingsCurrent(shutdownSettingsOwner)) {
+            updateShutdownSettingsControls(shutdownSettingsOwner);
+        } else {
+            renderProtectionSwitchState();
+        }
     }
 }
 
-/**
- * 切换电压保护状态
- */
-async function toggleProtection() {
-    ++protectionToggleSeq;
-    const icon = document.getElementById('protection-toggle');
-
-    // 获取当前状态
-    let currentRunning = false;
+async function fetchProtectionStatus({ modalOwner = null } = {}) {
+    if (powerProtectionState.writing) return false;
+    const startEpoch = powerProtectionState.writeEpoch;
+    const seq = ++powerProtectionState.readSeq;
     try {
-        const protStatus = await api.powerProtectionStatus();
-        currentRunning = protStatus.data?.running || false;
-    } catch (e) {
-        console.error('Failed to get protection status:', e);
-    }
-
-    const newState = !currentRunning;
-
-    // 临时禁用图标防止重复点击
-    if (icon) icon.style.pointerEvents = 'none';
-
-    try {
-        const result = await api.powerProtectionSet({ enable: newState });
-
-        if (result.code === 0) {
-            const isRunning = result.data?.running ?? newState;
-            updateProtectionUI(isRunning);
-            showToast(isRunning ? t('system.protectionEnabled') : t('system.protectionDisabled'), isRunning ? 'success' : 'warning');
+        const res = await api.powerProtectionStatus();
+        if (powerProtectionState.writing || powerProtectionState.writeEpoch !== startEpoch || powerProtectionState.readSeq !== seq) {
+            return false;
+        }
+        if (modalOwner && !shutdownSettingsCurrent(modalOwner)) {
+            // 弹窗已关闭但本次读取结果仍是最新的设备状态，允许更新状态机（不碰旧 DOM）
+        }
+        if (res && res.code === 0 && res.data) {
+            if (res.data.initialized === false) {
+                powerProtectionState.status = 'uninitialized';
+            } else if (typeof res.data.running === 'boolean') {
+                powerProtectionState.status = res.data.running ? 'on' : 'off';
+            } else {
+                powerProtectionState.status = 'unknown';
+            }
         } else {
-            // 恢复原状态
-            updateProtectionUI(currentRunning);
-            reportFailure({ op: 'system.protection', result, write: true });
+            powerProtectionState.status = 'unknown';
         }
     } catch (e) {
-        // 恢复原状态
-        updateProtectionUI(currentRunning);
-        reportFailure({ op: 'system.protection', error: e, write: true });
-    } finally {
-        if (icon) icon.style.pointerEvents = 'auto';
+        if (powerProtectionState.writing || powerProtectionState.writeEpoch !== startEpoch || powerProtectionState.readSeq !== seq) {
+            return false;
+        }
+        powerProtectionState.status = 'unknown';
+    }
+    renderProtectionSwitchState(shutdownSettingsOwner);
+    return true;
+}
+
+/**
+ * 切换电压保护状态（严格按用户点击瞬间可见态下发，绝不先 GET 再反向取反）
+ */
+async function toggleProtection() {
+    const owner = shutdownSettingsOwner;
+    if (powerProtectionState.writing || powerProtectionState.activeWritePromise) return;
+    if (powerProtectionState.status !== 'on' && powerProtectionState.status !== 'off') return;
+    if (owner && shutdownSettingsCurrent(owner) && (owner.phase === 'waiting' || owner.phase === 'writing')) return;
+
+    const targetEnable = powerProtectionState.status !== 'on';
+    let needsReconcile = false;
+
+    await runPowerWriteGate(async () => {
+        try {
+            const result = await api.powerProtectionSet({ enable: targetEnable });
+            if (result && result.code === 0 && result.data?.persisted !== false) {
+                if (result.data?.initialized === false) {
+                    powerProtectionState.status = 'uninitialized';
+                } else {
+                    const isRunning = typeof result.data?.running === 'boolean' ? result.data.running : targetEnable;
+                    powerProtectionState.status = isRunning ? 'on' : 'off';
+                    showToast(isRunning ? t('system.protectionEnabled') : t('system.protectionDisabled'), isRunning ? 'success' : 'warning');
+                }
+            } else {
+                // 失败或持久化未确认时不盲回滚旧状态，切为 unknown 并触发回读对齐真实硬件状态
+                powerProtectionState.status = 'unknown';
+                needsReconcile = true;
+                reportFailure({ op: 'system.protection', result, write: true });
+            }
+        } catch (e) {
+            powerProtectionState.status = 'unknown';
+            needsReconcile = true;
+            reportFailure({ op: 'system.protection', error: e, write: true });
+        }
+    });
+
+    if (needsReconcile) {
+        void fetchProtectionStatus();
     }
 }
 
@@ -1957,7 +2073,9 @@ function updateSystemInfo(data) {
     const bootTip = document.getElementById('sys-compile');
     const bootPop = document.getElementById('sys-compile-pop');
     if (uptimeElem && data.uptime_ms !== undefined) {
-        uptimeElem.textContent = formatUptime(data.uptime_ms);
+        const upText = formatUptime(data.uptime_ms);
+        uptimeElem.textContent = upText;
+        uptimeElem.title = upText;
         const bootStr = formatBootTimestamp(data.uptime_ms);
         if (bootTip) {
             const label = bootStr ? `${t('system.bootTimePrefix')}${bootStr}` : '';
@@ -2031,52 +2149,76 @@ function updateTimeInfo(data) {
 
 // 更新内存信息
 function memPair(used, total) {
-    const mb = total >= 1048576, u = mb ? 1048576 : 1024, d = mb ? 1 : 0;
-    return `${(used / u).toFixed(d)} / ${(total / u).toFixed(d)} ${mb ? 'MB' : 'KB'}`;
+    const safeTotal = Number.isFinite(Number(total)) && Number(total) > 0 ? Number(total) : 0;
+    const safeUsed = Number.isFinite(Number(used)) ? Math.max(0, Number(used)) : 0;
+    const mb = safeTotal >= 1048576, u = mb ? 1048576 : 1024, d = mb ? 1 : 0;
+    return `${(safeUsed / u).toFixed(d)} / ${(safeTotal / u).toFixed(d)} ${mb ? 'MB' : 'KB'}`;
 }
 function updateMemoryInfo(data) {
     if (!data) return;
     const put = (name, total, free) => {
-        const pct = Math.round(((total - free) / total) * 100);
-        document.getElementById(name + '-progress').style.width = pct + '%';
-        document.getElementById(name + '-pct').textContent = pct + '%';
-        document.getElementById(name + '-text').textContent = memPair(total - free, total);
+        const tNum = Number(total);
+        const fNum = Number(free);
+        const validTotal = Number.isFinite(tNum) && tNum > 0;
+        const used = validTotal ? Math.max(0, tNum - (Number.isFinite(fNum) ? fNum : 0)) : 0;
+        const pct = validTotal ? Math.max(0, Math.min(100, Math.round((used / tNum) * 100))) : 0;
+        const barEl = document.getElementById(name + '-progress');
+        if (barEl) {
+            const lvl = pct >= 95 ? 'bad' : pct >= 85 ? 'warn' : '';
+            if (barEl.className !== lvl) barEl.className = lvl;
+            barEl.style.width = pct + '%';
+        }
+        const pctEl = document.getElementById(name + '-pct');
+        if (pctEl) pctEl.textContent = validTotal ? (pct + '%') : '-';
+        const txtEl = document.getElementById(name + '-text');
+        if (txtEl) txtEl.textContent = validTotal ? memPair(used, tNum) : '-';
     };
-    put('heap', data.internal?.total || 1, data.internal?.free || data.free_heap || 0);
-    if (data.psram?.total) put('psram', data.psram.total, data.psram.free || 0);
-    else document.getElementById('psram-text').textContent = typeof t === 'function' ? t('ui.psramUnavailable') : '不可用';
+    const internalTotal = Number(data.internal?.total);
+    const internalFree = data.internal?.free ?? data.free_heap ?? 0;
+    put('heap', Number.isFinite(internalTotal) && internalTotal > 0 ? internalTotal : 0, internalFree);
+    if (Number(data.psram?.total) > 0) put('psram', data.psram.total, data.psram.free || 0);
+    else {
+        const psramTxt = document.getElementById('psram-text');
+        if (psramTxt) psramTxt.textContent = typeof t === 'function' ? t('ui.psramUnavailable') : '不可用';
+    }
 }
 
-// CPU 平滑滤波器（10s 线性时间加权滑窗 + 温和 EMA + 0.7% 死区 + 阈值迟滞）
+// CPU 平滑滤波器（10s 线性时间加权滑窗 + 温和 EMA + 0.7% 死区 + 阈值迟滞 + 通道独立断流冷启动）
 const CPU_SMOOTH_WINDOW_MS = 10000;
 const CPU_SMOOTH_GAP_MS = 12000;
 const CPU_SMOOTH_ALPHA = 0.35;
 const CPU_SMOOTH_DEADBAND = 0.7;
-const cpuSmoothState = { lastTs: 0, total: null, cores: new Map() };
+const cpuSmoothState = { lastTs: 0, coreSig: '', total: null, cores: new Map() };
 
 function resetCpuSmoother() {
     cpuSmoothState.lastTs = 0;
+    cpuSmoothState.coreSig = '';
     cpuSmoothState.total = null;
     cpuSmoothState.cores.clear();
 }
 
-function clampCpuUsage(v) {
-    const n = Number(v);
-    if (!Number.isFinite(n)) return 0;
-    return Math.max(0, Math.min(100, n));
+function parseCpuUsage(v) {
+    if (typeof v === 'number') return Number.isFinite(v) ? Math.max(0, Math.min(100, v)) : null;
+    if (typeof v === 'string' && v.trim() !== '') {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : null;
+    }
+    return null;
 }
 
-function stepCpuChannel(ch, rawVal, now) {
-    const val = clampCpuUsage(rawVal);
-    if (!ch) {
+function stepCpuChannel(ch, val, now) {
+    if (val === null) return ch;
+    if (!ch || (ch.lastValidTs && (now - ch.lastValidTs) > CPU_SMOOTH_GAP_MS)) {
         const rounded = Math.round(val);
         return {
+            lastValidTs: now,
             samples: [{ ts: now, val }],
             ema: val,
             shown: rounded,
             level: rounded > 80 ? 'bad' : (rounded > 50 ? 'warn' : '')
         };
     }
+    ch.lastValidTs = now;
     ch.samples.push({ ts: now, val });
     const cutoff = now - CPU_SMOOTH_WINDOW_MS;
     while (ch.samples.length > 1 && (ch.samples[0].ts < cutoff || ch.samples.length > 24)) {
@@ -2106,7 +2248,7 @@ function stepCpuChannel(ch, rawVal, now) {
     return ch;
 }
 
-// 更新 CPU 信息（原地平滑更新，保留进度条过渡动画）
+// 更新 CPU 信息（严格解析有效数值 + 原地平滑更新，保留进度条过渡动画）
 function updateCpuInfo(data) {
     if (!data || !Array.isArray(data.cores)) {
         console.log('CPU data missing cores:', data);
@@ -2122,12 +2264,42 @@ function updateCpuInfo(data) {
     }
     cpuSmoothState.lastTs = now;
 
-    const coreIds = data.cores.map((core, i) => String(core.id ?? i));
+    // 过滤非对象条目并按核心 ID 去重
+    const seenIds = new Set();
+    const cleanCores = [];
+    for (let i = 0; i < data.cores.length; i++) {
+        const core = data.cores[i];
+        if (!core || typeof core !== 'object') continue;
+        const id = String(core.id ?? i);
+        if (seenIds.has(id)) continue;
+        seenIds.add(id);
+        cleanCores.push({ id, usage: parseCpuUsage(core.usage) });
+    }
+
+    if (cleanCores.length === 0) {
+        cpuSmoothState.cores.clear();
+        cpuSmoothState.coreSig = '';
+        const parsedTotal = parseCpuUsage(data.total_usage);
+        if (parsedTotal !== null) {
+            cpuSmoothState.total = stepCpuChannel(cpuSmoothState.total, parsedTotal, now);
+            const avgEl = document.getElementById('cpu-avg');
+            if (avgEl && cpuSmoothState.total) avgEl.textContent = String(cpuSmoothState.total.shown);
+        }
+        return;
+    }
+
+    const coreIds = cleanCores.map(c => c.id);
     const sig = coreIds.join(',');
+    const sigChanged = cpuSmoothState.coreSig !== '' && cpuSmoothState.coreSig !== sig;
+    cpuSmoothState.coreSig = sig;
+    if (sigChanged) {
+        cpuSmoothState.total = null;
+    }
+
     const existingRows = container.dataset.coreSig === sig
         ? Array.from(container.querySelectorAll(':scope > .meter'))
         : [];
-    const canPatch = existingRows.length === data.cores.length && data.cores.length > 0;
+    const canPatch = existingRows.length === cleanCores.length;
 
     if (!canPatch) {
         const keepIds = new Set(coreIds);
@@ -2136,15 +2308,16 @@ function updateCpuInfo(data) {
         }
     }
 
-    const smoothedCores = data.cores.map((core, i) => {
-        const key = coreIds[i];
-        const ch = stepCpuChannel(cpuSmoothState.cores.get(key) || null, core.usage || 0, now);
-        cpuSmoothState.cores.set(key, ch);
-        return { id: key, ch };
+    const smoothedCores = cleanCores.map(({ id, usage }) => {
+        const prev = cpuSmoothState.cores.get(id) || null;
+        const ch = usage !== null ? stepCpuChannel(prev, usage, now) : prev;
+        if (ch) cpuSmoothState.cores.set(id, ch);
+        return { id, ch };
     });
 
     if (canPatch) {
         smoothedCores.forEach(({ ch }, i) => {
+            if (!ch) return;
             const row = existingRows[i];
             const pctEl = row.querySelector('.kv > span:last-child');
             if (pctEl) pctEl.textContent = `${ch.shown}%`;
@@ -2157,17 +2330,23 @@ function updateCpuInfo(data) {
     } else {
         container.dataset.coreSig = sig;
         container.innerHTML = smoothedCores.map(({ id, ch }) =>
-            `<div class="meter" data-core-id="${escapeHtml(id)}"><div class="kv"><span>Core ${escapeHtml(id)}</span><span>${ch.shown}%</span></div><div class="bar"><i class="${ch.level}" style="width:${ch.ema.toFixed(1)}%"></i></div></div>`
+            `<div class="meter" data-core-id="${escapeHtml(id)}"><div class="kv"><span>Core ${escapeHtml(id)}</span><span>${ch ? `${ch.shown}%` : '-'}</span></div><div class="bar"><i class="${ch ? ch.level : ''}" style="width:${ch ? ch.ema.toFixed(1) : '0'}%"></i></div></div>`
         ).join('');
     }
 
-    const rawTotal = data.total_usage != null
-        ? data.total_usage
-        : (data.cores.length ? data.cores.reduce((sum, c) => sum + clampCpuUsage(c.usage || 0), 0) / data.cores.length : 0);
-    cpuSmoothState.total = stepCpuChannel(cpuSmoothState.total, rawTotal, now);
-
-    const avgEl = document.getElementById('cpu-avg');
-    if (avgEl) avgEl.textContent = String(cpuSmoothState.total.shown);
+    const explicitTotal = parseCpuUsage(data.total_usage);
+    let rawTotal = explicitTotal;
+    if (rawTotal === null) {
+        const validCoreVals = cleanCores.map(c => c.usage).filter(v => v !== null);
+        if (validCoreVals.length > 0) {
+            rawTotal = validCoreVals.reduce((sum, v) => sum + v, 0) / validCoreVals.length;
+        }
+    }
+    if (rawTotal !== null) {
+        cpuSmoothState.total = stepCpuChannel(cpuSmoothState.total, rawTotal, now);
+        const avgEl = document.getElementById('cpu-avg');
+        if (avgEl && cpuSmoothState.total) avgEl.textContent = String(cpuSmoothState.total.shown);
+    }
 }
 
 // 更新单个网络链路状态灯（悬停展开连接状态，点击跳网络页）
@@ -2209,24 +2388,62 @@ function updatePowerInfo(data) {
     const power = chip ? (chipValid ? chip.power_w : undefined) : data.power?.value_w;
 
     // 显示输入电压（主电压）
-    document.getElementById('voltage').textContent =
-        (typeof inputVoltage === 'number' ? inputVoltage.toFixed(1) + ' V' : '-');
+    const voltEl = document.getElementById('voltage');
+    if (voltEl) {
+        const voltTxt = typeof inputVoltage === 'number' ? inputVoltage.toFixed(1) + ' V' : '-';
+        voltEl.textContent = voltTxt;
+        voltEl.title = voltTxt;
+    }
 
     // 显示内部电压（如果可用）- ADC 需要 -1V 校准
     const internalVoltageElem = document.getElementById('internal-voltage');
     if (internalVoltageElem) {
         const calibratedVoltage = typeof internalVoltage === 'number' ? internalVoltage - 1.0 : null;
-        internalVoltageElem.textContent =
-            (calibratedVoltage !== null ? calibratedVoltage.toFixed(2) + ' V' : '-');
+        const intTxt = calibratedVoltage !== null ? calibratedVoltage.toFixed(2) + ' V' : '-';
+        internalVoltageElem.textContent = intTxt;
+        internalVoltageElem.title = intTxt;
     }
 
-    document.getElementById('current').textContent =
-        (typeof current === 'number' ? current.toFixed(2) + ' A' : '-');
-    document.getElementById('power-watts').textContent =
-        (typeof power === 'number' ? power.toFixed(1) + ' W' : '-');
+    const curEl = document.getElementById('current');
+    if (curEl) {
+        const curTxt = typeof current === 'number' ? current.toFixed(2) + ' A' : '-';
+        curEl.textContent = curTxt;
+        curEl.title = curTxt;
+    }
+    const pwrEl = document.getElementById('power-watts');
+    if (pwrEl) {
+        const pwrTxt = typeof power === 'number' ? power.toFixed(1) + ' W' : '-';
+        pwrEl.textContent = pwrTxt;
+        pwrEl.title = pwrTxt;
+    }
 }
 
-// 更新风扇信息
+// 更新风扇信息（单风扇收敛：RM-01 运行时统一控制主风扇 Fan 0）
+const FAN_PRIMARY_ID = 0;
+let activeFanWritePromise = null;
+function isPrimaryFanId(id) {
+    return id === FAN_PRIMARY_ID;
+}
+function extractPrimaryFan(fans) {
+    if (!Array.isArray(fans)) return [];
+    const primary = fans.find(f => f && typeof f === 'object' && f.id === FAN_PRIMARY_ID);
+    return primary ? [primary] : [];
+}
+async function runFanWriteGate(fn) {
+    if (activeFanWritePromise) return { gated: true, result: undefined };
+    let releaseGate;
+    const gate = new Promise(resolve => { releaseGate = resolve; });
+    activeFanWritePromise = gate;
+    try {
+        return { gated: false, result: await fn() };
+    } finally {
+        if (activeFanWritePromise === gate) activeFanWritePromise = null;
+        releaseGate();
+        if (fanCurveModalOwner && fanCurveModalCurrent(fanCurveModalOwner)) {
+            updateFanCurveControls(fanCurveModalOwner);
+        }
+    }
+}
 const fanSpeedDrafts = new Map();
 function fanOutputKnown(fan) {
     return fan.duty_valid !== false && Number.isFinite(fan.duty) && fan.duty >= 0 && fan.duty <= 100;
@@ -2266,6 +2483,8 @@ function disposeFanPanel() {
     clearFanSnapshots();
     fanStatusRead = null;
     fanLoadedCurves.clear();
+    fanLastChartArgs.clear();
+    stopFanPlotResizeObserver();
 }
 
 function getKnownFanSnapshot(id) {
@@ -2444,6 +2663,8 @@ function fmtHorizonLabel(sec) {
 const fanLastChartArgs = new Map();
 let fanPlotResizeObserver = null;
 let fanPlotResizeRaf = 0;
+let fanPlotSyncRaf = 0;
+const observedFanPlots = new Set();
 
 function measureFanPlotBox(fanId, container = null) {
     if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return null;
@@ -2483,37 +2704,72 @@ function syncFanPlotSvgSizes(container = null) {
     });
 }
 
+function scheduleFanPlotSvgSync(container) {
+    if (typeof requestAnimationFrame !== 'function') return;
+    if (fanPlotSyncRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(fanPlotSyncRaf);
+    }
+    fanPlotSyncRaf = requestAnimationFrame(() => {
+        fanPlotSyncRaf = 0;
+        if (!container || !container.isConnected) return;
+        syncFanPlotSvgSizes(container);
+    });
+}
+
 function stopFanPlotResizeObserver() {
     if (fanPlotResizeRaf && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(fanPlotResizeRaf);
     }
+    if (fanPlotSyncRaf && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(fanPlotSyncRaf);
+    }
     fanPlotResizeRaf = 0;
+    fanPlotSyncRaf = 0;
     if (fanPlotResizeObserver) {
         fanPlotResizeObserver.disconnect();
         fanPlotResizeObserver = null;
     }
+    observedFanPlots.clear();
 }
 
 function ensureFanPlotResizeObserver(container) {
     if (!container || typeof ResizeObserver === 'undefined') return;
-    stopFanPlotResizeObserver();
-    fanPlotResizeObserver = new ResizeObserver(() => {
-        if (!container.isConnected) {
-            stopFanPlotResizeObserver();
-            return;
-        }
-        if (fanPlotResizeRaf) return;
-        fanPlotResizeRaf = requestAnimationFrame(() => {
-            fanPlotResizeRaf = 0;
-            if (!container.isConnected) {
+    const currentPlots = new Set(container.querySelectorAll('.fan-card .fan-plot'));
+    if (!currentPlots.size) {
+        stopFanPlotResizeObserver();
+        return;
+    }
+    if (!fanPlotResizeObserver) {
+        fanPlotResizeObserver = new ResizeObserver(() => {
+            const liveGrid = document.getElementById('fans-grid');
+            if (!liveGrid || !liveGrid.isConnected) {
                 stopFanPlotResizeObserver();
                 return;
             }
-            syncFanPlotSvgSizes(container);
+            if (fanPlotResizeRaf) return;
+            fanPlotResizeRaf = requestAnimationFrame(() => {
+                fanPlotResizeRaf = 0;
+                const g = document.getElementById('fans-grid');
+                if (!g || !g.isConnected) {
+                    stopFanPlotResizeObserver();
+                    return;
+                }
+                syncFanPlotSvgSizes(g);
+            });
         });
-    });
-    fanPlotResizeObserver.observe(container);
-    container.querySelectorAll('.fan-plot').forEach(plot => fanPlotResizeObserver.observe(plot));
+    }
+    for (const el of Array.from(observedFanPlots)) {
+        if (!currentPlots.has(el) || !el.isConnected) {
+            fanPlotResizeObserver.unobserve(el);
+            observedFanPlots.delete(el);
+        }
+    }
+    for (const plot of currentPlots) {
+        if (!observedFanPlots.has(plot)) {
+            fanPlotResizeObserver.observe(plot);
+            observedFanPlots.add(plot);
+        }
+    }
 }
 
 function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManualTemp = false, boxSize = null) {
@@ -2959,6 +3215,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
         markFanOutputsUnknown();
         return;
     }
+    const primaryIncoming = extractPrimaryFan(data.fans);
     const isLocalRedraw = localRedraw || data === fanLatestTempData;
     const nowPerf = (typeof performance !== 'undefined' && typeof performance.now === 'function')
         ? performance.now() : Date.now();
@@ -2970,7 +3227,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
         if (dashboard && fanStatusRead) fanStatusRead.hasDashboard = true;
         const { fans: _ignoredFans, ...meta } = data;
         fanAcceptedMeta = meta;
-        fanAcceptedOrder = data.fans.map(f => f.id);
+        fanAcceptedOrder = primaryIncoming.map(f => f.id);
         const presentIds = new Set(fanAcceptedOrder);
         for (const id of Array.from(fanAcceptedFans.keys())) {
             if (!presentIds.has(id)) {
@@ -2978,9 +3235,10 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
                 endFanEdit(id);
                 fanLoadedCurves.delete(id);
                 fanHorizonClock.delete(id);
+                fanLastChartArgs.delete(id);
             }
         }
-        for (const f of data.fans) {
+        for (const f of primaryIncoming) {
             const old = oldCards.get(f.id);
             const pending = fanModeChanges.get(f.id);
             const rawMode = f.mode || 'auto';
@@ -3009,9 +3267,9 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
         scheduleFanHorizonExpiry();
     }
 
-    const renderData = isLocalRedraw ? data : (fanLatestTempData || data);
-    const renderFans = Array.isArray(renderData?.fans) ? renderData.fans : data.fans;
-    container.classList.toggle('has-multiple-fans', renderFans.length > 1);
+    const renderData = isLocalRedraw ? data : (fanLatestTempData || { ...data, fans: primaryIncoming });
+    const renderFans = extractPrimaryFan(renderData?.fans);
+    container.classList.remove('has-multiple-fans');
 
     const temperature = fanCardTemperature(renderData);
     const html = renderFans.map((fan, index) => {
@@ -3022,7 +3280,10 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
         container.innerHTML = html || `<p class="t-note">${t('fanPage.noFans')}</p>`;
         if (html) {
             ensureFanPlotResizeObserver(container);
-            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncFanPlotSvgSizes(container));
+            scheduleFanPlotSvgSync(container);
+        } else {
+            fanLastChartArgs.clear();
+            stopFanPlotResizeObserver();
         }
         return;
     }
@@ -3031,11 +3292,12 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
     next.innerHTML = html;
     const active = document.activeElement;
     let needsModeRead = false;
+    const incomingById = new Map(primaryIncoming.map(f => [f.id, f]));
     const cards = renderFans.map((fan, index) => {
         const old = oldCards.get(fan.id);
         const card = next.content.children[index];
         if (!old) return card;
-        const incoming = isLocalRedraw ? fan : (data.fans[index] || fan);
+        const incoming = isLocalRedraw ? fan : (incomingById.get(fan.id) || fan);
         const incomingRawMode = incoming.mode || 'auto';
         const incomingUiMode = resolveFanUiMode(incoming);
         const pending = fanModeChanges.get(fan.id);
@@ -3073,7 +3335,7 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
             ?.querySelector(`.fan-modes [data-mode="${focusMode}"]`)?.focus({preventScroll: true});
     }
     ensureFanPlotResizeObserver(container);
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncFanPlotSvgSizes(container));
+    scheduleFanPlotSvgSync(container);
     if (needsModeRead) void refreshFans();
 }
 
@@ -3357,6 +3619,7 @@ function showServicesModal() {
  * 应用测试温度
  */
 async function applyTestTemp() {
+    if (activeFanWritePromise) return;
     const input = document.getElementById('fan-test-temp');
     const temp = parseFloat(input?.value);
 
@@ -3365,42 +3628,47 @@ async function applyTestTemp() {
         return;
     }
 
-    try {
-        const result = await api.call('temp.manual', { temperature: temp }, 'POST');
+    await runFanWriteGate(async () => {
+        try {
+            const result = await api.call('temp.manual', { temperature: temp }, 'POST');
 
-        if (result.code === 0) {
-            showToast((typeof t === 'function' ? t('fan.testTempSet', { temp }) : `测试温度已设置为 ${temp}°C`), 'success');
-            syncFanTestChip(temp);
-            await refreshFans();
-        } else {
-            reportFailure({ op: 'fan.settest', result, write: true });
+            if (result.code === 0) {
+                showToast((typeof t === 'function' ? t('fan.testTempSet', { temp }) : `测试温度已设置为 ${temp}°C`), 'success');
+                syncFanTestChip(temp);
+                await refreshFans();
+            } else {
+                reportFailure({ op: 'fan.settest', result, write: true });
+            }
+        } catch (e) {
+            console.error('设置测试温度失败:', e);
+            reportFailure({ op: 'fan.settest', error: e, write: true });
         }
-    } catch (e) {
-        console.error('设置测试温度失败:', e);
-        reportFailure({ op: 'fan.settest', error: e, write: true });
-    }
+    });
 }
 
 /**
  * 清除测试温度（恢复正常模式）
  */
 async function clearTestTemp() {
-    try {
-        const result = await api.call('temp.select', { source: 'variable' }, 'POST');
+    if (activeFanWritePromise) return;
+    await runFanWriteGate(async () => {
+        try {
+            const result = await api.call('temp.select', { source: 'variable' }, 'POST');
 
-        if (result.code === 0) {
-            showToast((typeof t === 'function' ? t('fan.testTempCleared') : '测试温度已清除，恢复正常模式'), 'success');
-            const input = document.getElementById('fan-test-temp');
-            if (input) input.value = '';
-            syncFanTestChip(null);
-            await refreshFans();
-        } else {
-            reportFailure({ op: 'fan.cleartest', result, write: true });
+            if (result.code === 0) {
+                showToast((typeof t === 'function' ? t('fan.testTempCleared') : '测试温度已清除，恢复正常模式'), 'success');
+                const input = document.getElementById('fan-test-temp');
+                if (input) input.value = '';
+                syncFanTestChip(null);
+                await refreshFans();
+            } else {
+                reportFailure({ op: 'fan.cleartest', result, write: true });
+            }
+        } catch (e) {
+            console.error('清除测试温度失败:', e);
+            reportFailure({ op: 'fan.cleartest', error: e, write: true });
         }
-    } catch (e) {
-        console.error('清除测试温度失败:', e);
-        reportFailure({ op: 'fan.cleartest', error: e, write: true });
-    }
+    });
 }
 
 function hideServicesModal() {
@@ -3425,6 +3693,10 @@ function getCurrentFanRequestedDuty(id) {
 }
 
 async function setFanSpeed(id, speed) {
+    if (!isPrimaryFanId(id)) {
+        console.warn('Ignored non-primary fan speed write:', id);
+        return;
+    }
     const slider = document.getElementById(`fan-slider-${id}`);
     if (!slider || slider.disabled || fanModeChanges.has(id)) return;
     const requested = Number(speed);
@@ -3488,6 +3760,10 @@ async function setFanSpeed(id, speed) {
 }
 
 async function setFanUiMode(id, uiMode) {
+    if (!isPrimaryFanId(id)) {
+        console.warn('Ignored non-primary fan UI mode write:', id);
+        return;
+    }
     if (fanModeBusy(id)) return;
     const snap = getKnownFanSnapshot(id);
     const capability = fanAcceptedFans.get(id)?.tti_capable;
@@ -3512,12 +3788,20 @@ async function setFanUiMode(id, uiMode) {
 }
 
 async function setFanManualSub(id, sub) {
+    if (!isPrimaryFanId(id)) {
+        console.warn('Ignored non-primary fan manual sub write:', id);
+        return;
+    }
     if (fanModeBusy(id) || sub !== 'fixed') return;
     fanManualSubModes.set(id, 'fixed');
     await setFanMode(id, 'manual');
 }
 
 async function setFanMode(id, mode, ttiEnabled = undefined) {
+    if (!isPrimaryFanId(id)) {
+        console.warn('Ignored non-primary fan mode write:', id);
+        return;
+    }
     if (fanModeBusy(id)) return;
     try {
         await writeFanMode(id, mode, ttiEnabled);
@@ -3637,14 +3921,14 @@ async function refreshFans(refreshCurves = false) {
     // After a push, retain its membership and common temperature. A read may
     // still own the mode confirmation of another fan in the same response.
     if (read.hasDashboard) {
-        const ids = fanAcceptedOrder.filter(id => !read.skipFans.has(id));
+        const ids = fanAcceptedOrder.filter(id => isPrimaryFanId(id) && !read.skipFans.has(id));
         if (!ids.length) return;
         if (!Array.isArray(data?.fans)) {
             ids.forEach(id => markFanOutputsUnknown(id));
             return;
         }
-        const reply = new Map(data.fans.map(f => [f.id, f]));
-        const fans = fanAcceptedOrder.map(id => read.skipFans.has(id) ? fanAcceptedFans.get(id) : reply.get(id)).filter(Boolean);
+        const reply = new Map(extractPrimaryFan(data.fans).map(f => [f.id, f]));
+        const fans = fanAcceptedOrder.filter(isPrimaryFanId).map(id => read.skipFans.has(id) ? fanAcceptedFans.get(id) : reply.get(id)).filter(Boolean);
         data = {...fanAcceptedMeta, fans};
     }
     updateFanInfo(data, false, read.skipFans);
@@ -3654,8 +3938,8 @@ async function refreshFans(refreshCurves = false) {
 /*                          风扇曲线管理                                       */
 /*===========================================================================*/
 
-// 加权温度变量绑定编辑状态
-let tempVarBindings = [];
+// 已确认的服务端温度变量绑定基准（仅由 temp.bind POST 查询成功或写入确认更新，取消/未保存编辑绝不污染）
+let fanConfirmedBindings = null;
 let fanTempSourceState = null;
 function formatTempSourceDisplay(state) {
     const s = state || {};
@@ -3697,14 +3981,71 @@ function formatTempSourceDisplay(state) {
 // 可用变量列表缓存（加载后填充）
 let availableTempVars = [];
 
-// 单风扇收敛：RM-01 统一控制风扇 0（后端协议保留 id 字段以维持向下兼容）
-const FAN_PRIMARY_ID = 0;
+function utf8ByteLength(str) {
+    const s = String(str ?? '');
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s).length;
+    return unescape(encodeURIComponent(s)).length;
+}
+
+function parseStrictFiniteNumber(raw) {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+    if (typeof raw === 'string' && raw.trim() !== '') {
+        const n = Number(raw);
+        return Number.isFinite(n) ? n : NaN;
+    }
+    return NaN;
+}
+
+function normalizeTempBindings(list) {
+    return (list || []).map(b => ({
+        name: String(b?.name ?? '').trim(),
+        weight: Math.round(Math.max(0, Math.min(1, Number(b?.weight))) * 1000) / 1000
+    }));
+}
 
 function serializeTempVarBindings(list) {
-    return JSON.stringify((list || []).map(b => ({
-        name: (b.name || '').trim(),
-        weight: Math.round(Math.max(0, Math.min(1, Number(b.weight) || 0)) * 1000) / 1000
-    })));
+    return JSON.stringify(normalizeTempBindings(list));
+}
+
+function cloneConfirmedTempBindings() {
+    if (!Array.isArray(fanConfirmedBindings)) return [];
+    return fanConfirmedBindings.map(b => ({
+        name: String(b.name || ''),
+        weight: Number(b.weight ?? 1.0),
+        weightRaw: String(b.weight ?? 1.0)
+    }));
+}
+
+function validateRawTempBindings(rawList) {
+    if (!Array.isArray(rawList) || rawList.length === 0) {
+        return { ok: true, variables: [], sig: '[]' };
+    }
+    if (rawList.length > 8) {
+        return { ok: false, message: t('fanPage.maxBoundVars', { max: 8 }) };
+    }
+    const parsed = [];
+    for (const row of rawList) {
+        const name = String(row?.name ?? '').trim();
+        if (!name) {
+            return { ok: false, message: t('fanPage.incompleteVarBinding') };
+        }
+        if (utf8ByteLength(name) >= 64) {
+            return { ok: false, message: t('fanPage.incompleteVarBinding') };
+        }
+        const rawW = row?.weightRaw !== undefined ? row.weightRaw : row?.weight;
+        const w = parseStrictFiniteNumber(rawW);
+        if (!Number.isFinite(w) || w < 0 || w > 1) {
+            return { ok: false, message: t('fanPage.weightSumWarning', { sum: 'NaN' }) };
+        }
+        parsed.push({ name, weight: w });
+    }
+    const normalized = normalizeTempBindings(parsed);
+    const hasPositive = normalized.some(b => b.weight > 0.001);
+    const sum = normalized.reduce((acc, b) => acc + b.weight, 0);
+    if (!hasPositive || sum <= 0.001) {
+        return { ok: false, message: t('fanPage.weightSumWarning', { sum: sum.toFixed(2) }) };
+    }
+    return { ok: true, variables: normalized, sig: JSON.stringify(normalized) };
 }
 
 function syncTempSourceReadout(display, modalRoot = document) {
@@ -3754,8 +4095,8 @@ let fanCurveConfig = {
  * 显示风扇曲线管理模态框
  */
 let fanCurveModalOwner = null;
-let fanCurveDraftSource = null; // null: original defaults; otherwise the fan whose draft is displayed.
-const exportingFanIds = new Set(); // Each fan has one SD file, shared across settings dialogs.
+let fanCurveHasDeviceSnapshot = false;
+const exportingFanIds = new Set(); // Fan 0 SD backup lock shared across modal reopens.
 
 function fanCurveModalCurrent(owner) {
     return owner && fanCurveModalOwner === owner && owner.phase !== 'closed' &&
@@ -3766,18 +4107,13 @@ function fanCurveReadCurrent(owner, group, request) {
     return fanCurveModalCurrent(owner) && owner[group] === request;
 }
 
-function fanCurveHasCrossFanDraft(owner) {
-    return !owner.curveLoaded && fanCurveDraftSource !== null && fanCurveDraftSource !== fanCurveConfig.fanId;
-}
-
 function canExportFanConfig(owner) {
-    return owner.kind === 'settings' && owner.curveLoaded && !exportingFanIds.has(owner.fanId);
+    return owner.kind === 'settings' && owner.curveLoaded && !activeFanWritePromise && !exportingFanIds.has(owner.fanId);
 }
 
 function updateFanCurveControls(owner) {
     if (!fanCurveModalCurrent(owner)) return;
-    const writing = owner.phase === 'writing';
-    const crossFanDraft = fanCurveHasCrossFanDraft(owner);
+    const writing = owner.phase === 'writing' || owner.phase === 'waiting' || !!activeFanWritePromise;
     for (const control of owner.modal.querySelectorAll('[data-fan-curve-controls] input, [data-fan-curve-controls] select, [data-fan-curve-controls] button')) {
         control.disabled = writing || owner.curveLoading;
     }
@@ -3785,24 +4121,24 @@ function updateFanCurveControls(owner) {
         control.disabled = writing || owner.curveLoading;
     }
     for (const control of owner.modal.querySelectorAll('[data-fan-binding-controls] input, [data-fan-binding-controls] select, [data-fan-binding-controls] button:not(#temp-source-help-btn)')) {
-        control.disabled = writing || owner.bindingLoading || owner.bindingWriting;
+        control.disabled = writing || owner.bindingLoading;
+    }
+    for (const control of owner.modal.querySelectorAll('.fan-debug-body input, .fan-debug-body button')) {
+        control.disabled = writing;
     }
     const importBtn = owner.modal.querySelector('#fan-import-btn');
     const exportBtn = owner.modal.querySelector('#fan-export-btn');
-    if (importBtn) importBtn.disabled = writing || owner.curveLoading || owner.bindingWriting;
+    if (importBtn) importBtn.disabled = writing || owner.curveLoading;
     if (exportBtn) exportBtn.disabled = writing || !canExportFanConfig(owner);
     const saveCurveBtn = owner.modal.querySelector('#fan-curve-save-btn');
-    if (saveCurveBtn) saveCurveBtn.disabled = writing || owner.curveLoading || crossFanDraft;
+    if (saveCurveBtn) saveCurveBtn.disabled = writing || owner.curveLoading;
     const saveSettingsBtn = owner.modal.querySelector('#fan-settings-save-btn');
-    if (saveSettingsBtn) saveSettingsBtn.disabled = writing || owner.curveLoading || owner.bindingLoading || owner.bindingWriting || crossFanDraft;
+    if (saveSettingsBtn) saveSettingsBtn.disabled = writing || owner.curveLoading;
 }
 
-function fanCurveDraftNotice(owner = fanCurveModalOwner) {
-    if (fanCurveDraftSource === null) return t('modalSettings.defaults');
-    const key = owner && fanCurveHasCrossFanDraft(owner)
-        ? 'modalSettings.fanDraftLocked'
-        : 'modalSettings.fanDraft';
-    return t(key, { id: fanCurveDraftSource });
+function fanCurveDraftNotice() {
+    if (!fanCurveHasDeviceSnapshot) return t('modalSettings.defaults');
+    return t('modalSettings.fanDraft', { id: FAN_PRIMARY_ID });
 }
 
 function acceptFanLimits(cfg) {
@@ -3818,21 +4154,58 @@ function acceptFanConfig(fanId, cfg) {
         fanLoadedCurves.set(fanId, {curve: cfg.curve});
     }
     acceptFanLimits(cfg);
-    fanCurveDraftSource = fanId;
+    fanCurveHasDeviceSnapshot = true;
+}
+
+function getFanLimitBaseline(owner, field) {
+    if (owner.curveLoaded && owner.serverLimits && typeof owner.serverLimits[field] === 'number') {
+        return owner.serverLimits[field];
+    }
+    return owner.initialLimits?.[field];
+}
+
+function onFanLimitInput(field, inputEl) {
+    const owner = fanCurveModalOwner;
+    if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.curveLoading) return;
+    const raw = inputEl?.value;
+    const val = parseStrictFiniteNumber(raw);
+    const base = getFanLimitBaseline(owner, field);
+    if (Number.isFinite(val) && typeof base === 'number' && Math.abs(val - base) < 1e-9) {
+        owner.dirtyLimitFields.delete(field);
+        if (!owner.unpersistedLimitFields.has(field)) {
+            owner.pendingLimitsFields.delete(field);
+        }
+    } else {
+        owner.dirtyLimitFields.add(field);
+    }
+}
+
+async function waitForFanWriteThenLoad(owner, loadFn) {
+    const status = owner.modal.querySelector('#fan-curve-load-status');
+    while (activeFanWritePromise) {
+        owner.phase = 'waiting';
+        if (status) status.textContent = t('modalSettings.loading');
+        updateFanCurveControls(owner);
+        await activeFanWritePromise.catch(() => {});
+        if (!fanCurveModalCurrent(owner)) return;
+    }
+    if (!fanCurveModalCurrent(owner)) return;
+    owner.phase = 'loading';
+    loadFn();
 }
 
 async function loadFanCurveConfig(owner, fanId = FAN_PRIMARY_ID) {
-    fanId = FAN_PRIMARY_ID;
+    if (!isPrimaryFanId(fanId)) return;
     if (!fanCurveModalCurrent(owner)) return;
     const request = owner.curveRequest = Symbol('curve');
     clearTimeout(owner.curveLoadingTimer);
     owner.curveLoadingTimer = null;
     owner.fileRequest = null;
-    owner.fanId = fanId;
+    owner.fanId = FAN_PRIMARY_ID;
     owner.curveLoading = true;
     owner.curveLoaded = false;
     owner.phase = 'loading';
-    fanCurveConfig.fanId = fanId;
+    fanCurveConfig.fanId = FAN_PRIMARY_ID;
     const status = owner.modal.querySelector('#fan-curve-load-status');
     owner.curveLoadingTimer = setTimeout(() => {
         if (fanCurveReadCurrent(owner, 'curveRequest', request) && owner.curveLoading && status) {
@@ -3841,16 +4214,26 @@ async function loadFanCurveConfig(owner, fanId = FAN_PRIMARY_ID) {
     }, 150);
     updateFanCurveControls(owner);
     try {
-        const result = await api.call('fan.config', { id: fanId }, 'GET');
+        const result = await api.call('fan.config', { id: FAN_PRIMARY_ID }, 'GET');
         if (!fanCurveReadCurrent(owner, 'curveRequest', request)) return;
         clearTimeout(owner.curveLoadingTimer);
         owner.curveLoadingTimer = null;
         if (result.code !== 0 || !result.data) {
-            if (status) status.textContent = fanCurveDraftNotice(owner);
+            if (status) status.textContent = fanCurveDraftNotice();
             return;
         }
         const cfg = result.data;
-        acceptFanConfig(fanId, cfg);
+        acceptFanConfig(FAN_PRIMARY_ID, cfg);
+        owner.serverLimits = {
+            min_duty: fanCurveConfig.minDuty,
+            max_duty: fanCurveConfig.maxDuty,
+            hysteresis: fanCurveConfig.hysteresis,
+            min_interval: fanCurveConfig.minInterval
+        };
+        owner.initialLimits = { ...owner.serverLimits };
+        if (owner.dirtyLimitFields) owner.dirtyLimitFields.clear();
+        if (owner.pendingLimitsFields) owner.pendingLimitsFields.clear();
+        if (owner.unpersistedLimitFields) owner.unpersistedLimitFields.clear();
         const hEl = owner.modal.querySelector('#fan-settings-hysteresis');
         if (hEl) hEl.value = fanCurveConfig.hysteresis;
         const iEl = owner.modal.querySelector('#fan-settings-interval');
@@ -3867,7 +4250,7 @@ async function loadFanCurveConfig(owner, fanId = FAN_PRIMARY_ID) {
         clearTimeout(owner.curveLoadingTimer);
         owner.curveLoadingTimer = null;
         console.warn('加载风扇配置失败:', error);
-        if (status) status.textContent = fanCurveDraftNotice(owner);
+        if (status) status.textContent = fanCurveDraftNotice();
     } finally {
         if (fanCurveReadCurrent(owner, 'curveRequest', request)) {
             clearTimeout(owner.curveLoadingTimer);
@@ -3882,15 +4265,50 @@ async function loadFanCurveConfig(owner, fanId = FAN_PRIMARY_ID) {
 /**
  * 显示温控源与多传感器加权说明弹窗
  */
+let tempSourceHelpReturnFocus = null;
 function showTempSourceHelpModal() {
-    const existing = document.getElementById('fan-temp-help-modal');
-    if (existing) existing.remove();
+    closeTempSourceHelpModal(false);
+
+    tempSourceHelpReturnFocus = {
+        parentOwner: fanCurveModalOwner,
+        triggerEl: typeof document !== 'undefined' ? document.activeElement : null
+    };
 
     const modal = document.createElement('div');
     modal.id = 'fan-temp-help-modal';
     modal.className = 'modal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-labelledby', 'fan-temp-help-title');
     modal.onclick = (event) => {
         if (event.target === modal) closeTempSourceHelpModal();
+    };
+    modal.onkeydown = (event) => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            closeTempSourceHelpModal();
+            return;
+        }
+        if (event.key === 'Tab') {
+            const focusables = Array.from(modal.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])'))
+                .filter(el => el.offsetParent !== null || el === document.activeElement);
+            if (!focusables.length) {
+                event.preventDefault();
+                return;
+            }
+            const first = focusables[0];
+            const last = focusables[focusables.length - 1];
+            if (event.shiftKey) {
+                if (document.activeElement === first || !modal.contains(document.activeElement)) {
+                    event.preventDefault();
+                    last.focus();
+                }
+            } else if (document.activeElement === last || !modal.contains(document.activeElement)) {
+                event.preventDefault();
+                first.focus();
+            }
+        }
     };
     modal.innerHTML = sheet(480, t('fanPage.tempSourceHelpTitle'),
         `<div class="fan-help-body">
@@ -3898,21 +4316,39 @@ function showTempSourceHelpModal() {
             <div class="fan-help-example">${escapeHtml(t('fanPage.tempSourceHelpExample'))}</div>
             <p class="fan-help-foot">${escapeHtml(t('fanPage.tempSourceHelpFoot'))}</p>
         </div>`,
-        `<button type="button" class="btn lg primary" onclick="closeTempSourceHelpModal()">${t('fanPage.autoHelpGotIt')}</button>`,
+        `<button type="button" class="btn lg primary" id="fan-temp-help-ok" onclick="closeTempSourceHelpModal()">${t('fanPage.autoHelpGotIt')}</button>`,
         'closeTempSourceHelpModal()');
+    const titleEl = modal.querySelector('.st');
+    if (titleEl) titleEl.id = 'fan-temp-help-title';
     document.body.appendChild(modal);
+    modal.querySelector('#fan-temp-help-ok')?.focus({ preventScroll: true });
+    if (typeof layoutToastStack === 'function') layoutToastStack();
 }
 
-function closeTempSourceHelpModal() {
-    document.getElementById('fan-temp-help-modal')?.remove();
+function closeTempSourceHelpModal(restoreFocus = true) {
+    const existing = document.getElementById('fan-temp-help-modal');
+    if (existing) existing.remove();
+    const saved = tempSourceHelpReturnFocus;
+    tempSourceHelpReturnFocus = null;
+    if (restoreFocus && saved && saved.parentOwner &&
+        fanCurveModalOwner === saved.parentOwner &&
+        fanCurveModalCurrent(saved.parentOwner) &&
+        saved.triggerEl && saved.triggerEl.isConnected &&
+        typeof saved.triggerEl.focus === 'function') {
+        saved.triggerEl.focus({ preventScroll: true });
+    }
+    if (typeof layoutToastStack === 'function') layoutToastStack();
 }
 
 /**
- * 显示风扇设置模态框（单风扇收敛：温控源 + 调速参数 + 折叠温度调试 + 底部统一保存与导入/导出）
+ * 显示风扇设置模态框（单风扇收敛：仅支持 Fan 0；温控源 + 调速参数 + 折叠温度调试 + 底部统一保存与导入/导出）
  */
-async function showFanSettingsModal() {
+async function showFanSettingsModal(fanId = FAN_PRIMARY_ID) {
+    if (fanId !== undefined && !isPrimaryFanId(fanId)) {
+        console.warn('Ignored non-primary fan settings modal request:', fanId);
+        return;
+    }
     closeFanCurveModal();
-    const fanId = FAN_PRIMARY_ID;
 
     const modal = document.createElement('div');
     modal.id = 'fan-settings-modal';
@@ -3930,7 +4366,7 @@ async function showFanSettingsModal() {
         }
     };
 
-    const num = (id, w, val, attrs, aria) => inp(id, w, '', 'sm num', `type="number" value="${val}" ${attrs}${aria ? ` aria-label="${escapeHtml(aria)}"` : ''}`);
+    const num = (id, w, val, attrs, aria, field) => inp(id, w, '', 'sm num', `type="number" value="${val}" ${attrs}${aria ? ` aria-label="${escapeHtml(aria)}"` : ''} oninput="onFanLimitInput('${field}', this)" onchange="onFanLimitInput('${field}', this)"`);
     const initDisplay = formatTempSourceDisplay(fanTempSourceState);
     const hasInitReading = /\d|\?/.test(initDisplay.tempText || '');
     const testVal = (fanLatestTempData?.temp_manual === true && typeof fanLatestTempData?.temperature === 'number')
@@ -3964,19 +4400,19 @@ async function showFanSettingsModal() {
                 <div class="fan-limits-grid">
                     <div class="fan-limit-cell">
                         <span class="fan-limit-lbl">${t('fanPage.minSpeed')}</span>
-                        <span class="fan-limit-ctl">${num('fan-settings-min-duty', 72, fanCurveConfig.minDuty, 'min="0" max="100" step="1"', t('fanPage.minSpeed'))}<span class="fan-limit-unit">%</span></span>
+                        <span class="fan-limit-ctl">${num('fan-settings-min-duty', 72, fanCurveConfig.minDuty, 'min="0" max="100" step="1"', t('fanPage.minSpeed'), 'min_duty')}<span class="fan-limit-unit">%</span></span>
                     </div>
                     <div class="fan-limit-cell">
                         <span class="fan-limit-lbl">${t('fanPage.maxSpeed')}</span>
-                        <span class="fan-limit-ctl">${num('fan-settings-max-duty', 72, fanCurveConfig.maxDuty, 'min="0" max="100" step="1"', t('fanPage.maxSpeed'))}<span class="fan-limit-unit">%</span></span>
+                        <span class="fan-limit-ctl">${num('fan-settings-max-duty', 72, fanCurveConfig.maxDuty, 'min="0" max="100" step="1"', t('fanPage.maxSpeed'), 'max_duty')}<span class="fan-limit-unit">%</span></span>
                     </div>
                     <div class="fan-limit-cell">
                         <span class="fan-limit-lbl">${t('fanPage.tempDiff')}</span>
-                        <span class="fan-limit-ctl">${num('fan-settings-hysteresis', 72, fanCurveConfig.hysteresis, 'min="0" max="20" step="0.5"', t('fanPage.tempDiff'))}<span class="fan-limit-unit">°C</span></span>
+                        <span class="fan-limit-ctl">${num('fan-settings-hysteresis', 72, fanCurveConfig.hysteresis, 'min="0" max="20" step="0.5"', t('fanPage.tempDiff'), 'hysteresis')}<span class="fan-limit-unit">°C</span></span>
                     </div>
                     <div class="fan-limit-cell">
                         <span class="fan-limit-lbl">${t('fanPage.minIntervalShort')}</span>
-                        <span class="fan-limit-ctl">${num('fan-settings-interval', 72, fanCurveConfig.minInterval, 'min="500" max="30000" step="100"', t('fanPage.minIntervalShort'))}<span class="fan-limit-unit">ms</span></span>
+                        <span class="fan-limit-ctl">${num('fan-settings-interval', 72, fanCurveConfig.minInterval, 'min="100" max="60000" step="100"', t('fanPage.minIntervalShort'), 'min_interval')}<span class="fan-limit-unit">ms</span></span>
                     </div>
                 </div>
             </div>
@@ -4006,106 +4442,257 @@ async function showFanSettingsModal() {
         </span>`;
 
     modal.innerHTML = sheet(600, t('fanPage.settingsTitle'), body, foot, 'closeFanCurveModal()', 'fan-settings-sheet');
-
     document.body.appendChild(modal);
 
-    renderTempVarBindings();
-
-    const owner = fanCurveModalOwner = { modal, kind: 'settings', fanId, phase: 'loading', pageCurrent: capturePageValidity(),
-        curveLoading: true, curveLoaded: false, bindingLoading: true, bindingLoaded: false, bindingWriting: false,
-        initialBindings: null, curveLoadingTimer: null, bindingLoadingTimer: null };
+    const owner = fanCurveModalOwner = {
+        modal, kind: 'settings', fanId: FAN_PRIMARY_ID,
+        phase: activeFanWritePromise ? 'waiting' : 'loading',
+        pageCurrent: capturePageValidity(),
+        curveLoading: true, curveLoaded: false,
+        serverLimits: null,
+        initialLimits: {
+            min_duty: fanCurveConfig.minDuty,
+            max_duty: fanCurveConfig.maxDuty,
+            hysteresis: fanCurveConfig.hysteresis,
+            min_interval: fanCurveConfig.minInterval
+        },
+        dirtyLimitFields: new Set(),
+        pendingLimitsFields: new Set(),
+        unpersistedLimitFields: new Set(),
+        bindingLoading: true, bindingLoaded: false, bindingError: false,
+        serverBindingsSig: null,
+        draftBindings: cloneConfirmedTempBindings(),
+        bindingsDirty: false,
+        pendingBind: null,
+        pendingBindUnpersisted: false,
+        pendingSelect: false,
+        lastConfirmedBindSig: null,
+        curveLoadingTimer: null, bindingLoadingTimer: null,
+        curveRequest: null, bindingRequest: null, fileRequest: null
+    };
     if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeFanCurveModal(owner));
+    renderTempVarBindings(owner);
     updateFanCurveControls(owner);
-    loadTempSourceStatus(owner);
-    loadFanCurveConfig(owner, fanId);
+    if (typeof layoutToastStack === 'function') layoutToastStack();
+
+    void waitForFanWriteThenLoad(owner, () => {
+        loadTempSourceStatus(owner);
+        loadFanCurveConfig(owner, FAN_PRIMARY_ID);
+    });
 }
 
 async function applyFanSettings() {
     const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading || owner.bindingLoading || owner.bindingWriting || fanCurveHasCrossFanDraft(owner)) return;
-    const fanId = FAN_PRIMARY_ID;
-    const minDuty = document.getElementById('fan-settings-min-duty').valueAsNumber;
-    const maxDuty = document.getElementById('fan-settings-max-duty').valueAsNumber;
-    const hysteresis = parseFloat(document.getElementById('fan-settings-hysteresis')?.value);
-    const minInterval = document.getElementById('fan-settings-interval').valueAsNumber;
+    if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.phase !== 'ready' || owner.curveLoading || activeFanWritePromise) return;
 
-    if (!Number.isInteger(minDuty) || !Number.isInteger(maxDuty) || minDuty < 0 || maxDuty > 100 || minDuty > maxDuty) {
-        showToast(typeof t === 'function' ? t('fanPage.dutyOrderError') : '最小占空比不能大于最大占空比', 'error');
-        return;
-    }
-    if (isNaN(hysteresis) || hysteresis < 0 || hysteresis > 20) {
-        showToast(typeof t === 'function' ? t('fanPage.hysteresisRangeError') : '温度迟滞必须在 0-20°C 范围内', 'error');
-        return;
-    }
-    if (!Number.isInteger(minInterval) || minInterval < 500 || minInterval > 30000) {
-        showToast(typeof t === 'function' ? t('fanPage.intervalRangeError') : '最小间隔必须在 500-30000ms 范围内', 'error');
+    const limitsFields = new Set([...owner.dirtyLimitFields, ...owner.pendingLimitsFields]);
+    const canTouchBindings = !owner.bindingLoading;
+    const needBind = canTouchBindings && (owner.bindingsDirty || owner.pendingBind !== null);
+    const needSelectOnly = canTouchBindings && !needBind && owner.pendingSelect && owner.draftBindings.length > 0;
+
+    if (limitsFields.size === 0 && !needBind && !needSelectOnly) {
+        if (!owner.curveLoaded && !owner.bindingLoaded) {
+            showToast(fanCurveDraftNotice(), 'warning');
+            return;
+        }
+        closeFanCurveModal(owner);
         return;
     }
 
-    const bindingsChanged = owner.bindingLoaded && !owner.bindingLoading &&
-        serializeTempVarBindings(tempVarBindings) !== owner.initialBindings;
-    if (bindingsChanged && tempVarBindings.some(b => !b.name || !b.name.trim())) {
-        showToast(t('fanPage.incompleteVarBinding'), 'warning');
-        return;
+    // 1. 原始表单前置校验（零网络请求）
+    let limitsPayload = null;
+    if (limitsFields.size > 0) {
+        const rawMin = parseStrictFiniteNumber(owner.modal.querySelector('#fan-settings-min-duty')?.value);
+        const rawMax = parseStrictFiniteNumber(owner.modal.querySelector('#fan-settings-max-duty')?.value);
+        const rawHyst = parseStrictFiniteNumber(owner.modal.querySelector('#fan-settings-hysteresis')?.value);
+        const rawInt = parseStrictFiniteNumber(owner.modal.querySelector('#fan-settings-interval')?.value);
+
+        const effMin = limitsFields.has('min_duty') ? rawMin : getFanLimitBaseline(owner, 'min_duty');
+        const effMax = limitsFields.has('max_duty') ? rawMax : getFanLimitBaseline(owner, 'max_duty');
+        if (limitsFields.has('min_duty') && (!Number.isInteger(rawMin) || rawMin < 0 || rawMin > 100)) {
+            showToast(typeof t === 'function' ? t('fanPage.dutyOrderError') : '最小占空比无效', 'error');
+            return;
+        }
+        if (limitsFields.has('max_duty') && (!Number.isInteger(rawMax) || rawMax < 0 || rawMax > 100)) {
+            showToast(typeof t === 'function' ? t('fanPage.dutyOrderError') : '最大占空比无效', 'error');
+            return;
+        }
+        if ((limitsFields.has('min_duty') || limitsFields.has('max_duty')) &&
+            Number.isFinite(effMin) && Number.isFinite(effMax) && effMin > effMax) {
+            showToast(typeof t === 'function' ? t('fanPage.dutyOrderError') : '最小占空比不能大于最大占空比', 'error');
+            return;
+        }
+        if (limitsFields.has('hysteresis') && (!Number.isFinite(rawHyst) || rawHyst < 0 || rawHyst > 20)) {
+            showToast(typeof t === 'function' ? t('fanPage.hysteresisRangeError') : '温度迟滞必须在 0-20°C 范围内', 'error');
+            return;
+        }
+        if (limitsFields.has('min_interval') && (!Number.isInteger(rawInt) || rawInt < 100 || rawInt > 60000)) {
+            showToast(typeof t === 'function' ? t('fanPage.intervalRangeError') : '最小间隔必须在 100-60000ms 范围内', 'error');
+            return;
+        }
+
+        limitsPayload = { id: FAN_PRIMARY_ID };
+        if (limitsFields.has('min_duty')) limitsPayload.min_duty = rawMin;
+        if (limitsFields.has('max_duty')) limitsPayload.max_duty = rawMax;
+        if (limitsFields.has('hysteresis')) limitsPayload.hysteresis = rawHyst;
+        if (limitsFields.has('min_interval')) limitsPayload.min_interval = rawInt;
     }
+
+    let validatedBindings = null;
+    if (needBind) {
+        validatedBindings = validateRawTempBindings(owner.draftBindings);
+        if (!validatedBindings.ok) {
+            showToast(validatedBindings.message, 'warning');
+            return;
+        }
+    }
+
+    // 2. 首次 await 前冻结不可变快照（彻底杜绝跨弹窗串台）
+    const snapshot = {
+        fanId: FAN_PRIMARY_ID,
+        limitsFields: Array.from(limitsFields),
+        limitsPayload: limitsPayload ? { ...limitsPayload } : null,
+        writeBindings: needBind,
+        variables: needBind ? validatedBindings.variables.map(v => ({ ...v })) : null,
+        bindingSig: needBind ? validatedBindings.sig : null,
+        needSelect: needBind ? (validatedBindings.variables.length > 0) : needSelectOnly
+    };
 
     owner.fileRequest = null;
     owner.phase = 'writing';
-    updateFanCurveControls(owner);
-    const saveBtn = document.getElementById('fan-settings-save-btn');
+    const saveBtn = owner.modal.querySelector('#fan-settings-save-btn');
     setActionBtnState(saveBtn, 'pending');
-    try {
-        // 1. 写入调速限制/回差/间隔（绝不切出当前模式）
-        const limitsResult = await api.call('fan.limits', {
-            id: fanId,
-            min_duty: minDuty,
-            max_duty: maxDuty,
-            hysteresis: hysteresis,
-            min_interval: minInterval
-        }, 'POST');
-        if (limitsResult.data?.applied === true && fanCurveModalCurrent(owner)) {
-            acceptFanLimits(limitsResult.data);
-        }
-        requireApiSuccess(limitsResult, 'fan.limits');
 
-        // 2. 若温控源绑定有改动，一并提交
-        if (bindingsChanged) {
-            const validBindings = tempVarBindings.filter(b => b.name && b.name.trim() !== '');
-            const variables = validBindings.map(b => ({
-                name: b.name.trim(),
-                weight: Math.max(0, Math.min(1, Number(b.weight) || 0))
-            }));
-            const bindResult = await api.call('temp.bind', { variables }, 'POST');
-            requireApiSuccess(bindResult, 'temp.bind');
-            if (variables.length > 0) {
-                requireApiSuccess(await api.call('temp.select', { source: 'variable' }, 'POST'), 'temp.select');
+    await runFanWriteGate(async () => {
+        updateFanCurveControls(owner);
+        let limitsDone = false;
+        let bindDone = false;
+        let failedOp = 'fanpage.savesettings';
+        try {
+            // Step 1: 写入改动过的调速字段（不覆盖未修改参数，不切出当前模式）
+            if (snapshot.limitsPayload) {
+                failedOp = 'fanpage.savesettings';
+                for (const f of snapshot.limitsFields) owner.pendingLimitsFields.add(f);
+                const limitsResult = await api.call('fan.limits', snapshot.limitsPayload, 'POST');
+                if (limitsResult.data?.applied === true) {
+                    acceptFanLimits(limitsResult.data);
+                    if (fanCurveModalCurrent(owner)) {
+                        owner.serverLimits = {
+                            ...(owner.serverLimits || owner.initialLimits),
+                            ...Object.fromEntries(snapshot.limitsFields.map(f => [f, snapshot.limitsPayload[f]]))
+                        };
+                    }
+                }
+                if (limitsResult.data?.applied === true && limitsResult.data?.persisted === false) {
+                    if (fanCurveModalCurrent(owner)) {
+                        for (const f of snapshot.limitsFields) {
+                            owner.dirtyLimitFields.delete(f);
+                            owner.pendingLimitsFields.add(f);
+                            owner.unpersistedLimitFields.add(f);
+                        }
+                    }
+                    requireApiSuccess(limitsResult, 'fan.limits');
+                }
+                requireApiSuccess(limitsResult, 'fan.limits');
+                acceptFanLimits(snapshot.limitsPayload);
+                if (fanCurveModalCurrent(owner)) {
+                    owner.serverLimits = {
+                        ...(owner.serverLimits || owner.initialLimits),
+                        ...Object.fromEntries(snapshot.limitsFields.map(f => [f, snapshot.limitsPayload[f]]))
+                    };
+                    for (const f of snapshot.limitsFields) {
+                        owner.dirtyLimitFields.delete(f);
+                        owner.pendingLimitsFields.delete(f);
+                        owner.unpersistedLimitFields.delete(f);
+                    }
+                }
+                limitsDone = true;
             }
-            if (fanCurveModalCurrent(owner)) {
-                owner.initialBindings = serializeTempVarBindings(tempVarBindings);
+
+            // Step 2: 写入温控源绑定
+            if (snapshot.writeBindings) {
+                failedOp = snapshot.variables.length === 0 ? 'fanpage.unbind' : 'fanpage.bind';
+                owner.pendingBind = { variables: snapshot.variables, sig: snapshot.bindingSig };
+                const bindResult = await api.call('temp.bind', { variables: snapshot.variables }, 'POST');
+                if (bindResult.code !== 0) {
+                    if (snapshot.variables.length === 0) {
+                        // C 端 ts_temp_unbind_variable 首次 NVS 失败后运行时已解绑，提醒持久化状态未确认
+                        owner.pendingBind = null;
+                        owner.pendingSelect = false;
+                    }
+                    requireApiSuccess(bindResult, 'temp.bind');
+                }
+                if (bindResult.data?.persisted === false) {
+                    if (fanCurveModalCurrent(owner)) {
+                        owner.pendingBind = { variables: snapshot.variables, sig: snapshot.bindingSig };
+                        owner.pendingBindUnpersisted = true;
+                    }
+                    requireApiSuccess(bindResult, 'temp.bind');
+                }
+                fanConfirmedBindings = snapshot.variables.map(v => ({ ...v }));
+                if (fanCurveModalCurrent(owner)) {
+                    owner.serverBindingsSig = snapshot.bindingSig;
+                    owner.lastConfirmedBindSig = snapshot.bindingSig;
+                    owner.bindingLoaded = true;
+                    owner.bindingError = false;
+                    owner.bindingsDirty = false;
+                    owner.pendingBind = null;
+                    owner.pendingBindUnpersisted = false;
+                    owner.pendingSelect = snapshot.variables.length > 0;
+                }
+                bindDone = true;
             }
+
+            // Step 3: 切换首选温控源到 variable（仅绑定非空时）
+            if (snapshot.needSelect) {
+                failedOp = 'fanpage.bind';
+                const selectResult = await api.call('temp.select', { source: 'variable' }, 'POST');
+                requireApiSuccess(selectResult, 'temp.select');
+                if (fanCurveModalCurrent(owner)) {
+                    owner.pendingSelect = false;
+                }
+            }
+
+            setActionBtnState(saveBtn, 'idle');
+            showToast(t('common.saved'), 'success');
+            if (fanCurveModalCurrent(owner)) closeFanCurveModal(owner);
+            await refreshFans();
+        } catch (e) {
+            setActionBtnState(saveBtn, 'idle');
+            console.error('保存风扇设置失败:', e);
+            if (snapshot.writeBindings && snapshot.variables?.length === 0 && !bindDone) {
+                const msg = failureText({ op: 'fanpage.unbind', error: e, write: true });
+                showToast(msg, 'warning');
+            } else if (limitsDone || bindDone) {
+                const detail = failureText({ op: failedOp, error: e, write: true });
+                const prefix = typeof i18n !== 'undefined' && i18n.getLanguage?.().startsWith('en')
+                    ? 'Partially saved; remaining step failed: '
+                    : '部分设置已生效，其余步骤失败：';
+                showToast(prefix + detail, 'warning');
+            } else {
+                reportFailure({ op: failedOp, error: e, write: true });
+            }
+            // 失败时仅做只读状态刷新，绝不覆盖用户未提交表单草稿
             void refreshFans();
+            if (fanCurveModalCurrent(owner)) {
+                void loadTempSourceStatus(owner, { readoutOnly: true });
+            }
+        } finally {
+            setActionBtnState(saveBtn, 'idle');
+            if (fanCurveModalCurrent(owner)) {
+                owner.phase = 'ready';
+                updateFanCurveControls(owner);
+            }
         }
-
-        setActionBtnState(saveBtn, 'idle');
-        showToast(t('common.saved'), 'success');
-        if (fanCurveModalCurrent(owner)) closeFanCurveModal(owner);
-        await refreshFans();
-    } catch (e) {
-        setActionBtnState(saveBtn, 'idle');
-        console.error('保存风扇设置失败:', e);
-        reportFailure({ op: 'fanpage.savesettings', error: e, write: true });
-    } finally {
-        setActionBtnState(saveBtn, 'idle');
-        if (fanCurveModalCurrent(owner)) {
-            owner.phase = 'ready';
-            updateFanCurveControls(owner);
-        }
-    }
+    });
 }
 
-async function showFanCurveModal() {
+async function showFanCurveModal(fanId = FAN_PRIMARY_ID) {
+    if (fanId !== undefined && !isPrimaryFanId(fanId)) {
+        console.warn('Ignored non-primary fan curve modal request:', fanId);
+        return;
+    }
     closeFanCurveModal();
-    const fanId = FAN_PRIMARY_ID;
 
     const modal = document.createElement('div');
     modal.id = 'fan-curve-modal';
@@ -4125,13 +4712,23 @@ async function showFanCurveModal() {
 
     document.body.appendChild(modal);
 
-    const owner = fanCurveModalOwner = { modal, kind: 'curve', fanId, phase: 'loading', pageCurrent: capturePageValidity(),
-        curveLoading: true, curveLoaded: false, bindingLoading: false, bindingWriting: false, curveLoadingTimer: null, bindingLoadingTimer: null };
+    const owner = fanCurveModalOwner = {
+        modal, kind: 'curve', fanId: FAN_PRIMARY_ID,
+        phase: activeFanWritePromise ? 'waiting' : 'loading',
+        pageCurrent: capturePageValidity(),
+        curveLoading: true, curveLoaded: false, bindingLoading: false,
+        curveLoadingTimer: null, bindingLoadingTimer: null,
+        curveRequest: null, bindingRequest: null, fileRequest: null
+    };
     if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeFanCurveModal(owner));
     updateFanCurveControls(owner);
-    loadFanCurveConfig(owner, fanId);
-    const drawRequest = owner.curveRequest;
-    setTimeout(() => { if (fanCurveReadCurrent(owner, 'curveRequest', drawRequest)) drawCurvePreview(); }, 50);
+    if (typeof layoutToastStack === 'function') layoutToastStack();
+
+    void waitForFanWriteThenLoad(owner, () => {
+        loadFanCurveConfig(owner, FAN_PRIMARY_ID);
+        const drawRequest = owner.curveRequest;
+        setTimeout(() => { if (fanCurveReadCurrent(owner, 'curveRequest', drawRequest)) drawCurvePreview(); }, 50);
+    });
 }
 
 /**
@@ -4143,32 +4740,64 @@ function closeFanCurveModal(owner = fanCurveModalOwner) {
     clearTimeout(owner.bindingLoadingTimer);
     owner.phase = 'closed';
     owner.modal.remove();
-    closeTempSourceHelpModal();
+    closeTempSourceHelpModal(false);
     if (fanCurveModalOwner === owner) fanCurveModalOwner = null;
+    if (typeof layoutToastStack === 'function') layoutToastStack();
+}
+
+function getActiveTempBindings(owner = fanCurveModalOwner) {
+    if (owner && owner.kind === 'settings' && Array.isArray(owner.draftBindings)) {
+        return owner.draftBindings;
+    }
+    return [];
+}
+
+function syncOwnerBindingDirty(owner = fanCurveModalOwner) {
+    if (!owner || owner.kind !== 'settings') return;
+    const list = owner.draftBindings || [];
+    // 新编辑替代旧绑定待办；删除全部变量立即撤销旧 pendingSelect
+    owner.pendingBind = null;
+    if (list.length === 0) {
+        owner.pendingSelect = false;
+    }
+    const check = validateRawTempBindings(list);
+    if (check.ok && owner.bindingLoaded && check.sig === owner.serverBindingsSig && !owner.pendingBindUnpersisted) {
+        owner.bindingsDirty = false;
+    } else {
+        owner.bindingsDirty = true;
+    }
+    if (!check.ok || check.sig !== owner.lastConfirmedBindSig) {
+        owner.pendingSelect = false;
+    }
 }
 
 /**
  * 渲染加权温度变量绑定列表
  */
-function renderTempVarBindings() {
-    const container = document.getElementById('temp-var-bindings-container');
+function renderTempVarBindings(owner = fanCurveModalOwner) {
+    const root = owner?.modal || document;
+    const container = root.querySelector('#temp-var-bindings-container');
     if (!container) return;
+    const list = getActiveTempBindings(owner);
 
-    if (tempVarBindings.length === 0) {
+    if (list.length === 0) {
         container.innerHTML = `<div class="row fan-bind-empty"><span class="t-note">${t('fanPage.unbound')}</span></div>`;
-        updateWeightedTempFormula();
+        updateWeightedTempFormula(owner);
         return;
     }
 
-    const multi = tempVarBindings.length > 1;
-    container.innerHTML = tempVarBindings.map((binding, index) => `
+    const multi = list.length > 1;
+    container.innerHTML = list.map((binding, index) => {
+        const wVal = binding.weightRaw !== undefined ? binding.weightRaw : String(binding.weight ?? '');
+        return `
         <div class="row fan-bind-row">
             <select class="field sm fan-bind-select" aria-label="${escapeHtml(t('dataWidget.tempVariables'))}" onchange="updateTempVarName(${index}, this.value)"><option value="">${t('fanPage.selectVariable')}</option>${buildVarSelectOptions(binding.name)}</select>
-            <span class="fan-weight-wrap${multi ? '' : ' is-single'}"><span class="fan-weight-lbl">${t('fanPage.weight')}</span><input type="number" class="field sm num" value="${binding.weight}" min="0" max="1" step="0.05" title="${t('fanPage.weight')}" aria-label="${t('fanPage.weight')}" oninput="updateTempVarWeight(${index}, this.value)" onchange="updateTempVarWeight(${index}, this.value)"></span>
+            <span class="fan-weight-wrap${multi ? '' : ' is-single'}"><span class="fan-weight-lbl">${t('fanPage.weight')}</span><input type="number" class="field sm num" value="${escapeHtml(wVal)}" min="0" max="1" step="0.05" title="${t('fanPage.weight')}" aria-label="${t('fanPage.weight')}" oninput="updateTempVarWeight(${index}, this.value)" onchange="updateTempVarWeight(${index}, this.value)"></span>
             <button type="button" class="btn icon sm dg" onclick="removeTempVarBinding(${index})" title="${t('common.delete')}" aria-label="${t('common.delete')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg></button>
-        </div>`).join('');
+        </div>`;
+    }).join('');
 
-    updateWeightedTempFormula();
+    updateWeightedTempFormula(owner);
 }
 
 /**
@@ -4221,58 +4850,82 @@ function buildVarSelectOptions(selectedName) {
  * 添加一个空的温度变量绑定行
  */
 function addTempVarBinding() {
-    if (tempVarBindings.length >= 8) {
+    const owner = fanCurveModalOwner;
+    if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.bindingLoading || owner.phase === 'writing' || activeFanWritePromise) return;
+    if (owner.draftBindings.length >= 8) {
         showToast(t('fanPage.maxBoundVars', { max: 8 }), 'warning');
         return;
     }
-    const defaultWeight = tempVarBindings.length === 0 ? 1.0 : 0.5;
-    tempVarBindings.push({ name: '', weight: defaultWeight });
-    renderTempVarBindings();
+    const defaultWeight = owner.draftBindings.length === 0 ? 1.0 : 0.5;
+    owner.draftBindings.push({ name: '', weight: defaultWeight, weightRaw: String(defaultWeight) });
+    syncOwnerBindingDirty(owner);
+    renderTempVarBindings(owner);
 }
 
 /**
  * 删除指定索引的温度变量绑定行
  */
 function removeTempVarBinding(index) {
-    tempVarBindings.splice(index, 1);
-    renderTempVarBindings();
+    const owner = fanCurveModalOwner;
+    if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.bindingLoading || owner.phase === 'writing' || activeFanWritePromise) return;
+    if (index >= 0 && index < owner.draftBindings.length) {
+        owner.draftBindings.splice(index, 1);
+        syncOwnerBindingDirty(owner);
+        renderTempVarBindings(owner);
+    }
 }
 
 /**
  * 更新指定行的变量名
  */
 function updateTempVarName(index, name) {
-    if (index >= 0 && index < tempVarBindings.length) {
-        tempVarBindings[index].name = name;
-        updateWeightedTempFormula();
+    const owner = fanCurveModalOwner;
+    if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.bindingLoading || owner.phase === 'writing' || activeFanWritePromise) return;
+    if (index >= 0 && index < owner.draftBindings.length) {
+        owner.draftBindings[index].name = name;
+        syncOwnerBindingDirty(owner);
+        updateWeightedTempFormula(owner);
     }
 }
 
 /**
- * 更新指定行的权重
+ * 更新指定行的权重（保留原始字符串以便校验非法输入，绝不静默归零）
  */
 function updateTempVarWeight(index, weight) {
-    if (index >= 0 && index < tempVarBindings.length) {
-        let w = parseFloat(weight);
-        if (isNaN(w)) w = 0;
-        if (w < 0) w = 0;
-        if (w > 1) w = 1;
-        tempVarBindings[index].weight = w;
-        updateWeightedTempFormula();
+    const owner = fanCurveModalOwner;
+    if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.bindingLoading || owner.phase === 'writing' || activeFanWritePromise) return;
+    if (index >= 0 && index < owner.draftBindings.length) {
+        owner.draftBindings[index].weightRaw = String(weight ?? '');
+        const parsed = parseStrictFiniteNumber(weight);
+        if (Number.isFinite(parsed)) {
+            owner.draftBindings[index].weight = Math.max(0, Math.min(1, parsed));
+        }
+        syncOwnerBindingDirty(owner);
+        updateWeightedTempFormula(owner);
     }
 }
 
 /**
- * 更新加权温度公式展示
+ * 更新加权温度公式与权重告警展示
  */
-function updateWeightedTempFormula() {
-    const warnEl = document.getElementById('temp-var-weight-warn');
+function updateWeightedTempFormula(owner = fanCurveModalOwner) {
+    const root = owner?.modal || document;
+    const warnEl = root.querySelector('#temp-var-weight-warn');
     if (!warnEl) return;
+    const list = getActiveTempBindings(owner);
 
-    const validBindings = tempVarBindings.filter(b => b.name && b.weight > 0);
-    if (tempVarBindings.length > 1 && validBindings.length > 0) {
-        const sum = tempVarBindings.reduce((s, b) => s + (Number(b.weight) || 0), 0);
-        if (Math.abs(sum - 1.0) > 0.01) {
+    if (list.length > 0) {
+        const parsedWeights = list.map(b => parseStrictFiniteNumber(b.weightRaw !== undefined ? b.weightRaw : b.weight));
+        const hasInvalid = parsedWeights.some(w => !Number.isFinite(w) || w < 0 || w > 1);
+        if (hasInvalid) {
+            warnEl.textContent = t('fanPage.weightSumWarning', { sum: '--' });
+            warnEl.style.display = 'inline';
+            return;
+        }
+        const normalized = normalizeTempBindings(list.map((b, i) => ({ name: b.name, weight: parsedWeights[i] })));
+        const sum = normalized.reduce((s, b) => s + b.weight, 0);
+        const hasPositive = normalized.some(b => b.weight > 0.001);
+        if (!hasPositive || sum <= 0.001 || (list.length > 1 && Math.abs(sum - 1.0) > 0.01)) {
             warnEl.textContent = t('fanPage.weightSumWarning', { sum: sum.toFixed(2) });
             warnEl.style.display = 'inline';
             return;
@@ -4434,21 +5087,25 @@ function drawCurvePreview() {
 /**
  * 加载温度源状态
  */
-async function loadTempSourceStatus(owner = fanCurveModalOwner) {
+async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = false } = {}) {
     if (!fanCurveModalCurrent(owner)) return;
     const request = owner.bindingRequest = Symbol('binding');
     clearTimeout(owner.bindingLoadingTimer);
     owner.bindingLoadingTimer = null;
-    owner.bindingLoading = true;
-    owner.bindingError = false;
+    if (!readoutOnly) {
+        owner.bindingLoading = true;
+        owner.bindingError = false;
+    }
     const hintEl = owner.modal.querySelector('#temp-source-hint');
-    owner.bindingLoadingTimer = setTimeout(() => {
-        if (fanCurveReadCurrent(owner, 'bindingRequest', request) && owner.bindingLoading && hintEl) {
-            hintEl.textContent = t('modalSettings.loading');
-            hintEl.style.display = 'inline';
-        }
-    }, 150);
-    updateFanCurveControls(owner);
+    if (!readoutOnly) {
+        owner.bindingLoadingTimer = setTimeout(() => {
+            if (fanCurveReadCurrent(owner, 'bindingRequest', request) && owner.bindingLoading && hintEl) {
+                hintEl.textContent = t('modalSettings.loading');
+                hintEl.style.display = 'inline';
+            }
+        }, 150);
+        updateFanCurveControls(owner);
+    }
     const [tempSettled, varsSettled, bindSettled] = await Promise.allSettled([
         api.call('temp.status', null, 'GET'),
         api.call('automation.variables.list', { include_value: true, include_meta: false }, 'GET'),
@@ -4459,16 +5116,17 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
     owner.bindingLoadingTimer = null;
 
     const nextState = {};
+    let readFailed = false;
     if (tempSettled.status === 'fulfilled') {
         const result = tempSettled.value;
-        if (result.code !== 0 || !result.data) owner.bindingError = true;
+        if (result.code !== 0 || !result.data) readFailed = true;
         if (result.code === 0 && result.data) {
             const data = result.data;
             if (typeof data.temperature_c === 'number') {
                 nextState.tempC = data.temperature_c;
                 nextState.tempWarn = !data.valid;
             }
-            const tempEl = document.getElementById('fan-curve-temp-current');
+            const tempEl = owner.modal.querySelector('#fan-curve-temp-current');
             if (tempEl) {
                 const temp = data.temperature_c?.toFixed(1) || '--';
                 tempEl.textContent = `${temp}°C`;
@@ -4476,10 +5134,10 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
             }
         }
     } else {
-        owner.bindingError = true;
+        readFailed = true;
         console.error('获取温度源状态失败:', tempSettled.reason);
         nextState.tempKind = 'error';
-        const tempEl = document.getElementById('fan-curve-temp-current');
+        const tempEl = owner.modal.querySelector('#fan-curve-temp-current');
         if (tempEl) {
             tempEl.textContent = '??°C';
             tempEl.style.color = 'var(--bad)';
@@ -4488,7 +5146,7 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
 
     if (varsSettled.status === 'fulfilled') {
         const varsResult = varsSettled.value;
-        if (varsResult.code !== 0 || !varsResult.data?.variables) owner.bindingError = true;
+        if (varsResult.code !== 0 || !varsResult.data?.variables) readFailed = true;
         if (varsResult.code === 0 && varsResult.data?.variables) {
             const tempVars = varsResult.data.variables.filter(v => {
                 const name = (v.name || '').toLowerCase();
@@ -4504,21 +5162,21 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
             );
         }
     } else {
-        owner.bindingError = true;
+        readFailed = true;
         console.warn('加载变量列表失败:', varsSettled.reason?.message || varsSettled.reason);
     }
 
     if (bindSettled.status === 'fulfilled') {
         const bindResult = bindSettled.value;
-        if (bindResult.code !== 0 || !bindResult.data) owner.bindingError = true;
-        const statusEl = document.getElementById('variable-bind-status');
+        if (bindResult.code !== 0 || !bindResult.data) readFailed = true;
 
         if (bindResult.code === 0 && bindResult.data) {
             const data = bindResult.data;
             const boundVars = data.bound_variables || [];
+            let serverList = [];
 
             if (boundVars.length > 0) {
-                tempVarBindings = boundVars.map(bv => ({
+                serverList = boundVars.map(bv => ({
                     name: bv.name,
                     weight: bv.weight ?? 1.0
                 }));
@@ -4538,9 +5196,7 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
                     existing.age_ms = bv.age_ms;
                 });
             } else if (data.bound_variable) {
-                tempVarBindings = [{ name: data.bound_variable, weight: 1.0 }];
-            } else {
-                tempVarBindings = [];
+                serverList = [{ name: data.bound_variable, weight: 1.0 }];
             }
 
             const positiveBoundVars = boundVars.filter(bv => (bv.weight ?? 1.0) > 0.001);
@@ -4555,10 +5211,10 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
                 (positiveCount > 0 && validCount < positiveCount);
             const hasWeightedTemp = typeof data.weighted_temp_c === 'number';
 
-            nextState.bindCount = tempVarBindings.length;
+            nextState.bindCount = serverList.length;
             nextState.positiveCount = positiveCount;
             nextState.validCount = validCount;
-            if (tempVarBindings.length > 0) {
+            if (serverList.length > 0) {
                 if (positiveCount > 0 && validCount === 0 && staleCount === positiveCount) {
                     nextState.statusKind = 'stale';
                 } else if (positiveCount > 0 && partialStale && validCount > 0) {
@@ -4597,15 +5253,26 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
             const display = formatTempSourceDisplay(nextState);
             syncTempSourceReadout(display, owner.modal);
             fanTempSourceState = nextState;
+            fanConfirmedBindings = normalizeTempBindings(serverList);
+            owner.serverBindingsSig = JSON.stringify(fanConfirmedBindings);
             owner.bindingLoaded = true;
-            owner.initialBindings = serializeTempVarBindings(tempVarBindings);
+            if (!readoutOnly) {
+                owner.draftBindings = cloneConfirmedTempBindings();
+                owner.bindingsDirty = false;
+                owner.pendingBind = null;
+                owner.pendingBindUnpersisted = false;
+                owner.pendingSelect = false;
+            }
         }
     } else {
-        owner.bindingError = true;
+        readFailed = true;
         console.warn('加载绑定状态失败:', bindSettled.reason?.message || bindSettled.reason);
     }
 
     if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
+    if (readoutOnly) return;
+
+    owner.bindingError = readFailed;
     owner.bindingLoading = false;
     if (hintEl) {
         if (owner.bindingError) {
@@ -4616,143 +5283,65 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner) {
             hintEl.style.display = 'none';
         }
     }
-    animateSheetHeight(owner.modal.querySelector('.sheet'), () => renderTempVarBindings());
+    animateSheetHeight(owner.modal.querySelector('.sheet'), () => renderTempVarBindings(owner));
     updateFanCurveControls(owner);
 }
 
 /**
- * 绑定温度变量
- */
-async function bindTempVariable() {
-    const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase === 'writing' || owner.bindingLoading || owner.bindingWriting) return;
-    const validBindings = tempVarBindings.filter(b => b.name && b.name.trim() !== '');
-
-    if (validBindings.length === 0) {
-        showToast(t('fanPage.noVarSelected'), 'warning');
-        return;
-    }
-
-    const request = owner.bindingRequest = Symbol('binding-write');
-    owner.bindingWriting = true;
-    updateFanCurveControls(owner);
-    try {
-        const variables = validBindings.map(b => ({
-            name: b.name,
-            weight: Math.max(0, Math.min(1, b.weight || 0))
-        }));
-
-        const result = await api.call('temp.bind', { variables }, 'POST');
-
-        if (result.code === 0) {
-            requireApiSuccess(await api.call('temp.select', { source: 'variable' }, 'POST'), 'call');
-
-            showToast(t('fanPage.tempBoundWeighted', { count: variables.length }), 'success');
-
-            if (fanCurveReadCurrent(owner, 'bindingRequest', request)) await loadTempSourceStatus(owner);
-        } else {
-            reportFailure({ op: 'fanpage.bind', result, write: true });
-        }
-    } catch (e) {
-        console.error('绑定温度变量失败:', e);
-        reportFailure({ op: 'fanpage.bind', error: e, write: true });
-    } finally {
-        if (fanCurveModalCurrent(owner)) {
-            owner.bindingWriting = false;
-            updateFanCurveControls(owner);
-        }
-    }
-}
-
-/**
- * 解绑温度变量
- */
-async function unbindTempVariable() {
-    const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase === 'writing' || owner.bindingLoading || owner.bindingWriting) return;
-    const request = owner.bindingRequest = Symbol('binding-write');
-    owner.bindingWriting = true;
-    updateFanCurveControls(owner);
-    try {
-        const result = await api.call('temp.bind', { variables: [] }, 'POST');
-
-        if (result.code === 0) {
-            if (fanCurveReadCurrent(owner, 'bindingRequest', request)) tempVarBindings = [];
-            showToast(t('fanPage.unbindSuccess'), 'success');
-
-            if (fanCurveReadCurrent(owner, 'bindingRequest', request)) await loadTempSourceStatus(owner);
-        } else {
-            reportFailure({ op: 'fanpage.unbind', result, write: true });
-        }
-    } catch (e) {
-        console.error('解绑温度变量失败:', e);
-        reportFailure({ op: 'fanpage.unbind', error: e, write: true });
-    } finally {
-        if (fanCurveModalCurrent(owner)) {
-            owner.bindingWriting = false;
-            updateFanCurveControls(owner);
-        }
-    }
-}
-
-/**
- * 应用风扇曲线
+ * 应用风扇曲线（仅支持 Fan 0，纳入全局风扇写入序列化门禁）
  */
 async function applyFanCurve() {
     const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading || fanCurveHasCrossFanDraft(owner)) return;
-    const fanId = owner.fanId;
+    if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading || activeFanWritePromise) return;
+    const fanId = FAN_PRIMARY_ID;
 
-    // 验证
     if (fanCurveConfig.curve.length < 2) {
         showToast(typeof t === 'function' ? t('fanPage.minCurvePoints') : '至少需要 2 个曲线点', 'error');
         return;
     }
 
-    // 排序曲线点
     const sortedCurve = fanCurveConfig.curve.map(point => ({ temp: point.temp, duty: point.duty })).sort((a, b) => a.temp - b.temp);
 
     owner.phase = 'writing';
-    updateFanCurveControls(owner);
-    const saveBtn = document.getElementById('fan-curve-save-btn');
+    const saveBtn = owner.modal.querySelector('#fan-curve-save-btn');
     setActionBtnState(saveBtn, 'pending');
-    try {
-        // 1. 仅保存曲线节点（不覆盖设置弹窗里的限制/回差/间隔）
-        const curveResult = await api.call('fan.curve', {
-            id: fanId,
-            curve: sortedCurve
-        }, 'POST');
+    await runFanWriteGate(async () => {
+        updateFanCurveControls(owner);
+        try {
+            const curveResult = await api.call('fan.curve', {
+                id: fanId,
+                curve: sortedCurve
+            }, 'POST');
 
-        const applied = curveResult.data?.applied;
-        if (applied === false) {
-            reloadFanCurveSummary(fanId);
-        } else if (curveResult.code === 0 || applied) {
-            // fan.curve stores signed tenths of a degree, truncating toward zero.
-            for (const point of sortedCurve) point.temp = Math.trunc(point.temp * 10) / 10;
-            fanLoadedCurves.set(fanId, {curve: sortedCurve});
+            const applied = curveResult.data?.applied;
+            if (applied === false) {
+                reloadFanCurveSummary(fanId);
+            } else if (curveResult.code === 0 || applied) {
+                for (const point of sortedCurve) point.temp = Math.trunc(point.temp * 10) / 10;
+                fanLoadedCurves.set(fanId, {curve: sortedCurve});
+            }
+            requireApiSuccess(curveResult, 'fan.curve');
+            fanManualSubModes.set(fanId, 'curve');
+
+            await writeFanMode(fanId, 'curve');
+
+            setActionBtnState(saveBtn, 'idle');
+            showToast(typeof t === 'function' ? t('fanPage.curveApplied', { id: fanId }) : `风扇 ${fanId} 曲线已应用并保存`, 'success');
+            if (fanCurveModalCurrent(owner)) closeFanCurveModal(owner);
+
+        } catch (e) {
+            setActionBtnState(saveBtn, 'idle');
+            console.error('应用曲线失败:', e);
+            if (e.operation === 'fan.mode') reportFanModeFailure(e, 'fanpage.applycurve');
+            else reportFailure({ op: 'fanpage.applycurve', error: e, write: true });
+        } finally {
+            setActionBtnState(saveBtn, 'idle');
+            if (fanCurveModalCurrent(owner)) {
+                owner.phase = 'ready';
+                updateFanCurveControls(owner);
+            }
         }
-        requireApiSuccess(curveResult, 'fan.curve');
-        fanManualSubModes.set(fanId, 'curve');
-
-        // 2. 切换到曲线模式
-        await writeFanMode(fanId, 'curve');
-
-        setActionBtnState(saveBtn, 'idle');
-        showToast(typeof t === 'function' ? t('fanPage.curveApplied', { id: fanId }) : `风扇 ${fanId} 曲线已应用并保存`, 'success');
-        if (fanCurveModalCurrent(owner)) closeFanCurveModal(owner);
-
-    } catch (e) {
-        setActionBtnState(saveBtn, 'idle');
-        console.error('应用曲线失败:', e);
-        if (e.operation === 'fan.mode') reportFanModeFailure(e, 'fanpage.applycurve');
-        else reportFailure({ op: 'fanpage.applycurve', error: e, write: true });
-    } finally {
-        setActionBtnState(saveBtn, 'idle');
-        if (fanCurveModalCurrent(owner)) {
-            owner.phase = 'ready';
-            updateFanCurveControls(owner);
-        }
-    }
+    });
 }
 
 // v1 uses signed tenths of a degree, truncated toward zero by fan.curve.
@@ -4861,6 +5450,7 @@ function previewFanImport(owner, file, current) {
     owner.modal.firstElementChild.hidden = true;
     owner.modal.insertAdjacentHTML('beforeend', sheet(600, t('fanPage.importTitle', {id:owner.fanId}), body, foot, '', 'fan-import-preview'));
     owner.modal.querySelector('.fan-import-preview .sf button').focus();
+    if (typeof layoutToastStack === 'function') layoutToastStack();
 }
 
 function cancelFanImport() {
@@ -4871,14 +5461,15 @@ function cancelFanImport() {
     owner.modal.querySelector('.fan-import-preview').remove();
     owner.modal.firstElementChild.hidden = false;
     owner.modal.querySelector('#fan-import-btn').focus();
+    if (typeof layoutToastStack === 'function') layoutToastStack();
 }
 
 function importFanCurveConfig() {
     const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.phase !== 'ready') return;
-    const id = owner.fanId;
+    if (!fanCurveModalCurrent(owner) || owner.kind !== 'settings' || owner.phase !== 'ready' || activeFanWritePromise) return;
+    const id = FAN_PRIMARY_ID;
     const request = owner.fileRequest = Symbol('file');
-    const current = () => fanCurveReadCurrent(owner, 'fileRequest', request) && owner.phase === 'ready';
+    const current = () => fanCurveReadCurrent(owner, 'fileRequest', request) && owner.phase === 'ready' && !activeFanWritePromise;
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json';
@@ -4913,46 +5504,46 @@ function importFanCurveConfig() {
 
 async function applyFanImport() {
     const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase !== 'preview') return;
-    const id = owner.fanId;
+    if (!fanCurveModalCurrent(owner) || owner.phase !== 'preview' || activeFanWritePromise) return;
+    const id = FAN_PRIMARY_ID;
     const values = owner.importPreview;
     const apply = owner.modal.querySelector('#fan-import-apply');
     const cancel = owner.modal.querySelector('.fan-import-preview .sf button');
     owner.phase = 'writing';
     cancel.disabled = true;
     setActionBtnState(apply, 'pending');
-    try {
-        const result = await withFanModeChange(id, async () => {
-            const reply = await api.call('fan.import_config', {id, ...values}, 'POST');
-            if (reply.data?.applied !== true) requireApiSuccess(reply, 'fan.import_config');
-            // Publish the installed runtime values before the mode refresh, even
-            // when only the separate persistence step failed.
-            if (fanCurveModalCurrent(owner)) acceptFanConfig(id, values);
-            return reply;
-        });
-        if (!fanCurveModalCurrent(owner)) return;
-        if (result.data.persisted) showToast(t('fanPage.configImported', {id}), 'success');
-        else showToast(t('fanPage.importNotSaved'), 'warning');
-        closeFanCurveModal(owner);
-    } catch (error) {
-        if (!fanCurveModalCurrent(owner)) return;
-        const unknown = error.uncertain || error.rawMessage === 'result_unknown';
-        if (error.data?.applied === false || unknown) {
-            reloadFanCurveSummary(id);
-            showToast(t(unknown ? 'fanPage.importUnconfirmed' : 'fanPage.importOutputFailed'), 'warning');
+    await runFanWriteGate(async () => {
+        try {
+            const result = await withFanModeChange(id, async () => {
+                const reply = await api.call('fan.import_config', {id, ...values}, 'POST');
+                if (reply.data?.applied !== true) requireApiSuccess(reply, 'fan.import_config');
+                if (fanCurveModalCurrent(owner)) acceptFanConfig(id, values);
+                return reply;
+            });
+            if (!fanCurveModalCurrent(owner)) return;
+            if (result.data.persisted) showToast(t('fanPage.configImported', {id}), 'success');
+            else showToast(t('fanPage.importNotSaved'), 'warning');
             closeFanCurveModal(owner);
-        } else if (error.httpStatus === 404 || error.code === 2) {
-            showToast(t('fanPage.importUnsupported'), 'error');
-        } else {
-            reportFailure({op:'fanpage.importcurve', error, endpoint:'fan.import_config', write:true});
+        } catch (error) {
+            if (!fanCurveModalCurrent(owner)) return;
+            const unknown = error.uncertain || error.rawMessage === 'result_unknown';
+            if (error.data?.applied === false || unknown) {
+                reloadFanCurveSummary(id);
+                showToast(t(unknown ? 'fanPage.importUnconfirmed' : 'fanPage.importOutputFailed'), 'warning');
+                closeFanCurveModal(owner);
+            } else if (error.httpStatus === 404 || error.code === 2) {
+                showToast(t('fanPage.importUnsupported'), 'error');
+            } else {
+                reportFailure({op:'fanpage.importcurve', error, endpoint:'fan.import_config', write:true});
+            }
+        } finally {
+            setActionBtnState(apply, 'idle');
+            if (fanCurveModalCurrent(owner)) {
+                owner.phase = 'preview';
+                cancel.disabled = false;
+            }
         }
-    } finally {
-        setActionBtnState(apply, 'idle');
-        if (fanCurveModalCurrent(owner)) {
-            owner.phase = 'preview';
-            cancel.disabled = false;
-        }
-    }
+    });
 }
 
 /**
@@ -7142,7 +7733,7 @@ function generateLedDeviceCard(dev) {
                 </div>
             </div>
             <hr class="sep">
-            <div class="led-c">
+            <div class="led-c led-hs-group">
                 <div class="led-br">
                     <svg class="i"><use href="#ri-sun-line"/></svg>
                     <div class="sl" style="--p:${brightness / 2.55}%"><i></i><b></b><input type="range" min="0" max="255" value="${brightness}" class="led-brightness-slider" oninput="updateBrightnessDisplay('${dev.name}', this.value)" onchange="setBrightness('${dev.name}', this.value)" id="brightness-${dev.name}"></div>
@@ -14737,38 +15328,93 @@ function syncToastFrontMeta() {
         toastTimer = null;
     }
 }
+function getTopVisibleModal() {
+    if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return null;
+    const modals = Array.from(document.querySelectorAll('.modal:not(.hidden)'));
+    for (let i = modals.length - 1; i >= 0; i--) {
+        const m = modals[i];
+        if (!m || !m.isConnected || m.classList?.contains('closing')) continue;
+        if (typeof getComputedStyle === 'function') {
+            const cs = getComputedStyle(m);
+            if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        }
+        return m;
+    }
+    return null;
+}
+
 function layoutToastStack() {
     const stack = getToastStack();
+    const topModal = getTopVisibleModal();
+    const isTop = !!topModal;
+    stack.classList.toggle('is-top', isTop);
     const active = toastItems.slice(0, TOAST_MAX_VISIBLE);
-    const anyRichExpanded = active.some(x => x.expanded);
+    const expandedIdx = active.findIndex(x => x.expanded);
+    const anyRichExpanded = expandedIdx >= 0;
     const expanded = toastStackInside && !anyRichExpanded && active.length > 1;
     stack.classList.toggle('expanded', expanded);
-    if (!active.length) { stack.style.height = '0px'; return; }
+
     const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800;
+    let topBudget = Math.max(120, vh - 32);
+    if (isTop) {
+        // 寻找当前实际可见的 .sheet（跳过导入预览时被 hidden 的原 .sheet）
+        let visibleSheet = null;
+        if (typeof topModal.querySelectorAll === 'function') {
+            const sheets = Array.from(topModal.querySelectorAll('.sheet'));
+            for (let i = sheets.length - 1; i >= 0; i--) {
+                const s = sheets[i];
+                if (s.hidden) continue;
+                if (typeof getComputedStyle === 'function' && getComputedStyle(s).display === 'none') continue;
+                visibleSheet = s;
+                break;
+            }
+        }
+        const sf = visibleSheet?.querySelector?.('.sf');
+        if (sf && typeof sf.getBoundingClientRect === 'function') {
+            const sfRect = sf.getBoundingClientRect();
+            if (sfRect.height > 0 && sfRect.top > 40) {
+                topBudget = Math.max(88, Math.min(vh - 32, Math.floor(sfRect.top - 24)));
+            }
+        }
+        setElVar(stack, '--toast-top-available', `${topBudget}px`);
+    } else if (stack.style && typeof stack.style.removeProperty === 'function') {
+        stack.style.removeProperty('--toast-top-available');
+    }
+
+    if (!active.length) { stack.style.height = '0px'; return; }
     const bottomGap = vh < 480 ? 24 : 64;
-    const maxOffset = Math.max(0, vh - bottomGap - 64);
+    const maxBudget = isTop ? topBudget : Math.max(120, vh - bottomGap - 16);
+    const maxOffset = Math.max(0, maxBudget - 48);
+    const dir = isTop ? 1 : -1;
     let offset = 0;
     active.forEach((item, idx) => {
         const el = item.el;
-        el.style.zIndex = String(10 - idx);
+        const isTarget = anyRichExpanded ? idx === expandedIdx : true;
+        el.style.zIndex = String(anyRichExpanded && isTarget ? 20 : (10 - idx));
         if (anyRichExpanded) {
             setElVar(el, '--ty', '0px');
-            setElVar(el, '--sc', idx === 0 ? '1' : '0.92');
-            setElVar(el, '--op', idx === 0 ? '1' : '0');
-        } else if (expanded) {
-            const clamped = Math.min(offset, maxOffset);
-            setElVar(el, '--ty', `${-clamped}px`);
-            setElVar(el, '--sc', '1');
-            setElVar(el, '--op', '1');
-            offset += (el.offsetHeight || 44) + 8;
+            setElVar(el, '--sc', isTarget ? '1' : '0.92');
+            setElVar(el, '--op', isTarget ? '1' : '0');
+            if ('inert' in el) el.inert = !isTarget;
+            el.style.pointerEvents = isTarget ? '' : 'none';
         } else {
-            setElVar(el, '--ty', `${-idx * 10}px`);
-            setElVar(el, '--sc', String(Math.max(0.86, 1 - idx * 0.055)));
-            setElVar(el, '--op', String(Math.max(0.55, 1 - idx * 0.18)));
+            if ('inert' in el) el.inert = false;
+            el.style.pointerEvents = '';
+            if (expanded) {
+                const clamped = Math.min(offset, maxOffset);
+                setElVar(el, '--ty', `${dir * clamped}px`);
+                setElVar(el, '--sc', '1');
+                setElVar(el, '--op', '1');
+                offset += (el.offsetHeight || 44) + 8;
+            } else {
+                setElVar(el, '--ty', `${dir * idx * 10}px`);
+                setElVar(el, '--sc', String(Math.max(0.86, 1 - idx * 0.055)));
+                setElVar(el, '--op', String(Math.max(0.55, 1 - idx * 0.18)));
+            }
         }
     });
-    const frontH = active[0].el.offsetHeight || 44;
-    stack.style.height = (expanded ? Math.min(Math.max(frontH, offset - 8), vh - bottomGap - 16) : frontH + Math.max(0, active.length - 1) * 10) + 'px';
+    const frontH = (anyRichExpanded ? active[expandedIdx].el.offsetHeight : active[0].el.offsetHeight) || 44;
+    stack.style.height = (expanded ? Math.min(Math.max(frontH, offset - 8), maxBudget) : Math.min(frontH + Math.max(0, active.length - 1) * 10, maxBudget)) + 'px';
 }
 function armToastItem(item, ms) {
     clearTimeout(item.timer);
@@ -17078,7 +17724,6 @@ async function refreshMemoryDetail() {
         // 概览里的数字：KB 取整、MB 一位小数
         const sumBytes = bytes => bytes >= 1024 * 1024 ? (bytes / 1024 / 1024).toFixed(1) + ' MB' : bytes >= 1024 ? Math.round(bytes / 1024) + ' KB' : bytes + ' B';
         const usedState = pct => pct >= 95 ? 'bad' : pct >= 85 ? 'warn' : '';
-        const usedColor = pct => pct >= 95 ? 'var(--bad-dot)' : pct >= 85 ? 'var(--warn-dot)' : 'var(--accent)';
         const gauge = (name, m) => {
             const pct = m.used_percent || 0;
             const total = sumBytes(m.total || 0);
@@ -17087,7 +17732,7 @@ async function refreshMemoryDetail() {
             return `<div>
                 <div class="between" style="align-items:baseline"><span class="t-label">${name}</span><span class="state ${usedState(pct)}">${pct}% ${t('memoryPage.used')}</span></div>
                 <div style="display:flex;align-items:baseline;gap:6px;margin:6px 0 10px"><span class="t-big">${used}</span><span class="t-unit">/ ${total}</span></div>
-                <div class="bar"><i style="width:${Math.min(100, pct)}%;background:${usedColor(pct)}"></i></div>
+                <div class="bar"><i class="${usedState(pct)}" style="width:${Math.min(100, pct)}%"></i></div>
             </div>`;
         };
         // 表格：表头 + 行（第一列加粗）
@@ -17133,9 +17778,9 @@ async function refreshMemoryDetail() {
                 [t('memoryPage.codeSection'), formatBytes(iram.text_size || 0)],
                 [t('memoryPage.heapTotal'), formatBytes(iram.heap_total || 0)],
                 [t('memoryPage.heapFree'), formatBytes(iram.heap_free || 0)]]))}
-            ${rtc.total_available ? sect(t('memoryPage.rtcMemory'), `<div class="bar"><i style="width:${Math.min(100, (rtc.total_used / rtc.total_available * 100) || 0)}%"></i></div><div class="between t-note" style="margin-top:6px"><span>${t('memoryPage.rtcUsed')} ${formatBytes(rtc.total_used || 0)}</span><span>${t('memoryPage.rtcTotal')} ${formatBytes(rtc.total_available)}</span></div>`) : ''}
+            ${rtc.total_available ? (() => { const rtcPct = Math.max(0, Math.min(100, (rtc.total_used / rtc.total_available * 100) || 0)); return sect(t('memoryPage.rtcMemory'), `<div class="bar"><i class="${usedState(rtcPct)}" style="width:${rtcPct}%"></i></div><div class="between t-note" style="margin-top:6px"><span>${t('memoryPage.rtcUsed')} ${formatBytes(rtc.total_used || 0)}</span><span>${t('memoryPage.rtcTotal')} ${formatBytes(rtc.total_available)}</span></div>`); })() : ''}
             ${sect(t('memoryPage.memCapability'), grid('1.4fr 1fr 1fr 1.4fr', [t('memoryPage.capType'), t('memoryPage.free'), t('memoryPage.total'), t('memoryPage.capDesc')], capRows))}
-            ${nvs.total_entries ? sect(t('memoryPage.nvsStorage'), `<div class="bar"><i style="width:${Math.min(100, nvs.used_percent || 0)}%;background:${usedColor(nvs.used_percent || 0)}"></i></div>${kvs([
+            ${nvs.total_entries ? sect(t('memoryPage.nvsStorage'), `<div class="bar"><i class="${usedState(nvs.used_percent || 0)}" style="width:${Math.min(100, nvs.used_percent || 0)}%"></i></div>${kvs([
                 [t('memoryPage.usedEntries'), nvs.used_entries], [t('memoryPage.freeEntries'), nvs.free_entries],
                 [t('memoryPage.namespaceCount'), nvs.namespace_count], [t('memoryPage.usagePercent'), nvs.used_percent + '%']])}`) : ''}
             ${tipsHtml}
@@ -17716,7 +18361,7 @@ function updateActionTypeFields() {
                     <option value="brightness">${t('automationPage.brightnessOnly')}</option>
                     <option value="off">${t('automationPage.turnOffDevice')}</option>
                 </select></div></div>` +
-                '<div class="rows" id="action-led-params"></div>'),
+                '<div class="rows led-hs-group" id="action-led-params"></div>'),
         log: gt(t('automationPage.logConfig')) + grp(
                 row(t('automationPage.logLevel'), `<select id="action-log-level" class="field" style="width:110px"><option value="3">INFO</option><option value="2">WARN</option><option value="1">ERROR</option><option value="4">DEBUG</option></select>`) +
                 row(t('automationPage.logMessage'), inp('action-log-message', 230, t('automationPage.actionLogMsgPlaceholder')), t('automationPage.logMsgHintShort'))),
@@ -18941,9 +19586,11 @@ function shutdownSettingsCurrent(owner) {
 
 function updateShutdownSettingsControls(owner) {
     if (!shutdownSettingsCurrent(owner)) return;
+    const busy = owner.phase !== 'ready' || powerProtectionState.writing || !!powerProtectionState.activeWritePromise;
     for (const control of owner.modal.querySelectorAll('input, .sf button:not([onclick="closeShutdownSettingsModal()"])')) {
-        control.disabled = owner.phase !== 'ready';
+        control.disabled = busy;
     }
+    renderProtectionSwitchState(owner);
 }
 
 function fillShutdownSettings(owner, config) {
@@ -18961,7 +19608,7 @@ async function showShutdownSettingsModal() {
     if (!modal) return;
     
     const num = (id, ph, extra) => inp(id, 90, ph, 'num', `type="number" ${extra}`);
-    const protSw = `<button id="protection-toggle" type="button" class="switch${lastProtectionRunning ? ' on' : ''}" role="switch" aria-checked="${lastProtectionRunning ? 'true' : 'false'}" aria-label="${escapeHtml(t('system.protection'))}" title="${escapeHtml(t('system.toggleProtectionTitle'))}" onclick="toggleProtection()"></button>`;
+    const protSw = `<button id="protection-toggle" type="button" class="switch" role="switch" aria-checked="false" aria-busy="true" disabled aria-label="${escapeHtml(t('system.protection'))}" title="${escapeHtml(t('system.toggleProtectionTitle'))}" onclick="toggleProtection()"></button>`;
     modal.innerHTML = sheet(600, t('system.shutdownSettings'),
         grp(
             row(t('system.protection'), protSw, t('system.protectionNote')) +
@@ -18973,25 +19620,39 @@ async function showShutdownSettingsModal() {
         '<div id="shutdown-settings-load-status" class="t-note modal-load-status" aria-live="polite"></div><div id="shutdown-settings-error" class="form-error hidden"></div>',
         `<button class="btn lg" onclick="resetShutdownSettings()">${t('system.restoreDefaults')}</button><button class="btn lg" onclick="closeShutdownSettingsModal()">${t('common.cancel')}</button><button class="btn lg primary" id="shutdown-save-btn" onclick="saveShutdownSettings()">${t('common.save')}</button>`);
     
-    // 显示模态框
     modal.classList.remove('hidden');
+    if (typeof layoutToastStack === 'function') layoutToastStack();
     
-    const owner = shutdownSettingsOwner = { modal, phase: 'loading', pageCurrent: capturePageValidity(), loadingTimer: null };
+    const owner = shutdownSettingsOwner = {
+        modal,
+        phase: (powerProtectionState.activeWritePromise || powerProtectionState.writing) ? 'waiting' : 'loading',
+        pageCurrent: capturePageValidity(),
+        loadingTimer: null
+    };
     if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeShutdownSettingsModal(owner));
     const request = owner.readRequest = Symbol('settings');
     const current = () => shutdownSettingsCurrent(owner) && owner.readRequest === request;
     const status = modal.querySelector('#shutdown-settings-load-status');
     fillShutdownSettings(owner, shutdownSettingsDefaults);
     owner.loadingTimer = setTimeout(() => {
-        if (current() && owner.phase === 'loading') status.textContent = t('modalSettings.loading');
+        if (current() && (owner.phase === 'loading' || owner.phase === 'waiting')) status.textContent = t('modalSettings.loading');
     }, 150);
     updateShutdownSettingsControls(owner);
-    const initProtSeq = protectionToggleSeq;
-    api.powerProtectionStatus().then((protRes) => {
-        if (current() && protectionToggleSeq === initProtSeq && protRes?.code === 0 && protRes.data && typeof protRes.data.running === 'boolean') {
-            updateProtectionUI(protRes.data.running);
-        }
-    }).catch(() => {});
+
+    // 若上一笔电源写入（保护开关/阈值保存/恢复默认）仍在途中，等其完全落定后再同时重读最新状态与阈值配置
+    while (powerProtectionState.activeWritePromise) {
+        owner.phase = 'waiting';
+        updateShutdownSettingsControls(owner);
+        await powerProtectionState.activeWritePromise.catch(() => {});
+        if (!current()) return;
+    }
+
+    owner.phase = 'loading';
+    // 重开弹窗必重新确认保护开关状态，绝不盲信旧缓存直接开放点击
+    powerProtectionState.status = 'unknown';
+    updateShutdownSettingsControls(owner);
+
+    const protReadPromise = fetchProtectionStatus({ modalOwner: owner });
     try {
         const result = await api.powerProtectionConfig();
         if (!current()) return;
@@ -19023,6 +19684,7 @@ async function showShutdownSettingsModal() {
             owner.phase = 'ready';
             updateShutdownSettingsControls(owner);
         }
+        void protReadPromise;
     }
 }
 
@@ -19037,14 +19699,15 @@ function closeShutdownSettingsModal(owner = shutdownSettingsOwner) {
         owner.modal.classList.add('hidden');
         shutdownSettingsOwner = null;
     }
+    if (typeof layoutToastStack === 'function') layoutToastStack();
 }
 
 /**
- * 保存关机设置
+ * 保存关机设置（与保护开关、恢复默认共享统一电源写门禁）
  */
 async function saveShutdownSettings() {
     const owner = shutdownSettingsOwner;
-    if (!shutdownSettingsCurrent(owner) || owner.phase !== 'ready') return;
+    if (!shutdownSettingsCurrent(owner) || owner.phase !== 'ready' || powerProtectionState.writing || powerProtectionState.activeWritePromise) return;
     const errorDiv = document.getElementById('shutdown-settings-error');
     
     const config = {
@@ -19070,59 +19733,62 @@ async function saveShutdownSettings() {
     }
     
     owner.phase = 'writing';
-    updateShutdownSettingsControls(owner);
     const saveBtn = document.getElementById('shutdown-save-btn');
     setActionBtnState(saveBtn, 'pending');
     errorDiv.classList.add('hidden');
-    try {
-        const result = await api.powerProtectionSet(config);
-        if (result.code === 0) {
+    await runPowerWriteGate(async () => {
+        try {
+            const result = await api.powerProtectionSet(config);
+            if (result.code === 0) {
+                setActionBtnState(saveBtn, 'idle');
+                showToast(typeof t === 'function' ? t('toast.shutdownSettingsSaved') : '关机设置已保存', 'success');
+                if (shutdownSettingsCurrent(owner)) closeShutdownSettingsModal(owner);
+            } else if (shutdownSettingsCurrent(owner)) {
+                setActionBtnState(saveBtn, 'idle');
+                errorDiv.textContent = failureText({ op: 'system.saveshutdown', result, write: false });
+                errorDiv.classList.remove('hidden');
+            } else {
+                setActionBtnState(saveBtn, 'idle');
+                reportFailure({ op: 'system.saveshutdown', result, write: true });
+            }
+        } catch (e) {
             setActionBtnState(saveBtn, 'idle');
-            showToast(typeof t === 'function' ? t('toast.shutdownSettingsSaved') : '关机设置已保存', 'success');
-            if (shutdownSettingsCurrent(owner)) closeShutdownSettingsModal(owner);
-        } else if (shutdownSettingsCurrent(owner)) {
-            setActionBtnState(saveBtn, 'idle');
-            errorDiv.textContent = failureText({ op: 'system.saveshutdown', result, write: false });
+            if (!shutdownSettingsCurrent(owner)) {
+                reportFailure({ op: 'system.saveshutdown', error: e, write: true });
+                return;
+            }
+            errorDiv.textContent = failureText({ op: 'system.saveshutdown', error: e, endpoint: 'system.shutdown.set', write: true });
             errorDiv.classList.remove('hidden');
-        } else {
-            setActionBtnState(saveBtn, 'idle');
-            reportFailure({ op: 'system.saveshutdown', result, write: true });
+        } finally {
+            if (shutdownSettingsCurrent(owner)) {
+                owner.phase = 'ready';
+                updateShutdownSettingsControls(owner);
+            }
         }
-    } catch (e) {
-        setActionBtnState(saveBtn, 'idle');
-        if (!shutdownSettingsCurrent(owner)) {
-            reportFailure({ op: 'system.saveshutdown', error: e, write: true });
-            return;
-        }
-        errorDiv.textContent = failureText({ op: 'system.saveshutdown', error: e, endpoint: 'system.shutdown.set', write: true });
-        errorDiv.classList.remove('hidden');
-    } finally {
-        if (shutdownSettingsCurrent(owner)) {
-            owner.phase = 'ready';
-            updateShutdownSettingsControls(owner);
-        }
-    }
+    });
 }
 
 /**
- * 恢复默认关机设置
+ * 恢复默认关机设置（与保护开关、保存阈值共享统一电源写门禁）
  */
 async function resetShutdownSettings() {
     const owner = shutdownSettingsOwner;
-    if (!shutdownSettingsCurrent(owner) || owner.phase !== 'ready') return;
+    if (!shutdownSettingsCurrent(owner) || owner.phase !== 'ready' || powerProtectionState.writing || powerProtectionState.activeWritePromise) return;
     owner.phase = 'writing';
     updateShutdownSettingsControls(owner);
     try {
         if (!await confirmAction(typeof t === 'function' ? t('ui.confirmRestoreDefaults') : '确认恢复默认设置？', { primary: t('system.restoreDefaults'), tone: 'neutral' })) return;
         if (!shutdownSettingsCurrent(owner)) return;
-        const config = { ...shutdownSettingsDefaults, persist: true };
-        const result = await api.powerProtectionSet(config);
-        if (result.code === 0) {
-            if (shutdownSettingsCurrent(owner)) fillShutdownSettings(owner, config);
-            showToast(typeof t === 'function' ? t('toast.defaultsRestored') : '已恢复默认设置', 'success');
-        } else {
-            reportFailure({ op: 'system.resetshutdown', result, write: true });
-        }
+        await runPowerWriteGate(async () => {
+            const config = { ...shutdownSettingsDefaults, persist: true };
+            const result = await api.powerProtectionSet(config);
+            if (result.code === 0) {
+                if (shutdownSettingsCurrent(owner)) fillShutdownSettings(owner, config);
+                showToast(typeof t === 'function' ? t('toast.defaultsRestored') : '已恢复默认设置', 'success');
+            } else {
+                reportFailure({ op: 'system.resetshutdown', result, write: true });
+            }
+        });
     } catch (e) {
         reportFailure({ op: 'system.resetshutdown', error: e, write: true });
     } finally {

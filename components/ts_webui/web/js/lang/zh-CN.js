@@ -3183,7 +3183,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         unbindSuccess: '温度变量绑定已解除',
         dutyOrderError: '最小占空比不能大于最大占空比',
         hysteresisRangeError: "调速温差（温度迟滞）必须在 0–20°C 范围内。",
-        intervalRangeError: "两次调速的最小间隔必须在 0.5–30 秒之间。",
+        intervalRangeError: "两次调速的最小间隔必须在 0.1–60 秒之间。",
         curveApplied: '风扇 {id} 曲线已应用并保存',
         configManagement: '配置管理',
         configContents: '包含风扇曲线、风速上下限、温度回差和调速间隔',
