@@ -1689,12 +1689,32 @@ function renderProtectionSwitchState(owner = shutdownSettingsOwner) {
     const sw = document.getElementById('protection-toggle');
     if (!sw) return;
     const isOn = powerProtectionState.status === 'on';
+    const isUninit = powerProtectionState.status === 'uninitialized';
     const actionable = powerProtectionState.status === 'on' || powerProtectionState.status === 'off';
     const modalBusy = Boolean(owner && shutdownSettingsCurrent(owner) && (owner.phase === 'waiting' || owner.phase === 'writing'));
     sw.classList.toggle('on', isOn);
     sw.setAttribute('aria-checked', isOn ? 'true' : 'false');
     sw.setAttribute('aria-busy', (powerProtectionState.writing || powerProtectionState.status === 'unknown') ? 'true' : 'false');
     sw.disabled = !actionable || powerProtectionState.writing || modalBusy;
+    sw.title = isUninit ? t('system.protectionUnavailable') : t('system.toggleProtectionTitle');
+    const note = sw.closest?.('.row')?.querySelector?.('.rl small');
+    if (note) {
+        note.textContent = isUninit ? t('system.protectionUnavailable') : t('system.protectionNote');
+    }
+}
+
+function applyProtectionWriteResult(result) {
+    if (result?.data?.initialized === false) {
+        powerProtectionState.status = 'uninitialized';
+        renderProtectionSwitchState();
+        return false;
+    }
+    if (typeof result?.data?.running === 'boolean') {
+        powerProtectionState.status = result.data.running ? 'on' : 'off';
+        renderProtectionSwitchState();
+        return false;
+    }
+    return true;
 }
 
 function updateProtectionUI(running, initialized = true) {
@@ -1790,10 +1810,14 @@ async function toggleProtection() {
             if (result && result.code === 0 && result.data?.persisted !== false) {
                 if (result.data?.initialized === false) {
                     powerProtectionState.status = 'uninitialized';
-                } else {
-                    const isRunning = typeof result.data?.running === 'boolean' ? result.data.running : targetEnable;
+                } else if (typeof result.data?.running === 'boolean') {
+                    const isRunning = result.data.running;
                     powerProtectionState.status = isRunning ? 'on' : 'off';
                     showToast(isRunning ? t('system.protectionEnabled') : t('system.protectionDisabled'), isRunning ? 'success' : 'warning');
+                } else {
+                    // 响应缺少明确 running 布尔值时不盲信目标值，进入 unknown 并补拉硬件状态确认
+                    powerProtectionState.status = 'unknown';
+                    needsReconcile = true;
                 }
             } else {
                 // 失败或持久化未确认时不盲回滚旧状态，切为 unknown 并触发回读对齐真实硬件状态
@@ -2278,7 +2302,10 @@ function updateCpuInfo(data) {
 
     if (cleanCores.length === 0) {
         cpuSmoothState.cores.clear();
-        cpuSmoothState.coreSig = '';
+        if (cpuSmoothState.coreSig !== '__empty__') {
+            cpuSmoothState.total = null;
+        }
+        cpuSmoothState.coreSig = '__empty__';
         const parsedTotal = parseCpuUsage(data.total_usage);
         if (parsedTotal !== null) {
             cpuSmoothState.total = stepCpuChannel(cpuSmoothState.total, parsedTotal, now);
@@ -3815,6 +3842,9 @@ async function setFanMode(id, mode, ttiEnabled = undefined) {
 }
 
 async function writeFanMode(id, mode, ttiEnabled = undefined) {
+    if (!isPrimaryFanId(id)) {
+        return Promise.reject(pageFailure('invalid_request'));
+    }
     const payload = { id, mode };
     if (typeof ttiEnabled === 'boolean') payload.tti_enabled = ttiEnabled;
     return withFanModeChange(id, async () =>
@@ -4035,7 +4065,7 @@ function validateRawTempBindings(rawList) {
         const rawW = row?.weightRaw !== undefined ? row.weightRaw : row?.weight;
         const w = parseStrictFiniteNumber(rawW);
         if (!Number.isFinite(w) || w < 0 || w > 1) {
-            return { ok: false, message: t('fanPage.weightSumWarning', { sum: 'NaN' }) };
+            return { ok: false, message: t('fanPage.invalidWeightError') };
         }
         parsed.push({ name, weight: w });
     }
@@ -4170,7 +4200,7 @@ function onFanLimitInput(field, inputEl) {
     const raw = inputEl?.value;
     const val = parseStrictFiniteNumber(raw);
     const base = getFanLimitBaseline(owner, field);
-    if (Number.isFinite(val) && typeof base === 'number' && Math.abs(val - base) < 1e-9) {
+    if (Number.isFinite(val) && typeof base === 'number' && Math.abs(val - base) < 1e-9 && !owner.uncertainLimitFields?.has(field)) {
         owner.dirtyLimitFields.delete(field);
         if (!owner.unpersistedLimitFields.has(field)) {
             owner.pendingLimitsFields.delete(field);
@@ -4234,6 +4264,7 @@ async function loadFanCurveConfig(owner, fanId = FAN_PRIMARY_ID) {
         if (owner.dirtyLimitFields) owner.dirtyLimitFields.clear();
         if (owner.pendingLimitsFields) owner.pendingLimitsFields.clear();
         if (owner.unpersistedLimitFields) owner.unpersistedLimitFields.clear();
+        if (owner.uncertainLimitFields) owner.uncertainLimitFields.clear();
         const hEl = owner.modal.querySelector('#fan-settings-hysteresis');
         if (hEl) hEl.value = fanCurveConfig.hysteresis;
         const iEl = owner.modal.querySelector('#fan-settings-interval');
@@ -4444,6 +4475,7 @@ async function showFanSettingsModal(fanId = FAN_PRIMARY_ID) {
     modal.innerHTML = sheet(600, t('fanPage.settingsTitle'), body, foot, 'closeFanCurveModal()', 'fan-settings-sheet');
     document.body.appendChild(modal);
 
+    const initialDraft = cloneConfirmedTempBindings();
     const owner = fanCurveModalOwner = {
         modal, kind: 'settings', fanId: FAN_PRIMARY_ID,
         phase: activeFanWritePromise ? 'waiting' : 'loading',
@@ -4459,16 +4491,20 @@ async function showFanSettingsModal(fanId = FAN_PRIMARY_ID) {
         dirtyLimitFields: new Set(),
         pendingLimitsFields: new Set(),
         unpersistedLimitFields: new Set(),
+        uncertainLimitFields: new Set(),
         bindingLoading: true, bindingLoaded: false, bindingError: false,
         serverBindingsSig: null,
-        draftBindings: cloneConfirmedTempBindings(),
+        initialDraftSig: JSON.stringify(normalizeTempBindings(initialDraft)),
+        initialDraftNonEmpty: initialDraft.length > 0,
+        draftBindings: initialDraft,
         bindingsDirty: false,
         pendingBind: null,
         pendingBindUnpersisted: false,
+        unbindPersistenceUncertain: false,
         pendingSelect: false,
         lastConfirmedBindSig: null,
         curveLoadingTimer: null, bindingLoadingTimer: null,
-        curveRequest: null, bindingRequest: null, fileRequest: null
+        curveRequest: null, bindingRequest: null, bindingReadoutRequest: null, fileRequest: null
     };
     if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeFanCurveModal(owner));
     renderTempVarBindings(owner);
@@ -4491,6 +4527,10 @@ async function applyFanSettings() {
     const needSelectOnly = canTouchBindings && !needBind && owner.pendingSelect && owner.draftBindings.length > 0;
 
     if (limitsFields.size === 0 && !needBind && !needSelectOnly) {
+        if (owner.unbindPersistenceUncertain) {
+            showToast(t('fanPage.unbindPersistenceUncertain'), 'warning', 8000);
+            return;
+        }
         if (!owner.curveLoaded && !owner.bindingLoaded) {
             showToast(fanCurveDraftNotice(), 'warning');
             return;
@@ -4604,6 +4644,7 @@ async function applyFanSettings() {
                         owner.dirtyLimitFields.delete(f);
                         owner.pendingLimitsFields.delete(f);
                         owner.unpersistedLimitFields.delete(f);
+                        owner.uncertainLimitFields?.delete(f);
                     }
                 }
                 limitsDone = true;
@@ -4616,28 +4657,43 @@ async function applyFanSettings() {
                 const bindResult = await api.call('temp.bind', { variables: snapshot.variables }, 'POST');
                 if (bindResult.code !== 0) {
                     if (snapshot.variables.length === 0) {
-                        // C 端 ts_temp_unbind_variable 首次 NVS 失败后运行时已解绑，提醒持久化状态未确认
-                        owner.pendingBind = null;
-                        owner.pendingSelect = false;
+                        // C 端 ts_temp_unbind_variable 首次 NVS 失败后运行时已解绑，禁止盲目重放空解绑造成假成功
+                        const isRejectedBeforeWrite = bindResult.code === 1 || bindResult.code === 3;
+                        if (!isRejectedBeforeWrite && fanCurveModalCurrent(owner)) {
+                            owner.unbindPersistenceUncertain = true;
+                            owner.bindingsDirty = false;
+                            owner.pendingBind = null;
+                            owner.pendingSelect = false;
+                        }
                     }
                     requireApiSuccess(bindResult, 'temp.bind');
                 }
                 if (bindResult.data?.persisted === false) {
                     if (fanCurveModalCurrent(owner)) {
-                        owner.pendingBind = { variables: snapshot.variables, sig: snapshot.bindingSig };
-                        owner.pendingBindUnpersisted = true;
+                        if (snapshot.variables.length === 0) {
+                            owner.unbindPersistenceUncertain = true;
+                            owner.bindingsDirty = false;
+                            owner.pendingBind = null;
+                            owner.pendingSelect = false;
+                        } else {
+                            owner.pendingBind = { variables: snapshot.variables, sig: snapshot.bindingSig };
+                            owner.pendingBindUnpersisted = true;
+                        }
                     }
                     requireApiSuccess(bindResult, 'temp.bind');
                 }
                 fanConfirmedBindings = snapshot.variables.map(v => ({ ...v }));
                 if (fanCurveModalCurrent(owner)) {
                     owner.serverBindingsSig = snapshot.bindingSig;
+                    owner.initialDraftSig = snapshot.bindingSig;
+                    owner.initialDraftNonEmpty = snapshot.variables.length > 0;
                     owner.lastConfirmedBindSig = snapshot.bindingSig;
                     owner.bindingLoaded = true;
                     owner.bindingError = false;
                     owner.bindingsDirty = false;
                     owner.pendingBind = null;
                     owner.pendingBindUnpersisted = false;
+                    if (snapshot.variables.length > 0) owner.unbindPersistenceUncertain = false;
                     owner.pendingSelect = snapshot.variables.length > 0;
                 }
                 bindDone = true;
@@ -4654,15 +4710,41 @@ async function applyFanSettings() {
             }
 
             setActionBtnState(saveBtn, 'idle');
-            showToast(t('common.saved'), 'success');
-            if (fanCurveModalCurrent(owner)) closeFanCurveModal(owner);
+            if (fanCurveModalCurrent(owner) && owner.unbindPersistenceUncertain) {
+                showToast(t('fanPage.unbindPersistenceUncertain'), 'warning', 8000);
+            } else {
+                showToast(t('common.saved'), 'success');
+                if (fanCurveModalCurrent(owner)) closeFanCurveModal(owner);
+            }
             await refreshFans();
         } catch (e) {
             setActionBtnState(saveBtn, 'idle');
             console.error('保存风扇设置失败:', e);
-            if (snapshot.writeBindings && snapshot.variables?.length === 0 && !bindDone) {
-                const msg = failureText({ op: 'fanpage.unbind', error: e, write: true });
-                showToast(msg, 'warning');
+            if (failedOp === 'fanpage.savesettings' && snapshot.limitsPayload && !limitsDone && fanCurveModalCurrent(owner)) {
+                const isParamRejected = e?.code === 1 || e?.code === 3;
+                if (!isParamRejected) {
+                    for (const f of snapshot.limitsFields) {
+                        owner.uncertainLimitFields?.add(f);
+                        owner.unpersistedLimitFields?.add(f);
+                    }
+                }
+            }
+            if (failedOp === 'fanpage.unbind' && !bindDone) {
+                const isRejectedBeforeWrite = e?.code === 1 || e?.code === 3;
+                if (!isRejectedBeforeWrite && fanCurveModalCurrent(owner)) {
+                    owner.unbindPersistenceUncertain = true;
+                    owner.bindingsDirty = false;
+                    owner.pendingBind = null;
+                    owner.pendingSelect = false;
+                    const hintEl = owner.modal.querySelector('#temp-source-hint');
+                    if (hintEl) {
+                        hintEl.textContent = t('fanPage.unbindPersistenceUncertain');
+                        hintEl.style.display = 'inline';
+                    }
+                }
+                const baseMsg = failureText({ op: 'fanpage.unbind', error: e, write: true });
+                const msg = isRejectedBeforeWrite ? baseMsg : `${baseMsg} ${t('fanPage.unbindPersistenceUncertain')}`;
+                showToast(msg, 'warning', 8000);
             } else if (limitsDone || bindDone) {
                 const detail = failureText({ op: failedOp, error: e, write: true });
                 const prefix = typeof i18n !== 'undefined' && i18n.getLanguage?.().startsWith('en')
@@ -4672,9 +4754,9 @@ async function applyFanSettings() {
             } else {
                 reportFailure({ op: failedOp, error: e, write: true });
             }
-            // 失败时仅做只读状态刷新，绝不覆盖用户未提交表单草稿
+            // 失败时仅做只读温度状态刷新，绝不覆盖用户未提交表单草稿（不额外重拉 fan.config，不确定调速字段由 uncertainLimitFields 保护）
             void refreshFans();
-            if (fanCurveModalCurrent(owner)) {
+            if (fanCurveModalCurrent(owner) && !owner.bindingLoading) {
                 void loadTempSourceStatus(owner, { readoutOnly: true });
             }
         } finally {
@@ -4761,7 +4843,11 @@ function syncOwnerBindingDirty(owner = fanCurveModalOwner) {
         owner.pendingSelect = false;
     }
     const check = validateRawTempBindings(list);
-    if (check.ok && owner.bindingLoaded && check.sig === owner.serverBindingsSig && !owner.pendingBindUnpersisted) {
+    const baselineSig = owner.bindingLoaded ? owner.serverBindingsSig : owner.initialDraftSig;
+    if (check.ok && baselineSig !== null && check.sig === baselineSig && !owner.pendingBindUnpersisted) {
+        owner.bindingsDirty = false;
+    } else if (!owner.bindingLoaded && list.length === 0 && !owner.initialDraftNonEmpty) {
+        // 未确认设备真实绑定且初始草稿本为空时，增删临时空行回到空态绝不视作解绑设备
         owner.bindingsDirty = false;
     } else {
         owner.bindingsDirty = true;
@@ -4918,7 +5004,7 @@ function updateWeightedTempFormula(owner = fanCurveModalOwner) {
         const parsedWeights = list.map(b => parseStrictFiniteNumber(b.weightRaw !== undefined ? b.weightRaw : b.weight));
         const hasInvalid = parsedWeights.some(w => !Number.isFinite(w) || w < 0 || w > 1);
         if (hasInvalid) {
-            warnEl.textContent = t('fanPage.weightSumWarning', { sum: '--' });
+            warnEl.textContent = t('fanPage.invalidWeightError');
             warnEl.style.display = 'inline';
             return;
         }
@@ -5089,15 +5175,16 @@ function drawCurvePreview() {
  */
 async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = false } = {}) {
     if (!fanCurveModalCurrent(owner)) return;
-    const request = owner.bindingRequest = Symbol('binding');
-    clearTimeout(owner.bindingLoadingTimer);
-    owner.bindingLoadingTimer = null;
-    if (!readoutOnly) {
-        owner.bindingLoading = true;
-        owner.bindingError = false;
-    }
+    if (readoutOnly && owner.bindingLoading) return;
+    const reqKey = readoutOnly ? 'bindingReadoutRequest' : 'bindingRequest';
+    const request = owner[reqKey] = Symbol(readoutOnly ? 'bindingReadout' : 'binding');
     const hintEl = owner.modal.querySelector('#temp-source-hint');
     if (!readoutOnly) {
+        owner.bindingReadoutRequest = null;
+        clearTimeout(owner.bindingLoadingTimer);
+        owner.bindingLoadingTimer = null;
+        owner.bindingLoading = true;
+        owner.bindingError = false;
         owner.bindingLoadingTimer = setTimeout(() => {
             if (fanCurveReadCurrent(owner, 'bindingRequest', request) && owner.bindingLoading && hintEl) {
                 hintEl.textContent = t('modalSettings.loading');
@@ -5111,9 +5198,11 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = 
         api.call('automation.variables.list', { include_value: true, include_meta: false }, 'GET'),
         api.call('temp.bind', null, 'POST')
     ]);
-    if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
-    clearTimeout(owner.bindingLoadingTimer);
-    owner.bindingLoadingTimer = null;
+    if (!fanCurveReadCurrent(owner, reqKey, request)) return;
+    if (!readoutOnly) {
+        clearTimeout(owner.bindingLoadingTimer);
+        owner.bindingLoadingTimer = null;
+    }
 
     const nextState = {};
     let readFailed = false;
@@ -5258,9 +5347,12 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = 
             owner.bindingLoaded = true;
             if (!readoutOnly) {
                 owner.draftBindings = cloneConfirmedTempBindings();
+                owner.initialDraftSig = owner.serverBindingsSig;
+                owner.initialDraftNonEmpty = owner.draftBindings.length > 0;
                 owner.bindingsDirty = false;
                 owner.pendingBind = null;
                 owner.pendingBindUnpersisted = false;
+                owner.unbindPersistenceUncertain = false;
                 owner.pendingSelect = false;
             }
         }
@@ -5269,7 +5361,7 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = 
         console.warn('加载绑定状态失败:', bindSettled.reason?.message || bindSettled.reason);
     }
 
-    if (!fanCurveReadCurrent(owner, 'bindingRequest', request)) return;
+    if (!fanCurveReadCurrent(owner, reqKey, request)) return;
     if (readoutOnly) return;
 
     owner.bindingError = readFailed;
@@ -5290,7 +5382,11 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = 
 /**
  * 应用风扇曲线（仅支持 Fan 0，纳入全局风扇写入序列化门禁）
  */
-async function applyFanCurve() {
+async function applyFanCurve(requestedFanId = undefined) {
+    if (requestedFanId !== undefined && !isPrimaryFanId(requestedFanId)) {
+        console.warn('Ignored non-primary fan curve apply request:', requestedFanId);
+        return;
+    }
     const owner = fanCurveModalOwner;
     if (!fanCurveModalCurrent(owner) || owner.phase !== 'ready' || owner.curveLoading || activeFanWritePromise) return;
     const fanId = FAN_PRIMARY_ID;
@@ -15373,7 +15469,7 @@ function layoutToastStack() {
         if (sf && typeof sf.getBoundingClientRect === 'function') {
             const sfRect = sf.getBoundingClientRect();
             if (sfRect.height > 0 && sfRect.top > 40) {
-                topBudget = Math.max(88, Math.min(vh - 32, Math.floor(sfRect.top - 24)));
+                topBudget = Math.max(56, Math.min(vh - 32, Math.floor(sfRect.top - 24)));
             }
         }
         setElVar(stack, '--toast-top-available', `${topBudget}px`);
@@ -15384,11 +15480,12 @@ function layoutToastStack() {
     if (!active.length) { stack.style.height = '0px'; return; }
     const bottomGap = vh < 480 ? 24 : 64;
     const maxBudget = isTop ? topBudget : Math.max(120, vh - bottomGap - 16);
-    const maxOffset = Math.max(0, maxBudget - 48);
     const dir = isTop ? 1 : -1;
     let offset = 0;
+    let visibleCount = 0;
     active.forEach((item, idx) => {
         const el = item.el;
+        const h = el.offsetHeight || 44;
         const isTarget = anyRichExpanded ? idx === expandedIdx : true;
         el.style.zIndex = String(anyRichExpanded && isTarget ? 20 : (10 - idx));
         if (anyRichExpanded) {
@@ -15397,24 +15494,45 @@ function layoutToastStack() {
             setElVar(el, '--op', isTarget ? '1' : '0');
             if ('inert' in el) el.inert = !isTarget;
             el.style.pointerEvents = isTarget ? '' : 'none';
-        } else {
-            if ('inert' in el) el.inert = false;
-            el.style.pointerEvents = '';
-            if (expanded) {
-                const clamped = Math.min(offset, maxOffset);
-                setElVar(el, '--ty', `${dir * clamped}px`);
+        } else if (expanded) {
+            // 第一条始终展示；其余通知仅在严格不超可用高度预算且不重叠时展开，否则收起并设为 inert
+            const fits = idx === 0 || (offset + h <= maxBudget);
+            if (fits) {
+                if ('inert' in el) el.inert = false;
+                el.style.pointerEvents = '';
+                setElVar(el, '--ty', `${dir * offset}px`);
                 setElVar(el, '--sc', '1');
                 setElVar(el, '--op', '1');
-                offset += (el.offsetHeight || 44) + 8;
+                offset += h + 8;
+                visibleCount += 1;
             } else {
-                setElVar(el, '--ty', `${dir * idx * 10}px`);
+                setElVar(el, '--ty', '0px');
+                setElVar(el, '--sc', '0.92');
+                setElVar(el, '--op', '0');
+                if ('inert' in el) el.inert = true;
+                el.style.pointerEvents = 'none';
+            }
+        } else {
+            const deckShift = idx * 10;
+            const fitsDeck = idx === 0 || !isTop || (deckShift + h <= maxBudget);
+            if (fitsDeck) {
+                if ('inert' in el) el.inert = false;
+                el.style.pointerEvents = '';
+                setElVar(el, '--ty', `${dir * deckShift}px`);
                 setElVar(el, '--sc', String(Math.max(0.86, 1 - idx * 0.055)));
                 setElVar(el, '--op', String(Math.max(0.55, 1 - idx * 0.18)));
+                visibleCount += 1;
+            } else {
+                setElVar(el, '--ty', '0px');
+                setElVar(el, '--sc', '0.92');
+                setElVar(el, '--op', '0');
+                if ('inert' in el) el.inert = true;
+                el.style.pointerEvents = 'none';
             }
         }
     });
     const frontH = (anyRichExpanded ? active[expandedIdx].el.offsetHeight : active[0].el.offsetHeight) || 44;
-    stack.style.height = (expanded ? Math.min(Math.max(frontH, offset - 8), maxBudget) : Math.min(frontH + Math.max(0, active.length - 1) * 10, maxBudget)) + 'px';
+    stack.style.height = (expanded ? Math.min(Math.max(frontH, offset - 8), maxBudget) : Math.min(frontH + Math.max(0, visibleCount - 1) * 10, maxBudget)) + 'px';
 }
 function armToastItem(item, ms) {
     clearTimeout(item.timer);
@@ -19736,14 +19854,17 @@ async function saveShutdownSettings() {
     const saveBtn = document.getElementById('shutdown-save-btn');
     setActionBtnState(saveBtn, 'pending');
     errorDiv.classList.add('hidden');
+    let needsProtReconcile = false;
     await runPowerWriteGate(async () => {
         try {
             const result = await api.powerProtectionSet(config);
             if (result.code === 0) {
+                needsProtReconcile = applyProtectionWriteResult(result);
                 setActionBtnState(saveBtn, 'idle');
                 showToast(typeof t === 'function' ? t('toast.shutdownSettingsSaved') : '关机设置已保存', 'success');
                 if (shutdownSettingsCurrent(owner)) closeShutdownSettingsModal(owner);
             } else if (shutdownSettingsCurrent(owner)) {
+                needsProtReconcile = powerProtectionState.status === 'unknown';
                 setActionBtnState(saveBtn, 'idle');
                 errorDiv.textContent = failureText({ op: 'system.saveshutdown', result, write: false });
                 errorDiv.classList.remove('hidden');
@@ -19752,6 +19873,7 @@ async function saveShutdownSettings() {
                 reportFailure({ op: 'system.saveshutdown', result, write: true });
             }
         } catch (e) {
+            needsProtReconcile = powerProtectionState.status === 'unknown';
             setActionBtnState(saveBtn, 'idle');
             if (!shutdownSettingsCurrent(owner)) {
                 reportFailure({ op: 'system.saveshutdown', error: e, write: true });
@@ -19766,6 +19888,9 @@ async function saveShutdownSettings() {
             }
         }
     });
+    if (needsProtReconcile || (shutdownSettingsCurrent(owner) && powerProtectionState.status === 'unknown')) {
+        void fetchProtectionStatus({ modalOwner: owner });
+    }
 }
 
 /**
@@ -19776,6 +19901,7 @@ async function resetShutdownSettings() {
     if (!shutdownSettingsCurrent(owner) || owner.phase !== 'ready' || powerProtectionState.writing || powerProtectionState.activeWritePromise) return;
     owner.phase = 'writing';
     updateShutdownSettingsControls(owner);
+    let needsProtReconcile = false;
     try {
         if (!await confirmAction(typeof t === 'function' ? t('ui.confirmRestoreDefaults') : '确认恢复默认设置？', { primary: t('system.restoreDefaults'), tone: 'neutral' })) return;
         if (!shutdownSettingsCurrent(owner)) return;
@@ -19783,19 +19909,25 @@ async function resetShutdownSettings() {
             const config = { ...shutdownSettingsDefaults, persist: true };
             const result = await api.powerProtectionSet(config);
             if (result.code === 0) {
+                needsProtReconcile = applyProtectionWriteResult(result);
                 if (shutdownSettingsCurrent(owner)) fillShutdownSettings(owner, config);
                 showToast(typeof t === 'function' ? t('toast.defaultsRestored') : '已恢复默认设置', 'success');
             } else {
+                needsProtReconcile = powerProtectionState.status === 'unknown';
                 reportFailure({ op: 'system.resetshutdown', result, write: true });
             }
         });
     } catch (e) {
+        needsProtReconcile = powerProtectionState.status === 'unknown';
         reportFailure({ op: 'system.resetshutdown', error: e, write: true });
     } finally {
         if (shutdownSettingsCurrent(owner)) {
             owner.phase = 'ready';
             updateShutdownSettingsControls(owner);
         }
+    }
+    if (needsProtReconcile || (shutdownSettingsCurrent(owner) && powerProtectionState.status === 'unknown')) {
+        void fetchProtectionStatus({ modalOwner: owner });
     }
 }
 
