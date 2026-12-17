@@ -428,6 +428,7 @@ html[data-theme="dark"] .foot-sub{color:#949d9a}
 .toast-error::before{background:var(--bad-dot)}
 /* Rich results share one viewport budget; both text regions can scroll while controls remain visible. */
 .toast.rich{--toast-viewport:100vh;--toast-available:calc(var(--toast-viewport) - var(--toast-bottom) - 16px);transition:opacity .22s var(--spring),transform .28s var(--spring)}
+.toast-stack.is-top .toast.show:not(.rich){max-height:var(--toast-top-available,calc(100vh - 32px));overflow-y:auto}
 .toast-stack.is-top .toast.rich{--toast-available:var(--toast-top-available,calc(var(--toast-viewport) - 32px))}
 @supports(height:100dvh){.toast.rich{--toast-viewport:100dvh}}
 .toast.rich.show{pointer-events:auto;flex-direction:column;align-items:stretch;gap:8px;max-height:var(--toast-available)}
