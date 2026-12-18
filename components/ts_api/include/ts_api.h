@@ -338,6 +338,7 @@ esp_err_t ts_api_network_register(void);
 /**
  * @brief Register fan APIs
  */
+esp_err_t ts_api_license_register(void);
 esp_err_t ts_api_fan_register(void);
 
 /**

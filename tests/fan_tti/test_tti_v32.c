@@ -327,6 +327,7 @@ static esp_err_t update_pwm(fan_instance_t *fan, uint8_t duty);
 #undef ts_temp_read_auto_binding
 
 #define TS_API_ERR_INVALID_ARG 1
+#define TS_API_ERR_NO_PERMISSION 3
 #define TS_API_ERR_HARDWARE 9
 typedef struct { int code; cJSON *data; const char *message; } ts_api_result_t;
 static void ts_api_result_error(ts_api_result_t *r, int code, const char *msg) { r->code = code; r->message = msg; }
@@ -1127,6 +1128,13 @@ static void test_F7_channel2_license_and_api(void) {
     ts_fan_status_t st;
     assert(ts_fan_get_status(0, &st) == ESP_OK && st.tti_state == TS_FAN_TTI_UNLICENSED);
 
+    assert(ts_fan_set_mode_ex(0, TS_FAN_MODE_AUTO, true) == ESP_ERR_INVALID_STATE);
+    cJSON *request = cJSON_Parse("{\"id\":0,\"mode\":\"auto\",\"tti_enabled\":true}");
+    ts_api_result_t denied = {0};
+    assert(api_fan_mode(request, &denied) == ESP_ERR_INVALID_STATE);
+    assert(denied.code == TS_API_ERR_NO_PERMISSION);
+    cJSON_Delete(request);
+
     /* Grant license -> pending lease MUST NOT pass Channel 2 or light active */
     host_tti_licensed = true;
     assert(ts_fan_target_lease_set(0, &c1) == ESP_OK);
@@ -1189,6 +1197,9 @@ static void test_F7_channel2_license_and_api(void) {
         assert(api_fan_mode(p, &r) == ESP_ERR_INVALID_ARG && r.code == TS_API_ERR_INVALID_ARG);
         cJSON_Delete(p);
     }
+    host_tti_licensed = false;
+    assert(ts_fan_target_lease_set(0, &c1) == ESP_ERR_INVALID_STATE);
+    host_tti_licensed = true;
     puts("PASS F7: Channel 2 active-only, 14.999999s/15.000000s/15.000001s boundary, duplicate plan_seq no refresh, license & mode validation");
 }
 

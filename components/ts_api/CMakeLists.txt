@@ -2,6 +2,7 @@
 
 set(TS_API_SRCS
     "src/ts_api.c"
+    "src/ts_api_license.c"
     "src/ts_api_system.c"
     "src/ts_api_config.c"
     "src/ts_api_config_pack.c"
@@ -45,5 +46,5 @@ idf_component_register(
     EMBED_FILES ${TS_API_EMBED_FILES}
     REQUIRES ts_core ts_drivers ts_led ts_net json ts_storage ts_security ts_ota ts_automation ts_cert ts_webui ts_config_pack
     PRIV_REQUIRES
-        ts_http_fetch ts_dns tcp_transport mbedtls ts_https ts_hal esp_timer esp_app_format spi_flash bootloader_support esp_wifi app_update esp_https_ota esp_http_client espressif__esp_websocket_client
+        ts_license ts_http_fetch ts_dns tcp_transport mbedtls ts_https ts_hal esp_timer esp_app_format spi_flash bootloader_support esp_wifi app_update esp_https_ota esp_http_client espressif__esp_websocket_client
 )

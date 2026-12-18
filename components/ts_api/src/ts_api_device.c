@@ -11,6 +11,7 @@
 #include "ts_log.h"
 #include "ts_device_ctrl.h"
 #include "ts_fan.h"
+#include "ts_fan_overlay.h"
 #include "ts_power.h"
 #include "ts_usb_mux.h"
 #include <string.h>
@@ -245,6 +246,7 @@ static esp_err_t api_device_fan_status(const cJSON *params, ts_api_result_t *res
             cJSON_AddBoolToObject(fan, "power_forced_off", status.power_forced_off);
             cJSON_AddNumberToObject(fan, "requested_duty", status.requested_duty);
             cJSON_AddBoolToObject(fan, "tti_capable", true);
+            cJSON_AddBoolToObject(fan, "tti_licensed", ts_fan_tti_is_licensed());
             cJSON_AddBoolToObject(fan, "tti_enabled", status.tti_enabled);
             const char *tti_s = "disabled";
             switch (status.tti_state) {

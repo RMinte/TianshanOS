@@ -897,6 +897,9 @@ esp_err_t ts_api_register_all(void)
         return ret;
     }
     
+    ret = ts_api_license_register();
+    if (ret != ESP_OK) return ret;
+
     /* Fan APIs */
     ret = ts_api_fan_register();
     if (ret != ESP_OK) {
