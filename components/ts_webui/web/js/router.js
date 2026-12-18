@@ -64,6 +64,7 @@ class Router {
         }
         if (!this.appReady || !window.i18n?.isReady()) return false;
         const hash = window.location.hash.slice(1) || '/';
+        const routePath = hash.split('?')[0] || '/';
         // Dispose synchronously before the next loader starts. A late loader never
         // runs global cleanup and cannot dispose resources belonging to its successor.
         this.navigation?.dispose();
@@ -88,7 +89,7 @@ class Router {
             if (typeof destroyWebTerminal === 'function') destroyWebTerminal();
         });
         // 检查访问权限
-        const access = this.checkAccess(hash);
+        const access = this.checkAccess(routePath);
         if (!access.allowed) {
             if (access.reason === 'not_logged_in') {
                 // 未登录，显示登录框
@@ -106,7 +107,7 @@ class Router {
         // 更新导航高亮
         document.querySelectorAll('.nav-link').forEach(link => {
             const href = link.getAttribute('href');
-            if (href === '#' + hash || ((hash === '/' || hash === '/ota') && href === '#/')) {
+            if (href === '#' + routePath || ((routePath === '/' || routePath === '/ota') && href === '#/')) {
                 link.classList.add('active');
             } else {
                 link.classList.remove('active');
@@ -117,7 +118,7 @@ class Router {
         this.updateNavVisibility();
         
         // 查找路由
-        const loader = this.routes[hash] || this.routes['/'];
+        const loader = this.routes[routePath] || this.routes['/'];
         if (loader) {
             this.currentPage = loader;
             try {
@@ -146,6 +147,7 @@ class Router {
      */
     getCurrentLoader() {
         const hash = window.location.hash.slice(1) || '/';
+        const routePath = hash.split('?')[0] || '/';
         const access = this.checkAccess(hash);
         if (!access.allowed) return null;
         return this.routes[hash] || this.routes['/'] || null;

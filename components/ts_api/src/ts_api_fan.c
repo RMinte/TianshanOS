@@ -103,6 +103,7 @@ static cJSON *status_to_json_with_horizon(ts_fan_id_t fan_id, const ts_fan_statu
     cJSON_AddBoolToObject(obj, "power_forced_off", status->power_forced_off);
     /* Safe public TTI telemetry (no boot/owner/seq/config leaked) */
     cJSON_AddBoolToObject(obj, "tti_capable", true);
+    cJSON_AddBoolToObject(obj, "tti_licensed", ts_fan_tti_is_licensed());
     cJSON_AddBoolToObject(obj, "tti_enabled", status->tti_enabled);
     cJSON_AddStringToObject(obj, "tti_state", tti_state_to_string(status->tti_state));
     if (status->tti_target_valid)
@@ -293,6 +294,10 @@ static esp_err_t api_fan_mode(const cJSON *params, ts_api_result_t *result)
     }
     bool tti_enabled = (mode == TS_FAN_MODE_AUTO) && cJSON_IsTrue(tti_item);
     
+    if (tti_enabled && !ts_fan_tti_is_licensed()) {
+        ts_api_result_error(result, TS_API_ERR_NO_PERMISSION, "tti_license_required");
+        return ESP_ERR_INVALID_STATE;
+    }
     esp_err_t ret = ts_fan_set_mode_ex(fan_id, mode, tti_enabled);
     if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to set fan mode");

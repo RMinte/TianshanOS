@@ -824,6 +824,36 @@ input[type=radio]:checked{border:5px solid var(--accent-text)}
 .account-security-group{padding:16px 0;border-top:1px solid var(--hair)}
 .account-security-group .t-note{margin-top:2px}
 .account-security-reset{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 16px}
+/* ===== 安全页分层与设备身份/功能授权（统一 18px 内边距与原生 Snow Ridge 规范） ===== */
+.device-license{scroll-margin-top:88px;padding:14px 18px 16px}
+.device-license.is-focused{box-shadow:0 0 0 2.5px rgba(0,122,255,.32),var(--panel-shadow)}
+.dl-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding-bottom:14px;border-bottom:1px solid var(--hair)}
+.dl-head-label{display:grid;gap:2px;min-width:0}
+.device-license .kv-grid{margin-top:8px}
+.device-license .kv{padding:7px 0;font-size:13.5px}
+.device-license .kv>span:last-child{font-family:var(--font);font-size:13.5px;font-weight:500;font-variant-numeric:tabular-nums;color:var(--ink)}
+.device-license .gt{margin:0 0 8px}
+.device-license .sep{margin:14px 0}
+.dl-dot-label{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:var(--ink-2);white-space:nowrap;line-height:20px}
+.dl-dot-label::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ink-3);flex:none}
+.dl-dot-label.ok{color:var(--ink-2)}
+.dl-dot-label.ok::before{background:var(--ok-dot)}
+.dl-dot-label.warn{color:var(--warn)}
+.dl-dot-label.warn::before{background:var(--warn-dot)}
+.dl-copy-mini{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0;margin-left:4px;border:0;border-radius:5px;background:transparent;color:var(--ink-3);vertical-align:middle;transition:background .16s ease,color .16s ease}
+.dl-copy-mini:hover{background:var(--fill-2);color:var(--ink)}
+.dl-copy-mini .i{width:13px;height:13px}
+.sec-group-body{padding:0 var(--account-inset) 18px;display:flex;flex-direction:column;gap:16px}
+.sec-group-body>div:first-child{padding-top:16px;border-top:1px solid var(--hair)}
+.sec-group-body .sec-h{margin:0 0 10px}
+.sec-group-body .card{background:var(--panel-2);box-shadow:none;padding:16px 18px}
+.sec-group-body .card.data-table{padding:0}
+.dl-diff-old{color:var(--ink-3);text-decoration:line-through;margin-right:4px}
+#license-import-modal .sheet:focus{outline:none}
+@media(max-width:600px){
+.device-license{padding:14px}
+.sec-group-body{padding:0 var(--account-inset) 14px}
+}
 .pwrow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 176px;gap:10px;align-items:end;margin-top:12px}
 .pwrow>.btn{padding:0 12px}
 .pwf{position:relative}

@@ -1541,6 +1541,7 @@ esp_err_t ts_fan_set_mode_ex(ts_fan_id_t fan, ts_fan_mode_t mode, bool tti_enabl
 {
     if (fan >= TS_FAN_MAX) return ESP_ERR_INVALID_ARG;
     bool want_tti = (mode == TS_FAN_MODE_AUTO) && tti_enabled;
+    if (want_tti && !ts_fan_tti_is_licensed()) return ESP_ERR_INVALID_STATE;
     ts_temp_data_t temp_data = {0};
     ts_temp_auto_sample_t auto_sample = {0};
     if (s_auto_temp_enabled && mode == TS_FAN_MODE_AUTO) {

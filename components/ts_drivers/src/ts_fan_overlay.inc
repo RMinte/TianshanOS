@@ -841,7 +841,7 @@ esp_err_t ts_fan_target_lease_set(ts_fan_id_t id, const ts_fan_overlay_command_t
         overlay_tick(f, &sample, now);
         if (overlay_same_target(prior, cmd)) {
             /* An identical retry reads the original result only. */
-            ret = ESP_OK;
+            ret = ts_fan_tti_is_licensed() ? ESP_OK : ESP_ERR_INVALID_STATE;
         } else if (cmd->seq > prior->seq && overlay_enabled(f) &&
                    f->tti_enabled && ts_fan_tti_is_licensed() &&
                    (!s->restore_pending || overlay_ordinary_auto_return(f)) &&

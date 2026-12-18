@@ -30,7 +30,7 @@ code+='#define ESP_LOGI(...) ((void)0)\n#define ESP_LOGW(...) ((void)0)\n#define
 code+='static esp_err_t lpmu_ensure_mutex(void){return ESP_OK;}\nesp_err_t ts_auth_init(void){return ESP_OK;}\n'
 # Expected values are fixed test data, never derived from ts_api_get_access().
 policy = json.loads((ROOT/'tests/runtime/api-policy-contract.json').read_text())
-assert len(policy) == 282
+assert len(policy) == 285
 code += 'static const struct {const char *name; unsigned mode,level,methods; int raw_auth;} expected[]={\n'
 code += ''.join('{'+json.dumps(name)+','+','.join(map(str,values))+'},\n' for name,values in policy.items())
 code += r"""
@@ -50,7 +50,7 @@ static esp_err_t checked_multiple(const ts_api_endpoint_t *endpoints,size_t coun
  return ESP_OK;
 }
 """
-for module in ['auth', 'automation', 'cert', 'config', 'config_pack', 'device', 'dhcp', 'fan', 'gpio', 'hosts', 'key', 'led', 'lpmu_access', 'log', 'monitor', 'nat', 'network', 'ota', 'power', 'service', 'sftp', 'ssh', 'storage', 'system', 'temp', 'time', 'ui', 'wifi']:
+for module in ['auth', 'automation', 'cert', 'config', 'config_pack', 'device', 'dhcp', 'fan', 'gpio', 'hosts', 'key', 'led', 'license', 'lpmu_access', 'log', 'monitor', 'nat', 'network', 'ota', 'power', 'service', 'sftp', 'ssh', 'storage', 'system', 'temp', 'time', 'ui', 'wifi']:
     source_text=source('components/ts_api/src/ts_api_'+module+'.c');mask=masked(source_text)
     m=re.search(r'^(?:esp_err_t|void) ts_api_'+module+r'_register\(void\)\s*\{',source_text,re.M);assert m,module
     parts=[]
@@ -69,11 +69,11 @@ code+=ns['function'](source('components/ts_api/src/ts_api.c'),'ts_api_register_a
 code+=r"""
 int main(void){
  check(ts_api_init()==ESP_OK,"registry initializes with full configured capacity");
- check(ts_api_register_all()==ESP_OK,"real register_all orchestrates all28 modules in production order");
+ check(ts_api_register_all()==ESP_OK,"real register_all orchestrates all 29 modules in production order");
 """
 code+=r"""
  cJSON *names=ts_api_list(TS_API_CAT_MAX);
- check(cJSON_GetArraySize(names)==expected_count,"all 282 expected APIs registered exactly once, including five runtime aliases");
+ check(cJSON_GetArraySize(names)==expected_count,"all 285 expected APIs registered exactly once, including five runtime aliases");
  const cJSON *item;cJSON_ArrayForEach(item,names){const char *name=cJSON_GetStringValue(item);check(name!=NULL,"inventory returns names");if(name)expected_index(name);}
  const unsigned ids[]={0,1,2,3,4,5,6,99};
  cJSON *params=cJSON_Parse("{\"session_id\":4,\"role\":\"root\",\"minimum_level\":0,\"external_access\":1,\"allowed_methods\":15,\"key\":\"system.language\"}");
@@ -105,7 +105,7 @@ code+=r"""
  check(ts_api_register(&mislabeled)==ESP_ERR_INVALID_ARG,"contradictory management declaration rejected before admission");
  ts_api_access_t guarded={0};check(ts_api_get_access(mislabeled.name,&guarded)==ESP_ERR_NOT_FOUND,"rejected declaration leaves no callable entry");
  cJSON_Delete(params);cJSON_Delete(names);check(ts_api_deinit()==ESP_OK,"cleanup");
- printf("%u checks, %u failures: 282 independent role/method contracts,28 real registration bodies,5 aliases,8 identities, actual registry/dispatcher; synthetic initialization/business/session boundaries\n",checks,failures);return failures?1:0;
+ printf("%u checks, %u failures: 285 independent role/method contracts,29 real registration bodies,5 aliases,8 identities, actual registry/dispatcher; synthetic initialization/business/session boundaries\n",checks,failures);return failures?1:0;
 }
 """
 with tempfile.TemporaryDirectory(prefix='ts-auth-policy-') as tmp:
@@ -115,7 +115,7 @@ with tempfile.TemporaryDirectory(prefix='ts-auth-policy-') as tmp:
     print(result.stdout,end='');print(result.stderr,end='',file=sys.stderr)
     result.check_returncode()
     contract={name:int(methods) for name,methods in re.findall(r'^METHOD_CONTRACT (\S+) (\d+)$',result.stdout,re.M)}
-    assert len(contract)==282
+    assert len(contract)==285
     routes=ns['function'](source('components/ts_webui/src/ts_webui_api.c'),'ts_webui_api_init')
     http={name.lstrip('/'): {'GET':1,'POST':2,'PUT':4,'DELETE':8}[method] for name,method in re.findall(r'\.uri\s*=\s*API_PREFIX\s*"([^"]+)",\s*\.method\s*=\s*TS_HTTP_(GET|POST|PUT|DELETE)', routes) if name != '/*'}
     assert len(http)==6, 'Review dedicated routes before updating browser contracts'

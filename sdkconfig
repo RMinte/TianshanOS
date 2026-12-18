@@ -2432,6 +2432,12 @@ CONFIG_TS_LED_ENABLE_GIF=y
 # end of TianShanOS LED Configuration
 
 #
+# TianShanOS offline licensing
+#
+# CONFIG_TS_LICENSE_ALLOW_TEST_KEYS is not set
+# end of TianShanOS offline licensing
+
+#
 # TianShanOS Network Configuration
 #
 CONFIG_TS_NET_ETHERNET_ENABLE=y
