@@ -807,6 +807,12 @@ esp_err_t ts_webui_api_init(void)
     if (ts_http_server_register_route(&ota_www) != ESP_OK) return ESP_FAIL;
 
     const ts_http_route_t security[] = {
+        {.uri=API_PREFIX "/vault/status", .method=TS_HTTP_GET, .requires_auth=true,
+         .required_level=TS_PERM_ADMIN, .handler=ts_web_vault_handler,.max_body_bytes=1},
+        {.uri=API_PREFIX "/vault/enable", .method=TS_HTTP_POST, .requires_auth=true,
+         .required_level=TS_PERM_ADMIN, .handler=ts_web_vault_handler,.max_body_bytes=1,.user_data=(void *)1},
+        {.uri=API_PREFIX "/vault/lockdown", .method=TS_HTTP_POST, .requires_auth=true,
+         .required_level=TS_PERM_ADMIN, .handler=ts_web_vault_handler,.max_body_bytes=1,.user_data=(void *)2},
         {.uri=API_PREFIX "/security/lock", .method=TS_HTTP_GET, .requires_auth=true,
          .required_level=TS_PERM_ADMIN, .handler=ts_web_lock_handler},
         {.uri=API_PREFIX "/security/lock", .method=TS_HTTP_POST, .requires_auth=true,

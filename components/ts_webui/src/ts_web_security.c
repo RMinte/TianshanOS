@@ -1,4 +1,5 @@
 #include "ts_web_security.h"
+#include "ts_https_server.h"
 #include "ts_maintenance.h"
 #include "ts_security.h"
 #include "ts_usb_mux.h"
@@ -44,6 +45,7 @@ esp_err_t ts_web_lock_handler(ts_http_request_t *r, void *ctx)
         }
         if (r->body) mbedtls_platform_zeroize(r->body,r->body_len);
         if (!valid) return ts_http_send_error(r,403,"no_permission");
+        if (!lock && ts_web_job_busy()) return ts_http_send_error(r,409,"busy");
         if (ts_web_set_lock(lock)!=ESP_OK) return ts_http_send_error(r,500,"lock_update_failed");
     }
     return ts_http_send_json(r,200,ts_maintenance_locked()?

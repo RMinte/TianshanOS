@@ -14,6 +14,7 @@ static esp_err_t(*s_before_stop)(httpd_handle_t)=before;
 static void(*s_after_stop)(httpd_handle_t)=after;
 TaskHandle_t xTaskGetCurrentTaskHandle(void){return (void*)1;}
 static int httpd_stop(httpd_handle_t h){assert(h==(void*)11);stop_calls++;return stop_result;}
+static bool ts_web_job_busy(void){return false;}
 static bool ts_web_is_secure(httpd_handle_t h){return h && !stop_result;}
 static int httpd_ssl_stop(httpd_handle_t h){return httpd_stop(h);}
 #include "http_stop.inc"

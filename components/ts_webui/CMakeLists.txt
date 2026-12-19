@@ -3,6 +3,7 @@ idf_component_register(
         "src/ts_webui.c"
         "src/ts_webui_api.c"
         "src/ts_web_security.c"
+        "src/ts_vault.c"
         "src/ts_webui_ws.c"
         "src/ts_ws_subscriptions.c"
         "src/ts_ws_transport.c"
@@ -21,6 +22,10 @@ idf_component_register(
     PRIV_REQUIRES
         json
         mbedtls
+        esp-tls
+        ts_license
+        esp_timer
+        nvs_flash
 
         ts_drivers
 )

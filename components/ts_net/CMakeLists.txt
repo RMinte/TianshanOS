@@ -32,7 +32,6 @@ idf_component_register(
         esp_event
         nvs_flash
         esp_timer
-        nvs_flash
 )
 
 # Exact public origins/authorities for intentionally hosted dashboards or proxies.

@@ -150,6 +150,7 @@ esp_err_t ts_http_server_stop(void)
     esp_err_t ret = ESP_OK;
     if (!s_server) goto done;
     s_stopping = true;
+    if (ts_web_job_busy()) { s_stopping=false; ret=ESP_ERR_INVALID_STATE; goto done; }
     ret = s_before_stop ? s_before_stop(s_server) : ESP_OK;
     if (ret != ESP_OK) goto done;
     httpd_handle_t stopped = s_server;

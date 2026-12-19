@@ -24,6 +24,16 @@ typedef struct {
 } material_t;
 
 static atomic_bool switching;
+static atomic_bool job_busy;
+bool ts_web_job_begin(void)
+{
+    if (switching || atomic_exchange(&job_busy,true)) return false;
+    if (!switching && !ts_http_server_is_stopping()) return true;
+    job_busy=false;
+    return false;
+}
+void ts_web_job_end(void) { job_busy=false; }
+bool ts_web_job_busy(void) { return job_busy; }
 static int pending = -1; // 0 HTTP, 1 or 2 HTTPS
 static uint8_t live;
 static bool enterprise;
@@ -208,6 +218,10 @@ static void switch_listener(void *arg)
 esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
 {
     if (atomic_exchange(&switching,true)) return ts_http_send_error(r,409,"busy");
+    if (job_busy) {
+        switching=false;
+        return ts_http_send_error(r,409,"busy");
+    }
     material_t *p=NULL;
     int code=400;
     const char *reason="invalid_certificate";
