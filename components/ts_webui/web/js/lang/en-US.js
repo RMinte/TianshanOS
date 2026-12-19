@@ -4484,6 +4484,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
             ap_mode_required: { why: 'access point (AP) mode is not on', hint: 'Switch the WiFi mode to AP or AP+STA first.' },
             sta_mode_required: { why: 'station mode is not on', hint: 'Switch the WiFi mode to STA or AP+STA first.' },
             wifi_sta_not_connected: { why: 'the device is not connected to an upstream WiFi network', hint: 'Connect the device to WiFi first, then turn on NAT.' },
+            tti_license_required: { why: 'TTI 1.0 is not active on this device', hint: 'Open Security and import the .tslic license file for this device.' },
             fan_curve_too_many: { why: 'there are too many curve points', hint: 'Use fewer curve points and save again.' },
             fan_limits_invalid: { why: 'the duty limits are not valid', hint: 'Both limits must be between 0 and 100, and the lower one cannot be above the upper one.' },
             fan_config_save_failed: { why: 'the fan settings were applied, but the configuration was not fully saved', hint: 'A restart may restore earlier settings. Check that device storage is available, then save the configuration again.' },

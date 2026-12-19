@@ -4446,6 +4446,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
             ap_mode_required: { why: '热点（AP）模式还没有开启', hint: '请先把 WiFi 模式切到热点，或“热点+客户端”。' },
             sta_mode_required: { why: 'WiFi 客户端模式还没有开启', hint: '请先把 WiFi 模式切到客户端，或“热点+客户端”。' },
             wifi_sta_not_connected: { why: '设备还没有连上上级 WiFi', hint: '请先让设备连上 WiFi，再开启 NAT。' },
+            tti_license_required: { why: '本机尚未激活该温控功能', hint: '请前往「安全」页面导入本机的授权文件。' },
             fan_curve_too_many: { why: '曲线点太多', hint: '请减少曲线点的数量后再保存。' },
             fan_limits_invalid: { why: '占空比的上下限不合法', hint: '上下限都要在 0 到 100 之间，且下限不能大于上限。' },
             fan_config_save_failed: { why: '风扇设置已应用，但配置未全部保存', hint: '重新启动后可能恢复旧设置。请确认设备内部存储可用后，再保存配置。' },
