@@ -97,9 +97,12 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
         await tableTracks(page,'#dhcp-clients-section');await page.evaluate(()=>hideDhcpClients());
         await go('/files');await page.locator('#file-list .tr.th').waitFor();await tableTracks(page,'#file-list');
         await go('/security');
-        await page.click('#btn-keys-modal:enabled');await page.click('#key-details');
+        await page.click('#sec-ssh-lock summary');await page.click('#btn-keys-modal:enabled');
         for(const id of ['keys-table-body','ssh-hosts-table-body']) {
-            const columns=await page.locator('#'+id).evaluate(body=>{const head=body.parentElement.querySelector('.th');return [...body.querySelectorAll('.tr:not(.table-message)')].map(row=>[...row.children].every((cell,i)=>Math.abs(cell.getBoundingClientRect().x-head.children[i].getBoundingClientRect().x)<.1));});assert(columns.length&&columns.every(Boolean),'security header/data alignment');
+            const rows=page.locator('#'+id+' .tr:not(.table-message)');
+            assert(await rows.count());
+            assert(await rows.evaluateAll(es=>es.every(e=>{const r=e.getBoundingClientRect(), a=e.querySelector('.act').getBoundingClientRect();
+                return r.width<=innerWidth && e.scrollWidth<=e.clientWidth+1 && a.top>=e.children[0].getBoundingClientRect().bottom;})),'mobile actions occupy their own line');
             const contained=await page.locator('#'+id+' .act').evaluateAll(es=>es.every(e=>{const a=e.getBoundingClientRect();return [...e.querySelectorAll('button')].every(b=>{const r=b.getBoundingClientRect();return r.left>=a.left-.1&&r.right<=a.right+.1;});}));assert(contained,'security actions do not overlap neighbouring values');
         }
         await page.keyboard.press('Escape');await shot('security-390');
@@ -143,6 +146,7 @@ test('phone: certificate controls, fan mode controls, service sheet and network 
     const fitsViewport = () => page.evaluate(() => document.documentElement.scrollWidth === innerWidth);
     try {
         await go('/security');
+        await page.click('#sec-https summary');
         await page.locator('#sec-https [data-src=custom]').click();
         assert(await fitsViewport(), 'certificate controls stays inside the document');
         assert(await page.locator('#sec-https').evaluate(card => card.scrollWidth <= card.clientWidth));

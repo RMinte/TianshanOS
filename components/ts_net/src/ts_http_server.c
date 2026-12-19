@@ -114,7 +114,8 @@ esp_err_t ts_http_server_start(void)
     esp_err_t ret = ts_web_listener_start(&started, &config);
     if (ret == ESP_OK) {
         s_server = started;
-        TS_LOGI(TAG, "HTTP server started on port %u", config.server_port);
+        if (ts_web_is_secure(started)) TS_LOGI(TAG, "HTTPS server started on port 443");
+        else TS_LOGI(TAG, "HTTP server started on port %u", config.server_port);
     }
     return ret;
 }

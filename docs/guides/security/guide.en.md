@@ -61,10 +61,10 @@ For initial setup, create an RSA key, deploy its public key, review the result, 
 
 ### 3.1 Create a key
 
-1. In Key Management, select Generate New Key.
+1. Expand Remote access and administrator lock, select Manage remote access, then select Generate New Key in Key Management.
 2. Choose an unused key ID, such as `backup01`. Use a short combination of English letters and numbers, no more than 10 characters, with no commas. The actual limit is 10 UTF-8 bytes; non-ASCII characters can use more than one byte each.
 3. Choose RSA 2048 or RSA 4096. RSA 2048 is the default. ECDSA options are shown, but the current SSH workflow does not support them; choose RSA for SSH.
-4. Add a comment or alias if useful. Turn on Exportable only if you need to back up or migrate the private key. There is no page control for changing this option later.
+4. Add a comment or alias if useful. You cannot change the Exportable setting on this page after generating the key.
 5. Set Hidden if needed, then select Generate. This option affects list display; it does not keep the actual key ID secret.
 
 **Check the result:** after completion, the window closes and the list refreshes. Find the intended ID and RSA type, then open Public Key. Check that the complete text starts with `ssh-rsa`.
@@ -131,11 +131,11 @@ Deployment appends the public key to the remote account's `~/.ssh/authorized_key
 
 ## 4. Manage keys, hosts, and fingerprints
 
-### 4.1 Copy a public key or export a private key
+### 4.1 Copy a public key
 
 **Public key:** select Public Key and copy the complete, single-line value for the server administrator. This is public material; sending it to the wrong person does not expose the private key. Access is granted when an administrator adds it to an account's authorization list.
 
-**Private key:** export is available only if Exportable was enabled during creation. Select Private Key on a trusted computer and isolated management network. Store it in an approved secret store and clear temporary clipboard and download copies. Never paste it into chat, tickets, or logs.
+Key Management lets you copy the public key only. Never paste a private key into chats, tickets, or logs.
 
 **If Copy does nothing:** browsers may restrict clipboard access on an HTTP page. Select and copy the text manually, then check its boundary markers and completeness. Do not weaken browser security settings to enable copying.
 
@@ -167,8 +167,10 @@ A fingerprint identifies the server you are connecting to. This page stores a SH
 ## 5. Register the device and activate TTI
 
 1. Open Security → Device Identity & Licensing. Select Copy Device Info and send the details to the issuer.
-2. When you receive the .tslic file, select Import License (.tslic). Choose the file or paste its contents. Review the device or feature details before confirming. Verification works offline.
-3. Check registration and feature entitlements separately. A registered model and serial number alone do not grant access to TTI.
+2. When you receive the .tslic file, select Import license. Choose the file or paste its contents. Review the device or feature details before confirming. Verification works offline.
+3. Check activation and feature licenses separately. Registering the device alone does not grant access to TTI.
+
+Activation Date shows when the original registration file was issued. Importing the file later, adding licenses or correcting device details leaves this date unchanged. Older devices show “—” when the original issue date is unknown.
 
 ## 6. Check whether TTI is active
 
@@ -221,19 +223,21 @@ Chapters 5 and 6 cover [TianshanOS 0.7.3](../../releases/v0.7.3.md). Earlier ver
 
 ### 9.1 Enable HTTPS
 
-On a trusted management network, open Security and enable HTTPS. The controller closes port 80 and starts serving on port 443. Verify the certificate at the new address and sign in again. To install an enterprise certificate, select the custom option over HTTPS and upload a PEM certificate chain and its matching key. Renewing a self-signed certificate requires clients to trust the new certificate.
+Sign in as root on a trusted management network, open Security and enable HTTPS. The controller closes port 80 and starts serving on port 443. Verify the certificate at the new address and sign in again. To install an enterprise certificate, select the custom option over HTTPS and upload a PEM certificate chain and its matching key. Renewing a self-signed certificate requires clients to trust the new certificate.
 
 Before switching, check that the TTI client supports HTTPS and trusts the controller certificate. Check the target temperature lease renewal after switching. HTTP-only clients cannot renew it.
 
-### 9.2 Protect each host
+### 9.2 Protect each computer
 
-1. Use TianshanOS 0.7.3 or later and import a license containing `vault.1`. If a host is unavailable, check its image, service and pairing certificates.
-2. Back up the data. Choose Jetson AGX or N305 and enable encryption. If prompted to enable HTTPS, sign in again, check the selected host and click again.
-3. Verify the host and serial number on the recovery card. Save `RM01-Jetson-recovery-key.txt` or `RM01-N305-recovery-key.txt` on secure offline media. Each key appears once and only works for its host.
-4. Tick the acknowledgment and slide right to close. Keyboard users can focus the slider and press End. Repeat for the other host. If interrupted, check the host before attempting any further initialization.
+1. On TianshanOS 0.7.3 or later, import the license for Inference Computer Encryption or Application Computer Encryption under Device Identity & Licensing. Import additional licenses here to retain existing grants.
+2. Back up the data. Sign in as root and enable encryption on the licensed computer. If prompted to enable HTTPS, sign in again and check the selected computer before continuing.
+3. Each recovery key appears once and works only for its computer. Verify the computer name and device serial number, then download the recovery card to offline media.
+4. Tick the acknowledgment and slide right to close. Keyboard users can focus the slider and press End. If interrupted, check the encryption status before taking any further action.
 
-### 9.3 Maintenance and delivery
+### 9.3 Administrator lock and delivery
 
-Administrator lock restricts interactive SSH, SFTP, console SSH, key changes and exports, SSH-related command and automation edits, and routing C3 to the controller. Saved automation, temperature monitoring and direct C3 connections to the hosts remain available. Use the password for the signed-in administrator or root to unlock.
+Passwordless sign-in and administrator lock require no commercial license. Open Remote access and administrator lock and select Manage remote access for the tasks in Chapters 3 and 4. Fingerprints show the first ten characters. Choose View to compare the full fingerprint.
 
-For Chapters 3 and 4, open Keys and fingerprints and select Manage keys and hosts. Before delivery, verify saved automation using the controller public key on both hosts. Lock for delivery locks the controller first and then asks each host to keep SSH running and allow only public-key login from the controller. Check each host after a partial failure. Unlocking the controller leaves host password login disabled.
+Only root can turn on administrator lock. It restricts interactive SSH, SFTP, console SSH, key changes and exports, SSH-related command and automation edits, and routing C3 to the controller. Saved automation, temperature monitoring and direct C3 connections to the computers remain available. Unlock with the root password.
+
+Before delivery, verify saved automation using the controller's public key on each licensed computer. As root, lock for delivery to enable administrator lock and restrict SSH access on licensed computers. SSH stays running and accepts only public-key sign-in from the controller. If you licensed just one computer, you can proceed after encrypting it. Unlocking the controller does not restore password sign-in on the computers.

@@ -7,7 +7,7 @@ from pathlib import Path
 src = Path('components/ts_webui/src/ts_vault.c').read_text()
 assert 'http://' not in src and 'nvs_set_' not in src and 'ESP_LOG' not in src
 assert 'skip_common_name' not in src and 'sshd_running\\":true' in src
-assert '10.10.99.97' in src and 'ts_license_is_vault1_active()' in src
+assert '10.10.99.97' in src and 'ts_license_is_vault_agx1_active' in src and 'ts_license_is_vault_lpmu1_active' in src
 assert 'ts_web_is_secure(r->req->handle)' in src
 code = r'''
 #include <stdbool.h>
@@ -17,23 +17,57 @@ code = r'''
 #include <stdint.h>
 #include <string.h>
 #include "cJSON.h"
-typedef enum { V_STATUS,V_ENABLE,V_LOCKDOWN } operation_t;
+typedef int ts_perm_level_t;
+typedef void httpd_req_t;
+enum {TS_PERM_ADMIN=3,TS_PERM_ROOT=4,ESP_TLS_ERR_SSL_WANT_READ=-1,ESP_TLS_ERR_SSL_WANT_WRITE=-2};
+static int level, agx, lpmu;
+static bool ts_license_is_vault_agx1_active(void){return agx;}
+static bool ts_license_is_vault_lpmu1_active(void){return lpmu;}
+static bool ts_security_check_permission(uint32_t caller,int minimum){return level>=minimum;}
 typedef const char *esp_tls_t;
-static int64_t esp_timer_get_time(void){return 0;}
+static int64_t now;
+static int read_wait, write_wait;
+static int64_t esp_timer_get_time(void){return now;}
+static void vTaskDelay(unsigned ticks){now+=ticks;}
+static char sent[32];
+static size_t written;
+static ssize_t esp_tls_conn_write(esp_tls_t *s,const char *buf,size_t n){
+    if(write_wait>0)return --write_wait%2?ESP_TLS_ERR_SSL_WANT_READ:ESP_TLS_ERR_SSL_WANT_WRITE;
+    sent[written++]=*buf;
+    return 1;
+}
 static ssize_t esp_tls_conn_read(esp_tls_t *s,char *buf,size_t n){
+    if(read_wait>0)return --read_wait%2?ESP_TLS_ERR_SSL_WANT_WRITE:ESP_TLS_ERR_SSL_WANT_READ;
     if (!**s || !n) return 0;
     *buf=*(*s)++;return 1;
 }
 '''
-code += src[src.index('static char *read_entity'):src.index('static char *call_agent')]
+code += src[src.index('typedef struct {'):src.index('static bool credentials')]
+code += src[src.index('static bool tls_wait'):src.index('static char *call_agent')]
 code += src[src.index('static const char *space'):src.index('static void run_vault')]
 code += r'''
 int main(void) {
+    for (int flags=0;flags<4;++flags) {
+        agx=flags&1;lpmu=flags&2;
+        for (level=TS_PERM_ADMIN;level<=TS_PERM_ROOT;++level) {
+            for (int h=0;h<2;h++) for(int op=V_STATUS;op<=V_LOCKDOWN;++op) {
+                vault_job_t j={.caller=1,.host=&hosts[h],.op=op};
+                assert(job_allowed(&j)==((h?lpmu:agx) && (level==TS_PERM_ROOT || op==V_STATUS)));
+            }
+        }
+    }
     char buf[512];
     const char *body="{\"recovery_key\":\"TEST-ONLY-NOT-A-KEY\"}";
     char msg[256]; snprintf(msg,sizeof(msg),"HTTP/1.1 200 OK\r\nContent-Length: %zu\r\n\r\n%s",strlen(body),body);
     esp_tls_t wire=msg;
-    assert(recovery_entity(read_entity(&wire,buf,sizeof(buf),1)));
+    write_wait=2;read_wait=2;
+    assert(write_request(&wire,"one",3,5) && !strcmp(sent,"one"));
+    assert(recovery_entity(read_entity(&wire,buf,sizeof(buf),5)) && now==4);
+    write_wait=9;
+    assert(!write_request(&wire,"more",4,6) && now==6 && written==3);
+    wire=msg;read_wait=10;
+    assert(!read_entity(&wire,buf,sizeof(buf),8) && now==8 && wire==msg);
+    read_wait=0;now=0;
     assert(!recovery_entity("{\"recovery_key\":\"short\"}"));
     assert(!recovery_entity("{\"recovery_key\":\"TEST-ONLY-NOT-A-KEY\",\"other\":1}"));
     wire="HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nabc";

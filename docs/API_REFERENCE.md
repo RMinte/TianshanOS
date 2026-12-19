@@ -1516,15 +1516,17 @@ POST /api/v1/ota/www/start_sdcard
 | `license.preview` | POST | 在 `file` 字段提交完整的 .tslic 文件文本，检查导入结果，不写入设备 |
 | `license.import` | POST | 用户核对预览后提交相同的 `file` 文本，设备重新校验并保存 |
 
+`license.status` 的 `identity.activated_on` 为首次整机注册包的官方签发日期（YYYY-MM-DD），未注册或无法确认首次签发日时省略。更正整机资料只更新身份的 `issued_at`，各项功能的签发日期见 `features[].issued_at`。
+
 检查返回数据中的 `result`。遇到 `TS_LIC_ERR_DEVICE_MISMATCH` 时，请核对本机绑定标识并联系签发方。导入后重新查询状态，分别确认整机信息和所需功能。TTI 实际接管风扇还需要配套主机服务就绪。
 
 ## 安全页专用 HTTP 接口
 
-以下路径相对于 `/api/v1/`，需管理员或 root 的 Bearer 会话。写请求使用原始请求体。切换协议后重新登录。浏览器不得自动重放写操作。
+以下路径相对于 `/api/v1/`。GET 允许 admin、root 读取，POST 仅允许 root 操作。写请求使用原始请求体。切换协议后重新登录。浏览器不得自动重放写操作。
 
 | 方法与路径 | 请求与行为 |
 |---|---|
-| `GET security/https` | 查询 enabled、source、expiry、busy |
+| `GET security/https` | 查询 enabled、source、expiry、busy、recovered |
 | `POST security/https` | `self` 生成或复用自签名证书，`renew` 重新生成，`off` 切回 HTTP。企业证书仅经 HTTPS 提交，使用 PEM 证书链、一个 NUL 字节、PEM 私钥，分别小于 8192 和 4096 字节。返回 switching 后应在新地址验证实际状态 |
 | `GET security/lock` | 读取管理板锁定状态 locked |
 | `POST security/lock` | 提交 `lock` 或 `unlock:` 紧接当前账号密码。建议先启用可信 HTTPS |
@@ -1532,7 +1534,7 @@ POST /api/v1/ota/www/start_sdcard
 | `POST vault/enable?host=jetson` | HTTPS，空请求体。成功时仅返回一次 recovery_key |
 | `POST vault/lockdown?host=jetson` | HTTPS，空请求体。先锁定管理板，再要求指定主机收紧 SSH 登录策略 |
 
-保险箱接口要求 `license.status` 返回 `vault_active=true`。host 只接受 `jetson` 或 `n305`。两台主机逐台请求。忙时返回 409。503 或连接中断后先核对主机状态，切勿自动重试加密。主机应拒绝对已加密区再次初始化。交付操作需分别检查两台主机返回的 ssh_restricted，管理板解锁仅影响本机。
+保险箱按主机校验授权，最低系统版本为 0.7.3。`host=jetson` 对应 `vault.agx.1` 和 `license.status` 的 `vault_agx_active`，`host=n305` 对应 `vault.lpmu.1` 和 `vault_lpmu_active`。只请求已授权的主机。忙时返回 409。503 或连接中断后先核对主机状态，切勿自动重试加密。主机应拒绝对已加密区再次初始化。交付操作需逐台检查已授权主机返回的 ssh_restricted，管理板解锁仅影响本机。
 
 ### 镜像集成
 

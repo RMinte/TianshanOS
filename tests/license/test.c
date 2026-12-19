@@ -1,4 +1,4 @@
-/* Use the firmware implementation. Only board I/O, clock/version and lock are simulated. */
+/* Use the firmware implementation. Only board I/O, version and lock are simulated. */
 #include <assert.h>
 #include "store.c"
 #include "license.c"
@@ -67,7 +67,8 @@ static bool boot(bool reset)
     free(current);
     current = NULL;
     atomic_store(&tti, false);
-    atomic_store(&vault, false);
+    atomic_store(&vault_agx, false);
+    atomic_store(&vault_lpmu, false);
     return ts_license_init();
 }
 
@@ -137,17 +138,40 @@ int main(int argc, char **argv)
     strcpy(current->sn, "replacement");
     assert(license_save(current) && boot(false) && generation == 3);
     assert(!current->test && !strcmp(current->sn, "replacement"));
-    current->count = 1;
-    strcpy(current->features[0].id, "vault.1");
-    strcpy(current->features[0].name, "Vault");
-    strcpy(current->features[0].minimum, "0.7.3");
-    assert(license_save(current) && boot(false) && !ts_license_is_vault1_active());
-    os = "0.7.3+host";
-    assert(boot(false) && ts_license_is_vault1_active() && !ts_license_is_tti1_active());
-    status = ts_license_status();
-    assert(cJSON_IsTrue(FIELD(status, "vault_active")));
-    cJSON_Delete(status);
-    puts("PASS vault.1 version gate, independent from TTI");
+    for (int order=0;order<2;order++) {
+        assert(boot(true));
+        os="0.7.2+host";
+        const char *ids[]={"tti.1", order?"vault.lpmu.1":"vault.agx.1", order?"vault.agx.1":"vault.lpmu.1"};
+        for (int i=0;i<3;i++) {
+            char json[400];
+            snprintf(json,sizeof(json),"{\"issue_id\":\"test\",\"issued_at\":\"2026-12-19T00:00:00Z\","
+                "\"device_binding\":\"%s\",\"features\":[{\"id\":\"%s\",\"name\":\"test\","
+                "\"license\":\"permanent\",\"min_os_version\":\"%s\"}]}",binding,ids[i],i==2?"0.7.3":"0.7.2");
+            verified_t v={.payload=cJSON_Parse(json)};
+            bool pending=false;
+            license_t next=*current;
+            assert(!merge(&next,&v,&pending) && pending==(i==1));
+            *current=next;
+            assert(!strcmp(merge(&next,&v,&pending),OWNED));
+            cJSON_Delete(v.payload);
+            assert(license_save(current) && boot(false) && ts_license_is_tti1_active());
+            status=ts_license_status();
+            cJSON *rows=FIELD(status,"features");
+            assert(cJSON_GetArraySize(rows)==i+1);
+            assert(!strcmp(TEXT(cJSON_GetArrayItem(rows,i),"state"),pending?"pending_os_upgrade":"active"));
+            cJSON_Delete(status);
+            if (i==1) {
+                assert(!ts_license_is_vault_agx1_active() && !ts_license_is_vault_lpmu1_active());
+                os="0.7.3+host";
+                assert(boot(false));
+                assert(ts_license_is_vault_agx1_active()==!order && ts_license_is_vault_lpmu1_active()==order);
+            }
+        }
+        status=ts_license_status();
+        assert(cJSON_IsTrue(FIELD(status,"vault_agx_active")) && cJSON_IsTrue(FIELD(status,"vault_lpmu_active")));
+        cJSON_Delete(status);
+    }
+    puts("PASS both independent vault import orders, OS floor, duplicate, TTI and reboot");
     puts("PASS DEMO ignored on boot; binding retained, non-test replacement persists");
 #else
     assert(crc16((uint8_t *)"123456789", 9) == 0x29b1);
@@ -186,7 +210,13 @@ int main(int argc, char **argv)
     check("invalid", true, FORMAT);
     check("1", false, "TS_LIC_OK_PENDING_UPGRADE");
     assert(!writes && !ts_license_is_tti1_active());
+    assert(!current->activated_on[0]);
+    fail_write = true;
+    check("1", true, STORAGE);
+    fail_write = false;
+    assert(!current->activated_on[0]);
     check("1", true, "TS_LIC_OK_PENDING_UPGRADE");
+    assert(!strcmp(current->activated_on, "2026-12-18"));
     assert(writes == 1 && notifications == 1 && ts_license_is_tti1_active() && current->count == 2);
     check("1", true, OWNED);
     check("correct3", true, STALE);
@@ -207,7 +237,26 @@ int main(int argc, char **argv)
     check("relax", true, "TS_LIC_OK");
     check("relax", true, OWNED);
     assert(!strcmp(find_feature(current, "tti.2")->minimum, "0.7.2"));
+    assert(boot(false));
+    cJSON *registered = ts_license_status();
+    assert(!strcmp(TEXT(FIELD(registered, "identity"), "activated_on"), "2026-12-18"));
+    assert(!strcmp(TEXT(cJSON_GetArrayItem(FIELD(registered, "features"), 0), "issued_at"), "2026-12-18"));
+    cJSON_Delete(registered);
+    puts("PASS original registration issue date survives corrections, grants and reboot");
     puts("PASS three signed vectors, tamper, preview, strict revision, date, merge, zero-write retries");
+    assert(boot(true));
+    check("1", true, "TS_LIC_OK_PENDING_UPGRADE");
+    // A pre-upgrade identity has no activation field. Its correction is issued later.
+    current->activated_on[0] = 0;
+    strcpy(current->date, "2026-11-07");
+    assert(license_save(current) && boot(false));
+    assert(!strcmp(current->activated_on, "2026-11-07"));
+    check("2", true, "TS_LIC_OK");
+    assert(boot(false) && !strcmp(current->date, "2026-12-18"));
+    assert(!strcmp(current->activated_on, "2026-11-07"));
+    current->activated_on[0] = 0;
+    assert(license_save(current) && boot(false) && !current->activated_on[0]);
+    puts("PASS legacy registration date recovered only before identity correction");
     memset(uid, 0, 16);
     assert(boot(true) && !strcmp(binding, "TSR1-M6SC-7N75-YR3H-HKTM") && writes == 1);
     memset(uid, 255, 16);
@@ -215,6 +264,7 @@ int main(int argc, char **argv)
     check("1", true, "TS_LIC_ERR_DEVICE_MISMATCH");
     check("claim", true, "TS_LIC_OK");
     assert(boot(false) && current->revision == 1);
+    assert(!strcmp(current->activated_on, "2026-12-18"));
     check("claim", true, OWNED);
     check("claim2", true, "TS_LIC_ERR_ALREADY_REGISTERED");
     assert(writes == 2);

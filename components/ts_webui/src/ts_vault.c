@@ -8,6 +8,8 @@
 #include "ts_config_partitions.h"
 #include "esp_tls.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "mbedtls/platform_util.h"
 #include "nvs.h"
@@ -19,10 +21,11 @@
 
 typedef struct {
     const char *id, *ip, *name;
+    bool (*active)(void);
 } host_t;
 static const host_t hosts[] = {
-    {"jetson","10.10.99.98","jetson.vault.internal"},
-    {"n305","10.10.99.99","n305.vault.internal"}
+    {"jetson","10.10.99.98","jetson.vault.internal",ts_license_is_vault_agx1_active},
+    {"n305","10.10.99.99","n305.vault.internal",ts_license_is_vault_lpmu1_active}
 };
 
 typedef enum { V_STATUS, V_ENABLE, V_LOCKDOWN } operation_t;
@@ -34,6 +37,16 @@ typedef struct {
     char ca[4096], cert[4096], key[2048];
     char response[4096];
 } vault_job_t;
+
+static ts_perm_level_t required_level(operation_t op)
+{
+    return op == V_STATUS ? TS_PERM_ADMIN : TS_PERM_ROOT;
+}
+
+static bool job_allowed(const vault_job_t *j)
+{
+    return ts_security_check_permission(j->caller, required_level(j->op)) && j->host->active();
+}
 
 static bool credentials(vault_job_t *j)
 {
@@ -49,6 +62,26 @@ static bool credentials(vault_job_t *j)
     return ok;
 }
 
+// Resume only the current TLS operation. Never resend a vault request.
+static bool tls_wait(ssize_t n)
+{
+    if (n != ESP_TLS_ERR_SSL_WANT_READ && n != ESP_TLS_ERR_SSL_WANT_WRITE) return false;
+    vTaskDelay(1);
+    return true;
+}
+
+static bool write_request(esp_tls_t *tls, const char *request, size_t size, int64_t deadline)
+{
+    for (size_t pos=0; pos<size;) {
+        if (esp_timer_get_time() >= deadline) return false;
+        ssize_t n=esp_tls_conn_write(tls,request+pos,size-pos);
+        if (tls_wait(n)) continue;
+        if (n<=0) return false;
+        pos+=(size_t)n;
+    }
+    return true;
+}
+
 // Require a single bounded entity. No redirects, cookies or chunked replies.
 static char *read_entity(esp_tls_t *tls, char *buf, size_t cap, int64_t deadline)
 {
@@ -56,6 +89,7 @@ static char *read_entity(esp_tls_t *tls, char *buf, size_t cap, int64_t deadline
     char *body=NULL;
     while (used<cap-1 && esp_timer_get_time()<deadline) {
         ssize_t n=esp_tls_conn_read(tls,buf+used,cap-used-1);
+        if (tls_wait(n)) continue;
         if (n<=0 || memchr(buf+used,0,n)) return NULL;
         used+=(size_t)n;
         buf[used]=0;
@@ -95,7 +129,7 @@ static char *call_agent(vault_job_t *j)
     if (!tls) return NULL;
     char *body=NULL;
     if (esp_tls_conn_new_sync(j->host->ip,strlen(j->host->ip),443,&cfg,tls)!=1) goto done;
-    if (!ts_security_check_permission(j->caller,TS_PERM_ADMIN) || !ts_license_is_vault1_active()) goto done;
+    if (!job_allowed(j)) goto done;
     const char *path=j->op==V_STATUS?"status":j->op==V_ENABLE?"enable":"lockdown";
     const char *payload=j->op==V_STATUS?"":j->op==V_ENABLE?"{}":
         "{\"ssh_restricted\":true,\"sshd_running\":true,\"password_login\":false,\"public_key_only\":true,\"allow_from\":\"10.10.99.97\"}";
@@ -104,12 +138,9 @@ static char *call_agent(vault_job_t *j)
         "%s /vault/%s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %u\r\n\r\n%s",
         j->op==V_STATUS?"GET":"POST",path,j->host->name,(unsigned)strlen(payload),payload);
     if (size<=0 || size>=sizeof(request)) goto done;
-    for (int pos=0;pos<size;) {
-        ssize_t n=esp_tls_conn_write(tls,request+pos,size-pos);
-        if (n<=0) goto done;
-        pos+=n;
-    }
-    body=read_entity(tls,j->response,sizeof(j->response),esp_timer_get_time()+cfg.timeout_ms*1000LL);
+    const int64_t deadline=esp_timer_get_time()+cfg.timeout_ms*1000LL;
+    if (!write_request(tls, request, size, deadline)) goto done;
+    body=read_entity(tls,j->response,sizeof(j->response),deadline);
 done:
     esp_tls_conn_destroy(tls);
     mbedtls_platform_zeroize(j->key,sizeof(j->key));
@@ -168,7 +199,7 @@ static void run_vault(void *arg)
     ts_http_request_t response={.req=j->request};
     char *body=call_agent(j);
     if (body && (j->op==V_ENABLE ? recovery_entity(body) : public_status(body,j->op)) &&
-        ts_security_check_permission(j->caller,TS_PERM_ADMIN) && ts_license_is_vault1_active()) {
+        job_allowed(j)) {
         ts_http_send_json(&response,200,body);
     } else {
         ts_http_send_error(&response,503,"agent_unavailable");
@@ -183,14 +214,13 @@ static void run_vault(void *arg)
 
 esp_err_t ts_web_vault_handler(ts_http_request_t *r, void *ctx)
 {
-    if (!ts_license_is_vault1_active()) return ts_http_send_error(r,403,"license_required");
     operation_t op=(operation_t)(uintptr_t)ctx;
     if (op!=V_STATUS && !ts_web_is_secure(r->req->handle)) return ts_http_send_error(r,403,"https_required");
     char auth[128],host[16];
     uint32_t id=0;
     ts_perm_level_t level=TS_PERM_NONE;
     bool valid=!ts_http_get_header(r,"Authorization",auth,sizeof(auth)) &&
-               !ts_auth_validate_request(auth,&id,&level) && level>=TS_PERM_ADMIN;
+               !ts_auth_validate_request(auth,&id,&level) && level>=required_level(op);
     mbedtls_platform_zeroize(auth,sizeof(auth));
     if (!valid) return ts_http_send_error(r,403,"no_permission");
     if (ts_http_get_query_param(r,"host",host,sizeof(host))!=ESP_OK || r->body_len)
@@ -198,6 +228,7 @@ esp_err_t ts_web_vault_handler(ts_http_request_t *r, void *ctx)
     const host_t *target=NULL;
     for (unsigned i=0;i<2;i++) if (!strcmp(host,hosts[i].id)) target=&hosts[i];
     if (!target) return ts_http_send_error(r,400,"invalid_host");
+    if (!target->active()) return ts_http_send_error(r,403,"license_required");
     if (!ts_web_job_begin()) return ts_http_send_error(r,409,"busy");
     if (op==V_LOCKDOWN && ts_web_set_lock(true)!=ESP_OK) {
         ts_web_job_end();

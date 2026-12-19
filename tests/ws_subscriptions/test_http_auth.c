@@ -131,9 +131,17 @@ static void exercise_routes(void) {
   }
   if(!strncmp(uri,"/api/v1/security/",17)||!strncmp(uri,"/api/v1/vault/",14)) {
    ++security;
-   assert(s_registered_routes[i].requires_auth && ((ts_http_route_t *)captured[i].user_ctx)->required_level==TS_PERM_ADMIN);
+   bool write=captured[i].method==HTTP_POST;
+   assert(s_registered_routes[i].requires_auth);
+   assert(((ts_http_route_t *)captured[i].user_ctx)->required_level==(write?TS_PERM_ROOT:TS_PERM_ADMIN));
 #ifdef CONFIG_TS_WEBUI_AUTH_REQUIRED
    request(i,NULL,false);request(i,"Bearer read",false);
+   httpd_req_t request={.uri=uri,.method=captured[i].method};
+   ts_http_request_t ts_req={.req=&request,.uri=uri,.method=request.method};
+   authorization="Bearer admin";
+   assert(ts_http_authorize_route(&ts_req,captured[i].user_ctx)==!write);
+   authorization="Bearer root";
+   assert(ts_http_authorize_route(&ts_req,captured[i].user_ctx));
 #endif
   }
   if(!strcmp(uri,"/api/v1/*") && captured[i].method!=HTTP_OPTIONS) {

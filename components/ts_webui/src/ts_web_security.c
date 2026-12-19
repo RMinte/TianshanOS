@@ -33,7 +33,7 @@ esp_err_t ts_web_lock_handler(ts_http_request_t *r, void *ctx)
         ts_session_t user={0};
         bool lock = r->body_len==4 && !memcmp(r->body,"lock",4);
         bool valid = ts_http_get_header(r,"Authorization",auth,sizeof(auth))==ESP_OK &&
-            ts_auth_validate_request(auth,&id,&level)==ESP_OK && level>=TS_PERM_ADMIN &&
+            ts_auth_validate_request(auth,&id,&level)==ESP_OK && level>=TS_PERM_ROOT &&
             ts_security_validate_session(id,&user)==ESP_OK;
         mbedtls_platform_zeroize(auth,sizeof(auth));
         if (valid && !lock) {
@@ -41,7 +41,7 @@ esp_err_t ts_web_lock_handler(ts_http_request_t *r, void *ctx)
             valid = r->body_len>7 && !memcmp(r->body,"unlock:",7) &&
                     !memchr(r->body,0,r->body_len) &&
                     ts_auth_verify_password(user.client_id,r->body+7,&level)==ESP_OK &&
-                    level>=TS_PERM_ADMIN;
+                    level>=TS_PERM_ROOT;
         }
         if (r->body) mbedtls_platform_zeroize(r->body,r->body_len);
         if (!valid) return ts_http_send_error(r,403,"no_permission");

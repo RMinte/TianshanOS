@@ -355,7 +355,7 @@ const security = (overrides = {}) => ({
 });
 const onSecurity = async p => {
     await p.evaluate(() => loadSecurityPage());
-    await p.click('#btn-keys-modal:enabled');await p.click('#key-details');
+    await p.click('#sec-ssh-lock summary');await p.click('#btn-keys-modal:enabled');
 };
 const onSecurityConfirmed = async p => { await onSecurity(p); await page.sureToDelete(p); };
 const fillDeploy = (p, fields = {}) => p.evaluate(f => { showDeployKeyModal('lab-key'); document.getElementById('deploy-host').value = f.host ?? '192.0.2.8'; document.getElementById('deploy-user').value = f.user ?? 'root'; document.getElementById('deploy-password').value = f.password ?? 'secret'; }, fields);

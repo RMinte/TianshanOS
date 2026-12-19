@@ -399,7 +399,7 @@ test('configuration identifiers remain literal in command and host controls',asy
   await page.locator('.command-card .act button[onclick*="editCommand"]').click();
   assert.deepEqual(await page.evaluate(()=>window.exported),[cmd]);
   await page.evaluate(()=>loadSecurityPage());
-  await page.click('#btn-keys-modal:enabled');await page.click('#key-details');
+  await page.click('#sec-ssh-lock summary');await page.click('#btn-keys-modal:enabled');
   await page.locator('#ssh-hosts-table-body .tr').waitFor();
   await page.evaluate(()=>{window.exportedHosts=[];window.editSshHost=id=>window.exportedHosts.push(id);});
   await page.locator('#ssh-hosts-table-body button[onclick*="editSshHost"]').click();

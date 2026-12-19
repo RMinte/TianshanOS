@@ -56,6 +56,19 @@
         </div>
 
         <main class="main">
+            <div id="act-banner-wrap" class="act-banner-wrap style-full" role="status" aria-live="polite" hidden>
+                <div class="act-banner">
+                    <div class="act-banner-main">
+                        <span class="act-dot" aria-hidden="true"></span>
+                        <div class="act-copy">
+                            <span class="act-title" data-i18n="activation.title"></span>
+                            <span class="act-sep" aria-hidden="true">·</span>
+                            <span class="act-desc" data-i18n="activation.description"></span>
+                        </div>
+                    </div>
+                    <button type="button" class="btn sm act-cta" id="act-cta" data-i18n="activation.go"></button>
+                </div>
+            </div>
             <div id="page-content">
                 <!-- 动态页面内容由 SPA 路由器加载 -->
                 <div class="loading">
@@ -70,6 +83,15 @@
             <div class="foot-sub" id="foot-tm"><span class="q">RMinte</span> 及相关标识为泛灵人工智能及其关联公司的商标或注册商标。</div>
         </footer>
     </div>
+
+    <dialog id="act-modal" class="m-float" aria-labelledby="act-modal-title" aria-describedby="act-modal-body">
+        <h3 id="act-modal-title"><span class="act-dot" aria-hidden="true"></span><span data-i18n="activation.title"></span></h3>
+        <p id="act-modal-body" data-i18n="activation.body"></p>
+        <form method="dialog">
+            <button class="btn" id="act-modal-later" data-i18n="activation.later"></button>
+            <button class="btn primary" id="act-modal-go" type="button" data-i18n="activation.activate"></button>
+        </form>
+    </dialog>
 
     <!-- Login Modal -->
     <div id="login-modal" class="modal hidden">

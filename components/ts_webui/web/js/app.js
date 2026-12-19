@@ -581,7 +581,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     // 初始化认证 UI
     updateAuthUI();
-    validateStoredSession();
+    restoringSession = validateStoredSession();
+    const activate = () => {
+        document.getElementById('act-modal').close();
+        if (location.hash === '#/security') document.getElementById('btn-import-tslic')?.focus();
+        else router.navigate('/security');
+    };
+    document.getElementById('act-cta').onclick = activate;
+    document.getElementById('act-modal-go').onclick = activate;
+    window.addEventListener('hashchange', updateActivationLink);
 
     // 仅当 localStorage 无有效语言偏好时，才从设备 system.language 同步（不覆盖用户已有选择）
     (async function syncLanguageFromDevice() {
@@ -653,6 +661,59 @@ window.addEventListener('authExpired', () => {
     showLoginModal();
 });
 
+let restoringSession, activationSession;
+const onSecurityPage = () => location.hash.split('?')[0] === '#/security';
+
+function updateActivationLink() {
+    document.getElementById('act-cta').hidden = onSecurityPage();
+}
+
+function showActivationReminder() {
+    if (!activationSession?.prompt || !activationSession.unregistered ||
+        document.getElementById('password-change-modal')) return;
+    activationSession.prompt = false;
+    document.getElementById('act-modal').showModal();
+}
+
+function startActivationSession(freshLogin) {
+    if (!api.isLoggedIn() || !api.isAdmin()) return;
+    // Only an interactive login queues the dialog. Reloads restore just the banner.
+    activationSession = {prompt: freshLogin};
+    updateActivationLink();
+    if (!onSecurityPage()) refreshActivationBanner();
+}
+
+function refreshActivationBanner() {
+    // A failed background read must not turn into an activation notice.
+    readLicenseStatus().catch(() => {});
+}
+
+function readLicenseStatus() {
+    const session = activationSession;
+    if (!session.request) {
+        session.request = licenseRequest('status').then(data => {
+            if (session !== activationSession) return;
+            session.unregistered = data.identity.status !== 'registered';
+            const banner = document.getElementById('act-banner-wrap');
+            if (session.unregistered) banner.hidden = false;
+            banner.classList.toggle('is-hidden', !session.unregistered);
+            banner.inert = !session.unregistered;
+            if (session.unregistered) showActivationReminder();
+            else document.getElementById('act-modal').close();
+            return data;
+        }).finally(() => { session.request = null; });
+    }
+    return session.request;
+}
+
+window.addEventListener('authChanged', () => {
+    activationSession = null;
+    deviceLicense = null;
+    document.getElementById('act-banner-wrap').hidden = true;
+    document.getElementById('act-modal').close();
+    document.getElementById('password-change-modal')?.remove();
+});
+
 async function validateStoredSession() {
     if (!api.isLoggedIn()) return;
     const token = api.token;
@@ -664,6 +725,8 @@ async function validateStoredSession() {
             api.clearAuth();
             updateAuthUI();
             showLoginModal();
+        } else if (status.level === 'admin' || status.level === 'root') {
+            startActivationSession(false);
         }
     } catch (error) {
         console.debug('Stored session validation failed:', error);
@@ -743,6 +806,7 @@ document.getElementById('login-form')?.addEventListener('submit', async (e) => {
                 showPasswordChangeReminder();
             }
 
+            startActivationSession(true);
             router.navigate();
             if (ws) ws.connect();
             showToast(t('login.welcomeName', { name: username }), 'success');
@@ -800,6 +864,7 @@ function showPasswordChangeReminder() {
 function closePasswordChangeModal() {
     const modal = document.getElementById('password-change-modal');
     if (modal) modal.remove();
+    showActivationReminder();
 }
 
 async function submitPasswordChange() {
@@ -1189,7 +1254,7 @@ async function loadSystemPage() {
                     <div class="card-h">
                         <span class="t-section">${t('system.title')}</span>
                         <div class="acts">
-                            <button type="button" class="btn sm hidden" id="usb-mux-esp-blocked" disabled>ESP32</button>
+                            <button type="button" class="btn sm hidden" id="usb-mux-esp-blocked" disabled>${t('computerNames.controller')}</button>
                             <button id="usb-mux-btn" class="btn sm" onclick="toggleUsbMux()" title="USB"><svg class="i"><use href="#ri-usb-line"/></svg><span id="usb-mux-target">-</span></button>
                             <button type="button" class="btn sm icon reveal" onclick="showShutdownSettingsModal()" aria-label="${escapeHtml(t('system.shutdownSettings'))}"><svg class="i" aria-hidden="true"><use href="#ri-shut-down-line"/></svg>${revealLbl(t('system.shutdownSettings'))}</button>
                             <button type="button" class="btn sm icon reveal dg" onclick="confirmReboot()" aria-label="${escapeHtml(t('system.reboot'))}"><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${revealLbl(t('system.reboot'))}</button>
@@ -1531,7 +1596,7 @@ function computerDisplayName(device) {
 }
 
 function usbMuxDisplayName(target) {
-    if (target === 'esp32') return 'ESP';
+    if (target === 'esp32') return t('computerNames.controller');
     if (target === 'disconnected') return t('system.usbDisconnected');
     return computerDisplayName(target);
 }
@@ -12269,7 +12334,7 @@ function toggleAccountPasswordVisibility(inputId, button) {
 }
 
 const securityHosts = ['jetson', 'n305'];
-const hostLabel = host => host === 'jetson' ? 'Jetson AGX' : 'N305';
+const hostLabel = host => computerDisplayName(host === 'jetson' ? 'agx' : 'lpmu');
 const secText = (id, params) => t('protection.' + id, params);
 const secIcon = id => `<svg class="i" aria-hidden="true"><use href="#ri-${id}-line"/></svg>`;
 const secDot = (text, cls = '') => `<span class="dl-dot-label ${cls}">${text}</span>`;
@@ -12281,23 +12346,67 @@ function syncHostSummary() {
 let securityOp = false;
 let maintenanceLocked = false;
 const activeSecurity = v => securityView === v && v.page.isConnected && api.token === v.token;
-const vaultGranted = () => deviceLicense?.vault_active === true;
+const vaultProducts = {
+    jetson: {id:'vault.agx.1', flag:'vault_agx_active', label:'vaultInference', resume:'inference'},
+    n305: {id:'vault.lpmu.1', flag:'vault_lpmu_active', label:'vaultApplication', resume:'application'}
+};
+const vaultGranted = host => deviceLicense?.[vaultProducts[host].flag] === true;
+const grantedHosts = () => securityHosts.filter(vaultGranted);
 const agentReady = s => s?.ready === true && s.tpm_or_hw_available === true;
 
 async function secRequest(path, body) {
     const session=api.token;
     const response = await fetch('/api/v1/' + path, {
         headers: {Authorization: 'Bearer ' + api.token, 'Content-Type': 'application/octet-stream'},
-        cache: 'no-store', redirect: 'error', method: body === undefined ? 'GET' : 'POST', body
+        cache: 'no-store', redirect: 'error', method: body === undefined ? 'GET' : 'POST', body,
+        signal: body===undefined ? globalThis.AbortSignal?.timeout?.(12000) : undefined
     });
     if (response.status===401 && session && api.token===session) {
         api.clearAuth();
         showLoginModal();
     }
-    if (!response.ok) throw new Error(String(response.status));
-    const result = await response.json();
-    if (result.code !== undefined && result.code !== 0) throw new Error('request');
+    const result = await response.json().catch(()=>null);
+    if (!response.ok || !result || (result.code !== undefined && result.code !== 0)) {
+        throw new ApiOperationError(result || {}, path, {httpStatus:response.status});
+    }
     return result.data ?? result;
+}
+
+function securityReadProblem(error) {
+    if (error?.httpStatus===404 || error?.httpStatus===405) return 'unsupported';
+    if (error?.httpStatus===403) return 'restricted';
+    return 'unavailable';
+}
+
+function securityFailure(error, operation, fallback, host) {
+    const reason=error?.rawMessage;
+    const status=error?.httpStatus;
+    const params=host ? {host:hostLabel(host)} : {};
+    params.action=secText(operation,params);
+    let message=fallback;
+    if (status===401) message='expired';
+    else if (reason==='license_required') message='hostLicense';
+    else if (reason==='https_required') message='secureFirst';
+    else if (reason==='invalid_host') message='invalidHost';
+    else if (reason==='lock_update_failed') message=host?'lockFirst':'lockSave';
+    else if (reason==='storage_failed') message='certSave';
+    else if (reason==='no_memory') message='limited';
+    else if (reason==='invalid_certificate') message=operation==='uploadAction'?'certInvalid':'certGenerate';
+    else if (status===403) {
+        if (operation==='unlockAction' && api.isRoot() && reason==='no_permission') message='wrong';
+        else message=['turnOn','turnOff','renewAction','uploadAction','lockAction','unlockAction','encryptAction','deliverAction'].includes(operation)?'rootOnly':'denied';
+    }
+    else if (status===404 || status===405) message='unsupportedAction';
+    else if (reason==='busy' || status===409 || status===429) message='busy';
+    return secText(message,params);
+}
+
+function licenseFeatureLabel(feature) {
+    const product=Object.values(vaultProducts).find(p=>p.id===feature.id);
+    if (product) return secText(product.label);
+    if (feature.id==='tti.1') return secText('ttiOne');
+    if (feature.id==='tti.2') return secText('ttiTwo');
+    return feature.name && feature.name!==feature.id && !/^(vault|tti)\./i.test(feature.name) ? feature.name : secText('feature');
 }
 
 function secDialog(html, focus) {
@@ -12320,54 +12429,84 @@ function secSwitch(id, on, label, disabled = false) {
     return `<button type="button" class="switch ${on ? (id==='sw-admin-lock' ? 'on lock-on' : 'on') : ''}" id="${id}" role="switch" aria-checked="${on}" aria-label="${secText(label)}" ${disabled ? 'disabled' : ''}></button>`;
 }
 
+function canDeliver(v, targets) {
+    return api.isRoot() && v.lockKnown && targets.length>0 &&
+        targets.every(h=>vaultGranted(h) && agentReady(v.hosts[h]) && !v.uncertain.has(h)) &&
+        targets.some(h=>v.hosts[h].encrypted);
+}
+
 function drawVault(v) {
     if (!activeSecurity(v)) return;
-    const box = v.page.querySelector('#sec-vault');
-    const records = securityHosts.map(h => v.hosts[h]);
-    const count = records.filter(s => s?.encrypted).length;
-    const delivered = maintenanceLocked && records.every(s => s?.ssh_restricted === true);
-    let label = 'inactive', tone = '', html;
-    if (!vaultGranted()) {
-        html = `<div class="sec-vault-empty"><span class="t-note" style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--ink-2)">${secIcon('lock')} ${secText('need').replace('vault.1','<span class="mono">vault.1</span>')}</span>
-            <button class="btn sm" id="go-license">${secText('go')}</button></div>`;
-    } else {
-        const ready = records.every(agentReady);
-        label = !ready ? 'unready' : delivered ? (count === 2 ? 'allLocked' : 'someLocked') :
-            count === 2 ? 'both' : count === 1 ? 'one' : 'ready';
-        tone = !ready ? 'warn' : delivered || count === 2 ? 'ok' : 'accent';
-        html = (ready ? '' : secNote(secText('missing'), 'warn')) + '<div class="sec-vault-grid">' +
-            securityHosts.map(host => {
-                const s = v.hosts[host], jetson = host === 'jetson', ok = agentReady(s);
-                return `<div class="sec-vault-tile"><div class="sec-vault-tile-h">
-                    <span class="sec-vault-tile-t">${secIcon(jetson ? 'cpu' : 'hard-drive')}${hostLabel(host)}</span>
-                    ${secDot(secText(!ok ? 'na' : s.encrypted ? 'encrypted' : 'plain'), !ok ? 'warn' : s.encrypted ? 'ok' : '')}</div>
-                    ${ok ? `<div class="kv-grid k2">
-                        ${kvRow(secText('storage'), (jetson ? 'CFexpress ' : 'NVMe ') + secText('media'))}
-                        ${kvRow(secText('binding'), jetson ? secText('hw') : 'TPM 2.0')}</div>
-                        <div class="sec-vault-tile-f">${s.encrypted
-                            ? `<span class="tag ok">${secIcon('check')}${secText('on')}</span>`
-                            : `<button class="btn sm" id="btn-enc-${host}" ${securityOp || v.uncertain.has(host) ? 'disabled' : ''}>${secIcon('lock')}${secText('enable')}</button>`}</div>` : ''}
-                    </div>`;
-            }).join('') + '</div>';
-        if (count) html += `<hr class="sep"><div class="acts wrap">${delivered
+    const box=v.page.querySelector('#sec-vault');
+    const targets=grantedHosts();
+    const records=targets.map(h=>v.hosts[h]);
+    const count=records.filter(s=>s?.encrypted).length;
+    const checking=records.some(s=>s===undefined);
+    const locked=v.lockKnown && maintenanceLocked && targets.length>0;
+    const delivered=locked && records.every(s=>s?.ssh_restricted===true);
+    const partial=locked && !delivered && !securityOp && !checking && records.some(s=>s?.ssh_restricted);
+    const pending=h=>deviceLicense?.features?.some(f=>f.id===vaultProducts[h].id && f.state==='pending_os_upgrade');
+    let html='';
+    if (deviceLicense) {
+        const notices=targets.map(host=>{
+            const state=v.hosts[host];
+            if (v.uncertain.has(host)) return secText(state?.encrypted?'missingKey':'uncertain',{host:hostLabel(host)});
+            if (state===undefined || agentReady(state)) return '';
+            return state?.problem || secText(state?.ready?'noHardware':'missing',{host:hostLabel(host)});
+        }).filter(Boolean);
+        if (partial) {
+            const complete=targets.find(h=>v.hosts[h]?.ssh_restricted);
+            const other=targets.find(h=>h!==complete);
+            notices.unshift(secText('deliveryProgress',{host:hostLabel(complete)})+' '+
+                secText(v.hosts[other]?.ssh_restricted===false?'deliveryPending':'partial',{host:hostLabel(other)}));
+        }
+        if (notices.length) html=secNote(notices.map(escapeHtml).join('<br>'),'warn');
+        html+='<div class="sec-vault-grid">'+securityHosts.map(host=>{
+            const s=v.hosts[host], inference=host==='jetson';
+            const enabled=vaultGranted(host), ok=enabled && agentReady(s);
+            let state, kind='', body='';
+            if (!enabled) {
+                state=pending(host)?'upgrade':'notGranted';
+                if (!pending(host)) body=`<div class="sec-vault-tile-f"><button class="btn sm" data-go-license aria-label="${hostLabel(host)} · ${secText('go')}">${secText('go')}</button></div>`;
+            } else {
+                state=s===undefined?'check':!ok?'na':s.encrypted?'encrypted':'plain';
+                kind=s===undefined?'':!ok?'warn':s.encrypted?'ok':'';
+                body=`<div class="kv-grid k2">${kvRow(secText('storage'),secText(inference?'media':'apps'))}
+                    ${kvRow(secText('binding'),ok?secText('hw'):'—')}</div>
+                    <div class="sec-vault-tile-f"><span class="tag ok">${secText('granted')}</span>
+                    ${ok && !s.encrypted && api.isRoot()?`<button class="btn sm" id="btn-enc-${host}" ${securityOp || v.uncertain.has(host)?'disabled':''}>${secIcon('lock')}${secText('enable')}</button>`:''}</div>`;
+            }
+            return `<div class="sec-vault-tile${enabled?'':' unlicensed'}"><div class="sec-vault-tile-h">
+                <span class="sec-vault-tile-t">${secIcon(inference?'cpu':'hard-drive')}${hostLabel(host)}</span>
+                ${secDot(secText(state),kind)}</div>${body}</div>`;
+        }).join('')+'</div>';
+        if (count && (delivered || api.isRoot())) html+=`<hr class="sep"><div class="acts wrap">${delivered
             ? `<span class="tag ok">${secIcon('check')}${secText('delivered')}</span>`
-            : `<button class="btn primary" id="btn-delivery-lock" ${securityOp || !ready ? 'disabled' : ''}>${secIcon('shield-keyhole')}${secText('deliver')}</button>`}</div>`;
+            : `<button class="btn primary" id="btn-delivery-lock" ${securityOp || !canDeliver(v,targets)?'disabled':''}>${secIcon('shield-keyhole')}${secText('deliver')}</button>`}</div>`;
     }
-    box.innerHTML = `<div class="dl-head"><div class="dl-head-label"><span class="t-section">${secText('vault')}</span>
-        <span class="t-note">${secText('vaultNote')}</span></div>${secDot(secText(label),tone)}</div>${html}`;
-    box.querySelector('#go-license')?.addEventListener('click',()=>v.page.querySelector('#sec-device-license').scrollIntoView({block:'start'}));
-    for (const host of securityHosts) box.querySelector('#btn-enc-'+host)?.addEventListener('click',()=>vaultOperation(v,host));
+    box.innerHTML=`<div class="dl-head"><div class="dl-head-label"><span class="t-section">${secText('vault')}</span>
+        <span class="t-note">${secText('vaultNote')}</span></div></div>${html}`;
+    box.querySelectorAll('[data-go-license]').forEach(link=>link.onclick=showLicenseImportModal);
+    for (const host of targets) box.querySelector('#btn-enc-'+host)?.addEventListener('click',()=>vaultOperation(v,host));
     box.querySelector('#btn-delivery-lock')?.addEventListener('click',()=>vaultOperation(v,null));
 }
 
 async function probeVault(v) {
-    if (!activeSecurity(v) || v.probing || securityOp || !vaultGranted()) return;
+    if (!activeSecurity(v) || v.probing || securityOp || !deviceLicense) return;
     v.probing = true;
     try {
-        for (const host of securityHosts) {
-            if (!activeSecurity(v) || securityOp) break;
+        for (const host of grantedHosts()) {
+            if (!activeSecurity(v) || securityOp || !vaultGranted(host)) break;
             let s;
-            try { s = await secRequest('vault/status?host='+host); } catch { s = null; }
+            try {
+                s=await secRequest('vault/status?host='+host);
+                if (['ready','tpm_or_hw_available','encrypted','ssh_restricted'].some(k=>typeof s[k]!=='boolean')) {
+                    throw new Error('status');
+                }
+            } catch (error) {
+                s={problem:securityFailure(error,'readAction','readFailed',host)};
+            }
+            if (!activeSecurity(v) || !vaultGranted(host)) continue;
             if (JSON.stringify(v.hosts[host]) !== JSON.stringify(s)) {
                 v.hosts[host] = s;
                 drawVault(v);
@@ -12377,15 +12516,22 @@ async function probeVault(v) {
 }
 
 async function vaultOperation(v, host) {
-    if (!activeSecurity(v) || securityOp || !vaultGranted() || v.uncertain.has(host)) return;
+    if (!activeSecurity(v) || !api.isRoot() || securityOp) return;
+    const targets=grantedHosts();
+    if (host ? !targets.includes(host) || v.uncertain.has(host) : !canDeliver(v,targets)) return;
+    if (v.tlsProblem && location.protocol!=='https:') {
+        const message=v.tlsProblem==='unavailable'?'secureRetry':v.tlsProblem;
+        return showToast(secText(message),'error');
+    }
     if (location.protocol !== 'https:') return httpsGuide(v, host || 'delivery');
     securityOp = true;
+    let target=host, confirmed='';
     drawVault(v);
     try {
         while (v.probing) await new Promise(resolve=>setTimeout(resolve,50));
         if (!activeSecurity(v)) return;
         if (host) {
-            if (!agentReady(v.hosts[host]) || v.hosts[host].encrypted) return;
+            if (!vaultGranted(host) || !agentReady(v.hosts[host]) || v.hosts[host].encrypted) return;
             const info = deviceLicense.identity;
             const response = await secRequest('vault/enable?host='+host,'');
             if (!response.recovery_key || typeof response.recovery_key !== 'string') throw new Error('missing');
@@ -12393,18 +12539,24 @@ async function vaultOperation(v, host) {
             drawVault(v);
             await recoveryDialog(host,response,info);
         } else {
-            for (const target of securityHosts) {
-                if (!activeSecurity(v)) return;
+            if (!canDeliver(v,targets)) return;
+            for (target of targets) {
+                if (!activeSecurity(v) || !api.isRoot() || !vaultGranted(target)) return;
+                if (maintenanceLocked && v.hosts[target]?.ssh_restricted) { confirmed=target; continue; }
                 const result=await secRequest('vault/lockdown?host='+target,'');
                 if (result.ssh_restricted !== true) throw new Error('lock');
                 v.hosts[target].ssh_restricted=true;
+                confirmed=target;
                 maintenanceLocked=true;
                 drawSsh(v);
             }
         }
-    } catch {
-        if (host) v.uncertain.add(host);
-        showToast(secText(host ? 'uncertain' : 'partial'),'error');
+    } catch (error) {
+        if (!activeSecurity(v)) return;
+        const uncertain=!error?.httpStatus || error.httpStatus>=500 || error.httpStatus===408 || error.httpStatus<400;
+        if (host && uncertain && error?.rawMessage!=='busy') v.uncertain.add(host);
+        const completed=confirmed ? secText('deliveryProgress',{host:hostLabel(confirmed)})+' ' : '';
+        showToast(completed+securityFailure(error,host?'encryptAction':'deliverAction',host?'uncertain':'partial',target),'error');
     } finally {
         securityOp=false;
         if (activeSecurity(v)) { drawVault(v); await readLock(v); void probeVault(v); }
@@ -12417,7 +12569,7 @@ function recoveryDialog(host, response, identity) {
     const label=hostLabel(host);
     identity ||= {};
     const txt=id=>secText(id,{host:label});
-    const name=host==='jetson'?'RM01-Jetson-recovery-key.txt':'RM01-N305-recovery-key.txt';
+    const name=secText('cardFile',{host:label.replaceAll(' ','-')});
     return new Promise(resolve=>{
         const modal=secDialog(sheet(540,txt('recovery'),`
             <div class="t-note">${txt('disclaimer')}</div>
@@ -12439,8 +12591,10 @@ function recoveryDialog(host, response, identity) {
             catch {showToast(txt('copyError'),'error');}
         };
         el('dl').onclick=()=>{
-            const text=['RM-01 Recovery Card','Host: '+label,'Model: '+(identity.model_no||'RM-01'),
-                'SN: '+(identity.sn||'-'),'Date: '+new Date().toISOString().slice(0,10),'Recovery Key: '+key].join('\n');
+            const text=[txt('cardTitle'),txt('cardHost')+' · '+label,
+                t('securityPage.dlFieldModel')+' · '+(identity.model_no||'RM-01'),
+                t('securityPage.dlFieldSn')+' · '+(identity.sn||'-'),
+                txt('cardDate')+' · '+new Date().toISOString().slice(0,10),txt('cardKey'),key].join('\n');
             const a=document.createElement('a');a.download=name;
             a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
             a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
@@ -12484,7 +12638,7 @@ async function httpsGuide(v, resume) {
 }
 
 async function changeTransport(v, body, resume='') {
-    if (!activeSecurity(v) || v.switching || securityOp) return;
+    if (!activeSecurity(v) || !api.isRoot() || v.switching || securityOp) return;
     v.switching=true;
     try {
         await secRequest('security/https',body);
@@ -12493,15 +12647,16 @@ async function changeTransport(v, body, resume='') {
         url.port='';
         url.hash='/security?'+new URLSearchParams({
             ...(url.origin !== location.origin ? {reauth:'1'} : {}),
-            ...(resume ? {resume} : {})
+            ...(resume ? {resume:vaultProducts[resume]?.resume || resume} : {})
         });
         // Only the UI destination crosses origins. Never transfer the token or
         // trigger a potentially irreversible operation from a URL.
         if (url.origin !== location.origin) api.clearAuth();
         setTimeout(()=>{ if (url.href===location.href) location.reload(); else location.replace(url.href); },1200);
-    } catch {
+    } catch (error) {
         v.switching=false;
-        showToast(secText('error'),'error');
+        const action=body==='off'?'turnOff':body==='self'?'turnOn':body==='renew'?'renewAction':'uploadAction';
+        if (activeSecurity(v)) showToast(securityFailure(error,action,'tlsUnknown'),'error');
     }
 }
 
@@ -12509,7 +12664,17 @@ function drawHttps(v) {
     if (!activeSecurity(v)) return;
     const card=v.page.querySelector('#sec-https');
     const enabled=location.protocol==='https:', custom=v.source==='custom';
-    const summary = !v.tls ? secText('check') : enabled ? secText('enabled')+' · '+secText(v.tls.source==='custom'?'corp':'own') : 'HTTP';
+    if (!v.tls) {
+        const issue=v.tlsProblem;
+        const retry=issue==='unavailable';
+        card.innerHTML=secSummary('https','httpsNote',secDot(secText(issue||'check'),retry?'warn':''))+
+            `<div class="sec-group-body"><div class="sec-stack">${grp(row(secText('switchHttps'),
+                retry ? `<button class="btn sm" id="retry-https">${secText('retry')}</button>` :
+                secSwitch('sw-https',false,'switchHttps',true),retry?secText('secureRetry'):''))}</div></div>`;
+        card.querySelector('#retry-https')?.addEventListener('click',()=>readHttps(v));
+        return;
+    }
+    const summary = enabled ? secText('enabled')+' · '+secText(v.tls.source==='custom'?'corp':'own') : 'HTTP';
     const seg = ['self','custom'].map(id=>`<button type="button" data-src="${id}" aria-pressed="${id===v.source}" class="${id===v.source?'on':''}">${secText(id)}</button>`).join('');
     const fileBox=(key,label,button,accept)=>`<div class="sec-upload-box"><div>
         <div>${secText(label)}</div><div class="t-note mono">${escapeHtml(v[key]?.name || t('common.noFileSelected'))}</div>
@@ -12527,6 +12692,11 @@ function drawHttps(v) {
                 ${enabled?`<button class="btn sm" id="btn-regen-https">${secIcon('refresh')}${secText('renew')}</button>`:''}`)))}
             ${custom ? (v.crt && v.key ? `<div class="acts"><button id="apply-cert" class="btn sm">${secText('certApply')}</button></div>` : '') : secNote(secText('warn'))}
             </div></div>`;
+    if (v.tls.recovered) card.querySelector('.sec-stack').insertAdjacentHTML('afterbegin',secNote(secText('repaired'),'warn'));
+    if (!api.isRoot()) {
+        card.querySelectorAll('button,input').forEach(control=>control.disabled=true);
+        return;
+    }
     card.querySelector('#sw-https').onclick=()=>enabled ? changeTransport(v,'off') :
         custom ? httpsGuide(v,'custom') : changeTransport(v,'self');
     card.querySelector('#btn-regen-https')?.addEventListener('click',()=>changeTransport(v,'renew'));
@@ -12541,7 +12711,9 @@ function drawHttps(v) {
     }
     card.querySelector('#apply-cert')?.addEventListener('click',()=>{
         if (!enabled) return httpsGuide(v,'custom');
-        if (!v.crt?.size || !v.key?.size || v.crt.size>=8192 || v.key.size>=4096) return showToast(secText('error'),'error');
+        const issue=!v.crt?.size?'certEmpty':!v.key?.size?'keyEmpty':
+            v.crt.size>=8192?'certSize':v.key.size>=4096?'keySize':null;
+        if (issue) return showToast(secText(issue),'error');
         const body=new Blob([v.crt,new Uint8Array([0]),v.key]);
         v.crt=v.key=null;drawHttps(v);
         void changeTransport(v,body);
@@ -12556,16 +12728,17 @@ function securityPopup(v, width, title, body, foot) {
     return modal;
 }
 async function setLock(v, password) {
-    if (v.lockPending || securityOp || !activeSecurity(v)) return false;
+    if (!api.isRoot() || !v.lockKnown || v.lockPending || securityOp || !activeSecurity(v)) return false;
     v.lockPending=true;
     try {
         const state=await secRequest('security/lock',password===undefined?'lock':'unlock:'+password);
         if (!activeSecurity(v)) return false;
+        if (state.locked!==(password===undefined)) throw new Error('state');
         maintenanceLocked=state.locked;
         drawSsh(v);drawVault(v);
         return true;
-    } catch {
-        showToast(secText(password===undefined?'error':'wrong'),'error');
+    } catch (error) {
+        if (activeSecurity(v)) showToast(securityFailure(error,password===undefined?'lockAction':'unlockAction','lockUnknown'),'error');
         return false;
     } finally {v.lockPending=false;}
 }
@@ -12587,99 +12760,110 @@ function askUnlock(v) {
 
 function hostRows() {
     const saved=Object.values(window._sshHostsData||{});
-    const rows=[['10.10.99.98','Jetson AGX'],['10.10.99.99',secText('n305')]];
-    for (const h of saved) if (!rows.some(([ip])=>ip===h.host)) rows.push([h.host,h.name || h.id]);
-    return rows.map(([ip,label])=>{
-        const h=saved.find(s=>s.host===ip);
-        const known=(window._knownHostsList||[]).find(s=>s.host===ip && Number(s.port)===Number(h?.port||22));
-        return {ip,label,h,known};
-    });
+    return securityHosts.map((host,i)=>{
+        const ip=i===0?'10.10.99.98':'10.10.99.99';
+        const configured=saved.some(h=>h.host===ip && h.auth_type!=='password' && (h.keyid || h.auth_type==='key'));
+        const status=sshHostsLoadError?'unavailable':!window._sshHostsData?'check':configured?'configured':'notConfigured';
+        return row(hostLabel(host),secDot(secText(status),status==='configured'?'ok':''),ip);
+    }).join('');
 }
 
-function showHostSecurity(v, selected) {
-    if (maintenanceLocked) return;
-    const rows=hostRows().filter(s=>!selected||selected.ip===s.ip);
-    const title=selected ? secText('connection')+' · '+escapeHtml(selected.label+' · '+selected.ip) : 'SSH '+secText('credentials');
-    const linked = new Set(rows.map(({h})=>h?.keyid).filter(Boolean));
-    const keys = (v.keys||[]).filter(k=>linked.has(k.id));
-    const local = keys.length ? row(secText('localPair'),
-        `<span class="tag ok">${secText('deployed',{count:rows.filter(({h})=>linked.has(h?.keyid)).length})}</span>`,
-        escapeHtml([...new Set(keys.map(k=>k.type_desc||k.type))].join(' / '))) : '';
-    const body=local+rows.map(({label,known,h})=>row(escapeHtml(label)+' '+secText('fingerprint'),
-        `<span class="tag ${known?'ok':''}">${secText(known?'trusted':'unknown')}</span>`,
-        escapeHtml(known?.fingerprint || h?.keyid || ''))).join('');
-    const modal=securityPopup(v,560,title,grp(body),`<button class="btn lg" id="key-details">${secText('details')}</button>
-        <button class="btn lg primary" data-close>${secText('done')}</button>`);
-    modal.querySelector('#key-details').onclick=()=>{
-        modal.remove();
-        if (maintenanceLocked || !activeSecurity(v)) return;
-        const detail=v.page.querySelector('#sec-ssh-trust');
-        detail.classList.remove('hidden');
-        detail.querySelector('button')?.focus();
-    };
+function canManageConnections(v) {
+    return activeSecurity(v) && !maintenanceLocked && v.lockKnown;
+}
+
+function closeConnections(v) {
+    v.page.querySelector('#sec-ssh-trust').classList.add('hidden');
+    v.page.querySelector('#btn-keys-modal')?.focus();
 }
 
 function drawSsh(v) {
     if (!activeSecurity(v)) return;
-    const locked=maintenanceLocked, blocked=locked || !v.lockKnown;
+    const locked=maintenanceLocked, blocked=!canManageConnections(v);
     const el=v.page.querySelector('#sec-ssh-lock');
-    const rows=hostRows();
-    el.innerHTML=secSummary('ssh','sshNote',secDot(secText(!v.lockKnown?'check':locked?'locked':'allow'),locked?'accent':''))+
+    const retry=v.lockProblem==='unavailable';
+    const lockState=v.lockKnown ? locked?'locked':'unlocked' : v.lockProblem||'check';
+    const switchRow=retry ? `<button class="btn sm" id="retry-lock">${secText('retry')}</button>` :
+        `<span class="state ${v.lockKnown ? locked?'active':'ok' : ''}">${secText(lockState)}</span>`+
+        secSwitch('sw-admin-lock',v.lockKnown && locked,'lock',!v.lockKnown || !api.isRoot());
+    el.innerHTML=secSummary('ssh','sshNote',v.lockKnown?secDot(secText(lockState),locked?'accent':'ok'):'')+
         `<div class="sec-group-body"><div class="sec-stack">${grp(
-            row(secText('lock'),`<span class="state ${locked?'active':'ok'}">${secText(locked?'locked':'unlocked')}</span>`+
-                secSwitch('sw-admin-lock',locked,'lock',!v.lockKnown),secText('lockNote'))+
-            rows.map(({ip,label,h,known},i)=>row(
-                `${escapeHtml(label)} <span class="tag mono">${escapeHtml(ip)}</span>`,
-                `${secDot(secText(known?'known':'unknown'),known?'ok':'')}
-                 <button class="btn sm" data-manage="${i}" ${blocked?'disabled':''}>${secText('manage')}</button>`,
-                escapeHtml(h?.username||''))).join(''))}
-            <div class="acts"><button class="btn sm" id="btn-keys-modal" ${blocked?'disabled':''}>${secIcon('key')}${secText('credentials')}</button></div>
+            row(secText('lock'),switchRow,secText(retry?'lockRetry':'lockNote'))+hostRows())}
+            <div class="acts"><button class="btn sm" id="btn-keys-modal" ${blocked?'disabled':''}>${secIcon('key')}${secText('details')}</button></div>
             </div></div>`;
-    el.querySelector('#sw-admin-lock').onclick=()=>locked?askUnlock(v):setLock(v);
-    el.querySelector('#btn-keys-modal').onclick=()=>showHostSecurity(v);
-    el.querySelectorAll('[data-manage]').forEach(btn=>btn.onclick=()=>showHostSecurity(v,rows[btn.dataset.manage]));
-    if (blocked) v.page.querySelector('#sec-ssh-trust')?.classList.add('hidden');
+    el.querySelector('#sw-admin-lock')?.addEventListener('click',()=>locked?askUnlock(v):setLock(v));
+    el.querySelector('#retry-lock')?.addEventListener('click',()=>readLock(v));
+    const detail=v.page.querySelector('#sec-ssh-trust');
+    el.querySelector('#btn-keys-modal').onclick=()=>{
+        if(!canManageConnections(v))return;
+        detail.classList.remove('hidden');
+        detail.querySelector('.sb').scrollTop=0;
+        detail.querySelector('.sh button').focus();
+    };
+    if (blocked) detail.classList.add('hidden');
 }
 async function readLock(v) {
+    if (!activeSecurity(v) || v.readingLock) return;
+    v.readingLock=true;
     try {
         const state=await secRequest('security/lock');
-        if (!activeSecurity(v) || typeof state.locked!=='boolean') return;
+        if (!activeSecurity(v) || v.lockPending) return;
+        if (typeof state.locked!=='boolean') throw new Error('state');
         const changed=maintenanceLocked!==state.locked || !v.lockKnown;
-        maintenanceLocked=state.locked;v.lockKnown=true;
+        maintenanceLocked=state.locked;v.lockKnown=true;v.lockProblem=null;
         if(changed){drawSsh(v);drawVault(v);}
-    } catch { if(activeSecurity(v)){v.lockKnown=false;drawSsh(v);} }
+    } catch (error) {
+        if (!activeSecurity(v) || v.lockPending) return;
+        v.lockKnown=false;
+        v.lockProblem=securityReadProblem(error);
+        drawSsh(v);
+        drawVault(v);
+    } finally {v.readingLock=false;}
+}
+async function readHttps(v,resume) {
+    if (!activeSecurity(v) || v.readingHttps) return;
+    v.readingHttps=true;
+    try {
+        const status=await secRequest('security/https');
+        if (!activeSecurity(v)) return;
+        if (typeof status.enabled!=='boolean' || !['self','custom'].includes(status.source)) throw new Error('state');
+        v.tls=status;
+        v.tlsProblem=null;
+        v.source=resume==='custom'?'custom':status.source;
+    } catch (error) {
+        v.tlsProblem=securityReadProblem(error);
+    } finally {
+        v.readingHttps=false;
+        drawHttps(v);
+    }
 }
 async function startSecurity(v, licenseReady) {
     const resume=new URLSearchParams(location.hash.split('?')[1]||'').get('resume');
-    if (typeof subscriptionManager!=='undefined' && subscriptionManager && router.navigation) {
+    drawSsh(v);drawHttps(v);drawVault(v);
+    const httpsReady=readHttps(v,resume);
+    await readLock(v);
+    if (!activeSecurity(v)) return;
+    if (v.lockKnown && typeof subscriptionManager!=='undefined' && subscriptionManager && router.navigation) {
         const manager=subscriptionManager;
         const sync=()=>{if(activeSecurity(v) && !v.lockPending) void readLock(v);};
         manager.subscribe('security.lock',sync);
         router.navigation.onDispose(()=>manager.unsubscribe('security.lock',sync));
     }
-    drawSsh(v);drawHttps(v);drawVault(v);
-    await readLock(v);
-    try {
-        const status=await secRequest('security/https');
-        if (!activeSecurity(v)) return;
-        v.tls=status;v.source=resume==='custom'?'custom':status.source;
-        drawHttps(v);
-    } catch { if(activeSecurity(v))showToast(secText('error'),'error'); }
-    if (!activeSecurity(v)) return;
-    await licenseReady;
-    if (!activeSecurity(v)) return;
+    await Promise.all([httpsReady,licenseReady]);
     await probeVault(v);
     if (!activeSecurity(v)) return;
     v.started=true;
     if (resume && location.protocol==='https:') {
         history.replaceState(null,'','#/security');
-        const id=securityHosts.includes(resume)?'btn-enc-'+resume:resume==='custom'?'btn-up-crt':'btn-delivery-lock';
+        const target=securityHosts.find(h=>vaultProducts[h].resume===resume);
+        const id=target?'btn-enc-'+target:resume==='custom'?'btn-up-crt':'btn-delivery-lock';
         document.getElementById(id)?.focus();
     }
     const poll=async()=>{
         if (!activeSecurity(v)) return;
         if (!document.hidden && !securityOp && !v.switching && !v.lockPending) {
-            await readLock(v);await probeVault(v);
+            if (v.lockKnown || v.lockProblem==='unavailable') await readLock(v);
+            await probeVault(v);
         }
         if (activeSecurity(v)) setTimeout(poll,10000);
     };
@@ -12748,18 +12932,18 @@ async function loadSecurityPage() {
                         <span class="t-section">${t('securityPage.deviceLicenseTitle')}</span>
                         <span class="t-note">${t('securityPage.deviceLicenseDesc')}</span>
                     </div>
-                    <span class="dl-dot-label" id="dl-summary-pill">${t('securityPage.dlStatusUnregistered')}</span>
+                    <span class="dl-dot-label" id="dl-summary-pill">${t('common.loading')}</span>
                 </div>
                 <div id="dl-card-body"></div>
             </section>
             <section class="card device-license" id="sec-vault"></section>
-            <details class="card account-security" id="sec-https" open></details>
-            <details class="card account-security" id="sec-ssh-lock" open></details>
+            <details class="card account-security" id="sec-https"></details>
+            <details class="card account-security" id="sec-ssh-lock"></details>
             ${accountSecuritySection}
-            <div class="modal hidden" id="sec-ssh-trust" role="dialog" aria-modal="true">
-              <div class="sheet m-float" style="width:960px">
-                <div class="sh"><span class="st">${secText('details')}</span>
-                  <button class="btn sm icon round" aria-label="${t('common.close')}" onclick="this.closest('.modal').classList.add('hidden')">${secIcon('close')}</button>
+            <div class="modal hidden" id="sec-ssh-trust" role="dialog" aria-modal="true" aria-labelledby="remote-dialog-title">
+              <div class="sheet m-float" style="width:920px">
+                <div class="sh"><span class="st" id="remote-dialog-title">${secText('details')}</span>
+                  <button class="btn sm icon round" aria-label="${t('common.close')}" data-remote-close>${secIcon('close')}</button>
                 </div>
                 <div class="sb">
                 <div class="sec-group-body">
@@ -12769,7 +12953,7 @@ async function loadSecurityPage() {
                             <div class="acts"><button class="btn sm" onclick="showGenerateKeyModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('securityPage.generateNewKey')}</button></div>
                         </div>
                         <div class="card data-table cols-keys" style="padding:0">
-                            <div class="tr th cols-keys"><div>${t('securityPage.keysTableId')}</div><div>${t('securityPage.keysTableType')}</div><div>${t('securityPage.keysTableComment')}</div><div>${t('securityPage.keysTableCreated')}</div><div>${t('securityPage.keysTableExportable')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
+                            <div class="tr th cols-keys"><div>${secText('keyTitle')}</div><div>${secText('keyInfo')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
                             <div class="table-body" id="keys-table-body"></div>
                         </div>
                     </div>
@@ -12777,16 +12961,15 @@ async function loadSecurityPage() {
                         <div class="sec-h">
                             <span class="t-section sec-t">${t('securityPage.deployedHosts')}</span>
                         </div>
-                        <div class="t-note hint" style="margin-bottom:8px"><svg class="i"><use href="#ri-information-line"/></svg>${t('securityPage.hostsHint')}</div>
                         <div class="card data-table cols-hosts" style="padding:0">
-                            <div class="tr th cols-hosts"><div>${t('securityPage.hostId')}</div><div>${t('securityPage.address')}</div><div>${t('securityPage.port')}</div><div>${t('securityPage.username')}</div><div>${t('securityPage.deployKey')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
+                            <div class="tr th cols-hosts"><div>${secText('connection')}</div><div>${secText('signIn')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
                             <div class="table-body" id="ssh-hosts-table-body"></div>
                         </div>
                     </div>
                     <div>
                         <div class="sec-h"><span class="t-section sec-t" title="${escapeHtml(t('securityPage.fingerprintHint'))}">${t('securityPage.knownHostFingerprints')}</span><div class="acts"></div></div>
                         <div class="card data-table cols-known" style="padding:0">
-                            <div class="tr th cols-known"><div>${t('securityPage.host')}</div><div>${t('securityPage.port')}</div><div>${t('securityPage.keyType')}</div><div>${t('securityPage.fingerprintSha256')}</div><div>${t('securityPage.addedTime')}</div><div>${t('securityPage.keysTableActions')}</div></div>
+                            <div class="tr th cols-known"><div>${secText('connection')}</div><div>${secText('fingerprint')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
                             <div class="table-body" id="known-hosts-table-body"></div>
                         </div>
                     </div>
@@ -12849,11 +13032,11 @@ async function loadSecurityPage() {
                 `<button type="button" class="btn lg" onclick="hideLicenseImportModal()">${t('common.cancel')}</button><button type="button" class="btn lg primary" id="lic-confirm-btn" onclick="confirmDeviceLicense()" disabled>${t('securityPage.dlConfirmImportBtn')}</button>`, 'hideLicenseImportModal()')}</div>
         </div>
     `;
-    const v=securityView={page:content.querySelector('.page-security'),token:api.token,hosts:{},source:'self',uncertain:new Set()};
-    window._knownHostsList=[];window._sshHostsData={};
+    const v=securityView={page:content.querySelector('.page-security'),token:api.token,hosts:{},source:'self',lockKnown:false,uncertain:new Set()};
+    window._knownHostsList=[];window._sshHostsData=null;sshHostsLoadError=null;
     const detail=v.page.querySelector('#sec-ssh-trust');
-    detail.addEventListener('keydown',ev=>{if(ev.key==='Escape'){ev.stopPropagation();detail.classList.add('hidden');}});
-    detail.onclick=ev=>{if(ev.target===detail)detail.classList.add('hidden');};
+    detail.addEventListener('keydown',ev=>{if(ev.key==='Escape'){ev.stopPropagation();closeConnections(v);}});
+    detail.onclick=ev=>{if(ev.target===detail || ev.target.closest('[data-remote-close]'))closeConnections(v);};
     const licenseReady=loadDeviceLicense();
     void startSecurity(v, licenseReady);
     if ((window.location.hash || '').includes('focus=license')) {
@@ -12874,31 +13057,56 @@ async function loadSecurityPage() {
 let deviceLicense = null;
 const dlText = (zh, en) => i18n.getLanguage().startsWith('zh') ? zh : en;
 
+class LicenseNotice extends Error {}
 async function licenseRequest(action, file) {
     const op = 'license.' + action;
-    const reply = file === undefined ? await api.call(op, null, 'GET') : await api.call(op, { file }, 'POST');
-    const { data } = requireApiSuccess(reply, op);
-    if (data?.result?.startsWith('TS_LIC_OK')) return data;
+    const [task,fallback]={
+        status:['licenseView','licenseRead'],preview:['licenseReview','licensePreview'],import:['licenseSave','licenseImport']
+    }[action];
+    let data;
+    try {
+        const reply = file === undefined ? await api.call(op, null, 'GET') : await api.call(op, {file}, 'POST');
+        data=requireApiSuccess(reply,op).data;
+    } catch (error) {
+        throw new LicenseNotice(securityFailure(error,task,fallback));
+    }
+    if (typeof data?.result==='string' && data.result.startsWith('TS_LIC_OK')) {
+        if (action==='preview' && (!data.payload || !data.changes)) throw new LicenseNotice(secText(fallback));
+        return data;
+    }
     const errors = {
-        TS_LIC_ERR_FORMAT: dlText('文件格式无效，请选择不超过 8 KB 的 .tslic 文件。', 'Choose a valid .tslic file up to 8 KB.'),
-        TS_LIC_ERR_SIGNATURE: dlText('签名无效或密钥未受信任，请核对签发文件。', 'Invalid signature or untrusted key. Check the issued file.'),
-        TS_LIC_ERR_DEVICE_MISMATCH: dlText('该授权文件不属于当前设备。', 'This license belongs to another device.'),
-        TS_LIC_ERR_ALREADY_REGISTERED: dlText('本机已登记，请使用绑定本机的授权文件。', 'Already registered. Use a license bound to this device.'),
-        TS_LIC_ERR_STALE_REVISION: dlText('身份版本不匹配，请复制最新设备信息重新签发。', 'Revision mismatch. Copy current device info for reissue.'),
-        TS_LIC_ERR_STORAGE: dlText('无法读写授权存储，请检查设备。', 'License storage unavailable. Check the device.')
+        TS_LIC_ERR_FORMAT:'licenseFormat',
+        TS_LIC_ERR_SIGNATURE:'licenseSignature',
+        TS_LIC_ERR_DEVICE_MISMATCH:'licenseMismatch',
+        TS_LIC_ERR_ALREADY_REGISTERED:'licenseRegistered',
+        TS_LIC_ERR_STALE_REVISION:'licenseStale',
+        TS_LIC_ERR_STORAGE:action==='import'?'licenseStore':'licenseRead'
     };
-    throw new Error(errors[data?.result] || t('common.error'));
+    throw new LicenseNotice(secText(errors[data?.result] || fallback));
 }
 
 async function loadDeviceLicense() {
     const body = document.getElementById('dl-card-body');
     const pill = document.getElementById('dl-summary-pill');
+    const v=securityView;
+    if (!activationSession) await restoringSession;
+    if (!activeSecurity(v)) return;
+    if (!activationSession || !api.isLoggedIn() || !api.isAdmin()) {
+        v.page.querySelector('#sec-device-license').hidden = true;
+        v.page.querySelector('#sec-vault').hidden = true;
+        return;
+    }
     body.replaceChildren();
     deviceLicense = null;
+    if (v && activeSecurity(v)) {
+        v.hosts={};
+        drawVault(v);
+    }
+    pill.className = 'dl-dot-label';
     pill.textContent = t('common.loading');
     try {
-        const data = await licenseRequest('status');
-        if (body !== document.getElementById('dl-card-body')) return;
+        const data = await readLicenseStatus();
+        if (!data || body !== document.getElementById('dl-card-body')) return;
         deviceLicense = data;
         renderDeviceLicenseSection();
         if (securityView && activeSecurity(securityView)) {
@@ -12906,11 +13114,18 @@ async function loadDeviceLicense() {
             if (securityView.started) void probeVault(securityView);
         }
     } catch (e) {
-        pill.textContent = '';
-        body.textContent = e.message;
+        if (body !== document.getElementById('dl-card-body') || !activeSecurity(v)) return;
+        deviceLicense=null;
+        pill.textContent=secText('unavailable');
+        body.innerHTML=`<div class="sec-vault-empty"><span class="t-note">${escapeHtml(e instanceof LicenseNotice ? e.message : secText('licenseRead'))}</span>
+            <button class="btn sm" id="retry-license">${secText('retry')}</button></div>`;
+        body.querySelector('#retry-license').onclick=loadDeviceLicense;
+        drawVault(v);
     }
 }
 
+// A selected file and manually pasted text are alternate inputs. Only show the filename and the review.
+const licenseFileContents = new WeakMap();
 let _dlInputDebounce = null;
 let _dlInputSeq = 0;
 let _dlEscHandler = null;
@@ -12922,42 +13137,17 @@ function renderDeviceLicenseSection() {
     const st = deviceLicense;
     const reg = st.identity && st.identity.status === 'registered';
     const feats = Array.isArray(st.features) ? st.features : [];
-    const activeCnt = feats.filter(f => f.state === 'active').length;
-    const pendingCnt = feats.filter(f => f.state === 'pending_os_upgrade').length;
+    pill.className = reg ? 'dl-dot-label ok' : 'dl-dot-label warn';
+    pill.textContent = t(reg ? 'securityPage.dlActivated' : 'securityPage.dlNotActivated');
 
-    if (!reg && feats.length === 0) {
-        pill.className = 'dl-dot-label';
-        pill.textContent = t('securityPage.dlStatusUnregistered');
-    } else if (activeCnt > 0 && pendingCnt === 0) {
-        pill.className = 'dl-dot-label ok';
-        pill.textContent = `${reg ? st.identity.model_no + ' · ' : ''}${t('securityPage.dlStatusLicensedCount', { count: activeCnt })}`;
-    } else if (pendingCnt > 0 && activeCnt === 0) {
-        pill.className = 'dl-dot-label warn';
-        pill.textContent = t('securityPage.dlStatusPendingCount', { count: pendingCnt });
-    } else if (activeCnt > 0 && pendingCnt > 0) {
-        pill.className = 'dl-dot-label ok';
-        pill.textContent = `${t('securityPage.dlStatusLicensedCount', { count: activeCnt })} · ${t('securityPage.dlStatusPendingCount', { count: pendingCnt })}`;
-    } else {
-        pill.className = 'dl-dot-label ok';
-        pill.textContent = reg ? `${st.identity.model_no} · ${st.identity.sn}` : t('securityPage.dlStatusUnregistered');
-    }
-
-    if (st.test) pill.textContent += ' · ' + t('securityPage.dlSigTestTag');
     const copyMiniBtn = `<button type="button" class="dl-copy-mini" onclick="copyDeviceBindingOnly()" title="${escapeHtml(t('securityPage.dlCopyBinding'))}" aria-label="${escapeHtml(t('securityPage.dlCopyBinding'))}"><svg class="i"><use href="#ri-file-copy-line"/></svg></button>`;
     const bindingVal = `<span>${escapeHtml(st.device_binding)}</span>${copyMiniBtn}`;
-    const plateHtml = reg ? `
-        <div class="kv-grid k2">
-            ${kvRow(t('securityPage.dlFieldModel'), escapeHtml(st.identity.model_no))}
-            ${kvRow(t('securityPage.dlFieldSn'), escapeHtml(st.identity.sn))}
+    const plateHtml = `
+        <div class="kv-grid k2 dl-identity">
+            ${kvRow(t('securityPage.dlFieldModel'), reg ? escapeHtml(st.identity.model_no) : '—')}
+            ${kvRow(t('securityPage.dlFieldSn'), reg ? escapeHtml(st.identity.sn) : '—')}
             ${kvRow(t('securityPage.dlFieldBinding'), bindingVal)}
-            ${kvRow(t('securityPage.dlFieldIssuedAt'), escapeHtml(st.identity.issued_at || '-'))}
-            ${st.identity.manufactured_on ? kvRow(t('securityPage.dlFieldManufactured'), escapeHtml(st.identity.manufactured_on)) : ''}
-            ${kvRow(t('securityPage.dlFieldOsVersion'), 'v'+escapeHtml(st.os_version))}
-        </div>` : `
-        <div class="t-note" style="margin:12px 0 4px">${t('securityPage.dlUnregisteredHint')}</div>
-        <div class="kv-grid k2">
-            ${kvRow(t('securityPage.dlFieldBinding'), bindingVal)}
-            ${kvRow(t('securityPage.dlFieldOsVersion'), `v${escapeHtml(st.os_version)}`)}
+            ${kvRow(t('securityPage.dlActivationDate'), escapeHtml(st.identity.activated_on || '—'))}
         </div>`;
 
     const featListHtml = feats.length > 0 ? grp(feats.map(f => {
@@ -12967,10 +13157,10 @@ function renderDeviceLicenseSection() {
             ? t('securityPage.dlFeatPending', { ver: f.min_os_version })
             : t('securityPage.dlFeatActive');
         const subTxt = isPending
-            ? t('securityPage.dlFeatPendingMeta', { cur: st.os_version })
+            ? t('securityPage.dlFeatPendingMeta', { date: f.issued_at })
             : t('securityPage.dlFeatMeta', { ver: f.min_os_version, date: f.issued_at || '-' });
         return row(
-            `${escapeHtml(f.name)} <span class="tag" style="margin-left:6px">${escapeHtml(f.id)}</span>`,
+            escapeHtml(licenseFeatureLabel(f)),
             `<span class="${dotCls}">${escapeHtml(statusTxt)}</span>`,
             escapeHtml(subTxt)
         );
@@ -12984,7 +13174,7 @@ function renderDeviceLicenseSection() {
         <hr class="sep">
         <div class="acts wrap">
             <button type="button" class="btn" onclick="copyDeviceIdentityBlock()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('securityPage.dlCopyDeviceInfo')}</button>
-            <button type="button" class="btn ${reg ? '' : 'primary'}" id="btn-import-tslic" onclick="showLicenseImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.dlImportBtn')}</button>
+            <button type="button" class="btn primary" id="btn-import-tslic" onclick="showLicenseImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.dlImportBtn')}</button>
         </div>`;
 }
 
@@ -13035,7 +13225,7 @@ function showLicenseImportModal() {
     const prevEl = document.getElementById('lic-import-preview');
     const confirmBtn = document.getElementById('lic-confirm-btn');
     if (fileEl) fileEl.value = '';
-    if (contentEl) contentEl.value = '';
+    if (contentEl) { contentEl.value = ''; licenseFileContents.delete(contentEl); }
     if (statusEl) statusEl.textContent = t('common.noFileSelected');
     if (resEl) { resEl.classList.add('hidden'); resEl.textContent = ''; }
     if (prevEl) { prevEl.classList.add('hidden'); prevEl.innerHTML = ''; }
@@ -13046,7 +13236,9 @@ function showLicenseImportModal() {
 }
 
 function hideLicenseImportModal() {
-    if (document.getElementById('lic-import-content')?.readOnly) return;
+    const input=document.getElementById('lic-import-content');
+    if (input?.readOnly) return;
+    if (input) { input.value=''; licenseFileContents.delete(input); }
     ++_dlInputSeq;
     clearTimeout(_dlInputDebounce);
     const modal = document.getElementById('license-import-modal');
@@ -13057,7 +13249,7 @@ function hideLicenseImportModal() {
     }
 }
 
-function onLicenseInputChanged() {
+function onLicenseInputChanged(fromFile = false) {
     ++_dlInputSeq;
     const confirmBtn = document.getElementById('lic-confirm-btn');
     const resEl = document.getElementById('lic-import-result');
@@ -13066,9 +13258,15 @@ function onLicenseInputChanged() {
     clearTimeout(_dlInputDebounce);
     prevEl.classList.add('hidden');
     resEl.classList.add('hidden');
-    const raw = document.getElementById('lic-import-content').value;
+    const input = document.getElementById('lic-import-content');
+    if (!fromFile) {
+        licenseFileContents.delete(input);
+        document.getElementById('lic-import-file').value='';
+        document.getElementById('lic-import-file-status').textContent=t('common.noFileSelected');
+    }
+    const raw = licenseFileContents.get(input) ?? input.value;
     if (new TextEncoder().encode(raw).length > 8192) {
-        showLicenseError(dlText('文件不能超过 8 KB。', 'File exceeds 8 KB.'));
+        showLicenseError(secText('licenseSize'));
     } else if (raw.trim()) _dlInputDebounce = setTimeout(previewDeviceLicense, 220);
 }
 
@@ -13090,19 +13288,21 @@ async function readLicenseFileToModal(file) {
     const statusEl = document.getElementById('lic-import-file-status');
     if (statusEl) statusEl.textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024 * 10) / 10)} KB)`;
     content.value = '';
-    onLicenseInputChanged();
+    licenseFileContents.delete(content);
+    onLicenseInputChanged(true);
     const seq = _dlInputSeq;
     if (file.size > 8192) {
-        showLicenseError(dlText('文件不能超过 8 KB。', 'File exceeds 8 KB.'));
+        showLicenseError(secText('licenseSize'));
         return;
     }
     try {
         const text = await file.text();
         if (!content.isConnected || seq !== _dlInputSeq) return;
-        content.value = text;
-        onLicenseInputChanged();
+        if (!text.trim()) return showLicenseError(secText('licenseFileEmpty'));
+        licenseFileContents.set(content,text);
+        onLicenseInputChanged(true);
     } catch (e) {
-        if (content.isConnected && seq === _dlInputSeq) showLicenseError(e.message);
+        if (content.isConnected && seq === _dlInputSeq) showLicenseError(secText('licenseFileRead'));
     }
 }
 
@@ -13116,7 +13316,7 @@ function showLicenseError(message) {
 async function previewDeviceLicense() {
     const seq = _dlInputSeq;
     const input = document.getElementById('lic-import-content');
-    const raw = input.value;
+    const raw = licenseFileContents.get(input) ?? input.value;
     const resEl = document.getElementById('lic-import-result');
     const prevEl = document.getElementById('lic-import-preview');
     const confirmBtn = document.getElementById('lic-confirm-btn');
@@ -13130,16 +13330,14 @@ async function previewDeviceLicense() {
         if (!input.isConnected || seq !== _dlInputSeq) return;
         const { payload, test: isTest } = env;
         const isClaim = payload.binding_mode === 'claim_once';
-        let rowsHtml = row(
-            t('securityPage.dlSigValid', { keyId: '' }).replace(/\s*·\s*$/, ''),
-            `<span class="dl-dot-label ${isTest ? 'warn' : 'ok'}">${escapeHtml(env.key_id)}${isTest ? ' · ' + t('securityPage.dlSigTestTag') : ''}</span>`
-        );
-        rowsHtml += row(t('securityPage.dlFieldBinding'), isClaim ? dlText('老机一次性认领（导入后锁定本机身份）', 'One-time claim (locks this identity)') : escapeHtml(payload.device_binding));
+        let rowsHtml = row(t('securityPage.dlSigValid'),
+            `<span class="dl-dot-label ${isTest?'warn':'ok'}">${t(isTest?'securityPage.dlSigTestTag':'securityPage.dlVerified')}</span>`);
+        rowsHtml += row(t('securityPage.dlFieldBinding'), isClaim ? t('securityPage.dlClaim') : escapeHtml(payload.device_binding));
         if (payload.identity) {
             const id = payload.identity;
             const line = id.revision === env.current_revision ? t('securityPage.dlDiffOwned')
                 : id.operation === 'correct'
-                ? `${t('securityPage.dlDiffCorrect', { from: env.current_revision, to: id.revision })} · <span class="dl-diff-old mono">${escapeHtml(env.current_sn)}</span><span class="mono">${escapeHtml(id.sn)}</span>`
+                ? `${t('securityPage.dlDiffCorrect')} · <span class="dl-diff-old mono">${escapeHtml(env.current_sn)}</span><span class="mono">${escapeHtml(id.sn)}</span>`
                 : escapeHtml(t('securityPage.dlDiffRegister', { model: id.model_no, sn: id.sn }));
             rowsHtml += row(t('securityPage.dlDiffIdentity'), line);
         }
@@ -13150,7 +13348,7 @@ async function previewDeviceLicense() {
                     ? dlText(`最低系统版本降至 v${f.min_os_version}`, `Minimum OS lowered to v${f.min_os_version}`)
                     : change === 'add' ? t('securityPage.dlDiffAdd') : t('securityPage.dlDiffOwned');
                 return row(
-                    `${escapeHtml(f.name)} <span class="tag mono" style="margin-left:6px">${escapeHtml(f.id)}</span>`,
+                    escapeHtml(licenseFeatureLabel(f)),
                     `<span class="dl-dot-label ${change ? 'ok' : ''}">${escapeHtml(label)}</span>`
                 );
             }).join('');
@@ -13159,31 +13357,33 @@ async function previewDeviceLicense() {
         prevEl.classList.remove('hidden');
         confirmBtn.disabled = false;
     } catch (e) {
-        if (input.isConnected && seq === _dlInputSeq) showLicenseError(e.message);
+        if (input.isConnected && seq === _dlInputSeq) showLicenseError(e instanceof LicenseNotice ? e.message : secText('licensePreview'));
     }
 }
 
 async function confirmDeviceLicense() {
     const button = document.getElementById('lic-confirm-btn');
     if (button.disabled) return;
+    const session = activationSession;
     button.disabled = true;
     const input = document.getElementById('lic-import-content');
     const file = document.getElementById('lic-import-file');
     input.readOnly = file.disabled = true;
     try {
-        const { result } = await licenseRequest('import', input.value);
+        const { result } = await licenseRequest('import', licenseFileContents.get(input) ?? input.value);
         const message = result === 'TS_LIC_OK_ALREADY_OWNED' ? t('securityPage.dlDiffOwned')
             : result === 'TS_LIC_OK_PENDING_UPGRADE' ? dlText('已保存，部分功能需升级系统。', 'Saved. Some features require an OS upgrade.')
             : dlText('授权文件已导入。', 'License imported.');
         showToast(message, 'success');
     } catch (e) {
         button.disabled = false;
-        if (input.isConnected) showLicenseError(e.message);
+        if (input.isConnected) showLicenseError(e instanceof LicenseNotice ? e.message : secText('licenseImport'));
         return;
     } finally {
         input.readOnly = file.disabled = false;
     }
-    if (!input.isConnected) return;
+    if (!session || session !== activationSession) return;
+    if (!input.isConnected) return refreshActivationBanner();
     hideLicenseImportModal();
     await loadDeviceLicense();
 }
@@ -13196,7 +13396,6 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
     // 密钥列表
     const tbody = document.getElementById('keys-table-body');
     let allKeysHtml = '';
-    let sshKeys = [];
     
     // 1. 加载 SSH 密钥
     try {
@@ -13222,7 +13421,6 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
         }
         
         if (keys.data?.keys && keys.data.keys.length > 0) {
-            sshKeys = keys.data.keys;
             allKeysHtml += keys.data.keys.map(key => {
                 // 隐藏密钥显示别名，否则显示真实 ID
                 const displayId = (key.hidden && key.alias) ? key.alias : key.id;
@@ -13233,15 +13431,15 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
                     <div>
                         <span class="mono">${hiddenIcon}${escapeHtml(displayId)}</span>
                         ${key.alias && !key.hidden ? `<div class="t-note">${escapeHtml(key.alias)}</div>` : ''}
+                        <div class="t-note">SSH ${escapeHtml(key.type_desc || key.type)} · ${secText(key.exportable?'exportable':'localOnly')}</div>
                     </div>
-                    <div>${escapeHtml(key.type_desc || key.type)}</div>
-                    <div><span class="tag">SSH</span> ${(key.comment === 'use for control') ? t('securityPage.commentUseForControl') : (escapeHtml(key.comment) || '-')}</div>
-                    <div>${formatTimestamp(key.created)}</div>
-                    <div>${key.exportable ? t('common.yes') : t('common.no')}</div>
+                    <div>
+                        <div>${key.comment === 'use for control' ? t('securityPage.commentUseForControl') : escapeHtml(key.comment || '—')}</div>
+                        <div class="t-note">${formatTimestamp(key.created)}</div>
+                    </div>
                     <div class="act act-split">
                         <span class="btn-group sm">
                             <button class="btn sm" onclick="${configurationHandler('exportKey', key.id)}" ${key.has_pubkey ? '' : 'disabled'}><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.publicKey')}</button>
-                            <button class="btn sm" onclick="${configurationHandler('exportPrivateKey', key.id)}" ${key.exportable === false ? 'disabled' : ''} title="${key.exportable === false ? t('securityPage.cannotExportPrivateKey') : t('securityPage.exportPrivateKey')}"><svg class="i"><use href="#ri-key-line"/></svg>${t('securityPage.privateKey')}</button>
                             <button class="btn sm" onclick="${configurationHandler('showDeployKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.deployToServer')}"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.deploy')}</button>
                         </span>
                         <span class="btn-group sm">
@@ -13261,7 +13459,6 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
     // A failed or superseded SSH load must not erase the existing key table.
     const keysCurrent = pageCurrent() && keysVersion === securityKeysLoadVersion;
     if (keysLoaded && keysCurrent && tbody) {
-        if (securityView && activeSecurity(securityView)) securityView.keys=sshKeys;
         tbody.innerHTML = allKeysHtml || `<div class="tr table-message" style="color:var(--ink-3)">${t('securityPage.noKeysClickToGenerate')}</div>`;
     }
     const keyResult = {keysLoaded, keysCurrent};
@@ -13299,15 +13496,16 @@ async function loadSshHostsData() {
         const data = {};
         hosts.forEach(h => { data[h.id] = h; });
         window._sshHostsData = data;
-        syncHostSummary();
         sshHostsLoadError = null;
+        syncHostSummary();
         console.log('loadSshHostsData: loaded', Object.keys(window._sshHostsData).length, 'hosts');
         return true;
     } catch (e) {
         if (!pageCurrent()) return false;
         if (version !== sshHostsLoadVersion) return null;
         console.error('loadSshHostsData error:', e);
-        sshHostsLoadError = e;   // the list says why it is empty
+        sshHostsLoadError = e;
+        syncHostSummary();
         return false;
     }
 }
@@ -13334,11 +13532,8 @@ async function refreshSshHostsList() {
         
         tbody.innerHTML = hosts.map((h, idx) => `
             <div class="tr cols-hosts">
-                <div><span class="mono">${escapeHtml(h.id)}</span></div>
-                <div>${escapeHtml(h.host)}</div>
-                <div>${h.port}</div>
-                <div>${escapeHtml(h.username)}</div>
-                <div><span class="tag">${escapeHtml(h.keyid || 'default')}</span></div>
+                <div><span class="mono">${escapeHtml(h.id)}</span><div class="t-note">${escapeHtml(h.host)}:${escapeHtml(h.port)}</div></div>
+                <div>${escapeHtml(h.username)}<div class="t-note">${h.auth_type==='password'?secText('loginPassword'):secText('loginKey',{key:escapeHtml(h.keyid||'default')})}</div></div>
                 <div class="act act-split">
                     <span class="btn-group sm">
                         <button class="btn sm" onclick="${configurationHandler('editSshHost', h.id)}">${t('common.edit')}</button>
@@ -13364,6 +13559,10 @@ async function refreshSshHostsList() {
 /**
  * 刷新已知主机指纹列表
  */
+function shortFingerprint(value) {
+    const raw=String(value || '').replace(/^SHA256:/i,'');
+    return escapeHtml(raw ? raw.slice(0,10)+(raw.length>10?'…':'') : '—');
+}
 async function refreshKnownHostsList() {
     const pageCurrent = capturePageValidity();
     const tbody = document.getElementById('known-hosts-table-body');
@@ -13391,12 +13590,9 @@ async function refreshKnownHostsList() {
         
         tbody.innerHTML = hosts.map((h, idx) => `
             <div class="tr cols-known">
-                <div><span class="mono">${escapeHtml(h.host)}</span></div>
-                <div>${h.port}</div>
-                <div><span class="tag">${escapeHtml(h.type)}</span></div>
-                <div><span class="mono">${escapeHtml(h.fingerprint.substring(0, 32))}...</span></div>
-                <div>${formatTimestamp(h.added)}</div>
-                <div class="act" style="justify-content:flex-start">
+                <div><span class="mono">${escapeHtml(h.host)}:${escapeHtml(h.port)}</span><div class="t-note">${escapeHtml(h.type)}</div></div>
+                <div><span class="mono">${shortFingerprint(h.fingerprint)}</span><div class="t-note">${formatTimestamp(h.added)}</div></div>
+                <div class="act">
                     <button class="btn sm" onclick="showFullFingerprint(${idx})" title="${t('securityPage.viewFullFingerprint')}">${t('common.view')}</button>
                     <button class="btn sm dg" onclick="removeKnownHost(${idx})" title="${t('securityPage.deleteFingerprint')}">${t('common.delete')}</button>
                 </div>
@@ -19377,7 +19573,7 @@ function switchSourceType(type) {
             } else {
                 // 其他类型：允许手动输入
                 sourceIdInput.readOnly = false;
-                sourceIdInput.placeholder = typeof t === 'function' ? t('automation.sourceIdPlaceholder') : '如: agx_temp';
+                sourceIdInput.placeholder = typeof t === 'function' ? t('automation.sourceIdPlaceholder') : '如: cpu_temp';
                 sourceIdInput.value = '';  // 清空之前可能由指令填入的值
             }
         }

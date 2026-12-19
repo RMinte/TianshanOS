@@ -1,8 +1,11 @@
 /** Single WebUI transport. The inactive slot is prepared and validated before
  * the current listener is stopped. Only a successful restart commits it. */
 #include "ts_https_server.h"
+#include "ts_firmware_day.h"
 #include "esp_https_server.h"
 #include "ts_security.h"
+#include "ts_net_manager.h"
+#include "mbedtls/oid.h"
 #include <stddef.h>
 #include "esp_heap_caps.h"
 #include "esp_random.h"
@@ -40,7 +43,7 @@ static int pending = -1; // 0 HTTP, 1 or 2 HTTPS
 static uint8_t live;
 static uint8_t saved;
 #define HTTP_ONLY 0x80
-static bool enterprise;
+static bool enterprise, recovered;
 static char expiry[12];
 
 static const char *slot_key(unsigned slot) { return slot == 1 ? "pair_a" : "pair_b"; }
@@ -66,12 +69,17 @@ static bool generate(material_t *p, const char *host)
     unsigned char serial[16];
     esp_fill_random(serial, sizeof(serial));
     serial[0] = (serial[0] & 0x7f) | 1;
-    char until[16];
-    time_t end = time(NULL);
-    if (end < 1767225600) end = 1767225600;
-    end += 3 * 365 * 86400;
+    char from[16], until[16];
+    time_t start = time(NULL);
+    if (start < TS_FIRMWARE_DAY) start = TS_FIRMWARE_DAY;
+    time_t end = start + 800 * 86400;
     struct tm tm;
-    if (!gmtime_r(&end,&tm) || !strftime(until,sizeof(until),"%Y%m%d%H%M%S",&tm)) goto done;
+    if (!gmtime_r(&start,&tm) || !strftime(from,sizeof(from),"%Y%m%d%H%M%S",&tm) ||
+        !gmtime_r(&end,&tm) || !strftime(until,sizeof(until),"%Y%m%d%H%M%S",&tm)) goto done;
+    mbedtls_asn1_sequence usage = {.buf = {
+        .tag = MBEDTLS_ASN1_OID, .len = MBEDTLS_OID_SIZE(MBEDTLS_OID_SERVER_AUTH),
+        .p = (unsigned char *)MBEDTLS_OID_SERVER_AUTH
+    }};
     if (mbedtls_pk_setup(&key,mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY)) ||
         mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1,mbedtls_pk_ec(key),rng,NULL) ||
         mbedtls_pk_write_key_pem(&key,p->key,sizeof(p->key))) goto done;
@@ -88,7 +96,8 @@ static bool generate(material_t *p, const char *host)
     if (mbedtls_x509write_crt_set_subject_name(&crt,"CN=TianshanOS") ||
         mbedtls_x509write_crt_set_issuer_name(&crt,"CN=TianshanOS") ||
         mbedtls_x509write_crt_set_serial_raw(&crt,serial,sizeof(serial)) ||
-        mbedtls_x509write_crt_set_validity(&crt,"20250101000000",until) ||
+        mbedtls_x509write_crt_set_validity(&crt,from,until) ||
+        mbedtls_x509write_crt_set_ext_key_usage(&crt,&usage) ||
         mbedtls_x509write_crt_set_basic_constraints(&crt,0,0) ||
         mbedtls_x509write_crt_set_key_usage(&crt,MBEDTLS_X509_KU_DIGITAL_SIGNATURE) ||
         mbedtls_x509write_crt_set_subject_alternative_name(&crt,&san) ||
@@ -114,8 +123,15 @@ static bool validate(material_t *p, char *date)
          (p->custom && mbedtls_pk_can_do(&key,MBEDTLS_PK_RSA) && mbedtls_pk_get_bitlen(&key)>=2048));
     if (ok && date) snprintf(date,12,"%04u-%02u-%02u",(unsigned)crt.valid_to.year%10000,
                            (unsigned)crt.valid_to.mon%100,(unsigned)crt.valid_to.day%100);
-    if (ok && !date && p->custom && time(NULL)>1735689600)
+    time_t now = time(NULL);
+    if (ok && !p->custom && now < TS_FIRMWARE_DAY) {
+        // Before clock sync we can only prove expiry before the firmware build.
+        mbedtls_x509_time built;
+        ok = !mbedtls_x509_time_gmtime(TS_FIRMWARE_DAY, &built) &&
+             mbedtls_x509_time_cmp(&crt.valid_to, &built) >= 0;
+    } else if (ok && now > 1735689600) {
         ok = !mbedtls_x509_time_is_past(&crt.valid_to) && !mbedtls_x509_time_is_future(&crt.valid_from);
+    }
     mbedtls_pk_free(&key);
     mbedtls_x509_crt_free(&crt);
     return ok;
@@ -133,6 +149,29 @@ static esp_err_t load_pair(unsigned slot, material_t *p)
     if (n != offsetof(material_t,key)) return ESP_ERR_INVALID_SIZE;
     n = sizeof(p->key);
     return ts_security_load_key(slot_key(slot),p->key,&n);
+}
+
+static esp_err_t store_pair(uint8_t slot, material_t *p)
+{
+    nvs_handle_t h;
+    esp_err_t e=nvs_open(STORE,NVS_READWRITE,&h);
+    if (e) return e;
+    e=ts_security_store_key(slot_key(slot),p->key,strlen((char *)p->key)+1);
+    if (!e) e=nvs_set_blob(h,slot_key(slot),p,offsetof(material_t,key));
+    if (!e) e=nvs_commit(h);
+    nvs_close(h);
+    return e;
+}
+
+static esp_err_t select_slot(uint8_t slot)
+{
+    nvs_handle_t h;
+    esp_err_t e=nvs_open(STORE,NVS_READWRITE,&h);
+    if (e) return e;
+    e=nvs_set_u8(h,"active",slot);
+    if (!e) e=nvs_commit(h);
+    nvs_close(h);
+    return e;
 }
 
 bool ts_web_is_secure(httpd_handle_t handle)
@@ -162,13 +201,25 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
     esp_err_t e;
     if (!slot) {
         e = httpd_start(out,config);
-        if (!e) { live=0; enterprise=false; expiry[0]=0; }
+        if (!e) { live=0; enterprise=false; recovered=false; expiry[0]=0; }
         return e;
     }
     material_t *p = heap_caps_calloc(1,sizeof(*p),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if (!p) return ESP_ERR_NO_MEM;
-    e = load_pair(slot,p);
-    if (!e && !validate(p,expiry)) e=ESP_ERR_INVALID_STATE;
+    char date[sizeof(expiry)]={0};
+    e=load_pair(slot,p);
+    if (!e && !validate(p,date)) e=ESP_ERR_INVALID_STATE;
+    const bool repair=pending<0 && (e==ESP_ERR_INVALID_STATE || e==ESP_ERR_INVALID_SIZE ||
+                                     e==ESP_ERR_NVS_NOT_FOUND || e==ESP_ERR_NOT_FOUND);
+    if (repair) {
+        ESP_LOGW("web_tls","Stored WebUI certificate unusable; generating a new device certificate");
+        ts_net_if_config_t eth;
+        e=ts_net_manager_get_config(TS_NET_IF_ETH,&eth);
+        mbedtls_platform_zeroize(p,sizeof(*p));
+        if (!e && (!generate(p,eth.static_ip.ip) || !validate(p,date))) e=ESP_ERR_INVALID_STATE;
+        slot=slot==1?2:1;
+        if (!e) e=store_pair(slot,p);
+    }
     if (!e) {
         httpd_ssl_config_t tls = HTTPD_SSL_CONFIG_DEFAULT();
         tls.httpd = *config;
@@ -181,8 +232,17 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
         tls.prvtkey_pem = p->key;
         tls.prvtkey_len = strlen((char *)p->key)+1;
         e = httpd_ssl_start(out,&tls);
-        if (!e) { live=slot; enterprise=p->custom; if (pending<0) saved=slot; }
+        if (!e) {
+            live=slot;
+            enterprise=p->custom;
+            memcpy(expiry,date,sizeof(expiry));
+            recovered=repair;
+            if (pending<0) saved=slot;
+            if (repair && select_slot(slot)!=ESP_OK)
+                ESP_LOGE("web_tls","Could not save the replacement certificate selection");
+        }
     }
+    if (e && pending<0) ESP_LOGE("web_tls","HTTPS startup failed (%d); retry the WebUI service locally",e);
     dispose(p);
     return e;
 }
@@ -190,8 +250,8 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
 esp_err_t ts_web_tls_status(ts_http_request_t *r, void *ctx)
 {
     char status[160];
-    snprintf(status,sizeof(status),"{\"code\":0,\"data\":{\"enabled\":%s,\"source\":\"%s\",\"expiry\":\"%s\",\"busy\":%s}}",
-             ts_web_is_secure(r->req->handle)?"true":"false",enterprise?"custom":"self",expiry,switching?"true":"false");
+    snprintf(status,sizeof(status),"{\"code\":0,\"data\":{\"enabled\":%s,\"source\":\"%s\",\"expiry\":\"%s\",\"busy\":%s,\"recovered\":%s}}",
+             ts_web_is_secure(r->req->handle)?"true":"false",enterprise?"custom":"self",expiry,switching?"true":"false",recovered?"true":"false");
     return ts_http_send_json(r,200,status);
 }
 
@@ -206,16 +266,7 @@ static void switch_listener(void *arg)
     uint8_t prior=live;
     pending=change.slot;
     esp_err_t err=change.restart();
-    if (!err) {
-        nvs_handle_t h;
-        err=nvs_open(STORE,NVS_READWRITE,&h);
-        if (!err) {
-            uint8_t stored=change.slot ? change.slot : (saved ? saved|HTTP_ONLY : 0);
-            err=nvs_set_u8(h,"active",stored);
-            if (!err) err=nvs_commit(h);
-            nvs_close(h);
-        }
-    }
+    if (!err) err=select_slot(change.slot ? change.slot : (saved ? saved|HTTP_ONLY : 0));
     if (err) {
         pending=prior;
         esp_err_t rollback=change.restart();
@@ -235,7 +286,7 @@ esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
     uint32_t id=0;
     ts_perm_level_t level=TS_PERM_NONE;
     bool authorized=!ts_http_get_header(r,"Authorization",auth,sizeof(auth)) &&
-                    !ts_auth_validate_request(auth,&id,&level) && level>=TS_PERM_ADMIN;
+                    !ts_auth_validate_request(auth,&id,&level) && level>=TS_PERM_ROOT;
     mbedtls_platform_zeroize(auth,sizeof(auth));
     if (!authorized) {
         if (r->body) mbedtls_platform_zeroize(r->body,r->body_len);
@@ -265,8 +316,7 @@ esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
             host[strcspn(host,":")]=0;
             if (!*host || strspn(host,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.")!=strlen(host)) goto fail;
             if (self && saved) {
-                if (load_pair(saved,p)!=ESP_OK || !validate(p,expiry)) goto fail;
-                if (!p->custom) {slot=saved;reuse=true;}
+                if (load_pair(saved,p)==ESP_OK && !p->custom && validate(p,NULL)) {slot=saved;reuse=true;}
                 else mbedtls_platform_zeroize(p,sizeof(*p));
             }
             if (!reuse && !generate(p,host)) goto fail;
@@ -284,14 +334,7 @@ esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
         }
         if (!reuse) {
             if (!validate(p,NULL)) goto fail;
-            nvs_handle_t h;
-            esp_err_t e=nvs_open(STORE,NVS_READWRITE,&h);
-            if (!e) {
-                e=ts_security_store_key(slot_key(slot),p->key,strlen((char *)p->key)+1);
-                if (!e) e=nvs_set_blob(h,slot_key(slot),p,offsetof(material_t,key));
-                if (!e) e=nvs_commit(h);
-                nvs_close(h);
-            }
+            esp_err_t e=store_pair(slot,p);
             if (e) {code=500;reason="storage_failed";goto fail;}
         }
     }
