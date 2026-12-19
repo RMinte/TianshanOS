@@ -10,6 +10,7 @@
  * 大缓冲区优先分配到 PSRAM
  */
 
+#include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_sftp.h"
 #include "ts_ssh_client.h"
@@ -174,6 +175,7 @@ static void libssh2_attrs_to_ts(LIBSSH2_SFTP_ATTRIBUTES *lattr, ts_sftp_attr_t *
 
 esp_err_t ts_sftp_open(ts_ssh_session_t ssh_session, ts_sftp_session_t *sftp_out)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!ssh_session || !sftp_out) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -258,6 +260,7 @@ const char *ts_sftp_get_error(ts_sftp_session_t sftp)
 esp_err_t ts_sftp_file_open(ts_sftp_session_t sftp, const char *path,
                             int flags, int mode, ts_sftp_file_t *file_out)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !path || !file_out) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -324,6 +327,7 @@ esp_err_t ts_sftp_file_close(ts_sftp_file_t file)
 
 esp_err_t ts_sftp_file_read(ts_sftp_file_t file, void *buffer, size_t size, size_t *bytes_read)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!file || !buffer || !bytes_read) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -358,6 +362,7 @@ esp_err_t ts_sftp_file_read(ts_sftp_file_t file, void *buffer, size_t size, size
 
 esp_err_t ts_sftp_file_write(ts_sftp_file_t file, const void *buffer, size_t size, size_t *bytes_written)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!file || !buffer || !bytes_written) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -394,6 +399,7 @@ esp_err_t ts_sftp_file_write(ts_sftp_file_t file, const void *buffer, size_t siz
 
 esp_err_t ts_sftp_file_seek(ts_sftp_file_t file, uint64_t offset)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!file || !file->handle) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -405,6 +411,7 @@ esp_err_t ts_sftp_file_seek(ts_sftp_file_t file, uint64_t offset)
 
 esp_err_t ts_sftp_stat(ts_sftp_session_t sftp, const char *path, ts_sftp_attr_t *attrs)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !path || !attrs) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -434,6 +441,7 @@ esp_err_t ts_sftp_stat(ts_sftp_session_t sftp, const char *path, ts_sftp_attr_t 
 
 esp_err_t ts_sftp_unlink(ts_sftp_session_t sftp, const char *path)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !path) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -461,6 +469,7 @@ esp_err_t ts_sftp_unlink(ts_sftp_session_t sftp, const char *path)
 
 esp_err_t ts_sftp_rename(ts_sftp_session_t sftp, const char *old_path, const char *new_path)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !old_path || !new_path) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -492,6 +501,7 @@ esp_err_t ts_sftp_rename(ts_sftp_session_t sftp, const char *old_path, const cha
 
 esp_err_t ts_sftp_dir_open(ts_sftp_session_t sftp, const char *path, ts_sftp_dir_t *dir_out)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !path || !dir_out) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -535,6 +545,7 @@ esp_err_t ts_sftp_dir_open(ts_sftp_session_t sftp, const char *path, ts_sftp_dir
 
 esp_err_t ts_sftp_dir_read(ts_sftp_dir_t dir, ts_sftp_dirent_t *entry)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!dir || !entry) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -585,6 +596,7 @@ esp_err_t ts_sftp_dir_close(ts_sftp_dir_t dir)
 
 esp_err_t ts_sftp_mkdir(ts_sftp_session_t sftp, const char *path, int mode)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !path) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -616,6 +628,7 @@ esp_err_t ts_sftp_mkdir(ts_sftp_session_t sftp, const char *path, int mode)
 
 esp_err_t ts_sftp_rmdir(ts_sftp_session_t sftp, const char *path)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !path) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -649,6 +662,7 @@ esp_err_t ts_sftp_get(ts_sftp_session_t sftp, const char *remote_path,
                        const char *local_path, ts_sftp_progress_cb_t progress_cb,
                        void *user_data)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !remote_path || !local_path) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -732,6 +746,7 @@ esp_err_t ts_sftp_put(ts_sftp_session_t sftp, const char *local_path,
                        const char *remote_path, ts_sftp_progress_cb_t progress_cb,
                        void *user_data)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !local_path || !remote_path) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -814,6 +829,7 @@ cleanup:
 esp_err_t ts_sftp_get_to_buffer(ts_sftp_session_t sftp, const char *remote_path,
                                  uint8_t **buffer, size_t *size, size_t max_size)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !remote_path || !buffer || !size) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -874,6 +890,7 @@ esp_err_t ts_sftp_get_to_buffer(ts_sftp_session_t sftp, const char *remote_path,
 esp_err_t ts_sftp_put_from_buffer(ts_sftp_session_t sftp, const uint8_t *buffer,
                                    size_t size, const char *remote_path)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !buffer || !remote_path) {
         return ESP_ERR_INVALID_ARG;
     }

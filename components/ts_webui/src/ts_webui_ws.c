@@ -3,6 +3,7 @@
  * @brief WebSocket Implementation with Terminal Support (including SSH Shell)
  */
 
+#include "ts_maintenance.h"
 #include "ts_webui.h"
 #include "ts_http_server.h"
 #include "ts_log.h"
@@ -297,7 +298,7 @@ static void ssh_poll_task(void *arg)
     char buf[SSH_OUTPUT_BUF_SIZE];
     while(ts_ws_op_starting(op))vTaskDelay(1);
     while(ts_ws_op_is_open(op)) {
-        if(ctx->disconnect_requested){ssh_disconnecting(ctx);break;}
+        if(ts_maintenance_locked() || ctx->disconnect_requested){ssh_disconnecting(ctx);break;}
         size_t n=0;
         xSemaphoreTake(ctx->io,portMAX_DELAY);
         esp_err_t ret=ts_ssh_shell_read(ctx->shell,buf,sizeof(buf)-1,&n);
@@ -974,6 +975,9 @@ static esp_err_t ws_handler(httpd_req_t *req)
                     }
                     TS_LOGD(TAG, "Terminal session stopped");
                 }
+            }
+            else if (ts_maintenance_locked() && !strncmp(type->valuestring,"ssh_",4)) {
+                ssh_request_error(req,"no_permission");
             }
             /* SSH Shell 消息处理 */
             else if (strcmp(type->valuestring, "ssh_connect") == 0) {
@@ -2011,6 +2015,7 @@ static void ssh_exec_task(void *arg)
     /* This lock-ordered claim is the conservative irreversible boundary.
      * After it, cancellation is cooperative: remote execution may have begun. */
     if(!ts_ws_op_claim_submit(params->op)){ret=ESP_ERR_TIMEOUT;goto execution_finished;}
+    if (ts_maintenance_locked()) { ret=ESP_ERR_NOT_ALLOWED; goto cleanup; }
     ret = ts_ssh_exec_stream(params->session, params->command,
                               ssh_exec_output_callback, 
                               params,

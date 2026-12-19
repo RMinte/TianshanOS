@@ -15,6 +15,7 @@
  * @date 2026-01-18
  */
 
+#include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_console.h"
 #include "ts_api.h"
@@ -634,6 +635,7 @@ static void show_help(void)
 
 static int key_cmd_handler(int argc, char **argv)
 {
+    if (ts_maintenance_locked()) { printf("Maintenance locked\n"); return 1; }
     int nerrors = arg_parse(argc, argv, (void **)&s_key_args);
     
     /* 显示帮助 */

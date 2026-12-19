@@ -7,6 +7,8 @@
  * @date 2026-01-15
  */
 
+#include "ts_maintenance.h"
+#include "ts_automation_config.h"
 #include "ts_api.h"
 #include "ts_security.h"
 #include "ts_storage.h"
@@ -361,6 +363,16 @@ void ts_api_parse_query(cJSON *params, char *query)
 }
 
 
+static bool maintenance_denied(const char *name, const cJSON *params, ts_api_result_t *result)
+{
+    if (!ts_maintenance_locked()) return false;
+    if (!ts_maintenance_blocks_api(name) &&
+        (strcmp(name,"automation.rules.trigger") || !ts_auto_manual_blocked("rules",cJSON_GetStringValue(cJSON_GetObjectItem(params,"id")))) &&
+        (strcmp(name,"automation.actions.execute") || !ts_auto_manual_blocked("actions",cJSON_GetStringValue(cJSON_GetObjectItem(params,"id"))))) return false;
+    ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
+    return true;
+}
+
 static esp_err_t api_call_dispatch(const char *name, const cJSON *params, uint32_t caller_session_id,
                                    bool external, ts_api_result_t *result)
 {
@@ -393,6 +405,7 @@ static esp_err_t api_call_dispatch(const char *name, const cJSON *params, uint32
     
     xSemaphoreGive(s_api.mutex);
     
+    if (maintenance_denied(name,params,result)) return ESP_ERR_NOT_ALLOWED;
     /* Call handler */
     TS_LOGD(TAG, "Calling API: %s", name);
     esp_err_t ret = external && session_handler ? session_handler(params, caller_session_id, result) : handler(params, result);
@@ -582,6 +595,7 @@ esp_err_t ts_api_call_for_session(const char *name, const cJSON *params,
     (void)access;
     (void)session_id;
 #endif
+    if (maintenance_denied(name,params,result)) return ESP_ERR_NOT_ALLOWED;
     /* Invoke the handler copied with this policy, never a second name lookup
      * that could select a concurrently replaced operation. */
     esp_err_t ret = session_handler ? session_handler(params, session_id, result) : handler(params, result);

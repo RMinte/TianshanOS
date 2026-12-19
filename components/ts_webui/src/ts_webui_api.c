@@ -6,6 +6,7 @@
 #include "ts_webui.h"
 #include "ts_http_server.h"
 #include "ts_https_server.h"
+#include "ts_web_security.h"
 #include "ts_api.h"
 #include "ts_fan_overlay.h"
 #include "ts_security.h"
@@ -806,6 +807,10 @@ esp_err_t ts_webui_api_init(void)
     if (ts_http_server_register_route(&ota_www) != ESP_OK) return ESP_FAIL;
 
     const ts_http_route_t security[] = {
+        {.uri=API_PREFIX "/security/lock", .method=TS_HTTP_GET, .requires_auth=true,
+         .required_level=TS_PERM_ADMIN, .handler=ts_web_lock_handler},
+        {.uri=API_PREFIX "/security/lock", .method=TS_HTTP_POST, .requires_auth=true,
+         .required_level=TS_PERM_ADMIN, .max_body_bytes=80, .handler=ts_web_lock_handler},
         {.uri=API_PREFIX "/security/https", .method=TS_HTTP_GET, .requires_auth=true,
          .required_level=TS_PERM_ADMIN, .handler=ts_web_tls_status},
         {.uri=API_PREFIX "/security/https", .method=TS_HTTP_POST, .requires_auth=true,

@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "src/ts_webui.c"
         "src/ts_webui_api.c"
+        "src/ts_web_security.c"
         "src/ts_webui_ws.c"
         "src/ts_ws_subscriptions.c"
         "src/ts_ws_transport.c"
@@ -19,6 +20,7 @@ idf_component_register(
         esp_http_server
     PRIV_REQUIRES
         json
+        mbedtls
 
         ts_drivers
 )

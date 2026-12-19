@@ -60,6 +60,7 @@ uint64_t ts_auto_config_host_instance(const char *id);
 bool ts_auto_config_template_current(uint64_t instance);
 bool ts_auto_config_command_current(const char *id, uint64_t instance);
 const ts_auto_document_t *ts_auto_config_definitions(const ts_auto_config_view_t *view);
+bool ts_auto_manual_blocked(const char *group, const char *id);
 const cJSON *ts_auto_config_json(const ts_auto_config_view_t *view);
 void ts_auto_config_rule_status(const ts_auto_config_view_t *view, const ts_auto_config_status_t *status,
                                 const char *id, cJSON *out);

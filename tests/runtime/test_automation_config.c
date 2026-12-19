@@ -6,6 +6,7 @@
 #include "test_automation_file.c"
 #undef main
 #include "../../components/ts_automation/src/ts_automation_config.c"
+bool ts_maintenance_locked(void) { return false; }
 #include "ts_variable.h"
 #include "ts_action_manager.h"
 #include "ts_source_runtime.h"
