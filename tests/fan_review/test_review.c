@@ -189,6 +189,7 @@ static esp_err_t update_pwm(fan_instance_t *f,uint8_t duty);
 #include "../fan_monitor/overlay_host.h"
 #include "fan_core.inc"
 #define TS_API_ERR_INVALID_ARG 1
+#define TS_API_ERR_NO_PERMISSION 3
 #define TS_API_ERR_HARDWARE 9
 typedef struct {int code;cJSON *data;const char *message;} ts_api_result_t;
 static void ts_api_result_error(ts_api_result_t *r,int code,const char *message) {r->code=code;r->message=message;}
