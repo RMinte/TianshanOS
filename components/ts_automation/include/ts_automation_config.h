@@ -24,7 +24,7 @@ typedef enum {
     TS_AUTO_RESTORE_INTERNAL
 } ts_auto_config_operation_t;
 
-/* After PKI, SDK variables and empty managers are ready. */
+/* After SDK variables and empty managers are ready. */
 esp_err_t ts_auto_config_startup(ts_auto_config_error_t *error);
 /* Explicit check: inspect the driver once, mount once if needed, and retain
  * internal mode when a card reappears. Periodic status reads do no I/O. */
@@ -38,7 +38,7 @@ esp_err_t ts_auto_config_preview(ts_auto_config_operation_t operation,cJSON **pr
 esp_err_t ts_auto_config_apply(ts_auto_config_operation_t operation,const char *active_version,
                                const char *target_version,ts_auto_config_error_t *error);
 
-/* Boot orchestration calls open after storage, PKI, and the empty managers are
+/* Boot orchestration calls open after storage and the empty managers are
  * ready. Legacy conversion runs before this call, never inside ordinary CRUD. */
 esp_err_t ts_auto_config_open(ts_auto_config_source_t source, ts_auto_config_error_t *error);
 /* One-time migration/import: prepare every runtime view before saving and
@@ -60,6 +60,7 @@ uint64_t ts_auto_config_host_instance(const char *id);
 bool ts_auto_config_template_current(uint64_t instance);
 bool ts_auto_config_command_current(const char *id, uint64_t instance);
 const ts_auto_document_t *ts_auto_config_definitions(const ts_auto_config_view_t *view);
+bool ts_auto_manual_blocked(const char *group, const char *id);
 const cJSON *ts_auto_config_json(const ts_auto_config_view_t *view);
 void ts_auto_config_rule_status(const ts_auto_config_view_t *view, const ts_auto_config_status_t *status,
                                 const char *id, cJSON *out);

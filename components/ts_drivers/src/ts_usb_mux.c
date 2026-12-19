@@ -12,6 +12,7 @@
  *   SEL0=1, SEL1=1 -> LPMU
  */
 
+#include "ts_maintenance.h"
 #include "ts_usb_mux.h"
 #include "ts_hal_gpio.h"
 #include "ts_log.h"
@@ -156,7 +157,7 @@ esp_err_t ts_usb_mux_configure(const ts_usb_mux_pins_t *pins)
                 .intr_type = TS_GPIO_INTR_DISABLE,
                 .drive = TS_GPIO_DRIVE_2,
                 .invert = false,
-                .initial_level = 0  // Default to ESP32 (LOW)
+                .initial_level = ts_maintenance_locked() ? 1 : 0
             };
             ts_gpio_configure(s_mux.gpio_sel1, &cfg);
         }
@@ -167,11 +168,12 @@ esp_err_t ts_usb_mux_configure(const ts_usb_mux_pins_t *pins)
     // 从 NVS 恢复之前保存的目标状态
     ts_usb_mux_target_t saved_target = load_target_from_nvs();
     
+    if (ts_maintenance_locked() && saved_target == TS_USB_MUX_ESP32) saved_target = TS_USB_MUX_DISCONNECT;
     // 应用保存的状态（不再保存，避免重复写入）
     esp_err_t ret = ts_usb_mux_set_target_internal(saved_target);
     if (ret != ESP_OK) {
         // 如果恢复失败，使用默认值
-        ts_usb_mux_set_target_internal(TS_USB_MUX_ESP32);
+        ts_usb_mux_set_target_internal(ts_maintenance_locked() ? TS_USB_MUX_DISCONNECT : TS_USB_MUX_ESP32);
     }
     
     TS_LOGI(TAG, "USB MUX configured (sel0=%d, sel1=%d), restored target: %d",
@@ -189,6 +191,7 @@ static esp_err_t ts_usb_mux_set_target_internal(ts_usb_mux_target_t target)
         return ESP_ERR_INVALID_STATE;
     }
     
+    if (target == TS_USB_MUX_ESP32 && ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     int sel0 = 0, sel1 = 0;
     const char *target_str;
     

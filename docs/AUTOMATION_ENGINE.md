@@ -240,7 +240,6 @@ ESP32 本地数据通过 `builtin` 类型定义，**基于项目中已实现的 
 |-----------|------|------|----------|
 | `service.<name>.running` | 服务是否运行 | bool | `ts_service_is_running()` |
 | `service.<name>.healthy` | 服务是否健康 | bool | `ts_service_health_check()` |
-| `service.pki.status` | PKI 状态 | string | `ts_cert_get_status()` |
 | `service.pki.cert_days_left` | 证书剩余天数 | number | 证书解析 |
 
 #### 3.2.7 LED 状态 (`led.*`) - 来自 ts_led
@@ -1008,7 +1007,7 @@ ${fan_result.duration}    # 执行时间 (ms)
 - **网络**: 网络配置（WiFi/以太网/NAT）
 - **文件**: SD 卡文件管理
 - **终端**: 串口终端 + 日志查看
-- **安全**: PKI 证书、SSH 密钥管理
+- **安全**: 管理员锁与 SSH 密钥管理
 - **系统**: 系统信息、OTA 更新、重启
 
 ### 7.2 Dashboard 主界面
@@ -1610,7 +1609,6 @@ ${source_id.field_id:default}   # 默认值
 | `ts_eth` | `ts_eth.h` | 以太网状态 |
 | `ts_led` | `ts_led.h` | LED 控制 |
 | `ts_service` | `ts_service.h` | 服务状态 |
-| `ts_cert` | `ts_cert.h` | PKI 证书状态 |
 
 ### E. 引脚配置参考 (rm01_esp32s3)
 
@@ -1628,38 +1626,9 @@ ${source_id.field_id:default}   # 默认值
 | LPMU_RESET | 2 | LPMU 复位 |
 | FAN_PWM_0 | 41 | 风扇 PWM |
 
-### F. 配置导入导出
+### F. 配置存储和迁移
 
-自动化配置支持通过 Config Pack 系统进行加密导入导出：
-
-#### API 端点
-
-| API | 功能 |
-|-----|------|
-| `automation.sources.export` | 导出数据源为 .tscfg |
-| `automation.sources.import` | 导入数据源配置包 |
-| `automation.rules.export` | 导出规则为 .tscfg |
-| `automation.rules.import` | 导入规则配置包 |
-| `automation.actions.export` | 导出动作模板为 .tscfg |
-| `automation.actions.import` | 导入动作模板配置包 |
-
-#### 存储路径
-
-| 配置类型 | SD 卡路径 |
-|---------|----------|
-| 数据源 | `/sdcard/config/sources/` |
-| 规则 | `/sdcard/config/rules/` |
-| 动作模板 | `/sdcard/config/actions/` |
-
-#### 导入流程
-
-1. 上传 .tscfg 文件
-2. 后端验证签名（不解密）
-3. 预览配置 ID、签名者信息
-4. 确认导入 → 保存到 SD 卡
-5. 重启系统后自动解密并加载
-
-详细 API 文档参见：[API_REFERENCE.md](API_REFERENCE.md#自动化配置导入导出-api)
+数据源、动作模板、规则、SSH 主机和指令共用[自动化配置存储](AUTOMATION_STORAGE.md)。启用管理员锁后，涉及 SSH 的变更会被拒绝，已保存的自动化仍可运行。
 
 ### G. 修订历史
 

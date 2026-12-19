@@ -6,6 +6,7 @@
  * @version 1.0.0
  */
 
+#include "ts_maintenance.h"
 #include "ts_api.h"
 #include "ts_log.h"
 #include "driver/gpio.h"
@@ -189,6 +190,10 @@ static esp_err_t api_gpio_set(const cJSON *params, ts_api_result_t *result)
     int level = level_param->valueint ? 1 : 0;
     
     /* Configure as output and set level */
+    if ((info->pin==8 || info->pin==48) && ts_maintenance_locked()) {
+        ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
+        return ESP_ERR_NOT_ALLOWED;
+    }
     gpio_set_level(info->pin, level);
     gpio_config_t io_conf = {
         .pin_bit_mask = (1ULL << info->pin),
@@ -242,6 +247,10 @@ static esp_err_t api_gpio_toggle(const cJSON *params, ts_api_result_t *result)
     int current_level = gpio_get_level(info->pin);
     int new_level = current_level ? 0 : 1;
     
+    if ((info->pin==8 || info->pin==48) && ts_maintenance_locked()) {
+        ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
+        return ESP_ERR_NOT_ALLOWED;
+    }
     gpio_set_level(info->pin, new_level);
     gpio_config_t io_conf = {
         .pin_bit_mask = (1ULL << info->pin),

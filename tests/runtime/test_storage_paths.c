@@ -11,7 +11,6 @@
 #include "ts_storage.h"
 #include "ts_api.h"
 #include "ts_security.h"
-#include "ts_config_pack.h"
 #include "freertos/semphr.h"
 
 static char root[] = "/tmp/tianshan-storage-paths-XXXXXX";
@@ -206,10 +205,6 @@ static esp_err_t ts_http_send_json(ts_http_request_t *req,int status,const char 
 { (void)req;upload_status=status;snprintf(upload_reply,sizeof(upload_reply),"%s",body);return ESP_OK; }
 static esp_err_t ts_http_send_error(ts_http_request_t *req,int status,const char *reason)
 { return ts_http_send_json(req,status,reason); }
-ts_config_pack_result_t ts_config_pack_verify(const char *path,ts_config_pack_sig_info_t *info)
-{ (void)path;(void)info;assert(!"configuration upload must be rejected before pack verification");return TS_CONFIG_PACK_ERR_IO; }
-const char *ts_config_pack_strerror(ts_config_pack_result_t result) { (void)result;return "unused"; }
-const char *ts_config_pack_reason(ts_config_pack_result_t result) { (void)result;return "unused"; }
 static esp_err_t ts_ws_broadcast_to_topic(const char *topic,const cJSON *data)
 { (void)topic;(void)data;assert(!"no pack notification for a rejected upload");return ESP_FAIL; }
 #include "storage_upload.inc"
@@ -474,7 +469,7 @@ int main(void)
     before=mutations;
     upload("%2Fsdcard%2Fconfig%2Fautomation%2Fstate.json",409,"automation_configuration_managed");
     upload("/sdcard/config/AUTOMA~1/state.pending",409,"automation_configuration_managed");
-    upload("/sdcard/config/automation/new.tscfg",409,"automation_configuration_managed");
+    upload("/sdcard/config/automation/new.json",409,"automation_configuration_managed");
     upload("/sdcard/config%09/other.txt",400,"storage_path_invalid");
     assert(mutations==before);
     has_text("/sdcard/config/automation/state.json","current");

@@ -20,6 +20,7 @@ def extract(name, implementation=source):
 
 
 code = r'''
+#define maintenance_denied(name,params,result) 0
 #define _POSIX_C_SOURCE 200809L
 #define CONFIG_TS_WEBUI_AUTH_REQUIRED 1
 #define API_PREFIX "/api/v1"
@@ -106,7 +107,7 @@ static cJSON *ts_api_get_info(const char *name) {
     if (!strcmp(name,"missing")) return NULL;
     cJSON *info=cJSON_CreateObject();
     bool required=!strncmp(name,"storage.",8)&&strcmp(name,"storage.read")&&strcmp(name,"storage.list")&&strcmp(name,"storage.status")&&strcmp(name,"storage.info");
-    required=required||!strcmp(name,"ssh.exec")||!strcmp(name,"ssh.cancel")||!strcmp(name,"automation.sources.export")||!strcmp(name,"automation.actions.add")||
+    required=required||!strcmp(name,"ssh.exec")||!strcmp(name,"ssh.cancel")||!strcmp(name,"automation.sources.add")||!strcmp(name,"automation.actions.add")||
         !strncmp(name,"automation.services.",20)||!strcmp(name,"automation.rules.trigger")||!strcmp(name,"automation.actions.execute");
     cJSON_AddBoolToObject(info,"requires_auth",required);return info;
 }
@@ -132,7 +133,6 @@ static esp_err_t ts_api_call(const char *name,const cJSON *request,ts_api_result
 }
 static void ts_api_result_free(ts_api_result_t *r) {free(r->message);cJSON_Delete(r->data);}
 static bool is_binary_upload_complete(ts_http_request_t *r) {(void)r;return true;}
-static cJSON *ts_config_pack_parse_import_request(const char *body,size_t len) {(void)len;return cJSON_Parse(body);}
 static esp_err_t send_key_generate_result(ts_http_request_t *r,ts_api_result_t *result,const char *id,int64_t start) {
     (void)r;(void)result;(void)id;(void)start;return ESP_OK;
 }
@@ -151,7 +151,7 @@ typedef struct { const char *name, *description; int category; void *handler; bo
 #define TS_API_CAT_NETWORK 8
 #define TS_API_CAT_CONFIG 9
 """
-for filename, array in [('ts_api_storage.c','s_storage_endpoints'),('ts_api_ssh.c','ssh_endpoints'),('ts_api_sftp.c','sftp_endpoints'),('ts_api_ui.c','ui_endpoints'),('ts_api_cert.c','cert_apis'),('ts_api_fan.c','s_fan_endpoints'),('ts_api_gpio.c','s_gpio_endpoints'),('ts_api_power.c','s_power_endpoints'),('ts_api_device.c','device_endpoints'),('ts_api_led.c','led_endpoints'),('ts_api_log.c','endpoints'),('ts_api_system.c','system_apis'),('ts_api_service.c','s_service_endpoints'),('ts_api_dhcp.c','endpoints'),('ts_api_nat.c','endpoints'),('ts_api_time.c','endpoints'),('ts_api_config.c','config_apis'),('ts_api_auth.c','s_auth_endpoints'),('ts_api_network.c','network_endpoints'),('ts_api_wifi.c','endpoints')]:
+for filename, array in [('ts_api_storage.c','s_storage_endpoints'),('ts_api_ssh.c','ssh_endpoints'),('ts_api_sftp.c','sftp_endpoints'),('ts_api_ui.c','ui_endpoints'),('ts_api_fan.c','s_fan_endpoints'),('ts_api_gpio.c','s_gpio_endpoints'),('ts_api_power.c','s_power_endpoints'),('ts_api_device.c','device_endpoints'),('ts_api_led.c','led_endpoints'),('ts_api_log.c','endpoints'),('ts_api_system.c','system_apis'),('ts_api_service.c','s_service_endpoints'),('ts_api_dhcp.c','endpoints'),('ts_api_nat.c','endpoints'),('ts_api_time.c','endpoints'),('ts_api_config.c','config_apis'),('ts_api_auth.c','s_auth_endpoints'),('ts_api_network.c','network_endpoints'),('ts_api_wifi.c','endpoints')]:
     implementation = Path('components/ts_api/src', filename).read_text()
     start = implementation.index('static const ts_api_endpoint_t ' + array + '[]')
     table = implementation[start:start+re.search(r'\n[ \t]*};',implementation[start:]).end()]
@@ -179,7 +179,7 @@ for filename in ['ts_api_monitor.c','ts_api_ui.c','ts_api_temp.c','ts_api_hosts.
         access=re.search(r'\.external_access\s*=\s*(TS_API_ACCESS_\w+)',block);methods=re.search(r'\.allowed_methods\s*=\s*(TS_API_METHOD_\w+)',block)
         assert access and methods,m[1]
         remaining.append('{"'+m[1]+'",'+access[1]+','+methods[1]+'}')
-assert len(remaining)==78
+assert len(remaining)==72
 metadata+='static const struct {const char *name;unsigned mode,methods;} remaining_policies[]={'+','.join(remaining)+'};\n'
 # Insert declarations before get_info; its metadata decisions come from real tables.
 marker = 'static cJSON *ts_api_get_info'
@@ -213,13 +213,6 @@ code = code.replace(marker, r"""
         }
     for(unsigned i=0;i<sizeof(ui_endpoints)/sizeof(ui_endpoints[0]);i++)
         if(!strcmp(ui_endpoints[i].name,name))required=ui_endpoints[i].requires_auth;
-    for(unsigned i=0;i<sizeof(cert_apis)/sizeof(cert_apis[0]);i++)
-        if(!strcmp(cert_apis[i].name,name)) {
-            required=cert_apis[i].requires_auth;
-            if(cert_apis[i].permission)cJSON_AddStringToObject(info,"permission",cert_apis[i].permission);
-            cJSON_AddNumberToObject(info,"external_access",cert_apis[i].external_access);
-            cJSON_AddNumberToObject(info,"allowed_methods",cert_apis[i].allowed_methods);
-        }
     for(unsigned i=0;i<sizeof(s_fan_endpoints)/sizeof(s_fan_endpoints[0]);i++)
         if(!strcmp(s_fan_endpoints[i].name,name)) {
             required=s_fan_endpoints[i].requires_auth;
@@ -515,8 +508,8 @@ int main(void) {
         assert((result.code==TS_API_OK)==dispatch&&calls==previous+dispatch);ts_api_result_free(&result);cJSON_Delete(input);
     }
     puts("PASS five time real descriptor policies through HTTP/local proxy: time info public, original writes Admin, GET control has no effects");
-    const struct {const char *name;unsigned required,methods;} ssh_ops[]={{"ssh.exec_status",4,3},{"ssh.services.start",3,14},{"ssh.exec",4,14},{"ssh.exec_stream",4,14},{"ssh.cancel",4,14},{"ssh.test",3,14},{"ssh.copyid",3,14},{"ssh.revoke",3,14},{"ssh.keygen",3,14},{"ssh.hosts.list",1,3},{"ssh.hosts.add",3,14},{"ssh.hosts.update",3,14},{"ssh.hosts.remove",3,14},{"ssh.hosts.get",1,3},{"ssh.hosts.export",3,14},{"ssh.hosts.import",3,14},{"ssh.commands.list",1,3},{"ssh.commands.add",4,14},{"ssh.commands.update",4,14},{"ssh.commands.remove",4,14},{"ssh.commands.get",1,3},{"ssh.commands.export",4,14},{"ssh.commands.import",4,14},{"sftp.ls",3,14},{"sftp.get",3,14},{"sftp.put",3,14},{"sftp.rm",3,14},{"sftp.mkdir",3,14},{"sftp.stat",3,14}};
-    for(unsigned n=0;n<29;n++)for(unsigned identity=0;identity<4;identity++)for(unsigned get=0;get<2;get++){
+    const struct {const char *name;unsigned required,methods;} ssh_ops[]={{"ssh.exec_status",4,3},{"ssh.services.start",3,14},{"ssh.exec",4,14},{"ssh.exec_stream",4,14},{"ssh.cancel",4,14},{"ssh.test",3,14},{"ssh.copyid",3,14},{"ssh.revoke",3,14},{"ssh.keygen",3,14},{"ssh.hosts.list",1,3},{"ssh.hosts.add",3,14},{"ssh.hosts.update",3,14},{"ssh.hosts.remove",3,14},{"ssh.hosts.get",1,3},{"ssh.commands.list",1,3},{"ssh.commands.add",4,14},{"ssh.commands.update",4,14},{"ssh.commands.remove",4,14},{"ssh.commands.get",1,3},{"sftp.ls",3,14},{"sftp.get",3,14},{"sftp.put",3,14},{"sftp.rm",3,14},{"sftp.mkdir",3,14},{"sftp.stat",3,14}};
+    for(unsigned n=0;n<sizeof(ssh_ops)/sizeof(*ssh_ops);n++)for(unsigned identity=0;identity<4;identity++)for(unsigned get=0;get<2;get++){
         unsigned level=identity==0?0:identity==1?1:identity==2?3:4;bool allowed=level>=ssh_ops[n].required;
         int expected=!allowed?(identity?403:401):get&&!(ssh_ops[n].methods&TS_API_METHOD_GET)?405:200;bool dispatch=expected==200;
         char uri[96],url[160];snprintf(uri,sizeof(uri),"/api/v1/%s",ssh_ops[n].name);int previous=calls;
@@ -525,39 +518,18 @@ int main(void) {
         ts_api_result_t result={0};previous=calls;ts_api_automation_proxy_fetch_for_session(input,privacy_sid[identity],&result);
         assert((result.code==TS_API_OK)==dispatch&&calls==previous+dispatch);ts_api_result_free(&result);cJSON_Delete(input);
     }
-    puts("PASS twenty-nine SSH/SFTP real descriptor policies through HTTP/local proxy: read metadata requires login, original security/SFTP management Admin; command execution Root, GET control has no effects");
+    puts("PASS twenty-five SSH/SFTP real descriptor policies through HTTP/local proxy: read metadata requires login, original security/SFTP management Admin; command execution Root, GET control has no effects");
     int denied_before=calls;
-    api("/api/v1/cert/install?bad=%Q2","{",NULL,401);assert(calls==denied_before);
-    api("/api/v1/cert/install?bad=%Q2","{","read",403);assert(calls==denied_before);
-    api("/api/v1/cert/install?bad=%Q2","{","root",400);assert(calls==denied_before);
-    const char *cert_writes[]={"cert.generate_keypair","cert.generate_csr","cert.install","cert.install_ca","cert.delete"};
-    for(unsigned n=0;n<5;++n)for(unsigned i=0;i<4;++i) {
-        char uri[96],url[160];snprintf(uri,sizeof(uri),"/api/v1/%s",cert_writes[n]);
-        int previous=calls;bool allowed=i>=2;
-        api(uri,"{\"session_id\":1,\"role\":\"root\",\"permission\":\"cert.manage\"}",privacy_auth[i],allowed?200:(i?403:401));
-        assert(calls==previous+allowed);
-        snprintf(url,sizeof(url),"http://localhost/api/v1/%s?session_id=1",cert_writes[n]);
-        cJSON *p=cJSON_CreateObject();cJSON_AddStringToObject(p,"url",url);cJSON_AddStringToObject(p,"method","POST");
-        ts_api_result_t result={0};previous=calls;
-        ts_api_automation_proxy_fetch_for_session(p,privacy_sid[i],&result);
-        assert((result.code==TS_API_OK)==allowed&&calls==previous+allowed);
-        ts_api_result_free(&result);cJSON_Delete(p);
-    }
-    for(unsigned n=0;n<5;n++){
-        char uri[96],url[160];snprintf(uri,sizeof(uri),"/api/v1/%s",cert_writes[n]);int previous=calls;
-        api_method(uri,"{}","root",405,TS_HTTP_GET);assert(calls==previous);
-        snprintf(url,sizeof(url),"http://localhost/api/v1/%s",cert_writes[n]);cJSON *input=cJSON_CreateObject();cJSON_AddStringToObject(input,"url",url);cJSON_AddStringToObject(input,"method","GET");
-        ts_api_result_t result={0};ts_api_automation_proxy_fetch_for_session(input,1,&result);assert(result.code==TS_API_ERR_NOT_SUPPORTED&&calls==previous);ts_api_result_free(&result);cJSON_Delete(input);
-    }
-    api("/api/v1/cert/status",NULL,NULL,200);api("/api/v1/cert/get_certificate",NULL,NULL,200);
-    puts("PASS PKI management metadata on actual HTTP/local proxy: anonymous/READ/WRITE denied before dispatch; original Admin/Root management and public status/PEM retained");
+    api("/api/v1/fan/target_lease/set?bad=%Q2","{",NULL,401);assert(calls==denied_before);
+    api("/api/v1/fan/target_lease/set?bad=%Q2","{","read",403);assert(calls==denied_before);
+    api("/api/v1/fan/target_lease/set?bad=%Q2","{","root",400);assert(calls==denied_before);
     int prior_source_calls=calls;api("/api/v1/automation/sources/list",NULL,NULL,401);assert(calls==prior_source_calls);
     api("/api/v1/automation/sources/list",NULL,"admin",200);assert(strstr(response,"weather")&&!strstr(response,"secret"));
     api("/api/v1/automation/sources/list",NULL,"root",200);assert(strstr(response,"secret")&&strstr(response,"alias-secret"));
     int before=calls;
-    api("/api/v1/automation/sources/export","{}",NULL,401);assert(calls==before);
-    api("/api/v1/automation/sources/export","{}","admin",403);assert(calls==before);
-    api("/api/v1/automation/sources/export","{}","root",200);assert(calls==before+1);
+    api("/api/v1/automation/sources/add","{}",NULL,401);assert(calls==before);
+    api("/api/v1/automation/sources/add","{}","admin",403);assert(calls==before);
+    api("/api/v1/automation/sources/add","{}","root",200);assert(calls==before+1);
     api("/api/v1/automation/actions/add","{}","admin",403);
     const char *home_operations[]={"services/list","services/status","services/stop","rules/trigger","actions/execute"};
     for(unsigned i=0;i<sizeof(home_operations)/sizeof(home_operations[0]);++i){
@@ -616,7 +588,7 @@ int main(void) {
             ts_api_result_t r={0};ts_api_automation_proxy_fetch_for_session(input,privacy_sid[who],&r);assert(calls==previous+2*allowed&&(r.code==0)==allowed);ts_api_result_free(&r);cJSON_Delete(input);
         }
     }
-    puts("PASS remaining77 outer registrations HTTP/local proxy x4 identities xGET/POST, including five aliases; broker78 separately exercises local inheritance and external Root gate");
+    puts("PASS remaining72 outer registrations HTTP/local proxy x4 identities xGET/POST, including five aliases; broker78 separately exercises local inheritance and external Root gate");
     const char *private_exec[]={"ssh.exec_stream","ssh.exec_status","ssh.cancel"};
     for(unsigned n=0;n<3;n++)for(unsigned who=0;who<4;who++)for(unsigned get=0;get<2;get++){
         char uri[96],url[160];snprintf(uri,sizeof(uri),"/api/v1/%s",private_exec[n]);int previous=calls;
@@ -627,7 +599,7 @@ int main(void) {
     }
     puts("PASS private EXEC start/status/cancel coarse policies: Root and permitted methods through HTTP/local proxy; JSON owner fields cannot elevate");
     api("/api/v1/ui/widgets/set","{}","read",403);
-    const char *targets[]={"system.memory","ssh.exec","automation.sources.export","automation.sources.list"};
+    const char *targets[]={"system.memory","ssh.exec","automation.sources.add","automation.sources.list"};
     for(unsigned i=0;i<4;i++)for(uint32_t sid=0;sid<=2;sid++) {
         char url[160];snprintf(url,sizeof(url),"http://127.0.0.1/api/v1/%s",targets[i]);
         cJSON *params=cJSON_CreateObject();cJSON_AddStringToObject(params,"url",url);cJSON_AddStringToObject(params,"method","POST");
@@ -661,7 +633,7 @@ int main(void) {
     char legacy_query[]="bad=%Q2&h%6fst=key&bare&dup=first&dup=second";cJSON *legacy=cJSON_CreateObject();ts_api_parse_query(legacy,legacy_query);
     assert(!strcmp(cJSON_GetObjectItem(legacy,"bad")->valuestring,"%Q2")&&!strcmp(cJSON_GetObjectItem(legacy,"h%6fst")->valuestring,"key")&&!cJSON_GetObjectItem(legacy,"bare"));
     unsigned dups=0;for(cJSON *i=legacy->child;i;i=i->next)dups+=!strcmp(i->string,"dup");assert(dups==2);cJSON_Delete(legacy);
-    const char *query_targets[]={"system.memory","hosts.info","ssh.exec","automation.sources.export","storage.read"};
+    const char *query_targets[]={"system.memory","hosts.info","ssh.exec","automation.sources.add","storage.read"};
     for(unsigned i=0;i<5;++i)for(uint32_t sid=0;sid<=3;++sid){
         const char *query="host=192.0.2.8&port=2222&label=A+B%252E&session_id=1&path=%2Fsdcard%2Fconfig%2Fautomation%2Fstate.json";
         cJSON *expected=cJSON_Parse("{\"host\":\"192.0.2.8\",\"port\":2222,\"label\":\"A B%2E\",\"session_id\":1,\"path\":\"/sdcard/config/automation/state.json\"}");
@@ -700,7 +672,7 @@ int main(void) {
     api("/api/v1/automation/proxy/fetch","{\"url\":\"http://localhost/api/v1/hosts/info?host=192.0.2.8&port=2222\"}","read",200);
     assert(!strcmp(received_name,"hosts.info")&&!strcmp(cJSON_GetObjectItem(received_params,"host")->valuestring,"192.0.2.8"));
     session_live=false;
-    before=calls;api("/api/v1/cert/install","{\"cert_pem\":\"synthetic\"}","root",401);assert(calls==before);
+    before=calls;api("/api/v1/fan/target_lease/set","{\"fixture\":\"synthetic\"}","root",401);assert(calls==before);
     api("/api/v1/config/module/show","{\"module\":\"wifi\"}","root",401);assert(calls==before);
     api("/api/v1/config/get","{\"key\":\"custom.credential\"}","root",401);
     api("/api/v1/system/memory",NULL,"root",200);api("/api/v1/ssh/exec","{}","root",401);
@@ -730,7 +702,7 @@ with tempfile.TemporaryDirectory(prefix='ts-sensitive-auth-') as directory:
     noauth = noauth[:start] + r"""
 int main(void) {
     api("/api/v1/fixture/internal","not-json",NULL,405);
-    api("/api/v1/automation/sources/export","{}",NULL,200);
+    api("/api/v1/automation/sources/add","{}",NULL,200);
     api("/api/v1/ui/widgets/set","{}",NULL,200);
     api("/api/v1/ui/widgets/get",NULL,NULL,200);
     api("/api/v1/storage/read","{\"path\":\"/sdcard/config/automation/state.json\"}",NULL,200);

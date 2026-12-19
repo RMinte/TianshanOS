@@ -2,30 +2,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tests/runtime/host_env.sh
-: "${IDF_PATH:=/Users/massif/esp/v5.5.2/esp-idf}"
-: "${CERT_TEST_BUILD:=$TS_TEST_BUILD_ROOT/certificates}"
-export CERT_TEST_BUILD
-: "${CERT_MBEDTLS_BUILD:=/tmp/tianshan-cert-mbedtls}"
-: "${CERT_TEST_PYTHON:=python3}"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Library/Developer/CommandLineTools}"
-mkdir -p "$CERT_TEST_BUILD"
-"$CERT_TEST_PYTHON" tests/certificate/test_https_auth.py
-cc -std=c11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined -Itests/certificate/stubs -Icomponents/ts_cert/include -Icomponents/ts_core/ts_config/include -I"$IDF_PATH/components/mbedtls/mbedtls/include" tests/certificate/test_subject.c components/ts_cert/src/ts_cert_subject.c "$CERT_MBEDTLS_BUILD/library/libmbedx509.a" "$CERT_MBEDTLS_BUILD/library/libmbedcrypto.a" -lm -o "$CERT_TEST_BUILD/subject"
-"$CERT_TEST_BUILD/subject"
-"$CERT_TEST_PYTHON" tests/certificate/generate_fixtures.py "$CERT_TEST_BUILD/fixtures"
-cc -std=c11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined -Icomponents/ts_cert/include -Icomponents/ts_core/ts_config/include tests/certificate/test_time_retry.c components/ts_cert/src/ts_cert_time.c -o "$CERT_TEST_BUILD/time_retry"
-"$CERT_TEST_BUILD/time_retry"
-cc -std=c11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined -Wno-unused-function -Itests/certificate/stubs -Icomponents/ts_cert/include -Icomponents/ts_core/ts_config/include -I"$IDF_PATH/components/mbedtls/mbedtls/include" tests/certificate/test_material.c components/ts_cert/src/ts_cert_time.c components/ts_cert/src/ts_cert_subject.c "$CERT_MBEDTLS_BUILD/library/libmbedx509.a" "$CERT_MBEDTLS_BUILD/library/libmbedcrypto.a" -lpthread -o "$CERT_TEST_BUILD/material"
-"$CERT_TEST_BUILD/material" "$CERT_TEST_BUILD/fixtures"
-node tests/certificate/test_ui.cjs
-"$CERT_TEST_PYTHON" tests/certificate/extract_lifecycle.py "$CERT_TEST_BUILD/lifecycle.inc"
-cc -std=c11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined -I"$CERT_TEST_BUILD" -Itests/certificate/stubs -Icomponents/ts_cert/include -Icomponents/ts_core/ts_config/include -Icomponents/ts_https/include -Icomponents/ts_https/src -I"$IDF_PATH/components/mbedtls/mbedtls/include" tests/certificate/test_lifecycle.c -lpthread -o "$CERT_TEST_BUILD/lifecycle"
-"$CERT_TEST_BUILD/lifecycle"
-cc -std=c11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined -I"$CERT_TEST_BUILD" -Itests/certificate/stubs -Icomponents/ts_cert/include -Icomponents/ts_core/ts_config/include -Icomponents/ts_https/include -Icomponents/ts_https/src -I"$IDF_PATH/components/mbedtls/mbedtls/include" tests/certificate/test_coordinator.c -lpthread -o "$CERT_TEST_BUILD/coordinator"
-"$CERT_TEST_BUILD/coordinator"
-cc -std=c11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined -Wno-deprecated-declarations -I"$CERT_TEST_BUILD" -Itests/certificate/stubs -Icomponents/ts_cert/include -Icomponents/ts_core/ts_config/include -Icomponents/ts_https/include -Icomponents/ts_webui/include -I"$IDF_PATH/components/mbedtls/mbedtls/include" -I"$IDF_PATH/components/json/cJSON" tests/certificate/test_api.c components/ts_cert/src/ts_cert_time.c components/ts_cert/src/ts_cert_subject.c "$IDF_PATH/components/json/cJSON/cJSON.c" "$CERT_MBEDTLS_BUILD/library/libmbedx509.a" "$CERT_MBEDTLS_BUILD/library/libmbedcrypto.a" -lpthread -o "$CERT_TEST_BUILD/api"
-"$CERT_TEST_BUILD/api" "$CERT_TEST_BUILD/fixtures"
-cc -std=c11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined -I"$CERT_TEST_BUILD" -Itests/certificate/stubs tests/certificate/test_time_cancel.c -lpthread -o "$CERT_TEST_BUILD/time_cancel"
-"$CERT_TEST_BUILD/time_cancel"
-
+: "${IDF_PATH:?Set IDF_PATH to ESP-IDF v5.5.2}"
+src="$IDF_PATH/components/mbedtls/mbedtls"
+if [[ -z "${CERT_MBEDTLS_BUILD:-}" ]]; then
+    CERT_MBEDTLS_BUILD="$TS_TEST_BUILD_ROOT/mbed"
+    cp -R "$src" "$CERT_MBEDTLS_BUILD"
+    make -s -C "$CERT_MBEDTLS_BUILD/library" -j4 libmbedx509.a libmbedcrypto.a
+fi
+sed -n '/^#define CERT_LIMIT/,$p' components/ts_net/src/ts_https_server.c > "$TS_TEST_BUILD_ROOT/transport.inc"
+cc -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined \
+    -I"$TS_TEST_BUILD_ROOT" -I"$src/include" tests/certificate/test_transport.c \
+    "$CERT_MBEDTLS_BUILD/library/libmbedx509.a" "$CERT_MBEDTLS_BUILD/library/libmbedcrypto.a" -o "$TS_TEST_BUILD_ROOT/transport"
+"$TS_TEST_BUILD_ROOT/transport"
 bash tests/certificate/test_service_stop.sh --current-only

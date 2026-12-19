@@ -834,17 +834,6 @@ esp_err_t ts_keystore_export_public_key_to_file(const char *id, const char *path
     return ESP_OK;
 }
 
-/* 
- * 兼容性包装器 - 已废弃，仅导出公钥
- * @deprecated 使用 ts_keystore_export_public_key_to_file() 替代
- */
-esp_err_t ts_keystore_export_to_file(const char *id, const char *path)
-{
-    ESP_LOGW(TAG, "ts_keystore_export_to_file() is deprecated, use ts_keystore_export_public_key_to_file()");
-    ESP_LOGW(TAG, "Security policy: Private keys NEVER leave secure storage unless exportable=true");
-    return ts_keystore_export_public_key_to_file(id, path);
-}
-
 esp_err_t ts_keystore_export_private_key_to_file(const char *id, const char *path)
 {
     if (!s_keystore.initialized) {

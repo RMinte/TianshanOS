@@ -1,28 +1,4 @@
 {
-  "cert.install.no-answer": {
-    "zh-CN": {
-      "type": "inline",
-      "text": "安装证书的结果未确认。请先刷新核对当前状态，不要重复提交。",
-      "details": "原因代号：result_unknown\n接口：cert.install\n原始信息：Failed to fetch\n时间：<time>"
-    },
-    "en-US": {
-      "type": "inline",
-      "text": "The result of installing the certificate is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: cert.install\nOriginal text: Failed to fetch\nTime: <time>"
-    }
-  },
-  "cert.install.no-keypair": {
-    "zh-CN": {
-      "type": "inline",
-      "text": "安装证书失败：设备上还没有密钥对。请先生成密钥对。",
-      "details": "原因代号：cert_no_keypair\n接口：cert.install\n原始信息：No private key exists. Generate key pair first.\n时间：<time>"
-    },
-    "en-US": {
-      "type": "inline",
-      "text": "Failed to install the certificate: the device has no key pair yet. Generate a key pair first.",
-      "details": "Reason code: cert_no_keypair\nAPI: cert.install\nOriginal text: No private key exists. Generate key pair first.\nTime: <time>"
-    }
-  },
   "device.reboot.no-answer": {
     "zh-CN": {
       "type": "warning",
@@ -213,18 +189,6 @@
       "type": "warning",
       "text": "The result of the upgrade is unconfirmed. Refresh and check the current state before repeating the operation.",
       "details": "Reason code: result_unknown\nAPI: ota.proxy\nTime: <time>"
-    }
-  },
-  "pack.verify.signature-invalid": {
-    "zh-CN": {
-      "type": "inline",
-      "text": "验证配置包失败：配置包的签名验证没有通过。文件可能被改动过；请重新导出，并且只使用可信来源的配置包。",
-      "details": "原因代号：pack_signature_invalid\n接口：config.pack.verify\n原始信息：Signature verification failed\n时间：<time>"
-    },
-    "en-US": {
-      "type": "inline",
-      "text": "Failed to verify the config pack: the signature of the config pack did not pass verification. The file may have been modified. Export it again, and only use config packs from a trusted source.",
-      "details": "Reason code: pack_signature_invalid\nAPI: config.pack.verify\nOriginal text: Signature verification failed\nTime: <time>"
     }
   },
   "service.restart.busy": {

@@ -28,6 +28,7 @@ code=r'''
 #include <strings.h>
 #include <math.h>
 #include "ts_api.h"
+#define maintenance_denied(name,params,result) 0
 #include "ts_security.h"
 #include "ts_config_module.h"
 #define TS_LOGD(...) ((void)0)

@@ -4,7 +4,9 @@
 
 static license_t *current;
 static char binding[25];
-static atomic_bool tti;
+#define VAULT_AGX "vault.agx.1"
+#define VAULT_LPMU "vault.lpmu.1"
+static atomic_bool tti, vault_agx, vault_lpmu;
 
 static bool number(const cJSON *value, uint32_t *out)
 {
@@ -75,11 +77,22 @@ static feature_t *find_feature(license_t *s, const char *id)
     return NULL;
 }
 
-static bool tti_active(license_t *s)
+static bool feature_active(const feature_t *f)
 {
-    feature_t *f = find_feature(s, "tti.1");
-    return f && meets(license_version(), f->minimum);
+    if (!f || !meets(license_version(), f->minimum)) return false;
+    if (!strcmp(f->id, VAULT_AGX) || !strcmp(f->id, VAULT_LPMU))
+        return meets(license_version(), "0.7.3");
+    return true;
 }
+
+static void publish_vault(license_t *s)
+{
+    atomic_store(&vault_agx, feature_active(find_feature(s, VAULT_AGX)));
+    atomic_store(&vault_lpmu, feature_active(find_feature(s, VAULT_LPMU)));
+}
+
+bool ts_license_is_vault_agx1_active(void) { return atomic_load(&vault_agx); }
+bool ts_license_is_vault_lpmu1_active(void) { return atomic_load(&vault_lpmu); }
 
 bool ts_license_init(void)
 {
@@ -90,7 +103,8 @@ bool ts_license_init(void)
         return false;
     }
     current = s;
-    atomic_store(&tti, tti_active(s));
+    atomic_store(&tti, feature_active(find_feature(s, "tti.1")));
+    publish_vault(s);
     return true;
 }
 
@@ -176,7 +190,7 @@ static const char *merge(license_t *s, verified_t *v, bool *pending)
     if (!memcmp(s, current, sizeof(*s))) return OWNED;
     cJSON_ArrayForEach(item, list) {
         feature_t *f = find_feature(s, TEXT(item, "id"));
-        if (!meets(license_version(), f->minimum)) *pending = true;
+        if (!feature_active(f)) *pending = true;
     }
     s->test |= v->test;
     return NULL;
@@ -195,6 +209,8 @@ static cJSON *status_json(void)
     cJSON_AddStringToObject(o, "device_binding", binding);
     cJSON_AddStringToObject(o, "os_version", license_version());
     cJSON_AddBoolToObject(o, "test", current->test);
+    cJSON_AddBoolToObject(o, "vault_agx_active", feature_active(find_feature(current, VAULT_AGX)));
+    cJSON_AddBoolToObject(o, "vault_lpmu_active", feature_active(find_feature(current, VAULT_LPMU)));
     cJSON *id = cJSON_AddObjectToObject(o, "identity");
     cJSON_AddStringToObject(id, "status", current->revision ? "registered" : "unregistered");
     cJSON_AddNumberToObject(id, "revision", current->revision);
@@ -202,6 +218,7 @@ static cJSON *status_json(void)
         cJSON_AddStringToObject(id, "model_no", current->model);
         cJSON_AddStringToObject(id, "sn", current->sn);
         cJSON_AddStringToObject(id, "issued_at", current->date);
+        if (*current->activated_on) cJSON_AddStringToObject(id, "activated_on", current->activated_on);
         if (*current->manufactured) cJSON_AddStringToObject(id, "manufactured_on", current->manufactured);
     }
     cJSON *features = cJSON_AddArrayToObject(o, "features");
@@ -214,7 +231,8 @@ static cJSON *status_json(void)
         cJSON_AddStringToObject(row, "issued_at", f->date);
         cJSON_AddStringToObject(row, "license", "permanent");
         cJSON_AddStringToObject(row, "min_os_version", f->minimum);
-        cJSON_AddStringToObject(row, "state", meets(license_version(), f->minimum) ? "active" : "pending_os_upgrade");
+        bool active = feature_active(f);
+        cJSON_AddStringToObject(row, "state", active ? "active" : "pending_os_upgrade");
     }
     return o;
 }
@@ -243,10 +261,13 @@ cJSON *ts_license_apply(const char *file, bool commit)
         code = merge(next, &v, &pending);
     } else code = STORAGE;
     if (!code && commit) {
+        if (current->revision == 0 && next->revision == 1)
+            memcpy(next->activated_on, next->date, sizeof(next->activated_on));
         if (!license_save(next)) code = STORAGE;
         else {
             *current = *next;
-            licensed = tti_active(current);
+            licensed = feature_active(find_feature(current, "tti.1"));
+            publish_vault(current);
             notify = atomic_exchange(&tti, licensed) != licensed;
         }
     }

@@ -30,6 +30,13 @@ code = RTOS + r'''
 #include <sys/wait.h>
 #include <errno.h>
 #include "ts_api.h"
+#ifndef ESP_ERR_NOT_ALLOWED
+#define ESP_ERR_NOT_ALLOWED 0x10d
+#endif
+#define ts_maintenance_locked() 0
+#define ts_maintenance_blocks_api(name) 0
+
+
 #include "ts_ssh_client.h"
 #include "ts_known_hosts.h"
 #include "ts_ssh_hosts_config.h"

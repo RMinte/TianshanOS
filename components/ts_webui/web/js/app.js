@@ -442,106 +442,6 @@ function deleteUserVariable(name) {
     return deleteConfiguration('variables', name, name);
 }
 
-const configurationImports = {
-    'ssh-host': {handler: 'SshHost', kind: 'hosts', endpoint: 'ssh.hosts.import', title: 'securityPage.importSshHostTitle', desc: 'securityPage.importSshHostDesc', label: 'sshHost'},
-    'ssh-cmd': {handler: 'SshCommand', kind: 'commands', endpoint: 'ssh.commands.import', title: 'ssh.importSshCmdTitle', desc: 'ssh.importSshCmdDesc', label: 'sshCommand'},
-    source: {handler: 'Source', kind: 'sources', endpoint: 'automation.sources.import', title: 'automation.importSourceTitle', desc: 'automation.importSourceDesc', label: 'source'},
-    action: {handler: 'Action', kind: 'actions', endpoint: 'automation.actions.import', title: 'automation.importActionTitle', desc: 'automation.importActionDesc', label: 'action'},
-    rule: {handler: 'Rule', kind: 'rules', endpoint: 'automation.rules.import', title: 'ruleConfig.importTitle', desc: 'ruleConfig.importDesc', label: 'rule'}
-};
-function showConfigurationImport(key) {
-    const spec = configurationImports[key], id = `import-${key}-modal`;
-    document.getElementById(id)?.remove();
-    const modal = document.createElement('div'); modal.id = id; modal.className = 'modal show';
-    modal.innerHTML = importSheet(key, t(spec.title), t(spec.desc), `preview${spec.handler}Import`,
-        `confirm${spec.handler}Import`, `hideImport${spec.handler}Modal`);
-    const recheck = document.createElement('button'); recheck.type = 'button'; recheck.className = 'btn lg';
-    recheck.textContent = configText('previewAgain'); recheck.onclick = () => previewConfigurationImport(key);
-    modal.querySelector('.sf').insertBefore(recheck, modal.querySelector('.sf .primary'));
-    document.body.appendChild(modal);
-    bindConfigurationEditor(modal, spec.kind);
-    // Binding an editor does not mean a file has been verified.
-    modal._configuration.ready.then(() => {if (modal.isConnected) modal.querySelector(`#import-${key}-btn`).disabled = true;});
-    modal._pack = {attempt: 0, preview: null, busy: false};
-    modal.onkeydown = event => {if (event.key === 'Escape') {event.stopPropagation();hideConfigurationImport(key);}};
-    router.navigation?.onDispose(() => modal.remove());
-}
-function hideConfigurationImport(key) {
-    const modal = document.getElementById(`import-${key}-modal`);
-    if (modal && !modal._pack.busy) modal.remove();
-}
-async function previewConfigurationImport(key) {
-    const spec = configurationImports[key], modal = document.getElementById(`import-${key}-modal`);
-    if (!modal || modal._pack.busy) return;
-    const state = modal._pack, attempt = ++state.attempt, accept = configurationEditorRead(modal.id);
-    const current = () => modal._configuration.current() && attempt === state.attempt;
-    state.preview = null;
-    const input = modal.querySelector(`#import-${key}-file`), file = input.files?.[0];
-    const box = modal.querySelector(`#import-${key}-result`), button = modal.querySelector(`#import-${key}-btn`);
-    button.disabled = true;
-    if (!file) return;
-    modal.querySelector(`#import-${key}-file-status`).textContent = file.name;
-    box.className = 'result-box'; box.textContent = t('ssh.verifyingPack');
-    modal.querySelector(`#import-${key}-preview`).innerHTML = importPlaceholder(key);
-    try {
-        const bytes = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(await file.arrayBuffer());
-        if (!current()) return;
-        const params = await configurationEditorParams(modal.id, {tscfg: bytes, filename: file.name, preview: true});
-        const result = requireApiSuccess(await api.call(spec.endpoint, params), spec.endpoint);
-        if (!current() || !await accept(result.data)) return;
-        const data = result.data;
-        if (data?.valid !== true || !data.package_digest || !Number.isInteger(data.credential_generation) ||
-            (key === 'rule' && (data.trusted !== true || data.target_matches !== true))) throw pageFailure('invalid_response');
-        state.preview = data; state.bytes = bytes; state.filename = file.name;
-        renderImportPreview(key, {...data, note: configText('importAppliesNow')}, configText('kind_' + spec.kind));
-        const detail = modal.querySelector(`#import-${key}-preview`);
-        for (const item of data.items || []) detail.insertAdjacentHTML('beforeend', row(configText('kind_' + item.collection), escapeHtml(item.name || item.id)));
-        if (data.rule) {
-            const rule = data.rule, conditions = Array.isArray(rule.conditions) ? rule.conditions.length : rule.conditions?.items?.length || 0;
-            detail.insertAdjacentHTML('beforeend', row(t('rulePack.summaryLabel'), escapeHtml(t('rulePack.summary', {conditions, actions: rule.actions?.length || 0}))) +
-                `<details><summary>${t('rulePack.content')}</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(JSON.stringify(rule, null, 2))}</pre></details>`);
-            for (const warning of data.warnings || []) {
-                const warningKey = {dynamic_inputs: 'dynamicInputs', dependency_disabled: 'disabledDependency'}[warning];
-                if (warningKey) detail.insertAdjacentHTML('beforeend', row(t('securityPage.noteLabel'), escapeHtml(t('rulePack.' + warningKey))));
-            }
-        }
-        box.className = 'result-box success'; box.textContent = t(key === 'rule' ? 'rulePack.verified' : 'ssh.signatureVerified');
-        button.disabled = false;
-    } catch (error) {
-        if (current()) packBox(box, {op: 'pack.verify', params: {kind: t('failure.kinds.' + spec.label), file: file.name}, error, endpoint: spec.endpoint, write: false});
-    }
-}
-async function confirmConfigurationImport(key) {
-    const spec = configurationImports[key], modal = document.getElementById(`import-${key}-modal`);
-    if (!modal) return;
-    const state = modal._pack, preview = state.preview;
-    if (state.busy || !preview) return;
-    const current = modal._configuration.current, box = modal.querySelector(`#import-${key}-result`);
-    const params = {tscfg: state.bytes, filename: state.filename, active_version: preview.active_version,
-        overwrite: modal.querySelector(`#import-${key}-overwrite`).checked};
-    if (key === 'rule') Object.assign(params, {expected_revision: preview.expected_revision,
-        expected_generation: preview.expected_generation, credential_generation: preview.credential_generation, package_digest: preview.package_digest});
-    else Object.assign(params, {expected_credential: preview.credential_generation, expected_digest: preview.package_digest});
-    state.busy = true; modal.querySelectorAll('button,input').forEach(element => element.disabled = true);
-    box.className = 'result-box'; box.textContent = t('ssh.savingConfig');
-    try {
-        const result = await api.call(spec.endpoint, params);
-        if (!current()) return;
-        await configurationResult(result);
-        requireApiSuccess(result, spec.endpoint);
-        state.preview = null;
-        box.className = 'result-box success'; box.textContent = configText('importSaved');
-        showToast(t('failure.ops.pack.import.done', {file: state.filename}), 'success');
-
-    } catch (error) {
-        if (current()) packBox(box, {op: 'pack.import', params: {kind: t('failure.kinds.' + spec.label), file: state.filename}, error, endpoint: spec.endpoint, write: true});
-        state.preview = null;
-    } finally {
-        state.busy = false;
-        if (current()) {modal.querySelectorAll('button,input').forEach(element => element.disabled = false); modal.querySelector(`#import-${key}-btn`).disabled = true;}
-    }
-}
-
 let ws = null;
 let refreshInterval = null;
 let subscriptionManager = null;  // WebSocket 订阅管理器
@@ -671,9 +571,25 @@ class SubscriptionManager {
 // =========================================================================
 
 document.addEventListener('DOMContentLoaded', () => {
+    if (location.hash.startsWith('#/security?')) {
+        const query = new URLSearchParams(location.hash.split('?')[1]);
+        if (query.get('reauth') === '1') {
+            query.delete('reauth');
+            api.clearAuth();
+            history.replaceState(null, '', '#/security' + (query.size ? '?' + query : ''));
+        }
+    }
     // 初始化认证 UI
     updateAuthUI();
-    validateStoredSession();
+    restoringSession = validateStoredSession();
+    const activate = () => {
+        document.getElementById('act-modal').close();
+        if (location.hash === '#/security') document.getElementById('btn-import-tslic')?.focus();
+        else router.navigate('/security');
+    };
+    document.getElementById('act-cta').onclick = activate;
+    document.getElementById('act-modal-go').onclick = activate;
+    window.addEventListener('hashchange', updateActivationLink);
 
     // 仅当 localStorage 无有效语言偏好时，才从设备 system.language 同步（不覆盖用户已有选择）
     (async function syncLanguageFromDevice() {
@@ -745,6 +661,59 @@ window.addEventListener('authExpired', () => {
     showLoginModal();
 });
 
+let restoringSession, activationSession;
+const onSecurityPage = () => location.hash.split('?')[0] === '#/security';
+
+function updateActivationLink() {
+    document.getElementById('act-cta').hidden = onSecurityPage();
+}
+
+function showActivationReminder() {
+    if (!activationSession?.prompt || !activationSession.unregistered ||
+        document.getElementById('password-change-modal')) return;
+    activationSession.prompt = false;
+    document.getElementById('act-modal').showModal();
+}
+
+function startActivationSession(freshLogin) {
+    if (!api.isLoggedIn() || !api.isAdmin()) return;
+    // Only an interactive login queues the dialog. Reloads restore just the banner.
+    activationSession = {prompt: freshLogin};
+    updateActivationLink();
+    if (!onSecurityPage()) refreshActivationBanner();
+}
+
+function refreshActivationBanner() {
+    // A failed background read must not turn into an activation notice.
+    readLicenseStatus().catch(() => {});
+}
+
+function readLicenseStatus() {
+    const session = activationSession;
+    if (!session.request) {
+        session.request = licenseRequest('status').then(data => {
+            if (session !== activationSession) return;
+            session.unregistered = data.identity.status !== 'registered';
+            const banner = document.getElementById('act-banner-wrap');
+            if (session.unregistered) banner.hidden = false;
+            banner.classList.toggle('is-hidden', !session.unregistered);
+            banner.inert = !session.unregistered;
+            if (session.unregistered) showActivationReminder();
+            else document.getElementById('act-modal').close();
+            return data;
+        }).finally(() => { session.request = null; });
+    }
+    return session.request;
+}
+
+window.addEventListener('authChanged', () => {
+    activationSession = null;
+    deviceLicense = null;
+    document.getElementById('act-banner-wrap').hidden = true;
+    document.getElementById('act-modal').close();
+    document.getElementById('password-change-modal')?.remove();
+});
+
 async function validateStoredSession() {
     if (!api.isLoggedIn()) return;
     const token = api.token;
@@ -756,6 +725,8 @@ async function validateStoredSession() {
             api.clearAuth();
             updateAuthUI();
             showLoginModal();
+        } else if (status.level === 'admin' || status.level === 'root') {
+            startActivationSession(false);
         }
     } catch (error) {
         console.debug('Stored session validation failed:', error);
@@ -799,9 +770,10 @@ function updateAuthUI() {
 }
 
 function showLoginModal() {
-    document.getElementById('login-modal').classList.remove('hidden');
-    // 聚焦用户名输入框
-    setTimeout(() => document.getElementById('username')?.focus(), 100);
+    const modal = document.getElementById('login-modal');
+    modal.classList.remove('hidden');
+    // A repeated login request must not move focus out of the password field.
+    if (!modal.contains(document.activeElement)) document.getElementById('username')?.focus();
 }
 
 function closeLoginModal() {
@@ -834,6 +806,7 @@ document.getElementById('login-form')?.addEventListener('submit', async (e) => {
                 showPasswordChangeReminder();
             }
 
+            startActivationSession(true);
             router.navigate();
             if (ws) ws.connect();
             showToast(t('login.welcomeName', { name: username }), 'success');
@@ -891,6 +864,7 @@ function showPasswordChangeReminder() {
 function closePasswordChangeModal() {
     const modal = document.getElementById('password-change-modal');
     if (modal) modal.remove();
+    showActivationReminder();
 }
 
 async function submitPasswordChange() {
@@ -1224,27 +1198,6 @@ const inp = (id, w, ph = '', cls = '', extra = '') => `<input class="field${cls 
 const unit = u => `<span class="t-note" style="min-width:22px">${u}</span>`;
 const swc = (id, on = false, extra = '') => `<input type="checkbox" class="switch" role="switch" id="${id}"${on ? ' checked' : ''}${extra ? ' ' + extra : ''}>`;
 
-// 导出 / 导入配置包弹窗的通用外观（指令、主机、数据源、规则、动作共用）。key 决定元素 id：
-//   export-<key>-cert|result|btn；import-<key>-file|file-status|step2|preview|overwrite|result|btn
-const exportSheet = (key, title, desc, hint, hide, run, extra = '') => sheet(560, title,
-    `${desc ? `<div class="t-note" style="margin-bottom:10px">${desc}</div>` : ''}${extra}<div class="fl"><label>${t('securityPage.targetDeviceCert')}</label><textarea class="field mono" id="export-${key}-cert" style="height:96px" placeholder="${escapeHtml(hint)}"></textarea></div><div id="export-${key}-result" class="result-box hidden" style="margin-top:12px"></div>`,
-    `<button class="btn lg" onclick="${hide}()">${t('common.cancel')}</button><button class="btn lg primary" id="export-${key}-btn" onclick="${run}(this.closest('.modal').dataset.exportId)"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.export')}</button>`);
-const importPlaceholder = key => row(t('securityPage.previewRowLabel'), `<span class="t-note">${t('securityPage.previewAfterSelect')}</span>`) + row(t('ssh.overwriteExisting'), swc(`import-${key}-overwrite`));
-const importSheet = (key, title, desc, preview, confirm, hide, extra = '', w = 560, ok = t('ssh.confirmImport')) => sheet(w, title,
-    `<div class="t-label" style="margin-bottom:10px">${desc}</div><div class="acts" style="align-items:center;gap:12px"><input type="file" id="import-${key}-file" accept=".tscfg" onchange="${preview}()" style="position:absolute;opacity:0;width:0;height:0;pointer-events:none"><button type="button" class="btn" onclick="document.getElementById('import-${key}-file').click()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('common.selectFile')}</button><span id="import-${key}-file-status" class="t-note">${t('common.noFileSelected')}</span></div>
-     ${gt(t('ssh.configPackContent'))}<div id="import-${key}-step2"><div class="grp" id="import-${key}-preview">${importPlaceholder(key)}</div>${extra}</div>
-     <div id="import-${key}-result" class="result-box hidden" style="margin-top:10px"></div>`,
-    `<button class="btn lg" onclick="${hide}()">${t('common.cancel')}</button><button class="btn lg primary" id="import-${key}-btn" onclick="${confirm}()" disabled>${ok}</button>`);
-// 预览通过后的键值行（签名验证通过的提示由调用处写进 result-box）；typeVal 为空则不显示「类型」行
-function renderImportPreview(key, data, typeVal) {
-    document.getElementById(`import-${key}-preview`).innerHTML =
-        row(t('securityPage.configId'), `<span class="mono">${escapeHtml(data.id)}</span>`) +
-        (typeVal ? row(t('common.type'), typeVal) : '') +
-        row(t('ssh.signer'), escapeHtml(data.signer) + (data.official ? ` <span class="state ok">${t('ssh.official')}</span>` : '')) +
-        row(t('securityPage.noteLabel'), escapeHtml(data.note || configText('importAppliesNow'))) +
-        row(t('ssh.overwriteExisting'), swc(`import-${key}-overwrite`), data.exists ? t('securityPage.configExistsWarning') : '');
-}
-
 async function loadSystemPage() {
     const pageCurrent = capturePageValidity();
     clearInterval(refreshInterval);
@@ -1301,6 +1254,7 @@ async function loadSystemPage() {
                     <div class="card-h">
                         <span class="t-section">${t('system.title')}</span>
                         <div class="acts">
+                            <button type="button" class="btn sm hidden" id="usb-mux-esp-blocked" disabled>${t('computerNames.controller')}</button>
                             <button id="usb-mux-btn" class="btn sm" onclick="toggleUsbMux()" title="USB"><svg class="i"><use href="#ri-usb-line"/></svg><span id="usb-mux-target">-</span></button>
                             <button type="button" class="btn sm icon reveal" onclick="showShutdownSettingsModal()" aria-label="${escapeHtml(t('system.shutdownSettings'))}"><svg class="i" aria-hidden="true"><use href="#ri-shut-down-line"/></svg>${revealLbl(t('system.shutdownSettings'))}</button>
                             <button type="button" class="btn sm icon reveal dg" onclick="confirmReboot()" aria-label="${escapeHtml(t('system.reboot'))}"><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${revealLbl(t('system.reboot'))}</button>
@@ -1451,6 +1405,11 @@ async function loadSystemPage() {
         };
         const manager = subscriptionManager;
         manager.subscribe('system.dashboard', dashboardCallback, {interval: 1000});
+        const onLock = () => { if (document.getElementById('usb-mux-btn')) void refreshUsbMuxStatus(); };
+        if (api.isLoggedIn()) {
+            manager.subscribe('security.lock',onLock);
+            router.navigation?.onDispose(()=>manager.unsubscribe('security.lock',onLock));
+        }
         if (typeof router !== 'undefined') router.navigation?.onDispose(() => manager.unsubscribe('system.dashboard', dashboardCallback));
     }
 
@@ -1637,7 +1596,7 @@ function computerDisplayName(device) {
 }
 
 function usbMuxDisplayName(target) {
-    if (target === 'esp32') return 'ESP';
+    if (target === 'esp32') return t('computerNames.controller');
     if (target === 'disconnected') return t('system.usbDisconnected');
     return computerDisplayName(target);
 }
@@ -1648,6 +1607,7 @@ async function refreshUsbMuxStatus() {
         const result = await api.call('device.usb.status', null, 'GET');
         if (!pageCurrent()) return;
         if (result.code === 0 && result.data) {
+            if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
             usbMuxConfigured = result.data.configured !== false;
             usbMuxTarget = result.data.target || 'esp32';
             updateUsbMuxButton();
@@ -1663,6 +1623,7 @@ async function refreshUsbMuxStatus() {
 function updateUsbMuxButton() {
     const targetEl = document.getElementById('usb-mux-target');
     const btn = document.getElementById('usb-mux-btn');
+    document.getElementById('usb-mux-esp-blocked')?.classList.toggle('hidden', !maintenanceLocked || !usbMuxConfigured);
 
     if (!usbMuxConfigured) {
         if (targetEl) targetEl.textContent = t('common.notConfigured');
@@ -1715,17 +1676,6 @@ function applyProtectionWriteResult(result) {
         return false;
     }
     return true;
-}
-
-function updateProtectionUI(running, initialized = true) {
-    if (initialized === false) {
-        powerProtectionState.status = 'uninitialized';
-    } else if (typeof running === 'boolean') {
-        powerProtectionState.status = running ? 'on' : 'off';
-    } else {
-        powerProtectionState.status = 'unknown';
-    }
-    renderProtectionSwitchState();
 }
 
 async function runPowerWriteGate(fn) {
@@ -1844,9 +1794,8 @@ async function toggleUsbMux() {
     }
 
     // 循环切换: esp32 → agx → lpmu → esp32
-    const currentIdx = USB_MUX_TARGETS.indexOf(usbMuxTarget);
-    const nextIdx = (currentIdx + 1) % USB_MUX_TARGETS.length;
-    const newTarget = USB_MUX_TARGETS[nextIdx];
+    const targets=maintenanceLocked?USB_MUX_TARGETS.filter(t=>t!=='esp32'):USB_MUX_TARGETS;
+    const newTarget = targets[(targets.indexOf(usbMuxTarget)+1)%targets.length];
 
     try {
         showToast(t('system.usbSwitchTo', { name: usbMuxDisplayName(newTarget) }), 'info');
@@ -5402,7 +5351,7 @@ async function writeFanConfigBackup(fanId) {
     try {
         device = await readFanConfigForFile(fanId);
     } catch (error) {
-        reportFailure({ op: 'pack.export', params: { name: t('fanPage.fanN', {id: fanId}), kind: 'JSON' },
+        reportFailure({ op: 'fanDownload.export', params: { name: t('fanPage.fanN', {id: fanId}), kind: 'JSON' },
             error, endpoint: 'fan.config', write: false });
         return;
     }
@@ -5551,15 +5500,6 @@ async function applyFanImport() {
             }
         }
     });
-}
-
-/**
- * 更新曲线预览（风扇选择变化时）
- */
-async function updateFanCurvePreview() {
-    const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase === 'writing') return;
-    drawCurvePreview();
 }
 
 async function serviceAction(name, action) {
@@ -5711,19 +5651,6 @@ const WIDGET_TYPES = {
         get description() { return t('dataWidget.typeLogDesc'); },
         defaultConfig: { maxLines: 15, color: '#495057', fullWidth: true }
     }
-};
-
-/**
- * 布局选项定义
- */
-const LAYOUT_OPTIONS = {
-    width: [
-        { value: 'auto', get label() { return t('runtimeRepair.automatic'); }, get desc() { return t('dataWidget.layoutAutoDesc'); } },
-        { value: 'small', get label() { return t('dataWidget.layoutSmall'); }, get desc() { return t('dataWidget.layoutSmallDesc'); } },
-        { value: 'medium', get label() { return t('dataWidget.layoutMedium'); }, get desc() { return t('dataWidget.layoutMediumDesc'); } },
-        { value: 'large', get label() { return t('dataWidget.layoutLarge'); }, get desc() { return t('dataWidget.layoutLargeDesc'); } },
-        { value: 'full', get label() { return t('dataWidget.layoutFull'); }, get desc() { return t('dataWidget.layoutFullDesc'); } }
-    ]
 };
 
 /**
@@ -7067,8 +6994,6 @@ async function deleteDataWidget(widgetId) {
 
 // ==================== 快捷操作（手动触发规则） ====================
 
-let _sshExecCircuitBreaker = { failUntil: 0, failCount: 0 };
-
 /**
  * 刷新快捷操作面板
  */
@@ -7648,9 +7573,8 @@ async function applyTimezone() {
 //                         LED 页面
 // =========================================================================
 
-// 存储设备信息和特效列表
+// 存储设备信息
 let ledDevices = {};
-let ledEffects = [];
 
 // LED 取色：h 0–359，s 0–100，V 固定 100%（亮度由亮度条单独控制）
 function hsvToHex(h, s) {
@@ -10086,9 +10010,9 @@ function clearSelection() {
     updateSelectionUI();
 }
 
-function showOperationSummary(key, success, failures, extra = {}) {
-    const message = t(key, {success, fail: failures.length, ...extra});
-    showToast(message, failures.length ? (success ? 'warning' : 'error') : extra.invalid ? 'warning' : 'success', 7000);
+function showOperationSummary(key, success, failures) {
+    const message = t(key, {success, fail: failures.length});
+    showToast(message, failures.length ? (success ? 'warning' : 'error') : 'success', 7000);
     let panel = document.getElementById('operation-summary');
     if (!panel) {
         panel = document.createElement('div');
@@ -10426,8 +10350,6 @@ function formatFileSize(bytes) {
 // 上传相关
 let filesToUpload = [];
 let uploadGeneration = 0;
-const uploadPathVersions = new Map();
-const uploadPendingPaths = new Map();
 
 function showUploadDialog() {
     uploadGeneration++;
@@ -10498,60 +10420,26 @@ async function uploadFiles() {
     const files = [...filesToUpload];
     const items = [...list.querySelectorAll('.upload-item')];
     const failures = [];
-    let success = 0, invalid = 0;
-    // Invalidate every old entry before starting the first request.
-    for (const row of items) while (row.children.length > 3) row.children[3].remove();
-    const versions = files.map(file => {
-        const path = destination + '/' + file.name;
-        const version = {contended: false};
-        uploadPathVersions.set(path, version);
-        return version;
-    });
+    let success = 0;
     for (const [index, file] of files.entries()) {
         const path = destination + '/' + file.name;
         const row = items[index];
         const current = () => generation === uploadGeneration &&
-            document.getElementById('upload-list') === list && [...list.children].includes(row) &&
-            uploadPathVersions.get(path) === versions[index];
+            document.getElementById('upload-list') === list && [...list.children].includes(row);
         const state = row?.children[1];
         if (current() && state) state.textContent = t('files.uploading');
-        const pending = uploadPendingPaths.get(path) || new Set();
-        if (pending.size) {
-            versions[index].contended = true;
-            for (const version of pending) version.contended = true;
-        }
-        pending.add(versions[index]); uploadPendingPaths.set(path, pending);
         try {
-            const result = await api.fileUpload(path, file);
+            await api.fileUpload(path, file);
             success++;
-            const pack = result.config_pack;
-            if (pack && pack.valid !== true) invalid++;
-            if (!current()) continue;
-            if (state) state.textContent = t('promptRepair.uploaded');
-            if (pack?.valid === true && versions[index].contended) {
-                invalid++;
-                if (state) state.textContent = t('promptRepair.packRevalidate');
-            } else if (pack?.valid === true) {
-                if (state) state.textContent = t('promptRepair.packVerified');
-                const apply = document.createElement('button');
-                apply.className = 'btn sm'; apply.textContent = t('common.apply');
-                const verified = () => current() && !versions[index].contended;
-                apply.onclick = () => { if (verified()) showConfigPackApplyConfirm(path, pack, verified); };
-                row.appendChild(apply);
-            } else if (pack && state) {
-                state.textContent = t('promptRepair.packInvalid') + '\n' + failureText({ op: 'pack.check', token: pack.reason || 'pack_verify_failed', result: { code: 7, message: pack.result_message }, write: false });
-            }
+            if (current() && state) state.textContent = t('promptRepair.uploaded');
         } catch (error) {
             const message = failureText({ op: 'file.upload', error, endpoint: 'storage.upload', write: true });
             failures.push({path, message});
             if (current() && state) state.textContent = message;
-        } finally {
-            pending.delete(versions[index]);
-            if (!pending.size) uploadPendingPaths.delete(path);
         }
     }
     if (generation !== uploadGeneration) return {success, failures};
-    const summary = showOperationSummary('promptRepair.uploadSummary', success, failures, {invalid});
+    const summary = showOperationSummary('promptRepair.uploadSummary', success, failures);
     // Refresh is a separate read: its failure must never change confirmed upload results.
     if (success && pageCurrent() && document.getElementById('page-content') === page && currentFilePath === destination && document.getElementById('file-list')) {
         const refreshed = await refreshFilesPage();
@@ -10661,66 +10549,6 @@ async function deleteFile(path) {
         reportFailure({ op: 'file.delete', error: e, write: true });
     }
 }
-
-// =========================================================================
-//                         配置页面
-// =========================================================================
-
-// 模块描述信息
-const CONFIG_MODULE_INFO = {
-    net: { get name() { return t('nav.network'); }, icon: 'ri-global-line', get description() { return t('configPage.moduleNetDesc'); } },
-    dhcp: { name: 'DHCP', icon: 'ri-router-line', get description() { return t('configPage.moduleDhcpDesc'); } },
-    wifi: { name: 'WiFi', icon: 'ri-wifi-line', get description() { return t('configPage.moduleWifiDesc'); } },
-    led: { name: 'LED', icon: 'ri-lightbulb-line', get description() { return t('configPage.moduleLedDesc'); } },
-    fan: { get name() { return t('automation.fan'); }, icon: 'ri-tornado-line', get description() { return t('configPage.moduleFanDesc'); } },
-    device: { get name() { return t('common.devices'); }, icon: 'ri-computer-line', get description() { return t('configPage.moduleDeviceDesc'); } },
-    system: { get name() { return t('nav.system'); }, icon: 'ri-settings-line', get description() { return t('configPage.moduleSystemDesc'); } }
-};
-
-// 配置项的用户友好描述
-const CONFIG_KEY_LABELS = {
-    // net
-    'eth.enabled': { get label() { return t('configPage.ethEnabled'); }, type: 'bool' },
-    'eth.dhcp': { get label() { return t('network.dhcpClients'); }, type: 'bool' },
-    'eth.ip': { get label() { return t('system.ipAddress'); }, type: 'ip' },
-    'eth.netmask': { get label() { return t('network.subnetMask'); }, type: 'ip' },
-    'eth.gateway': { get label() { return t('network.gateway'); }, type: 'ip' },
-    'hostname': { get label() { return t('network.hostname'); }, type: 'string' },
-    // dhcp
-    'enabled': { get label() { return t('common.enable'); }, type: 'bool' },
-    'start_ip': { get label() { return t('configPage.startIp'); }, type: 'ip' },
-    'end_ip': { get label() { return t('configPage.endIp'); }, type: 'ip' },
-    'lease_time': { get label() { return t('configPage.leaseTime'); }, type: 'number' },
-    // wifi
-    'mode': { get label() { return t('network.mode'); }, type: 'select', options: ['off', 'ap', 'sta', 'apsta'] },
-    'ap.ssid': { label: 'AP SSID', type: 'string' },
-    'ap.password': { get label() { return t('configPage.apPassword'); }, type: 'password' },
-    'ap.channel': { get label() { return t('configPage.apChannel'); }, type: 'number', min: 1, max: 13 },
-    'ap.max_conn': { get label() { return t('network.maxConnections'); }, type: 'number', min: 1, max: 10 },
-    'ap.hidden': { get label() { return t('networkPage.hideSSID'); }, type: 'bool' },
-    // led
-    'brightness': { get label() { return t('led.brightness'); }, type: 'number', min: 0, max: 255 },
-    'effect_speed': { get label() { return t('configPage.effectSpeed'); }, type: 'number', min: 1, max: 100 },
-    'power_on_effect': { get label() { return t('configPage.powerOnEffect'); }, type: 'string' },
-    'idle_effect': { get label() { return t('configPage.idleEffect'); }, type: 'string' },
-    // fan
-    'min_duty': { get label() { return t('configPage.minDuty'); }, type: 'number', min: 0, max: 100 },
-    'max_duty': { get label() { return t('configPage.maxDuty'); }, type: 'number', min: 0, max: 100 },
-    'target_temp': { get label() { return t('configPage.targetTemp'); }, type: 'number', min: 20, max: 80 },
-    // device
-    'agx.auto_power_on': { get label() { return t('configPage.agxAutoPowerOn'); }, type: 'bool' },
-    'agx.power_on_delay': { get label() { return t('configPage.powerOnDelay'); }, type: 'number' },
-    'agx.force_off_timeout': { get label() { return t('configPage.forceOffTimeout'); }, type: 'number' },
-    'monitor.enabled': { get label() { return t('configPage.monitorEnabled'); }, type: 'bool' },
-    'monitor.interval': { get label() { return t('configPage.monitorInterval'); }, type: 'number' },
-    // system
-    'timezone': { get label() { return t('common.timezone'); }, type: 'string' },
-    'log_level': { get label() { return t('configPage.logLevel'); }, type: 'select', options: ['none', 'error', 'warn', 'info', 'debug', 'verbose'] },
-    'console.enabled': { get label() { return t('configPage.consoleEnabled'); }, type: 'bool' },
-    'console.baudrate': { get label() { return t('configPage.baudrate'); }, type: 'select', options: [9600, 115200, 460800, 921600] },
-    'webui.enabled': { get label() { return t('configPage.webuiEnabled'); }, type: 'bool' },
-    'webui.port': { get label() { return t('configPage.webuiPort'); }, type: 'number', min: 1, max: 65535 }
-};
 
 // =========================================================================
 //                         指令页面
@@ -10908,7 +10736,6 @@ async function loadCommandsPage() {
                 <div class="acts">
                     <span class="btn-group sm">
                         <button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button>
-                        <button class="btn sm" onclick="showImportSshCommandModal()"><svg class="i"><use href="#ri-download-line"/></svg><span data-i18n="ssh.importCommand">${t('ssh.importCommand')}</span></button>
                     </span>
                     <button class="btn sm" onclick="showAddCommandModal()"><svg class="i"><use href="#ri-add-line"/></svg><span data-i18n="ssh.newCommand">${t('ssh.newCommand')}</span></button>
                 </div>
@@ -11195,7 +11022,7 @@ function refreshCommandsList() {
         const runBtn = `<button class="btn icon sm btn-exec" onclick="executeCommand(${idx})" title="${runTitle}" aria-label="${runTitle}" ${isOrphan || cmd.enabled === false ? 'disabled' : ''}><svg class="i"><use href="#ri-play-line"/></svg></button>`;
         const execBtns = [runBtn, serviceActions, varBtn].filter(Boolean);
         const execGroupHtml = execBtns.length > 1 ? `<span class="btn-group sm">${execBtns.join('')}</span>` : execBtns.join('');
-        const mgmtGroupHtml = `<span class="btn-group sm">${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`)}${icoBtn('ri-upload-line', t('ssh.exportConfig'), configurationHandler('exportSshCommand', cmd.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg')}</span>`;
+        const mgmtGroupHtml = `<span class="btn-group sm">${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`)}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg')}</span>`;
         const cleanCmd = String(cmd.command || '').trim();
         
         return `
@@ -11773,138 +11600,6 @@ function editCommand(idx) {
     // 更新服务模式状态
     updateServiceModeState();
 }
-
-/**
- * 导出 SSH 指令配置为 .tscfg 文件
- * 开发机：显示模态框输入目标证书
- * 非开发机：使用设备证书自加密
- */
-async function exportSshCommand(cmdId) {
-    // 确保已加载设备类型信息
-    if (!window._configPackStatus) {
-        try {
-            const result = await api.configPackInfo();
-            window._configPackStatus = result.data;
-        } catch (e) {
-            console.warn('无法获取设备类型信息，使用默认导出', e);
-        }
-    }
-    
-    // 检查设备类型
-    const canExport = window._configPackStatus?.can_export;
-    
-    if (canExport) {
-        // 开发机：显示模态框让用户输入目标证书和选项
-        showExportSshCommandModal(cmdId);
-    } else {
-        // 非开发机：直接使用设备证书加密，询问是否包含主机
-        const choice = await confirmSheet({ title: t('sshPage.exportSshCmdTitle'), body: t('ui.exportWithHostBody'), primary: t('ui.exportWithHost'), third: t('ui.exportCmdOnly') });
-        if (!choice) return;
-        await doExportSshCommand(cmdId, null, choice === true);
-    }
-}
-
-/**
- * 显示导出 SSH 指令模态框（开发机专用）
- */
-function showExportSshCommandModal(cmdId) {
-    let modal = document.getElementById('export-ssh-cmd-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'export-ssh-cmd-modal';
-        modal.className = 'modal';
-        document.body.appendChild(modal);
-    }
-    
-    modal.innerHTML = exportSheet('ssh-cmd', t('sshPage.exportSshCmdTitle'), t('sshPage.exportSshCmdDesc', {cmdId: escapeHtml(cmdId)}), t('securityPage.targetCertHint'), 'hideExportSshCommandModal', 'doExportSshCommandFromModal',
-        grp(row(t('ssh.includeHostConfig'), swc('export-ssh-cmd-include-host', true), '', t('ssh.includeHostConfigHint'))) + '<div style="height:12px"></div>');
-    
-    modal.dataset.exportId = cmdId;
-    modal.classList.remove('hidden');
-}
-
-function hideExportSshCommandModal() {
-    const modal = document.getElementById('export-ssh-cmd-modal');
-    if (modal) modal.classList.add('hidden');
-}
-
-async function doExportSshCommandFromModal(cmdId) {
-    const certText = document.getElementById('export-ssh-cmd-cert').value.trim();
-    const includeHost = document.getElementById('export-ssh-cmd-include-host').checked;
-    const resultBox = document.getElementById('export-ssh-cmd-result');
-    const exportBtn = document.getElementById('export-ssh-cmd-btn');
-    
-    resultBox.classList.remove('hidden', 'success', 'error');
-    resultBox.textContent = (typeof t === 'function' ? t('securityPage.generatingPack') : '正在生成配置包...');
-    exportBtn.disabled = true;
-    
-    try {
-        await doExportSshCommand(cmdId, certText || null, includeHost);
-        resultBox.className = 'result-box success';
-        resultBox.textContent = (typeof t === 'function' ? t('toast.exportSuccess') : '导出成功！');
-        setTimeout(() => hideExportSshCommandModal(), 1000);
-    } catch (e) {
-        packBox(resultBox, { op: 'pack.export', params: { kind: t('failure.kinds.sshCommand'), name: cmdId, file: '' }, error: e, endpoint: 'ssh.commands.export', write: false });
-    } finally {
-        exportBtn.disabled = false;
-    }
-}
-
-/**
- * 执行导出 SSH 指令
- * @param {string} cmdId - 指令 ID
- * @param {string|null} recipientCert - 目标证书（null 使用设备证书）
- * @param {boolean} includeHost - 是否包含主机配置
- */
-async function doExportSshCommand(cmdId, recipientCert, includeHost) {
-    const params = { 
-        id: cmdId,
-        include_host: includeHost
-    };
-    if (recipientCert) {
-        params.recipient_cert = recipientCert;
-    }
-    
-    const result = await api.call('ssh.commands.export', params, 'POST');
-    
-    if (result.code !== 0) throw new ApiOperationError(result, 'ssh.commands.export');
-    
-    const data = result.data;
-    if (!data?.tscfg) throw new ApiOperationError({}, 'ssh.commands.export', {kind: 'format'});
-    
-    // 下载文件
-    const blob = new Blob([data.tscfg], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = data.filename || `${cmdId}.tscfg`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    
-    const msg = data.host_included 
-        ? (typeof t === 'function' ? t('toast.exportedCmdWithHost', {hostId: data.host_id, filename: data.filename}) : `已导出指令配置（包含主机 ${data.host_id}）: ${data.filename}`)
-        : (typeof t === 'function' ? t('toast.exportedCmdConfig', {filename: data.filename}) : `已导出指令配置: ${data.filename}`);
-    showToast(msg, 'success');
-}
-
-/**
- * 显示导入 SSH 指令配置弹窗
- */
-function showImportSshCommandModal() { showConfigurationImport('ssh-cmd'); }
-
-function hideImportSshCommandModal() { hideConfigurationImport('ssh-cmd'); }
-
-/**
- * 预览 SSH 指令导入内容
- */
-async function previewSshCommandImport() { return previewConfigurationImport('ssh-cmd'); }
-
-/**
- * 确认导入 SSH 指令
- */
-async function confirmSshCommandImport() { return confirmConfigurationImport('ssh-cmd'); }
 
 async function deleteCommand(idx) {
     const command = sshCommands[selectedHostId]?.[idx];
@@ -12521,6 +12216,543 @@ function toggleAccountPasswordVisibility(inputId, button) {
     button.setAttribute('aria-label', label);
 }
 
+const securityHosts = ['jetson', 'n305'];
+const hostLabel = host => computerDisplayName(host === 'jetson' ? 'agx' : 'lpmu');
+const secText = (id, params) => t('protection.' + id, params);
+const secIcon = id => `<svg class="i" aria-hidden="true"><use href="#ri-${id}-line"/></svg>`;
+const secDot = (text, cls = '') => `<span class="dl-dot-label ${cls}">${text}</span>`;
+const secNote = (text, cls = 'info') => `<div class="sec-inline-note ${cls}">${secIcon(cls === 'info' ? 'information' : 'alert')}<div>${text}</div></div>`;
+let securityView;
+function syncHostSummary() {
+    if (securityView && activeSecurity(securityView)) drawSsh(securityView);
+}
+let securityOp = false;
+let maintenanceLocked = false;
+const activeSecurity = v => securityView === v && v.page.isConnected && api.token === v.token;
+const vaultProducts = {
+    jetson: {id:'vault.agx.1', flag:'vault_agx_active', label:'vaultInference', resume:'inference'},
+    n305: {id:'vault.lpmu.1', flag:'vault_lpmu_active', label:'vaultApplication', resume:'application'}
+};
+const vaultGranted = host => deviceLicense?.[vaultProducts[host].flag] === true;
+const grantedHosts = () => securityHosts.filter(vaultGranted);
+const agentReady = s => s?.ready === true && s.tpm_or_hw_available === true;
+
+async function secRequest(path, body) {
+    const session=api.token;
+    const response = await fetch('/api/v1/' + path, {
+        headers: {Authorization: 'Bearer ' + api.token, 'Content-Type': 'application/octet-stream'},
+        cache: 'no-store', redirect: 'error', method: body === undefined ? 'GET' : 'POST', body,
+        signal: body===undefined ? globalThis.AbortSignal?.timeout?.(12000) : undefined
+    });
+    if (response.status===401 && session && api.token===session) {
+        api.clearAuth();
+        showLoginModal();
+    }
+    const result = await response.json().catch(()=>null);
+    if (!response.ok || !result || (result.code !== undefined && result.code !== 0)) {
+        throw new ApiOperationError(result || {}, path, {httpStatus:response.status});
+    }
+    return result.data ?? result;
+}
+
+function securityReadProblem(error) {
+    if (error?.httpStatus===404 || error?.httpStatus===405) return 'unsupported';
+    if (error?.httpStatus===403) return 'restricted';
+    return 'unavailable';
+}
+
+function securityFailure(error, operation, fallback, host) {
+    const reason=error?.rawMessage;
+    const status=error?.httpStatus;
+    const params=host ? {host:hostLabel(host)} : {};
+    params.action=secText(operation,params);
+    let message=fallback;
+    if (status===401) message='expired';
+    else if (reason==='license_required') message='hostLicense';
+    else if (reason==='https_required') message='secureFirst';
+    else if (reason==='invalid_host') message='invalidHost';
+    else if (reason==='lock_update_failed') message=host?'lockFirst':'lockSave';
+    else if (reason==='storage_failed') message='certSave';
+    else if (reason==='no_memory') message='limited';
+    else if (reason==='invalid_certificate') message=operation==='uploadAction'?'certInvalid':'certGenerate';
+    else if (status===403) {
+        if (operation==='unlockAction' && api.isRoot() && reason==='no_permission') message='wrong';
+        else message=['turnOn','turnOff','renewAction','uploadAction','lockAction','unlockAction','encryptAction','deliverAction'].includes(operation)?'rootOnly':'denied';
+    }
+    else if (status===404 || status===405) message='unsupportedAction';
+    else if (reason==='busy' || status===409 || status===429) message='busy';
+    return secText(message,params);
+}
+
+function licenseFeatureLabel(feature) {
+    const product=Object.values(vaultProducts).find(p=>p.id===feature.id);
+    if (product) return secText(product.label);
+    if (feature.id==='tti.1') return secText('ttiOne');
+    if (feature.id==='tti.2') return secText('ttiTwo');
+    return feature.name && feature.name!==feature.id && !/^(vault|tti)\./i.test(feature.name) ? feature.name : secText('feature');
+}
+
+function secDialog(html, focus) {
+    const modal = document.createElement('div');
+    modal.className = 'modal show';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.innerHTML = html;
+    document.body.appendChild(modal);
+    modal.querySelector(focus || 'button')?.focus();
+    return modal;
+}
+
+function secSummary(title, note, badge) {
+    return `<summary class="account-security-summary"><span class="account-security-label">
+        <span class="t-section">${secText(title)}</span><span class="t-note">${secText(note)}</span>
+        </span><span class="sec-summary-right">${badge}<span class="account-security-chevron" aria-hidden="true"></span></span></summary>`;
+}
+function secSwitch(id, on, label, disabled = false) {
+    return `<button type="button" class="switch ${on ? (id==='sw-admin-lock' ? 'on lock-on' : 'on') : ''}" id="${id}" role="switch" aria-checked="${on}" aria-label="${secText(label)}" ${disabled ? 'disabled' : ''}></button>`;
+}
+
+function canDeliver(v, targets) {
+    return api.isRoot() && v.lockKnown && targets.length>0 &&
+        targets.every(h=>vaultGranted(h) && agentReady(v.hosts[h]) && !v.uncertain.has(h)) &&
+        targets.some(h=>v.hosts[h].encrypted);
+}
+
+function drawVault(v) {
+    if (!activeSecurity(v)) return;
+    const box=v.page.querySelector('#sec-vault');
+    const targets=grantedHosts();
+    const records=targets.map(h=>v.hosts[h]);
+    const count=records.filter(s=>s?.encrypted).length;
+    const checking=records.some(s=>s===undefined);
+    const locked=v.lockKnown && maintenanceLocked && targets.length>0;
+    const delivered=locked && records.every(s=>s?.ssh_restricted===true);
+    const partial=locked && !delivered && !securityOp && !checking && records.some(s=>s?.ssh_restricted);
+    const pending=h=>deviceLicense?.features?.some(f=>f.id===vaultProducts[h].id && f.state==='pending_os_upgrade');
+    let html='';
+    if (deviceLicense) {
+        const notices=targets.map(host=>{
+            const state=v.hosts[host];
+            if (v.uncertain.has(host)) return secText(state?.encrypted?'missingKey':'uncertain',{host:hostLabel(host)});
+            if (state===undefined || agentReady(state)) return '';
+            return state?.problem || secText(state?.ready?'noHardware':'missing',{host:hostLabel(host)});
+        }).filter(Boolean);
+        if (partial) {
+            const complete=targets.find(h=>v.hosts[h]?.ssh_restricted);
+            const other=targets.find(h=>h!==complete);
+            notices.unshift(secText('deliveryProgress',{host:hostLabel(complete)})+' '+
+                secText(v.hosts[other]?.ssh_restricted===false?'deliveryPending':'partial',{host:hostLabel(other)}));
+        }
+        if (notices.length) html=secNote(notices.map(escapeHtml).join('<br>'),'warn');
+        html+='<div class="sec-vault-grid">'+securityHosts.map(host=>{
+            const s=v.hosts[host], inference=host==='jetson';
+            const enabled=vaultGranted(host), ok=enabled && agentReady(s);
+            let state, kind='', body='';
+            if (!enabled) {
+                state=pending(host)?'upgrade':'notGranted';
+                if (!pending(host)) body=`<div class="sec-vault-tile-f"><button class="btn sm" data-go-license aria-label="${hostLabel(host)} · ${secText('go')}">${secText('go')}</button></div>`;
+            } else {
+                state=s===undefined?'check':!ok?'na':s.encrypted?'encrypted':'plain';
+                kind=s===undefined?'':!ok?'warn':s.encrypted?'ok':'';
+                body=`<div class="kv-grid k2">${kvRow(secText('storage'),secText(inference?'media':'apps'))}
+                    ${kvRow(secText('binding'),ok?secText('hw'):'—')}</div>
+                    <div class="sec-vault-tile-f"><span class="tag ok">${secText('granted')}</span>
+                    ${ok && !s.encrypted && api.isRoot()?`<button class="btn sm" id="btn-enc-${host}" ${securityOp || v.uncertain.has(host)?'disabled':''}>${secIcon('lock')}${secText('enable')}</button>`:''}</div>`;
+            }
+            return `<div class="sec-vault-tile${enabled?'':' unlicensed'}"><div class="sec-vault-tile-h">
+                <span class="sec-vault-tile-t">${secIcon(inference?'cpu':'hard-drive')}${hostLabel(host)}</span>
+                ${secDot(secText(state),kind)}</div>${body}</div>`;
+        }).join('')+'</div>';
+        if (count && (delivered || api.isRoot())) html+=`<hr class="sep"><div class="acts wrap">${delivered
+            ? `<span class="tag ok">${secIcon('check')}${secText('delivered')}</span>`
+            : `<button class="btn primary" id="btn-delivery-lock" ${securityOp || !canDeliver(v,targets)?'disabled':''}>${secIcon('shield-keyhole')}${secText('deliver')}</button>`}</div>`;
+    }
+    box.innerHTML=`<div class="dl-head"><div class="dl-head-label"><span class="t-section">${secText('vault')}</span>
+        <span class="t-note">${secText('vaultNote')}</span></div></div>${html}`;
+    box.querySelectorAll('[data-go-license]').forEach(link=>link.onclick=showLicenseImportModal);
+    for (const host of targets) box.querySelector('#btn-enc-'+host)?.addEventListener('click',()=>vaultOperation(v,host));
+    box.querySelector('#btn-delivery-lock')?.addEventListener('click',()=>vaultOperation(v,null));
+}
+
+async function probeVault(v) {
+    if (!activeSecurity(v) || v.probing || securityOp || !deviceLicense) return;
+    v.probing = true;
+    try {
+        for (const host of grantedHosts()) {
+            if (!activeSecurity(v) || securityOp || !vaultGranted(host)) break;
+            let s;
+            try {
+                s=await secRequest('vault/status?host='+host);
+                if (['ready','tpm_or_hw_available','encrypted','ssh_restricted'].some(k=>typeof s[k]!=='boolean')) {
+                    throw new Error('status');
+                }
+            } catch (error) {
+                s={problem:securityFailure(error,'readAction','readFailed',host)};
+            }
+            if (!activeSecurity(v) || !vaultGranted(host)) continue;
+            if (JSON.stringify(v.hosts[host]) !== JSON.stringify(s)) {
+                v.hosts[host] = s;
+                drawVault(v);
+            }
+        }
+    } finally { v.probing = false; }
+}
+
+async function vaultOperation(v, host) {
+    if (!activeSecurity(v) || !api.isRoot() || securityOp) return;
+    const targets=grantedHosts();
+    if (host ? !targets.includes(host) || v.uncertain.has(host) : !canDeliver(v,targets)) return;
+    if (v.tlsProblem && location.protocol!=='https:') {
+        const message=v.tlsProblem==='unavailable'?'secureRetry':v.tlsProblem;
+        return showToast(secText(message),'error');
+    }
+    if (location.protocol !== 'https:') return httpsGuide(v, host || 'delivery');
+    securityOp = true;
+    let target=host, confirmed='';
+    drawVault(v);
+    try {
+        while (v.probing) await new Promise(resolve=>setTimeout(resolve,50));
+        if (!activeSecurity(v)) return;
+        if (host) {
+            if (!vaultGranted(host) || !agentReady(v.hosts[host]) || v.hosts[host].encrypted) return;
+            const info = deviceLicense.identity;
+            const response = await secRequest('vault/enable?host='+host,'');
+            if (!response.recovery_key || typeof response.recovery_key !== 'string') throw new Error('missing');
+            v.hosts[host].encrypted = true;
+            drawVault(v);
+            await recoveryDialog(host,response,info);
+        } else {
+            if (!canDeliver(v,targets)) return;
+            for (target of targets) {
+                if (!activeSecurity(v) || !api.isRoot() || !vaultGranted(target)) return;
+                if (maintenanceLocked && v.hosts[target]?.ssh_restricted) { confirmed=target; continue; }
+                const result=await secRequest('vault/lockdown?host='+target,'');
+                if (result.ssh_restricted !== true) throw new Error('lock');
+                v.hosts[target].ssh_restricted=true;
+                confirmed=target;
+                maintenanceLocked=true;
+                drawSsh(v);
+            }
+        }
+    } catch (error) {
+        if (!activeSecurity(v)) return;
+        const uncertain=!error?.httpStatus || error.httpStatus>=500 || error.httpStatus===408 || error.httpStatus<400;
+        if (host && uncertain && error?.rawMessage!=='busy') v.uncertain.add(host);
+        const completed=confirmed ? secText('deliveryProgress',{host:hostLabel(confirmed)})+' ' : '';
+        showToast(completed+securityFailure(error,host?'encryptAction':'deliverAction',host?'uncertain':'partial',target),'error');
+    } finally {
+        securityOp=false;
+        if (activeSecurity(v)) { drawVault(v); await readLock(v); void probeVault(v); }
+    }
+}
+
+function recoveryDialog(host, response, identity) {
+    let key=response.recovery_key;
+    delete response.recovery_key;
+    const label=hostLabel(host);
+    identity ||= {};
+    const txt=id=>secText(id,{host:label});
+    const name=secText('cardFile',{host:label.replaceAll(' ','-')});
+    return new Promise(resolve=>{
+        const modal=secDialog(sheet(540,txt('recovery'),`
+            <div class="t-note">${txt('disclaimer')}</div>
+            <div class="rk-box"><span id="rk-value"></span><button class="btn sm" id="rk-copy">${secIcon('file-copy')}${txt('copy')}</button></div>
+            <div class="acts wrap"><button class="btn sm" id="rk-dl">${secIcon('download')}${txt('download')}</button>
+                <span class="t-note">${txt('offline')}</span></div>
+            <label class="ack-row"><input id="rk-ack" type="checkbox"><span>${txt('ack')}</span></label>`,
+            `<div class="lg-slide is-disabled" id="rk-slide" aria-disabled="true"><div class="lg-slide-fill"></div>
+            <span class="lg-slide-label">${txt('slide')}</span><div class="lg-slide-thumb" role="slider" tabindex="-1" aria-label="${txt('slide')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" stroke="currentColor" fill="none" stroke-width="2"/></svg></div></div>`));
+        modal.id='recovery-dialog';
+        const behind = [...document.body.children].filter(el => el !== modal && !el.inert && !el.matches('script,style'));
+        behind.forEach(el => el.inert=true);
+        const el=id=>modal.querySelector('#rk-'+id);
+        const badge=document.createElement('span');
+        badge.className='tag warn';badge.textContent=txt('once');modal.querySelector('.sh').append(badge);
+        el('value').textContent=key;
+        el('copy').onclick=async()=>{
+            try {await navigator.clipboard.writeText(key);showToast(txt('copied'),'success');}
+            catch {showToast(txt('copyError'),'error');}
+        };
+        el('dl').onclick=()=>{
+            const text=[txt('cardTitle'),txt('cardHost')+' · '+label,
+                t('securityPage.dlFieldModel')+' · '+(identity.model_no||'RM-01'),
+                t('securityPage.dlFieldSn')+' · '+(identity.sn||'-'),
+                txt('cardDate')+' · '+new Date().toISOString().slice(0,10),txt('cardKey'),key].join('\n');
+            const a=document.createElement('a');a.download=name;
+            a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
+            a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+        };
+        const ack=el('ack'),slide=el('slide'),thumb=slide.querySelector('.lg-slide-thumb');
+        const guard=e=>{
+            if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();}
+            if(e.key==='Tab'){
+                const first=el('copy'),last=ack.checked?thumb:ack;
+                if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+                else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+            }
+        };
+        const leave=e=>{e.preventDefault();e.returnValue='';};
+        window.addEventListener('keydown',guard,true);
+        window.addEventListener('beforeunload',leave);
+        ack.onchange=()=>{
+            slide.classList.toggle('is-disabled',!ack.checked);
+            slide.setAttribute('aria-disabled',String(!ack.checked));
+            thumb.tabIndex=ack.checked?0:-1;
+        };
+        bindSlideToConfirm(slide,()=>{
+            if(!ack.checked)return;
+            key='';el('value').textContent='';
+            window.removeEventListener('keydown',guard,true);
+            window.removeEventListener('beforeunload',leave);
+            modal.replaceChildren();modal.remove();
+            behind.forEach(el=>el.inert=false);
+            resolve();
+        });
+    });
+}
+
+async function httpsGuide(v, resume) {
+    const yes = await confirmSheet({width:480,title:secText('guide'),bodyHtml:
+        secNote(secText(resume==='custom'?'certGuide':resume==='delivery'?'deliveryGuide':'guideBody',
+            {host:hostLabel(resume)}),'warn') +
+        grp(row(secText('next'),`<span class="tag accent">${secText('self')}</span>`),'margin-top:12px'),
+        primary:secText('proceed'), secondary:secText('later')});
+    if (yes && activeSecurity(v)) await changeTransport(v,'self',resume);
+}
+
+async function changeTransport(v, body, resume='') {
+    if (!activeSecurity(v) || !api.isRoot() || v.switching || securityOp) return;
+    v.switching=true;
+    try {
+        await secRequest('security/https',body);
+        const url=new URL(location.href);
+        url.protocol=body==='off'?'http:':'https:';
+        url.port='';
+        url.hash='/security?'+new URLSearchParams({
+            ...(url.origin !== location.origin ? {reauth:'1'} : {}),
+            ...(resume ? {resume:vaultProducts[resume]?.resume || resume} : {})
+        });
+        // Only the UI destination crosses origins. Never transfer the token or
+        // trigger a potentially irreversible operation from a URL.
+        if (url.origin !== location.origin) api.clearAuth();
+        setTimeout(()=>{ if (url.href===location.href) location.reload(); else location.replace(url.href); },1200);
+    } catch (error) {
+        v.switching=false;
+        const action=body==='off'?'turnOff':body==='self'?'turnOn':body==='renew'?'renewAction':'uploadAction';
+        if (activeSecurity(v)) showToast(securityFailure(error,action,'tlsUnknown'),'error');
+    }
+}
+
+function drawHttps(v) {
+    if (!activeSecurity(v)) return;
+    const card=v.page.querySelector('#sec-https');
+    const enabled=location.protocol==='https:', custom=v.source==='custom';
+    if (!v.tls) {
+        const issue=v.tlsProblem;
+        const retry=issue==='unavailable';
+        card.innerHTML=secSummary('https','httpsNote',secDot(secText(issue||'check'),retry?'warn':''))+
+            `<div class="sec-group-body"><div class="sec-stack">${grp(row(secText('switchHttps'),
+                retry ? `<button class="btn sm" id="retry-https">${secText('retry')}</button>` :
+                secSwitch('sw-https',false,'switchHttps',true),retry?secText('secureRetry'):''))}</div></div>`;
+        card.querySelector('#retry-https')?.addEventListener('click',()=>readHttps(v));
+        return;
+    }
+    const summary = enabled ? secText('enabled')+' · '+secText(v.tls.source==='custom'?'corp':'own') : 'HTTP';
+    const seg = ['self','custom'].map(id=>`<button type="button" data-src="${id}" aria-pressed="${id===v.source}" class="${id===v.source?'on':''}">${secText(id)}</button>`).join('');
+    const fileBox=(key,label,button,accept)=>`<div class="sec-upload-box"><div>
+        <div>${secText(label)}</div><div class="t-note mono">${escapeHtml(v[key]?.name || t('common.noFileSelected'))}</div>
+        </div><input hidden type="file" accept="${accept}" id="file-${key}">
+        <button class="btn sm" id="btn-up-${key}">${secText(button)}</button></div>`;
+    const files=fileBox('crt','certFile','pickCert','.crt,.pem')+fileBox('key','keyFile','pickKey','.key,.pem');
+    const own=enabled && v.tls?.source==='self';
+    card.innerHTML = secSummary('https','httpsNote',secDot(summary,enabled?'ok':'')) +
+        `<div class="sec-group-body"><div class="sec-stack">${grp(
+            row(secText('switchHttps'),`<span class="state ${enabled?'ok':''}">${secText(enabled?'enabled':'disabled')}</span>`+
+                secSwitch('sw-https',enabled,'switchHttps',!v.tls || v.tls.busy))+
+            row(secText('source'),`<div class="seg">${seg}</div>`)+
+            (custom ? `<div class="sec-upload-grid">${files}</div>` :
+                row(secText('deviceCert'),`<span class="mono t-label">${own ? escapeHtml(location.hostname+' · '+v.tls.expiry) : secText('noCert')}</span>
+                ${enabled?`<button class="btn sm" id="btn-regen-https">${secIcon('refresh')}${secText('renew')}</button>`:''}`)))}
+            ${custom ? (v.crt && v.key ? `<div class="acts"><button id="apply-cert" class="btn sm">${secText('certApply')}</button></div>` : '') : secNote(secText('warn'))}
+            </div></div>`;
+    if (v.tls.recovered) card.querySelector('.sec-stack').insertAdjacentHTML('afterbegin',secNote(secText('repaired'),'warn'));
+    if (!api.isRoot()) {
+        card.querySelectorAll('button,input').forEach(control=>control.disabled=true);
+        return;
+    }
+    card.querySelector('#sw-https').onclick=()=>enabled ? changeTransport(v,'off') :
+        custom ? httpsGuide(v,'custom') : changeTransport(v,'self');
+    card.querySelector('#btn-regen-https')?.addEventListener('click',()=>changeTransport(v,'renew'));
+    card.querySelectorAll('[data-src]').forEach(b=>b.onclick=()=>{
+        v.source=b.dataset.src;v.crt=v.key=null;drawHttps(v);
+    });
+    for (const id of ['crt','key']) {
+        const input=card.querySelector('#file-'+id);
+        if (!input) continue;
+        card.querySelector('#btn-up-'+id).onclick=()=>enabled ? input.click() : httpsGuide(v,'custom');
+        input.onchange=()=>{v[id]=input.files[0];drawHttps(v);};
+    }
+    card.querySelector('#apply-cert')?.addEventListener('click',()=>{
+        if (!enabled) return httpsGuide(v,'custom');
+        const issue=!v.crt?.size?'certEmpty':!v.key?.size?'keyEmpty':
+            v.crt.size>=8192?'certSize':v.key.size>=4096?'keySize':null;
+        if (issue) return showToast(secText(issue),'error');
+        const body=new Blob([v.crt,new Uint8Array([0]),v.key]);
+        v.crt=v.key=null;drawHttps(v);
+        void changeTransport(v,body);
+    });
+}
+
+function securityPopup(v, width, title, body, foot) {
+    const modal=secDialog(sheet(width,title,body,foot,"this.closest('.modal').remove()"));
+    router.navigation?.onDispose(() => modal.remove());
+    modal.onclick=e=>{if (e.target===modal || e.target.closest('[data-close]')) modal.remove();};
+    modal.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();modal.remove();}};
+    return modal;
+}
+async function setLock(v, password) {
+    if (!api.isRoot() || !v.lockKnown || v.lockPending || securityOp || !activeSecurity(v)) return false;
+    v.lockPending=true;
+    try {
+        const state=await secRequest('security/lock',password===undefined?'lock':'unlock:'+password);
+        if (!activeSecurity(v)) return false;
+        if (state.locked!==(password===undefined)) throw new Error('state');
+        maintenanceLocked=state.locked;
+        drawSsh(v);drawVault(v);
+        return true;
+    } catch (error) {
+        if (activeSecurity(v)) showToast(securityFailure(error,password===undefined?'lockAction':'unlockAction','lockUnknown'),'error');
+        return false;
+    } finally {v.lockPending=false;}
+}
+function askUnlock(v) {
+    const modal=securityPopup(v,460,secText('unlock'),`<div class="t-note" style="margin-bottom:12px">${secText('unlockNote')}</div>`+grp(row(`<label for="u-pwd">${secText('password')}</label>`,
+        `<input id="u-pwd" class="field" type="password" autocomplete="current-password" placeholder="${secText('enter')}">`)),
+        `<button class="btn lg" data-close>${t('common.cancel')}</button><button class="btn lg primary" id="confirm-unlock">${secText('confirmUnlock')}</button>`);
+    const pwd=modal.querySelector('#u-pwd'),btn=modal.querySelector('#confirm-unlock');
+    pwd.focus();
+    pwd.onkeydown=e=>{if(e.key==='Enter')btn.click();};
+    btn.onclick=async()=>{
+        if (!pwd.value) return pwd.focus();
+        btn.disabled=true;
+        const result=setLock(v,pwd.value);
+        pwd.value='';
+        if (await result) modal.remove();else btn.disabled=false;
+    };
+}
+
+function hostRows() {
+    const saved=Object.values(window._sshHostsData||{});
+    return securityHosts.map((host,i)=>{
+        const ip=i===0?'10.10.99.98':'10.10.99.99';
+        const configured=saved.some(h=>h.host===ip && h.auth_type!=='password' && (h.keyid || h.auth_type==='key'));
+        const status=sshHostsLoadError?'unavailable':!window._sshHostsData?'check':configured?'configured':'notConfigured';
+        return row(hostLabel(host),secDot(secText(status),status==='configured'?'ok':''),ip);
+    }).join('');
+}
+
+function canManageConnections(v) {
+    return activeSecurity(v) && !maintenanceLocked && v.lockKnown;
+}
+
+function closeConnections(v) {
+    v.page.querySelector('#sec-ssh-trust').classList.add('hidden');
+    v.page.querySelector('#btn-keys-modal')?.focus();
+}
+
+function drawSsh(v) {
+    if (!activeSecurity(v)) return;
+    const locked=maintenanceLocked, blocked=!canManageConnections(v);
+    const el=v.page.querySelector('#sec-ssh-lock');
+    const retry=v.lockProblem==='unavailable';
+    const lockState=v.lockKnown ? locked?'locked':'unlocked' : v.lockProblem||'check';
+    const switchRow=retry ? `<button class="btn sm" id="retry-lock">${secText('retry')}</button>` :
+        `<span class="state ${v.lockKnown ? locked?'active':'ok' : ''}">${secText(lockState)}</span>`+
+        secSwitch('sw-admin-lock',v.lockKnown && locked,'lock',!v.lockKnown || !api.isRoot());
+    el.innerHTML=secSummary('ssh','sshNote',v.lockKnown?secDot(secText(lockState),locked?'accent':'ok'):'')+
+        `<div class="sec-group-body"><div class="sec-stack">${grp(
+            row(secText('lock'),switchRow,secText(retry?'lockRetry':'lockNote'))+hostRows())}
+            <div class="acts"><button class="btn sm" id="btn-keys-modal" ${blocked?'disabled':''}>${secIcon('key')}${secText('details')}</button></div>
+            </div></div>`;
+    el.querySelector('#sw-admin-lock')?.addEventListener('click',()=>locked?askUnlock(v):setLock(v));
+    el.querySelector('#retry-lock')?.addEventListener('click',()=>readLock(v));
+    const detail=v.page.querySelector('#sec-ssh-trust');
+    el.querySelector('#btn-keys-modal').onclick=()=>{
+        if(!canManageConnections(v))return;
+        detail.classList.remove('hidden');
+        detail.querySelector('.sb').scrollTop=0;
+        detail.querySelector('.sh button').focus();
+    };
+    if (blocked) detail.classList.add('hidden');
+}
+async function readLock(v) {
+    if (!activeSecurity(v) || v.readingLock) return;
+    v.readingLock=true;
+    try {
+        const state=await secRequest('security/lock');
+        if (!activeSecurity(v) || v.lockPending) return;
+        if (typeof state.locked!=='boolean') throw new Error('state');
+        const changed=maintenanceLocked!==state.locked || !v.lockKnown;
+        maintenanceLocked=state.locked;v.lockKnown=true;v.lockProblem=null;
+        if(changed){drawSsh(v);drawVault(v);}
+    } catch (error) {
+        if (!activeSecurity(v) || v.lockPending) return;
+        v.lockKnown=false;
+        v.lockProblem=securityReadProblem(error);
+        drawSsh(v);
+        drawVault(v);
+    } finally {v.readingLock=false;}
+}
+async function readHttps(v,resume) {
+    if (!activeSecurity(v) || v.readingHttps) return;
+    v.readingHttps=true;
+    try {
+        const status=await secRequest('security/https');
+        if (!activeSecurity(v)) return;
+        if (typeof status.enabled!=='boolean' || !['self','custom'].includes(status.source)) throw new Error('state');
+        v.tls=status;
+        v.tlsProblem=null;
+        v.source=resume==='custom'?'custom':status.source;
+    } catch (error) {
+        v.tlsProblem=securityReadProblem(error);
+    } finally {
+        v.readingHttps=false;
+        drawHttps(v);
+    }
+}
+async function startSecurity(v, licenseReady) {
+    const resume=new URLSearchParams(location.hash.split('?')[1]||'').get('resume');
+    drawSsh(v);drawHttps(v);drawVault(v);
+    const httpsReady=readHttps(v,resume);
+    await readLock(v);
+    if (!activeSecurity(v)) return;
+    if (v.lockKnown && typeof subscriptionManager!=='undefined' && subscriptionManager && router.navigation) {
+        const manager=subscriptionManager;
+        const sync=()=>{if(activeSecurity(v) && !v.lockPending) void readLock(v);};
+        manager.subscribe('security.lock',sync);
+        router.navigation.onDispose(()=>manager.unsubscribe('security.lock',sync));
+    }
+    await Promise.all([httpsReady,licenseReady]);
+    await probeVault(v);
+    if (!activeSecurity(v)) return;
+    v.started=true;
+    if (resume && location.protocol==='https:') {
+        history.replaceState(null,'','#/security');
+        const target=securityHosts.find(h=>vaultProducts[h].resume===resume);
+        const id=target?'btn-enc-'+target:resume==='custom'?'btn-up-crt':'btn-delivery-lock';
+        document.getElementById(id)?.focus();
+    }
+    const poll=async()=>{
+        if (!activeSecurity(v)) return;
+        if (!document.hidden && !securityOp && !v.switching && !v.lockPending) {
+            if (v.lockKnown || v.lockProblem==='unavailable') await readLock(v);
+            await probeVault(v);
+        }
+        if (activeSecurity(v)) setTimeout(poll,10000);
+    };
+    setTimeout(poll,10000);
+}
+
 async function loadSecurityPage() {
     const pageCurrent = capturePageValidity();
     clearInterval(refreshInterval);
@@ -12548,7 +12780,7 @@ async function loadSecurityPage() {
                     <div id="${errId}" class="form-error hidden" role="alert"></div>
                 </section>`;
     const accountSecuritySection = api.isRoot() ? `
-            <details class="card account-security">
+            <details class="card account-security" id="sec-account">
                 <summary class="account-security-summary">
                     <span class="account-security-label">
                         <span class="t-section">${t('securityPage.accountSecurity')}</span>
@@ -12583,19 +12815,20 @@ async function loadSecurityPage() {
                         <span class="t-section">${t('securityPage.deviceLicenseTitle')}</span>
                         <span class="t-note">${t('securityPage.deviceLicenseDesc')}</span>
                     </div>
-                    <span class="dl-dot-label" id="dl-summary-pill">${t('securityPage.dlStatusUnregistered')}</span>
+                    <span class="dl-dot-label" id="dl-summary-pill">${t('common.loading')}</span>
                 </div>
                 <div id="dl-card-body"></div>
             </section>
+            <section class="card device-license" id="sec-vault"></section>
+            <details class="card account-security" id="sec-https"></details>
+            <details class="card account-security" id="sec-ssh-lock"></details>
             ${accountSecuritySection}
-            <details class="card account-security" id="sec-ssh-trust">
-                <summary class="account-security-summary">
-                    <span class="account-security-label">
-                        <span class="t-section">${t('securityPage.sshTrustTitle')}</span>
-                        <span class="t-note">${t('securityPage.sshTrustDesc')}</span>
-                    </span>
-                    <span class="account-security-chevron" aria-hidden="true"></span>
-                </summary>
+            <div class="modal hidden" id="sec-ssh-trust" role="dialog" aria-modal="true" aria-labelledby="remote-dialog-title">
+              <div class="sheet m-float" style="width:920px">
+                <div class="sh"><span class="st" id="remote-dialog-title">${secText('details')}</span>
+                  <button class="btn sm icon round" aria-label="${t('common.close')}" data-remote-close>${secIcon('close')}</button>
+                </div>
+                <div class="sb">
                 <div class="sec-group-body">
                     <div>
                         <div class="sec-h">
@@ -12603,161 +12836,30 @@ async function loadSecurityPage() {
                             <div class="acts"><button class="btn sm" onclick="showGenerateKeyModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('securityPage.generateNewKey')}</button></div>
                         </div>
                         <div class="card data-table cols-keys" style="padding:0">
-                            <div class="tr th cols-keys"><div>${t('securityPage.keysTableId')}</div><div>${t('securityPage.keysTableType')}</div><div>${t('securityPage.keysTableComment')}</div><div>${t('securityPage.keysTableCreated')}</div><div>${t('securityPage.keysTableExportable')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
+                            <div class="tr th cols-keys"><div>${secText('keyTitle')}</div><div>${secText('keyInfo')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
                             <div class="table-body" id="keys-table-body"></div>
                         </div>
                     </div>
                     <div>
                         <div class="sec-h">
                             <span class="t-section sec-t">${t('securityPage.deployedHosts')}</span>
-                            <div class="acts"><button class="btn sm" onclick="showImportSshHostModal()"><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.importHost')}</button></div>
                         </div>
-                        <div class="t-note hint" style="margin-bottom:8px"><svg class="i"><use href="#ri-information-line"/></svg>${t('securityPage.hostsHint')}</div>
                         <div class="card data-table cols-hosts" style="padding:0">
-                            <div class="tr th cols-hosts"><div>${t('securityPage.hostId')}</div><div>${t('securityPage.address')}</div><div>${t('securityPage.port')}</div><div>${t('securityPage.username')}</div><div>${t('securityPage.deployKey')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
+                            <div class="tr th cols-hosts"><div>${secText('connection')}</div><div>${secText('signIn')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
                             <div class="table-body" id="ssh-hosts-table-body"></div>
                         </div>
                     </div>
                     <div>
                         <div class="sec-h"><span class="t-section sec-t" title="${escapeHtml(t('securityPage.fingerprintHint'))}">${t('securityPage.knownHostFingerprints')}</span><div class="acts"></div></div>
                         <div class="card data-table cols-known" style="padding:0">
-                            <div class="tr th cols-known"><div>${t('securityPage.host')}</div><div>${t('securityPage.port')}</div><div>${t('securityPage.keyType')}</div><div>${t('securityPage.fingerprintSha256')}</div><div>${t('securityPage.addedTime')}</div><div>${t('securityPage.keysTableActions')}</div></div>
+                            <div class="tr th cols-known"><div>${secText('connection')}</div><div>${secText('fingerprint')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
                             <div class="table-body" id="known-hosts-table-body"></div>
                         </div>
                     </div>
                 </div>
-            </details>
-            <details class="card account-security" id="sec-pki-pack">
-                <summary class="account-security-summary">
-                    <span class="account-security-label">
-                        <span class="t-section">${t('securityPage.pkiPackTitle')}</span>
-                        <span class="t-note">${t('securityPage.pkiPackDesc')}</span>
-                    </span>
-                    <span class="account-security-chevron" aria-hidden="true"></span>
-                </summary>
-                <div class="sec-group-body">
-                    <div>
-                        <div class="sec-h"><span class="t-section sec-t">${t('security.httpsCert')}</span><div class="acts"></div></div>
-                        <div id="cert-status-card" class="card">
-                            <div class="between">
-                                <span class="t-section"><span id="cert-status-icon"></span><span id="cert-status-text">${t('common.loading')}</span></span>
-                                <span id="cert-expiry-badge" class="tag" style="display:none"></span>
-                            </div>
-                            <div class="cert-lines">
-                                <span id="cert-material-state"></span>
-                                <span id="cert-https-state"></span>
-                                <span id="cert-blocked-state"></span>
-                                <span id="cert-restart-state" role="status"></span>
-                                <span id="cert-active-fingerprint" class="mono"></span>
-                                <span id="cert-device-time"></span>
-                            </div>
-                            <div style="margin-top:12px"><button class="btn sm" id="cert-time-sync" onclick="syncCertificateTime()"><svg class="i"><use href="#ri-time-line"/></svg>${certText('pkiRepair.syncBrowser', 'Set device time from this computer')}</button></div>
-                            <div id="cert-info-details" style="display:none">
-                                <div class="kv-grid k2">
-                                    ${kvRow(t('securityPage.subjectCN'), '-', 'cert-subject-cn')}
-                                    ${kvRow(t('securityPage.issuer'), '-', 'cert-issuer-cn')}
-                                    ${kvRow(t('securityPage.notBefore'), '-', 'cert-not-before')}
-                                    ${kvRow(t('securityPage.notAfter'), '-', 'cert-not-after')}
-                                    ${kvRow(t('securityPage.serialNumber'), '-', 'cert-serial')}
-                                    ${kvRow(t('securityPage.validStatus'), '-', 'cert-valid-status')}
-                                </div>
-                            </div>
-                            <div id="cert-no-key-hint" class="t-note" style="display:none;margin-top:8px">${t('securityPage.noKeyHint')}</div>
-                            <hr class="sep" style="margin:16px 0">
-                            <div class="acts wrap">
-                                <button class="btn sm" id="btn-cert-gen-key" onclick="showCertGenKeyModal()"><svg class="i"><use href="#ri-key-line"/></svg>${t('securityPage.genKeyPair')}</button>
-                                <button class="btn sm" id="btn-cert-gen-csr" onclick="showCertCSRModal()" disabled><svg class="i"><use href="#ri-file-text-line"/></svg>${t('securityPage.genCsr')}</button>
-                                <button class="btn sm" id="btn-cert-install" onclick="showCertInstallModal()" disabled><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.installCert')}</button>
-                                <button class="btn sm" id="btn-cert-install-ca" onclick="showCertInstallCAModal()" disabled><svg class="i"><use href="#ri-shield-keyhole-line"/></svg>${t('securityPage.installCa')}</button>
-                                <button class="btn sm" id="btn-cert-view" onclick="showCertViewModal()" disabled><svg class="i"><use href="#ri-eye-line"/></svg>${t('securityPage.viewCert')}</button>
-                                <button class="btn sm dg" id="btn-cert-delete" onclick="deleteCertCredentials()" disabled><svg class="i"><use href="#ri-delete-bin-line"/></svg>${t('securityPage.deleteCredentials')}</button>
-                            </div>
-                        </div>
-                    </div>
-                    <div>
-                        <div class="sec-h"><span class="t-section sec-t">${t('securityPage.configPack')}</span><div class="acts"></div></div>
-                        <div id="config-pack-status-card" class="card">
-                            <div class="between">
-                                <span class="t-section"><span id="pack-status-icon"></span><span id="pack-status-text">${t('common.loading')}</span></span>
-                                <span id="pack-device-type-badge" class="tag" style="display:none"></span>
-                            </div>
-                            <div id="pack-info-details" style="display:none">
-                                <div class="kv-grid k4">
-                                    <div>${kvRow(t('securityPage.deviceType'), '-', 'pack-device-type')}</div>
-                                    <div>${kvRow(t('securityPage.certCN'), '-', 'pack-cert-cn')}</div>
-                                    <div>${kvRow(t('securityPage.certFingerprintShort'), '-', 'pack-cert-fp')}</div>
-                                    <div>${kvRow(t('securityPage.formatVersion'), '-', 'pack-version')}</div>
-                                </div>
-                            </div>
-                            <div class="t-note hint" style="margin:8px 0 16px"><svg class="i"><use href="#ri-information-line"/></svg>${t('securityPage.configPackDesc')}</div>
-                            <hr class="sep" style="margin-bottom:16px">
-                            <div class="acts wrap">
-                                <button class="btn sm" onclick="showConfigPackExportCertModal()"><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.exportDeviceCert')}</button>
-                                <button class="btn sm" onclick="showConfigPackImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.importConfigPack')}</button>
-                                <button class="btn sm" id="btn-pack-export" onclick="showConfigPackExportModal()" disabled><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.configPackExport')}</button>
-                                <button class="btn sm" onclick="showConfigPackListModal()"><svg class="i"><use href="#ri-file-text-line"/></svg>${t('securityPage.viewPackList')}</button>
-                            </div>
-                        </div>
-                    </div>
                 </div>
-            </details>
-            
-            <!-- 配置包：导出设备证书弹窗 -->
-            <div class="modal hidden" id="pack-export-cert-modal">${sheet(560, t('securityPage.exportCertTitle'), `
-                <div class="t-note" style="margin-bottom:12px">${t('securityPage.exportCertDesc')}</div>
-                <div id="pack-export-cert-loading" class="t-note" style="text-align:center;padding:20px">${t('common.loading')}</div>
-                <div id="pack-export-cert-content" class="hidden">
-                    ${grp(row(t('securityPage.certFingerprint'), '<input class="field mono" id="pack-cert-fingerprint" readonly style="width:300px">') + row(t('securityPage.certCn'), '<input class="field" id="pack-cert-cn-display" readonly style="width:300px">'))}
-                    ${gt(t('securityPage.certPem'))}
-                    <textarea class="field mono" id="pack-cert-pem" readonly style="height:150px"></textarea>
-                </div>`,
-                `<button class="btn lg" onclick="copyPackCertToClipboard()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('common.copyToClipboard')}</button><button class="btn lg primary" onclick="hideConfigPackExportCertModal()">${t('common.close')}</button>`)}</div>
-            
-            <!-- 配置包：导入弹窗 -->
-            <div class="modal hidden" id="pack-import-modal">${sheet(560, t('securityPage.importPackTitle'), `
-                <div class="acts" style="align-items:center;gap:12px;margin-bottom:12px" title="${escapeHtml(t('securityPage.importPackDesc'))}">
-                    <input type="file" id="pack-import-file" accept=".tscfg,.json" onchange="handlePackFileSelect(event)" style="position:absolute;opacity:0;width:0;height:0;pointer-events:none">
-                    <button type="button" class="btn" onclick="document.getElementById('pack-import-file').click()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('common.selectFile')}</button>
-                    <span id="pack-import-file-status" class="t-note">${t('common.noFileSelected')}</span>
-                </div>
-                <div class="fl">
-                    <label>${t('securityPage.configPackContent')}</label>
-                    <textarea class="field mono" id="pack-import-content" style="height:96px" placeholder='{"tscfg_version":"1.0", ...}'></textarea>
-                </div>
-                <div id="pack-import-result" class="result-box hidden" style="margin-top:12px"></div>
-                <div id="pack-import-preview" class="hidden" style="margin-top:12px">${gt(t('securityPage.configPackInfo'))}<div id="pack-preview-content"></div></div>`,
-                `<button class="btn lg" onclick="hideConfigPackImportModal()">${t('common.cancel')}</button><button class="btn lg" onclick="verifyConfigPack()">${t('securityPage.verifyOnly')}</button><button class="btn lg primary" onclick="importConfigPack()">${t('common.import')}</button>`)}</div>
-            
-            <!-- 配置包：导出弹窗（仅 Developer 可用） -->
-            <div class="modal hidden" id="pack-export-modal">${sheet(760, t('securityPage.configPackExport'), `
-                ${gt(t('securityPage.packExportPick'))}
-                ${grp(row(t('securityPage.dirShort'), `<input type="text" class="field mono" id="pack-export-browse-path" value="/sdcard/config" readonly style="width:200px"><span class="btn-group sm"><button class="btn sm" onclick="packExportBrowseUp()">${t('files.parentFolder')}</button><button class="btn icon sm" onclick="packExportBrowseRefresh()" title="${escapeHtml(t('common.refresh'))}" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button></span>`))}
-                <div class="grp" id="pack-export-file-list" style="margin-top:8px;max-height:180px;overflow-y:auto"><div class="row"><div class="rl t-note">${t('common.loading')}</div></div></div>
-                <div class="acts" style="margin-top:8px">
-                    <span class="btn-group sm"><button class="btn sm" onclick="packExportSelectAll()">${t('common.selectAll')}</button><button class="btn sm" onclick="packExportDeselectAll()">${t('common.deselectAll')}</button><button class="btn sm" onclick="packExportSelectDir()">${t('securityPage.selectDirectory')}</button></span>
-                </div>
-                <div id="pack-export-selected" class="result-box" style="margin-top:8px;display:none;white-space:pre-wrap"><span id="pack-export-selected-file"></span></div>
-                ${gt(t('securityPage.configPackInfo'))}
-                ${grp(row(t('common.name'), inp('pack-export-name', 200, t('securityPage.autoFromFilename'), '', 'required')) + row(t('common.description'), inp('pack-export-desc', 200, t('securityPage.configDescPlaceholder'))))}
-                ${gt(t('securityPage.recipientCert'))}
-                <textarea class="field mono" id="pack-export-recipient-cert" style="height:64px" placeholder="-----BEGIN CERTIFICATE-----" title="${escapeHtml(t('securityPage.pasteTargetCert'))}" required></textarea>
-                <div id="pack-export-result" class="result-box hidden" style="margin-top:12px"></div>
-                ${gt(t('securityPage.tscfgLabel'))}
-                <div id="pack-export-output">
-                    <textarea class="field mono" id="pack-export-tscfg" readonly style="height:64px" placeholder="${t('securityPage.packWillShowHere')}"></textarea>
-                    <div id="pack-export-saved-path" class="t-note" style="display:none;margin-top:6px"></div>
-                </div>`,
-                `<button class="btn lg" id="btn-pack-copy" onclick="copyPackTscfgToClipboard()" style="display:none"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('common.copyToClipboard')}</button><button class="btn lg" id="btn-pack-download" onclick="downloadPackTscfg()" style="display:none"><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.downloadToLocal')}</button><button class="btn lg" onclick="hideConfigPackExportModal()">${t('common.cancel')}</button><button class="btn lg primary" id="btn-pack-export-generate" onclick="exportConfigPack()" disabled>${t('securityPage.generateConfigPack')}</button>`)}</div>
-            
-            <div class="modal hidden" id="pack-list-modal">${sheet(560, t('securityPage.packListTitle'), `
-                <div style="display:flex;gap:8px;margin-bottom:12px">
-                    <input type="text" class="field mono" id="pack-list-path" value="/sdcard/config" style="flex:1" placeholder="${t('common.path')}" aria-label="${t('securityPage.packListDirPath')}">
-                    <button type="button" class="btn icon sm reveal" onclick="refreshConfigPackList()" aria-label="${escapeHtml(t('common.refresh'))}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
-                </div>
-                <div id="pack-list-loading" class="t-note" style="text-align:center;padding:16px">${t('common.loading')}</div>
-                <div class="card hidden" id="pack-list-table" style="padding:0;background:var(--fill)"><div id="pack-list-tbody"></div></div>`,
-                `<button class="btn lg primary" onclick="hideConfigPackListModal()">${t('securityPage.close')}</button>`, 'hideConfigPackListModal()')}</div>
-            
+              </div>
+            </div>
             <!-- 生成密钥弹窗 -->
             <div class="modal hidden" id="keygen-modal">${sheet(560, t('securityPage.generateNewKey'),
                 grp(
@@ -12798,42 +12900,6 @@ async function loadSecurityPage() {
                 <div id="revoke-result" class="result-box hidden" style="margin-top:12px"></div>`,
                 `<button class="btn lg" onclick="hideRevokeKeyModal()">${t('common.cancel')}</button><button class="btn lg primary bad" id="revoke-btn" onclick="revokeKey()">${t('securityPage.revokeKey')}</button>`)}</div>
 
-            <!-- HTTPS 证书：生成密钥对弹窗 -->
-            <div class="modal hidden" id="cert-genkey-modal">${sheet(520, t('securityPage.genHttpsKeyTitle'), `
-                <div class="t-body" style="color:var(--ink-2)">${t('securityPage.genHttpsKeyDescFull')}</div>
-                <div id="cert-genkey-existing-warning" class="warnrow hidden"><svg class="i"><use href="#ri-alert-line"/></svg><span>${t('securityPage.existingKeyWarning')}</span></div>
-                <div id="cert-genkey-result" class="result-box hidden" style="margin-top:12px"></div>`,
-                `<button class="btn lg" onclick="hideCertGenKeyModal()">${t('common.cancel')}</button><button class="btn lg primary" id="cert-genkey-btn" onclick="generateCertKeypair()">${t('common.generate')}</button>`)}</div>
-            
-            <!-- HTTPS 证书：生成/查看 CSR 弹窗 -->
-            <div class="modal hidden" id="cert-csr-modal">${sheet(660, t('securityPage.csrGenerateTitle'), `
-                ${grp(
-                    row(t('securityPage.deviceIdCn'), inp('csr-device-id', 210, 'TIANSHAN-RM01-0001', 'mono'), '', t('securityPage.leaveEmptyForDefault')) +
-                    row(t('securityPage.orgBrief'), inp('csr-org', 210, t('securityPage.orgBrief'))) +
-                    row(t('securityPage.deptBrief'), inp('csr-ou', 210, 'Device')))}
-                ${gt(t('securityPage.csrPemLabel'))}<div id="csr-result-box"><textarea class="field mono" id="csr-pem-output" readonly style="height:90px" placeholder="${t('securityPage.csrPlaceholder')}" title="${escapeHtml(t('securityPage.csrContentLabel'))}"></textarea></div>
-                <div id="csr-gen-result" class="result-box hidden" style="margin-top:12px"></div>`,
-                `<button class="btn lg" onclick="copyCSRToClipboard()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('common.copyToClipboard')}</button><button class="btn lg" onclick="hideCertCSRModal()">${t('common.close')}</button><button class="btn lg primary" id="csr-gen-btn" onclick="generateCSR()">${t('securityPage.csrGenerateTitle')}</button>`)}</div>
-            
-            <!-- HTTPS 证书：安装证书弹窗 -->
-            <div class="modal hidden" id="cert-install-modal">${sheet(560, t('securityPage.installCert'), `
-                <textarea class="field mono" id="cert-pem-input" style="height:120px" placeholder="-----BEGIN CERTIFICATE-----" title="${escapeHtml(t('securityPage.installCertDesc'))}"></textarea>
-                <div id="cert-install-result" class="result-box hidden" style="margin-top:12px"></div>`,
-                `<button class="btn lg" onclick="hideCertInstallModal()">${t('common.cancel')}</button><button class="btn lg primary" id="cert-install-submit" onclick="installCertificate()">${t('common.install')}</button>`)}</div>
-            
-            <!-- HTTPS 证书：安装 CA 链弹窗 -->
-            <div class="modal hidden" id="cert-ca-modal">${sheet(560, t('securityPage.installCa'), `
-                <textarea class="field mono" id="ca-pem-input" style="height:120px" placeholder="-----BEGIN CERTIFICATE-----" title="${escapeHtml(t('securityPage.installCaDesc'))}"></textarea>
-                <div id="ca-install-result" class="result-box hidden" style="margin-top:12px"></div>`,
-                `<button class="btn lg" onclick="hideCertInstallCAModal()">${t('common.cancel')}</button><button class="btn lg primary" id="cert-ca-submit" onclick="installCAChain()">${t('common.install')}</button>`)}</div>
-            
-            <!-- HTTPS 证书：查看证书弹窗 -->
-            <div class="modal hidden" id="cert-view-modal">${sheet(560, t('securityPage.viewCert'), `
-                <div id="cert-view-loading" class="t-note" style="text-align:center;padding:20px">${t('common.loading')}</div>
-                <div id="cert-view-content" class="hidden"><textarea class="field mono" id="cert-view-pem" readonly style="height:140px"></textarea></div>`,
-                `<button class="btn lg" onclick="copyCertToClipboard()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('common.copyToClipboard')}</button><button class="btn lg primary" onclick="hideCertViewModal()">${t('common.close')}</button>`)}</div>
-
-            <!-- 离线授权：导入 .tslic 弹窗（复刻原生 #pack-import-modal 规范，选文件/粘贴自动校验预览） -->
             <div class="modal hidden" id="license-import-modal" onclick="if(event.target===this)hideLicenseImportModal()" ondragover="event.preventDefault()" ondrop="handleLicenseFileDrop(event)">${sheet(560, t('securityPage.dlModalTitle'), `
                 <div class="acts" style="align-items:center;gap:12px;margin-bottom:12px">
                     <input type="file" id="lic-import-file" accept=".tslic,.json" onchange="handleLicenseFileSelect(event)" style="position:absolute;opacity:0;width:0;height:0;pointer-events:none">
@@ -12849,7 +12915,13 @@ async function loadSecurityPage() {
                 `<button type="button" class="btn lg" onclick="hideLicenseImportModal()">${t('common.cancel')}</button><button type="button" class="btn lg primary" id="lic-confirm-btn" onclick="confirmDeviceLicense()" disabled>${t('securityPage.dlConfirmImportBtn')}</button>`, 'hideLicenseImportModal()')}</div>
         </div>
     `;
-    loadDeviceLicense();
+    const v=securityView={page:content.querySelector('.page-security'),token:api.token,hosts:{},source:'self',lockKnown:false,uncertain:new Set()};
+    window._knownHostsList=[];window._sshHostsData=null;sshHostsLoadError=null;
+    const detail=v.page.querySelector('#sec-ssh-trust');
+    detail.addEventListener('keydown',ev=>{if(ev.key==='Escape'){ev.stopPropagation();closeConnections(v);}});
+    detail.onclick=ev=>{if(ev.target===detail || ev.target.closest('[data-remote-close]'))closeConnections(v);};
+    const licenseReady=loadDeviceLicense();
+    void startSecurity(v, licenseReady);
     if ((window.location.hash || '').includes('focus=license')) {
         const card = document.getElementById('sec-device-license');
         if (card) {
@@ -12859,47 +12931,84 @@ async function loadSecurityPage() {
         }
     }
     
-    await refreshSecurityPage();
+    await Promise.all([licenseReady,refreshSecurityPage()]);
     if (!pageCurrent()) return;
+    drawSsh(v);
 }
 
 /* ===== 设备身份与功能授权 ===== */
 let deviceLicense = null;
 const dlText = (zh, en) => i18n.getLanguage().startsWith('zh') ? zh : en;
 
+class LicenseNotice extends Error {}
 async function licenseRequest(action, file) {
     const op = 'license.' + action;
-    const reply = file === undefined ? await api.call(op, null, 'GET') : await api.call(op, { file }, 'POST');
-    const { data } = requireApiSuccess(reply, op);
-    if (data?.result?.startsWith('TS_LIC_OK')) return data;
+    const [task,fallback]={
+        status:['licenseView','licenseRead'],preview:['licenseReview','licensePreview'],import:['licenseSave','licenseImport']
+    }[action];
+    let data;
+    try {
+        const reply = file === undefined ? await api.call(op, null, 'GET') : await api.call(op, {file}, 'POST');
+        data=requireApiSuccess(reply,op).data;
+    } catch (error) {
+        throw new LicenseNotice(securityFailure(error,task,fallback));
+    }
+    if (typeof data?.result==='string' && data.result.startsWith('TS_LIC_OK')) {
+        if (action==='preview' && (!data.payload || !data.changes)) throw new LicenseNotice(secText(fallback));
+        return data;
+    }
     const errors = {
-        TS_LIC_ERR_FORMAT: dlText('文件格式无效，请选择不超过 8 KB 的 .tslic 文件。', 'Choose a valid .tslic file up to 8 KB.'),
-        TS_LIC_ERR_SIGNATURE: dlText('签名无效或密钥未受信任，请核对签发文件。', 'Invalid signature or untrusted key. Check the issued file.'),
-        TS_LIC_ERR_DEVICE_MISMATCH: dlText('该授权文件不属于当前设备。', 'This license belongs to another device.'),
-        TS_LIC_ERR_ALREADY_REGISTERED: dlText('本机已登记，请使用绑定本机的授权文件。', 'Already registered. Use a license bound to this device.'),
-        TS_LIC_ERR_STALE_REVISION: dlText('身份版本不匹配，请复制最新设备信息重新签发。', 'Revision mismatch. Copy current device info for reissue.'),
-        TS_LIC_ERR_STORAGE: dlText('无法读写授权存储，请检查设备。', 'License storage unavailable. Check the device.')
+        TS_LIC_ERR_FORMAT:'licenseFormat',
+        TS_LIC_ERR_SIGNATURE:'licenseSignature',
+        TS_LIC_ERR_DEVICE_MISMATCH:'licenseMismatch',
+        TS_LIC_ERR_ALREADY_REGISTERED:'licenseRegistered',
+        TS_LIC_ERR_STALE_REVISION:'licenseStale',
+        TS_LIC_ERR_STORAGE:action==='import'?'licenseStore':'licenseRead'
     };
-    throw new Error(errors[data?.result] || t('common.error'));
+    throw new LicenseNotice(secText(errors[data?.result] || fallback));
 }
 
 async function loadDeviceLicense() {
     const body = document.getElementById('dl-card-body');
     const pill = document.getElementById('dl-summary-pill');
+    const v=securityView;
+    if (!activationSession) await restoringSession;
+    if (!activeSecurity(v)) return;
+    if (!activationSession || !api.isLoggedIn() || !api.isAdmin()) {
+        v.page.querySelector('#sec-device-license').hidden = true;
+        v.page.querySelector('#sec-vault').hidden = true;
+        return;
+    }
     body.replaceChildren();
     deviceLicense = null;
+    if (v && activeSecurity(v)) {
+        v.hosts={};
+        drawVault(v);
+    }
+    pill.className = 'dl-dot-label';
     pill.textContent = t('common.loading');
     try {
-        const data = await licenseRequest('status');
-        if (body !== document.getElementById('dl-card-body')) return;
+        const data = await readLicenseStatus();
+        if (!data || body !== document.getElementById('dl-card-body')) return;
         deviceLicense = data;
         renderDeviceLicenseSection();
+        if (securityView && activeSecurity(securityView)) {
+            drawVault(securityView);
+            if (securityView.started) void probeVault(securityView);
+        }
     } catch (e) {
-        pill.textContent = '';
-        body.textContent = e.message;
+        if (body !== document.getElementById('dl-card-body') || !activeSecurity(v)) return;
+        deviceLicense=null;
+        pill.textContent=secText('unavailable');
+        body.innerHTML=`<div class="sec-vault-empty"><span class="t-note">${escapeHtml(e instanceof LicenseNotice ? e.message : secText('licenseRead'))}</span>
+            <button class="btn sm" id="retry-license">${secText('retry')}</button></div>`;
+        body.querySelector('#retry-license').onclick=loadDeviceLicense;
+        drawVault(v);
     }
 }
 
+// A selected file and manually pasted text are alternate inputs. Only show the filename and the review.
+const licenseFileContents = new WeakMap();
 let _dlInputDebounce = null;
 let _dlInputSeq = 0;
 let _dlEscHandler = null;
@@ -12911,41 +13020,17 @@ function renderDeviceLicenseSection() {
     const st = deviceLicense;
     const reg = st.identity && st.identity.status === 'registered';
     const feats = Array.isArray(st.features) ? st.features : [];
-    const activeCnt = feats.filter(f => f.state === 'active').length;
-    const pendingCnt = feats.filter(f => f.state === 'pending_os_upgrade').length;
+    pill.className = reg ? 'dl-dot-label ok' : 'dl-dot-label warn';
+    pill.textContent = t(reg ? 'securityPage.dlActivated' : 'securityPage.dlNotActivated');
 
-    if (!reg && feats.length === 0) {
-        pill.className = 'dl-dot-label';
-        pill.textContent = t('securityPage.dlStatusUnregistered');
-    } else if (activeCnt > 0 && pendingCnt === 0) {
-        pill.className = 'dl-dot-label ok';
-        pill.textContent = `${reg ? st.identity.model_no + ' · ' : ''}${t('securityPage.dlStatusLicensedCount', { count: activeCnt })}`;
-    } else if (pendingCnt > 0 && activeCnt === 0) {
-        pill.className = 'dl-dot-label warn';
-        pill.textContent = t('securityPage.dlStatusPendingCount', { count: pendingCnt });
-    } else if (activeCnt > 0 && pendingCnt > 0) {
-        pill.className = 'dl-dot-label ok';
-        pill.textContent = `${t('securityPage.dlStatusLicensedCount', { count: activeCnt })} · ${t('securityPage.dlStatusPendingCount', { count: pendingCnt })}`;
-    } else {
-        pill.className = 'dl-dot-label ok';
-        pill.textContent = reg ? `${st.identity.model_no} · ${st.identity.sn}` : t('securityPage.dlStatusUnregistered');
-    }
-
-    if (st.test) pill.textContent += ' · ' + t('securityPage.dlSigTestTag');
     const copyMiniBtn = `<button type="button" class="dl-copy-mini" onclick="copyDeviceBindingOnly()" title="${escapeHtml(t('securityPage.dlCopyBinding'))}" aria-label="${escapeHtml(t('securityPage.dlCopyBinding'))}"><svg class="i"><use href="#ri-file-copy-line"/></svg></button>`;
     const bindingVal = `<span>${escapeHtml(st.device_binding)}</span>${copyMiniBtn}`;
-    const plateHtml = reg ? `
-        <div class="kv-grid k2">
-            ${kvRow(t('securityPage.dlFieldModel'), escapeHtml(st.identity.model_no))}
-            ${kvRow(t('securityPage.dlFieldSn'), escapeHtml(st.identity.sn))}
+    const plateHtml = `
+        <div class="kv-grid k2 dl-identity">
+            ${kvRow(t('securityPage.dlFieldModel'), reg ? escapeHtml(st.identity.model_no) : '—')}
+            ${kvRow(t('securityPage.dlFieldSn'), reg ? escapeHtml(st.identity.sn) : '—')}
             ${kvRow(t('securityPage.dlFieldBinding'), bindingVal)}
-            ${kvRow(t('securityPage.dlFieldIssuedAt'), escapeHtml(st.identity.issued_at || '-'))}
-            ${st.identity.manufactured_on ? kvRow(t('securityPage.dlFieldManufactured'), escapeHtml(st.identity.manufactured_on)) : ''}
-        </div>` : `
-        <div class="t-note" style="margin:12px 0 4px">${t('securityPage.dlUnregisteredHint')}</div>
-        <div class="kv-grid k2">
-            ${kvRow(t('securityPage.dlFieldBinding'), bindingVal)}
-            ${kvRow(t('securityPage.dlFieldOsVersion'), `v${escapeHtml(st.os_version)}`)}
+            ${kvRow(t('securityPage.dlActivationDate'), escapeHtml(st.identity.activated_on || '—'))}
         </div>`;
 
     const featListHtml = feats.length > 0 ? grp(feats.map(f => {
@@ -12955,10 +13040,10 @@ function renderDeviceLicenseSection() {
             ? t('securityPage.dlFeatPending', { ver: f.min_os_version })
             : t('securityPage.dlFeatActive');
         const subTxt = isPending
-            ? t('securityPage.dlFeatPendingMeta', { cur: st.os_version })
+            ? t('securityPage.dlFeatPendingMeta', { date: f.issued_at })
             : t('securityPage.dlFeatMeta', { ver: f.min_os_version, date: f.issued_at || '-' });
         return row(
-            `${escapeHtml(f.name)} <span class="tag" style="margin-left:6px">${escapeHtml(f.id)}</span>`,
+            escapeHtml(licenseFeatureLabel(f)),
             `<span class="${dotCls}">${escapeHtml(statusTxt)}</span>`,
             escapeHtml(subTxt)
         );
@@ -12972,7 +13057,7 @@ function renderDeviceLicenseSection() {
         <hr class="sep">
         <div class="acts wrap">
             <button type="button" class="btn" onclick="copyDeviceIdentityBlock()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('securityPage.dlCopyDeviceInfo')}</button>
-            <button type="button" class="btn primary" onclick="showLicenseImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.dlImportBtn')}</button>
+            <button type="button" class="btn primary" id="btn-import-tslic" onclick="showLicenseImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.dlImportBtn')}</button>
         </div>`;
 }
 
@@ -13023,7 +13108,7 @@ function showLicenseImportModal() {
     const prevEl = document.getElementById('lic-import-preview');
     const confirmBtn = document.getElementById('lic-confirm-btn');
     if (fileEl) fileEl.value = '';
-    if (contentEl) contentEl.value = '';
+    if (contentEl) { contentEl.value = ''; licenseFileContents.delete(contentEl); }
     if (statusEl) statusEl.textContent = t('common.noFileSelected');
     if (resEl) { resEl.classList.add('hidden'); resEl.textContent = ''; }
     if (prevEl) { prevEl.classList.add('hidden'); prevEl.innerHTML = ''; }
@@ -13034,7 +13119,9 @@ function showLicenseImportModal() {
 }
 
 function hideLicenseImportModal() {
-    if (document.getElementById('lic-import-content')?.readOnly) return;
+    const input=document.getElementById('lic-import-content');
+    if (input?.readOnly) return;
+    if (input) { input.value=''; licenseFileContents.delete(input); }
     ++_dlInputSeq;
     clearTimeout(_dlInputDebounce);
     const modal = document.getElementById('license-import-modal');
@@ -13045,7 +13132,7 @@ function hideLicenseImportModal() {
     }
 }
 
-function onLicenseInputChanged() {
+function onLicenseInputChanged(fromFile = false) {
     ++_dlInputSeq;
     const confirmBtn = document.getElementById('lic-confirm-btn');
     const resEl = document.getElementById('lic-import-result');
@@ -13054,9 +13141,15 @@ function onLicenseInputChanged() {
     clearTimeout(_dlInputDebounce);
     prevEl.classList.add('hidden');
     resEl.classList.add('hidden');
-    const raw = document.getElementById('lic-import-content').value;
+    const input = document.getElementById('lic-import-content');
+    if (!fromFile) {
+        licenseFileContents.delete(input);
+        document.getElementById('lic-import-file').value='';
+        document.getElementById('lic-import-file-status').textContent=t('common.noFileSelected');
+    }
+    const raw = licenseFileContents.get(input) ?? input.value;
     if (new TextEncoder().encode(raw).length > 8192) {
-        showLicenseError(dlText('文件不能超过 8 KB。', 'File exceeds 8 KB.'));
+        showLicenseError(secText('licenseSize'));
     } else if (raw.trim()) _dlInputDebounce = setTimeout(previewDeviceLicense, 220);
 }
 
@@ -13078,19 +13171,21 @@ async function readLicenseFileToModal(file) {
     const statusEl = document.getElementById('lic-import-file-status');
     if (statusEl) statusEl.textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024 * 10) / 10)} KB)`;
     content.value = '';
-    onLicenseInputChanged();
+    licenseFileContents.delete(content);
+    onLicenseInputChanged(true);
     const seq = _dlInputSeq;
     if (file.size > 8192) {
-        showLicenseError(dlText('文件不能超过 8 KB。', 'File exceeds 8 KB.'));
+        showLicenseError(secText('licenseSize'));
         return;
     }
     try {
         const text = await file.text();
         if (!content.isConnected || seq !== _dlInputSeq) return;
-        content.value = text;
-        onLicenseInputChanged();
+        if (!text.trim()) return showLicenseError(secText('licenseFileEmpty'));
+        licenseFileContents.set(content,text);
+        onLicenseInputChanged(true);
     } catch (e) {
-        if (content.isConnected && seq === _dlInputSeq) showLicenseError(e.message);
+        if (content.isConnected && seq === _dlInputSeq) showLicenseError(secText('licenseFileRead'));
     }
 }
 
@@ -13104,7 +13199,7 @@ function showLicenseError(message) {
 async function previewDeviceLicense() {
     const seq = _dlInputSeq;
     const input = document.getElementById('lic-import-content');
-    const raw = input.value;
+    const raw = licenseFileContents.get(input) ?? input.value;
     const resEl = document.getElementById('lic-import-result');
     const prevEl = document.getElementById('lic-import-preview');
     const confirmBtn = document.getElementById('lic-confirm-btn');
@@ -13118,16 +13213,14 @@ async function previewDeviceLicense() {
         if (!input.isConnected || seq !== _dlInputSeq) return;
         const { payload, test: isTest } = env;
         const isClaim = payload.binding_mode === 'claim_once';
-        let rowsHtml = row(
-            t('securityPage.dlSigValid', { keyId: '' }).replace(/\s*·\s*$/, ''),
-            `<span class="dl-dot-label ${isTest ? 'warn' : 'ok'}">${escapeHtml(env.key_id)}${isTest ? ' · ' + t('securityPage.dlSigTestTag') : ''}</span>`
-        );
-        rowsHtml += row(t('securityPage.dlFieldBinding'), isClaim ? dlText('老机一次性认领（导入后锁定本机身份）', 'One-time claim (locks this identity)') : escapeHtml(payload.device_binding));
+        let rowsHtml = row(t('securityPage.dlSigValid'),
+            `<span class="dl-dot-label ${isTest?'warn':'ok'}">${t(isTest?'securityPage.dlSigTestTag':'securityPage.dlVerified')}</span>`);
+        rowsHtml += row(t('securityPage.dlFieldBinding'), isClaim ? t('securityPage.dlClaim') : escapeHtml(payload.device_binding));
         if (payload.identity) {
             const id = payload.identity;
             const line = id.revision === env.current_revision ? t('securityPage.dlDiffOwned')
                 : id.operation === 'correct'
-                ? `${t('securityPage.dlDiffCorrect', { from: env.current_revision, to: id.revision })} · <span class="dl-diff-old mono">${escapeHtml(env.current_sn)}</span><span class="mono">${escapeHtml(id.sn)}</span>`
+                ? `${t('securityPage.dlDiffCorrect')} · <span class="dl-diff-old mono">${escapeHtml(env.current_sn)}</span><span class="mono">${escapeHtml(id.sn)}</span>`
                 : escapeHtml(t('securityPage.dlDiffRegister', { model: id.model_no, sn: id.sn }));
             rowsHtml += row(t('securityPage.dlDiffIdentity'), line);
         }
@@ -13138,7 +13231,7 @@ async function previewDeviceLicense() {
                     ? dlText(`最低系统版本降至 v${f.min_os_version}`, `Minimum OS lowered to v${f.min_os_version}`)
                     : change === 'add' ? t('securityPage.dlDiffAdd') : t('securityPage.dlDiffOwned');
                 return row(
-                    `${escapeHtml(f.name)} <span class="tag mono" style="margin-left:6px">${escapeHtml(f.id)}</span>`,
+                    escapeHtml(licenseFeatureLabel(f)),
                     `<span class="dl-dot-label ${change ? 'ok' : ''}">${escapeHtml(label)}</span>`
                 );
             }).join('');
@@ -13147,31 +13240,33 @@ async function previewDeviceLicense() {
         prevEl.classList.remove('hidden');
         confirmBtn.disabled = false;
     } catch (e) {
-        if (input.isConnected && seq === _dlInputSeq) showLicenseError(e.message);
+        if (input.isConnected && seq === _dlInputSeq) showLicenseError(e instanceof LicenseNotice ? e.message : secText('licensePreview'));
     }
 }
 
 async function confirmDeviceLicense() {
     const button = document.getElementById('lic-confirm-btn');
     if (button.disabled) return;
+    const session = activationSession;
     button.disabled = true;
     const input = document.getElementById('lic-import-content');
     const file = document.getElementById('lic-import-file');
     input.readOnly = file.disabled = true;
     try {
-        const { result } = await licenseRequest('import', input.value);
+        const { result } = await licenseRequest('import', licenseFileContents.get(input) ?? input.value);
         const message = result === 'TS_LIC_OK_ALREADY_OWNED' ? t('securityPage.dlDiffOwned')
             : result === 'TS_LIC_OK_PENDING_UPGRADE' ? dlText('已保存，部分功能需升级系统。', 'Saved. Some features require an OS upgrade.')
             : dlText('授权文件已导入。', 'License imported.');
         showToast(message, 'success');
     } catch (e) {
         button.disabled = false;
-        if (input.isConnected) showLicenseError(e.message);
+        if (input.isConnected) showLicenseError(e instanceof LicenseNotice ? e.message : secText('licenseImport'));
         return;
     } finally {
         input.readOnly = file.disabled = false;
     }
-    if (!input.isConnected) return;
+    if (!session || session !== activationSession) return;
+    if (!input.isConnected) return refreshActivationBanner();
     hideLicenseImportModal();
     await loadDeviceLicense();
 }
@@ -13184,7 +13279,6 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
     // 密钥列表
     const tbody = document.getElementById('keys-table-body');
     let allKeysHtml = '';
-    let sshKeys = [];
     
     // 1. 加载 SSH 密钥
     try {
@@ -13210,7 +13304,6 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
         }
         
         if (keys.data?.keys && keys.data.keys.length > 0) {
-            sshKeys = keys.data.keys;
             allKeysHtml += keys.data.keys.map(key => {
                 // 隐藏密钥显示别名，否则显示真实 ID
                 const displayId = (key.hidden && key.alias) ? key.alias : key.id;
@@ -13221,15 +13314,15 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
                     <div>
                         <span class="mono">${hiddenIcon}${escapeHtml(displayId)}</span>
                         ${key.alias && !key.hidden ? `<div class="t-note">${escapeHtml(key.alias)}</div>` : ''}
+                        <div class="t-note">SSH ${escapeHtml(key.type_desc || key.type)} · ${secText(key.exportable?'exportable':'localOnly')}</div>
                     </div>
-                    <div>${escapeHtml(key.type_desc || key.type)}</div>
-                    <div><span class="tag">SSH</span> ${(key.comment === 'use for control') ? t('securityPage.commentUseForControl') : (escapeHtml(key.comment) || '-')}</div>
-                    <div>${formatTimestamp(key.created)}</div>
-                    <div>${key.exportable ? t('common.yes') : t('common.no')}</div>
+                    <div>
+                        <div>${key.comment === 'use for control' ? t('securityPage.commentUseForControl') : escapeHtml(key.comment || '—')}</div>
+                        <div class="t-note">${formatTimestamp(key.created)}</div>
+                    </div>
                     <div class="act act-split">
                         <span class="btn-group sm">
                             <button class="btn sm" onclick="${configurationHandler('exportKey', key.id)}" ${key.has_pubkey ? '' : 'disabled'}><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.publicKey')}</button>
-                            <button class="btn sm" onclick="${configurationHandler('exportPrivateKey', key.id)}" ${key.exportable === false ? 'disabled' : ''} title="${key.exportable === false ? t('securityPage.cannotExportPrivateKey') : t('securityPage.exportPrivateKey')}"><svg class="i"><use href="#ri-key-line"/></svg>${t('securityPage.privateKey')}</button>
                             <button class="btn sm" onclick="${configurationHandler('showDeployKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.deployToServer')}"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.deploy')}</button>
                         </span>
                         <span class="btn-group sm">
@@ -13244,59 +13337,6 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
     } catch (e) {
         if (!pageCurrent()) return;
         console.error('加载 SSH 密钥失败:', e);
-    }
-    
-    // 2. 加载 HTTPS 密钥（来自 ts_cert）
-    try {
-        const certStatus = await api.certStatus();
-        if (!pageCurrent()) return;
-        console.log('HTTPS cert status:', certStatus);
-        
-        if (certStatus.code === 0) {
-            // 字段名是 has_private_key，不是 has_keypair
-            const hasKeypair = certStatus.data?.has_private_key;
-            const hasCert = certStatus.data?.has_certificate;
-            const certInfo = certStatus.data?.cert_info || {};
-            
-            if (hasKeypair) {
-                // 已有密钥对
-                const comment = hasCert ? `CN=${certInfo.subject_cn || 'unknown'}` : t('securityPage.noCertInstalled');
-                
-                allKeysHtml += `
-                <div class="tr cols-keys">
-                    <div><span class="mono">https</span></div>
-                    <div>ECDSA P-256</div>
-                    <div><span class="tag">HTTPS</span> ${escapeHtml(comment)}</div>
-                    <div>-</div>
-                    <div>${t('common.no')}</div>
-                    <div class="act act-split">
-                        <span class="btn-group sm">
-                            <button class="btn sm" onclick="showCertCSRModal()" title="${t('securityPage.generateCsrTitle')}"><svg class="i"><use href="#ri-file-text-line"/></svg>CSR</button>
-                            <button class="btn sm" onclick="showCertViewModal()" ${hasCert ? '' : 'disabled'} title="${t('securityPage.viewCert')}"><svg class="i"><use href="#ri-eye-line"/></svg>${t('securityPage.cert')}</button>
-                        </span>
-                        <button class="btn sm dg" onclick="deleteCertCredentials()" title="${t('securityPage.deleteHttpsKeyAndCert')}">${t('common.delete')}</button>
-                    </div>
-                </div>
-                `;
-            } else {
-                // 未生成密钥对，显示提示行
-                allKeysHtml += `
-                <div class="tr cols-keys">
-                    <div><span class="mono">https</span></div>
-                    <div>-</div>
-                    <div><span class="tag">HTTPS</span> <span class="t-note">${t('securityPage.noKeyGenerated')}</span></div>
-                    <div>-</div>
-                    <div>-</div>
-                    <div class="act">
-                        <button class="btn sm" onclick="showCertGenKeyModal()" title="${t('securityPage.generateHttpsKey')}"><svg class="i"><use href="#ri-key-line"/></svg>${t('securityPage.generateKey')}</button>
-                    </div>
-                </div>
-                `;
-            }
-        }
-    } catch (e) {
-        if (!pageCurrent()) return;
-        console.error('加载 HTTPS 密钥状态失败:', e);
     }
     
     // A failed or superseded SSH load must not erase the existing key table.
@@ -13315,13 +13355,6 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
     await refreshKnownHostsList();
     if (!pageCurrent()) return;
     
-    // HTTPS 证书状态
-    await refreshCertStatus();
-    if (!pageCurrent()) return;
-    
-    // Config Pack 状态
-    await refreshConfigPackStatus();
-    if (!pageCurrent()) return;
     return keyResult;
 }
 
@@ -13347,13 +13380,15 @@ async function loadSshHostsData() {
         hosts.forEach(h => { data[h.id] = h; });
         window._sshHostsData = data;
         sshHostsLoadError = null;
+        syncHostSummary();
         console.log('loadSshHostsData: loaded', Object.keys(window._sshHostsData).length, 'hosts');
         return true;
     } catch (e) {
         if (!pageCurrent()) return false;
         if (version !== sshHostsLoadVersion) return null;
         console.error('loadSshHostsData error:', e);
-        sshHostsLoadError = e;   // the list says why it is empty
+        sshHostsLoadError = e;
+        syncHostSummary();
         return false;
     }
 }
@@ -13380,16 +13415,12 @@ async function refreshSshHostsList() {
         
         tbody.innerHTML = hosts.map((h, idx) => `
             <div class="tr cols-hosts">
-                <div><span class="mono">${escapeHtml(h.id)}</span></div>
-                <div>${escapeHtml(h.host)}</div>
-                <div>${h.port}</div>
-                <div>${escapeHtml(h.username)}</div>
-                <div><span class="tag">${escapeHtml(h.keyid || 'default')}</span></div>
+                <div><span class="mono">${escapeHtml(h.id)}</span><div class="t-note">${escapeHtml(h.host)}:${escapeHtml(h.port)}</div></div>
+                <div>${escapeHtml(h.username)}<div class="t-note">${h.auth_type==='password'?secText('loginPassword'):secText('loginKey',{key:escapeHtml(h.keyid||'default')})}</div></div>
                 <div class="act act-split">
                     <span class="btn-group sm">
                         <button class="btn sm" onclick="${configurationHandler('editSshHost', h.id)}">${t('common.edit')}</button>
                         <button class="btn sm" onclick="testSshHostByIndex(${idx})" title="${t('securityPage.testConnection')}">${t('common.test')}</button>
-                        <button class="btn sm" onclick="${configurationHandler('exportSshHost', h.id)}" title="${t('securityPage.exportAsTscfg')}">${t('common.export')}</button>
                     </span>
                     <span class="btn-group sm">
                         <button class="btn sm dg" onclick="revokeKeyFromHost(${idx})" title="${t('securityPage.revokePubkey')}">${t('securityPage.revoke')}</button>
@@ -13411,6 +13442,10 @@ async function refreshSshHostsList() {
 /**
  * 刷新已知主机指纹列表
  */
+function shortFingerprint(value) {
+    const raw=String(value || '').replace(/^SHA256:/i,'');
+    return escapeHtml(raw ? raw.slice(0,10)+(raw.length>10?'…':'') : '—');
+}
 async function refreshKnownHostsList() {
     const pageCurrent = capturePageValidity();
     const tbody = document.getElementById('known-hosts-table-body');
@@ -13426,21 +13461,21 @@ async function refreshKnownHostsList() {
         const hosts = result.data?.hosts || [];
         
         if (hosts.length === 0) {
+            window._knownHostsList=[];
+            syncHostSummary();
             tbody.innerHTML = `<div class="tr table-message" style="color:var(--ink-3)">${t('securityPage.noKnownHostFingerprints')}</div>`;
             return;
         }
         
         // 存储已知主机列表
         window._knownHostsList = hosts;
+        syncHostSummary();
         
         tbody.innerHTML = hosts.map((h, idx) => `
             <div class="tr cols-known">
-                <div><span class="mono">${escapeHtml(h.host)}</span></div>
-                <div>${h.port}</div>
-                <div><span class="tag">${escapeHtml(h.type)}</span></div>
-                <div><span class="mono">${escapeHtml(h.fingerprint.substring(0, 32))}...</span></div>
-                <div>${formatTimestamp(h.added)}</div>
-                <div class="act" style="justify-content:flex-start">
+                <div><span class="mono">${escapeHtml(h.host)}:${escapeHtml(h.port)}</span><div class="t-note">${escapeHtml(h.type)}</div></div>
+                <div><span class="mono">${shortFingerprint(h.fingerprint)}</span><div class="t-note">${formatTimestamp(h.added)}</div></div>
+                <div class="act">
                     <button class="btn sm" onclick="showFullFingerprint(${idx})" title="${t('securityPage.viewFullFingerprint')}">${t('common.view')}</button>
                     <button class="btn sm dg" onclick="removeKnownHost(${idx})" title="${t('securityPage.deleteFingerprint')}">${t('common.delete')}</button>
                 </div>
@@ -13574,127 +13609,6 @@ async function testSshHostByIndex(index) {
 }
 
 /**
- * 导出 SSH 主机配置为 .tscfg 文件
- * 开发机：显示模态框输入目标证书
- * 非开发机：使用设备证书自加密
- */
-async function exportSshHost(hostId) {
-    // 确保已加载设备类型信息
-    if (!window._configPackStatus) {
-        try {
-            const result = await api.configPackInfo();
-            window._configPackStatus = result.data;
-        } catch (e) {
-            console.warn('无法获取设备类型信息，使用默认导出', e);
-        }
-    }
-    
-    // 检查设备类型
-    const canExport = window._configPackStatus?.can_export;
-    
-    if (canExport) {
-        // 开发机：显示模态框让用户输入目标证书
-        showExportSshHostModal(hostId);
-    } else {
-        // 非开发机：直接使用设备证书加密
-        await doExportSshHost(hostId, null);
-    }
-}
-
-/**
- * 显示导出 SSH 主机模态框（开发机专用）
- */
-function showExportSshHostModal(hostId) {
-    let modal = document.getElementById('export-ssh-host-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'export-ssh-host-modal';
-        modal.className = 'modal';
-        document.body.appendChild(modal);
-    }
-    
-    modal.innerHTML = exportSheet('ssh-host', t('securityPage.exportSshHostTitle'), t('securityPage.exportSshHostDesc', {hostId: escapeHtml(hostId)}), t('securityPage.exportSshHostCertHint'), 'hideExportSshHostModal', 'doExportSshHostFromModal');
-    
-    modal.dataset.exportId = hostId;
-    modal.classList.remove('hidden');
-}
-
-function hideExportSshHostModal() {
-    const modal = document.getElementById('export-ssh-host-modal');
-    if (modal) modal.classList.add('hidden');
-}
-
-async function doExportSshHostFromModal(hostId) {
-    const certText = document.getElementById('export-ssh-host-cert').value.trim();
-    const resultBox = document.getElementById('export-ssh-host-result');
-    const exportBtn = document.getElementById('export-ssh-host-btn');
-    
-    resultBox.classList.remove('hidden', 'success', 'error');
-    resultBox.textContent = typeof t === 'function' ? t('securityPage.generatingPack') : 'Generating config pack...';
-    exportBtn.disabled = true;
-    
-    try {
-        await doExportSshHost(hostId, certText || null);
-        resultBox.className = 'result-box success';
-        resultBox.textContent = typeof t === 'function' ? t('toast.exportSuccess') : 'Export successful!';
-        setTimeout(() => hideExportSshHostModal(), 1000);
-    } catch (e) {
-        packBox(resultBox, { op: 'pack.export', params: { kind: t('failure.kinds.sshHost'), name: hostId, file: '' }, error: e, endpoint: 'ssh.hosts.export', write: false });
-    } finally {
-        exportBtn.disabled = false;
-    }
-}
-
-/**
- * 执行导出 SSH 主机
- * @param {string} hostId - 主机 ID
- * @param {string|null} recipientCert - 目标证书（null 使用设备证书）
- */
-async function doExportSshHost(hostId, recipientCert) {
-    const params = { id: hostId };
-    if (recipientCert) {
-        params.recipient_cert = recipientCert;
-    }
-    
-    const result = await api.call('ssh.hosts.export', params, 'POST');
-    
-    if (result.code !== 0) throw new ApiOperationError(result, 'ssh.hosts.export');
-    
-    const data = result.data;
-    if (!data?.tscfg) throw new ApiOperationError({}, 'ssh.hosts.export', {kind: 'format'});
-    
-    // 下载文件
-    const blob = new Blob([data.tscfg], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = data.filename || `${hostId}.tscfg`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    
-    showToast(typeof t === 'function' ? t('toast.hostConfigExported', { filename: data.filename }) : '已导出主机配置: ' + data.filename, 'success');
-}
-
-/**
- * 显示导入 SSH 主机配置弹窗
- */
-function showImportSshHostModal() { showConfigurationImport('ssh-host'); }
-
-function hideImportSshHostModal() { hideConfigurationImport('ssh-host'); }
-
-/**
- * 预览 SSH 主机导入内容
- */
-async function previewSshHostImport() { return previewConfigurationImport('ssh-host'); }
-
-/**
- * 确认导入 SSH 主机
- */
-async function confirmSshHostImport() { return confirmConfigurationImport('ssh-host'); }
-
-/**
  * 通过索引移除主机记录
  */
 async function removeHostByIndex(index) {
@@ -13763,9 +13677,9 @@ async function doRevokeFromHost() {
         } else if (result.data?.found === false) {
             box.className = 'result-box';box.textContent = t('securityPage.keyNotFoundOnServer');
             button.textContent = configText('deleteLocalHost');button.onclick = openDelete;
-        } else packBox(box, {op: 'key.revoke', params, result, endpoint: 'ssh.revoke'});
+        } else showKeyFailure(box, {op: 'key.revoke', params, result, endpoint: 'ssh.revoke'});
     } catch (error) {
-        if (context.current()) packBox(box, {op: 'key.revoke', params, error, endpoint: 'ssh.revoke', write: true});
+        if (context.current()) showKeyFailure(box, {op: 'key.revoke', params, error, endpoint: 'ssh.revoke', write: true});
     } finally {context.busy = false;if (context.current()) button.disabled = false;}
 }
 
@@ -13869,24 +13783,6 @@ async function exportKey(id) {
     }
 }
 
-async function exportPrivateKey(id) {
-    // 安全确认
-    if (!await confirmAction(typeof t === 'function' ? t('ui.confirmExportPrivateKey', { id }) : `安全警告\n\n您正在导出私钥 "${id}"。\n\n私钥是高度敏感的安全凭证，请确保：\n• 不要在公共网络传输\n• 不要分享给他人\n• 安全存储在本地\n\n确定要继续吗？`, { primary: t('ui.exportAnyway'), tone: 'danger' })) {
-        return;
-    }
-    
-    try {
-        const result = await api.keyExportPrivate(id);
-        if (result.data?.private_key) {
-            showPrivkeyModal(id, result.data.private_key, result.data.type, result.data.comment);
-        } else {
-            reportFailure({ op: 'key.exportPrivate', params: { name: id }, result, token: result.code === 0 ? 'invalid_response' : undefined, endpoint: 'key.exportPrivate', write: false });
-        }
-    } catch (e) {
-        reportFailure({ op: 'key.exportPrivate', params: { name: id }, error: e, endpoint: 'key.exportPrivate', write: false });
-    }
-}
-
 function showPubkeyModal(id, pubkey, type, comment) {
     // 创建临时弹窗
     let modal = document.getElementById('pubkey-modal');
@@ -13906,28 +13802,6 @@ function showPubkeyModal(id, pubkey, type, comment) {
 
 function closePubkeyModal() {
     const modal = document.getElementById('pubkey-modal');
-    if (modal) modal.classList.add('hidden');
-}
-
-function showPrivkeyModal(id, privkey, type, comment) {
-    // 创建临时弹窗
-    let modal = document.getElementById('privkey-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'privkey-modal';
-        modal.className = 'modal';
-        document.body.appendChild(modal);
-    }
-    
-    modal.innerHTML = sheet(560, `${t('securityPage.privkeyExport')} - ${escapeHtml(id)}`,
-        `<div class="warnrow" style="margin:0 0 10px"><svg class="i"><use href="#ri-alert-line"/></svg><span><strong>${t('securityPage.securityWarning')}</strong>: ${t('securityPage.privkeyWarning')}</span></div><div class="t-note" style="margin-bottom:10px">${t('securityPage.keyTypeLabel')}: ${escapeHtml(type)}${comment ? ' | ' + t('securityPage.commentLabel') + ': ' + escapeHtml(comment) : ''}</div><textarea class="field mono" id="privkey-content" readonly style="height:200px" title="${escapeHtml(t('securityPage.privkeyHint', {id}))}">${escapeHtml(privkey)}</textarea>`,
-        `<button class="btn lg" onclick="copyPrivkey()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('common.copyToClipboard')}</button><button class="btn lg" onclick="${configurationHandler('downloadPrivkey', id)}"><svg class="i"><use href="#ri-download-line"/></svg>${t('files.downloadFile')}</button><button class="btn lg primary" onclick="closePrivkeyModal()">${t('common.close')}</button>`);
-    
-    modal.classList.remove('hidden');
-}
-
-function closePrivkeyModal() {
-    const modal = document.getElementById('privkey-modal');
     if (modal) modal.classList.add('hidden');
 }
 
@@ -13955,33 +13829,6 @@ function downloadPubkey(id) {
         a.click();
         document.body.removeChild(a);
         showToast(typeof t === 'function' ? t('toast.downloadedPublicKey', { id }) : `已下载 ${id}.pub`, 'success');
-    }
-}
-
-async function copyPrivkey() {
-    const textarea = document.getElementById('privkey-content');
-    if (textarea) {
-        try {
-            await copyTextToClipboard(textarea.value);
-            showToast((typeof t === 'function' ? t('toast.copied') : '已复制到剪贴板'), 'success');
-        } catch (e) {
-            reportCopyFailure(e);
-        }
-    }
-}
-
-function downloadPrivkey(id) {
-    const textarea = document.getElementById('privkey-content');
-    if (textarea) {
-        // 使用 Data URL 避免 HTTP 安全警告
-        const dataUrl = 'data:text/plain;charset=utf-8,' + encodeURIComponent(textarea.value);
-        const a = document.createElement('a');
-        a.href = dataUrl;
-        a.download = id;  // 私钥文件不带扩展名
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        showToast(typeof t === 'function' ? t('toast.downloadedPrivateKey', { id }) : `已下载 ${id}`, 'success');
     }
 }
 
@@ -14044,7 +13891,7 @@ async function deployKey() {
         if(!refreshed){box.appendChild(document.createTextNode('\n'+t('promptRepair.deployedHostsRefreshFailed')));tone='warning';}
         box.classList.add(tone);showToast(registered?summary:box.innerText,tone,6000);
     } catch(error){
-        if(context.current())packBox(box,{op:'key.deploy',params:{host:`${user}@${host}:${port}`,key:keyId,user,port},error,endpoint:'ssh.copyid',write:true});
+        if(context.current())showKeyFailure(box,{op:'key.deploy',params:{host:`${user}@${host}:${port}`,key:keyId,user,port},error,endpoint:'ssh.copyid',write:true});
     } finally {
         context.busy=false;if(context.current())button.disabled=context.remoteDeployed||!context.version;
     }
@@ -14075,12 +13922,12 @@ function hideRevokeKeyModal() {
 
 async function revokeKey() {
     if (!currentRevokeKeyId) return;
-    
+
     const host = document.getElementById('revoke-host').value.trim();
     const user = document.getElementById('revoke-user').value.trim();
     const port = parseInt(document.getElementById('revoke-port').value) || 22;
     const password = document.getElementById('revoke-password').value;
-    
+
     if (!host || !user || !password) {
         if (!host) fieldError('revoke-host', t('toast.fillServerHost'));
         else if (!user) fieldError('revoke-user', t('toast.fillServerUser'));
@@ -14090,16 +13937,16 @@ async function revokeKey() {
     
     const resultBox = document.getElementById('revoke-result');
     const revokeBtn = document.getElementById('revoke-btn');
-    
+
     resultBox.classList.remove('hidden', 'success', 'error');
     resultBox.textContent = typeof t === 'function' ? t('securityPage.revokingKey') : '正在撤销密钥...';
     revokeBtn.disabled = true;
-    
+
     try {
         // 调用 ssh.revoke API（与 CLI 逻辑一致）
         const revokeKeyId = currentRevokeKeyId;
         const result = requireApiSuccess(await api.sshRevoke(host, user, password, revokeKeyId, port), 'ssh.revoke');
-        
+
         if (result.data?.revoked === true) {
             resultBox.textContent = typeof t === 'function' ? t('sshPage.revokeSuccess', { target: `${user}@${host}`, count: result.data.removed_count || 1 }) : `撤销成功！已从 ${user}@${host} 移除 ${result.data.removed_count || 1} 个匹配的公钥`;
             resultBox.classList.add('success');
@@ -14109,798 +13956,12 @@ async function revokeKey() {
             resultBox.classList.add('warning');
             showToast((typeof t === 'function' ? t('toast.publicKeyNotFound') : '公钥未找到'), 'warning');
         } else {
-            packBox(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: revokeKeyId, user, port }, token: 'invalid_response', endpoint: 'ssh.revoke' });
+            showKeyFailure(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: revokeKeyId, user, port }, token: 'invalid_response', endpoint: 'ssh.revoke' });
         }
     } catch (e) {
-        packBox(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: currentRevokeKeyId, user, port }, error: e, endpoint: 'ssh.revoke', write: true });
+        showKeyFailure(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: currentRevokeKeyId, user, port }, error: e, endpoint: 'ssh.revoke', write: true });
     } finally {
         revokeBtn.disabled = false;
-    }
-}
-
-// =========================================================================
-//                  Config Pack Management
-// =========================================================================
-
-/**
- * 刷新配置包状态卡片
- */
-async function refreshConfigPackStatus() {
-    const pageCurrent = capturePageValidity();
-    const statusIcon = document.getElementById('pack-status-icon');
-    const statusText = document.getElementById('pack-status-text');
-    const deviceTypeBadge = document.getElementById('pack-device-type-badge');
-    const infoDetails = document.getElementById('pack-info-details');
-    const btnExport = document.getElementById('btn-pack-export');
-    
-    if (!statusIcon) return; // 不在安全页面
-    
-    try {
-        const result = await api.configPackInfo();
-        if (!pageCurrent()) return;
-        const data = result.data;
-        
-        if (!data) throw new Error(t('promptRepair.noResponse'));
-        
-        // 存储状态供弹窗使用
-        window._configPackStatus = data;
-        
-        // 更新状态
-        const canExport = data.can_export;
-        const deviceType = data.device_type;
-        
-        statusIcon.textContent = '';
-        statusText.textContent = canExport ? (typeof t === 'function' ? t('securityPage.developerDevice') : 'Developer 设备') : (typeof t === 'function' ? t('securityPage.normalDevice') : 'Device 设备');
-        
-        // 设备类型徽章
-        deviceTypeBadge.style.display = 'inline-block';
-        deviceTypeBadge.textContent = deviceType;
-        deviceTypeBadge.className = 'tag';
-        
-        // 显示详细信息
-        infoDetails.style.display = 'block';
-        document.getElementById('pack-device-type').textContent = deviceType;
-        document.getElementById('pack-cert-cn').textContent = data.cert_cn || '-';
-        document.getElementById('pack-cert-fp').textContent = data.cert_fingerprint 
-            ? data.cert_fingerprint.substring(0, 32) + '...' 
-            : '-';
-        document.getElementById('pack-version').textContent = data.pack_version || '-';
-        
-        // 导出按钮只对 Developer 设备启用
-        if (btnExport) {
-            btnExport.disabled = !canExport;
-            btnExport.title = canExport ? '' : (typeof t === 'function' ? t('securityPage.onlyDeveloperCanExport') : '仅 Developer 设备可导出配置包');
-        }
-        
-    } catch (e) {
-        if (!pageCurrent()) return;
-        console.error('Refresh config pack status error:', e);
-        statusIcon.textContent = '';
-        statusText.textContent = failureText({ op: 'pack.status', error: e, endpoint: 'config.pack.status', write: false });
-        if (deviceTypeBadge) deviceTypeBadge.style.display = 'none';
-        if (infoDetails) infoDetails.style.display = 'none';
-    }
-}
-
-// 配置包：导出设备证书弹窗
-function showConfigPackExportCertModal() {
-    document.getElementById('pack-export-cert-modal').classList.remove('hidden');
-    loadConfigPackCert();
-}
-
-function hideConfigPackExportCertModal() {
-    document.getElementById('pack-export-cert-modal').classList.add('hidden');
-}
-
-async function loadConfigPackCert() {
-    const loading = document.getElementById('pack-export-cert-loading');
-    const content = document.getElementById('pack-export-cert-content');
-    
-    loading.style.display = 'block';
-    content.classList.add('hidden');
-    
-    try {
-        const result = await api.configPackExportCert();
-        requireApiSuccess(result, 'config.pack.export_cert');
-        
-        const data = result.data;
-        document.getElementById('pack-cert-fingerprint').value = data.fingerprint || '';
-        document.getElementById('pack-cert-cn-display').value = data.cn || '';
-        document.getElementById('pack-cert-pem').value = data.certificate || '';
-        
-        loading.style.display = 'none';
-        content.classList.remove('hidden');
-    } catch (e) {
-        loading.textContent = failureText({ op: 'pack.certload', error: e, endpoint: 'config.pack.export_cert', write: false });
-    }
-}
-
-async function copyPackCertToClipboard() {
-    const pem = document.getElementById('pack-cert-pem').value;
-    try {
-        await copyTextToClipboard(pem);
-        showToast(typeof t === 'function' ? t('toast.certCopied') : '证书已复制到剪贴板', 'success');
-    } catch (e) {
-        reportCopyFailure(e);
-    }
-}
-
-// 配置包：导入弹窗
-function showConfigPackImportModal() {
-    document.getElementById('pack-import-modal').classList.remove('hidden');
-    document.getElementById('pack-import-file').value = '';
-    document.getElementById('pack-import-content').value = '';
-    document.getElementById('pack-import-result').classList.add('hidden');
-    document.getElementById('pack-import-preview').classList.add('hidden');
-    const statusEl = document.getElementById('pack-import-file-status');
-    if (statusEl) statusEl.textContent = typeof t === 'function' ? t('common.noFileSelected') : '未选择任何文件';
-}
-
-function hideConfigPackImportModal() {
-    document.getElementById('pack-import-modal').classList.add('hidden');
-}
-
-function handlePackFileSelect(event) {
-    const file = event.target.files[0];
-    const statusEl = document.getElementById('pack-import-file-status');
-    if (statusEl) statusEl.textContent = file ? file.name : (typeof t === 'function' ? t('common.noFileSelected') : '未选择任何文件');
-    if (!file) return;
-    
-    const reader = new FileReader();
-    reader.onload = (e) => {
-        document.getElementById('pack-import-content').value = e.target.result;
-    };
-    reader.readAsText(file);
-}
-
-async function verifyConfigPack() {
-    const content = document.getElementById('pack-import-content').value.trim();
-    const resultBox = document.getElementById('pack-import-result');
-    const preview = document.getElementById('pack-import-preview');
-    
-    if (!content) {
-        resultBox.className = 'result-box error';
-        resultBox.textContent = typeof t === 'function' ? t('pkiPage.uploadOrPasteContent') : '请上传文件或粘贴配置包内容';
-        resultBox.classList.remove('hidden');
-        return;
-    }
-    
-    resultBox.className = 'result-box';
-    resultBox.textContent = typeof t === 'function' ? t('pkiPage.verifying') : '验证中...';
-    resultBox.classList.remove('hidden');
-    preview.classList.add('hidden');
-    
-    try {
-        const result = await api.configPackVerify(content);
-        requireApiSuccess(result, 'config.pack.verify');
-        
-        const data = result.data;
-        if (data.valid) {
-            resultBox.className = 'result-box success';
-            resultBox.innerHTML = typeof t === 'function' ? t('ssh.signatureVerified') : '签名验证通过';
-            
-            // 显示签名信息
-            if (data.signature) {
-                const sig = data.signature;
-                document.getElementById('pack-preview-content').innerHTML = grp(
-                    row(t('ssh.signer'), escapeHtml(sig.signer_cn || '-')) +
-                    row(t('promptRepair.organization'), escapeHtml(sig.signer_ou || '-')) +
-                    row(t('securityPage.officialSignature'), sig.is_official ? t('common.yes') : t('common.no')) +
-                    row(t('securityPage.signedAt'), sig.signed_at ? formatTimestamp(sig.signed_at) : '-'));
-                preview.classList.remove('hidden');
-            }
-        } else {
-            resultBox.className = 'result-box error';
-            packBox(resultBox, { op: 'pack.check', token: data.reason || 'pack_verify_failed', result: { code: 7, message: data.result_message }, endpoint: 'config.pack.verify', write: false });
-        }
-    } catch (e) {
-        resultBox.className = 'result-box error';
-        packBox(resultBox, { op: 'pack.check', error: e, endpoint: 'config.pack.verify', write: false });
-    }
-}
-
-async function importConfigPack() {
-    const content = document.getElementById('pack-import-content').value.trim();
-    const resultBox = document.getElementById('pack-import-result');
-    const preview = document.getElementById('pack-import-preview');
-    
-    if (!content) {
-        resultBox.className = 'result-box error';
-        resultBox.textContent = typeof t === 'function' ? t('pkiPage.uploadOrPasteContent') : '请上传文件或粘贴配置包内容';
-        resultBox.classList.remove('hidden');
-        return;
-    }
-    
-    resultBox.className = 'result-box';
-    resultBox.textContent = typeof t === 'function' ? t('pkiPage.importing') : '导入中...';
-    resultBox.classList.remove('hidden');
-    
-    try {
-        const result = await api.configPackImport(content, null, false);
-        requireApiSuccess(result, 'config.pack.import');
-        
-        const data = result.data;
-        resultBox.className = 'result-box success';
-        resultBox.innerHTML = `${typeof t === 'function' ? t('toast.configPackImported') : 'Config pack imported'}<br><small>${typeof t === 'function' ? t('securityPage.savedTo') : 'Saved to'}: ${data.saved_path || '-'}</small>`;
-        
-        // 显示详细信息（无解密内容）
-        const sig = data.signature || {};
-        const yesStr = typeof t === 'function' ? t('common.yes') : 'Yes';
-        const noStr = typeof t === 'function' ? t('common.no') : 'No';
-        document.getElementById('pack-preview-content').innerHTML = grp(
-            row(t('securityPage.configName'), escapeHtml(data.name || '-')) +
-            row(t('common.description'), escapeHtml(data.description || '-')) +
-            row(t('securityPage.targetDevice'), escapeHtml(data.target_device || '-')) +
-            row(t('securityPage.createdAt'), data.created_at ? formatTimestamp(data.created_at) : '-') +
-            row(t('securityPage.signer'), `${escapeHtml(sig.signer_cn || '-')} (${escapeHtml(sig.signer_ou || '-')})`) +
-            row(t('securityPage.signedAt'), sig.signed_at ? formatTimestamp(sig.signed_at) : '-') +
-            row(t('securityPage.officialSignature'), sig.is_official ? yesStr : noStr) +
-            row(t('securityPage.savePath'), escapeHtml(data.saved_path || '-'))) +
-            '<div class="t-note" style="margin-top:8px">' + t('securityPage.packEncryptedHint') + '</div>';
-        preview.classList.remove('hidden');
-        
-    } catch (e) {
-        resultBox.className = 'result-box error';
-        packBox(resultBox, { op: 'pack.importtext', error: e, endpoint: 'config.pack.import', write: true });
-    }
-}
-
-/**
- * 显示配置包应用确认对话框
- * 当通过文件管理上传 .tscfg 文件并验证成功后调用
- */
-function showConfigPackApplyConfirm(path, packInfo, verificationCurrent = () => true) {
-    if (packInfo?.valid !== true) { showToast(t('promptRepair.packInvalid'), 'error'); return; }
-    if (!i18n.complete('securityPage.configPackSavedApplyNow')) return;
-    closeConfigPackApplyConfirm();
-    const sig = packInfo.signature || {};
-    const signerInfo = sig.signer_cn ? `${sig.signer_cn}${sig.is_official ? t('promptRepair.officialSuffix') : ''}` : t('common.unknown');
-    
-    // 创建确认对话框
-    const dialog = document.createElement('div');
-    dialog.className = 'modal';
-    dialog.id = 'config-pack-apply-confirm';
-    dialog.innerHTML = sheet(420, t('securityPage.configPackUploaded'),
-        `<div style="margin-bottom:12px"><span class="state ok">${t('securityPage.verifySuccess')}</span></div>` +
-        grp(row(t('securityPage.fileName'), `<span class="mono">${escapeHtml(path.split('/').pop())}</span>`) +
-            row(t('securityPage.signer'), escapeHtml(signerInfo) + (sig.is_official ? ` <span class="state ok">${t('securityPage.officialSignature')}</span>` : ''))) +
-        `<div class="t-body" style="color:var(--ink-2);margin-top:12px">${t('securityPage.configPackSavedApplyNow')}</div>`,
-        `<button class="btn lg" onclick="closeConfigPackApplyConfirm()">${t('securityPage.applyLater')}</button><button class="btn lg primary" id="config-pack-apply-button">${t('securityPage.applyNow')}</button>`);
-    
-    document.body.appendChild(dialog);
-    dialog.verificationCurrent = verificationCurrent;
-    document.getElementById('config-pack-apply-button').onclick = () => applyConfigPackFromPath(path);
-}
-
-function closeConfigPackApplyConfirm() {
-    const dialog = document.getElementById('config-pack-apply-confirm');
-    if (dialog) {
-        dialog.remove();
-    }
-}
-
-/**
- * 应用指定路径的配置包
- */
-let configPackAttempt = 0;
-async function applyConfigPackFromPath(path) {
-    const dialog = document.getElementById('config-pack-apply-confirm');
-    const button = document.getElementById('config-pack-apply-button');
-    if (button?.disabled || !i18n.complete('securityPage.configPackSavedApplyNow')) return;
-    if (dialog?.verificationCurrent && !dialog.verificationCurrent()) {
-        showToast(t('promptRepair.packRevalidate'), 'warning'); return;
-    }
-    const attempt = ++configPackAttempt;
-    const current = () => attempt === configPackAttempt && document.getElementById('config-pack-apply-confirm') === dialog;
-    if (button) button.disabled = true;
-    // Keep a per-task result outside the modal, including after the modal is closed.
-    let results = document.getElementById('config-pack-task-results');
-    if (!results) {
-        results = document.createElement('div'); results.id = 'config-pack-task-results';
-        results.setAttribute('role', 'status');
-        const heading = document.createElement('h3'); heading.textContent = t('promptRepair.taskResults');
-        results.appendChild(heading); document.querySelector('main').appendChild(results);
-    }
-    const row = document.createElement('div'); results.appendChild(row);
-    const record = message => { row.textContent = t('promptRepair.taskAttempt', {path, attempt}) + ' — ' + message; };
-    record(t('toast.applyingConfig'));
-    showToast(path + ': ' + t('toast.applyingConfig'), 'info', 3000, {isCurrent: current});
-    try {
-        const result = requireApiSuccess(await api.call('config.pack.apply', { path }, 'POST'), 'config.pack.apply');
-        const data = result.data;
-        if (data?.success !== true) throw Object.assign(new ApiOperationError({ code: 7, message: data?.result_message }, 'config.pack.apply'), { failureToken: data?.reason || 'pack_verify_failed' });
-        const message = t('promptRepair.packApplied') + (data.applied_modules?.length ? '\n' + t('promptRepair.details', {detail: data.applied_modules.join(', ')}) : '');
-        record(message);
-        if (current()) {
-            showToast(path + ': ' + message, 'success', 5000, {isCurrent: current});
-            dialog?.remove();
-        }
-    } catch (e) {
-        const message = failureText({ op: 'pack.apply', error: e, endpoint: 'config.pack.apply', write: true });
-        record(message);
-        if (current()) showToast(path + ': ' + message, 'error', 8000, {isCurrent: current});
-    } finally {
-        if (current() && button) button.disabled = false;
-    }
-}
-
-// 配置包导出：文件浏览器状态
-let packExportCurrentPath = '/sdcard/config';
-let packExportSelectedFile = null;
-let packExportFileContent = null;
-let packExportSelectedFiles = new Map();  // Map<fullPath, {name, content, status}>
-let packExportBrowseRequest = null;
-let packExportCurrentEntries = [];  // 当前目录的条目缓存
-
-// 配置包：导出弹窗（仅 Developer）
-function showConfigPackExportModal() {
-    if (!window._configPackStatus?.can_export) {
-        showToast(typeof t === 'function' ? t('securityPage.onlyDeveloperCanExport') : 'Only Developer devices can export config packs', 'error');
-        return;
-    }
-    document.getElementById('pack-export-modal').classList.remove('hidden');
-    document.getElementById('pack-export-name').value = '';
-    document.getElementById('pack-export-desc').value = '';
-    document.getElementById('pack-export-recipient-cert').value = '';
-    document.getElementById('pack-export-result').classList.add('hidden');
-    document.getElementById('pack-export-selected').style.display = 'none';
-    document.getElementById('btn-pack-export-generate').disabled = true;
-    
-    // 重置文件选择状态
-    packExportSelectedFile = null;
-    packExportFileContent = null;
-    packExportSelectedFiles = new Map();
-    packExportCurrentEntries = [];
-    packExportCurrentPath = '/sdcard/config';
-    document.getElementById('pack-export-browse-path').value = packExportCurrentPath;
-    
-    // 加载文件列表
-    packExportBrowseRefresh();
-}
-
-function hideConfigPackExportModal() {
-    document.getElementById('pack-export-modal').classList.add('hidden');
-    packExportSelectedFiles = new Map();
-    packExportBrowseRequest = null;
-    // 重置按钮状态
-    document.getElementById('btn-pack-copy').style.display = 'none';
-    document.getElementById('btn-pack-download').style.display = 'none';
-    document.getElementById('pack-export-saved-path').style.display = 'none';
-}
-
-// 文件浏览器：刷新当前目录
-async function packExportBrowseRefresh() {
-    const fileList = document.getElementById('pack-export-file-list');
-    packExportCurrentEntries = [];
-    const request = packExportBrowseRequest = {};
-    const path = packExportCurrentPath;
-    const selection = packExportSelectedFiles;
-    const pageCurrent = capturePageValidity();
-    const current = () => pageCurrent() && packExportBrowseRequest === request &&
-        packExportSelectedFiles === selection && !document.getElementById('pack-export-modal').classList.contains('hidden');
-    fileList.innerHTML = '<div class="row"><div class="rl t-note">' + t('common.loading') + '</div></div>';
-    
-    try {
-        const result = await api.storageList(path);
-        if (!current()) return;
-        requireApiSuccess(result, 'storage.list');
-        
-        const entries = result.data?.entries || [];
-        
-        // 排序：目录在前，然后按名称排序
-        entries.sort((a, b) => {
-            if (a.type === 'dir' && b.type !== 'dir') return -1;
-            if (a.type !== 'dir' && b.type === 'dir') return 1;
-            return a.name.localeCompare(b.name);
-        });
-        
-        // 只显示 .json 文件和目录
-        const filteredEntries = entries.filter(e => 
-            e.type === 'dir' || e.name.endsWith('.json')
-        );
-        
-        // 缓存当前目录条目
-        packExportCurrentEntries = filteredEntries;
-        
-        if (filteredEntries.length === 0) {
-            fileList.innerHTML = '<div class="row"><div class="rl t-note">' + t('pkiPage.noConfigFiles') + '</div></div>';
-            return;
-        }
-        
-        let html = '';
-        for (const entry of filteredEntries) {
-            const fullPath = path + '/' + entry.name;
-            const isSelected = packExportSelectedFiles.has(fullPath);
-            // 转义文件名中的特殊字符
-            const safeName = escapeHtml(entry.name);
-            
-            if (entry.type === 'dir') {
-                // 目录：点击进入，无复选框
-                html += `<div class="row" style="cursor:pointer" data-name="${safeName}" onclick="packExportBrowseInto(this.dataset.name)"><div class="rl"><span style="display:flex;gap:10px;align-items:center"><svg class="i"><use href="#ri-folder-line"/></svg>${escapeHtml(entry.name)}</span></div><div class="rc"></div></div>`;
-            } else {
-                const checkboxId = 'pack-export-cb-' + filteredEntries.indexOf(entry);
-                html += `<div class="row"><div class="rl"><label style="display:flex;gap:10px;align-items:center" for="${checkboxId}"><input type="checkbox" id="${checkboxId}" ${isSelected ? 'checked' : ''} data-name="${safeName}" onclick="packExportToggleFile(this.dataset.name, this.checked)">${escapeHtml(entry.name)}</label></div><div class="rc"><span class="t-note num">${formatFileSize(entry.size)}</span></div></div>`;
-            }
-        }
-        fileList.innerHTML = html;
-        
-        // 更新选择状态显示
-        packExportUpdateSelectedDisplay();
-        
-    } catch (e) {
-        if (!current()) return;
-        fileList.innerHTML = `<div class="row"><div class="rl"><span class="state bad">${failureNote({ op: 'file.list', error: e, write: false })}</span></div></div>`;
-    }
-}
-
-// 文件浏览器：进入子目录
-function packExportBrowseInto(dirName) {
-    packExportCurrentPath = packExportCurrentPath + '/' + dirName;
-    document.getElementById('pack-export-browse-path').value = packExportCurrentPath;
-    packExportBrowseRefresh();
-}
-
-// 文件浏览器：返回上级目录
-function packExportBrowseUp() {
-    const parts = packExportCurrentPath.split('/').filter(p => p);
-    if (parts.length <= 1) {
-        // 不能再往上了
-        return;
-    }
-    parts.pop();
-    packExportCurrentPath = '/' + parts.join('/');
-    document.getElementById('pack-export-browse-path').value = packExportCurrentPath;
-    packExportBrowseRefresh();
-}
-
-// 文件浏览器：切换文件选中状态
-async function packExportToggleFile(fileName, checked, directory = packExportCurrentPath) {
-    const fullPath = directory + '/' + fileName;
-    
-    if (!checked) {
-        // 取消选择
-        packExportSelectedFiles.delete(fullPath);
-        packExportUpdateSelectedDisplay();
-        packExportBrowseRefresh();
-        return;
-    }
-    
-    // 选中文件，读取内容
-    const selection = packExportSelectedFiles;
-    const entry = { name: fileName, content: null, status: 'loading' };
-    const pageCurrent = capturePageValidity();
-    const current = () => pageCurrent() && packExportSelectedFiles === selection &&
-        selection.get(fullPath) === entry && !document.getElementById('pack-export-modal').classList.contains('hidden');
-    selection.set(fullPath, entry);
-    packExportUpdateSelectedDisplay();
-    
-    try {
-        const result = await api.storageRead(fullPath);
-        if (!current()) return;
-        requireApiSuccess(result, 'storage.read');
-        
-        const rawContent = result.data?.content;
-        if (rawContent === undefined || rawContent === null) throw new Error(t('toast.fileContentEmpty'));
-        
-        // 后端 storage.read 会自动解析 JSON
-        let contentStr;
-        if (typeof rawContent === 'object') {
-            contentStr = JSON.stringify(rawContent, null, 2);
-        } else {
-            contentStr = rawContent;
-            try { JSON.parse(contentStr); } catch (_) { throw pageFailure('file_not_json'); }  // 验证
-        }
-        
-        Object.assign(entry, { content: contentStr, status: 'ok' });
-        
-    } catch (e) {
-        if (!current()) return;
-        Object.assign(entry, { content: null, status: 'error', error: failureText({ op: 'pack.readfile', params: { file: fileName }, error: e, endpoint: 'storage.read', write: false }) });
-    }
-    
-    packExportUpdateSelectedDisplay();
-    packExportBrowseRefresh();
-}
-
-// 更新选择状态显示
-function packExportUpdateSelectedDisplay() {
-    const selectedDiv = document.getElementById('pack-export-selected');
-    const selectedSpan = document.getElementById('pack-export-selected-file');
-    const generateBtn = document.getElementById('btn-pack-export-generate');
-    
-    const files = Array.from(packExportSelectedFiles.entries());
-    const okFiles = files.filter(([_, v]) => v.status === 'ok');
-    const loadingFiles = files.filter(([_, v]) => v.status === 'loading');
-    const errorFiles = files.filter(([_, v]) => v.status === 'error');
-    
-    if (files.length === 0) {
-        selectedDiv.style.display = 'none';
-        generateBtn.disabled = true;
-        return;
-    }
-    
-    selectedDiv.style.display = 'block';
-    
-    let text = t('promptRepair.filesSelected', {count: files.length});
-    if (loadingFiles.length > 0) {
-        text += ` (${loadingFiles.length} ${t('securityPage.filesLoading')})`;
-        selectedDiv.className = 'result-box';
-        generateBtn.disabled = true;
-    } else if (errorFiles.length > 0) {
-        text += '\n' + t('promptRepair.fileErrors', {count: errorFiles.length, message: errorFiles[0][1].error});
-        selectedDiv.className = 'result-box error';
-        generateBtn.disabled = errorFiles.length === files.length;  // 全部错误则禁用
-    } else {
-        selectedDiv.className = 'result-box success';
-        generateBtn.disabled = false;
-    }
-    
-    selectedSpan.textContent = text;
-    
-    // 自动填充配置名称
-    const nameInput = document.getElementById('pack-export-name');
-    if (!nameInput.value && okFiles.length > 0) {
-        if (okFiles.length === 1) {
-            nameInput.value = okFiles[0][1].name.replace(/\.json$/i, '');
-        } else {
-            nameInput.value = 'batch_config_' + okFiles.length;
-        }
-    }
-}
-
-// 全选当前目录的文件
-async function packExportSelectAll() {
-    const selection = packExportSelectedFiles;
-    const directory = packExportCurrentPath;
-    const pageCurrent = capturePageValidity();
-    const current = () => pageCurrent() && packExportSelectedFiles === selection &&
-        !document.getElementById('pack-export-modal').classList.contains('hidden');
-    const files = packExportCurrentEntries.filter(e => e.type === 'file');
-    if (files.length === 0) return;
-    
-    for (const file of files) {
-        if (!current()) return false;
-        const fullPath = directory + '/' + file.name;
-        if (!packExportSelectedFiles.has(fullPath)) {
-            await packExportToggleFile(file.name, true, directory);
-            if (!current()) return false;
-        }
-    }
-    return current();
-}
-
-// 取消全选
-function packExportDeselectAll() {
-    packExportSelectedFiles = new Map();
-    packExportUpdateSelectedDisplay();
-    packExportBrowseRefresh();
-}
-
-// 选择整个目录（当前目录下的所有 JSON 文件）
-async function packExportSelectDir() {
-    // 与全选功能相同，但可以在 UI 上有区分
-    if (!await packExportSelectAll()) return;
-    showToast(typeof t === 'function' ? t('toast.selectedJsonFiles') : '已选择当前目录下的所有 JSON 文件', 'success');
-}
-
-// 文件大小格式化
-function formatFileSize(bytes) {
-    if (bytes < 1024) return bytes + ' B';
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-}
-
-async function exportConfigPack() {
-    const name = document.getElementById('pack-export-name').value.trim();
-    const desc = document.getElementById('pack-export-desc').value.trim();
-    const recipientCert = document.getElementById('pack-export-recipient-cert').value.trim();
-    const resultBox = document.getElementById('pack-export-result');
-    const outputBox = document.getElementById('pack-export-output');
-    const copyBtn = document.getElementById('btn-pack-copy');
-    const downloadBtn = document.getElementById('btn-pack-download');
-    
-    // 重置按钮状态
-    copyBtn.disabled = true;
-    downloadBtn.disabled = true;
-    
-    // 验证输入
-    if (!name) {
-        resultBox.className = 'result-box error';
-        resultBox.style.visibility = 'visible';
-        resultBox.textContent = typeof t === 'function' ? t('pkiPage.enterConfigName') : '请输入配置名称';
-        return;
-    }
-    
-    // 收集所有成功加载的文件
-    const okFiles = Array.from(packExportSelectedFiles.entries()).filter(([_, v]) => v.status === 'ok');
-    if (okFiles.length === 0) {
-        resultBox.className = 'result-box error';
-        resultBox.style.visibility = 'visible';
-        resultBox.textContent = typeof t === 'function' ? t('pkiPage.selectConfigFile') : '请选择配置文件';
-        return;
-    }
-    
-    if (!recipientCert) {
-        resultBox.className = 'result-box error';
-        resultBox.style.visibility = 'visible';
-        resultBox.textContent = typeof t === 'function' ? t('securityPage.pasteTargetCert') : '请粘贴目标设备证书';
-        return;
-    }
-    
-    // 合并多个配置文件为一个对象
-    let content;
-    try {
-        if (okFiles.length === 1) {
-            // 单文件：直接使用
-            content = JSON.parse(okFiles[0][1].content);
-        } else {
-            // 多文件：合并到一个对象中，使用文件名作为 key
-            content = { _batch: true, _files: {} };
-            for (const [path, info] of okFiles) {
-                const key = info.name.replace(/\.json$/i, '');
-                content._files[key] = JSON.parse(info.content);
-            }
-        }
-    } catch (e) {
-        resultBox.className = 'result-box error';
-        resultBox.style.visibility = 'visible';
-        packBox(resultBox, { op: 'pack.generate', token: 'file_not_json', write: false });
-        return;
-    }
-    
-    resultBox.className = 'result-box';
-    resultBox.style.visibility = 'visible';
-    resultBox.textContent = typeof t === 'function' ? t('pkiPage.generatingPackWithCount', { count: okFiles.length }) : `生成配置包中 (${okFiles.length} 个文件)...`;
-    document.getElementById('pack-export-tscfg').value = '';
-    
-    try {
-        // 同时保存到 SD 卡
-        const savePath = '/sdcard/output_config/' + name + '.tscfg';
-        const result = await api.configPackExport(name, content, recipientCert, desc || null, savePath);
-        console.log('[ConfigPack] Export result:', result);
-        requireApiSuccess(result, 'config.pack.export');
-        
-        const data = result.data || {};
-        const tscfgContent = data.tscfg || '';
-        const fileSize = data.size || tscfgContent.length;
-        const fileName = data.filename || (name + '.tscfg');
-        const savedPath = data.saved_path || '';
-        
-        resultBox.className = 'result-box success';
-        resultBox.style.whiteSpace = 'pre-wrap';
-        resultBox.textContent = t('promptRepair.packGenerated', {name: fileName, size: fileSize, count: okFiles.length});
-        if (savedPath) resultBox.textContent += '\n' + t('securityPage.savedTo') + ': ' + savedPath;
-
-        // 显示输出
-        const tscfgTextarea = document.getElementById('pack-export-tscfg');
-        tscfgTextarea.value = tscfgContent;
-        window._packExportFilename = fileName;
-        
-        // 显示按钮
-        if (tscfgContent) {
-            copyBtn.style.display = '';
-            downloadBtn.style.display = '';
-            copyBtn.disabled = false;
-            downloadBtn.disabled = false;
-        }
-        
-        // 显示保存路径
-        const savedPathSpan = document.getElementById('pack-export-saved-path');
-        if (savedPath && savedPathSpan) {
-            savedPathSpan.textContent = typeof t === 'function' ? t('pkiPage.savedToDevice') : '已保存到设备';
-            savedPathSpan.style.display = 'inline';
-        }
-        
-        // 确保输出区域可见
-        outputBox.style.display = 'block';
-        
-        if (!tscfgContent) {
-            console.warn('[ConfigPack] tscfg content is empty!');
-            resultBox.textContent += '\n' + t('pkiPage.contentEmpty');
-        }
-        
-    } catch (e) {
-        console.error('[ConfigPack] Export error:', e);
-        resultBox.className = 'result-box error';
-        packBox(resultBox, { op: 'pack.generate', error: e, endpoint: 'config.pack.export', write: true });
-    }
-}
-
-async function copyPackTscfgToClipboard() {
-    const tscfg = document.getElementById('pack-export-tscfg').value;
-    try {
-        await copyTextToClipboard(tscfg);
-        showToast(typeof t === 'function' ? t('toast.configPackCopied') : '配置包已复制到剪贴板', 'success');
-    } catch (e) {
-        reportCopyFailure(e);
-    }
-}
-
-function downloadPackTscfg() {
-    const tscfg = document.getElementById('pack-export-tscfg').value;
-    const filename = window._packExportFilename || 'config.tscfg';
-    
-    const blob = new Blob([tscfg], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    
-    showToast(t('promptRepair.downloadStarted'), 'info');
-}
-
-// 配置包：列表弹窗
-function showConfigPackListModal() {
-    document.getElementById('pack-list-modal').classList.remove('hidden');
-    refreshConfigPackList();
-}
-
-function hideConfigPackListModal() {
-    document.getElementById('pack-list-modal').classList.add('hidden');
-}
-
-async function refreshConfigPackList() {
-    const pageCurrent = capturePageValidity();
-    const path = document.getElementById('pack-list-path').value.trim() || '/sdcard/config';
-    const loading = document.getElementById('pack-list-loading');
-    const table = document.getElementById('pack-list-table');
-    const tbody = document.getElementById('pack-list-tbody');
-    
-    loading.style.display = 'block';
-    table.classList.add('hidden');
-    
-    try {
-        const result = await api.configPackList(path);
-        if (!pageCurrent()) return;
-        requireApiSuccess(result, 'config.pack.list');
-        
-        const data = result.data;
-        const files = data.files || [];
-        
-        if (files.length === 0) {
-            tbody.innerHTML = '<div class="tr table-message" style="color:var(--ink-3)">' + t('securityPage.noPacks') + '</div>';
-        } else {
-            const yesStr = t('common.yes');
-            const noStr = t('common.no');
-            const validStr = t('common.valid');
-            const invalidStr = t('common.invalid');
-            const importStr = t('securityPage.importBtn');
-            tbody.innerHTML = '<div class="data-table cols-packs"><div class="tr th cols-packs"><div>' + t('securityPage.fileName') + '</div><div>' + t('files.size') + '</div><div>' + t('securityPage.signerLabel') + '</div><div>' + t('securityPage.official') + '</div><div>' + t('common.status') + '</div><div></div></div>' + files.map(file => `
-                <div class="tr cols-packs">
-                    <div class="mono">${escapeHtml(file.name)}</div>
-                    <div>${formatBytes(file.size || 0)}</div>
-                    <div>${escapeHtml(file.signer || '-')}</div>
-                    <div>${file.is_official ? yesStr : noStr}</div>
-                    <div>${file.valid ? '<span class="state ok">' + validStr + '</span>' : '<span class="state bad">' + invalidStr + '</span>'}</div>
-                    <div class="act"><button class="btn sm" data-path="${escapeHtml(path + '/' + file.name)}" onclick="importPackFromList(this.dataset.path)">${importStr}</button></div>
-                </div>`).join('') + '</div>';
-        }
-        
-        loading.style.display = 'none';
-        table.classList.remove('hidden');
-        
-    } catch (e) {
-        if (!pageCurrent()) return;
-        loading.textContent = failureText({ op: 'pack.list', error: e, write: false });
-    }
-}
-
-async function importPackFromList(filePath) {
-    const msg = typeof t === 'function' ? t('securityPage.confirmImportPack', { path: filePath }) : '确定要导入配置包: ' + filePath + ' ?';
-    if (!await confirmAction(msg, { primary: t('common.import'), tone: 'neutral' })) return;
-    
-    try {
-        const result = await api.configPackImport(null, filePath, false);
-        requireApiSuccess(result, 'config.pack.import');
-        
-        showToast(typeof t === 'function' ? t('securityPage.importPackSuccess') : '配置包导入成功', 'success');
-        hideConfigPackListModal();
-    } catch (e) {
-        reportFailure({ op: 'pack.import', params: { file: String(filePath).split('/').pop() }, error: e, endpoint: 'config.pack.import', write: true });
     }
 }
 
@@ -14911,345 +13972,6 @@ function formatBytes(bytes) {
     const sizes = ['B', 'KB', 'MB', 'GB'];
     const i = Math.floor(Math.log(bytes) / Math.log(k));
     return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-}
-
-// =========================================================================
-//                  HTTPS Certificate (PKI) Management
-// =========================================================================
-
-/**
- * 刷新证书状态卡片
- */
-// Certificate UI helpers intentionally leave the global API protocol unchanged.
-function certText(key, fallback, params = {}) {
-    const value = typeof t === 'function' ? t(key, params) : key;
-    return typeof value === 'string' && value !== key ? value : fallback;
-}
-function certValidity(value) {
-    const labels = {none: 'No certificate', invalid: 'Certificate cannot be parsed',
-        time_unverified: 'Awaiting device time', not_yet_valid: 'Not yet valid',
-        valid: 'Within validity period', expired: 'Expired'};
-    return certText('pkiRepair.' + (labels[value] ? value : 'unknown'), labels[value] || 'Unknown / unconfirmed');
-}
-function certExpiry(info) {
-    const seconds = info?.seconds_until_expiry;
-    if (!['valid', 'expired'].includes(info?.validity) || typeof seconds !== 'number') return '';
-    if (seconds >= 0 && seconds < 86400) return certText('pkiRepair.lessDay', 'Expires in less than a day');
-    if (seconds < 0 && seconds > -86400) return certText('pkiRepair.expiredLessDay', 'Expired less than a day ago');
-    const days = Math.floor(Math.abs(seconds) / 86400);
-    return seconds < 0 ? certText('pkiPage.expiredDays', `Expired ${days} days ago`, {days}) :
-        certText('pkiPage.remainingDays', `${days} days remaining`, {days});
-}
-async function refreshCertStatus() {
-    const pageCurrent = capturePageValidity();
-    if (!document.getElementById('cert-status-icon')) return;
-    try {
-        const result = await api.certStatus();
-        if (!pageCurrent()) return;
-        requireApiSuccess(result, 'cert.status');
-        if (!result.data) throw new ApiOperationError(result, 'cert.status', { kind: 'format' });
-        const data = result.data;
-        window._certPkiStatus = data;
-        for (const [id, disabled] of Object.entries({
-            'btn-cert-gen-key': false, 'btn-cert-gen-csr': !data.has_private_key,
-            'btn-cert-install': !data.has_private_key, 'btn-cert-install-ca': false,
-            'btn-cert-view': !data.has_certificate,
-            'btn-cert-delete': !data.has_private_key && !data.has_certificate && !data.has_ca_chain
-        })) document.getElementById(id).disabled = disabled;
-        document.getElementById('cert-status-icon').textContent = '';
-        document.getElementById('cert-status-text').textContent = certValidity(data.validity);
-        const stored = certText('pkiRepair.stored', 'Saved');
-        const missing = certText('pkiRepair.missing', 'Missing');
-        const colon = certText('pkiRepair.colon', ': ');
-        document.getElementById('cert-material-state').textContent =
-            `${certText('pkiRepair.key', 'Key')}${colon}${data.has_private_key ? stored : missing} · ` +
-            `${certText('pkiRepair.certificate', 'Certificate')}${colon}${data.has_certificate ? stored : missing} · ` +
-            `${certText('pkiRepair.clientCa', 'Client verification CA')}${colon}${data.has_ca_chain ? stored : missing}`;
-        const https = data.https;
-        document.getElementById('cert-https-state').textContent = 'HTTPS' + colon +
-            (typeof https?.running !== 'boolean' ? certValidity() :
-                certText(https.running ? 'pkiRepair.running' : 'pkiRepair.stopped', https.running ? 'Running' : 'Not running')) +
-            (https?.port ? ` (${https.port})` : '') +
-            (https?.last_error ? ` — ${https.last_error_stage}: ${https.last_error}` : '');
-        document.getElementById('cert-blocked-state').textContent = (data.blocked_by || []).map(
-            reason => certText('pkiRepair.block_' + reason, reason)).join(' · ');
-        document.getElementById('cert-restart-state').textContent = data.restart_required ?
-            certText('pkiRepair.restart', 'Stored materials changed. The running service still uses the previous materials. Restart the device to apply; startup conditions must be met.') : '';
-        document.getElementById('cert-active-fingerprint').textContent = https?.loaded_certificate_sha256 ?
-            `${certText('pkiRepair.activeFingerprint', 'Active certificate SHA-256')}${colon}${https.loaded_certificate_sha256}` : '';
-        document.getElementById('cert-no-key-hint').style.display = data.has_private_key ? 'none' : 'block';
-        document.getElementById('cert-info-details').style.display = data.has_certificate ? 'block' : 'none';
-        updateCertInfoDetails(data.cert_info);
-        // Read the device clock, never display the browser's clock as device evidence.
-        try {
-            const time = await api.timeInfo();
-            if (!pageCurrent()) return;
-            if (time.code !== 0 || !time.data) throw new Error('Time unavailable');
-            document.getElementById('cert-device-time').textContent =
-                `${certText('pkiRepair.deviceTime', 'Device time')}${colon}${time.data.datetime || '—'} · ${time.data.source || '—'} · ` +
-                certText(time.data.synced ? 'pkiRepair.synced' : 'pkiRepair.unsynced', time.data.synced ? 'Synchronized' : 'Not synchronized');
-        } catch (_) {
-            if (!pageCurrent()) return;
-            document.getElementById('cert-device-time').textContent = certText('pkiRepair.timeUnknown', 'Device time unavailable; retry refresh');
-        }
-    } catch (e) {
-        if (!pageCurrent()) return;
-        document.getElementById('cert-status-text').textContent = failureText({ op: 'cert.status', error: e, endpoint: 'cert.status', write: false });
-    }
-}
-function updateCertInfoDetails(info) {
-    const badge = document.getElementById('cert-expiry-badge');
-    badge.textContent = certExpiry(info);
-    badge.style.display = badge.textContent ? 'inline-block' : 'none';
-    if (!info) return;
-    for (const [id, value] of Object.entries({
-        'cert-subject-cn': info.subject_cn, 'cert-issuer-cn': info.issuer_cn,
-        'cert-not-before': info.validity !== 'invalid' && info.not_before ? formatTimestamp(info.not_before) : '-',
-        'cert-not-after': info.validity !== 'invalid' && info.not_after ? formatTimestamp(info.not_after) : '-',
-        'cert-serial': (info.serial || '-') + (info.serial_truncated ? '…' : ''),
-        'cert-valid-status': certValidity(info.validity)
-    })) document.getElementById(id).textContent = value || '-';
-}
-async function syncCertificateTime() {
-    const button = document.getElementById('cert-time-sync');
-    button.disabled = true;
-    try {
-        const result = await api.timeSync(Date.now());
-        requireApiSuccess(result, 'time.sync');
-        await refreshCertStatus();
-    } catch (e) {
-        document.getElementById('cert-device-time').textContent = failureText({ op: 'cert.timesync', error: e, endpoint: 'time.sync', write: true });
-    } finally { button.disabled = false; }
-}
-
-function showCertGenKeyModal() {
-    const modal = document.getElementById('cert-genkey-modal');
-    const warningBox = document.getElementById('cert-genkey-existing-warning');
-    const resultBox = document.getElementById('cert-genkey-result');
-    
-    // 如果已有密钥，显示警告
-    if (window._certPkiStatus?.has_private_key) {
-        warningBox.classList.remove('hidden');
-    } else {
-        warningBox.classList.add('hidden');
-    }
-    
-    resultBox.classList.add('hidden');
-    document.getElementById('cert-genkey-btn').classList.toggle('bad', !!window._certPkiStatus?.has_private_key);
-    modal.classList.remove('hidden');
-}
-
-function hideCertGenKeyModal() {
-    document.getElementById('cert-genkey-modal').classList.add('hidden');
-}
-
-async function generateCertKeypair() {
-    const resultBox = document.getElementById('cert-genkey-result');
-    const btn = document.getElementById('cert-genkey-btn');
-    
-    const force = window._certPkiStatus?.has_private_key;
-    
-    resultBox.classList.remove('hidden', 'success', 'error');
-    resultBox.textContent = certText('pkiPage.generatingKeyPair', '正在生成密钥对...');
-    btn.disabled = true;
-    
-    try {
-        const result = await api.certGenerateKeypair(force);
-        if (result.code === 0) {
-            resultBox.textContent = certText('pkiPage.ecdsaKeyPairSuccess', 'ECDSA P-256 密钥对生成成功！');
-            resultBox.classList.add('success');
-            showToast(certText('toast.keypairGenerated', '密钥对生成成功'), 'success');
-            
-            setTimeout(() => {
-                hideCertGenKeyModal();
-                refreshCertStatus();
-            }, 1000);
-        } else {
-            throw new ApiOperationError(result, 'cert.generate_keypair');
-        }
-    } catch (e) {
-        packBox(resultBox, { op: 'cert.keypair', error: e, endpoint: 'cert.generate_keypair', write: true });
-        resultBox.classList.add('error');
-    } finally {
-        btn.disabled = false;
-    }
-}
-
-function showCertCSRModal() {
-    const modal = document.getElementById('cert-csr-modal');
-    document.getElementById('csr-gen-result').classList.add('hidden');
-    document.getElementById('csr-pem-output').value = '';
-    modal.classList.remove('hidden');
-}
-
-function hideCertCSRModal() {
-    document.getElementById('cert-csr-modal').classList.add('hidden');
-}
-
-async function generateCSR() {
-    clearFieldErrors();
-    const deviceId = document.getElementById('csr-device-id').value.trim();
-    if (new TextEncoder().encode(deviceId).length > 63) {
-        fieldError('csr-device-id', t('inputRepair.csrIdLimit'));
-        return;
-    }
-    const org = document.getElementById('csr-org').value.trim();
-    const ou = document.getElementById('csr-ou').value.trim();
-    
-    const resultBox = document.getElementById('csr-gen-result');
-    const csrResultBox = document.getElementById('csr-result-box');
-    const btn = document.getElementById('csr-gen-btn');
-    
-    resultBox.classList.remove('hidden', 'success', 'error');
-    resultBox.textContent = certText('pkiPage.generatingCsr', '正在生成 CSR...');
-    btn.disabled = true;
-    
-    try {
-        const opts = {};
-        if (deviceId) opts.device_id = deviceId;
-        if (org) opts.organization = org;
-        if (ou) opts.org_unit = ou;
-        
-        const result = await api.certGenerateCSR(opts);
-        if (result.code === 0 && result.data?.csr_pem) {
-            resultBox.classList.add('hidden');
-            csrResultBox.classList.remove('hidden');
-            document.getElementById('csr-pem-output').value = result.data.csr_pem;
-            showToast(certText('toast.csrGenerated', 'CSR 生成成功'), 'success');
-        } else {
-            throw new ApiOperationError(result, 'cert.generate_csr', result.code === 0 ? { kind: 'format' } : {});
-        }
-    } catch (e) {
-        packBox(resultBox, { op: 'cert.csr', error: e, endpoint: 'cert.generate_csr', write: false });
-        resultBox.classList.add('error');
-    } finally {
-        btn.disabled = false;
-    }
-}
-
-async function copyCSRToClipboard() {
-    const csr = document.getElementById('csr-pem-output').value;
-    try {
-        await copyTextToClipboard(csr);
-        showToast(certText('toast.csrCopied', 'CSR 已复制到剪贴板'), 'success');
-    } catch (e) {
-        reportCopyFailure(e);
-    }
-}
-
-function showCertInstallModal() {
-    const modal = document.getElementById('cert-install-modal');
-    document.getElementById('cert-pem-input').value = '';
-    document.getElementById('cert-install-result').classList.add('hidden');
-    modal.classList.remove('hidden');
-}
-
-function hideCertInstallModal() {
-    document.getElementById('cert-install-modal').classList.add('hidden');
-}
-
-async function installCertificate() { await installCertMaterial(false); }
-async function installCertMaterial(ca) {
-    const pem = document.getElementById(ca ? 'ca-pem-input' : 'cert-pem-input').value.trim();
-    const resultBox = document.getElementById(ca ? 'ca-install-result' : 'cert-install-result');
-    const button = document.getElementById(ca ? 'cert-ca-submit' : 'cert-install-submit');
-    if (button.disabled) return;
-    resultBox.classList.remove('hidden', 'success', 'error');
-    if (!pem) {
-        resultBox.textContent = certText('pkiRepair.empty', 'Provide PEM text');
-        resultBox.classList.add('error'); return;
-    }
-    button.disabled = true;
-    resultBox.textContent = certText('pkiPage.installingCert', 'Saving certificate materials…');
-    let saved = false;
-    try {
-        const result = ca ? await api.certInstallCA(pem) : await api.certInstall(pem);
-        saved = result.code === 0;
-        if (saved) {
-            resultBox.textContent = certText('pkiRepair.saved', 'Saved. Check validity and HTTPS status below.');
-            resultBox.classList.add('success');
-        } else {
-            packBox(resultBox, { op: ca ? 'cert.installca' : 'cert.install', result, endpoint: ca ? 'cert.install_ca' : 'cert.install', write: true });
-            resultBox.classList.add('error');
-        }
-    } catch (e) {
-        // A lost response is not proof that the server did not persist the request.
-        packBox(resultBox, { op: ca ? 'cert.installca' : 'cert.install', error: e, endpoint: ca ? 'cert.install_ca' : 'cert.install', write: true });
-        resultBox.classList.add('error');
-    } finally { button.disabled = false; }
-    if (saved) {
-        try { await refreshCertStatus(); } catch (_) { /* Saved result remains authoritative. */ }
-        // Observe the asynchronous coordinator without reposting or starting HTTPS from UI.
-        setTimeout(() => refreshCertStatus().catch(() => {}), 5500);
-    }
-}
-
-function showCertInstallCAModal() {
-    const modal = document.getElementById('cert-ca-modal');
-    document.getElementById('ca-pem-input').value = '';
-    document.getElementById('ca-install-result').classList.add('hidden');
-    modal.classList.remove('hidden');
-}
-
-function hideCertInstallCAModal() {
-    document.getElementById('cert-ca-modal').classList.add('hidden');
-}
-
-async function installCAChain() { await installCertMaterial(true); }
-
-async function showCertViewModal() {
-    const modal = document.getElementById('cert-view-modal');
-    const loading = document.getElementById('cert-view-loading');
-    const content = document.getElementById('cert-view-content');
-    
-    loading.style.display = 'block';
-    content.classList.add('hidden');
-    modal.classList.remove('hidden');
-    
-    try {
-        const result = await api.certGetCertificate();
-        if (result.code === 0 && result.data?.cert_pem) {
-            document.getElementById('cert-view-pem').value = result.data.cert_pem;
-            loading.style.display = 'none';
-            content.classList.remove('hidden');
-        } else {
-            throw new ApiOperationError(result, 'cert.get', result.code === 0 ? { kind: 'format' } : {});
-        }
-    } catch (e) {
-        loading.textContent = failureText({ op: 'cert.view', error: e, endpoint: 'cert.get', write: false });
-    }
-}
-
-function hideCertViewModal() {
-    document.getElementById('cert-view-modal').classList.add('hidden');
-}
-
-async function copyCertToClipboard() {
-    const cert = document.getElementById('cert-view-pem').value;
-    try {
-        await copyTextToClipboard(cert);
-        showToast(certText('toast.certCopied', '证书已复制到剪贴板'), 'success');
-    } catch (e) {
-        reportCopyFailure(e);
-    }
-}
-
-async function deleteCertCredentials() {
-    if (!await confirmAction(certText('ui.confirmDeletePKI', '确定要删除所有 PKI 凭证吗？\n\n这将删除：\n• 私钥\n• 设备证书\n• CA 证书链\n\n此操作不可撤销！'), { primary: t('common.delete'), tone: 'danger' })) {
-        return;
-    }
-    
-    try {
-        const result = await api.certDelete();
-        if (result.code === 0) {
-            showToast(certText('toast.pkiDeleted', 'PKI 凭证已删除'), 'success');
-            await refreshCertStatus();
-        } else {
-            throw new ApiOperationError(result, 'cert.delete');
-        }
-    } catch (e) {
-        reportFailure({ op: 'cert.delete', error: e, endpoint: 'cert.delete', write: true });
-    }
 }
 
 let keyGenerationOperation = null;
@@ -15501,17 +14223,18 @@ function bindSlideToConfirm(track, onConfirm) {
         return p;
     };
     const complete = () => {
-        if (done) return;
+        if (done || track.getAttribute('aria-disabled')==='true') return;
         done = true;
         dragging = false;
         track.classList.remove('dragging');
         track.classList.add('confirmed');
         maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
         setProgress(maxTx);
+        if (track.id==='rk-slide') track.closest('.sheet').querySelector('#rk-ack').disabled=true;
         setTimeout(() => onConfirm(), 140);
     };
     thumb.addEventListener('pointerdown', e => {
-        if (done || e.button > 0) return;
+        if (done || e.button > 0 || track.getAttribute('aria-disabled')==='true') return;
         e.preventDefault();
         maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
         startX = e.clientX - curTx;
@@ -15532,9 +14255,11 @@ function bindSlideToConfirm(track, onConfirm) {
         else setProgress(0);
     };
     thumb.addEventListener('pointerup', endDrag);
-    thumb.addEventListener('pointercancel', endDrag);
+    thumb.addEventListener('pointercancel', () => {
+        dragging=false;track.classList.remove('dragging');if(!done)setProgress(0);
+    });
     thumb.addEventListener('keydown', e => {
-        if (done) return;
+        if (done || track.getAttribute('aria-disabled')==='true') return;
         maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
         if (e.key === 'ArrowRight') {
             e.preventDefault();
@@ -16041,8 +14766,7 @@ function toggleNoteDetails(link) {
     return false;   // the link is only a button
 }
 
-// A failure inside the result box of a dialog (config pack export / verification / import, deploying a key ...).
-function packBox(box, spec) {
+function showKeyFailure(box, spec) {
     const failure = describeFailure(spec);
     box.classList.remove('hidden', 'success', 'warning', 'error');
     box.classList.add('result-box', 'error');
@@ -16416,14 +15140,6 @@ window.selectCmdIcon = selectCmdIcon;
 window.saveCommand = saveCommand;
 window.editCommand = editCommand;
 window.deleteCommand = deleteCommand;
-window.exportSshCommand = exportSshCommand;
-window.showExportSshCommandModal = showExportSshCommandModal;
-window.hideExportSshCommandModal = hideExportSshCommandModal;
-window.doExportSshCommandFromModal = doExportSshCommandFromModal;
-window.showImportSshCommandModal = showImportSshCommandModal;
-window.hideImportSshCommandModal = hideImportSshCommandModal;
-window.previewSshCommandImport = previewSshCommandImport;
-window.confirmSshCommandImport = confirmSshCommandImport;
 window.executeCommand = executeCommand;
 window.cancelExecution = cancelExecution;
 window.clearExecResult = clearExecResult;
@@ -16435,28 +15151,15 @@ window.showFullFingerprint = showFullFingerprint;
 window.removeKnownHost = removeKnownHost;
 window.testSshHostByIndex = testSshHostByIndex;
 window.removeHostByIndex = removeHostByIndex;
-window.exportSshHost = exportSshHost;
-window.showExportSshHostModal = showExportSshHostModal;
-window.hideExportSshHostModal = hideExportSshHostModal;
-window.doExportSshHostFromModal = doExportSshHostFromModal;
-window.showImportSshHostModal = showImportSshHostModal;
-window.hideImportSshHostModal = hideImportSshHostModal;
-window.previewSshHostImport = previewSshHostImport;
-window.confirmSshHostImport = confirmSshHostImport;
 window.revokeKeyFromHost = revokeKeyFromHost;
 window.hideRevokeHostModal = hideRevokeHostModal;
 window.doRevokeFromHost = doRevokeFromHost;
 window.deleteKey = deleteKey;
 window.exportKey = exportKey;
-window.exportPrivateKey = exportPrivateKey;
 window.showPubkeyModal = showPubkeyModal;
 window.closePubkeyModal = closePubkeyModal;
 window.copyPubkey = copyPubkey;
 window.downloadPubkey = downloadPubkey;
-window.showPrivkeyModal = showPrivkeyModal;
-window.closePrivkeyModal = closePrivkeyModal;
-window.copyPrivkey = copyPrivkey;
-window.downloadPrivkey = downloadPrivkey;
 window.showGenerateKeyModal = showGenerateKeyModal;
 window.hideGenerateKeyModal = hideGenerateKeyModal;
 window.generateKey = generateKey;
@@ -17935,17 +16638,6 @@ window.upgradeFromServer = upgradeFromServer;
 window.upgradeViaProxy = upgradeViaProxy;
 
 // =========================================================================
-//                         日志页面
-// =========================================================================
-
-let logRefreshInterval = null;
-let logAutoScroll = true;
-let logLastTimestamp = 0;
-let logWsConnected = false;
-// =========================================================================
-// 日志页面已废弃 - 功能已整合到终端页面的日志模态框
-
-// =========================================================================
 //                         内存详情模态框
 // =========================================================================
 
@@ -18286,7 +16978,6 @@ async function loadAutomationPage() {
                     <div class="acts">
                         <span class="btn-group sm">
                             <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshSources()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
-                            <button class="btn sm" onclick="showImportSourceModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
                         </span>
                         <button class="btn sm" onclick="showAddSourceModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
@@ -18300,7 +16991,6 @@ async function loadAutomationPage() {
                     <div class="acts">
                         <span class="btn-group sm">
                             <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshRules()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
-                            <button class="btn sm" onclick="showImportRuleModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
                         </span>
                         <button class="btn sm" onclick="showAddRuleModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
@@ -18314,7 +17004,6 @@ async function loadAutomationPage() {
                     <div class="acts">
                         <span class="btn-group sm">
                             <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshActions()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
-                            <button class="btn sm" onclick="showImportActionModal()" title="${t('securityPage.importConfigPack')}"><svg class="i"><use href="#ri-download-line"/></svg>${t('common.import')}</button>
                         </span>
                         <button class="btn sm" onclick="showAddActionModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
@@ -18435,7 +17124,7 @@ async function refreshRules() {
                         <div>${r.conditions_count || 0}</div>
                         <div>${r.actions_count || 0}</div>
                         <div>${r.trigger_count || 0}</div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('automation.manualTrigger'), handler('triggerRule', r.id), '', !active || !r.enabled)}${icoBtn('ri-edit-line', t('common.edit'), handler('editRule', r.id))}${icoBtn('ri-download-line', t('common.export'), handler('showExportRuleModal', r.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), handler('deleteRule', r.id), 'dg')}</span></div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('automation.manualTrigger'), handler('triggerRule', r.id), '', !active || !r.enabled)}${icoBtn('ri-edit-line', t('common.edit'), handler('editRule', r.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), handler('deleteRule', r.id), 'dg')}</span></div>
                     </div>`;
                 }).join('')}
             `);
@@ -18529,7 +17218,7 @@ async function refreshSources() {
                         <div>${escapeHtml(s.type || 'unknown')}</div>
                         <div class="automation-switch-cell"><button class="switch ${s.enabled ? 'on' : ''}" role="switch" aria-checked="${!!s.enabled}" aria-label="${label}" title="${label}" onclick="${configurationHandler('toggleSource', s.id, !s.enabled)}"></button></div>
                         <div>${s.poll_interval_ms ? (s.poll_interval_ms / 1000) + ' ' + t('time.seconds') : '-'}</div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-eye-line', t('automation.viewVariables'), configurationHandler('showSourceVariables', s.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editSource', s.id))}${icoBtn('ri-download-line', t('securityPage.exportConfigPack'), configurationHandler('showExportSourceModal', s.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteSource', s.id), 'dg')}</span></div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-eye-line', t('automation.viewVariables'), configurationHandler('showSourceVariables', s.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editSource', s.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteSource', s.id), 'dg')}</span></div>
                     </div>`;
                 }).join('')}
             `);
@@ -18641,7 +17330,7 @@ async function refreshActions() {
                         <div>${getActionTypeLabel(a.type)}</div>
                         <div>${a.async ? t('automation.asyncAction') : t('automationPage.syncMode')}</div>
                         <div><span class="table-clip" title="${escapeHtml(a.description || '')}">${escapeHtml(a.description || '-')}</span></div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('common.test'), configurationHandler('testAction', a.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editAction', a.id))}${icoBtn('ri-download-line', t('securityPage.exportConfigPack'), configurationHandler('showExportActionModal', a.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteAction', a.id), 'dg')}</span></div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('common.test'), configurationHandler('testAction', a.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editAction', a.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteAction', a.id), 'dg')}</span></div>
                     </div>
                 `).join('')}
             `);
@@ -20683,7 +19372,7 @@ function switchSourceType(type) {
             } else {
                 // 其他类型：允许手动输入
                 sourceIdInput.readOnly = false;
-                sourceIdInput.placeholder = typeof t === 'function' ? t('automation.sourceIdPlaceholder') : '如: agx_temp';
+                sourceIdInput.placeholder = typeof t === 'function' ? t('automation.sourceIdPlaceholder') : '如: cpu_temp';
                 sourceIdInput.value = '';  // 清空之前可能由指令填入的值
             }
         }
@@ -21767,260 +20456,6 @@ window.updateRuleIconPreview = updateRuleIconPreview;
 // 快捷操作
 window.refreshQuickActions = refreshQuickActions;
 window.triggerQuickAction = triggerQuickAction;
-
-/*===========================================================================*/
-/*              Automation Export/Import Functions                             */
-/*===========================================================================*/
-
-/**
- * 显示导出数据源配置模态框
- */
-function showExportSourceModal(sourceId) {
-    let modal = document.getElementById('export-source-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'export-source-modal';
-        modal.className = 'modal';
-        document.body.appendChild(modal);
-    }
-    
-    modal.innerHTML = exportSheet('source', t('automation.exportSourceTitle'), t('automation.exportSourceDesc', {id: escapeHtml(sourceId)}), t('securityPage.targetCertHint'), 'hideExportSourceModal', 'doExportSource');
-    
-    modal.dataset.exportId = sourceId;
-    modal.classList.remove('hidden');
-}
-
-function hideExportSourceModal() {
-    const modal = document.getElementById('export-source-modal');
-    if (modal) modal.classList.add('hidden');
-}
-
-async function doExportSource(sourceId) {
-    const certText = document.getElementById('export-source-cert').value.trim();
-    const resultBox = document.getElementById('export-source-result');
-    const exportBtn = document.getElementById('export-source-btn');
-    
-    resultBox.classList.remove('hidden', 'success', 'error');
-    resultBox.textContent = (typeof t === 'function' ? t('securityPage.generatingPack') : '正在生成配置包...');
-    exportBtn.disabled = true;
-    
-    const packParams = { kind: t('failure.kinds.source'), name: sourceNames.get(sourceId) || sourceId, file: '' };
-    try {
-        const params = { id: sourceId };
-        if (certText) params.recipient_cert = certText;
-        
-        const result = await api.call('automation.sources.export', params, 'POST');
-        if (result.code !== 0) { packBox(resultBox, { op: 'pack.export', params: packParams, result, endpoint: 'automation.sources.export', write: false }); return; }
-        
-        const data = result.data;
-        if (!data?.tscfg) { packBox(resultBox, { op: 'pack.export', params: packParams, token: 'invalid_response', endpoint: 'automation.sources.export' }); return; }
-        
-        // 下载文件
-        const blob = new Blob([data.tscfg], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = data.filename || `source_${sourceId}.tscfg`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        
-        resultBox.className = 'result-box success';
-        resultBox.textContent = (typeof t === 'function' ? t('toast.exportSuccess') : '导出成功');
-        showToast(t('failure.ops.pack.export.done', { kind: packParams.kind, name: packParams.name, file: data.filename }), 'success');
-        setTimeout(() => hideExportSourceModal(), 1000);
-    } catch (e) {
-        packBox(resultBox, { op: 'pack.export', params: packParams, error: e, endpoint: 'automation.sources.export', write: false });
-    } finally {
-        exportBtn.disabled = false;
-    }
-}
-
-/**
- * 显示导入数据源配置模态框
- */
-function showImportSourceModal() { showConfigurationImport('source'); }
-
-function hideImportSourceModal() { hideConfigurationImport('source'); }
-
-async function previewSourceImport() { return previewConfigurationImport('source'); }
-
-async function confirmSourceImport() { return confirmConfigurationImport('source'); }
-
-/**
- * 显示导出规则配置模态框
- */
-function showExportRuleModal(ruleId) {
-    let modal = document.getElementById('export-rule-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'export-rule-modal';
-        modal.className = 'modal';
-        document.body.appendChild(modal);
-    }
-    
-    modal.innerHTML = exportSheet('rule', t('ruleConfig.exportTitle'), t('ruleConfig.exportDesc', {id: escapeHtml(ruleId)}), t('ruleConfig.certHint'), 'hideExportRuleModal', 'doExportRule');
-    
-    modal.dataset.exportId = ruleId;
-    modal.classList.remove('hidden');
-}
-
-function hideExportRuleModal() {
-    const modal = document.getElementById('export-rule-modal');
-    if (modal) modal.classList.add('hidden');
-}
-
-async function doExportRule(ruleId) {
-    const certText = document.getElementById('export-rule-cert').value.trim();
-    const resultBox = document.getElementById('export-rule-result');
-    const exportBtn = document.getElementById('export-rule-btn');
-    
-    resultBox.classList.remove('hidden', 'success', 'error');
-    resultBox.textContent = typeof t === 'function' ? t('securityPage.generatingPack') : '正在生成配置包...';
-    exportBtn.disabled = true;
-    
-    const packParams = { kind: t('failure.kinds.rule'), name: ruleNames.get(ruleId) || ruleId, file: '' };
-    try {
-        const params = { id: ruleId };
-        if (certText) params.recipient_cert = certText;
-        
-        const result = await api.call('automation.rules.export', params, 'POST');
-        if (result.code !== 0) { packBox(resultBox, { op: 'pack.export', params: packParams, result, endpoint: 'automation.rules.export', write: false }); return; }
-        
-        const data = result.data;
-        if (!data?.tscfg) { packBox(resultBox, { op: 'pack.export', params: packParams, token: 'invalid_response', endpoint: 'automation.rules.export' }); return; }
-        
-        // 下载文件
-        const blob = new Blob([data.tscfg], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = data.filename || `rule_${ruleId}.tscfg`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        
-        resultBox.className = 'result-box success';
-        resultBox.textContent = typeof t === 'function' ? t('toast.exportSuccess') : '导出成功';
-        showToast(t('failure.ops.pack.export.done', { kind: packParams.kind, name: packParams.name, file: data.filename }), 'success');
-        setTimeout(() => hideExportRuleModal(), 1000);
-    } catch (e) {
-        packBox(resultBox, { op: 'pack.export', params: packParams, error: e, endpoint: 'automation.rules.export', write: false });
-    } finally {
-        exportBtn.disabled = false;
-    }
-}
-
-/**
- * 显示导入规则配置模态框
- */
-function showImportRuleModal() { showConfigurationImport('rule'); }
-
-function hideImportRuleModal() { hideConfigurationImport('rule'); }
-
-async function previewRuleImport() { return previewConfigurationImport('rule'); }
-async function confirmRuleImport() { return confirmConfigurationImport('rule'); }
-
-/**
- * 显示导出动作模板配置模态框
- */
-function showExportActionModal(actionId) {
-    let modal = document.getElementById('export-action-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'export-action-modal';
-        modal.className = 'modal';
-        document.body.appendChild(modal);
-    }
-    
-    modal.innerHTML = exportSheet('action', t('automation.exportActionTitle'), t('automation.exportActionDesc', {actionId: escapeHtml(actionId)}), t('securityPage.targetCertHint'), 'hideExportActionModal', 'doExportAction');
-    
-    modal.dataset.exportId = actionId;
-    modal.classList.remove('hidden');
-}
-
-function hideExportActionModal() {
-    const modal = document.getElementById('export-action-modal');
-    if (modal) modal.classList.add('hidden');
-}
-
-async function doExportAction(actionId) {
-    const certText = document.getElementById('export-action-cert').value.trim();
-    const resultBox = document.getElementById('export-action-result');
-    const exportBtn = document.getElementById('export-action-btn');
-    
-    resultBox.classList.remove('hidden', 'success', 'error');
-    resultBox.textContent = (typeof t === 'function' ? t('securityPage.generatingPack') : '正在生成配置包...');
-    exportBtn.disabled = true;
-    
-    const packParams = { kind: t('failure.kinds.action'), name: actionNames.get(actionId) || actionId, file: '' };
-    try {
-        const params = { id: actionId };
-        if (certText) params.recipient_cert = certText;
-        
-        const result = await api.call('automation.actions.export', params, 'POST');
-        if (result.code !== 0) { packBox(resultBox, { op: 'pack.export', params: packParams, result, endpoint: 'automation.actions.export', write: false }); return; }
-        
-        const data = result.data;
-        if (!data?.tscfg) { packBox(resultBox, { op: 'pack.export', params: packParams, token: 'invalid_response', endpoint: 'automation.actions.export' }); return; }
-        
-        // 下载文件
-        const blob = new Blob([data.tscfg], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = data.filename || `action_${actionId}.tscfg`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        
-        resultBox.className = 'result-box success';
-        resultBox.textContent = (typeof t === 'function' ? t('toast.exportSuccess') : '导出成功');
-        showToast(t('failure.ops.pack.export.done', { kind: packParams.kind, name: packParams.name, file: data.filename }), 'success');
-        setTimeout(() => hideExportActionModal(), 1000);
-    } catch (e) {
-        packBox(resultBox, { op: 'pack.export', params: packParams, error: e, endpoint: 'automation.actions.export', write: false });
-    } finally {
-        exportBtn.disabled = false;
-    }
-}
-
-/**
- * 显示导入动作模板配置模态框
- */
-function showImportActionModal() { showConfigurationImport('action'); }
-
-function hideImportActionModal() { hideConfigurationImport('action'); }
-
-async function previewActionImport() { return previewConfigurationImport('action'); }
-
-async function confirmActionImport() { return confirmConfigurationImport('action'); }
-
-// 导出导入函数
-window.showExportSourceModal = showExportSourceModal;
-window.hideExportSourceModal = hideExportSourceModal;
-window.doExportSource = doExportSource;
-window.showImportSourceModal = showImportSourceModal;
-window.hideImportSourceModal = hideImportSourceModal;
-window.previewSourceImport = previewSourceImport;
-window.confirmSourceImport = confirmSourceImport;
-window.showExportRuleModal = showExportRuleModal;
-window.hideExportRuleModal = hideExportRuleModal;
-window.doExportRule = doExportRule;
-window.showImportRuleModal = showImportRuleModal;
-window.hideImportRuleModal = hideImportRuleModal;
-window.previewRuleImport = previewRuleImport;
-window.confirmRuleImport = confirmRuleImport;
-window.showExportActionModal = showExportActionModal;
-window.hideExportActionModal = hideExportActionModal;
-window.doExportAction = doExportAction;
-window.showImportActionModal = showImportActionModal;
-window.hideImportActionModal = hideImportActionModal;
-window.previewActionImport = previewActionImport;
-window.confirmActionImport = confirmActionImport;
 
 /* ===== Liquid Glass 运行时（v2 · 零死循环）：SVG 边缘折射 + 弹簧滑行透镜 + 指针高光 + 全局快捷键 ===== */
 (function initLiquidGlass() {

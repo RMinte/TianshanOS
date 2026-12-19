@@ -27,7 +27,7 @@ static const struct { const char *name; uint32_t interval; int metric; } topics[
     {"network.status",5000,3}, {"power.status",5000,4},
     {"fan.status",5000,5}, {"service.list",5000,6},
     {"device.status",2000,-2}, {"ota.progress",1000,-2},
-    {"config.pack.validated",0,-2}
+    {"security.lock",0,-2}
 };
 #define TOPIC_COUNT (sizeof(topics)/sizeof(topics[0]))
 static const char *metrics[] = {"system.cpu","system.memory","system.info",

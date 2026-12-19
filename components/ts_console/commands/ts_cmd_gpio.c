@@ -20,6 +20,7 @@
  * @date 2025-01-19
  */
 
+#include "ts_maintenance.h"
 #include "ts_cmd_all.h"
 #include "ts_console.h"
 #include "ts_api.h"
@@ -123,6 +124,7 @@ static const controllable_pin_t* find_controllable_pin(int pin)
  */
 static esp_err_t gpio_set_output_level(int pin, int level)
 {
+    if ((pin==8 || pin==48) && ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     // 重要：先设置电平，再配置方向（避免毛刺）
     gpio_set_level(pin, level);
     
@@ -152,6 +154,7 @@ static esp_err_t gpio_set_output_level(int pin, int level)
  */
 static esp_err_t gpio_output_pulse(int pin, int duration_ms, bool negative)
 {
+    if ((pin==8 || pin==48) && ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     esp_err_t ret;
     int pulse_level = negative ? 0 : 1;
     int restore_level = negative ? 1 : 0;
@@ -186,6 +189,7 @@ static esp_err_t gpio_output_pulse(int pin, int duration_ms, bool negative)
  */
 static esp_err_t gpio_hold_level(int pin, int level, int duration_ms, bool restore)
 {
+    if ((pin==8 || pin==48) && ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     // 先读取当前电平（用于恢复）
     int original_level = gpio_get_level(pin);
     
@@ -213,6 +217,7 @@ static esp_err_t gpio_hold_level(int pin, int level, int duration_ms, bool resto
  */
 static esp_err_t gpio_toggle(int pin)
 {
+    if ((pin==8 || pin==48) && ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     // 读取当前电平
     int current_level = gpio_get_level(pin);
     int new_level = current_level ? 0 : 1;

@@ -24,8 +24,8 @@ cc "${common[@]}" -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/inc
 "$CONFIG_TEST_BUILD/codec"
 migration_includes=(-Itests/runtime/led_persist_stubs -Itests/runtime/storage_stubs
   -I"$IDF_PATH/components/nvs_flash/include" -Itests/runtime/rule_pack/stubs
-  -Icomponents/ts_core/ts_config/include -Icomponents/ts_cert/include
-  -Icomponents/ts_config_pack/include -Icomponents/ts_led/include
+  -Icomponents/ts_core/ts_config/include
+  -Icomponents/ts_led/include
   -Icomponents/ts_storage/include -I"$IDF_PATH/components/json/cJSON")
 cc "${common[@]}" "${migration_includes[@]}" -include tests/runtime/led_persist_stubs/paths.h \
   -c components/ts_led/src/ts_led_color_correction.c -o "$CONFIG_TEST_BUILD/led_persistence.o"
@@ -180,7 +180,7 @@ parts=[]
 if os.environ.get('EXPORT_API_TEST_SOURCE'):
     match=re.search(r'^static const char \*action_type_to_string\([^;]+?\)\s*\{',api,re.M);assert match
     parts.append(api[match.start():api.index('\n}',match.start())+2])
-for name in ['source_to_export_json','action_template_to_export_json','api_automation_sources_export','api_automation_actions_export','api_config_status','api_config_refresh','api_config_backup','config_operation',
+for name in ['api_config_status','api_config_refresh','api_config_backup','config_operation',
              'api_config_preview','api_config_apply','api_config_enable','api_automation_reload',
              'trigger_reject_token','trigger_reject_code','api_automation_rules_list','api_automation_rules_trigger','action_execute_failure','api_automation_actions_execute']:
     match=re.search(r'^(?:static )?[^\n;]+\b'+name+r'\([^;]+?\)\s*\{',api,re.M)
@@ -190,8 +190,8 @@ ssh=Path('components/ts_api/src/ts_api_ssh.c').read_text()
 for owner,names in [(api,['api_automation_variables_delete','api_automation_rules_add','api_automation_rules_update','api_automation_sources_update','api_automation_variables_set','api_automation_sources_list','api_automation_sources_add',
                          'api_automation_sources_add_mapping','api_automation_sources_remove_mapping','api_automation_sources_enable',
                          'api_automation_actions_list','api_automation_actions_add','api_automation_actions_update',
-                         'api_automation_actions_get','api_automation_actions_delete','api_automation_rules_delete','api_automation_actions_import','api_automation_sources_import']),
-                    (ssh,['api_ssh_commands_update','api_ssh_hosts_update','api_ssh_commands_list','api_ssh_commands_get','api_ssh_commands_add','api_ssh_commands_remove','api_ssh_hosts_list','api_ssh_hosts_add','api_ssh_hosts_import','api_ssh_commands_import'])]:
+                         'api_automation_actions_get','api_automation_actions_delete','api_automation_rules_delete']),
+                    (ssh,['api_ssh_commands_update','api_ssh_hosts_update','api_ssh_commands_list','api_ssh_commands_get','api_ssh_commands_add','api_ssh_commands_remove','api_ssh_hosts_list','api_ssh_hosts_add'])]:
     for name in names:
         match=re.search(r'^static esp_err_t '+name+r'\([^;]+?\)\s*\{',owner,re.M);assert match,name
         # These adapters intentionally contain one shared-owner call.
@@ -201,7 +201,7 @@ Path(sys.argv[1],'config_api.inc').write_text('\n'.join(parts))
 PY
 cc "${common[@]}" -DCONFIG_TS_AUTOMATION_MAX_RULES=64 -Itests/stubs -Itests/runtime/storage_stubs -Icomponents/ts_automation/include \
   -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/src -Icomponents/ts_security/include \
-  -Icomponents/ts_core/ts_config/include -Icomponents/ts_cert/include -Icomponents/ts_config_pack/include \
+  -Icomponents/ts_core/ts_config/include \
   -Icomponents/ts_storage/include \
   -Icomponents/ts_jsonpath/include \
   -Icomponents/ts_api/include \
@@ -214,22 +214,21 @@ cc "${common[@]}" -DCONFIG_TS_AUTOMATION_MAX_RULES=64 -Itests/stubs -Itests/runt
   components/ts_automation/src/ts_automation_migrate.c \
   components/ts_automation/src/ts_variable.c components/ts_automation/src/ts_action_templates.c \
   components/ts_automation/src/ts_source_runtime.c components/ts_automation/src/ts_rule_config.c \
-  components/ts_automation/src/ts_rule_pack.c tests/runtime/storage_stubs/crypto.c \
+  tests/runtime/storage_stubs/crypto.c \
   components/ts_automation/src/ts_automation_references.c components/ts_automation/src/ts_rule_codec.c \
   components/ts_automation/src/ts_action_codec.c components/ts_automation/src/ts_action_filter.c \
   components/ts_jsonpath/src/ts_jsonpath.c \
   components/ts_security/src/ts_ssh_config_codec.c components/ts_security/src/ts_ssh_commands_config.c \
   components/ts_security/src/ts_ssh_hosts_config.c "$IDF_PATH/components/json/cJSON/cJSON.c" \
   "${crypto_link[@]}" -lpthread -lm -o "$CONFIG_TEST_BUILD/owner"
-CONFIG_EXPORT_PAYLOADS="$CONFIG_TEST_BUILD/export-payloads.json" "$CONFIG_TEST_BUILD/owner"
-python3 tests/runtime/test_rule_pack_crypto.py --export-payloads "$CONFIG_TEST_BUILD/export-payloads.json"
+"$CONFIG_TEST_BUILD/owner"
 
 cc "${common[@]}" -Itests/runtime/storage_stubs -I"$IDF_PATH/components/nvs_flash/include" \
   -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/src \
   -Icomponents/ts_automation/include -Icomponents/ts_security/include \
-  -Icomponents/ts_config_pack/include -Icomponents/ts_core/ts_config/include \
+  -Icomponents/ts_core/ts_config/include \
   -I"$IDF_PATH/components/json/cJSON" tests/runtime/test_automation_legacy.c \
-  components/ts_automation/src/ts_rule_pack.c tests/runtime/storage_stubs/crypto.c \
+  tests/runtime/storage_stubs/crypto.c \
   components/ts_automation/src/ts_automation_document.c components/ts_automation/src/ts_rule_codec.c \
   components/ts_automation/src/ts_action_codec.c components/ts_automation/src/ts_action_filter.c \
   components/ts_security/src/ts_ssh_config_codec.c "$IDF_PATH/components/json/cJSON/cJSON.c" \

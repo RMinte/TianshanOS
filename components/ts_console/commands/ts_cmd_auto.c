@@ -13,6 +13,7 @@
  * @date 2026-01-31
  */
 
+#include "ts_automation_config.h"
 #include "ts_console.h"
 #include "ts_rule_engine.h"
 #include "ts_api.h"
@@ -277,6 +278,7 @@ static int cmd_auto_trigger(const char *rule_id)
         return 1;
     }
     
+    if (ts_auto_manual_blocked("rules",rule_id)) return 1;
     esp_err_t ret = ts_rule_trigger(rule_id);
     if (ret == ESP_OK) {
         printf("Rule '%s' triggered successfully\n", rule_id);

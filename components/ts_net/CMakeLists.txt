@@ -30,9 +30,17 @@ idf_component_register(
     PRIV_REQUIRES
         driver
         esp_event
-        esp_timer
         nvs_flash
+        esp_timer
 )
+
+# Refresh the UTC date on incremental builds without recompiling within a day.
+add_custom_target(ts_firmware_day
+    COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/firmware_day.cmake"
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/ts_firmware_day.h"
+    VERBATIM)
+add_dependencies(${COMPONENT_LIB} ts_firmware_day)
+target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 # Exact public origins/authorities for intentionally hosted dashboards or proxies.
 # Empty means same-origin device UI only; never derive this from incoming headers.

@@ -12,7 +12,6 @@ const widgets = ['ring','gauge','temp','number','bar','text','status','icon','du
 }));
 module.exports={
  'ui/widgets/get':{widgets,refresh_interval:5000,source:'sdcard'},
- 'config/pack/info':{can_export:true,device_type:'Developer',cert_cn:'fixture.invalid',pack_version:1},
  'network/wifi/mode':{mode:'apsta'},
  'ssh/hosts/list':{hosts:[host]},
  'ssh/commands/list':{commands:[command,{...command,id:'fixture-orphan',host_id:'missing-fixture-host',name:'Fixture orphan',orphan:true}]},
@@ -24,8 +23,7 @@ module.exports={
  'automation/rules/get':{rule:{...rule,conditions:[{variable:'fixture.value',operator:'>',value:1}],actions:[{template_id:action.id}],cooldown_ms:1000}},
  'automation/variables/list':{variables:[{name:'fixture.value',value:42,type:'number',age_ms:1000}]},
  'key/list':{keys:[{id:'fixture-key',type:'ed25519',comment:'Synthetic key row only',exportable:true,has_pubkey:true}]},
- 'ssh/key/list':{keys:[{id:'fixture-key',type:'ed25519',comment:'Synthetic key row only',exportable:true,has_pubkey:true}]},
- 'ssh/known_hosts/list':{hosts:[{host:'192.0.2.30',port:22,type:'ssh-ed25519',fingerprint:'SHA256:fixture-only'}]},
+ 'hosts/list':{hosts:[{host:'192.0.2.30',port:22,type:'ssh-ed25519',fingerprint:'SHA256:fixture-only'}]},
  'system/memory_detail':{
   dram:{total:327680,used:294912,free:32768,used_percent:90,largest_block:4096,fragmentation:65,min_free_ever:28672},
   psram:{total:8388608,used:6291456,free:2097152,used_percent:75,largest_block:1048576,fragmentation:45},

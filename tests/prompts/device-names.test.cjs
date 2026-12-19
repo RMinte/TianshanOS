@@ -12,6 +12,8 @@ for(const lang of ['zh-CN','en-US']){
  test(`${lang}: USB display changes without changing device parameters`,async()=>{
   const h=await ready(lang);h.el('usb-mux-target');h.el('usb-mux-btn');
   h.run("window.requests=[];api.call=async(...args)=>{requests.push(args);return {code:0}};usbMuxConfigured=true;usbMuxTarget='esp32';");
+  h.run('updateUsbMuxButton()');
+  assert.equal(h.el('usb-mux-target').textContent,lang==='zh-CN'?'管理板':'Controller');
   await h.run('toggleUsbMux()');
   assert.equal(h.el('usb-mux-target').textContent,lang==='zh-CN'?'推理计算机':'Inference Computer');
   assert.equal(h.ctx.requests[0][0],'device.usb.set');assert.equal(h.ctx.requests[0][1].target,'agx');

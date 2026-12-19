@@ -1,3 +1,4 @@
+#include "ts_maintenance.h"
 #include "ts_automation_config.h"
 #include "ts_variable.h"
 #include "ts_automation_file.h"
@@ -622,8 +623,14 @@ static esp_err_t save_prepared(ts_auto_config_view_t *view, prepared_runtime_t *
     return ret;
 }
 
+#include "ts_maintenance_policy.inc"
+
 static esp_err_t commit(cJSON *json, bool force_pause, bool resume, ts_auto_config_error_t *error)
 {
+    if (ts_maintenance_locked() && op_changes_ssh(ts_auto_config_json(s_config.current),json)) {
+        cJSON_Delete(json);
+        return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
+    }
     const cJSON *old_revision = cJSON_GetObjectItemCaseSensitive(json, "revision");
     bool revision_ok = true;
     if (cJSON_IsNumber(old_revision) && old_revision->valuedouble >= 0 &&
@@ -1212,6 +1219,7 @@ done:
 
 esp_err_t ts_auto_config_apply(ts_auto_config_operation_t operation,const char *version,const char *target_version,ts_auto_config_error_t *error)
 {
+    if (ts_maintenance_locked()) return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
     if(!s_config.writer)return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);ts_storage_sd_lock();
     esp_err_t ret=refresh_mode_locked(true,error);

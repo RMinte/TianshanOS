@@ -107,11 +107,13 @@ for(const lang of ['zh-CN','en-US']) {
     h.doc.createElement=tag=>{let el=create(tag);if(tag==='a')el.click=()=>{throw new Error('not started');};return el;};
     assert.equal((await h.run("downloadFile('/ok',true)")).started,false);
  });
- test(`${lang}: file names are text; upload/verification/apply remain separate`,async()=>{
+ test(`${lang}: file names are text and legacy extensions get ordinary upload results`,async()=>{
     const h=await setup(lang);h.el('upload-list');h.run("currentFilePath='/sdcard'; filesToUpload=[];api.fileUpload=async(path)=>{if(path.includes('bad'))throw new Error('upload failed');return {status:'uploaded',config_pack:{valid:false,result_message:'invalid signature'}};};");
     const filename='<img src=x onerror=alert(1)>.tscfg';h.ctx.handleFileSelect({target:{files:[{name:filename,size:12},{name:'bad',size:1}]}});
     assert.equal(h.el('upload-list').children[0].children[0].textContent,filename);
     let result=await h.run('uploadFiles()');assert.equal(result.success,1);assert.equal(result.failures.length,1);
+    assert.equal(h.el('operation-summary').children[0].textContent.split('\n')[0],
+        lang==='zh-CN'?'上传结果：1 项已上传，1 项失败或未确认。':'Upload results: 1 uploaded, 1 failed or unconfirmed.');
     assert(!h.el('upload-modal').classList.contains('hidden'));assert.equal(h.el('upload-list').children[0].children.length,3);
  });
  test(`${lang}: SSH actual event handler honors terminal states and diagnoses conflicts`,async()=>{
@@ -195,7 +197,7 @@ for(const lang of ['zh-CN','en-US']) {
   const h=await setup(lang);h.el('dw-manager-main');h.ctx.showAddWidgetPanel();
   assert(!h.el('widget-add-modal').innerHTML.includes(h.ctx.i18n.unavailable()));
   assert(!/dataWidget\.(?:type|preset)/.test(h.el('widget-add-modal').innerHTML));
-  assert(await h.ctx.confirmAction(h.ctx.t('ui.confirmDeleteCmd',{name:'file{my_name}'})));
+  assert(await h.ctx.confirmAction(h.ctx.t('common.confirmDeleteItem',{name:'file{my_name}'})));
   for(const phase of ['PLATFORM','HAL','DRIVER','NETWORK','UNKNOWN'])assert(!h.ctx.servicePhaseLabel(phase).includes('promptRepair.'));
  });
 

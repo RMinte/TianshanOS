@@ -203,6 +203,10 @@ static void ts_httpd_free_tls_config(esp_tls_cfg_server_t *cfg)
     if (!cfg) return;
     free((void *)cfg->cacert_buf);
     free((void *)cfg->servercert_buf);
+    if (cfg->serverkey_buf) {
+        volatile unsigned char *p = (volatile unsigned char *)cfg->serverkey_buf;
+        for (size_t i=0; i<cfg->serverkey_bytes; i++) p[i]=0;
+    }
     free((void *)cfg->serverkey_buf);
     esp_tls_cfg_server_session_tickets_free(cfg);
     free(cfg);

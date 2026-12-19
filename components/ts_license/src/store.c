@@ -93,8 +93,10 @@ static bool seal(const record_t *r, size_t n, uint8_t out[32])
 static bool valid(const record_t *r, size_t n)
 {
     uint8_t tag[32];
-    return n >= offsetof(record_t, state.features) && r->gen != 0 &&
-        r->state.count <= MAX_FEATURES && record_size(&r->state) == n &&
+    // Older sealed records put the feature list directly after count and test.
+    return n >= offsetof(record_t, state.activated_on) && r->gen != 0 &&
+        r->state.count <= MAX_FEATURES &&
+        (n == record_size(&r->state) || n + sizeof(r->state.activated_on) == record_size(&r->state)) &&
         !memcmp(local_binding, r->binding, 25) &&
         r->crc == crc32(&r->gen, n - offsetof(record_t, gen)) &&
         seal(r, n, tag) && !memcmp(tag, r->seal, 32);
@@ -132,10 +134,15 @@ bool license_load(license_t *s, char binding[25])
             selected = r->gen;
             active = i;
             memset(s, 0, sizeof(*s));
-            memcpy(s, &r->state, n - offsetof(record_t, state));
+            const size_t features = r->state.count * sizeof(feature_t);
+            memcpy(s, &r->state, n - offsetof(record_t, state) - features);
+            memcpy(s->features, (const uint8_t *)r + n - features, features);
         }
     }
     free(r);
+    // Only revision 1 still carries the original registration issue date.
+    if (s->revision == 1)
+        memcpy(s->activated_on, s->date, sizeof(s->activated_on));
     /* A valid test-only store is empty to production, not a storage failure. */
     return empty || generation != 0;
 }
