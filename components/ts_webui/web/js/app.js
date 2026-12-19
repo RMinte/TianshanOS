@@ -571,6 +571,14 @@ class SubscriptionManager {
 // =========================================================================
 
 document.addEventListener('DOMContentLoaded', () => {
+    if (location.hash.startsWith('#/security?')) {
+        const query = new URLSearchParams(location.hash.split('?')[1]);
+        if (query.get('reauth') === '1') {
+            query.delete('reauth');
+            api.clearAuth();
+            history.replaceState(null, '', '#/security' + (query.size ? '?' + query : ''));
+        }
+    }
     // 初始化认证 UI
     updateAuthUI();
     validateStoredSession();
@@ -1180,6 +1188,7 @@ async function loadSystemPage() {
                     <div class="card-h">
                         <span class="t-section">${t('system.title')}</span>
                         <div class="acts">
+                            <button type="button" class="btn sm hidden" id="usb-mux-esp-blocked" disabled>ESP32</button>
                             <button id="usb-mux-btn" class="btn sm" onclick="toggleUsbMux()" title="USB"><svg class="i"><use href="#ri-usb-line"/></svg><span id="usb-mux-target">-</span></button>
                             <button type="button" class="btn sm icon reveal" onclick="showShutdownSettingsModal()" aria-label="${escapeHtml(t('system.shutdownSettings'))}"><svg class="i" aria-hidden="true"><use href="#ri-shut-down-line"/></svg>${revealLbl(t('system.shutdownSettings'))}</button>
                             <button type="button" class="btn sm icon reveal dg" onclick="confirmReboot()" aria-label="${escapeHtml(t('system.reboot'))}"><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${revealLbl(t('system.reboot'))}</button>
@@ -1330,6 +1339,11 @@ async function loadSystemPage() {
         };
         const manager = subscriptionManager;
         manager.subscribe('system.dashboard', dashboardCallback, {interval: 1000});
+        const onLock = () => { if (document.getElementById('usb-mux-btn')) void refreshUsbMuxStatus(); };
+        if (api.isLoggedIn()) {
+            manager.subscribe('security.lock',onLock);
+            router.navigation?.onDispose(()=>manager.unsubscribe('security.lock',onLock));
+        }
         if (typeof router !== 'undefined') router.navigation?.onDispose(() => manager.unsubscribe('system.dashboard', dashboardCallback));
     }
 
@@ -1527,6 +1541,7 @@ async function refreshUsbMuxStatus() {
         const result = await api.call('device.usb.status', null, 'GET');
         if (!pageCurrent()) return;
         if (result.code === 0 && result.data) {
+            if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
             usbMuxConfigured = result.data.configured !== false;
             usbMuxTarget = result.data.target || 'esp32';
             updateUsbMuxButton();
@@ -1542,6 +1557,7 @@ async function refreshUsbMuxStatus() {
 function updateUsbMuxButton() {
     const targetEl = document.getElementById('usb-mux-target');
     const btn = document.getElementById('usb-mux-btn');
+    document.getElementById('usb-mux-esp-blocked')?.classList.toggle('hidden', !maintenanceLocked || !usbMuxConfigured);
 
     if (!usbMuxConfigured) {
         if (targetEl) targetEl.textContent = t('common.notConfigured');
@@ -1723,9 +1739,8 @@ async function toggleUsbMux() {
     }
 
     // 循环切换: esp32 → agx → lpmu → esp32
-    const currentIdx = USB_MUX_TARGETS.indexOf(usbMuxTarget);
-    const nextIdx = (currentIdx + 1) % USB_MUX_TARGETS.length;
-    const newTarget = USB_MUX_TARGETS[nextIdx];
+    const targets=maintenanceLocked?USB_MUX_TARGETS.filter(t=>t!=='esp32'):USB_MUX_TARGETS;
+    const newTarget = targets[(targets.indexOf(usbMuxTarget)+1)%targets.length];
 
     try {
         showToast(t('system.usbSwitchTo', { name: usbMuxDisplayName(newTarget) }), 'info');
@@ -12252,6 +12267,426 @@ function toggleAccountPasswordVisibility(inputId, button) {
     button.setAttribute('aria-label', label);
 }
 
+const securityHosts = ['jetson', 'n305'];
+const hostLabel = host => host === 'jetson' ? 'Jetson AGX' : 'N305';
+const secText = (id, params) => t('protection.' + id, params);
+const secIcon = id => `<svg class="i" aria-hidden="true"><use href="#ri-${id}-line"/></svg>`;
+const secDot = (text, cls = '') => `<span class="dl-dot-label ${cls}">${text}</span>`;
+const secNote = (text, cls = 'info') => `<div class="sec-inline-note ${cls}">${secIcon(cls === 'info' ? 'information' : 'alert')}<div>${text}</div></div>`;
+let securityView;
+function syncHostSummary() {
+    if (securityView && activeSecurity(securityView)) drawSsh(securityView);
+}
+let securityOp = false;
+let maintenanceLocked = false;
+const activeSecurity = v => securityView === v && v.page.isConnected && api.token === v.token;
+const vaultGranted = () => deviceLicense?.vault_active === true;
+const agentReady = s => s?.ready === true && s.tpm_or_hw_available === true;
+
+async function secRequest(path, body) {
+    const session=api.token;
+    const response = await fetch('/api/v1/' + path, {
+        headers: {Authorization: 'Bearer ' + api.token, 'Content-Type': 'application/octet-stream'},
+        cache: 'no-store', redirect: 'error', method: body === undefined ? 'GET' : 'POST', body
+    });
+    if (response.status===401 && session && api.token===session) {
+        api.clearAuth();
+        showLoginModal();
+    }
+    if (!response.ok) throw new Error(String(response.status));
+    const result = await response.json();
+    if (result.code !== undefined && result.code !== 0) throw new Error('request');
+    return result.data ?? result;
+}
+
+function secDialog(html, focus) {
+    const modal = document.createElement('div');
+    modal.className = 'modal show';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.innerHTML = html;
+    document.body.appendChild(modal);
+    modal.querySelector(focus || 'button')?.focus();
+    return modal;
+}
+
+function secSummary(title, note, badge) {
+    return `<summary class="account-security-summary"><span class="account-security-label">
+        <span class="t-section">${secText(title)}</span><span class="t-note">${secText(note)}</span>
+        </span><span class="sec-summary-right">${badge}<span class="account-security-chevron" aria-hidden="true"></span></span></summary>`;
+}
+function secSwitch(id, on, label, disabled = false) {
+    return `<button type="button" class="switch ${on ? (id==='sw-admin-lock' ? 'on lock-on' : 'on') : ''}" id="${id}" role="switch" aria-checked="${on}" aria-label="${secText(label)}" ${disabled ? 'disabled' : ''}></button>`;
+}
+
+function drawVault(v) {
+    if (!activeSecurity(v)) return;
+    const box = v.page.querySelector('#sec-vault');
+    const importButton = v.page.querySelector('#btn-import-tslic');
+    importButton?.classList.toggle('primary',!vaultGranted());
+    const records = securityHosts.map(h => v.hosts[h]);
+    const count = records.filter(s => s?.encrypted).length;
+    const delivered = maintenanceLocked && records.every(s => s?.ssh_restricted === true);
+    let label = 'inactive', tone = '', html;
+    if (!vaultGranted()) {
+        html = `<div class="sec-vault-empty"><span class="t-note" style="display:flex;align-items:center;gap:10px;font-size:13px;color:var(--ink-2)">${secIcon('lock')} ${secText('need').replace('vault.1','<span class="mono">vault.1</span>')}</span>
+            <button class="btn sm" id="go-license">${secText('go')}</button></div>`;
+    } else {
+        const ready = records.every(agentReady);
+        label = !ready ? 'unready' : delivered ? (count === 2 ? 'allLocked' : 'someLocked') :
+            count === 2 ? 'both' : count === 1 ? 'one' : 'ready';
+        tone = !ready ? 'warn' : delivered || count === 2 ? 'ok' : 'accent';
+        html = (ready ? '' : secNote(secText('missing'), 'warn')) + '<div class="sec-vault-grid">' +
+            securityHosts.map(host => {
+                const s = v.hosts[host], jetson = host === 'jetson', ok = agentReady(s);
+                return `<div class="sec-vault-tile"><div class="sec-vault-tile-h">
+                    <span class="sec-vault-tile-t">${secIcon(jetson ? 'cpu' : 'hard-drive')}${hostLabel(host)}</span>
+                    ${secDot(secText(!ok ? 'na' : s.encrypted ? 'encrypted' : 'plain'), !ok ? 'warn' : s.encrypted ? 'ok' : '')}</div>
+                    ${ok ? `<div class="kv-grid k2">
+                        ${kvRow(secText('storage'), (jetson ? 'CFexpress ' : 'NVMe ') + secText('media'))}
+                        ${kvRow(secText('binding'), jetson ? secText('hw') : 'TPM 2.0')}</div>
+                        <div class="sec-vault-tile-f">${s.encrypted
+                            ? `<span class="tag ok">${secIcon('check')}${secText('on')}</span>`
+                            : `<button class="btn sm" id="btn-enc-${host}" ${securityOp || v.uncertain.has(host) ? 'disabled' : ''}>${secIcon('lock')}${secText('enable')}</button>`}</div>` : ''}
+                    </div>`;
+            }).join('') + '</div>';
+        if (count) html += `<hr class="sep"><div class="acts wrap">${delivered
+            ? `<span class="tag ok">${secIcon('check')}${secText('delivered')}</span>`
+            : `<button class="btn primary" id="btn-delivery-lock" ${securityOp || !ready ? 'disabled' : ''}>${secIcon('shield-keyhole')}${secText('deliver')}</button>`}</div>`;
+    }
+    box.innerHTML = `<div class="dl-head"><div class="dl-head-label"><span class="t-section">${secText('vault')}</span>
+        <span class="t-note">${secText('vaultNote')}</span></div>${secDot(secText(label),tone)}</div>${html}`;
+    box.querySelector('#go-license')?.addEventListener('click',()=>v.page.querySelector('#sec-device-license').scrollIntoView({block:'start'}));
+    for (const host of securityHosts) box.querySelector('#btn-enc-'+host)?.addEventListener('click',()=>vaultOperation(v,host));
+    box.querySelector('#btn-delivery-lock')?.addEventListener('click',()=>vaultOperation(v,null));
+}
+
+async function probeVault(v) {
+    if (!activeSecurity(v) || v.probing || securityOp || !vaultGranted()) return;
+    v.probing = true;
+    try {
+        for (const host of securityHosts) {
+            if (!activeSecurity(v) || securityOp) break;
+            let s;
+            try { s = await secRequest('vault/status?host='+host); } catch { s = null; }
+            if (JSON.stringify(v.hosts[host]) !== JSON.stringify(s)) {
+                v.hosts[host] = s;
+                drawVault(v);
+            }
+        }
+    } finally { v.probing = false; }
+}
+
+async function vaultOperation(v, host) {
+    if (!activeSecurity(v) || securityOp || !vaultGranted() || v.uncertain.has(host)) return;
+    if (location.protocol !== 'https:') return httpsGuide(v, host || 'delivery');
+    securityOp = true;
+    drawVault(v);
+    try {
+        while (v.probing) await new Promise(resolve=>setTimeout(resolve,50));
+        if (!activeSecurity(v)) return;
+        if (host) {
+            if (!agentReady(v.hosts[host]) || v.hosts[host].encrypted) return;
+            const info = deviceLicense.identity;
+            const response = await secRequest('vault/enable?host='+host,'');
+            if (!response.recovery_key || typeof response.recovery_key !== 'string') throw new Error('missing');
+            v.hosts[host].encrypted = true;
+            drawVault(v);
+            await recoveryDialog(host,response,info);
+        } else {
+            for (const target of securityHosts) {
+                if (!activeSecurity(v)) return;
+                const result=await secRequest('vault/lockdown?host='+target,'');
+                if (result.ssh_restricted !== true) throw new Error('lock');
+                v.hosts[target].ssh_restricted=true;
+                maintenanceLocked=true;
+                drawSsh(v);
+            }
+        }
+    } catch {
+        if (host) v.uncertain.add(host);
+        showToast(secText(host ? 'uncertain' : 'partial'),'error');
+    } finally {
+        securityOp=false;
+        if (activeSecurity(v)) { drawVault(v); await readLock(v); void probeVault(v); }
+    }
+}
+
+function recoveryDialog(host, response, identity) {
+    let key=response.recovery_key;
+    delete response.recovery_key;
+    const label=hostLabel(host);
+    identity ||= {};
+    const txt=id=>secText(id,{host:label});
+    const name=host==='jetson'?'RM01-Jetson-recovery-key.txt':'RM01-N305-recovery-key.txt';
+    return new Promise(resolve=>{
+        const modal=secDialog(sheet(540,txt('recovery'),`
+            <div class="t-note">${txt('disclaimer')}</div>
+            <div class="rk-box"><span id="rk-value"></span><button class="btn sm" id="rk-copy">${secIcon('file-copy')}${txt('copy')}</button></div>
+            <div class="acts wrap"><button class="btn sm" id="rk-dl">${secIcon('download')}${txt('download')}</button>
+                <span class="t-note">${txt('offline')}</span></div>
+            <label class="ack-row"><input id="rk-ack" type="checkbox"><span>${txt('ack')}</span></label>`,
+            `<div class="lg-slide is-disabled" id="rk-slide" aria-disabled="true"><div class="lg-slide-fill"></div>
+            <span class="lg-slide-label">${txt('slide')}</span><div class="lg-slide-thumb" role="slider" tabindex="-1" aria-label="${txt('slide')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" stroke="currentColor" fill="none" stroke-width="2"/></svg></div></div>`));
+        modal.id='recovery-dialog';
+        const behind = [...document.body.children].filter(el => el !== modal && !el.inert && !el.matches('script,style'));
+        behind.forEach(el => el.inert=true);
+        const el=id=>modal.querySelector('#rk-'+id);
+        const badge=document.createElement('span');
+        badge.className='tag warn';badge.textContent=txt('once');modal.querySelector('.sh').append(badge);
+        el('value').textContent=key;
+        el('copy').onclick=async()=>{
+            try {await navigator.clipboard.writeText(key);showToast(txt('copied'),'success');}
+            catch {showToast(txt('copyError'),'error');}
+        };
+        el('dl').onclick=()=>{
+            const text=['RM-01 Recovery Card','Host: '+label,'Model: '+(identity.model_no||'RM-01'),
+                'SN: '+(identity.sn||'-'),'Date: '+new Date().toISOString().slice(0,10),'Recovery Key: '+key].join('\n');
+            const a=document.createElement('a');a.download=name;
+            a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
+            a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+        };
+        const ack=el('ack'),slide=el('slide'),thumb=slide.querySelector('.lg-slide-thumb');
+        const guard=e=>{
+            if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();}
+            if(e.key==='Tab'){
+                const first=el('copy'),last=ack.checked?thumb:ack;
+                if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+                else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+            }
+        };
+        const leave=e=>{e.preventDefault();e.returnValue='';};
+        window.addEventListener('keydown',guard,true);
+        window.addEventListener('beforeunload',leave);
+        ack.onchange=()=>{
+            slide.classList.toggle('is-disabled',!ack.checked);
+            slide.setAttribute('aria-disabled',String(!ack.checked));
+            thumb.tabIndex=ack.checked?0:-1;
+        };
+        bindSlideToConfirm(slide,()=>{
+            if(!ack.checked)return;
+            key='';el('value').textContent='';
+            window.removeEventListener('keydown',guard,true);
+            window.removeEventListener('beforeunload',leave);
+            modal.replaceChildren();modal.remove();
+            behind.forEach(el=>el.inert=false);
+            resolve();
+        });
+    });
+}
+
+async function httpsGuide(v, resume) {
+    const yes = await confirmSheet({width:480,title:secText('guide'),bodyHtml:
+        secNote(secText(resume==='custom'?'certGuide':resume==='delivery'?'deliveryGuide':'guideBody',
+            {host:hostLabel(resume)}),'warn') +
+        grp(row(secText('next'),`<span class="tag accent">${secText('self')}</span>`),'margin-top:12px'),
+        primary:secText('proceed'), secondary:secText('later')});
+    if (yes && activeSecurity(v)) await changeTransport(v,'self',resume);
+}
+
+async function changeTransport(v, body, resume='') {
+    if (!activeSecurity(v) || v.switching || securityOp) return;
+    v.switching=true;
+    try {
+        await secRequest('security/https',body);
+        const url=new URL(location.href);
+        url.protocol=body==='off'?'http:':'https:';
+        url.port='';
+        url.hash='/security?'+new URLSearchParams({
+            ...(url.origin !== location.origin ? {reauth:'1'} : {}),
+            ...(resume ? {resume} : {})
+        });
+        // Only the UI destination crosses origins. Never transfer the token or
+        // trigger a potentially irreversible operation from a URL.
+        if (url.origin !== location.origin) api.clearAuth();
+        setTimeout(()=>{ if (url.href===location.href) location.reload(); else location.replace(url.href); },1200);
+    } catch {
+        v.switching=false;
+        showToast(secText('error'),'error');
+    }
+}
+
+function drawHttps(v) {
+    if (!activeSecurity(v)) return;
+    const card=v.page.querySelector('#sec-https');
+    const enabled=location.protocol==='https:', custom=v.source==='custom';
+    const summary = !v.tls ? secText('check') : enabled ? secText('enabled')+' · '+secText(v.tls.source==='custom'?'corp':'own') : 'HTTP';
+    const seg = ['self','custom'].map(id=>`<button type="button" data-src="${id}" aria-pressed="${id===v.source}" class="${id===v.source?'on':''}">${secText(id)}</button>`).join('');
+    const fileBox=(key,label,button,accept)=>`<div class="sec-upload-box"><div>
+        <div>${secText(label)}</div><div class="t-note mono">${escapeHtml(v[key]?.name || t('common.noFileSelected'))}</div>
+        </div><input hidden type="file" accept="${accept}" id="file-${key}">
+        <button class="btn sm" id="btn-up-${key}">${secText(button)}</button></div>`;
+    const files=fileBox('crt','certFile','pickCert','.crt,.pem')+fileBox('key','keyFile','pickKey','.key,.pem');
+    const own=enabled && v.tls?.source==='self';
+    card.innerHTML = secSummary('https','httpsNote',secDot(summary,enabled?'ok':'')) +
+        `<div class="sec-group-body"><div class="sec-stack">${grp(
+            row(secText('switchHttps'),`<span class="state ${enabled?'ok':''}">${secText(enabled?'enabled':'disabled')}</span>`+
+                secSwitch('sw-https',enabled,'switchHttps',!v.tls || v.tls.busy))+
+            row(secText('source'),`<div class="seg">${seg}</div>`)+
+            (custom ? `<div class="sec-upload-grid">${files}</div>` :
+                row(secText('deviceCert'),`<span class="mono t-label">${own ? escapeHtml(location.hostname+' · '+v.tls.expiry) : secText('noCert')}</span>
+                ${enabled?`<button class="btn sm" id="btn-regen-https">${secIcon('refresh')}${secText('renew')}</button>`:''}`)))}
+            ${custom ? (v.crt && v.key ? `<div class="acts"><button id="apply-cert" class="btn sm">${secText('certApply')}</button></div>` : '') : secNote(secText('warn'))}
+            </div></div>`;
+    card.querySelector('#sw-https').onclick=()=>enabled ? changeTransport(v,'off') :
+        custom ? httpsGuide(v,'custom') : changeTransport(v,'self');
+    card.querySelector('#btn-regen-https')?.addEventListener('click',()=>changeTransport(v,'renew'));
+    card.querySelectorAll('[data-src]').forEach(b=>b.onclick=()=>{
+        v.source=b.dataset.src;v.crt=v.key=null;drawHttps(v);
+    });
+    for (const id of ['crt','key']) {
+        const input=card.querySelector('#file-'+id);
+        if (!input) continue;
+        card.querySelector('#btn-up-'+id).onclick=()=>enabled ? input.click() : httpsGuide(v,'custom');
+        input.onchange=()=>{v[id]=input.files[0];drawHttps(v);};
+    }
+    card.querySelector('#apply-cert')?.addEventListener('click',()=>{
+        if (!enabled) return httpsGuide(v,'custom');
+        if (!v.crt?.size || !v.key?.size || v.crt.size>=8192 || v.key.size>=4096) return showToast(secText('error'),'error');
+        const body=new Blob([v.crt,new Uint8Array([0]),v.key]);
+        v.crt=v.key=null;drawHttps(v);
+        void changeTransport(v,body);
+    });
+}
+
+function securityPopup(v, width, title, body, foot) {
+    const modal=secDialog(sheet(width,title,body,foot,'this.closest(".modal").remove()'));
+    router.navigation?.onDispose(() => modal.remove());
+    modal.onclick=e=>{if (e.target===modal || e.target.closest('[data-close]')) modal.remove();};
+    modal.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();modal.remove();}};
+    return modal;
+}
+async function setLock(v, password) {
+    if (v.lockPending || securityOp || !activeSecurity(v)) return false;
+    v.lockPending=true;
+    try {
+        const state=await secRequest('security/lock',password===undefined?'lock':'unlock:'+password);
+        if (!activeSecurity(v)) return false;
+        maintenanceLocked=state.locked;
+        drawSsh(v);drawVault(v);
+        return true;
+    } catch {
+        showToast(secText(password===undefined?'error':'wrong'),'error');
+        return false;
+    } finally {v.lockPending=false;}
+}
+function askUnlock(v) {
+    const modal=securityPopup(v,460,secText('unlock'),`<div class="t-note" style="margin-bottom:12px">${secText('unlockNote')}</div>`+grp(row(`<label for="u-pwd">${secText('password')}</label>`,
+        `<input id="u-pwd" class="field" type="password" autocomplete="current-password" placeholder="${secText('enter')}">`)),
+        `<button class="btn lg" data-close>${t('common.cancel')}</button><button class="btn lg primary" id="confirm-unlock">${secText('confirmUnlock')}</button>`);
+    const pwd=modal.querySelector('#u-pwd'),btn=modal.querySelector('#confirm-unlock');
+    pwd.focus();
+    pwd.onkeydown=e=>{if(e.key==='Enter')btn.click();};
+    btn.onclick=async()=>{
+        if (!pwd.value) return pwd.focus();
+        btn.disabled=true;
+        const result=setLock(v,pwd.value);
+        pwd.value='';
+        if (await result) modal.remove();else btn.disabled=false;
+    };
+}
+
+function hostRows() {
+    const saved=Object.values(window._sshHostsData||{});
+    const rows=[['10.10.99.98','Jetson AGX'],['10.10.99.99',secText('n305')]];
+    for (const h of saved) if (!rows.some(([ip])=>ip===h.host)) rows.push([h.host,h.name || h.id]);
+    return rows.map(([ip,label])=>{
+        const h=saved.find(s=>s.host===ip);
+        const known=(window._knownHostsList||[]).find(s=>s.host===ip && Number(s.port)===Number(h?.port||22));
+        return {ip,label,h,known};
+    });
+}
+
+function showHostSecurity(v, selected) {
+    if (maintenanceLocked) return;
+    const rows=hostRows().filter(s=>!selected||selected.ip===s.ip);
+    const title=selected ? secText('connection')+' · '+escapeHtml(selected.label+' · '+selected.ip) : secText('credentials');
+    const linked = new Set(rows.map(({h})=>h?.keyid).filter(Boolean));
+    const keys = (v.keys||[]).filter(k=>linked.has(k.id));
+    const local = keys.length ? row(secText('localPair'),
+        `<span class="tag ok">${secText('deployed',{count:rows.filter(({h})=>linked.has(h?.keyid)).length})}</span>`,
+        escapeHtml([...new Set(keys.map(k=>k.type_desc||k.type))].join(' / '))) : '';
+    const body=local+rows.map(({label,known,h})=>row(escapeHtml(label)+' '+secText('fingerprint'),
+        `<span class="tag ${known?'ok':''}">${secText(known?'trusted':'unknown')}</span>`,
+        escapeHtml(known?.fingerprint || h?.keyid || ''))).join('');
+    const modal=securityPopup(v,560,title,grp(body),`<button class="btn lg" id="key-details">${secText('details')}</button>
+        <button class="btn lg primary" data-close>${secText('done')}</button>`);
+    modal.querySelector('#key-details').onclick=()=>{
+        modal.remove();
+        if (maintenanceLocked || !activeSecurity(v)) return;
+        const detail=v.page.querySelector('#sec-ssh-trust');
+        detail.classList.remove('hidden');
+        detail.querySelector('button')?.focus();
+    };
+}
+
+function drawSsh(v) {
+    if (!activeSecurity(v)) return;
+    const locked=maintenanceLocked, blocked=locked || !v.lockKnown;
+    const el=v.page.querySelector('#sec-ssh-lock');
+    const rows=hostRows();
+    el.innerHTML=secSummary('ssh','sshNote',secDot(secText(!v.lockKnown?'check':locked?'locked':'allow'),locked?'accent':''))+
+        `<div class="sec-group-body"><div class="sec-stack">${grp(
+            row(secText('lock'),`<span class="state ${locked?'active':'ok'}">${secText(locked?'locked':'unlocked')}</span>`+
+                secSwitch('sw-admin-lock',locked,'lock',!v.lockKnown),secText('lockNote'))+
+            rows.map(({ip,label,h,known},i)=>row(
+                `${escapeHtml(label)} <span class="tag mono">${escapeHtml(ip)}</span>`,
+                `${secDot(secText(known?'known':'unknown'),known?'ok':'')}
+                 <button class="btn sm" data-manage="${i}" ${blocked?'disabled':''}>${secText('manage')}</button>`,
+                escapeHtml(h?.username||''))).join(''))}
+            <div class="acts"><button class="btn sm" id="btn-keys-modal" ${blocked?'disabled':''}>${secIcon('key')}${secText('credentials')}</button></div>
+            </div></div>`;
+    el.querySelector('#sw-admin-lock').onclick=()=>locked?askUnlock(v):setLock(v);
+    el.querySelector('#btn-keys-modal').onclick=()=>showHostSecurity(v);
+    el.querySelectorAll('[data-manage]').forEach(btn=>btn.onclick=()=>showHostSecurity(v,rows[btn.dataset.manage]));
+    if (blocked) v.page.querySelector('#sec-ssh-trust')?.classList.add('hidden');
+}
+async function readLock(v) {
+    try {
+        const state=await secRequest('security/lock');
+        if (!activeSecurity(v) || typeof state.locked!=='boolean') return;
+        const changed=maintenanceLocked!==state.locked || !v.lockKnown;
+        maintenanceLocked=state.locked;v.lockKnown=true;
+        if(changed){drawSsh(v);drawVault(v);}
+    } catch { if(activeSecurity(v)){v.lockKnown=false;drawSsh(v);} }
+}
+async function startSecurity(v, licenseReady) {
+    const resume=new URLSearchParams(location.hash.split('?')[1]||'').get('resume');
+    if (typeof subscriptionManager!=='undefined' && subscriptionManager && router.navigation) {
+        const manager=subscriptionManager;
+        const sync=()=>{if(activeSecurity(v) && !v.lockPending) void readLock(v);};
+        manager.subscribe('security.lock',sync);
+        router.navigation.onDispose(()=>manager.unsubscribe('security.lock',sync));
+    }
+    drawSsh(v);drawHttps(v);drawVault(v);
+    await readLock(v);
+    try {
+        const status=await secRequest('security/https');
+        if (!activeSecurity(v)) return;
+        v.tls=status;v.source=resume==='custom'?'custom':status.source;
+        drawHttps(v);
+    } catch { if(activeSecurity(v))showToast(secText('error'),'error'); }
+    if (!activeSecurity(v)) return;
+    await licenseReady;
+    if (!activeSecurity(v)) return;
+    await probeVault(v);
+    if (!activeSecurity(v)) return;
+    v.started=true;
+    if (resume && location.protocol==='https:') {
+        history.replaceState(null,'','#/security');
+        const id=securityHosts.includes(resume)?'btn-enc-'+resume:resume==='custom'?'btn-up-crt':'btn-delivery-lock';
+        document.getElementById(id)?.focus();
+    }
+    const poll=async()=>{
+        if (!activeSecurity(v)) return;
+        if (!document.hidden && !securityOp && !v.switching && !v.lockPending) {
+            await readLock(v);await probeVault(v);
+        }
+        if (activeSecurity(v)) setTimeout(poll,10000);
+    };
+    setTimeout(poll,10000);
+}
+
 async function loadSecurityPage() {
     const pageCurrent = capturePageValidity();
     clearInterval(refreshInterval);
@@ -12279,7 +12714,7 @@ async function loadSecurityPage() {
                     <div id="${errId}" class="form-error hidden" role="alert"></div>
                 </section>`;
     const accountSecuritySection = api.isRoot() ? `
-            <details class="card account-security">
+            <details class="card account-security" id="sec-account">
                 <summary class="account-security-summary">
                     <span class="account-security-label">
                         <span class="t-section">${t('securityPage.accountSecurity')}</span>
@@ -12318,15 +12753,16 @@ async function loadSecurityPage() {
                 </div>
                 <div id="dl-card-body"></div>
             </section>
+            <section class="card device-license" id="sec-vault"></section>
+            <details class="card account-security" id="sec-https" open></details>
+            <details class="card account-security" id="sec-ssh-lock" open></details>
             ${accountSecuritySection}
-            <details class="card account-security" id="sec-ssh-trust">
-                <summary class="account-security-summary">
-                    <span class="account-security-label">
-                        <span class="t-section">${t('securityPage.sshTrustTitle')}</span>
-                        <span class="t-note">${t('securityPage.sshTrustDesc')}</span>
-                    </span>
-                    <span class="account-security-chevron" aria-hidden="true"></span>
-                </summary>
+            <div class="modal hidden" id="sec-ssh-trust" role="dialog" aria-modal="true">
+              <div class="sheet m-float" style="width:960px">
+                <div class="sh"><span class="st">${secText('details')}</span>
+                  <button class="btn sm icon round" aria-label="${t('common.close')}" onclick="this.closest('.modal').classList.add('hidden')">${secIcon('close')}</button>
+                </div>
+                <div class="sb">
                 <div class="sec-group-body">
                     <div>
                         <div class="sec-h">
@@ -12356,7 +12792,9 @@ async function loadSecurityPage() {
                         </div>
                     </div>
                 </div>
-            </details>
+                </div>
+              </div>
+            </div>
             <!-- 生成密钥弹窗 -->
             <div class="modal hidden" id="keygen-modal">${sheet(560, t('securityPage.generateNewKey'),
                 grp(
@@ -12412,7 +12850,13 @@ async function loadSecurityPage() {
                 `<button type="button" class="btn lg" onclick="hideLicenseImportModal()">${t('common.cancel')}</button><button type="button" class="btn lg primary" id="lic-confirm-btn" onclick="confirmDeviceLicense()" disabled>${t('securityPage.dlConfirmImportBtn')}</button>`, 'hideLicenseImportModal()')}</div>
         </div>
     `;
-    loadDeviceLicense();
+    const v=securityView={page:content.querySelector('.page-security'),token:api.token,hosts:{},source:'self',uncertain:new Set()};
+    window._knownHostsList=[];window._sshHostsData={};
+    const detail=v.page.querySelector('#sec-ssh-trust');
+    detail.addEventListener('keydown',ev=>{if(ev.key==='Escape'){ev.stopPropagation();detail.classList.add('hidden');}});
+    detail.onclick=ev=>{if(ev.target===detail)detail.classList.add('hidden');};
+    const licenseReady=loadDeviceLicense();
+    void startSecurity(v, licenseReady);
     if ((window.location.hash || '').includes('focus=license')) {
         const card = document.getElementById('sec-device-license');
         if (card) {
@@ -12422,8 +12866,9 @@ async function loadSecurityPage() {
         }
     }
     
-    await refreshSecurityPage();
+    await Promise.all([licenseReady,refreshSecurityPage()]);
     if (!pageCurrent()) return;
+    drawSsh(v);
 }
 
 /* ===== 设备身份与功能授权 ===== */
@@ -12457,6 +12902,10 @@ async function loadDeviceLicense() {
         if (body !== document.getElementById('dl-card-body')) return;
         deviceLicense = data;
         renderDeviceLicenseSection();
+        if (securityView && activeSecurity(securityView)) {
+            drawVault(securityView);
+            if (securityView.started) void probeVault(securityView);
+        }
     } catch (e) {
         pill.textContent = '';
         body.textContent = e.message;
@@ -12503,6 +12952,7 @@ function renderDeviceLicenseSection() {
             ${kvRow(t('securityPage.dlFieldSn'), escapeHtml(st.identity.sn))}
             ${kvRow(t('securityPage.dlFieldBinding'), bindingVal)}
             ${kvRow(t('securityPage.dlFieldIssuedAt'), escapeHtml(st.identity.issued_at || '-'))}
+            ${kvRow(t('securityPage.dlFieldOsVersion'), 'v'+escapeHtml(st.os_version))}
             ${st.identity.manufactured_on ? kvRow(t('securityPage.dlFieldManufactured'), escapeHtml(st.identity.manufactured_on)) : ''}
         </div>` : `
         <div class="t-note" style="margin:12px 0 4px">${t('securityPage.dlUnregisteredHint')}</div>
@@ -12535,7 +12985,7 @@ function renderDeviceLicenseSection() {
         <hr class="sep">
         <div class="acts wrap">
             <button type="button" class="btn" onclick="copyDeviceIdentityBlock()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('securityPage.dlCopyDeviceInfo')}</button>
-            <button type="button" class="btn primary" onclick="showLicenseImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.dlImportBtn')}</button>
+            <button type="button" class="btn ${reg ? '' : 'primary'}" id="btn-import-tslic" onclick="showLicenseImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.dlImportBtn')}</button>
         </div>`;
 }
 
@@ -12812,6 +13262,7 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
     // A failed or superseded SSH load must not erase the existing key table.
     const keysCurrent = pageCurrent() && keysVersion === securityKeysLoadVersion;
     if (keysLoaded && keysCurrent && tbody) {
+        if (securityView && activeSecurity(securityView)) securityView.keys=sshKeys;
         tbody.innerHTML = allKeysHtml || `<div class="tr table-message" style="color:var(--ink-3)">${t('securityPage.noKeysClickToGenerate')}</div>`;
     }
     const keyResult = {keysLoaded, keysCurrent};
@@ -12849,6 +13300,7 @@ async function loadSshHostsData() {
         const data = {};
         hosts.forEach(h => { data[h.id] = h; });
         window._sshHostsData = data;
+        syncHostSummary();
         sshHostsLoadError = null;
         console.log('loadSshHostsData: loaded', Object.keys(window._sshHostsData).length, 'hosts');
         return true;
@@ -12928,12 +13380,15 @@ async function refreshKnownHostsList() {
         const hosts = result.data?.hosts || [];
         
         if (hosts.length === 0) {
+            window._knownHostsList=[];
+            syncHostSummary();
             tbody.innerHTML = `<div class="tr table-message" style="color:var(--ink-3)">${t('securityPage.noKnownHostFingerprints')}</div>`;
             return;
         }
         
         // 存储已知主机列表
         window._knownHostsList = hosts;
+        syncHostSummary();
         
         tbody.innerHTML = hosts.map((h, idx) => `
             <div class="tr cols-known">
@@ -13456,12 +13911,12 @@ function hideRevokeKeyModal() {
 
 async function revokeKey() {
     if (!currentRevokeKeyId) return;
-    
+
     const host = document.getElementById('revoke-host').value.trim();
     const user = document.getElementById('revoke-user').value.trim();
     const port = parseInt(document.getElementById('revoke-port').value) || 22;
     const password = document.getElementById('revoke-password').value;
-    
+
     if (!host || !user || !password) {
         if (!host) fieldError('revoke-host', t('toast.fillServerHost'));
         else if (!user) fieldError('revoke-user', t('toast.fillServerUser'));
@@ -13471,16 +13926,16 @@ async function revokeKey() {
     
     const resultBox = document.getElementById('revoke-result');
     const revokeBtn = document.getElementById('revoke-btn');
-    
+
     resultBox.classList.remove('hidden', 'success', 'error');
     resultBox.textContent = typeof t === 'function' ? t('securityPage.revokingKey') : '正在撤销密钥...';
     revokeBtn.disabled = true;
-    
+
     try {
         // 调用 ssh.revoke API（与 CLI 逻辑一致）
         const revokeKeyId = currentRevokeKeyId;
         const result = requireApiSuccess(await api.sshRevoke(host, user, password, revokeKeyId, port), 'ssh.revoke');
-        
+
         if (result.data?.revoked === true) {
             resultBox.textContent = typeof t === 'function' ? t('sshPage.revokeSuccess', { target: `${user}@${host}`, count: result.data.removed_count || 1 }) : `撤销成功！已从 ${user}@${host} 移除 ${result.data.removed_count || 1} 个匹配的公钥`;
             resultBox.classList.add('success');
@@ -13757,17 +14212,18 @@ function bindSlideToConfirm(track, onConfirm) {
         return p;
     };
     const complete = () => {
-        if (done) return;
+        if (done || track.getAttribute('aria-disabled')==='true') return;
         done = true;
         dragging = false;
         track.classList.remove('dragging');
         track.classList.add('confirmed');
         maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
         setProgress(maxTx);
+        if (track.id==='rk-slide') track.closest('.sheet').querySelector('#rk-ack').disabled=true;
         setTimeout(() => onConfirm(), 140);
     };
     thumb.addEventListener('pointerdown', e => {
-        if (done || e.button > 0) return;
+        if (done || e.button > 0 || track.getAttribute('aria-disabled')==='true') return;
         e.preventDefault();
         maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
         startX = e.clientX - curTx;
@@ -13788,9 +14244,11 @@ function bindSlideToConfirm(track, onConfirm) {
         else setProgress(0);
     };
     thumb.addEventListener('pointerup', endDrag);
-    thumb.addEventListener('pointercancel', endDrag);
+    thumb.addEventListener('pointercancel', () => {
+        dragging=false;track.classList.remove('dragging');if(!done)setProgress(0);
+    });
     thumb.addEventListener('keydown', e => {
-        if (done) return;
+        if (done || track.getAttribute('aria-disabled')==='true') return;
         maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
         if (e.key === 'ArrowRight') {
             e.preventDefault();

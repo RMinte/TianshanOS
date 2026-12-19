@@ -1,3 +1,4 @@
+#include "ts_maintenance.h"
 /**
  * @file ts_api_device.c
  * @brief Device Control API Handlers
@@ -390,6 +391,7 @@ static esp_err_t api_device_usb_status(const cJSON *params, ts_api_result_t *res
         cJSON_AddBoolToObject(data, "configured", false);
     } else {
         cJSON_AddBoolToObject(data, "configured", true);
+        cJSON_AddBoolToObject(data,"maintenance_locked",ts_maintenance_locked());
         cJSON_AddStringToObject(data, "target", usb_target_to_str(ts_usb_mux_get_target()));
     }
     

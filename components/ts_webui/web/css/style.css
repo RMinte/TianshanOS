@@ -1540,3 +1540,53 @@ html[data-theme="dark"] .terminal-box .xterm-viewport{background-color:#0c0e0e!i
 html[data-theme="dark"] .modal:has(~ .modal:not(.hidden):not([style*="display:none"])) .sheet{background:rgba(20,22,22,.95)}
 @media (prefers-reduced-transparency:reduce){html[data-theme="dark"] .g-ctl,html[data-theme="dark"] .m-bar,html[data-theme="dark"] .m-float,html[data-theme="dark"] .lang-menu,html[data-theme="dark"] .lg-select-menu,html[data-theme="dark"] .card,html[data-theme="dark"] .net-tiles .tile,html[data-theme="dark"] .host-card{background:#181a1a!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){html[data-theme="dark"] .g-ctl,html[data-theme="dark"] .m-bar,html[data-theme="dark"] .m-float,html[data-theme="dark"] .lang-menu,html[data-theme="dark"] .lg-select-menu,html[data-theme="dark"] .card,html[data-theme="dark"] .net-tiles .tile,html[data-theme="dark"] .host-card{background:#181a1a}}
+
+/* Security controls share the same panel and modal tokens in both themes. */
+.sec-summary-right{display:inline-flex;align-items:center;gap:12px;flex:none}
+.sec-inline-note{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border-radius:var(--r-inner);background:var(--fill);border:1px solid var(--hair);font-size:12.5px;line-height:18px;color:var(--ink-2)}
+.sec-inline-note.info{background:var(--accent-tint);border-color:rgba(0,100,210,.16);color:var(--ink)}
+.sec-inline-note.info .i{color:var(--accent-text)}
+.sec-inline-note.warn{background:rgba(255,149,0,.10);border-color:rgba(148,75,0,.20);color:var(--warn)}
+.sec-inline-note.warn .i{color:var(--warn)}
+.sec-inline-note .i{margin-top:1px;flex:none}
+.sec-upload-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+.sec-upload-box{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 14px;border-radius:var(--r-inner);background:var(--fill);border:1px dashed var(--hair-strong);flex-wrap:wrap}
+.sec-vault-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+.sec-vault-tile{padding:14px 16px;border-radius:var(--r-inner);background:var(--panel-2);border:1px solid var(--hair);display:flex;flex-direction:column;gap:8px;min-width:0}
+.sec-vault-tile-h{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.sec-vault-tile-t{display:inline-flex;align-items:center;gap:7px;font-size:14px;font-weight:600;color:var(--ink)}
+.sec-vault-tile .kv-grid{margin-top:2px;gap:4px 16px}
+.sec-vault-tile .kv{padding:4px 0}
+.sec-vault-tile-f{display:flex;align-items:center;justify-content:flex-end;padding-top:8px;margin-top:auto;border-top:1px solid var(--hair)}
+.sec-vault-empty{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-top:12px;padding:14px 16px;border-radius:var(--r-inner);background:var(--panel-2);border:1px dashed var(--hair-strong)}
+.rk-box{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;border-radius:var(--r-inner);background:#1c1d28;color:#f1f5f9;font:500 14.5px/22px var(--mono);letter-spacing:.3px;word-break:break-all;border:1px solid rgba(255,255,255,.10);margin:10px 0}
+html[data-theme="dark"] .rk-box{background:#0c0e0e;border-color:rgba(255,255,255,.12)}
+.ack-row{display:flex;align-items:flex-start;gap:10px;padding:11px 14px;border-radius:var(--r-inner);background:var(--fill);border:1px solid var(--hair);margin-top:12px;cursor:pointer;font-size:13px;line-height:19px;color:var(--ink)}
+.lg-slide.is-disabled{opacity:.42;pointer-events:none}
+.dl-dot-label.accent{color:var(--accent-text)}
+.dl-dot-label.accent::before{background:var(--accent)}
+.page-security .tag.ok{background:rgba(52,199,89,.12);border-color:rgba(24,112,48,.18);color:var(--ok)}
+.page-security .tag.accent{background:var(--accent-tint);border-color:rgba(0,100,210,.20);color:var(--accent-text)}
+.page-security .tag.warn{background:rgba(255,149,0,.12);border-color:rgba(148,75,0,.22);color:var(--warn)}
+.page-security .switch.on.lock-on{background:var(--accent)}
+html[data-theme="dark"] .sec-inline-note.info{border-color:rgba(77,163,255,.28)}
+html[data-theme="dark"] .sec-inline-note.warn{background:rgba(235,138,0,.14);border-color:rgba(255,173,51,.28)}
+html[data-theme="dark"] .page-security .tag.ok{background:rgba(46,180,92,.16);border-color:rgba(70,196,112,.28)}
+html[data-theme="dark"] .page-security .tag.accent{border-color:rgba(120,190,255,.28)}
+html[data-theme="dark"] .page-security .tag.warn{background:rgba(235,138,0,.16);border-color:rgba(255,173,51,.30)}
+html[data-theme="dark"] .page-security .switch.on.lock-on{background:var(--accent)}
+.page-security .sec-stack{display:flex;flex-direction:column;gap:12px}
+.sec-stack .acts{justify-content:flex-end}
+#sec-vault>.sec-inline-note{margin-top:12px}
+.sec-upload-box>div{min-width:0;overflow-wrap:anywhere}
+.sec-upload-grid{padding-bottom:14px;border-top:1px solid var(--hair)}
+#sw-admin-lock.on{background:var(--accent)}
+#u-pwd{width:min(190px,100%)}
+#rk-value{overflow-wrap:anywhere}
+#rk-slide{width:100%}
+#recovery-dialog{z-index:500}
+#sec-ssh-trust .sec-group-body{padding:0}
+#sec-ssh-trust .sec-group-body>div:first-child{border:0;padding-top:0}
+@media(max-width:900px){
+ .sec-vault-grid,.sec-upload-grid{grid-template-columns:minmax(0,1fr)}
+}
