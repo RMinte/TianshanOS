@@ -58,7 +58,10 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     await render('reauth');
     assert.deepEqual(calls,[]);
     await page.locator('#login-form input[type=text]').fill('root');
-    await page.locator('#login-form input[type=password]').fill('fixture');
+    const password=page.locator('#login-form input[type=password]');
+    await password.fill('fixture');
+    await page.evaluate(()=>showLoginModal());
+    assert(await password.evaluate(input=>input===document.activeElement));
     await page.locator('#login-form button[type=submit]').click();
     await page.waitForFunction(()=>document.activeElement?.id==='btn-enc-jetson');
     assert.deepEqual(calls,[]);

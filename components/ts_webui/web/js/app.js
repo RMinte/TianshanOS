@@ -707,9 +707,10 @@ function updateAuthUI() {
 }
 
 function showLoginModal() {
-    document.getElementById('login-modal').classList.remove('hidden');
-    // 聚焦用户名输入框
-    setTimeout(() => document.getElementById('username')?.focus(), 100);
+    const modal = document.getElementById('login-modal');
+    modal.classList.remove('hidden');
+    // A repeated login request must not move focus out of the password field.
+    if (!modal.contains(document.activeElement)) document.getElementById('username')?.focus();
 }
 
 function closeLoginModal() {
