@@ -14,7 +14,6 @@ idf_component_register(
         "src/ts_rule_engine.c"
         "src/ts_rule_config.c"
         "src/ts_rule_codec.c"
-        "src/ts_rule_pack.c"
         "src/ts_action_manager.c"
         "src/ts_action_templates.c"
         "src/ts_action_filter.c"
@@ -33,10 +32,10 @@ idf_component_register(
         ts_net
         ts_drivers
         ts_security
-        ts_cert
+
         ts_console
         ts_jsonpath
-        ts_config_pack
+
         esp_http_client
         espressif__esp_websocket_client
 )

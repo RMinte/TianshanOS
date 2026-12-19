@@ -24,8 +24,7 @@ idf_component_register(
         ts_event
     PRIV_REQUIRES
         esp_system
-        ts_config_pack
-        ts_cert
+
 )
 
 # 添加版本信息

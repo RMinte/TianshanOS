@@ -9,7 +9,6 @@
  * - Saturation enhancement
  * 
  * Configuration: system NVS; legacy SD priority is imported only once.
- * Explicit import/export supports JSON and encrypted TSCFG formats.
  * 
  * @author TianShanOS Team
  * @version 1.0.0
@@ -43,7 +42,6 @@ extern "C" {
 
 /** Configuration file paths */
 #define TS_LED_CC_SDCARD_JSON_PATH    "/sdcard/config/led_color_correction.json"
-#define TS_LED_CC_SDCARD_TSCFG_PATH   "/sdcard/config/led_color_correction.tscfg"
 #define TS_LED_CC_NVS_NAMESPACE       "led_color"
 
 /** Parameter limits */
@@ -273,9 +271,8 @@ esp_err_t ts_led_cc_save_to_sdcard(const char *path);
 /**
  * @brief Load configuration from SD card
  * 
- * Supports both .json and .tscfg (encrypted) formats.
  * 
- * @param path File path (NULL for default, tries .tscfg first)
+ * @param path File path (NULL for default, JSON)
  * @return ESP_OK on success
  */
 esp_err_t ts_led_cc_load_from_sdcard(const char *path);

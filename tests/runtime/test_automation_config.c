@@ -10,7 +10,6 @@
 #include "ts_action_manager.h"
 #include "ts_source_runtime.h"
 #include "ts_rule_engine.h"
-#include "ts_rule_pack.h"
 #include "ts_automation.h"
 #include "ts_crypto.h"
 #include "nvs.h"
@@ -39,7 +38,6 @@ bool ts_storage_sd_mounted(void){return sd_mounted;}
 bool ts_storage_auto_mounted(void){return internal_mounted;}
 esp_err_t ts_storage_sd_refresh(void)
 { ++sd_probes;if(sd_mounted!=sd_present){sd_mounted=sd_present;++sd_generation;}return sd_present?ESP_OK:ESP_ERR_NOT_FOUND; }
-esp_err_t ts_config_pack_init(void){return ESP_OK;}
 esp_err_t ts_auto_legacy_read(bool sd,cJSON **json,ts_auto_config_error_t *error)
 {
     (void)sd;(void)error;++legacy_reads;
@@ -182,51 +180,6 @@ void ts_rule_config_publish(ts_rule_config_view_t *view,bool enabled,const ts_au
 void ts_rule_config_pause(void) { ++pauses;engine_pause(); }
 
 
-/* Export is a controlled plaintext boundary here; real encryption is exercised
- * with these exact captured records by the existing crypto executable. */
-static bool export_allowed=true;static cJSON *export_records;
-bool ts_config_pack_can_export(void){return export_allowed;}
-esp_err_t ts_cert_get_certificate(char *out,size_t *length){const char *cert="fixture-self-cert";assert(*length>strlen(cert));strcpy(out,cert);*length=strlen(cert)+1;return ESP_OK;}
-ts_config_pack_result_t ts_config_pack_create(const char *name,const char *content,size_t length,const ts_config_pack_export_opts_t *opts,char **out,size_t *out_length)
-{
-    assert(length==strlen(content)&&opts&&opts->description);
-    assert(!strcmp(opts->recipient_cert_pem,"fixture-self-cert")||!strcmp(opts->recipient_cert_pem,"fixture-recipient-cert"));
-    if(!export_records)export_records=cJSON_CreateArray();assert(export_records);
-    cJSON *record=cJSON_CreateObject();assert(record);
-    cJSON_AddStringToObject(record,"name",name);cJSON_AddStringToObject(record,"description",opts->description);
-    cJSON_AddStringToObject(record,"recipient",!strcmp(opts->recipient_cert_pem,"fixture-self-cert")?"self":"specified");
-    cJSON_AddStringToObject(record,"content",content);cJSON_AddNumberToObject(record,"length",length);
-    unsigned char digest[32];char hex[65];assert(ts_crypto_hash(TS_HASH_SHA256,content,length,digest,32)==ESP_OK&&ts_crypto_hex_encode(digest,32,hex,65)==ESP_OK);
-    cJSON_AddStringToObject(record,"sha256",hex);assert(cJSON_AddItemToArray(export_records,record));
-    *out=strdup(content);*out_length=length;return *out?TS_CONFIG_PACK_OK:TS_CONFIG_PACK_ERR_NO_MEM;
-}
-const char *ts_config_pack_reason(ts_config_pack_result_t result){(void)result;return "fixture_pack_error";}
-const char *ts_config_pack_strerror(ts_config_pack_result_t result){(void)result;return "fixture pack error";}
-static bool reject_package;
-cJSON *ts_config_pack_parse_json(const char *text,size_t length)
-{ return cJSON_ParseWithLengthOpts(text,length+1,NULL,true); }
-ts_config_pack_result_t ts_config_pack_load_verified_mem(const char *text,size_t length,
-    const ts_config_pack_acceptance_t *accepted,ts_config_pack_t **out,ts_config_pack_acceptance_t *result,uint32_t *generation)
-{
-    assert(!accepted);
-    if(reject_package)return TS_CONFIG_PACK_ERR_SIGNATURE;
-    *out=calloc(1,sizeof(**out));assert(*out);(*out)->content=strndup(text,length);(*out)->content_len=length;
-    if(result){
-        memset(result,0,sizeof(*result));result->policy=1;result->accepted_at=1;
-        unsigned char hash[32];assert(ts_crypto_hash(TS_HASH_SHA256,text,length,hash,32)==ESP_OK);
-        assert(ts_crypto_hex_encode(hash,32,result->package_sha256,65)==ESP_OK);
-        memset(result->signer_sha256,'1',64);memset(result->root_sha256,'2',64);memset(result->recipient,'3',64);
-    }
-    if(generation)*generation=1;
-    return TS_CONFIG_PACK_OK;
-}
-ts_config_pack_result_t ts_config_pack_load_mem(const char *text,size_t length,ts_config_pack_t **out)
-{
-    return ts_config_pack_load_verified_mem(text,length,NULL,out,NULL,NULL);
-}
-void ts_config_pack_free(ts_config_pack_t *pack){if(pack){free(pack->content);free(pack);}}
-bool ts_cert_material_begin(uint32_t generation){return generation==1;}
-void ts_cert_material_end(void){}
 
 #define CONFIG_TS_AUTOMATION_TASK_STACK_SIZE 8192
 #define CONFIG_TS_AUTOMATION_TASK_PRIORITY 5
@@ -389,36 +342,6 @@ static void rule_config_cases(void)
     assert(ts_rule_unregister("eval")==ESP_OK);
     assert(ts_action_template_remove("svc_template")==ESP_OK);
     assert(ts_ssh_commands_config_remove("svc")==ESP_OK);
-    const char *package="{\"type\":\"automation_rule\",\"rule\":{\"id\":\"imported\",\"name\":\"Imported\",\"enabled\":true,\"actions\":[{\"type\":\"log\",\"message\":\"imported\"}]}}";
-    cJSON *preview=NULL,*applied=NULL;const char *reason=NULL;
-    assert(ts_rule_import_pack(package,strlen(package),true,false,0,0,0,NULL,NULL,&preview,&reason)==ESP_OK);
-    uint32_t rev=cJSON_GetObjectItem(preview,"expected_revision")->valuedouble;
-    uint32_t generation=cJSON_GetObjectItem(preview,"expected_generation")->valuedouble;
-    const char *digest=cJSON_GetObjectItem(preview,"package_digest")->valuestring;
-    const char *version=cJSON_GetObjectItem(preview,"active_version")->valuestring;
-    assert(ts_rule_import_pack(package,strlen(package),false,false,rev,generation,1,digest,version,&applied,&reason)==ESP_OK);
-    assert(cJSON_IsTrue(cJSON_GetObjectItem(applied,"runtime_applied")) && cJSON_IsFalse(cJSON_GetObjectItem(applied,"restart_required")));
-    assert(ts_rule_acquire("imported",&current)==ESP_OK && current.enabled);ts_rule_release(&current);
-    cJSON_Delete(applied);applied=NULL;
-    assert(ts_rule_import_pack(package,strlen(package),false,true,rev,generation,1,digest,version,&applied,&reason)!=ESP_OK && !strcmp(reason,"configuration_changed"));
-    cJSON *again=NULL;
-    assert(ts_rule_import_pack(package,strlen(package),true,false,0,0,0,NULL,NULL,&again,&reason)==ESP_OK);
-    ts_auto_config_status_t imported=status();
-    assert(cJSON_IsTrue(cJSON_GetObjectItem(again,"unchanged")));
-    assert(ts_rule_import_pack(package,strlen(package),false,false,
-        cJSON_GetObjectItem(again,"expected_revision")->valuedouble,cJSON_GetObjectItem(again,"expected_generation")->valuedouble,1,
-        cJSON_GetObjectItem(again,"package_digest")->valuestring,cJSON_GetObjectItem(again,"active_version")->valuestring,&applied,&reason)==ESP_OK);
-    assert(!strcmp(reason,"no_change") && !strcmp(status().active_version,imported.active_version));
-    cJSON_Delete(again);cJSON_Delete(applied);applied=NULL;
-    const ts_auto_config_view_t *view=ts_auto_config_acquire();const cJSON *rows=cJSON_GetObjectItem(ts_auto_config_json(view),"rules");
-    assert(cJSON_IsObject(cJSON_GetObjectItem(cJSON_GetArrayItem(rows,0),"_package")));ts_auto_config_release(view);
-    assert(ts_rule_disable("imported")==ESP_OK);
-    view=ts_auto_config_acquire();rows=cJSON_GetObjectItem(ts_auto_config_json(view),"rules");
-    assert(!cJSON_GetObjectItem(cJSON_GetArrayItem(rows,0),"_package"));ts_auto_config_release(view);
-    ts_auto_config_status_t before=status();reject_package=true;
-    assert(ts_rule_import_pack(package,strlen(package),true,false,0,0,0,NULL,NULL,&applied,&reason)!=ESP_OK && !strcmp(reason,"signature_invalid"));reject_package=false;
-    assert(!strcmp(status().active_version,before.active_version));
-    assert(ts_rule_unregister("imported")==ESP_OK);cJSON_Delete(preview);
 }
 
 static void source_cases(void)
@@ -634,7 +557,6 @@ static void source_cases(void)
 #define TS_STRDUP_PSRAM strdup
 #include "api_result.inc"
 #undef TS_STRDUP_PSRAM
-#include "../../components/ts_api/src/ts_api_pack.h"
 #include "config_api.inc"
 #include "test_automation_modes.inc"
 #include "test_action_lifecycle.inc"
@@ -956,8 +878,6 @@ int main(void)
     config_api_cases();
     lifecycle_crud_api_cases();
     reference_origin_api_cases();
-    config_pack_api_cases();
-    export_roundtrip_cases();
     mode_cases();
     ts_ssh_commands_config_deinit();ts_ssh_hosts_config_deinit();
     for(int location=TS_AUTO_FILE_SD;location<=TS_AUTO_FILE_INTERNAL;++location)

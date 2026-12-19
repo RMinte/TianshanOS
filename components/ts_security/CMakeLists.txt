@@ -33,5 +33,5 @@ idf_component_register(
         app_update
         ts_storage
         esp_timer
-        ts_config_pack
+
 )

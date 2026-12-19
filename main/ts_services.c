@@ -31,11 +31,6 @@
 #include "ts_fan_overlay.h"
 #include "ts_keystore.h"
 #include "ts_known_hosts.h"
-#include "ts_cert.h"
-#include "ts_config_pack.h"
-#include "ts_pki_client.h"
-#include "ts_https.h"
-#include "ts_https_api.h"
 #include "ts_api.h"
 #include "ts_webui.h"
 #include "ts_power_monitor.h"
@@ -46,7 +41,6 @@
 #include "ts_config_schemas.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "ts_https_retry.h"
 
 static const char *TAG = "ts_services";
 static bool s_storage_prepared;
@@ -63,7 +57,6 @@ static ts_service_handle_t s_power_handle = NULL;
 static ts_service_handle_t s_network_handle = NULL;
 static ts_service_handle_t s_security_handle = NULL;
 static ts_service_handle_t s_api_handle = NULL;
-static ts_service_handle_t s_https_handle = NULL;
 static ts_service_handle_t s_webui_handle = NULL;
 static ts_service_handle_t s_console_handle = NULL;
 static ts_service_handle_t s_automation_handle = NULL;
@@ -202,17 +195,7 @@ esp_err_t ts_services_prepare_config(void)
     esp_err_t ret = storage_service_init(NULL, NULL);
     if (ret == ESP_OK) ret = storage_service_start(NULL, NULL);
     if (ret == ESP_OK) ret = ts_config_migrate_system(ts_storage_sd_mounted());
-    if (ret == ESP_ERR_NOT_FINISHED) {
-        ESP_LOGW(TAG, "Encrypted legacy configuration unavailable; retaining existing internal settings. Inspect certificate and package validation.");
-        ret = ESP_OK;
-    }
-    /* HAL/LED can read an already accepted encrypted configuration before the
-     * network/security service starts. These owners do not generate new keys. */
     if (ret == ESP_OK) {
-        esp_err_t material = ts_cert_init();
-        if (material == ESP_OK) material = ts_config_pack_init();
-        if (material != ESP_OK)
-            ESP_LOGW(TAG, "Early encrypted configuration unavailable: %s", esp_err_to_name(material));
         ret = ts_config_schemas_init();
     }
     return ret;
@@ -505,33 +488,6 @@ static bool network_service_health(ts_service_handle_t handle, void *user_data)
  * Security 服务回调
  * ========================================================================== */
 
-/**
- * @brief PKI 自动注册进度回调
- */
-static void pki_enroll_callback(ts_pki_enroll_status_t status, 
-                                 const char *message, 
-                                 void *user_data)
-{
-    (void)user_data;
-    
-    switch (status) {
-        case TS_PKI_ENROLL_PENDING:
-            ESP_LOGI(TAG, "PKI: %s", message);
-            break;
-        case TS_PKI_ENROLL_APPROVED:
-            ESP_LOGI(TAG, "PKI: Certificate enrollment complete!");
-            break;
-        case TS_PKI_ENROLL_REJECTED:
-            ESP_LOGW(TAG, "PKI: CSR was rejected by admin");
-            break;
-        case TS_PKI_ENROLL_ERROR:
-            ESP_LOGE(TAG, "PKI: Enrollment error - %s", message);
-            break;
-        default:
-            break;
-    }
-}
-
 static esp_err_t security_service_init(ts_service_handle_t handle, void *user_data)
 {
     (void)handle;
@@ -563,24 +519,6 @@ static esp_err_t security_service_init(ts_service_handle_t handle, void *user_da
         /* 不是致命错误，继续 */
     }
     
-    /* 初始化 PKI 证书管理 */
-    ret = ts_cert_init();
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to init cert manager: %s", esp_err_to_name(ret));
-        /* 不是致命错误，继续 */
-    }
-    
-    /* 初始化 PKI 自动注册客户端 */
-    ts_pki_client_config_t pki_config;
-    ts_pki_client_get_default_config(&pki_config);
-    pki_config.auto_start = false;  /* 在 service_start 时启动 */
-    
-    ret = ts_pki_client_init_with_config(&pki_config);
-    if (ret != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to init PKI client: %s", esp_err_to_name(ret));
-        /* 不是致命错误，继续 */
-    }
-    
     return ESP_OK;
 }
 
@@ -588,23 +526,6 @@ static esp_err_t security_service_start(ts_service_handle_t handle, void *user_d
 {
     (void)handle;
     (void)user_data;
-    
-    /* 检查当前证书状态 */
-    ts_cert_pki_status_t cert_status;
-    esp_err_t ret = ts_cert_get_status(&cert_status);
-    
-    if (ret == ESP_OK && (!cert_status.has_certificate || cert_status.cert_info.validity == TS_CERT_VALIDITY_EXPIRED)) {
-        /* 缺证书或确实过期才自动注册；待校时/尚未生效不触发替换。 */
-        ESP_LOGI(TAG, "No valid certificate, starting auto-enrollment...");
-        ret = ts_pki_client_start_auto_enroll(pki_enroll_callback, NULL);
-        if (ret != ESP_OK) {
-            ESP_LOGW(TAG, "Failed to start auto-enrollment: %s", esp_err_to_name(ret));
-        }
-    } else if (ret == ESP_OK) {
-        ESP_LOGI(TAG, "Certificate status: %s, time validity: %s",
-                 ts_cert_status_to_str(cert_status.status),
-                 ts_cert_validity_to_str(cert_status.cert_info.validity));
-    }
     
     return ESP_OK;  /* Security 在 init 时已启动 */
 }
@@ -614,9 +535,6 @@ static esp_err_t security_service_stop(ts_service_handle_t handle, void *user_da
     (void)handle;
     (void)user_data;
     
-    esp_err_t ret = ts_pki_client_deinit();
-    if (ret != ESP_OK) return ret;
-    ts_cert_deinit();
     ts_known_hosts_deinit();
     ts_keystore_deinit();
     ts_security_deinit();
@@ -683,178 +601,6 @@ static bool api_service_health(ts_service_handle_t handle, void *user_data)
     (void)user_data;
     /* API 层只要初始化成功就一直可用 */
     return true;
-}
-
-/* ============================================================================
- * HTTPS 服务回调 (mTLS) - 事件驱动方式
- * ========================================================================== */
-
-/* TLS lifecycle has exactly one owner. Events only wake it; no event stack TLS work. */
-static struct {
-    TaskHandle_t task;
-    ts_event_handler_handle_t time_handler, material_handler;
-    bool desired;
-    uint32_t control, completed;
-    esp_err_t stop_result;
-} s_https_state;
-static portMUX_TYPE s_https_control_lock = portMUX_INITIALIZER_UNLOCKED;
-
-static void https_conditions_changed(const ts_event_t *event, void *user_data)
-{
-    (void)event; (void)user_data;
-    portENTER_CRITICAL(&s_https_control_lock);
-    TaskHandle_t task = s_https_state.task;
-    portEXIT_CRITICAL(&s_https_control_lock);
-    if (task) xTaskNotifyGive(task);
-}
-
-static esp_err_t https_cleanup(void)
-{
-    esp_err_t ret = ts_https_stop();
-    if (ret == ESP_OK) ts_https_deinit();
-    return ret;
-}
-
-static void https_coordinator(void *arg)
-{
-    (void)arg;
-    ts_https_retry_t retry = {0};
-    for (;;) {
-        bool desired;
-        uint32_t control, completed;
-        portENTER_CRITICAL(&s_https_control_lock);
-        desired = s_https_state.desired;
-        control = s_https_state.control;
-        completed = s_https_state.completed;
-        portEXIT_CRITICAL(&s_https_control_lock);
-        if (!desired) {
-            if (completed != control) {
-                esp_err_t ret = https_cleanup();
-                portENTER_CRITICAL(&s_https_control_lock);
-                s_https_state.stop_result = ret;
-                s_https_state.completed = control;
-                portEXIT_CRITICAL(&s_https_control_lock);
-            }
-        } else {
-            ts_cert_pki_status_t status = {0};
-            ts_https_config_t config = TS_HTTPS_CONFIG_DEFAULT();
-            esp_err_t ret = ts_cert_get_status(&status);
-            bool ready = ret == ESP_OK && ts_cert_prerequisites(&status, config.require_client_cert);
-            int64_t now = esp_timer_get_time() / 1000;
-            ts_https_runtime_t runtime;
-            ts_https_get_runtime(&runtime);
-            bool replace = runtime.running &&
-                    (!ready || runtime.loaded_generation != status.generation);
-            /* The existing owner also retires obsolete connections. A failed stop
-             * retains its buffers and follows the same bounded retry policy. */
-            bool due = ts_https_retry_due(&retry, status.generation, control, true,
-                                          ready || runtime.running, now);
-            if (due && (replace || (!runtime.running && ready))) {
-                const char *stage = "cleanup";
-                ret = https_cleanup();
-                if (ret == ESP_OK && ready) { stage = "init"; ret = ts_https_init(&config); }
-                if (ret == ESP_OK && ready) { stage = "default_endpoints"; ret = ts_https_register_default_api(); }
-                /* Stop intent supersedes this attempt before starting the listener. */
-                portENTER_CRITICAL(&s_https_control_lock);
-                bool current = s_https_state.desired && control == s_https_state.control;
-                portEXIT_CRITICAL(&s_https_control_lock);
-                if (ret == ESP_OK && current && ready) { stage = "start"; ret = ts_https_start(); }
-                if (ret != ESP_OK || !current) {
-                    esp_err_t cleanup = https_cleanup();
-                    if (cleanup != ESP_OK) { stage = "cleanup"; ret = cleanup; }
-                    if (ret != ESP_OK) {
-                        ts_https_record_error(stage, ret);
-                        ts_https_retry_failed(&retry, esp_timer_get_time() / 1000);
-                    }
-                }
-                /* A stop arriving inside TLS start is serviced before its acknowledgement. */
-                portENTER_CRITICAL(&s_https_control_lock);
-                current = s_https_state.desired && control == s_https_state.control;
-                portEXIT_CRITICAL(&s_https_control_lock);
-                if (!current) continue;
-            }
-        }
-        uint32_t wait_ms = 5000;
-        int64_t remaining = retry.due_ms - esp_timer_get_time() / 1000;
-        if (desired && retry.failures > 0 && retry.failures < 4 && remaining > 0 && remaining < wait_ms)
-            wait_ms = (uint32_t)remaining;
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_ms));
-    }
-}
-
-static void https_unregister(ts_event_handler_handle_t *handler)
-{
-    if (!*handler) return;
-    esp_err_t ret = ts_event_unregister(*handler);
-    if (ret == ESP_OK) *handler = NULL;
-    else ESP_LOGW(TAG, "HTTPS subscription cleanup: %s", esp_err_to_name(ret));
-}
-
-static esp_err_t https_service_init(ts_service_handle_t handle, void *user_data)
-{
-    (void)handle; (void)user_data;
-    if (s_https_state.task) return ESP_OK;
-    esp_err_t ret = ESP_OK;
-    if (!s_https_state.time_handler)
-        ret = ts_event_register(TS_EVENT_BASE_TIME, TS_EVENT_TIME_SYNCED,
-                https_conditions_changed, NULL, &s_https_state.time_handler);
-    if (ret != ESP_OK) return ret;
-    if (!s_https_state.material_handler)
-        ret = ts_event_register(TS_EVENT_BASE_PKI, TS_EVENT_PKI_MATERIAL_CHANGED,
-                https_conditions_changed, NULL, &s_https_state.material_handler);
-    if (ret == ESP_OK) {
-        /* Internal stack: TLS and material reads may touch Flash. Not a PSRAM stack. */
-        TaskHandle_t task;
-        if (xTaskCreate(https_coordinator, "https_coord", 8192, NULL, 5, &task) == pdPASS) {
-            portENTER_CRITICAL(&s_https_control_lock);
-            s_https_state.task = task;
-            portEXIT_CRITICAL(&s_https_control_lock);
-            return ESP_OK;
-        }
-        ret = ESP_ERR_NO_MEM;
-    }
-    https_unregister(&s_https_state.material_handler);
-    https_unregister(&s_https_state.time_handler);
-    return ret;
-}
-
-static esp_err_t https_service_start(ts_service_handle_t handle, void *user_data)
-{
-    (void)handle; (void)user_data;
-    if (!s_https_state.task) return ESP_ERR_INVALID_STATE;
-    portENTER_CRITICAL(&s_https_control_lock);
-    s_https_state.desired = true;
-    ++s_https_state.control;
-    portEXIT_CRITICAL(&s_https_control_lock);
-    xTaskNotifyGive(s_https_state.task);
-    return ESP_OK; /* Scheduled; actual listening is reported by ts_https_get_runtime(). */
-}
-
-static esp_err_t https_service_stop(ts_service_handle_t handle, void *user_data)
-{
-    (void)handle; (void)user_data;
-    if (!s_https_state.task) return ESP_OK;
-    portENTER_CRITICAL(&s_https_control_lock);
-    s_https_state.desired = false;
-    uint32_t control = ++s_https_state.control;
-    portEXIT_CRITICAL(&s_https_control_lock);
-    xTaskNotifyGive(s_https_state.task);
-    for (unsigned i = 0; i < 300; ++i) {
-        portENTER_CRITICAL(&s_https_control_lock);
-        bool done = s_https_state.completed == control;
-        esp_err_t ret = s_https_state.stop_result;
-        portEXIT_CRITICAL(&s_https_control_lock);
-        if (done) return ret;
-        vTaskDelay(pdMS_TO_TICKS(100));
-    }
-    ts_https_record_error("stop_timeout", ESP_ERR_TIMEOUT);
-    return ESP_ERR_TIMEOUT;
-}
-
-static bool https_service_health(ts_service_handle_t handle, void *user_data)
-{
-    (void)handle; (void)user_data;
-    return ts_https_is_running();
 }
 
 /* ============================================================================
@@ -1168,18 +914,6 @@ static const ts_service_def_t s_api_service_def = {
     .user_data = NULL,
 };
 
-static const ts_service_def_t s_https_service_def = {
-    .name = "https",
-    .phase = TS_SERVICE_PHASE_SERVICE,
-    .capabilities = TS_SERVICE_CAP_RESTARTABLE,
-    .dependencies = {"security", "network", NULL},  /* 依赖安全（证书）和网络 */
-    .init = https_service_init,
-    .start = https_service_start,
-    .stop = https_service_stop,
-    .health_check = https_service_health,
-    .user_data = NULL,
-};
-
 static const ts_service_def_t s_webui_service_def = {
     .name = "webui",
     .phase = TS_SERVICE_PHASE_UI,
@@ -1208,7 +942,7 @@ static const ts_service_def_t s_automation_service_def = {
     .name = "automation",
     .phase = TS_SERVICE_PHASE_SERVICE,
     .capabilities = TS_SERVICE_CAP_RESTARTABLE | TS_SERVICE_CAP_CONFIGURABLE,
-    .dependencies = {"storage", "hal", "network", "security", "drivers", NULL},  /* Storage, PKI and SDK variables precede configuration. */
+    .dependencies = {"storage", "hal", "network", "security", "drivers", NULL},  /* Storage and SDK variables precede configuration. */
     .init = automation_service_init,
     .start = automation_service_start,
     .stop = automation_service_stop,
@@ -1289,14 +1023,6 @@ esp_err_t ts_services_register_all(void)
         return ret;
     }
     ESP_LOGI(TAG, "  - api service registered");
-    
-    // 注册 HTTPS 服务 (mTLS)
-    ret = ts_service_register(&s_https_service_def, &s_https_handle);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to register HTTPS service: %s", esp_err_to_name(ret));
-        return ret;
-    }
-    ESP_LOGI(TAG, "  - https service registered");
     
     // 注册 WebUI 服务
     ret = ts_service_register(&s_webui_service_def, &s_webui_handle);

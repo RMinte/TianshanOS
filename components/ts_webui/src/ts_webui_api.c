@@ -11,7 +11,6 @@
 #include "ts_storage.h"
 #include "ts_log.h"
 #include "ts_ota.h"
-#include "ts_config_pack.h"
 #include "ts_ws_subscriptions.h"
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
@@ -228,9 +227,6 @@ static esp_err_t api_handler(ts_http_request_t *req, void *user_data)
     }
 
     bool key_generation = strcmp(api_name, "key.generate") == 0;
-    bool rule_import = strcmp(api_name,"automation.rules.import")==0;
-    if(rule_import&&(!is_binary_upload_complete(req)||!req->body||httpd_req_get_url_query_len(req->req)>0))
-        return ts_http_send_error(req,400,"invalid_pack");
     int64_t key_started = key_generation ? esp_timer_get_time() : 0;
     char key_request_id[32] = "legacy";
     if (key_generation) TS_LOGI(TAG, "key.generate received");
@@ -266,11 +262,10 @@ static esp_err_t api_handler(ts_http_request_t *req, void *user_data)
     }
 
     if (req->body_len > 0) {
-        cJSON *body = rule_import ? ts_config_pack_parse_import_request(req->body, req->body_len)
-                                 : ts_api_params_parse_object(req->body, req->body_len);
+        cJSON *body = ts_api_params_parse_object(req->body, req->body_len);
         if (!body || !cJSON_IsObject(body) || !ts_api_params_unique(body, 0)) {
             cJSON_Delete(body); cJSON_Delete(request);
-            return ts_http_send_error(req, 400, rule_import ? "invalid_pack" : "Invalid JSON parameters");
+            return ts_http_send_error(req, 400, "Invalid JSON parameters");
         }
         cJSON *item;
         cJSON_ArrayForEach(item, body) {
@@ -615,55 +610,6 @@ static esp_err_t file_upload_handler(ts_http_request_t *req, void *user_data)
     cJSON_AddNumberToObject(response, "size", req->body_len);
     cJSON_AddStringToObject(response, "status", "uploaded");
     
-    // === 检测 .tscfg 配置包并自动验证 ===
-    const char *ext = strrchr(path, '.');
-    if (ext && strcasecmp(ext, TS_CONFIG_PACK_EXT) == 0) {
-        TS_LOGI(TAG, "Detected config pack upload: %s", path);
-        
-        // 验证配置包
-        ts_config_pack_sig_info_t sig_info = {0};
-        ts_config_pack_result_t pack_result = ts_config_pack_verify(path, &sig_info);
-        
-        // 添加验证结果到响应
-        cJSON *validation = cJSON_CreateObject();
-        cJSON_AddBoolToObject(validation, "valid", pack_result == TS_CONFIG_PACK_OK);
-        cJSON_AddNumberToObject(validation, "result_code", pack_result);
-        cJSON_AddStringToObject(validation, "result_message", ts_config_pack_strerror(pack_result));
-        cJSON_AddStringToObject(validation, "reason", ts_config_pack_reason(pack_result));
-        
-        if (pack_result == TS_CONFIG_PACK_OK || sig_info.signer_cn[0] != '\0') {
-            cJSON *sig = cJSON_CreateObject();
-            cJSON_AddBoolToObject(sig, "valid", sig_info.valid);
-            cJSON_AddBoolToObject(sig, "is_official", sig_info.is_official);
-            cJSON_AddStringToObject(sig, "signer_cn", sig_info.signer_cn);
-            cJSON_AddStringToObject(sig, "signer_ou", sig_info.signer_ou);
-            cJSON_AddNumberToObject(sig, "signed_at", (double)sig_info.signed_at);
-            cJSON_AddItemToObject(validation, "signature", sig);
-        }
-        
-        cJSON_AddItemToObject(response, "config_pack", validation);
-        
-        // 通过 WebSocket 广播验证结果
-        cJSON *ws_data = cJSON_CreateObject();
-        cJSON_AddStringToObject(ws_data, "path", path);
-        cJSON_AddStringToObject(ws_data, "status", 
-                               pack_result == TS_CONFIG_PACK_OK ? "success" : "error");
-        cJSON_AddNumberToObject(ws_data, "result_code", pack_result);
-        cJSON_AddStringToObject(ws_data, "result_message", ts_config_pack_strerror(pack_result));
-        cJSON_AddStringToObject(ws_data, "reason", ts_config_pack_reason(pack_result));
-        
-        if (pack_result == TS_CONFIG_PACK_OK || sig_info.signer_cn[0] != '\0') {
-            cJSON *ws_sig = cJSON_CreateObject();
-            cJSON_AddBoolToObject(ws_sig, "valid", sig_info.valid);
-            cJSON_AddBoolToObject(ws_sig, "is_official", sig_info.is_official);
-            cJSON_AddStringToObject(ws_sig, "signer_cn", sig_info.signer_cn);
-            cJSON_AddItemToObject(ws_data, "signature", ws_sig);
-        }
-        
-        ts_ws_broadcast_to_topic("config.pack.validated", ws_data);
-        cJSON_Delete(ws_data);
-    }
-    
     char *json = cJSON_PrintUnformatted(response);
     cJSON_Delete(response);
     
@@ -854,11 +800,6 @@ esp_err_t ts_webui_api_init(void)
     
     // Generic API handler for all other routes
     size_t generic_body_limit=1024U*1024U;
-#ifdef CONFIG_TS_CONFIG_PACK_MAX_SIZE
-    /* Preserve the existing escaped import envelope of the configured pack size. */
-    size_t pack_envelope=(size_t)CONFIG_TS_CONFIG_PACK_MAX_SIZE*6U+1024U;
-    if (pack_envelope>generic_body_limit) generic_body_limit=pack_envelope;
-#endif
     ts_http_method_t methods[] = {TS_HTTP_GET, TS_HTTP_POST, TS_HTTP_PUT, TS_HTTP_DELETE};
     const char *method_names[] = {"GET", "POST", "PUT", "DELETE"};
     for (int i = 0; i < 4; i++) {

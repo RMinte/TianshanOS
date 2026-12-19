@@ -53,13 +53,13 @@ for(const lang of ['zh-CN','en-US']){
  test(`${lang}: invalid IDs rejected before any POST`,async()=>{
   const h=await setup(lang);h.ctx.fetch=async()=>{assert.fail('must reject before fetch');};for(const id of ['abcdefghijk','x,y','中文中文']){h.el('keygen-id').value=id;await h.ctx.generateKey();assert.equal(h.el('keygen-status').textContent,h.ctx.t('keyGeneration.invalidId'));}
  });
- test(`${lang}: actual key refresh rejects business/format failures, keeps HTTPS and resists out-of-order responses`,async()=>{
+ test(`${lang}: actual key refresh rejects business/format failures, excludes certificate entries and resists out-of-order responses`,async()=>{
   const h=harness(lang);await h.ready();h.load();h.el('keys-table-body').innerHTML='retained';
   h.ctx.fetch=async()=>reply({code:0,data:{}});h.run("api.certStatus=async()=>({code:0,data:{has_private_key:true,has_certificate:true,cert_info:{subject_cn:'fixture'}}});");
   for(const value of [{code:7,error:'failed'},{code:0,data:{keys:{}}}]){h.ctx.value=value;h.run('api.keyList=async()=>value;');const r=await h.ctx.refreshSecurityPage({keysOnly:true});assert.equal(r.keysLoaded,false);assert.equal(h.el('keys-table-body').innerHTML,'retained');}
   let resolveFirst,calls=0;h.ctx.apiMock=async()=>{if(++calls===1)return new Promise(r=>resolveFirst=r);return {code:0,data:{keys:[{id:'new',type:'rsa2048'}]}};};h.run('api.keyList=apiMock;');
   const first=h.ctx.refreshSecurityPage({keysOnly:true});const second=await h.ctx.refreshSecurityPage({keysOnly:true});resolveFirst({code:0,data:{keys:[{id:'old',type:'rsa2048'}]}});const stale=await first;
-  assert(second.keysCurrent&&!stale.keysCurrent);assert(h.el('keys-table-body').innerHTML.includes('new'));assert(!h.el('keys-table-body').innerHTML.includes('>old<'));assert(h.el('keys-table-body').innerHTML.includes('HTTPS'));
+  assert(second.keysCurrent&&!stale.keysCurrent);assert(h.el('keys-table-body').innerHTML.includes('new'));assert(!h.el('keys-table-body').innerHTML.includes('>old<'));assert(!h.el('keys-table-body').innerHTML.includes('HTTPS'));
  });
 }
 for(const lang of ['zh-CN','en-US'])test(`${lang}: rebuilt page controls are released without stale errors; explicit success replaces a prior warning`,async()=>{

@@ -1,8 +1,6 @@
 #include "ts_rule_engine.h"
 #include "ts_rule_codec.h"
-#include "ts_rule_pack.h"
 #include "ts_automation_config.h"
-#include "ts_cert.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -121,106 +119,4 @@ void ts_auto_config_rule_status(const ts_auto_config_view_t *view,const ts_auto_
     if(cJSON_IsString(digest))cJSON_AddStringToObject(out,"package_digest",digest->valuestring);
     else cJSON_AddNullToObject(out,"package_digest");
     cJSON_AddStringToObject(out,"active_version",status->active_version);
-}
-
-esp_err_t ts_rule_import_pack(const char *bytes,size_t length,bool preview,bool overwrite,
-    uint32_t expected_revision,uint32_t expected_generation,uint32_t expected_credential,
-    const char *expected_digest,const char *expected_version,cJSON **data,const char **reason)
-{
-    if(!data||!reason)return ESP_ERR_INVALID_ARG;
-    *data=NULL;*reason="invalid_pack";
-    ts_config_pack_t *pack=NULL;ts_config_pack_acceptance_t accepted={0};uint32_t credential=0;
-    /* Installed definitions never load their old package again. A new import
-     * verifies against current credentials/trust; SD provenance grants no trust. */
-    ts_config_pack_result_t got=ts_config_pack_load_verified_mem(bytes,length,NULL,&pack,&accepted,&credential);
-    if(got!=TS_CONFIG_PACK_OK){*reason=ts_rule_pack_error(got);return ESP_ERR_INVALID_STATE;}
-    if(!preview&&(credential!=expected_credential||!expected_digest||strcmp(expected_digest,accepted.package_sha256))){
-        ts_config_pack_free(pack);*reason="credential_changed";return ESP_ERR_INVALID_STATE;
-    }
-    ts_auto_rule_t rule={0};esp_err_t ret=ts_rule_pack_decode(pack->content,pack->content_len,&rule);
-    ts_config_pack_free(pack);
-    if(ret!=ESP_OK){*reason="invalid_rule_pack";return ret;}
-    ts_auto_config_status_t status;ts_auto_config_status(&status);
-    ts_auto_config_error_t error={0};
-    ret=ts_auto_config_edit_begin(preview?status.active_version:expected_version,&error);
-    if(ret!=ESP_OK){*reason=error.reason;ts_rule_dispose(&rule);return ret;}
-    ts_auto_config_status(&status);
-    const ts_auto_config_view_t *view=ts_auto_config_acquire();
-    const cJSON *root=ts_auto_config_json(view),*old=find_rule(root,rule.id);
-    uint32_t current=revision(old),set_revision=revision(root);
-    bool exists=old!=NULL;
-    cJSON *candidate=cJSON_Duplicate(root,true),*previous=old?cJSON_Duplicate(old,true):NULL,
-          *json=ts_rule_encode(&rule),*provenance=ts_rule_pack_provenance(&rule,&accepted);
-    ts_auto_config_release(view);
-    ts_auto_document_t *document=NULL;
-    if(!candidate||!json||!provenance||(exists&&!previous)){ret=ESP_ERR_NO_MEM;*reason="out_of_memory";goto done;}
-    cJSON *rules=cJSON_GetObjectItemCaseSensitive(candidate,"rules");
-    if(!cJSON_IsArray(rules)){ret=ESP_ERR_INVALID_STATE;*reason="configuration_invalid";goto done;}
-    int index=-1;
-    for(int i=0;i<cJSON_GetArraySize(rules);++i){
-        const cJSON *id=cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(rules,i),"id");
-        if(cJSON_IsString(id)&&!strcmp(id->valuestring,rule.id)){index=i;break;}
-    }
-    cJSON *copy=cJSON_Duplicate(json,true);
-    bool inserted=copy&&(index<0?cJSON_AddItemToArray(rules,copy):cJSON_ReplaceItemInArray(rules,index,copy));
-    if(!inserted){cJSON_Delete(copy);ret=ESP_ERR_NO_MEM;*reason="out_of_memory";goto done;}
-    ret=ts_auto_document_decode(candidate,&document,&error);
-    if(ret!=ESP_OK){*reason=error.reason;goto done;}
-    ret=ts_rule_pack_dependencies(document,&rule,reason);
-    if(ret!=ESP_OK)goto done;
-    for(int i=0;i<document->rule_count;++i){
-        if(strcmp(document->rules[i].id,rule.id))continue;
-        cJSON *normalized=ts_rule_encode(&document->rules[i]);
-        cJSON *origin=ts_rule_pack_provenance(&document->rules[i],&accepted);
-        if(!normalized||!origin){cJSON_Delete(normalized);cJSON_Delete(origin);ret=ESP_ERR_NO_MEM;*reason="out_of_memory";goto done;}
-        cJSON_Delete(json);json=normalized;cJSON_Delete(provenance);provenance=origin;break;
-    }
-    const cJSON *old_package=cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(previous,"_package"),"package");
-    bool unchanged=cJSON_IsString(old_package)&&!strcmp(old_package->valuestring,accepted.package_sha256);
-    cJSON_DeleteItemFromObjectCaseSensitive(previous,"_package");
-    cJSON *old_revision=cJSON_GetObjectItemCaseSensitive(previous,"revision");
-    const cJSON *new_revision=cJSON_GetObjectItemCaseSensitive(json,"revision");
-    if(cJSON_IsNumber(old_revision)&&cJSON_IsNumber(new_revision))cJSON_SetNumberValue(old_revision,new_revision->valuedouble);
-    else unchanged=false;
-    unchanged=unchanged&&cJSON_Compare(previous,json,true);
-    *data=cJSON_CreateObject();
-    cJSON *reply_rule=cJSON_Duplicate(json,true);
-    bool reply=*data&&reply_rule&&cJSON_AddItemToObject(*data,"rule",reply_rule);
-    if(!reply){cJSON_Delete(reply_rule);ret=ESP_ERR_NO_MEM;*reason="out_of_memory";goto done;}
-    reply=cJSON_AddStringToObject(*data,"id",rule.id)&&cJSON_AddStringToObject(*data,"name",rule.name)&&
-        cJSON_AddStringToObject(*data,"type","automation_rule")&&cJSON_AddBoolToObject(*data,"valid",true)&&
-        cJSON_AddBoolToObject(*data,"trusted",true)&&cJSON_AddBoolToObject(*data,"target_matches",true)&&
-        cJSON_AddBoolToObject(*data,"official",true)&&cJSON_AddBoolToObject(*data,"exists",exists)&&
-        cJSON_AddBoolToObject(*data,"unchanged",unchanged)&&
-        cJSON_AddStringToObject(*data,"signer",accepted.signer_sha256)&&
-        cJSON_AddStringToObject(*data,"package_digest",accepted.package_sha256)&&
-        cJSON_AddNumberToObject(*data,"expected_revision",current)&&
-        cJSON_AddNumberToObject(*data,"expected_generation",set_revision)&&
-        cJSON_AddNumberToObject(*data,"credential_generation",credential)&&
-        cJSON_AddStringToObject(*data,"active_version",status.active_version)&&
-        cJSON_AddBoolToObject(*data,"imported",false)&&cJSON_AddBoolToObject(*data,"saved",false)&&
-        cJSON_AddBoolToObject(*data,"durable",false)&&cJSON_AddBoolToObject(*data,"runtime_applied",false)&&
-        cJSON_AddBoolToObject(*data,"restart_required",false)&&cJSON_AddNumberToObject(*data,"saved_revision",current+(unchanged?0:1));
-    if(!reply){ret=ESP_ERR_NO_MEM;*reason="out_of_memory";goto done;}
-    if(preview){*reason="ok";goto done;}
-    if(current!=expected_revision||set_revision!=expected_generation){ret=ESP_ERR_INVALID_STATE;*reason="revision_conflict";goto done;}
-    if(exists&&!overwrite&&!unchanged){ret=ESP_ERR_INVALID_STATE;*reason="overwrite_required";goto done;}
-    ts_auto_document_free(document);document=NULL;cJSON_Delete(candidate);candidate=NULL;
-    if(!ts_cert_material_begin(credential)){ret=ESP_ERR_INVALID_STATE;*reason="credential_changed";goto done;}
-    ret=unchanged?ESP_OK:ts_auto_config_set_rule_from_pack(json,provenance,expected_version,&error);
-    ts_cert_material_end();
-    *reason=ret==ESP_OK?(unchanged?"no_change":"ok"):error.reason;
-    if(ret==ESP_OK){
-        ts_auto_config_status(&status);
-        cJSON_SetBoolValue(cJSON_GetObjectItemCaseSensitive(*data,"imported"),true);
-        cJSON_SetBoolValue(cJSON_GetObjectItemCaseSensitive(*data,"saved"),true);
-        cJSON_SetBoolValue(cJSON_GetObjectItemCaseSensitive(*data,"durable"),true);
-        cJSON_SetBoolValue(cJSON_GetObjectItemCaseSensitive(*data,"runtime_applied"),!status.error.reason);
-        memcpy(cJSON_GetObjectItemCaseSensitive(*data,"active_version")->valuestring,status.active_version,33);
-    }
-done:
-    ts_auto_document_free(document);cJSON_Delete(candidate);cJSON_Delete(previous);cJSON_Delete(json);cJSON_Delete(provenance);
-    ts_rule_dispose(&rule);ts_auto_config_edit_end();
-    if(ret!=ESP_OK&&*data){cJSON_Delete(*data);*data=NULL;}
-    return ret;
 }

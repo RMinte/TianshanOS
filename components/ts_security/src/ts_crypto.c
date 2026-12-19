@@ -210,7 +210,7 @@ struct ts_keypair_s {
     ts_crypto_key_type_t type;
 };
 
-/* Random number generator context - 非 static 以便 ts_cert.c 共享 */
+/* Random number generator context */
 mbedtls_entropy_context s_entropy;
 mbedtls_ctr_drbg_context s_ctr_drbg;
 bool s_rng_initialized = false;
