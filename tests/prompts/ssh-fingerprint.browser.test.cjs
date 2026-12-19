@@ -62,6 +62,7 @@ async function withPage(language, respond, run) {
         await page.goto(base);
         await page.waitForFunction(() => i18n.isReady());
         await page.evaluate(async () => { closeLoginModal(); await loadSecurityPage(); });
+        await page.locator('#sec-ssh-trust > summary').click();
         await page.locator(TEST_BUTTON).waitFor();
         await run({page, execRequests});
         assert.deepEqual(errors, []);

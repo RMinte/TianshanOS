@@ -96,7 +96,10 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
         await page.evaluate(()=>showDhcpClients());await page.locator('#dhcp-clients-results .tr:not(.table-message)').first().waitFor();
         await tableTracks(page,'#dhcp-clients-section');await page.evaluate(()=>hideDhcpClients());
         await go('/files');await page.locator('#file-list .tr.th').waitFor();await tableTracks(page,'#file-list');
-        await go('/security');await page.locator('#pack-info-details .kv').first().waitFor();
+        await go('/security');
+        await page.locator('#sec-ssh-trust > summary').click();
+        await page.locator('#sec-pki-pack > summary').click();
+        await page.locator('#pack-info-details .kv').first().waitFor();
         for(const id of ['keys-table-body','ssh-hosts-table-body']) {
             const columns=await page.locator('#'+id).evaluate(body=>{const head=body.parentElement.querySelector('.th');return [...body.querySelectorAll('.tr:not(.table-message)')].map(row=>[...row.children].every((cell,i)=>Math.abs(cell.getBoundingClientRect().x-head.children[i].getBoundingClientRect().x)<.1));});assert(columns.length&&columns.every(Boolean),'security header/data alignment');
             const contained=await page.locator('#'+id+' .act').evaluateAll(es=>es.every(e=>{const a=e.getBoundingClientRect();return [...e.querySelectorAll('button')].every(b=>{const r=b.getBoundingClientRect();return r.left>=a.left-.1&&r.right<=a.right+.1;});}));assert(contained,'security actions do not overlap neighbouring values');
@@ -150,6 +153,7 @@ test('phone: certificate text, fan mode controls, service sheet and network erro
             cert_info: { serial: 'B'.repeat(64), validity: 'valid' }
         } } }));
         await go('/security');
+        await page.locator('#sec-pki-pack > summary').click();
         await page.locator('#cert-active-fingerprint:not(:empty)').waitFor();
         assert(await fitsViewport(), 'certificate text stays inside the document');
         assert(await page.locator('#cert-status-card').evaluate(card => card.scrollWidth <= card.clientWidth));
