@@ -493,6 +493,7 @@ typedef struct {
     uint32_t revision;
     uint32_t instance;
     void *lease;                         /**< Internal read ownership, never persisted */
+    uint32_t boot_delay_s;              /**< Skip automatic evaluation until this uptime */
     uint32_t cooldown_ms;                /**< Min time between triggers */
 
     ts_auto_condition_group_t conditions; /**< Trigger conditions */

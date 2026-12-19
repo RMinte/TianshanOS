@@ -1112,6 +1112,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
     automation: {
         ruleShowPanel: 'Show on panel',
         ruleAllowManualTrigger: 'Allow manual trigger',
+        bootDelay: 'Boot delay',
         cooldownShort: 'Cooldown',
         authHeaderShort: 'Authorization header',
         jsonPathNoteRest: 'Leave empty for the whole response; click a field above to fill',

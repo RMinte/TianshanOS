@@ -54,6 +54,15 @@ const out = L.mkdirp('output/playwright');
         }
         assert.match(await card.innerText(),/RM01-000088/);
         assert.match(await card.innerText(),/diag.pro/);
+        async function checkRelaxLabel(label) {
+            await open.click();
+            await input.fill(fs.readFileSync(file('relax'), 'utf8'));
+            await page.locator('#lic-confirm-btn:enabled').waitFor();
+            await page.locator('#lic-import-preview').getByText(label, {exact:true}).waitFor();
+            await page.keyboard.press('Escape');
+            await input.waitFor({state:'hidden'});
+        }
+        await checkRelaxLabel('最低系统版本降至 v0.7.2');
         await page.setViewportSize({width:390,height:844});
         await page.goto(L.pageUrl(fx.origin,'/security?focus=license',{lang:'en-US'}));
         await card.getByText('RM01-000088').waitFor();
@@ -69,6 +78,7 @@ const out = L.mkdirp('output/playwright');
         await input.waitFor();
         await page.keyboard.press('Escape');
         await input.waitFor({state:'hidden'});
+        await checkRelaxLabel('Minimum OS lowered to v0.7.2');
         // Resolve two independent reads out of order, then supersede one with a paste.
         await open.click();
         await page.evaluate(async () => {
@@ -97,6 +107,15 @@ const out = L.mkdirp('output/playwright');
         await confirm.click();
         assert(!await input.isEditable() && await confirm.isDisabled());
         assert(await page.locator('#lic-import-file').isDisabled());
+        const modal = page.locator('#license-import-modal');
+        await page.keyboard.press('Escape');
+        assert(await modal.isVisible());
+        await modal.locator('.sf .btn:not(.primary)').click();
+        assert(await modal.isVisible());
+        await modal.locator('.xbtn').click();
+        assert(await modal.isVisible());
+        await modal.dispatchEvent('click');
+        assert(await modal.isVisible());
         await page.evaluate(() => {
             const dataTransfer = new DataTransfer();
             dataTransfer.items.add(new File(['other'], 'other.tslic'));
@@ -104,12 +123,12 @@ const out = L.mkdirp('output/playwright');
         });
         assert.equal(await input.inputValue(), pasted);
         release();
-        await page.locator('#lic-import-result:not(.hidden)').waitFor();
+        await page.locator('#lic-import-result:not(.hidden)').filter({hasText:/License storage unavailable/}).waitFor();
         assert(await input.isEditable() && await confirm.isEnabled());
         assert(await page.locator('#lic-import-file').isEnabled());
         await confirm.click();
         await input.waitFor({state:'hidden'});
-        console.log('PASS license WebUI, stale reads, paste, import lock, drop, unlock and retry');
+        console.log('PASS license WebUI, stale reads, paste, import lock, drop, dismiss guard, unlock, retry and relaxed OS labels');
     } finally {
         host.kill();
         await browser.close();

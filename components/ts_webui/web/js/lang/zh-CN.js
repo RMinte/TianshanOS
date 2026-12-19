@@ -1092,6 +1092,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     automation: {
         ruleShowPanel: '显示在面板',
         ruleAllowManualTrigger: '允许手动触发',
+        bootDelay: '开机延迟',
         cooldownShort: '冷却时间',
         authHeaderShort: 'Authorization 头',
         jsonPathNoteRest: '留空取整个响应；点击上方字段自动填入',
