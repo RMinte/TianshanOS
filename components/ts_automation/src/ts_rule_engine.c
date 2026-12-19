@@ -364,6 +364,7 @@ static bool same_config(const ts_auto_rule_t *a, const ts_auto_rule_t *b) {
            a->show_on_dashboard == b->show_on_dashboard &&
            a->allow_manual_trigger == b->allow_manual_trigger &&
            a->presentation_fields == b->presentation_fields && a->cooldown_ms == b->cooldown_ms &&
+           a->boot_delay_s == b->boot_delay_s &&
            a->conditions.logic == b->conditions.logic &&
            a->conditions.count == b->conditions.count && a->action_count == b->action_count &&
            (!a->conditions.count || !memcmp(a->conditions.conditions, b->conditions.conditions,
@@ -696,6 +697,10 @@ static esp_err_t execute_rule(const char *id, bool manual, bool *triggered, ts_r
         ts_rule_reject_t reason = !r.enabled ? TS_RULE_REJECT_DISABLED : TS_RULE_REJECT_MANUAL_NOT_ALLOWED;
         ts_rule_release(&r);
         return manual ? refuse(why, reason) : ESP_OK;
+    }
+    if (!manual && r.boot_delay_s && esp_timer_get_time() < r.boot_delay_s * 1000000LL) {
+        ts_rule_release(&r);
+        return ESP_OK;
     }
     if (!manual && !ts_rule_eval_condition_group(&r.conditions)) {
         xSemaphoreTake(s_rule_ctx.mutex,portMAX_DELAY);

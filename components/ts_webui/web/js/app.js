@@ -13034,6 +13034,7 @@ function showLicenseImportModal() {
 }
 
 function hideLicenseImportModal() {
+    if (document.getElementById('lic-import-content')?.readOnly) return;
     ++_dlInputSeq;
     clearTimeout(_dlInputDebounce);
     const modal = document.getElementById('license-import-modal');
@@ -13133,7 +13134,8 @@ async function previewDeviceLicense() {
         if (Array.isArray(payload.features) && payload.features.length) {
             rowsHtml += payload.features.map(f => {
                 const change = env.changes[f.id];
-                const label = change === 'relax' ? t('securityPage.dlFeatPending', { ver: f.min_os_version })
+                const label = change === 'relax'
+                    ? dlText(`最低系统版本降至 v${f.min_os_version}`, `Minimum OS lowered to v${f.min_os_version}`)
                     : change === 'add' ? t('securityPage.dlDiffAdd') : t('securityPage.dlDiffOwned');
                 return row(
                     `${escapeHtml(f.name)} <span class="tag mono" style="margin-left:6px">${escapeHtml(f.id)}</span>`,
@@ -13162,15 +13164,16 @@ async function confirmDeviceLicense() {
             : result === 'TS_LIC_OK_PENDING_UPGRADE' ? dlText('已保存，部分功能需升级系统。', 'Saved. Some features require an OS upgrade.')
             : dlText('授权文件已导入。', 'License imported.');
         showToast(message, 'success');
-        if (!input.isConnected) return;
-        hideLicenseImportModal();
-        await loadDeviceLicense();
     } catch (e) {
         button.disabled = false;
         if (input.isConnected) showLicenseError(e.message);
+        return;
     } finally {
         input.readOnly = file.disabled = false;
     }
+    if (!input.isConnected) return;
+    hideLicenseImportModal();
+    await loadDeviceLicense();
 }
 
 let securityKeysLoadVersion = 0;
@@ -16825,7 +16828,7 @@ async function resolveSdcardOtaPaths(input, includeWww) {
         throw pageFailure('directory_unreadable', {path: dir});
     }
 
-    const files = list.data.entries.filter(entry => entry.type === 'file');
+    const files = list.data.entries.filter(entry => entry.type === 'file' && !/-factory\.bin$/i.test(entry.name));
     const firmware = files.find(entry => entry.name === 'TianShanOS.bin') ||
         files.find(entry => entry.name.toLowerCase() === 'tianshanos.bin') ||
         files.find(entry => entry.name.toLowerCase().endsWith('.bin') && entry.name.toLowerCase() !== 'www.bin');
@@ -21005,6 +21008,7 @@ function showAddRuleModal(ruleData = null) {
         ${grp(
             row(t('automation.conditionLogic'), `<select id="rule-logic" class="field" style="width:110px"><option value="and">AND</option><option value="or">OR</option></select>`) +
             row(t('automation.cooldownShort'), inp('rule-cooldown', 100, '', 'num', 'type="number" value="0" min="0"') + unit('ms')) +
+            row(t('automation.bootDelay'), inp('rule-boot-delay', 100, '', 'num', `type="number" value="0" min="0" max="4294967295" aria-label="${t('automation.bootDelay')}"`) + unit(t('common.secondsShort'))) +
             row(t('automation.enableImmediately'), sw('rule-enabled', true, t('automation.enableImmediately'))) +
             row(t('automation.ruleShowPanel'), sw('rule-show-dashboard', true, t('automation.ruleShowPanel'), `onchange="this.dataset.dirty='true'"`)) +
             row(t('automation.ruleAllowManualTrigger'), sw('rule-allow-manual', true, t('automation.ruleAllowManualTrigger'), `onchange="this.dataset.dirty='true'"`)))}
@@ -21039,6 +21043,7 @@ function showAddRuleModal(ruleData = null) {
         document.getElementById('rule-name').value = ruleData.name || '';
         document.getElementById('rule-logic').value = ruleData.logic || 'and';
         document.getElementById('rule-cooldown').value = ruleData.cooldown_ms || 0;
+        document.getElementById('rule-boot-delay').value = ruleData.boot_delay_s ?? 0;
         document.getElementById('rule-enabled').checked = ruleData.enabled !== false;
         
         // 填充图标（兼容旧 emoji 和新 ri-xxx）
@@ -21577,6 +21582,8 @@ async function submitAddRule(originalId = null) {
     const icon = document.getElementById('rule-icon').value || 'ri-thunderstorms-line';
     const logic = document.getElementById('rule-logic').value;
     const cooldown = parseInt(document.getElementById('rule-cooldown').value) || 0;
+    const bootDelay = document.getElementById('rule-boot-delay');
+    if (!bootDelay.reportValidity()) return;
     const enabled = document.getElementById('rule-enabled').checked;
     const manualTrigger = document.getElementById('rule-manual-only')?.checked || false;
     
@@ -21653,6 +21660,7 @@ async function submitAddRule(originalId = null) {
         icon,
         logic,
         cooldown_ms: cooldown,
+        boot_delay_s: Number(bootDelay.value),
         enabled,
         manual_trigger: manualTrigger,
         show_on_dashboard: document.getElementById('rule-show-dashboard').checked,

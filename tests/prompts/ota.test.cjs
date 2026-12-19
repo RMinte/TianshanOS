@@ -561,3 +561,13 @@ for (const language of ['zh-CN', 'en-US']) for (const source of ['URL', 'SD card
         if (url) assert.equal(last.params.skip_verify, false);
     });
 }
+
+test('SD card OTA skips factory images when selecting firmware from a directory', async () => {
+    const {h} = await device();
+    h.run(`api.storageList = async () => ({code: 0, data: {
+        entries: ['TianshanOS-v0.7.2-factory.bin', 'firmware.bin', 'www.bin'].map(name => ({name, type: 'file'}))
+    }})`);
+    const paths = await h.run("resolveSdcardOtaPaths('/sdcard', true)");
+    assert.equal(paths.firmware, '/sdcard/firmware.bin');
+    assert.equal(paths.www, '/sdcard/www.bin');
+});
