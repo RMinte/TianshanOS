@@ -67,6 +67,7 @@ static bool boot(bool reset)
     free(current);
     current = NULL;
     atomic_store(&tti, false);
+    atomic_store(&vault, false);
     return ts_license_init();
 }
 
@@ -136,6 +137,17 @@ int main(int argc, char **argv)
     strcpy(current->sn, "replacement");
     assert(license_save(current) && boot(false) && generation == 3);
     assert(!current->test && !strcmp(current->sn, "replacement"));
+    current->count = 1;
+    strcpy(current->features[0].id, "vault.1");
+    strcpy(current->features[0].name, "Vault");
+    strcpy(current->features[0].minimum, "0.7.3");
+    assert(license_save(current) && boot(false) && !ts_license_is_vault1_active());
+    os = "0.7.3+host";
+    assert(boot(false) && ts_license_is_vault1_active() && !ts_license_is_tti1_active());
+    status = ts_license_status();
+    assert(cJSON_IsTrue(FIELD(status, "vault_active")));
+    cJSON_Delete(status);
+    puts("PASS vault.1 version gate, independent from TTI");
     puts("PASS DEMO ignored on boot; binding retained, non-test replacement persists");
 #else
     assert(crc16((uint8_t *)"123456789", 9) == 0x29b1);
