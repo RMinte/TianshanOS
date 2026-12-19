@@ -1506,46 +1506,21 @@ POST /api/v1/ota/www/start_sdcard
 
 详见 [自动化配置使用与存储](AUTOMATION_STORAGE.md)。
 
-## 自动化配置导入导出 API
+## 设备身份与功能授权 API
 
-### 导出
+以下接口需要登录并具备管理员权限。设备可离线验证授权文件。
 
-`automation.sources.export`、`automation.rules.export`、`automation.actions.export` 使用 `id` 和可选的 `recipient_cert`（PEM；省略时使用本机证书）。成功返回 `data.tscfg` 和 `data.filename`。
+| 接口 | 请求 | 用途 |
+|---|---|---|
+| `license.status` | GET 或 POST | 查询设备绑定标识 `device_binding`、系统版本 `os_version`、整机登记信息 `identity` 和功能列表 `features` |
+| `license.preview` | POST | 在 `file` 字段提交完整的 .tslic 文件文本，检查导入结果，不写入设备 |
+| `license.import` | POST | 用户核对预览后提交相同的 `file` 文本，设备重新校验并保存 |
 
-```json
-{
-  "method": "automation.actions.export",
-  "params": { "id": "notify_slack" }
-}
-```
+检查返回数据中的 `result`。遇到 `TS_LIC_ERR_DEVICE_MISMATCH` 时，请核对本机绑定标识并联系签发方。导入后重新查询状态，分别确认整机信息和所需功能。TTI 实际接管风扇还需要配套主机服务就绪。
 
-### 数据源、模板、SSH 主机和命令导入
+## 自动化配置迁移
 
-`automation.sources.import`、`automation.actions.import`、`ssh.hosts.import`、`ssh.commands.import` 先预览，再确认。包必须满足当前配置签名信任和设备解密策略；不能用 TLS CA 或普通 JSON 替代配置签名授权。
-
-```json
-{
-  "method": "automation.sources.import",
-  "params": { "tscfg": "TSCFG01…", "preview": true }
-}
-```
-
-预览会解密并校验候选配置及引用，返回 `valid`、`items`、`exists`、`unchanged`、`signer`、`official`、`package_digest`、`credential_generation`、`active_version`。命令包中携带的依赖主机一并显示。
-
-确认时使用同一个 `tscfg`，设置 `preview=false`，并提供：
-
-| 参数 | 值 |
-|---|---|
-| `active_version` | 预览返回的配置版本 |
-| `expected_digest` | 预览返回的 `package_digest` |
-| `expected_credential` | 预览返回的 `credential_generation` |
-| `overwrite` | 覆盖已有且内容不同的对象时为 `true` |
-
-导入保存到当前完整配置集合并立即生效；成功返回 `imported=true`、`overwritten`、`saved`、`restart_required=false`。不再将独立旧文件落卡后要求重启。
-
-### automation.rules.import
-
-规则包同样先以 `tscfg`、`preview=true` 预览。确认时携带同一个包、`active_version`、`overwrite`，以及预览返回的 `expected_revision`、`expected_generation`、`credential_generation`、`package_digest`。规则存在并变化时必须明确允许覆盖。凭据或配置变化会拒绝过期确认，需重新预览。
+迁移数据源、规则、动作、SSH 主机和命令时，请参阅[自动化配置使用与存储](AUTOMATION_STORAGE.md)。功能授权文件仅用于设备登记和授权，不能用于迁移自动化设置。
 
 ---
 

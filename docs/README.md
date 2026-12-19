@@ -31,11 +31,10 @@
 | 文档 | 描述 |
 |------|------|
 | [架构设计](ARCHITECTURE_DESIGN.md) | 系统架构、服务管理、事件系统、Core API 设计 |
-| [开发进度](DEVELOPMENT_PROGRESS.md) | 各阶段完成情况、代码统计、开发日志（Phase 0-15）|
 | [故障排除](TROUBLESHOOTING.md) | 常见问题、调试技巧、已知 Bug 及解决方案 |
 | [测试计划](TEST_PLAN.md) | 单元测试、集成测试、性能测试计划 |
 
-**推荐阅读顺序**：ARCHITECTURE_DESIGN → DEVELOPMENT_PROGRESS → TROUBLESHOOTING
+**推荐阅读顺序**：ARCHITECTURE_DESIGN → TROUBLESHOOTING
 
 ---
 
@@ -59,7 +58,7 @@
 | 文档 | 描述 |
 |------|------|
 | [项目概述](PROJECT_DESCRIPTION.md) | 项目背景、目标、核心理念、技术选型 |
-| [安全实现](SECURITY_IMPLEMENTATION.md) | 认证机制、SSH 客户端、安全策略 |
+| [安全指南](guides/security/guide.zh.md) | 账号、SSH、功能授权 |
 | [板级配置](BOARD_CONFIGURATION.md) | 板级特性定义、JSON 配置格式、扩展方法 |
 | [GPIO 映射](GPIO_MAPPING.md) | 引脚分配表、配置方法、最佳实践 |
 
@@ -78,18 +77,16 @@
 
 #### 🔧 我是开发者
 1. [架构设计](ARCHITECTURE_DESIGN.md) - 理解系统
-2. [开发进度](DEVELOPMENT_PROGRESS.md) - 了解历史
-3. [API 参考](API_REFERENCE.md) - 集成开发
-4. [故障排除](TROUBLESHOOTING.md) - 解决问题
+2. [API 参考](API_REFERENCE.md) - 集成开发
+3. [故障排除](TROUBLESHOOTING.md) - 解决问题
 
 #### 🏗️ 我是贡献者
 1. [项目概述](PROJECT_DESCRIPTION.md) - 理解愿景
 2. [架构设计](ARCHITECTURE_DESIGN.md) - 掌握架构
-3. [开发进度](DEVELOPMENT_PROGRESS.md) - 当前状态
-4. [测试计划](TEST_PLAN.md) - 测试规范
+3. [测试计划](TEST_PLAN.md) - 测试规范
 
 #### 🔐 我关注安全
-1. [安全实现](SECURITY_IMPLEMENTATION.md) - 安全机制
+1. [安全指南](guides/security/guide.zh.md) - 安全机制
 2. [API 参考](API_REFERENCE.md) - 认证接口
 
 ---
@@ -115,7 +112,7 @@
 
 ### 组件文档
 - LED 子系统：见 [LED_ARCHITECTURE.md](LED_ARCHITECTURE.md)
-- 安全组件：见 [SECURITY_IMPLEMENTATION.md](SECURITY_IMPLEMENTATION.md)
+- 安全组件：见 [安全指南](guides/security/guide.zh.md)
 - Core API：见 [ARCHITECTURE_DESIGN.md](ARCHITECTURE_DESIGN.md)
 
 ---

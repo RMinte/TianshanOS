@@ -1,8 +1,8 @@
-# TianShanOS Security Page Guide
+# TianShanOS accounts, SSH and licensing
 
-Use this guide to change device passwords, set up SSH access, check server identities, and manage certificates. For first-time setup, start with Chapters 1, 2, and 3. Certificate and Config Pack procedures are intended for administrators responsible for those features.
+For initial setup, follow Chapters 1–3 to change passwords and connect over SSH. To register the device or activate TTI, go to Chapter 5.
 
-> Use a trusted management network. The full web interface uses HTTP. API operations marked as requiring authentication enforce login; sensitive Automation configuration and the web terminal require root, while signed-in admin users retain homepage service controls. Some read-only APIs remain public. Installing an HTTPS certificate does not switch the full web interface to HTTPS.
+> The web interface uses HTTP. Use a trusted management network.
 
 ## 1. Before you begin
 
@@ -13,14 +13,12 @@ Use this guide to change device passwords, set up SSH access, check server ident
 | Change the device's root or admin password | Account Security; Chapter 2 |
 | Connect to a server using an SSH key | Key Management and Deployed Hosts; Chapter 3 |
 | Copy keys or check a server's identity | Key Management and Known Host Fingerprints; Chapter 4 |
-| Set up certificates and mutual authentication | HTTPS Certificate; Chapter 5 |
-| Exchange encrypted configuration packages | Config Pack; Chapter 6. General configuration application is still unfinished |
+| Register a device or activate TTI | Device Identity & Licensing, Chapter 5 |
 
 ### 1.2 Accounts and device identity
 
-- **admin** can open Security and see keys, hosts, certificates, and Config Pack controls, but not Account Security.
+- **admin** can manage SSH and licensing. Only root can see Account Security.
 - **root** can also set the root and admin passwords or reset admin to its default password. These password-management operations check root authorization.
-- A **Developer device** is identified by the organizational unit (OU) in its device certificate. This is a device identity. Only these devices can currently export Config Packs and SSH host configurations; signing in as root does not change it.
 
 A visible button does not grant additional permissions. Use the account required by the operation and keep device access within a trusted management network.
 
@@ -29,7 +27,7 @@ A visible button does not grant additional permissions. Use the account required
 1. Check that the browser's IP address belongs to the intended device and that your computer is on a trusted management network.
 2. Confirm the SSH address, port, and username with the server administrator.
 3. Deploying or revoking a public key through the page requires the remote account's password and password authentication. The server administrator decides whether to leave password authentication enabled afterward.
-4. Before revoking access, deleting keys, or replacing certificates, make sure another management connection works: a server console, another administrator key, or the device's HTTP interface.
+4. Before revoking access or deleting keys, make sure another management connection works: a server console, another administrator key, or the device's HTTP interface.
 
 ## 2. Change device passwords
 
@@ -166,130 +164,15 @@ A fingerprint identifies the server you are connecting to. This page stores a SH
 
 **Protect the SD card:** known-host fingerprints are synchronized to plaintext JSON on the card. At startup, available SD fingerprint configurations replace the corresponding local records. These files are not signed; do not allow untrusted changes to them.
 
-### 4.4 Import and export SSH host configurations
+## 5. Register the device and activate TTI
 
-This dedicated `.tscfg` workflow stores the address, port, username, authentication type, and key ID. It contains no SSH password or private key and does not grant remote access. It is separate from the unfinished general application in Chapter 6.
+1. Open Security → Device Identity & Licensing. Select Copy Device Info and send the details to the issuer.
+2. When you receive the .tslic file, select Import License (.tslic). Choose the file or paste its contents. Review the device or feature details before confirming. Verification works offline.
+3. Check registration and feature entitlements separately. A registered model and serial number alone do not grant access to TTI.
 
-**To export:** on a Developer device, select Export on the host row. For another device, supply and verify its certificate, generate the package, and select Download. Check that the file was saved. An ordinary device may show the control, but its export request is rejected.
+## 6. Check whether TTI is active
 
-**To import:**
-
-1. Confirm that the package was made for this device, the SD card is writable, and the source has been verified through a trusted channel.
-2. Make sure this device has the correct referenced key. A matching ID alone is insufficient; the key material must match the server's authorization.
-3. Select Import Host, choose the file, and review the preview. Enable overwrite only when you intend to replace a configuration with the same name.
-4. Confirm and restart as prompted. Import first saves the package to the SD card; loading and decryption are attempted at restart.
-5. Allow startup loading to finish, refresh the host list, check the address, account, port, and key, then test.
-
-A successful preview establishes neither signer trust nor that this device is the recipient. The recipient fingerprint is checked during loading. Startup now merges host configurations and keeps unrelated local records; importing one package does not clear the entire previous list.
-
-Remove an incorrect record and check that its corresponding SD configuration has been cleared. A remaining package can load again after restart. Resolve service references if the record is in use. Also read Section 5.6 before replacing the device certificate.
-
-## 5. Configure HTTPS certificates and mTLS
-
-The current service on port 443 provides health, identity, and permission-test endpoints, not the full web interface. Default startup requires a device key, device certificate, client CA chain, and a valid device clock.
-
-### 5.1 Know which certificate does what
-
-- The **device certificate and private key** let the device prove its identity to clients.
-- A **client certificate and private key**, held by a computer or service, let the client prove its identity to the device.
-- The **client verification CA on the device** validates client certificates. It does not automatically make a computer or browser trust the device certificate.
-
-This two-way authentication is called mutual TLS, or mTLS. Clients must still trust the device certificate's issuing CA and check its access name, permitted uses, and validity.
-
-### 5.2 Read the status and set the device time
-
-Saved, Within validity period, and HTTPS: Running describe storage, time validity, and service operation separately. One does not establish the others.
-
-| Status or situation | What to do |
-|---|---|
-| The device certificate, private key, or client verification CA is missing | Install the missing credentials using the following sections |
-| Awaiting device time | Check that your computer's clock is correct, then select Set device time from this computer (browser source) |
-| Not yet valid or Expired | Check the device clock and certificate dates; arrange renewal if it has expired |
-| Within validity period, but HTTPS is not running | Read the displayed missing-credential, key-mismatch, or startup error; resolve it and refresh |
-| The running service still uses previous credentials | Save other work and restart the device. Confirm the new credentials meet startup requirements and are in use |
-| Storage or status is unconfirmed | Refresh and check. Restart if instructed; avoid repeated installation or deletion |
-
-After setting the time, check the displayed device time and synchronization status. When the service is not running, the system attempts startup once credential and time requirements are met. If it stays stopped, investigate the displayed reason rather than treating installation as proof that it is ready.
-
-### 5.3 Generate a device key and certificate request
-
-1. Select Generate Key Pair. This creates a separate ECDSA P-256 private key, unrelated to SSH keys. It cannot be exported through this interface.
-2. If a key already exists, read Section 5.6 first. Proceeding overwrites it.
-3. Select Generate CSR. Enter the device ID (CN), Organization, and Department, or leave all fields blank. Department corresponds to the certificate's organizational unit (OU).
-4. Select Generate Certificate Signing Request and send the complete CSR text to your CA administrator.
-
-**Use a short, stable device ID.** English letters and numbers are easiest to keep within the 63-byte UTF-8 limit. Non-ASCII characters can use multiple bytes. Shorten fields if the interface reports a length error.
-
-**Check names before issuance:** the custom-field path does not generate a SAN. With all fields blank, CN is fixed at `TIANSHAN-DEVICE-001`; the current IP is added as an IP SAN only if available. No DNS SAN is added. Have the CA administrator use a controlled issuance process to include the actual IP or DNS names and required authentication purposes in the final certificate. This form cannot edit SANs.
-
-A CSR contains no private key and does not install a certificate. Have the CA administrator inspect its public key, subject, and SAN before issuance.
-
-### 5.4 Install the device certificate
-
-1. Obtain a PEM certificate that matches the current device private key.
-2. Select Install Cert, paste the complete text including its boundary markers, and select Install.
-3. Check the saved result, certificate validity, and actual HTTPS status. Review the subject, issuer, and dates.
-
-Installation checks the format and key pair. The new status display also reports time validity and startup requirements, but clients must still validate the trust chain, access name, and permitted uses.
-
-If the key does not match, locate the certificate issued for the current CSR. Do not regenerate a private key to clear the error. If the result is unconfirmed, refresh and check what was saved before deciding whether to retry.
-
-### 5.5 Install the client CA chain and test
-
-1. Select Install CA, paste one or more PEM CA certificates used to trust your clients, and select Install.
-2. Check the status. A stopped service will attempt startup when credentials and time are ready. If a running service reports changed credentials, restart as instructed to apply them.
-3. Access the appropriate test endpoints using a trusted client certificate with the correct purpose and role.
-4. Repeat with an untrusted certificate or no certificate, and confirm rejection.
-
-**Check the result:** HTTPS is running and uses the intended certificate. If Active certificate SHA-256 is displayed, compare its fingerprint. Trusted clients should access only the endpoints their roles permit; untrusted clients should not connect. Verify these outcomes on the actual device.
-
-### 5.6 Renew certificates or delete all credentials
-
-**Certificate expiry:** reuse an uncompromised key to request a new certificate, install it, follow the status instructions to apply it, and test again. Config Packs are tied to the recipient certificate fingerprint. Even with the same key, an old package may be rejected after reinitialization or restart because the certificate has changed. Arrange replacement packages beforehand.
-
-**Private-key replacement:** the old CSR and certificate no longer match the new key. This does not revoke the old certificate at the CA. Handle an exposed key with the CA administrator separately. Packages that depend on a lost key may be unrecoverable.
-
-**Delete all credentials:** Delete Credentials removes the device key, device certificate, and client CA chain together. Check that HTTP management access works and arrange replacement packages first. A public-certificate backup cannot restore a private key.
-
-After deletion, check for No device certificate and missing credentials. A running HTTPS service may still hold the previous credentials; deleting stored data is not immediate revocation. Restart as instructed and confirm that the old credentials are no longer used. Restore the service with a new key, issued device certificate, client CA chain, and connection tests.
-
-## 6. Understand Config Pack limitations
-
-A Config Pack is an encrypted, signed `.tscfg` package. Packages can currently be created and inspected, but general configuration application is unfinished. Do not rely on it for production fleet configuration, disaster recovery, or acceptance checks that settings have changed.
-
-### 6.1 What the controls do
-
-| Action | Current result |
-|---|---|
-| Export Device Cert | Provides the public certificate so a sender can create a package for this device; does not export its private key |
-| Verify Only | Checks structure and the ciphertext signature against the included certificate; does not establish signer trust or recipient identity |
-| Import after selecting or pasting a package | Frontend and backend parameters still do not match; this flow cannot complete |
-| Import from the package list | Validates an existing device file without copying, decrypting, or applying it |
-| Apply | Decrypts and lists module names without writing their settings; may still report success |
-| Export Config Pack on a Developer device | Creates a downloadable package and attempts to save it to the SD card |
-
-### 6.2 Check the source and recipient
-
-Verification currently uses the signer certificate included in the package without establishing its certificate-chain trust. The signature covers ciphertext; do not assume every displayed field is authenticated. An Official label is not proof of a trusted source.
-
-Use an asset system or an independent trusted channel to confirm the signer fingerprint, target-device certificate, and package purpose. The preview's target name does not replace a certificate fingerprint check. Receiving a certificate and fingerprint in the same message is not an independent check.
-
-### 6.3 Share the device certificate and inspect a package
-
-**To provide this device's certificate:** select Export Device Cert and copy the complete PEM and displayed fingerprint. Send the public certificate to the sender and confirm its fingerprint through another trusted channel.
-
-**To inspect a received package:** open Import Config Pack, select or paste the `.tscfg` file, then select Verify Only. Review signer details and confirm the source. Verification neither applies settings nor proves that this device is the recipient. Stop if the source, target, or purpose is unclear.
-
-Even after verification passes, the current general Import and Apply controls cannot be relied on to configure the device. Use supported controls on the relevant feature pages and check the resulting settings.
-
-### 6.4 Export from a Developer device
-
-1. Prepare valid JSON configuration files on the SD card and obtain a verified target certificate.
-2. Select Export Config Pack, choose files, enter a name and description, and paste the recipient-device certificate.
-3. Generate the package, select Download, and check that the browser saved the `.tscfg` file.
-4. Check the download and the file under `/sdcard/output_config/` separately. The package may remain available for download even if the SD write fails.
-
-Export does not change source settings. Regenerate a package made for the wrong recipient or a replaced recipient certificate. Successful export does not establish that general application on the receiving device is working.
+Check the TTI 1.0 entitlement and minimum system version. If needed, update the system and check again. If the license is active but the home page shows that TTI is not ready, check the companion service on the host. Smart mode controls the fan until the host takes over. Manual and smart modes work without a TTI license.
 
 ## 7. Troubleshooting and incident response
 
@@ -304,10 +187,7 @@ Export does not change source settings. Regenerate a package made for the wrong 
 | A fingerprint confirmation or change appears | Verify through a trusted channel before deciding to trust it; see Section 4.3 |
 | A local record remains after revocation | Check the remote result, then handle local removal failure and service references |
 | Access still works after removing a host | Remove affects only the local record; revoke the remote public key separately |
-| A certificate is saved, but HTTPS is stopped | Check device time, then the displayed credential or startup issue |
-| The running service still uses the old certificate | Restart as instructed, then check the active certificate |
-| A client rejects the certificate | Check client trust, access name, permitted uses, and validity |
-| Apply succeeds, but settings do not change | General application does not write module settings yet; configure them through their feature pages |
+| License belongs to another device | Copy the device information again and ask the issuer to check the binding ID |
 
 ### 7.2 Suspected key or password exposure
 
@@ -315,31 +195,24 @@ Export does not change source settings. Regenerate a package made for the wrong 
 2. For an exposed SSH private key, revoke its public key on every affected server through trusted connections. Check backups and confirm that the old key no longer works.
 3. Create and deploy a new RSA key under a new ID. Verify it, then remove the old key and exported copies.
 4. For an exposed SSH password, change it through a trusted management connection and review sign-in records.
-5. For an exposed HTTPS key, replace credentials as described in Section 5.6 and work with the CA administrator on revocation and old packages.
 
 The local host list may not cover every server that granted access; also check server and asset records. Before sharing logs, review them for passwords, keys, or other sensitive content entered by users.
 
 ### 7.3 Current operating limits
 
-Account for HTTP management, incomplete centralized authorization, automatic trust on initial deployment, and Config Pack limitations. Hidden is not an access-control mechanism.
+Hiding a key name only changes its display. Verify the host and network before initial deployment.
 
-The reviewed build configuration does not enable NVS Encryption, Flash Encryption, or Secure Boot. Do not assume these protect stored keys or startup integrity. The flashed firmware configuration and hardware security settings require separate checks. Ask the security owner to arrange isolation or a fix if the intended environment cannot tolerate these limits.
+Check storage and boot protection against the firmware and hardware settings on your device.
 
 ## 8. Version notes and glossary
 
 ### 8.1 Scope of this edition
 
-This guide is based on the TianShanOS 0.6.1 code and Chinese and English interfaces, reviewed on October 9, 2026. Unchanged features may still be used as described in later versions. If controls, steps, or messages differ, check the release notes for your installed version before proceeding.
-
-The review covered source code and a local simulated interface. Simulation was not treated as acceptance testing on hardware. Check SSH access, TLS handshakes, restarts, and remote authorization in your own environment as described here.
+Chapters 5 and 6 cover [TianshanOS 0.7.2](../../releases/v0.7.2.md). Earlier versions may lack licensing controls.
 
 ### 8.2 Terms used in this guide
 
 - **Public key / private key:** share the public key with the administrator who grants access; keep the private key secret. Authentication uses the matching pair.
-- **Fingerprint:** a digest used to compare server or certificate identities. Convert differing display formats before comparing.
-- **CSR / CA:** a certificate signing request, and a certificate authority or its certificate.
-- **CN / O / OU:** common name, organization, and organizational unit in a certificate subject. Department in the form corresponds to OU.
-- **SAN / EKU:** the access names or IP addresses a certificate covers, and its permitted authentication purposes.
-- **PEM:** a text format with BEGIN/END markers for certificates, CSRs, and keys.
-- **mTLS / PKI:** mutual certificate authentication, and the certificate and trust-management system.
+- **Host fingerprint** identifies the SSH server key.
+- **Binding ID** identifies the target device for a device-bound license.
 - **NVS:** a Flash storage area for device settings and keys; its name does not imply encryption.

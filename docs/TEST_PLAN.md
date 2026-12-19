@@ -569,7 +569,6 @@ jobs:
 
 ## 🔗 相关文档
 
-- [开发进度](DEVELOPMENT_PROGRESS.md)
 - [架构设计](ARCHITECTURE_DESIGN.md)
 - [API 参考](API_REFERENCE.md)
 - [快速入门](QUICK_START.md)

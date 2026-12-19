@@ -35,7 +35,6 @@
  *   - CONFIG_FLASH_ENCRYPTION_ENABLED=y
  *   - CONFIG_SECURE_BOOT_DISABLE_JTAG=y
  * 
- * @see docs/SECURITY_IMPLEMENTATION.md for full security documentation
  * 
  * @copyright Copyright (c) 2026 TianShanOS Project
  */
