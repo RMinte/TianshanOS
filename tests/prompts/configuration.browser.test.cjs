@@ -433,7 +433,9 @@ test('configuration identifiers remain literal in command and host controls',asy
   await page.evaluate(()=>{window.exported=[];window.exportSshCommand=id=>window.exported.push(id);});
   await page.locator('.command-card .act button[onclick*="exportSshCommand"]').click();
   assert.deepEqual(await page.evaluate(()=>window.exported),[cmd]);
-  await page.evaluate(()=>loadSecurityPage());await page.locator('#ssh-hosts-table-body .tr').waitFor();
+  await page.evaluate(()=>loadSecurityPage());
+  await page.locator('#sec-ssh-trust > summary').click();
+  await page.locator('#ssh-hosts-table-body .tr').waitFor();
   await page.evaluate(()=>{window.exportedHosts=[];window.exportSshHost=id=>window.exportedHosts.push(id);});
   await page.locator('#ssh-hosts-table-body button[onclick*="exportSshHost"]').click();
   assert.deepEqual(await page.evaluate(()=>window.exportedHosts),[id]);

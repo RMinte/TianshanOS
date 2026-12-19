@@ -386,7 +386,10 @@ const security = (overrides = {}) => ({
     'hosts/list': ok({hosts: [{host: '192.0.2.8', port: 22, type: 'ssh-ed25519', fingerprint: 'SHA256:abcdefghijklmnopqrstuvwxyz0123456789', added: 1700000000}]}),
     ...overrides
 });
-const onSecurity = p => p.evaluate(async () => { await loadSecurityPage(); });
+const onSecurity = async p => {
+    await p.evaluate(() => loadSecurityPage());
+    await p.locator('#sec-ssh-trust > summary').click();
+};
 const onSecurityConfirmed = async p => { await onSecurity(p); await page.sureToDelete(p); };
 const fillDeploy = (p, fields = {}) => p.evaluate(f => { showDeployKeyModal('lab-key'); document.getElementById('deploy-host').value = f.host ?? '192.0.2.8'; document.getElementById('deploy-user').value = f.user ?? 'root'; document.getElementById('deploy-password').value = f.password ?? 'secret'; }, fields);
 const fillRevoke = (p, fields = {}) => p.evaluate(f => { showRevokeKeyModal('lab-key'); document.getElementById('revoke-host').value = f.host ?? '192.0.2.8'; document.getElementById('revoke-user').value = f.user ?? 'root'; document.getElementById('revoke-password').value = f.password ?? 'secret'; }, fields);
