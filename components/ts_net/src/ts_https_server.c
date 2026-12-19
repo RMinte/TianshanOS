@@ -2,6 +2,8 @@
  * the current listener is stopped. Only a successful restart commits it. */
 #include "ts_https_server.h"
 #include "esp_https_server.h"
+#include "ts_security.h"
+#include <stddef.h>
 #include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "esp_log.h"
@@ -36,6 +38,8 @@ void ts_web_job_end(void) { job_busy=false; }
 bool ts_web_job_busy(void) { return job_busy; }
 static int pending = -1; // 0 HTTP, 1 or 2 HTTPS
 static uint8_t live;
+static uint8_t saved;
+#define HTTP_ONLY 0x80
 static bool enterprise;
 static char expiry[12];
 
@@ -122,10 +126,13 @@ static esp_err_t load_pair(unsigned slot, material_t *p)
     nvs_handle_t h;
     esp_err_t err = nvs_open(STORE,NVS_READONLY,&h);
     if (err != ESP_OK) return err;
-    size_t n = sizeof(*p);
+    size_t n = offsetof(material_t,key);
     err = nvs_get_blob(h,slot_key(slot),p,&n);
     nvs_close(h);
-    return err == ESP_OK && n != sizeof(*p) ? ESP_ERR_INVALID_SIZE : err;
+    if (err) return err;
+    if (n != offsetof(material_t,key)) return ESP_ERR_INVALID_SIZE;
+    n = sizeof(p->key);
+    return ts_security_load_key(slot_key(slot),p->key,&n);
 }
 
 bool ts_web_is_secure(httpd_handle_t handle)
@@ -145,6 +152,11 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
             nvs_close(h);
         }
         if (e != ESP_OK && e != ESP_ERR_NVS_NOT_FOUND) return e;
+    }
+    if (slot & HTTP_ONLY) {
+        saved=slot & ~HTTP_ONLY;
+        if (!saved || saved>2) return ESP_ERR_INVALID_STATE;
+        slot=0;
     }
     if (slot > 2) return ESP_ERR_INVALID_STATE;
     esp_err_t e;
@@ -169,7 +181,7 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
         tls.prvtkey_pem = p->key;
         tls.prvtkey_len = strlen((char *)p->key)+1;
         e = httpd_ssl_start(out,&tls);
-        if (!e) { live=slot; enterprise=p->custom; }
+        if (!e) { live=slot; enterprise=p->custom; if (pending<0) saved=slot; }
     }
     dispose(p);
     return e;
@@ -198,7 +210,8 @@ static void switch_listener(void *arg)
         nvs_handle_t h;
         err=nvs_open(STORE,NVS_READWRITE,&h);
         if (!err) {
-            err=nvs_set_u8(h,"active",change.slot);
+            uint8_t stored=change.slot ? change.slot : (saved ? saved|HTTP_ONLY : 0);
+            err=nvs_set_u8(h,"active",stored);
             if (!err) err=nvs_commit(h);
             nvs_close(h);
         }
@@ -208,6 +221,7 @@ static void switch_listener(void *arg)
         esp_err_t rollback=change.restart();
         ESP_LOGE("web_tls","Transport change failed (%d); rollback %d",err,rollback);
     }
+    if (!err && change.slot) saved=change.slot;
     pending=-1;
     switching=false;
     vTaskDelete(NULL);
@@ -217,9 +231,20 @@ static void switch_listener(void *arg)
 // material out of generic JSON handlers, operation history and log events.
 esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
 {
-    if (atomic_exchange(&switching,true)) return ts_http_send_error(r,409,"busy");
-    if (job_busy) {
-        switching=false;
+    char auth[128];
+    uint32_t id=0;
+    ts_perm_level_t level=TS_PERM_NONE;
+    bool authorized=!ts_http_get_header(r,"Authorization",auth,sizeof(auth)) &&
+                    !ts_auth_validate_request(auth,&id,&level) && level>=TS_PERM_ADMIN;
+    mbedtls_platform_zeroize(auth,sizeof(auth));
+    if (!authorized) {
+        if (r->body) mbedtls_platform_zeroize(r->body,r->body_len);
+        return ts_http_send_error(r,403,"no_permission");
+    }
+    bool occupied=atomic_exchange(&switching,true);
+    if (occupied || job_busy) {
+        if (!occupied) switching=false;
+        if (r->body) mbedtls_platform_zeroize(r->body,r->body_len);
         return ts_http_send_error(r,409,"busy");
     }
     material_t *p=NULL;
@@ -232,14 +257,19 @@ esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
     if (!off) {
         p=heap_caps_calloc(1,sizeof(*p),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
         if (!p) {code=500;reason="no_memory";goto fail;}
-        slot=live==1?2:1;
+        slot=saved==1?2:1;
+        bool reuse=false;
         if (self || regen) {
             char host[128];
             if (ts_http_get_header(r,"Host",host,sizeof(host))) goto fail;
             host[strcspn(host,":")]=0;
             if (!*host || strspn(host,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.")!=strlen(host)) goto fail;
-            if (self && live && !enterprise) slot=live;
-            else if (!generate(p,host)) goto fail;
+            if (self && saved) {
+                if (load_pair(saved,p)!=ESP_OK || !validate(p,expiry)) goto fail;
+                if (!p->custom) {slot=saved;reuse=true;}
+                else mbedtls_platform_zeroize(p,sizeof(*p));
+            }
+            if (!reuse && !generate(p,host)) goto fail;
         } else {
             if (!ts_web_is_secure(r->req->handle)) {code=403;reason="https_required";goto fail;}
             if (!r->body) goto fail;
@@ -252,12 +282,13 @@ esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
             memcpy(p->key,split+1,m);
             mbedtls_platform_zeroize(r->body,r->body_len);
         }
-        if (slot!=live) {
+        if (!reuse) {
             if (!validate(p,NULL)) goto fail;
             nvs_handle_t h;
             esp_err_t e=nvs_open(STORE,NVS_READWRITE,&h);
             if (!e) {
-                e=nvs_set_blob(h,slot_key(slot),p,sizeof(*p));
+                e=ts_security_store_key(slot_key(slot),p->key,strlen((char *)p->key)+1);
+                if (!e) e=nvs_set_blob(h,slot_key(slot),p,offsetof(material_t,key));
                 if (!e) e=nvs_commit(h);
                 nvs_close(h);
             }

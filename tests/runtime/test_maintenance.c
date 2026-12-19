@@ -11,6 +11,7 @@ static cJSON *document;
 static const cJSON *ts_auto_config_acquire(void){return document;}
 static const cJSON *ts_auto_config_json(const cJSON *root){return root;}
 static void ts_auto_config_release(const cJSON *view){assert(view==document);}
+#define TS_AUTO_SRC_VARIABLE 4
 #include "../../components/ts_automation/src/ts_maintenance_policy.inc"
 
 int main(void)
@@ -28,6 +29,17 @@ int main(void)
         "\"actions\":[{\"id\":\"launch\",\"type\":\"ssh_cmd_ref\",\"ssh_ref\":{\"cmd_id\":\"start\"}}],"
         "\"rules\":[{\"id\":\"model\",\"actions\":[{\"template_id\":\"launch\"}]},{\"id\":\"panel\",\"actions\":[{\"type\":\"led\"}]}]}");
     assert(document && ts_auto_manual_blocked("rules","model") && !ts_auto_manual_blocked("rules","panel"));
+    cJSON *local=cJSON_Parse("{\"type\":\"cli\",\"cli\":{\"command\":\"led status\"}}");
+    cJSON *remote=cJSON_Parse("{\"type\":\"cli\",\"cli\":{\"command\":\"  ssh --test\"}}");
+    cJSON *variable=cJSON_Parse("{\"type\":4,\"var_name\":\"cmd.output\"}");
+    assert(!op_ssh_action(local)&&op_ssh_action(remote)&&op_protected(document,"sources",variable));
+    cJSON_Delete(local);cJSON_Delete(remote);cJSON_Delete(variable);
+    cJSON *dependent=cJSON_Parse("{\"conditions\":{\"items\":[{\"variable\":\"watch.status\"}]}}");
+    cJSON *unrelated=cJSON_Parse("{\"conditions\":[{\"variable\":\"watchdog.status\"}]}");
+    cJSON *expanded=cJSON_Parse("{\"type\":\"log\",\"message\":\"${cmd.status}\"}");
+    assert(op_protected(document,"rules",dependent) && !op_protected(document,"rules",unrelated));
+    assert(op_protected(document,"actions",expanded));
+    cJSON_Delete(dependent);cJSON_Delete(unrelated);cJSON_Delete(expanded);
     const char *groups[]={"commands","actions","rules","sources"};
     for(unsigned i=0;i<4;i++){
         cJSON *next=cJSON_Duplicate(document,true);

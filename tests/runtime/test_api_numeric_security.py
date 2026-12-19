@@ -33,7 +33,6 @@ code=r'''
 #include "ts_led.h"
 #include "ts_temp_source.h"
 #include "ts_time_sync.h"
-#include "ts_config_pack.h"
 #include "ts_storage.h"
 #define TS_LOGI(...) ((void)0)
 #define TS_LOGW(...) ((void)0)
@@ -93,16 +92,10 @@ static int ts_config_set_bool(const char *k,bool n){(void)k;(void)n;mutations++;
 static int ts_config_set_int64(const char *k,int64_t n){(void)k;mutations++;integer_seen=n;return ESP_OK;}
 static int ts_config_set_double(const char *k,double n){(void)k;mutations++;double_seen=n;return ESP_OK;}
 static int ts_config_set_string(const char *k,const char *n){(void)k;(void)n;mutations++;return ESP_OK;}
-bool ts_config_pack_can_export(void){return true;}
-ts_config_pack_result_t ts_config_pack_create(const char *n,const char *j,size_t len,const ts_config_pack_export_opts_t *o,char **out,size_t *size){
- (void)n;(void)o;assert(len==strlen(j));pack_creates++;*out=strdup("{}");*size=2;return TS_CONFIG_PACK_OK;
-}
-static void pack_failure(ts_api_result_t *r,ts_config_pack_result_t e){(void)e;ts_api_result_error(r,TS_API_ERR_INTERNAL,"fixture");}
 esp_err_t ts_storage_check_write_path(const char *p,bool b){(void)p;(void)b;assert(false);return ESP_FAIL;}
 esp_err_t ts_storage_check_external_write_path(const char *p,bool b){return ts_storage_check_write_path(p,b);}
 esp_err_t ts_storage_mkdir_p(const char *p){(void)p;assert(false);return ESP_FAIL;}
 esp_err_t ts_storage_write_file(const char *p,const void *d,size_t n){(void)p;(void)d;(void)n;assert(false);return ESP_FAIL;}
-esp_err_t ts_config_pack_save(const char *p,const char *d,size_t n){(void)p;(void)d;(void)n;assert(false);return ESP_FAIL;}
 static char *export_strdup(const char *s){return alloc_fail?NULL:strdup(s);}
 static char *export_print(const cJSON *j){return alloc_fail?NULL:cJSON_PrintUnformatted(j);}
 '''
@@ -139,7 +132,6 @@ code+=body("components/ts_api/src/ts_api_temp.c","api_temp_bind")
 binding_session=body("components/ts_api/src/ts_api_temp.c","api_temp_bind_for_session",optional=True)
 code+=binding_session
 code+="#define strdup export_strdup\n#define cJSON_PrintUnformatted export_print\n"
-code+=body("components/ts_api/src/ts_api_config_pack.c","api_config_pack_export")
 code+="#undef strdup\n#undef cJSON_PrintUnformatted\n"
 code+=r'''
 static void binding_policy_checks(void);
@@ -216,12 +208,6 @@ int main(void){
  request(api_config_set,number("{\"key\":\"fixture\"}","value",0x1p63),true,"large finite config is double");
  check(double_seen==0x1p63,"out of int64 does not cast");
  json(api_config_set,"{\"key\":\"fixture\",\"value\":42}",true);check(integer_seen==42,"normal integer config");
- for(unsigned i=0;i<2;i++){
-  cJSON *p=cJSON_Parse(i?"{\"name\":\"fixture\",\"content\":{},\"recipient_cert\":\"synthetic\"}":"{\"name\":\"fixture\",\"content\":\"{}\",\"recipient_cert\":\"synthetic\"}");
-  unsigned before=pack_creates;alloc_fail=true;request(api_config_pack_export,p,false,"export allocation failure");alloc_fail=false;check(pack_creates==before,"OOM does not create package");
- }
- json(api_config_pack_export,"{\"name\":\"fixture\",\"content\":{},\"recipient_cert\":\"synthetic\"}",true);
- json(api_config_pack_export,"{\"name\":\"fixture\",\"content\":\"{}\",\"recipient_cert\":\"synthetic\"}",true);
  printf("%u checks, %u failures: production handlers with synthetic boundaries\n",checks,failures);
  return failures?1:0;
 }
@@ -253,7 +239,7 @@ static void binding_policy_checks(void){
 else:
     code+='static void binding_policy_checks(void){}\\n'
 includes=[ROOT/"tests/runtime/rule_pack/stubs"]
-includes += [ROOT/("components/"+x+"/include") for x in ["ts_api","ts_drivers","ts_led","ts_net","ts_config_pack","ts_storage","ts_security","ts_automation","ts_core/ts_config"]]
+includes += [ROOT/("components/"+x+"/include") for x in ["ts_api","ts_drivers","ts_led","ts_net","ts_storage","ts_security","ts_automation","ts_core/ts_config"]]
 includes += [IDF/"components/json/cJSON"]
 with tempfile.TemporaryDirectory(prefix="ts-api-numeric-") as tmp:
     c=Path(tmp)/"probe.c";exe=Path(tmp)/"probe";c.write_text(code)

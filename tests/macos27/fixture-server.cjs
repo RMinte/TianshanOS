@@ -93,6 +93,10 @@ http.createServer((req,res)=>{
   if(log)fs.appendFileSync(log,JSON.stringify({time:Date.now(),method:req.method,path:url.pathname,query:url.search,body})+'\n');
   if(url.pathname.startsWith('/api/')){
    const endpoint=url.pathname.replace('/api/v1/','');
+   if(endpoint==='security/lock'||endpoint==='security/https'){
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({code:0,data:endpoint==='security/lock'?{locked:false}:{enabled:false,source:'self'}}));return;
+   }
    res.setHeader('Content-Type','application/json');
    if(/macos27_fixture=(populated|provisioned)/.test(req.headers.cookie||'') && populated[endpoint]){res.end(JSON.stringify({code:0,data:populated[endpoint]}));return;}
    if(req.headers.cookie?.includes('macos27_fixture=provisioned')){

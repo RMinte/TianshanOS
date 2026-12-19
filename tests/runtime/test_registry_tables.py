@@ -42,6 +42,13 @@ code = r'''
 #include <string.h>
 #include <strings.h>
 #include "ts_api.h"
+#ifndef ESP_ERR_NOT_ALLOWED
+#define ESP_ERR_NOT_ALLOWED 0x10d
+#endif
+#define ts_maintenance_locked() 0
+#define ts_maintenance_blocks_api(name) 0
+#define ts_auto_manual_blocked(kind,id) 0
+
 #include "ts_security.h"
 #include "freertos/semphr.h"
 #define TS_LOGD(...) ((void)0)
@@ -53,9 +60,6 @@ code = r'''
 #define MALLOC_CAP_8BIT 2
 static void *heap_caps_calloc(size_t n, size_t size, unsigned caps) {
     (void)caps; return calloc(n, size);
-}
-static cJSON *ts_config_pack_parse_import_request(const char *s, size_t n) {
-    (void)n; return cJSON_Parse(s);
 }
 '''
 code += api

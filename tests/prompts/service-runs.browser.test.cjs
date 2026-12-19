@@ -190,14 +190,12 @@ test('clearing a pending display removes its run binding while the independent r
   assert.equal(d.state.runs.get(START).state,'running');
  });
 });
-test('Escape closes service and import windows without cancelling an unrelated foreground command',async()=>{
+test('Escape closes the service window without cancelling an unrelated foreground command',async()=>{
  const d=serviceFixture();
  await kit.withPage('en-US',d.respond,async({page,calls})=>{
   await page.evaluate(()=>loadCommandsPage());await page.evaluate(()=>selectHost('host-one'));await page.evaluate(()=>executeCommand(2));
   await page.evaluate(()=>showServiceRuns());await page.keyboard.press('Escape');
   assert.equal(await page.locator('#service-runs-modal').count(),0);
-  await page.evaluate(()=>showImportSshCommandModal());await page.keyboard.press('Escape');
-  assert.equal(await page.locator('#import-ssh-cmd-modal').count(),0);
   assert.equal(await page.evaluate(()=>currentExecSessionId),71);
   assert.equal(calls.filter(c=>/cancel/.test(c.endpoint)).length,0);
  });

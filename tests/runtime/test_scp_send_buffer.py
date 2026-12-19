@@ -6,6 +6,13 @@ code = r'''
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#ifndef ESP_ERR_NOT_ALLOWED
+#define ESP_ERR_NOT_ALLOWED 0x10d
+#endif
+#define ts_maintenance_locked() 0
+#define ts_maintenance_blocks_api(name) 0
+#define ts_auto_manual_blocked(kind,id) 0
+
 #include <string.h>
 #include <sys/types.h>
 #include "esp_err.h"

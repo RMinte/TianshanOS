@@ -58,13 +58,13 @@ static int business(ts_http_request_t *r,void *d){
 }
 '''
 code+=function(http,'ts_http_send_response')+function(http,'ts_http_send_json')+function(http,'ts_http_send_error')
-code+=function(http,'ts_http_admit_body')+function(http,'ts_http_receive_body',False)+function(http,'http_handler_wrapper')+function(https,'https_handler_wrapper')
+code+=function(http,'ts_http_admit_body')+function(http,'ts_http_receive_body',False)+function(http,'http_handler_wrapper')
 code+=r'''
 static void reset(void){oom=false;calls=reads=allocations=status=0;position=0;failure=0;fail_after=0;wire_status[0]=response_body[0]=0;}
 static void bodies(void){
  for(unsigned i=0;i<sizeof(payload);i++)payload[i]=(unsigned char)(i%251);
- int(*wrappers[])(httpd_req_t*)={http_handler_wrapper,https_handler_wrapper};
- for(unsigned w=0;w<2;w++){
+ int(*wrappers[])(httpd_req_t*)={http_handler_wrapper};
+ for(unsigned w=0;w<1;w++){
   ts_http_route_t route={business,NULL};httpd_req_t req={.user_ctx=&route,.uri="/api/v1/fixture",.method=1};
   const size_t sizes[]={0,1,7,1024,1025,sizeof(payload)};
   for(unsigned i=0;i<sizeof(sizes)/sizeof(*sizes);i++){reset();req.content_len=sizes[i];assert(wrappers[w](&req)==ESP_OK&&calls==1&&position==sizes[i]&&allocations==(sizes[i]>0));}

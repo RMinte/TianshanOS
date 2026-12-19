@@ -2,7 +2,7 @@
 
 For initial setup, follow Chapters 1–3 to change passwords and connect over SSH. To register the device or activate TTI, go to Chapter 5.
 
-> The web interface uses HTTP. Use a trusted management network.
+> HTTP is the default. See Chapter 9 for HTTPS, host encryption and delivery.
 
 ## 1. Before you begin
 
@@ -208,7 +208,7 @@ Check storage and boot protection against the firmware and hardware settings on 
 
 ### 8.1 Scope of this edition
 
-Chapters 5 and 6 cover [TianshanOS 0.7.2](../../releases/v0.7.2.md). Earlier versions may lack licensing controls.
+Chapters 5 and 6 cover [TianshanOS 0.7.3](../../releases/v0.7.3.md). Earlier versions may lack licensing controls.
 
 ### 8.2 Terms used in this guide
 
@@ -216,3 +216,24 @@ Chapters 5 and 6 cover [TianshanOS 0.7.2](../../releases/v0.7.2.md). Earlier ver
 - **Host fingerprint** identifies the SSH server key.
 - **Binding ID** identifies the target device for a device-bound license.
 - **NVS:** a Flash storage area for device settings and keys; its name does not imply encryption.
+
+## 9. Secure access and delivery
+
+### 9.1 Enable HTTPS
+
+On a trusted management network, open Security and enable HTTPS. The controller closes port 80 and starts serving on port 443. Verify the certificate at the new address and sign in again. To install an enterprise certificate, select the custom option over HTTPS and upload a PEM certificate chain and its matching key. Renewing a self-signed certificate requires clients to trust the new certificate.
+
+Before switching, check that the TTI client supports HTTPS and trusts the controller certificate. Check the target temperature lease renewal after switching. HTTP-only clients cannot renew it.
+
+### 9.2 Protect each host
+
+1. Use TianshanOS 0.7.3 or later and import a license containing `vault.1`. If a host is unavailable, check its image, service and pairing certificates.
+2. Back up the data. Choose Jetson AGX or N305 and enable encryption. If prompted to enable HTTPS, sign in again, check the selected host and click again.
+3. Verify the host and serial number on the recovery card. Save `RM01-Jetson-recovery-key.txt` or `RM01-N305-recovery-key.txt` on secure offline media. Each key appears once and only works for its host.
+4. Tick the acknowledgment and slide right to close. Keyboard users can focus the slider and press End. Repeat for the other host. If interrupted, check the host before attempting any further initialization.
+
+### 9.3 Maintenance and delivery
+
+Administrator lock restricts interactive SSH, SFTP, console SSH, key changes and exports, SSH-related command and automation edits, and routing C3 to the controller. Saved automation, temperature monitoring and direct C3 connections to the hosts remain available. Use the password for the signed-in administrator or root to unlock.
+
+For Chapters 3 and 4, open Keys and fingerprints and select Manage keys and hosts. Before delivery, verify saved automation using the controller public key on both hosts. Lock for delivery locks the controller first and then asks each host to keep SSH running and allow only public-key login from the controller. Check each host after a partial failure. Unlocking the controller leaves host password login disabled.

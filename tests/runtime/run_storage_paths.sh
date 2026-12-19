@@ -23,7 +23,7 @@ PYTHON
 cc -std=c11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wno-deprecated-declarations \
   -Itests/runtime/storage_stubs -Itests/runtime/rule_pack/stubs \
   -Icomponents/ts_storage/include -Icomponents/ts_core/ts_config/include -Icomponents/ts_security/include \
-  -I"$STORAGE_PATH_TEST_BUILD" -Icomponents/ts_config_pack/include -Icomponents/ts_api/include -I"$IDF_PATH/components/json/cJSON" \
+  -I"$STORAGE_PATH_TEST_BUILD" -Icomponents/ts_api/include -I"$IDF_PATH/components/json/cJSON" \
   tests/runtime/test_storage_paths.c "$IDF_PATH/components/json/cJSON/cJSON.c" \
   -lpthread -o "$STORAGE_PATH_TEST_BUILD/paths"
 "$STORAGE_PATH_TEST_BUILD/paths"

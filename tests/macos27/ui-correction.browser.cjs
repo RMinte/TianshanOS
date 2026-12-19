@@ -97,16 +97,12 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
         await tableTracks(page,'#dhcp-clients-section');await page.evaluate(()=>hideDhcpClients());
         await go('/files');await page.locator('#file-list .tr.th').waitFor();await tableTracks(page,'#file-list');
         await go('/security');
-        await page.locator('#sec-ssh-trust > summary').click();
-        await page.locator('#sec-pki-pack > summary').click();
-        await page.locator('#pack-info-details .kv').first().waitFor();
+        await page.click('#btn-keys-modal:enabled');await page.click('#key-details');
         for(const id of ['keys-table-body','ssh-hosts-table-body']) {
             const columns=await page.locator('#'+id).evaluate(body=>{const head=body.parentElement.querySelector('.th');return [...body.querySelectorAll('.tr:not(.table-message)')].map(row=>[...row.children].every((cell,i)=>Math.abs(cell.getBoundingClientRect().x-head.children[i].getBoundingClientRect().x)<.1));});assert(columns.length&&columns.every(Boolean),'security header/data alignment');
             const contained=await page.locator('#'+id+' .act').evaluateAll(es=>es.every(e=>{const a=e.getBoundingClientRect();return [...e.querySelectorAll('button')].every(b=>{const r=b.getBoundingClientRect();return r.left>=a.left-.1&&r.right<=a.right+.1;});}));assert(contained,'security actions do not overlap neighbouring values');
         }
-        const values=await page.locator('#pack-info-details .kv').evaluateAll(es=>es.map(e=>{const s=e.lastElementChild,r=document.createRange();r.selectNodeContents(s);return {text:s.textContent,lines:r.getClientRects().length};}));
-        assert(values.filter(v=>['Developer','fixture.invalid'].includes(v.text)).every(v=>v.lines===1),'short security values stay whole');
-        await page.locator('#pack-info-details').scrollIntoViewIfNeeded();await shot('security-390');
+        await page.keyboard.press('Escape');await shot('security-390');
         await go('/');await page.evaluate(()=>openLedModal('matrix','text'));await page.locator('#modal-text-x').waitFor();
         const xy=await page.locator('#modal-text-x,#modal-text-y').evaluateAll(es=>es.map(e=>e.getBoundingClientRect().x));assert.equal(xy[0],xy[1]);
         await shot('led-390');
@@ -140,23 +136,16 @@ for(const language of ['zh-CN','en-US']) test(language+': all eight pages at des
     } finally {await page.close();}
 });
 
-test('phone: certificate text, fan mode controls, service sheet and network error fit the viewport', async () => {
+test('phone: certificate controls, fan mode controls, service sheet and network error fit the viewport', async () => {
     const page = await browser.newPage({ viewport: { width: 393, height: 694 } });
     page.setDefaultTimeout(5000);
     const go = route => page.goto(L.pageUrl(fixture.origin, route));
     const fitsViewport = () => page.evaluate(() => document.documentElement.scrollWidth === innerWidth);
     try {
-        await page.route('**/api/v1/cert/status*', route => route.fulfill({ json: { code: 0, data: {
-            has_certificate: true,
-            validity: 'valid',
-            https: { running: true, loaded_certificate_sha256: 'A'.repeat(64) },
-            cert_info: { serial: 'B'.repeat(64), validity: 'valid' }
-        } } }));
         await go('/security');
-        await page.locator('#sec-pki-pack > summary').click();
-        await page.locator('#cert-active-fingerprint:not(:empty)').waitFor();
-        assert(await fitsViewport(), 'certificate text stays inside the document');
-        assert(await page.locator('#cert-status-card').evaluate(card => card.scrollWidth <= card.clientWidth));
+        await page.locator('#sec-https [data-src=custom]').click();
+        assert(await fitsViewport(), 'certificate controls stays inside the document');
+        assert(await page.locator('#sec-https').evaluate(card => card.scrollWidth <= card.clientWidth));
 
         await page.route('**/api/v1/service/list*', route => route.fulfill({ json: { code: 0, data: {
             services: Array.from({ length: 16 }, (_, index) => ({ name: `service-${index}`, state: 'RUNNING', healthy: true }))

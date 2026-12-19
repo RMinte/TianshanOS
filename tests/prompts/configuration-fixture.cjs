@@ -47,15 +47,8 @@ function fixture() {
             if (p.pause_automation) state.paused = true;
             state.deleted = true;++state.revision;return ok(status({saved: true, impact: impact()}));
         }
-        if (e.endsWith('/import') && /^(automation\/(rules|sources|actions)|ssh\/(commands|hosts))\/import$/.test(e)) {
-            if (p.active_version !== version(state.revision)) return fail('configuration_changed');
-            if (p.preview) return ok({...status(), valid: true, trusted: true, target_matches: true, id: 'imported', exists: true,
-                signer: 'Test signer', package_digest: 'a'.repeat(64), credential_generation: 7, expected_revision: 2, expected_generation: 3,
-                items: [{collection: e.includes('commands') ? 'hosts' : 'actions', id: 'dependency'}],
-                ...(e.includes('rules') ? {rule: {id: 'imported', name: 'Imported rule', conditions: [], actions: []}} : {})});
-            ++state.revision;
-            return ok(e.includes('rules') ? {active_version: version(state.revision), saved: true, durable: true, runtime_applied: true, imported: true} : status({saved: true, imported: true}));
-        }
+        if (e === 'security/lock') return ok({locked:false});
+        if (e === 'security/https') return ok({enabled:false,source:'self'});
         return ok({});
     };
     return {state, respond, status};

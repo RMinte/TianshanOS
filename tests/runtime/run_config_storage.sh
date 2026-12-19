@@ -24,8 +24,8 @@ cc "${common[@]}" -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/inc
 "$CONFIG_TEST_BUILD/codec"
 migration_includes=(-Itests/runtime/led_persist_stubs -Itests/runtime/storage_stubs
   -I"$IDF_PATH/components/nvs_flash/include" -Itests/runtime/rule_pack/stubs
-  -Icomponents/ts_core/ts_config/include -Icomponents/ts_cert/include
-  -Icomponents/ts_config_pack/include -Icomponents/ts_led/include
+  -Icomponents/ts_core/ts_config/include
+  -Icomponents/ts_led/include
   -Icomponents/ts_storage/include -I"$IDF_PATH/components/json/cJSON")
 cc "${common[@]}" "${migration_includes[@]}" -include tests/runtime/led_persist_stubs/paths.h \
   -c components/ts_led/src/ts_led_color_correction.c -o "$CONFIG_TEST_BUILD/led_persistence.o"
@@ -201,7 +201,7 @@ Path(sys.argv[1],'config_api.inc').write_text('\n'.join(parts))
 PY
 cc "${common[@]}" -DCONFIG_TS_AUTOMATION_MAX_RULES=64 -Itests/stubs -Itests/runtime/storage_stubs -Icomponents/ts_automation/include \
   -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/src -Icomponents/ts_security/include \
-  -Icomponents/ts_core/ts_config/include -Icomponents/ts_cert/include -Icomponents/ts_config_pack/include \
+  -Icomponents/ts_core/ts_config/include \
   -Icomponents/ts_storage/include \
   -Icomponents/ts_jsonpath/include \
   -Icomponents/ts_api/include \
@@ -226,7 +226,7 @@ cc "${common[@]}" -DCONFIG_TS_AUTOMATION_MAX_RULES=64 -Itests/stubs -Itests/runt
 cc "${common[@]}" -Itests/runtime/storage_stubs -I"$IDF_PATH/components/nvs_flash/include" \
   -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/src \
   -Icomponents/ts_automation/include -Icomponents/ts_security/include \
-  -Icomponents/ts_config_pack/include -Icomponents/ts_core/ts_config/include \
+  -Icomponents/ts_core/ts_config/include \
   -I"$IDF_PATH/components/json/cJSON" tests/runtime/test_automation_legacy.c \
   tests/runtime/storage_stubs/crypto.c \
   components/ts_automation/src/ts_automation_document.c components/ts_automation/src/ts_rule_codec.c \

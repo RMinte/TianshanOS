@@ -228,15 +228,6 @@ scenarioTests('system', [
     {id: 'ota.upload.no-answer', setup: p => p.evaluate(() => {api.token='fixture-root';api.level='root';api.username='root';}), act: p => p.evaluate(async () => { try { await uploadFirmwareToDevice(new ArrayBuffer(3), false); } catch (error) { reportFailure({ op: 'ota.upgrade', error, endpoint: 'ota.proxy', write: true }); } }),
      device: {'ota/firmware': DROP}},
     // ---- certificates and config packs (the result boxes of their dialogs)
-    {id: 'cert.install.no-keypair', show: {inline: '#cert-install-result'},
-     setup: dom('<textarea id="cert-pem-input">-----BEGIN CERTIFICATE-----</textarea><div id="cert-install-result" class="hidden"></div><button id="cert-install-submit"></button>'),
-     act: p => p.evaluate(() => installCertMaterial(false)), device: {'cert/install': '{"code":1,"error":"No private key exists. Generate key pair first."}'}},
-    {id: 'cert.install.no-answer', show: {inline: '#cert-install-result'},
-     setup: dom('<textarea id="cert-pem-input">-----BEGIN CERTIFICATE-----</textarea><div id="cert-install-result" class="hidden"></div><button id="cert-install-submit"></button>'),
-     act: p => p.evaluate(() => installCertMaterial(false)), device: {'cert/install': DROP}},
-    {id: 'pack.verify.signature-invalid', show: {inline: '#pack-import-result'},
-     setup: dom('<textarea id="pack-import-content">{"x":1}</textarea><div id="pack-import-result" class="hidden"></div><div id="pack-import-preview" class="hidden"></div>'),
-     act: p => p.evaluate(() => verifyConfigPack()), device: {'config/pack/verify': ok({valid: false, reason: 'pack_signature_invalid', result_message: 'Signature verification failed'})}},
 ]);
 
 scenarioTests('automation', [
@@ -319,30 +310,6 @@ scenarioTests('automation', [
     {id: 'source.add.no-answer', setup: (p, c) => p.evaluate(n => { showAddSourceModal(); document.getElementById('source-id').value = 'temp'; document.getElementById('source-label').value = n; document.getElementById('source-rest-url').value = 'http://192.0.2.1/api/status'; }, c.source),
      act: p => p.evaluate(() => submitAddSource()), device: {'automation/sources/add': DROP}},
     {id: 'source.list.no-answer', setup: page.rules, act: p => p.evaluate(() => refreshSources()), device: {'automation/sources/list': DROP}, show: {inline: '#sources-list'}},
-    {id: 'pack.export-source.not-allowed', setup: (p, c) => p.evaluate(n => { sourceNames.set('temp', n); showExportSourceModal('temp'); }, c.source), act: p => p.evaluate(() => doExportSource('temp')),
-     device: {'automation/sources/export': wire('wire-pack-not-allowed.json')}, show: {inline: '#export-source-result'}},
-    {id: 'pack.export-source.no-memory', setup: (p, c) => p.evaluate(n => { sourceNames.set('temp', n); showExportSourceModal('temp'); }, c.source), act: p => p.evaluate(() => doExportSource('temp')),
-     device: {'automation/sources/export': '{"code":6,"message":"no_memory"}'}, show: {inline: '#export-source-result'}},
-    {id: 'pack.export-source.invalid-answer', setup: (p, c) => p.evaluate(n => { sourceNames.set('temp', n); showExportSourceModal('temp'); }, c.source), act: p => p.evaluate(() => doExportSource('temp')),
-     device: {'automation/sources/export': '{"code":0,"data":{}}'}, show: {inline: '#export-source-result'}},
-    {id: 'pack.export-source.no-answer', setup: (p, c) => p.evaluate(n => { sourceNames.set('temp', n); showExportSourceModal('temp'); }, c.source), act: p => p.evaluate(() => doExportSource('temp')),
-     device: {'automation/sources/export': DROP}, show: {inline: '#export-source-result'}},
-    {id: 'pack.export-rule.cert-unavailable', setup: (p, c) => p.evaluate(n => { ruleNames.set('night-off', n); showExportRuleModal('night-off'); }, c.rule), act: p => p.evaluate(() => doExportRule('night-off')),
-     device: {'automation/rules/export': '{"code":7,"message":"device_cert_unavailable","data":{"detail":"ESP_FAIL"}}'}, show: {inline: '#export-rule-result'}},
-    {id: 'pack.export-action.not-found', setup: (p, c) => p.evaluate(n => { actionNames.set('restart-agx', n); showExportActionModal('restart-agx'); }, c.action), act: p => p.evaluate(() => doExportAction('restart-agx')),
-     device: {'automation/actions/export': '{"code":2,"message":"Action template not found"}'}, show: {inline: '#export-action-result'}},
-    {id: 'pack.verify-source.wrong-device', setup: p => p.evaluate(() => { showImportSourceModal(); const dt = new DataTransfer(); dt.items.add(new File(['{}'], 'source_temp.tscfg')); document.getElementById('import-source-file').files = dt.files; }),
-     act: p => p.evaluate(() => previewSourceImport()), device: {'automation/sources/import': wire('wire-pack-wrong-device.json')}, show: {inline: '#import-source-result'}},
-    {id: 'pack.verify-rule.signature', setup: p => p.evaluate(() => { showImportRuleModal(); const dt = new DataTransfer(); dt.items.add(new File(['{}'], 'rule_night.tscfg')); document.getElementById('import-rule-file').files = dt.files; }),
-     act: p => p.evaluate(() => previewRuleImport()), device: {'automation/rules/import': wire('wire-pack-signature.json')}, show: {inline: '#import-rule-result'}},
-    {id: 'pack.verify-action.not-a-pack', setup: p => p.evaluate(() => { showImportActionModal(); const dt = new DataTransfer(); dt.items.add(new File(['hello'], 'action_invalid.tscfg')); document.getElementById('import-action-file').files = dt.files; }),
-     act: p => p.evaluate(() => previewActionImport()), device: {'automation/actions/import': wire('wire-pack-parse.json')}, show: {inline: '#import-action-result'}},
-    {id: 'pack.verify-source.no-answer', setup: p => p.evaluate(() => { showImportSourceModal(); const dt = new DataTransfer(); dt.items.add(new File(['{}'], 'source_temp.tscfg')); document.getElementById('import-source-file').files = dt.files; }),
-     act: p => p.evaluate(() => previewSourceImport()), device: {'automation/sources/import': DROP}, show: {inline: '#import-source-result'}},
-    {id: 'pack.verify-rule.untrusted', setup: p => p.evaluate(() => { showImportRuleModal(); const dt = new DataTransfer(); dt.items.add(new File(['{}'], 'rule_night.tscfg')); document.getElementById('import-rule-file').files = dt.files; }),
-     act: p => p.evaluate(() => previewRuleImport()), device: {'automation/rules/import': ok({valid: true, trusted: false, target_matches: true})}, show: {inline: '#import-rule-result'}},
-    {id: 'pack.verify-rule.wrong-device', setup: p => p.evaluate(() => { showImportRuleModal(); const dt = new DataTransfer(); dt.items.add(new File(['{}'], 'rule_night.tscfg')); document.getElementById('import-rule-file').files = dt.files; }),
-     act: p => p.evaluate(() => previewRuleImport()), device: {'automation/rules/import': '{"code":1,"error":"wrong_device"}'}, show: {inline: '#import-rule-result'}},
     {id: 'variable.list.refused', setup: p => p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<div id="variable-select-loading"></div><div id="variable-select-empty"></div><div id="variable-select-list"></div>'); }),
      act: p => p.evaluate(() => loadVarSelectList()), device: {'automation/variables/list': '{"code":7,"message":"Failed to list variables"}'}, show: {inline: '#variable-select-loading'}},
     {id: 'variable.list.no-answer', setup: p => p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<div id="variable-select-loading"></div><div id="variable-select-empty"></div><div id="variable-select-list"></div>'); }),
@@ -388,7 +355,7 @@ const security = (overrides = {}) => ({
 });
 const onSecurity = async p => {
     await p.evaluate(() => loadSecurityPage());
-    await p.locator('#sec-ssh-trust > summary').click();
+    await p.click('#btn-keys-modal:enabled');await p.click('#key-details');
 };
 const onSecurityConfirmed = async p => { await onSecurity(p); await page.sureToDelete(p); };
 const fillDeploy = (p, fields = {}) => p.evaluate(f => { showDeployKeyModal('lab-key'); document.getElementById('deploy-host').value = f.host ?? '192.0.2.8'; document.getElementById('deploy-user').value = f.user ?? 'root'; document.getElementById('deploy-password').value = f.password ?? 'secret'; }, fields);
@@ -468,10 +435,6 @@ scenarioTests('ssh-commands', [
     {id: 'command.cancel.no-answer', setup: async p => { await onCommands(p); await p.evaluate(() => { document.getElementById('exec-result-section').style.display = ''; const owner=claimExecDisplay('ssh', document.getElementById('exec-result')); rememberExecReceipt(owner,{session_id:5,boot_id:'a'.repeat(32),result_key:'b'.repeat(32)}); currentExecSessionId = 5; }); }, act: p => p.evaluate(() => cancelExecution()),
      device: commandsDevice({'ssh/cancel': DROP})},
     {id: 'host.list.commands-page-refused', act: p => p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<div id="host-selector"></div>'); return loadHostSelector(); }), device: {'ssh/hosts/list': '{"code":7,"message":"Failed to list hosts"}'}, show: {inline: '#host-selector'}},
-    {id: 'pack.export-command.not-allowed', setup: async p => { await onCommands(p); await p.evaluate(() => showExportSshCommandModal('restart')); }, act: p => p.evaluate(() => doExportSshCommandFromModal('restart')),
-     device: commandsDevice({'ssh/commands/export': wire('wire-pack-not-allowed.json')}), show: {inline: '#export-ssh-cmd-result'}},
-    {id: 'pack.export-host.cert-unavailable', setup: async p => { await onSecurity(p); await p.evaluate(() => showExportSshHostModal('root@192.0.2.8')); }, act: p => p.evaluate(() => doExportSshHostFromModal('root@192.0.2.8')),
-     device: security({'ssh/hosts/export': '{"code":7,"message":"device_cert_unavailable","data":{"detail":"ESP_FAIL"}}'}), show: {inline: '#export-ssh-host-result'}}
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------

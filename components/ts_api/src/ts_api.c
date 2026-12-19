@@ -206,7 +206,7 @@ esp_err_t ts_api_register(const ts_api_endpoint_t *endpoint)
     /* Reject a contradictory management declaration at registration; never
      * rewrite an admitted operation's role from a name or permission string. */
     if (endpoint->external_access != TS_API_ACCESS_INTERNAL && endpoint->permission &&
-        !strcmp(endpoint->permission, "cert.manage") &&
+        !strcmp(endpoint->permission, "security.manage") &&
         ((endpoint->external_access != TS_API_ACCESS_ADMIN &&
           endpoint->external_access != TS_API_ACCESS_ROOT) ||
          (endpoint->allowed_methods & ~TS_API_METHOD_WRITE)))

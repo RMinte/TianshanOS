@@ -12,7 +12,7 @@
 #define MIGRATION_NAMESPACE "ts_cfg_state"
 static const char *TAG = "config_migrate";
 
-/* These definitions are migrated by the automation owner after PKI is ready. */
+/* These definitions are migrated by the automation owner after storage initialization. */
 static bool system_entry(const nvs_entry_info_t *info)
 {
     static const char *const automation[] = {

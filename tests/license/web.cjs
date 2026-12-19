@@ -26,7 +26,7 @@ const out = L.mkdirp('output/playwright');
         });
         await page.goto(L.pageUrl(fx.origin,'/security?focus=license'));
         const card = page.locator('#sec-device-license');
-        const open = card.locator('.btn.primary');
+        const open = card.locator('#btn-import-tslic');
         await open.waitFor();
         assert.match(await card.innerText(),/TSD1-1ADK/);
         await card.screenshot({path:out+'/unregistered.png'});

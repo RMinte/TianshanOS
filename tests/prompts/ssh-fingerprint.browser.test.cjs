@@ -35,6 +35,7 @@ async function withPage(language, respond, run) {
                 req.on('end', () => { const params = JSON.parse(body); execRequests.push(params); raw(respond(params, execRequests.length)); });
                 return;
             }
+            if (url.pathname === '/api/v1/security/lock') return raw(JSON.stringify({code:0,data:{locked:false}}));
             if (url.pathname === '/api/v1/ssh/hosts/list') return raw(JSON.stringify({code: 0, data: {hosts: [host]}}));
             if (url.pathname === '/api/v1/hosts/list') return raw(JSON.stringify({code: 0, data: {hosts: []}}));
             if (url.pathname === '/api/v1/key/list') return raw(JSON.stringify({code: 0, data: {keys: []}}));
@@ -62,7 +63,7 @@ async function withPage(language, respond, run) {
         await page.goto(base);
         await page.waitForFunction(() => i18n.isReady());
         await page.evaluate(async () => { closeLoginModal(); await loadSecurityPage(); });
-        await page.locator('#sec-ssh-trust > summary').click();
+        await page.click('#btn-keys-modal:enabled');await page.click('#key-details');
         await page.locator(TEST_BUTTON).waitFor();
         await run({page, execRequests});
         assert.deepEqual(errors, []);

@@ -71,12 +71,11 @@ static int httpd_req_recv(httpd_req_t *r,char *out,size_t n){
 http=source('components/ts_net/src/ts_http_server.c');https=source('components/ts_net/src/ts_https_server.c')
 for name in ('ts_http_authorize_route','ts_http_admit_body','ts_http_receive_body','http_handler_wrapper'):
  if name+'(' in http:code+=function(http,name)
-code+=function(https,'https_handler_wrapper')
 code+=r'''
-static ts_http_route_t registered[16];static unsigned registered_count;
-static esp_err_t ts_http_server_register_route(const ts_http_route_t *r){assert(registered_count<16);registered[registered_count++]=*r;return ESP_OK;}
+static ts_http_route_t registered[24];static unsigned registered_count;
+static esp_err_t ts_http_server_register_route(const ts_http_route_t *r){assert(registered_count<24);registered[registered_count++]=*r;return ESP_OK;}
 '''
-for name in ('login_handler','logout_handler','options_handler','file_upload_handler','ota_firmware_upload_handler','ota_www_upload_handler'):
+for name in ('login_handler','logout_handler','options_handler','file_upload_handler','ota_firmware_upload_handler','ota_www_upload_handler','ts_web_vault_handler','ts_web_lock_handler','ts_web_tls_status','ts_web_tls_configure','restart_listener'):
  code+='static esp_err_t '+name+'(ts_http_request_t *r,void *u){(void)u;calls++;assert(r->body_len==r->req->content_len);if(body_wire&&r->body_len)assert(!memcmp(r->body,body_wire,r->body_len));status=200;return ESP_OK;}\n'
 code+=function(web,'ts_webui_api_init')
 code+=r'''
@@ -84,7 +83,7 @@ static void reset(void){ts_httpd_receive_end();ts_httpd_receive_begin();host_chu
 static void request(unsigned transport,const char *uri,const char *auth,int method,const char *body,size_t n,int expected,bool admitted){
  reset();body_wire=body;body_wire_len=n;ts_http_route_t *route=NULL;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler&&registered[i].method==method&&strstr(registered[i].uri,"/*"))route=&registered[i];assert(route);
  httpd_req_t req={.user_ctx=route,.uri=uri,.method=method,.auth=auth,.content_len=n};const char *q=strchr(uri,'?');req.query=q?q+1:NULL;
- int result=transport?https_handler_wrapper(&req):http_handler_wrapper(&req);
+ int result=http_handler_wrapper(&req);
  if(status!=expected)fprintf(stderr,"HTTP %s auth=%s transport=%u expected=%d actual=%d allocations=%u reads=%u calls=%d\n",uri,auth?auth:"none",transport,expected,status,body_allocations,receives,calls);
  check(status==expected,"response status retained");
  if(!admitted){check(receives==0&&body_allocations==0,"rejected request has zero body receive/allocation");check(calls==0&&result==ESP_FAIL,"rejected unread request closes before business");}
@@ -92,13 +91,13 @@ static void request(unsigned transport,const char *uri,const char *auth,int meth
 }
 static void special_request(unsigned transport,ts_http_route_t *route,const char *auth,const char *body,size_t length,bool allowed){
  reset();body_wire=body;body_wire_len=length;httpd_req_t req={.user_ctx=route,.uri=route->uri,.method=route->method,.auth=auth,.content_len=length};
- int ret=transport?https_handler_wrapper(&req):http_handler_wrapper(&req);
+ int ret=http_handler_wrapper(&req);
  check(status==(allowed?200:413),"dedicated auth/upload route preserves success or denies over-limit bytes");
  check(allowed?(calls==1&&body_position==length):(calls==0&&!body_allocations&&!receives&&ret==ESP_FAIL),"dedicated route refuses allocation/read before effects or forwards exact authorized bytes");
  if(allowed)check(selected_body_budget()==300000,"large upload keeps its explicit300s allowance");
 }
 int main(void){
- check(ts_webui_api_init()==ESP_OK&&registered_count==11,"actual route registration retained");
+ check(ts_webui_api_init()==ESP_OK&&registered_count==18,"actual route registration retained");
  unsigned generic=0;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler){++generic;check(registered[i].admit!=NULL,"every generic method owns pre-body policy");}check(generic==4,"all four generic HTTP methods registered");
  for(unsigned i=0;i<registered_count;i++){
   if(registered[i].handler==login_handler)check(registered[i].max_body_bytes==16384&&registered[i].body_timeout_ms==10000,"dedicated login has small explicit byte/time limits");
@@ -121,12 +120,12 @@ int main(void){
    for(unsigned downgrade=0;downgrade<2;downgrade++){
     reset();revoke_after_read=!downgrade;downgrade_after_read=downgrade;
     httpd_req_t late={.user_ctx=special,.uri=special->uri,.method=TS_HTTP_POST,.auth="root",.content_len=1572864};body_wire=binary;body_wire_len=1572864;
-    int effect=w?https_handler_wrapper(&late):http_handler_wrapper(&late);
+    int effect=http_handler_wrapper(&late);
     check(effect==ESP_FAIL&&status==(downgrade?403:401)&&calls==0&&body_position==1572864,"dedicated file/APP/WWW route rechecks revocation or below-admin downgrade after full large receive, before any handler");
    }
    for(unsigned role=0;role<3;role++){
     const char *auth[]={NULL,"admin","read"};reset();httpd_req_t denied={.user_ctx=special,.uri=special->uri,.method=TS_HTTP_POST,.auth=auth[role],.content_len=1572864};body_wire=binary;body_wire_len=1572864;
-    int effect=w?https_handler_wrapper(&denied):http_handler_wrapper(&denied);
+    int effect=http_handler_wrapper(&denied);
     bool allowed=role==1&&special->required_level==TS_PERM_ADMIN;
     check(allowed?(effect==ESP_OK&&status==200&&calls==1&&body_position==1572864):(effect==ESP_FAIL&&status==(role?403:401)&&!receives&&!body_allocations&&!calls),"file Admin access stays usable; other wrong initial identities refused before body allocation");
    }
@@ -149,8 +148,8 @@ int main(void){
   for(unsigned i=0;i<3;i++){const char *names[]={"/api/v1/auth/logout","/api/v1/auth/status","/api/v1/auth/change_password"};request(w,names[i],NULL,TS_HTTP_POST,token,strlen(token),200,true);check(cJSON_IsString(cJSON_GetObjectItem(received_params,"token")),"body-token endpoint forwarded to existing token validator");}
   reset();ts_http_route_t *route=NULL;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler&&registered[i].method==TS_HTTP_POST)route=&registered[i];assert(route);
   httpd_req_t req={.user_ctx=route,.uri="/api/v1/time/force_sync",.method=TS_HTTP_POST,.auth="root",.content_len=strlen(payload)};body_wire=payload;body_wire_len=strlen(payload);revoke_after_read=true;
-  int result=w?https_handler_wrapper(&req):http_handler_wrapper(&req);check(result==ESP_FAIL&&status==401&&calls==0&&body_position==strlen(payload),"revocation during receive rechecked before business");
-  reset();body_oom=true;result=w?https_handler_wrapper(&req):http_handler_wrapper(&req);check(result==ESP_FAIL&&status==500&&calls==0&&!receives,"authorized allocation failure has no body read/effect");
+  int result=http_handler_wrapper(&req);check(result==ESP_FAIL&&status==401&&calls==0&&body_position==strlen(payload),"revocation during receive rechecked before business");
+  reset();body_oom=true;result=http_handler_wrapper(&req);check(result==ESP_FAIL&&status==500&&calls==0&&!receives,"authorized allocation failure has no body read/effect");
   char large[100001];memset(large,' ',sizeof(large)-1);large[0]='{';large[1]='}';large[sizeof(large)-1]=0;request(w,"/api/v1/ui/widgets/set","admin",TS_HTTP_POST,large,strlen(large),200,true);
   /* B5: Unified Channel 2 (fan.tti_horizon.set) contract across both slash and dot paths */
   char h512[513];memset(h512,' ',512);h512[0]='{';h512[1]='}';h512[512]=0;
@@ -167,7 +166,7 @@ int main(void){
    reset();host_chunked_header=true;
    ts_http_route_t *post_r=NULL;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler&&registered[i].method==TS_HTTP_POST)post_r=&registered[i];assert(post_r);
    httpd_req_t ch_req={.user_ctx=post_r,.uri=h_uris[u],.method=TS_HTTP_POST,.auth="admin",.content_len=64};
-   int ch_ret=w?https_handler_wrapper(&ch_req):http_handler_wrapper(&ch_req);
+   int ch_ret=http_handler_wrapper(&ch_req);
    check(ch_ret==ESP_FAIL&&status==413&&receives==0&&body_allocations==0&&calls==0,"Channel 2 rejects chunked Transfer-Encoding before body allocation");
   }
   request(w,"/api/v1/fan/tti_horizon/set?x=1","admin",TS_HTTP_POST,h512,512,400,false);
