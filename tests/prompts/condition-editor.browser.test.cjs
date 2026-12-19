@@ -55,6 +55,20 @@ async function fixture(original=rule(),language='zh-CN'){
  };
  await open();return {page,context,writes,stored:()=>structuredClone(stored),open,original};
 }
+test('rule boot delay defaults to zero, saves seconds and can be cleared',async()=>{
+ const f=await fixture();
+ try{
+  const delay=f.page.locator('#rule-boot-delay');
+  assert.equal(await delay.inputValue(),'0');
+  for(const seconds of [15,0]){
+   await delay.fill(String(seconds));
+   await f.page.evaluate(()=>submitAddRule('fixture-rule'));
+   assert.equal(f.writes.at(-1).boot_delay_s,seconds);
+   await f.open();
+   assert.equal(await delay.inputValue(),String(seconds));
+  }
+ }finally{await f.context.close();}
+});
 for(const language of ['zh-CN','en-US'])for(const [name,value,type]of samples)test(`${language}: ${name} survives both editors and two saves`,async()=>{
  const f=await fixture(rule(value,type),language);
  try{

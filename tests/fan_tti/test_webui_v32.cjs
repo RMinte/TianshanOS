@@ -109,6 +109,15 @@ const { harness } = require('../prompts/harness.cjs');
     await h.run('setFanUiMode(0, "manual")');
     assert.equal(h.run('window.__sentModes.length'), 0, 'A5f: clicking manual in off does not rewrite to manual');
 
+    // A5g: Unlicensed TTI selection goes to the existing license panel without changing modes.
+    let destination;
+    h.ctx.router = { navigate(path) { destination = path; } };
+    h.ctx.fixture.fans[0].tti_licensed = false;
+    h.run('updateFanInfo(fixture)');
+    await h.run('setFanUiMode(0, "tti")');
+    assert.equal(destination, '/security?focus=license');
+    assert.equal(h.run('window.__sentModes.length'), 0);
+
     // ---- A6: Manual 0% + 95C guard, power_forced_off, write failure '--' ----
     h.ctx.fixture = {
       temperature: 96.0, temp_valid: true,

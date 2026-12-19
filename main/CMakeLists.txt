@@ -39,6 +39,7 @@ else()
             ts_drivers
             ts_net
             ts_api
+            ts_license
             ts_security
             ts_cert
             ts_config_pack

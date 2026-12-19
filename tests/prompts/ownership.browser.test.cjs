@@ -882,6 +882,7 @@ async function exportPage(language){
   };
   await loadSecurityPage();await refreshConfigPackStatus();
  });
+ await page.locator('#sec-pki-pack > summary').click();
  await page.locator('#btn-pack-export').click();await page.getByRole('checkbox',{name:'A.json',exact:true}).waitFor();
  return f;
 }
@@ -933,6 +934,7 @@ for(const language of ['zh-CN','en-US']){
    else {await exportButton(page,'hideConfigPackExportModal').click();if(operation==='page'){
     await page.locator('a[href="#/files"]').click();await page.waitForFunction(()=>!document.getElementById('pack-export-modal'));
     await page.locator('a[href="#/security"]').click();await page.waitForFunction(()=>document.getElementById('btn-pack-export')&&!document.getElementById('btn-pack-export').disabled);
+    await page.locator('#sec-pki-pack > summary').click();
    }await page.locator('#btn-pack-export').click();}
    await flushExport(page,0);assert.deepEqual(await page.evaluate(()=>exportReads.map(r=>r.path)),['/sdcard/config/A.json']);
    assert.equal(await page.getByRole('checkbox',{name:'A.json',exact:true}).isChecked(),false);assert.equal(await page.locator('#btn-pack-export-generate').isDisabled(),true);

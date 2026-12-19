@@ -353,6 +353,20 @@ static void rule_config_cases(void)
         esp_err_t ret=ts_rule_trigger_ex("eval",&why);
         assert((ret==ESP_OK)==(enabled&&allow) && (rule_actions>before)==(enabled&&allow));
     }
+    /* Only automatic checks wait for boot uptime. Manual execution does not reset it. */
+    assert(write_object(TS_AUTO_CONFIG_RULE,"{\"id\":\"eval\",\"name\":\"Delayed\",\"enabled\":true,\"allow_manual_trigger\":true,\"boot_delay_s\":15,\"conditions\":[{\"variable\":\"test.ready\",\"value\":true}],\"actions\":[{\"type\":\"log\",\"message\":\"run\"}]}",NULL,NULL)==ESP_OK);
+    assert(ts_rule_acquire("eval",&current)==ESP_OK && current.boot_delay_s==15);
+    ts_rule_release(&current);
+    unsigned initial_actions=rule_actions;
+    bool delayed=true;
+    assert(ts_rule_evaluate("eval",&delayed)==ESP_OK && !delayed && rule_actions==initial_actions);
+    assert(ts_rule_trigger("eval")==ESP_OK && rule_actions==initial_actions+1);
+    clock_us=14999000;
+    assert(ts_rule_evaluate("eval",&delayed)==ESP_OK && !delayed);
+    clock_us=15000000;
+    assert(ts_rule_evaluate("eval",&delayed)==ESP_OK && delayed);
+    assert(ts_rule_evaluate("eval",&delayed)==ESP_OK && delayed && rule_actions==initial_actions+3);
+    puts("PASS rule boot delay: automatic checks wait once, manual trigger stays available");
     refuse_actions=true;ts_rule_reject_t why;assert(ts_rule_trigger_ex("eval",&why)==ESP_ERR_INVALID_STATE && why==TS_RULE_REJECT_NOT_ACCEPTING);refuse_actions=false;
     assert(ts_auto_config_enable(false,NULL,NULL)==ESP_OK);
     const ts_auto_config_view_t *paused_view=ts_auto_config_acquire();

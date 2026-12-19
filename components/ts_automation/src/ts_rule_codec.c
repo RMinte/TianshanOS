@@ -29,6 +29,7 @@ static const field rule_fields[] = {R(id, "id", STRING, 0),
                                     R(manual_trigger, "manual_trigger", BOOL, 1),
                                     R(show_on_dashboard, "show_on_dashboard", BOOL, 1),
                                     R(allow_manual_trigger, "allow_manual_trigger", BOOL, 1),
+                                    R(boot_delay_s, "boot_delay_s", U32, 0),
                                     R(cooldown_ms, "cooldown_ms", U32, 0),
                                     R(revision, "revision", U32, 0)};
 static const field ssh_fields[] = {
@@ -407,6 +408,8 @@ cJSON *ts_rule_encode(const ts_auto_rule_t *r) {
         return NULL;
     if (!fields_write(j, r, rule_fields, sizeof(rule_fields) / sizeof(field)))
         goto fail;
+    if (!r->boot_delay_s)
+        cJSON_DeleteItemFromObject(j, "boot_delay_s");
     if (!(r->presentation_fields & 1))
         cJSON_DeleteItemFromObject(j, "show_on_dashboard");
     if (!(r->presentation_fields & 2))

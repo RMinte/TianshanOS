@@ -27,6 +27,8 @@
 #include "ts_dhcp_server.h"
 #include "ts_time_sync.h"
 #include "ts_security.h"
+#include "ts_license.h"
+#include "ts_fan_overlay.h"
 #include "ts_keystore.h"
 #include "ts_known_hosts.h"
 #include "ts_cert.h"
@@ -544,6 +546,9 @@ static esp_err_t security_service_init(ts_service_handle_t handle, void *user_da
         return ret;
     }
     
+    ts_fan_tti_set_license_provider(ts_license_is_tti1_active);
+    if (!ts_license_init()) ESP_LOGE(TAG, "License storage unavailable; TTI disabled");
+
     /* 初始化密钥存储 */
     ret = ts_keystore_init();
     if (ret != ESP_OK) {

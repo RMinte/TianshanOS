@@ -3495,7 +3495,7 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
                 <div class="fan-mode-note-sub${ttiView.live ? ' is-live' : ''}">
                     <span class="tti-dot ${ttiView.dotCls}" aria-hidden="true"></span>
                     <span>${escapeHtml(ttiView.bar)}</span>
-                    ${ttiView.showLicenseCta ? `<button type="button" class="fan-lic-inline" onclick="router.navigate('/security')">${t('fanPage.ttiGoLicenseShort')}</button>` : ''}
+                    ${ttiView.showLicenseCta ? `<button type="button" class="fan-lic-inline" onclick="router.navigate('/security?focus=license')">${t('fanPage.ttiGoLicenseShort')}</button>` : ''}
                 </div>
             </div>
         </div>`;
@@ -3830,6 +3830,10 @@ async function setFanMode(id, mode, ttiEnabled = undefined) {
         return;
     }
     if (fanModeBusy(id)) return;
+    if (mode === 'auto' && ttiEnabled && fanAcceptedFans.get(id)?.tti_licensed === false) {
+        router.navigate('/security?focus=license');
+        return;
+    }
     try {
         await writeFanMode(id, mode, ttiEnabled);
         if (mode === 'auto' && ttiEnabled === true) {
@@ -12573,102 +12577,130 @@ async function loadSecurityPage() {
             ` : '';
     content.innerHTML = `
         <div class="page page-security">
+            <section class="card device-license" id="sec-device-license">
+                <div class="dl-head">
+                    <div class="dl-head-label">
+                        <span class="t-section">${t('securityPage.deviceLicenseTitle')}</span>
+                        <span class="t-note">${t('securityPage.deviceLicenseDesc')}</span>
+                    </div>
+                    <span class="dl-dot-label" id="dl-summary-pill">${t('securityPage.dlStatusUnregistered')}</span>
+                </div>
+                <div id="dl-card-body"></div>
+            </section>
             ${accountSecuritySection}
-            <div>
-                <div class="sec-h">
-                    <span class="t-section sec-t">${t('security.keyManagement')}</span>
-                    <div class="acts"><button class="btn sm" onclick="showGenerateKeyModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('securityPage.generateNewKey')}</button></div>
-                </div>
-                <div class="card data-table cols-keys" style="padding:0">
-                    <div class="tr th cols-keys"><div>${t('securityPage.keysTableId')}</div><div>${t('securityPage.keysTableType')}</div><div>${t('securityPage.keysTableComment')}</div><div>${t('securityPage.keysTableCreated')}</div><div>${t('securityPage.keysTableExportable')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
-                    <div class="table-body" id="keys-table-body"></div>
-                </div>
-            </div>
-            
-            <div>
-                <div class="sec-h">
-                    <span class="t-section sec-t">${t('securityPage.deployedHosts')}</span>
-                    <div class="acts"><button class="btn sm" onclick="showImportSshHostModal()"><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.importHost')}</button></div>
-                </div>
-                <div class="t-note hint" style="margin-bottom:8px"><svg class="i"><use href="#ri-information-line"/></svg>${t('securityPage.hostsHint')}</div>
-                <div class="card data-table cols-hosts" style="padding:0">
-                    <div class="tr th cols-hosts"><div>${t('securityPage.hostId')}</div><div>${t('securityPage.address')}</div><div>${t('securityPage.port')}</div><div>${t('securityPage.username')}</div><div>${t('securityPage.deployKey')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
-                    <div class="table-body" id="ssh-hosts-table-body"></div>
-                </div>
-            </div>
-            
-            <div>
-                <div class="sec-h"><span class="t-section sec-t" title="${escapeHtml(t('securityPage.fingerprintHint'))}">${t('securityPage.knownHostFingerprints')}</span><div class="acts"></div></div>
-                <div class="card data-table cols-known" style="padding:0">
-                    <div class="tr th cols-known"><div>${t('securityPage.host')}</div><div>${t('securityPage.port')}</div><div>${t('securityPage.keyType')}</div><div>${t('securityPage.fingerprintSha256')}</div><div>${t('securityPage.addedTime')}</div><div>${t('securityPage.keysTableActions')}</div></div>
-                    <div class="table-body" id="known-hosts-table-body"></div>
-                </div>
-            </div>
-            
-            <div>
-                <div class="sec-h"><span class="t-section sec-t">${t('security.httpsCert')}</span><div class="acts"></div></div>
-                <div id="cert-status-card" class="card">
-                    <div class="between">
-                        <span class="t-section"><span id="cert-status-icon"></span><span id="cert-status-text">${t('common.loading')}</span></span>
-                        <span id="cert-expiry-badge" class="tag" style="display:none"></span>
-                    </div>
-                    <div class="cert-lines">
-                        <span id="cert-material-state"></span>
-                        <span id="cert-https-state"></span>
-                        <span id="cert-blocked-state"></span>
-                        <span id="cert-restart-state" role="status"></span>
-                        <span id="cert-active-fingerprint" class="mono"></span>
-                        <span id="cert-device-time"></span>
-                    </div>
-                    <div style="margin-top:12px"><button class="btn sm" id="cert-time-sync" onclick="syncCertificateTime()"><svg class="i"><use href="#ri-time-line"/></svg>${certText('pkiRepair.syncBrowser', 'Set device time from this computer')}</button></div>
-                    <div id="cert-info-details" style="display:none">
-                        <div class="kv-grid k2">
-                            ${kvRow(t('securityPage.subjectCN'), '-', 'cert-subject-cn')}
-                            ${kvRow(t('securityPage.issuer'), '-', 'cert-issuer-cn')}
-                            ${kvRow(t('securityPage.notBefore'), '-', 'cert-not-before')}
-                            ${kvRow(t('securityPage.notAfter'), '-', 'cert-not-after')}
-                            ${kvRow(t('securityPage.serialNumber'), '-', 'cert-serial')}
-                            ${kvRow(t('securityPage.validStatus'), '-', 'cert-valid-status')}
+            <details class="card account-security" id="sec-ssh-trust">
+                <summary class="account-security-summary">
+                    <span class="account-security-label">
+                        <span class="t-section">${t('securityPage.sshTrustTitle')}</span>
+                        <span class="t-note">${t('securityPage.sshTrustDesc')}</span>
+                    </span>
+                    <span class="account-security-chevron" aria-hidden="true"></span>
+                </summary>
+                <div class="sec-group-body">
+                    <div>
+                        <div class="sec-h">
+                            <span class="t-section sec-t">${t('security.keyManagement')}</span>
+                            <div class="acts"><button class="btn sm" onclick="showGenerateKeyModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('securityPage.generateNewKey')}</button></div>
+                        </div>
+                        <div class="card data-table cols-keys" style="padding:0">
+                            <div class="tr th cols-keys"><div>${t('securityPage.keysTableId')}</div><div>${t('securityPage.keysTableType')}</div><div>${t('securityPage.keysTableComment')}</div><div>${t('securityPage.keysTableCreated')}</div><div>${t('securityPage.keysTableExportable')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
+                            <div class="table-body" id="keys-table-body"></div>
                         </div>
                     </div>
-                    <div id="cert-no-key-hint" class="t-note" style="display:none;margin-top:8px">${t('securityPage.noKeyHint')}</div>
-                    <hr class="sep" style="margin:16px 0">
-                    <div class="acts wrap">
-                        <button class="btn sm" id="btn-cert-gen-key" onclick="showCertGenKeyModal()"><svg class="i"><use href="#ri-key-line"/></svg>${t('securityPage.genKeyPair')}</button>
-                        <button class="btn sm" id="btn-cert-gen-csr" onclick="showCertCSRModal()" disabled><svg class="i"><use href="#ri-file-text-line"/></svg>${t('securityPage.genCsr')}</button>
-                        <button class="btn sm" id="btn-cert-install" onclick="showCertInstallModal()" disabled><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.installCert')}</button>
-                        <button class="btn sm" id="btn-cert-install-ca" onclick="showCertInstallCAModal()" disabled><svg class="i"><use href="#ri-shield-keyhole-line"/></svg>${t('securityPage.installCa')}</button>
-                        <button class="btn sm" id="btn-cert-view" onclick="showCertViewModal()" disabled><svg class="i"><use href="#ri-eye-line"/></svg>${t('securityPage.viewCert')}</button>
-                        <button class="btn sm dg" id="btn-cert-delete" onclick="deleteCertCredentials()" disabled><svg class="i"><use href="#ri-delete-bin-line"/></svg>${t('securityPage.deleteCredentials')}</button>
-                    </div>
-                </div>
-            </div>
-            
-            <div>
-                <div class="sec-h"><span class="t-section sec-t">${t('securityPage.configPack')}</span><div class="acts"></div></div>
-                <div id="config-pack-status-card" class="card">
-                    <div class="between">
-                        <span class="t-section"><span id="pack-status-icon"></span><span id="pack-status-text">${t('common.loading')}</span></span>
-                        <span id="pack-device-type-badge" class="tag" style="display:none"></span>
-                    </div>
-                    <div id="pack-info-details" style="display:none">
-                        <div class="kv-grid k4">
-                            <div>${kvRow(t('securityPage.deviceType'), '-', 'pack-device-type')}</div>
-                            <div>${kvRow(t('securityPage.certCN'), '-', 'pack-cert-cn')}</div>
-                            <div>${kvRow(t('securityPage.certFingerprintShort'), '-', 'pack-cert-fp')}</div>
-                            <div>${kvRow(t('securityPage.formatVersion'), '-', 'pack-version')}</div>
+                    <div>
+                        <div class="sec-h">
+                            <span class="t-section sec-t">${t('securityPage.deployedHosts')}</span>
+                            <div class="acts"><button class="btn sm" onclick="showImportSshHostModal()"><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.importHost')}</button></div>
+                        </div>
+                        <div class="t-note hint" style="margin-bottom:8px"><svg class="i"><use href="#ri-information-line"/></svg>${t('securityPage.hostsHint')}</div>
+                        <div class="card data-table cols-hosts" style="padding:0">
+                            <div class="tr th cols-hosts"><div>${t('securityPage.hostId')}</div><div>${t('securityPage.address')}</div><div>${t('securityPage.port')}</div><div>${t('securityPage.username')}</div><div>${t('securityPage.deployKey')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
+                            <div class="table-body" id="ssh-hosts-table-body"></div>
                         </div>
                     </div>
-                    <div class="t-note hint" style="margin:8px 0 16px"><svg class="i"><use href="#ri-information-line"/></svg>${t('securityPage.configPackDesc')}</div>
-                    <hr class="sep" style="margin-bottom:16px">
-                    <div class="acts wrap">
-                        <button class="btn sm" onclick="showConfigPackExportCertModal()"><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.exportDeviceCert')}</button>
-                        <button class="btn sm" onclick="showConfigPackImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.importConfigPack')}</button>
-                        <button class="btn sm" id="btn-pack-export" onclick="showConfigPackExportModal()" disabled><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.configPackExport')}</button>
-                        <button class="btn sm" onclick="showConfigPackListModal()"><svg class="i"><use href="#ri-file-text-line"/></svg>${t('securityPage.viewPackList')}</button>
+                    <div>
+                        <div class="sec-h"><span class="t-section sec-t" title="${escapeHtml(t('securityPage.fingerprintHint'))}">${t('securityPage.knownHostFingerprints')}</span><div class="acts"></div></div>
+                        <div class="card data-table cols-known" style="padding:0">
+                            <div class="tr th cols-known"><div>${t('securityPage.host')}</div><div>${t('securityPage.port')}</div><div>${t('securityPage.keyType')}</div><div>${t('securityPage.fingerprintSha256')}</div><div>${t('securityPage.addedTime')}</div><div>${t('securityPage.keysTableActions')}</div></div>
+                            <div class="table-body" id="known-hosts-table-body"></div>
+                        </div>
                     </div>
                 </div>
-            </div>
+            </details>
+            <details class="card account-security" id="sec-pki-pack">
+                <summary class="account-security-summary">
+                    <span class="account-security-label">
+                        <span class="t-section">${t('securityPage.pkiPackTitle')}</span>
+                        <span class="t-note">${t('securityPage.pkiPackDesc')}</span>
+                    </span>
+                    <span class="account-security-chevron" aria-hidden="true"></span>
+                </summary>
+                <div class="sec-group-body">
+                    <div>
+                        <div class="sec-h"><span class="t-section sec-t">${t('security.httpsCert')}</span><div class="acts"></div></div>
+                        <div id="cert-status-card" class="card">
+                            <div class="between">
+                                <span class="t-section"><span id="cert-status-icon"></span><span id="cert-status-text">${t('common.loading')}</span></span>
+                                <span id="cert-expiry-badge" class="tag" style="display:none"></span>
+                            </div>
+                            <div class="cert-lines">
+                                <span id="cert-material-state"></span>
+                                <span id="cert-https-state"></span>
+                                <span id="cert-blocked-state"></span>
+                                <span id="cert-restart-state" role="status"></span>
+                                <span id="cert-active-fingerprint" class="mono"></span>
+                                <span id="cert-device-time"></span>
+                            </div>
+                            <div style="margin-top:12px"><button class="btn sm" id="cert-time-sync" onclick="syncCertificateTime()"><svg class="i"><use href="#ri-time-line"/></svg>${certText('pkiRepair.syncBrowser', 'Set device time from this computer')}</button></div>
+                            <div id="cert-info-details" style="display:none">
+                                <div class="kv-grid k2">
+                                    ${kvRow(t('securityPage.subjectCN'), '-', 'cert-subject-cn')}
+                                    ${kvRow(t('securityPage.issuer'), '-', 'cert-issuer-cn')}
+                                    ${kvRow(t('securityPage.notBefore'), '-', 'cert-not-before')}
+                                    ${kvRow(t('securityPage.notAfter'), '-', 'cert-not-after')}
+                                    ${kvRow(t('securityPage.serialNumber'), '-', 'cert-serial')}
+                                    ${kvRow(t('securityPage.validStatus'), '-', 'cert-valid-status')}
+                                </div>
+                            </div>
+                            <div id="cert-no-key-hint" class="t-note" style="display:none;margin-top:8px">${t('securityPage.noKeyHint')}</div>
+                            <hr class="sep" style="margin:16px 0">
+                            <div class="acts wrap">
+                                <button class="btn sm" id="btn-cert-gen-key" onclick="showCertGenKeyModal()"><svg class="i"><use href="#ri-key-line"/></svg>${t('securityPage.genKeyPair')}</button>
+                                <button class="btn sm" id="btn-cert-gen-csr" onclick="showCertCSRModal()" disabled><svg class="i"><use href="#ri-file-text-line"/></svg>${t('securityPage.genCsr')}</button>
+                                <button class="btn sm" id="btn-cert-install" onclick="showCertInstallModal()" disabled><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.installCert')}</button>
+                                <button class="btn sm" id="btn-cert-install-ca" onclick="showCertInstallCAModal()" disabled><svg class="i"><use href="#ri-shield-keyhole-line"/></svg>${t('securityPage.installCa')}</button>
+                                <button class="btn sm" id="btn-cert-view" onclick="showCertViewModal()" disabled><svg class="i"><use href="#ri-eye-line"/></svg>${t('securityPage.viewCert')}</button>
+                                <button class="btn sm dg" id="btn-cert-delete" onclick="deleteCertCredentials()" disabled><svg class="i"><use href="#ri-delete-bin-line"/></svg>${t('securityPage.deleteCredentials')}</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div>
+                        <div class="sec-h"><span class="t-section sec-t">${t('securityPage.configPack')}</span><div class="acts"></div></div>
+                        <div id="config-pack-status-card" class="card">
+                            <div class="between">
+                                <span class="t-section"><span id="pack-status-icon"></span><span id="pack-status-text">${t('common.loading')}</span></span>
+                                <span id="pack-device-type-badge" class="tag" style="display:none"></span>
+                            </div>
+                            <div id="pack-info-details" style="display:none">
+                                <div class="kv-grid k4">
+                                    <div>${kvRow(t('securityPage.deviceType'), '-', 'pack-device-type')}</div>
+                                    <div>${kvRow(t('securityPage.certCN'), '-', 'pack-cert-cn')}</div>
+                                    <div>${kvRow(t('securityPage.certFingerprintShort'), '-', 'pack-cert-fp')}</div>
+                                    <div>${kvRow(t('securityPage.formatVersion'), '-', 'pack-version')}</div>
+                                </div>
+                            </div>
+                            <div class="t-note hint" style="margin:8px 0 16px"><svg class="i"><use href="#ri-information-line"/></svg>${t('securityPage.configPackDesc')}</div>
+                            <hr class="sep" style="margin-bottom:16px">
+                            <div class="acts wrap">
+                                <button class="btn sm" onclick="showConfigPackExportCertModal()"><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.exportDeviceCert')}</button>
+                                <button class="btn sm" onclick="showConfigPackImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.importConfigPack')}</button>
+                                <button class="btn sm" id="btn-pack-export" onclick="showConfigPackExportModal()" disabled><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.configPackExport')}</button>
+                                <button class="btn sm" onclick="showConfigPackListModal()"><svg class="i"><use href="#ri-file-text-line"/></svg>${t('securityPage.viewPackList')}</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </details>
             
             <!-- 配置包：导出设备证书弹窗 -->
             <div class="modal hidden" id="pack-export-cert-modal">${sheet(560, t('securityPage.exportCertTitle'), `
@@ -12800,11 +12832,348 @@ async function loadSecurityPage() {
                 <div id="cert-view-loading" class="t-note" style="text-align:center;padding:20px">${t('common.loading')}</div>
                 <div id="cert-view-content" class="hidden"><textarea class="field mono" id="cert-view-pem" readonly style="height:140px"></textarea></div>`,
                 `<button class="btn lg" onclick="copyCertToClipboard()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('common.copyToClipboard')}</button><button class="btn lg primary" onclick="hideCertViewModal()">${t('common.close')}</button>`)}</div>
+
+            <!-- 离线授权：导入 .tslic 弹窗（复刻原生 #pack-import-modal 规范，选文件/粘贴自动校验预览） -->
+            <div class="modal hidden" id="license-import-modal" onclick="if(event.target===this)hideLicenseImportModal()" ondragover="event.preventDefault()" ondrop="handleLicenseFileDrop(event)">${sheet(560, t('securityPage.dlModalTitle'), `
+                <div class="acts" style="align-items:center;gap:12px;margin-bottom:12px">
+                    <input type="file" id="lic-import-file" accept=".tslic,.json" onchange="handleLicenseFileSelect(event)" style="position:absolute;opacity:0;width:0;height:0;pointer-events:none">
+                    <button type="button" class="btn" onclick="document.getElementById('lic-import-file').click()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('common.selectFile')}</button>
+                    <span id="lic-import-file-status" class="t-note">${t('common.noFileSelected')}</span>
+                </div>
+                <div class="fl">
+                    <label for="lic-import-content">${t('securityPage.dlPasteLabel')}</label>
+                    <textarea class="field mono" id="lic-import-content" style="height:92px" placeholder='${t('securityPage.dlPastePlaceholder')}' oninput="onLicenseInputChanged()"></textarea>
+                </div>
+                <div id="lic-import-result" class="result-box hidden" role="alert" style="margin-top:12px"></div>
+                <div id="lic-import-preview" class="hidden" style="margin-top:12px"></div>`,
+                `<button type="button" class="btn lg" onclick="hideLicenseImportModal()">${t('common.cancel')}</button><button type="button" class="btn lg primary" id="lic-confirm-btn" onclick="confirmDeviceLicense()" disabled>${t('securityPage.dlConfirmImportBtn')}</button>`, 'hideLicenseImportModal()')}</div>
         </div>
     `;
+    loadDeviceLicense();
+    if ((window.location.hash || '').includes('focus=license')) {
+        const card = document.getElementById('sec-device-license');
+        if (card) {
+            card.classList.add('is-focused');
+            card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            setTimeout(() => card.classList.remove('is-focused'), 1400);
+        }
+    }
     
     await refreshSecurityPage();
     if (!pageCurrent()) return;
+}
+
+/* ===== 设备身份与功能授权 ===== */
+let deviceLicense = null;
+const dlText = (zh, en) => i18n.getLanguage().startsWith('zh') ? zh : en;
+
+async function licenseRequest(action, file) {
+    const op = 'license.' + action;
+    const reply = file === undefined ? await api.call(op, null, 'GET') : await api.call(op, { file }, 'POST');
+    const { data } = requireApiSuccess(reply, op);
+    if (data?.result?.startsWith('TS_LIC_OK')) return data;
+    const errors = {
+        TS_LIC_ERR_FORMAT: dlText('文件格式无效，请选择不超过 8 KB 的 .tslic 文件。', 'Choose a valid .tslic file up to 8 KB.'),
+        TS_LIC_ERR_SIGNATURE: dlText('签名无效或密钥未受信任，请核对签发文件。', 'Invalid signature or untrusted key. Check the issued file.'),
+        TS_LIC_ERR_DEVICE_MISMATCH: dlText('该授权文件不属于当前设备。', 'This license belongs to another device.'),
+        TS_LIC_ERR_ALREADY_REGISTERED: dlText('本机已登记，请使用绑定本机的授权文件。', 'Already registered. Use a license bound to this device.'),
+        TS_LIC_ERR_STALE_REVISION: dlText('身份版本不匹配，请复制最新设备信息重新签发。', 'Revision mismatch. Copy current device info for reissue.'),
+        TS_LIC_ERR_STORAGE: dlText('无法读写授权存储，请检查设备。', 'License storage unavailable. Check the device.')
+    };
+    throw new Error(errors[data?.result] || t('common.error'));
+}
+
+async function loadDeviceLicense() {
+    const body = document.getElementById('dl-card-body');
+    const pill = document.getElementById('dl-summary-pill');
+    body.replaceChildren();
+    deviceLicense = null;
+    pill.textContent = t('common.loading');
+    try {
+        const data = await licenseRequest('status');
+        if (body !== document.getElementById('dl-card-body')) return;
+        deviceLicense = data;
+        renderDeviceLicenseSection();
+    } catch (e) {
+        pill.textContent = '';
+        body.textContent = e.message;
+    }
+}
+
+let _dlInputDebounce = null;
+let _dlInputSeq = 0;
+let _dlEscHandler = null;
+
+function renderDeviceLicenseSection() {
+    const body = document.getElementById('dl-card-body');
+    const pill = document.getElementById('dl-summary-pill');
+    if (!body || !pill) return;
+    const st = deviceLicense;
+    const reg = st.identity && st.identity.status === 'registered';
+    const feats = Array.isArray(st.features) ? st.features : [];
+    const activeCnt = feats.filter(f => f.state === 'active').length;
+    const pendingCnt = feats.filter(f => f.state === 'pending_os_upgrade').length;
+
+    if (!reg && feats.length === 0) {
+        pill.className = 'dl-dot-label';
+        pill.textContent = t('securityPage.dlStatusUnregistered');
+    } else if (activeCnt > 0 && pendingCnt === 0) {
+        pill.className = 'dl-dot-label ok';
+        pill.textContent = `${reg ? st.identity.model_no + ' · ' : ''}${t('securityPage.dlStatusLicensedCount', { count: activeCnt })}`;
+    } else if (pendingCnt > 0 && activeCnt === 0) {
+        pill.className = 'dl-dot-label warn';
+        pill.textContent = t('securityPage.dlStatusPendingCount', { count: pendingCnt });
+    } else if (activeCnt > 0 && pendingCnt > 0) {
+        pill.className = 'dl-dot-label ok';
+        pill.textContent = `${t('securityPage.dlStatusLicensedCount', { count: activeCnt })} · ${t('securityPage.dlStatusPendingCount', { count: pendingCnt })}`;
+    } else {
+        pill.className = 'dl-dot-label ok';
+        pill.textContent = reg ? `${st.identity.model_no} · ${st.identity.sn}` : t('securityPage.dlStatusUnregistered');
+    }
+
+    if (st.test) pill.textContent += ' · ' + t('securityPage.dlSigTestTag');
+    const copyMiniBtn = `<button type="button" class="dl-copy-mini" onclick="copyDeviceBindingOnly()" title="${escapeHtml(t('securityPage.dlCopyBinding'))}" aria-label="${escapeHtml(t('securityPage.dlCopyBinding'))}"><svg class="i"><use href="#ri-file-copy-line"/></svg></button>`;
+    const bindingVal = `<span>${escapeHtml(st.device_binding)}</span>${copyMiniBtn}`;
+    const plateHtml = reg ? `
+        <div class="kv-grid k2">
+            ${kvRow(t('securityPage.dlFieldModel'), escapeHtml(st.identity.model_no))}
+            ${kvRow(t('securityPage.dlFieldSn'), escapeHtml(st.identity.sn))}
+            ${kvRow(t('securityPage.dlFieldBinding'), bindingVal)}
+            ${kvRow(t('securityPage.dlFieldIssuedAt'), escapeHtml(st.identity.issued_at || '-'))}
+            ${st.identity.manufactured_on ? kvRow(t('securityPage.dlFieldManufactured'), escapeHtml(st.identity.manufactured_on)) : ''}
+        </div>` : `
+        <div class="t-note" style="margin:12px 0 4px">${t('securityPage.dlUnregisteredHint')}</div>
+        <div class="kv-grid k2">
+            ${kvRow(t('securityPage.dlFieldBinding'), bindingVal)}
+            ${kvRow(t('securityPage.dlFieldOsVersion'), `v${escapeHtml(st.os_version)}`)}
+        </div>`;
+
+    const featListHtml = feats.length > 0 ? grp(feats.map(f => {
+        const isPending = f.state === 'pending_os_upgrade';
+        const dotCls = isPending ? 'dl-dot-label warn' : 'dl-dot-label ok';
+        const statusTxt = isPending
+            ? t('securityPage.dlFeatPending', { ver: f.min_os_version })
+            : t('securityPage.dlFeatActive');
+        const subTxt = isPending
+            ? t('securityPage.dlFeatPendingMeta', { cur: st.os_version })
+            : t('securityPage.dlFeatMeta', { ver: f.min_os_version, date: f.issued_at || '-' });
+        return row(
+            `${escapeHtml(f.name)} <span class="tag" style="margin-left:6px">${escapeHtml(f.id)}</span>`,
+            `<span class="${dotCls}">${escapeHtml(statusTxt)}</span>`,
+            escapeHtml(subTxt)
+        );
+    }).join('')) : `<div class="t-note">${t('securityPage.dlNoFeatures')}</div>`;
+
+    body.innerHTML = `
+        ${plateHtml}
+        <hr class="sep">
+        ${gt(t('securityPage.dlKickerFeatures'))}
+        ${featListHtml}
+        <hr class="sep">
+        <div class="acts wrap">
+            <button type="button" class="btn" onclick="copyDeviceIdentityBlock()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('securityPage.dlCopyDeviceInfo')}</button>
+            <button type="button" class="btn primary" onclick="showLicenseImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.dlImportBtn')}</button>
+        </div>`;
+}
+
+function buildDeviceInfoClipboardText() {
+    const st = deviceLicense;
+    const lines = [
+        'TianshanOS Device Info',
+        `Device Binding: ${st.device_binding}`,
+        `TianshanOS: ${st.os_version}`
+    ];
+    if (st.identity && st.identity.status === 'registered') {
+        lines.push('Identity: Registered');
+        lines.push(`Model No.: ${st.identity.model_no}`);
+        lines.push(`SN: ${st.identity.sn}`);
+        lines.push(`Identity Revision: ${st.identity.revision || 1}`);
+        if (st.identity.manufactured_on) lines.push(`Manufactured On: ${st.identity.manufactured_on}`);
+    } else {
+        lines.push('Identity: Unregistered');
+    }
+    return lines.join('\n');
+}
+
+async function copyDeviceBindingOnly() {
+    try {
+        await copyTextToClipboard(deviceLicense.device_binding);
+        showToast(t('securityPage.dlCopiedBinding'), 'success');
+    } catch (e) { reportCopyFailure(e); }
+}
+
+async function copyDeviceIdentityBlock() {
+    try {
+        await copyTextToClipboard(buildDeviceInfoClipboardText());
+        showToast(t('securityPage.dlCopiedDeviceInfo'), 'success');
+    } catch (e) { reportCopyFailure(e); }
+}
+
+function showLicenseImportModal() {
+    const modal = document.getElementById('license-import-modal');
+    if (!modal || document.getElementById('lic-import-content').readOnly) return;
+    modal.classList.remove('hidden');
+    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+        document.activeElement.blur();
+    }
+    const fileEl = document.getElementById('lic-import-file');
+    const contentEl = document.getElementById('lic-import-content');
+    const statusEl = document.getElementById('lic-import-file-status');
+    const resEl = document.getElementById('lic-import-result');
+    const prevEl = document.getElementById('lic-import-preview');
+    const confirmBtn = document.getElementById('lic-confirm-btn');
+    if (fileEl) fileEl.value = '';
+    if (contentEl) contentEl.value = '';
+    if (statusEl) statusEl.textContent = t('common.noFileSelected');
+    if (resEl) { resEl.classList.add('hidden'); resEl.textContent = ''; }
+    if (prevEl) { prevEl.classList.add('hidden'); prevEl.innerHTML = ''; }
+    if (confirmBtn) confirmBtn.disabled = true;
+    if (_dlEscHandler) window.removeEventListener('keydown', _dlEscHandler);
+    _dlEscHandler = (e) => { if (e.key === 'Escape') hideLicenseImportModal(); };
+    window.addEventListener('keydown', _dlEscHandler);
+}
+
+function hideLicenseImportModal() {
+    if (document.getElementById('lic-import-content')?.readOnly) return;
+    ++_dlInputSeq;
+    clearTimeout(_dlInputDebounce);
+    const modal = document.getElementById('license-import-modal');
+    if (modal) modal.classList.add('hidden');
+    if (_dlEscHandler) {
+        window.removeEventListener('keydown', _dlEscHandler);
+        _dlEscHandler = null;
+    }
+}
+
+function onLicenseInputChanged() {
+    ++_dlInputSeq;
+    const confirmBtn = document.getElementById('lic-confirm-btn');
+    const resEl = document.getElementById('lic-import-result');
+    const prevEl = document.getElementById('lic-import-preview');
+    if (confirmBtn) confirmBtn.disabled = true;
+    clearTimeout(_dlInputDebounce);
+    prevEl.classList.add('hidden');
+    resEl.classList.add('hidden');
+    const raw = document.getElementById('lic-import-content').value;
+    if (new TextEncoder().encode(raw).length > 8192) {
+        showLicenseError(dlText('文件不能超过 8 KB。', 'File exceeds 8 KB.'));
+    } else if (raw.trim()) _dlInputDebounce = setTimeout(previewDeviceLicense, 220);
+}
+
+function handleLicenseFileSelect(event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    readLicenseFileToModal(file);
+}
+
+function handleLicenseFileDrop(event) {
+    event.preventDefault();
+    const file = event?.dataTransfer?.files?.[0];
+    if (file) readLicenseFileToModal(file);
+}
+
+async function readLicenseFileToModal(file) {
+    const content = document.getElementById('lic-import-content');
+    if (content.readOnly) return;
+    const statusEl = document.getElementById('lic-import-file-status');
+    if (statusEl) statusEl.textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024 * 10) / 10)} KB)`;
+    content.value = '';
+    onLicenseInputChanged();
+    const seq = _dlInputSeq;
+    if (file.size > 8192) {
+        showLicenseError(dlText('文件不能超过 8 KB。', 'File exceeds 8 KB.'));
+        return;
+    }
+    try {
+        const text = await file.text();
+        if (!content.isConnected || seq !== _dlInputSeq) return;
+        content.value = text;
+        onLicenseInputChanged();
+    } catch (e) {
+        if (content.isConnected && seq === _dlInputSeq) showLicenseError(e.message);
+    }
+}
+
+function showLicenseError(message) {
+    const result = document.getElementById('lic-import-result');
+    if (!result) return;
+    result.className = 'result-box error';
+    result.textContent = message;
+}
+
+async function previewDeviceLicense() {
+    const seq = _dlInputSeq;
+    const input = document.getElementById('lic-import-content');
+    const raw = input.value;
+    const resEl = document.getElementById('lic-import-result');
+    const prevEl = document.getElementById('lic-import-preview');
+    const confirmBtn = document.getElementById('lic-confirm-btn');
+    if (!resEl || !prevEl || !confirmBtn) return;
+    resEl.classList.add('hidden');
+    prevEl.classList.add('hidden');
+    confirmBtn.disabled = true;
+
+    try {
+        const env = await licenseRequest('preview', raw);
+        if (!input.isConnected || seq !== _dlInputSeq) return;
+        const { payload, test: isTest } = env;
+        const isClaim = payload.binding_mode === 'claim_once';
+        let rowsHtml = row(
+            t('securityPage.dlSigValid', { keyId: '' }).replace(/\s*·\s*$/, ''),
+            `<span class="dl-dot-label ${isTest ? 'warn' : 'ok'}">${escapeHtml(env.key_id)}${isTest ? ' · ' + t('securityPage.dlSigTestTag') : ''}</span>`
+        );
+        rowsHtml += row(t('securityPage.dlFieldBinding'), isClaim ? dlText('老机一次性认领（导入后锁定本机身份）', 'One-time claim (locks this identity)') : escapeHtml(payload.device_binding));
+        if (payload.identity) {
+            const id = payload.identity;
+            const line = id.revision === env.current_revision ? t('securityPage.dlDiffOwned')
+                : id.operation === 'correct'
+                ? `${t('securityPage.dlDiffCorrect', { from: env.current_revision, to: id.revision })} · <span class="dl-diff-old mono">${escapeHtml(env.current_sn)}</span><span class="mono">${escapeHtml(id.sn)}</span>`
+                : escapeHtml(t('securityPage.dlDiffRegister', { model: id.model_no, sn: id.sn }));
+            rowsHtml += row(t('securityPage.dlDiffIdentity'), line);
+        }
+        if (Array.isArray(payload.features) && payload.features.length) {
+            rowsHtml += payload.features.map(f => {
+                const change = env.changes[f.id];
+                const label = change === 'relax'
+                    ? dlText(`最低系统版本降至 v${f.min_os_version}`, `Minimum OS lowered to v${f.min_os_version}`)
+                    : change === 'add' ? t('securityPage.dlDiffAdd') : t('securityPage.dlDiffOwned');
+                return row(
+                    `${escapeHtml(f.name)} <span class="tag mono" style="margin-left:6px">${escapeHtml(f.id)}</span>`,
+                    `<span class="dl-dot-label ${change ? 'ok' : ''}">${escapeHtml(label)}</span>`
+                );
+            }).join('');
+        }
+        prevEl.innerHTML = gt(t('securityPage.dlDiffFeatures')) + grp(rowsHtml);
+        prevEl.classList.remove('hidden');
+        confirmBtn.disabled = false;
+    } catch (e) {
+        if (input.isConnected && seq === _dlInputSeq) showLicenseError(e.message);
+    }
+}
+
+async function confirmDeviceLicense() {
+    const button = document.getElementById('lic-confirm-btn');
+    if (button.disabled) return;
+    button.disabled = true;
+    const input = document.getElementById('lic-import-content');
+    const file = document.getElementById('lic-import-file');
+    input.readOnly = file.disabled = true;
+    try {
+        const { result } = await licenseRequest('import', input.value);
+        const message = result === 'TS_LIC_OK_ALREADY_OWNED' ? t('securityPage.dlDiffOwned')
+            : result === 'TS_LIC_OK_PENDING_UPGRADE' ? dlText('已保存，部分功能需升级系统。', 'Saved. Some features require an OS upgrade.')
+            : dlText('授权文件已导入。', 'License imported.');
+        showToast(message, 'success');
+    } catch (e) {
+        button.disabled = false;
+        if (input.isConnected) showLicenseError(e.message);
+        return;
+    } finally {
+        input.readOnly = file.disabled = false;
+    }
+    if (!input.isConnected) return;
+    hideLicenseImportModal();
+    await loadDeviceLicense();
 }
 
 let securityKeysLoadVersion = 0;
@@ -16459,7 +16828,7 @@ async function resolveSdcardOtaPaths(input, includeWww) {
         throw pageFailure('directory_unreadable', {path: dir});
     }
 
-    const files = list.data.entries.filter(entry => entry.type === 'file');
+    const files = list.data.entries.filter(entry => entry.type === 'file' && !/-factory\.bin$/i.test(entry.name));
     const firmware = files.find(entry => entry.name === 'TianShanOS.bin') ||
         files.find(entry => entry.name.toLowerCase() === 'tianshanos.bin') ||
         files.find(entry => entry.name.toLowerCase().endsWith('.bin') && entry.name.toLowerCase() !== 'www.bin');
@@ -20639,6 +21008,7 @@ function showAddRuleModal(ruleData = null) {
         ${grp(
             row(t('automation.conditionLogic'), `<select id="rule-logic" class="field" style="width:110px"><option value="and">AND</option><option value="or">OR</option></select>`) +
             row(t('automation.cooldownShort'), inp('rule-cooldown', 100, '', 'num', 'type="number" value="0" min="0"') + unit('ms')) +
+            row(t('automation.bootDelay'), inp('rule-boot-delay', 100, '', 'num', `type="number" value="0" min="0" max="4294967295" aria-label="${t('automation.bootDelay')}"`) + unit(t('common.secondsShort'))) +
             row(t('automation.enableImmediately'), sw('rule-enabled', true, t('automation.enableImmediately'))) +
             row(t('automation.ruleShowPanel'), sw('rule-show-dashboard', true, t('automation.ruleShowPanel'), `onchange="this.dataset.dirty='true'"`)) +
             row(t('automation.ruleAllowManualTrigger'), sw('rule-allow-manual', true, t('automation.ruleAllowManualTrigger'), `onchange="this.dataset.dirty='true'"`)))}
@@ -20673,6 +21043,7 @@ function showAddRuleModal(ruleData = null) {
         document.getElementById('rule-name').value = ruleData.name || '';
         document.getElementById('rule-logic').value = ruleData.logic || 'and';
         document.getElementById('rule-cooldown').value = ruleData.cooldown_ms || 0;
+        document.getElementById('rule-boot-delay').value = ruleData.boot_delay_s ?? 0;
         document.getElementById('rule-enabled').checked = ruleData.enabled !== false;
         
         // 填充图标（兼容旧 emoji 和新 ri-xxx）
@@ -21211,6 +21582,8 @@ async function submitAddRule(originalId = null) {
     const icon = document.getElementById('rule-icon').value || 'ri-thunderstorms-line';
     const logic = document.getElementById('rule-logic').value;
     const cooldown = parseInt(document.getElementById('rule-cooldown').value) || 0;
+    const bootDelay = document.getElementById('rule-boot-delay');
+    if (!bootDelay.reportValidity()) return;
     const enabled = document.getElementById('rule-enabled').checked;
     const manualTrigger = document.getElementById('rule-manual-only')?.checked || false;
     
@@ -21287,6 +21660,7 @@ async function submitAddRule(originalId = null) {
         icon,
         logic,
         cooldown_ms: cooldown,
+        boot_delay_s: Number(bootDelay.value),
         enabled,
         manual_trigger: manualTrigger,
         show_on_dashboard: document.getElementById('rule-show-dashboard').checked,

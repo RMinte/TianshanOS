@@ -1,0 +1,7 @@
+menu "TianShanOS offline licensing"
+    config TS_LICENSE_ALLOW_TEST_KEYS
+        bool "Accept DEMO-KEY-01 (development only)"
+        default n
+        help
+            Never enable for production. Test grants are excluded from production builds.
+endmenu
