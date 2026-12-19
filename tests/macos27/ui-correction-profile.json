@@ -280,12 +280,6 @@
     "refresh_interval": 5000,
     "source": "sdcard"
   },
-  "config/pack/info": {
-    "can_export": true,
-    "device_type": "Developer",
-    "cert_cn": "fixture.invalid",
-    "pack_version": 1
-  },
   "network/wifi/mode": {
     "mode": "apsta"
   },
@@ -525,27 +519,6 @@
         "comment": "Synthetic key row only",
         "exportable": true,
         "has_pubkey": true
-      }
-    ]
-  },
-  "ssh/key/list": {
-    "keys": [
-      {
-        "id": "fixture-key",
-        "type": "ed25519",
-        "comment": "Synthetic key row only",
-        "exportable": true,
-        "has_pubkey": true
-      }
-    ]
-  },
-  "ssh/known_hosts/list": {
-    "hosts": [
-      {
-        "host": "192.0.2.30",
-        "port": 22,
-        "type": "ssh-ed25519",
-        "fingerprint": "SHA256:fixture-only"
       }
     ]
   },

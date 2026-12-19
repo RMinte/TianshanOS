@@ -350,3 +350,57 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
     }
     assert.deepEqual(errors,[]);
 });
+
+test('Remote access handles empty lists, long labels and keyboard navigation in both languages', async t => {
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    t.after(()=>fx.stop());
+    const browser=await chromium.launch({channel:'chrome'});
+    t.after(()=>browser.close());
+    const rows=require('../macos27/security-long-profile.json');
+    for (const lang of ['zh-CN','en-US']) for (const empty of [true,false]) {
+        const page=await browser.newPage({reducedMotion:'reduce'});
+        page.setDefaultTimeout(5000);
+        const sheet=page.locator('#sec-ssh-trust');
+        for (const [path,data] of Object.entries(rows)) {
+            await page.route('**/api/v1/'+path+'*',route=>route.fulfill({json:{code:0,data:empty?{keys:[],hosts:[]}:data}}));
+        }
+        await page.goto(pageUrl(fx.origin,'/security',{lang}));
+        await page.click('#sec-ssh-lock summary');
+        await page.click('#btn-keys-modal:enabled');
+        const tables=sheet.locator('.table-body');
+        assert.equal(await tables.count(),3);
+        for (const table of await tables.all()) {
+            const items=table.locator(empty?'.table-message':'.tr .act');
+            await items.first().waitFor();
+            assert.equal(await items.count(),empty?1:4);
+        }
+        for (const width of [320,390,780,781,1024,1440]) {
+            await page.setViewportSize({width,height:850});
+            assert(await sheet.evaluate(el=>[el,...el.querySelectorAll('.sheet,.table-body,.tr,.act')]
+                .every(node=>node.scrollWidth<=node.clientWidth+1)),lang+' '+width);
+        }
+        if (!empty) {
+            assert.equal(await sheet.locator('#keys-table-body button').count(),4*rows['key/list'].keys.length);
+            assert.equal(await sheet.locator('[onclick*="exportPrivateKey"]').count(),0);
+            const fingerprints=await sheet.locator('#known-hosts-table-body').innerText();
+            for (const host of rows['hosts/list'].hosts) {
+                const value=host.fingerprint.slice('SHA256:'.length);
+                assert(fingerprints.includes(value.slice(0,10)+'…') && !fingerprints.includes(value));
+            }
+            // Tab moves between groups. The arrow keys move within a group.
+            const buttons=sheet.locator('button:visible:enabled');
+            const grouped=await buttons.evaluateAll(items=>items.map((b,i)=>
+                i>0 && b.parentElement.matches('.btn-group') && b.parentElement===items[i-1].parentElement));
+            await buttons.first().focus();
+            for (let i=1;i<grouped.length;i++) {
+                await page.keyboard.press(grouped[i]?'ArrowRight':'Tab');
+                assert(await buttons.nth(i).evaluate(b=>b===document.activeElement));
+            }
+            for (let i=grouped.length-1;i>0;i--) {
+                await page.keyboard.press(grouped[i]?'ArrowLeft':'Shift+Tab');
+                assert(await buttons.nth(i-1).evaluate(b=>b===document.activeElement));
+            }
+        }
+        await page.close();
+    }
+});

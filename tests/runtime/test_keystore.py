@@ -22,8 +22,6 @@ a=web_source.index('static bool is_binary_upload_complete(');body_complete=web_s
 store_adapter='\n#define STORE_OPTS(id,pair,type,opts) '+('create_key(id,pair,type,opts,NULL)' if 'static esp_err_t create_key(' in source else 'ts_keystore_store_key_ex(id,pair,type,opts)')+'\n'
 source=re.sub(r'^#include .*$', '',source,flags=re.M)
 platform=(root/'tests/certificate/stubs/platform.h').read_text()
-platform=platform[:platform.index('typedef void *ts_keypair_t;')]+'\n#endif\n'
-platform=platform.replace('#define TS_CRYPTO_KEY_EC_P256 1','')
 prefix=r'''
 #define _POSIX_C_SOURCE 200809L
 #include "platform.h"

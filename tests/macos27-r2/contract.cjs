@@ -21,7 +21,7 @@ function headDir() {
   return path.join(tmp, 'components/ts_webui/web');
 }
 
-const JS_FILES = ['js/app.js', 'js/api.js', 'js/router.js', 'js/terminal.js', 'js/dragSort.js', 'js/i18n.js'];
+const JS_FILES = ['js/app.js', 'js/api.js', 'js/router.js', 'js/terminal.js', 'js/dragSort.js'];
 
 function walk(node, fn) {
   if (!node || typeof node !== 'object') return;
@@ -78,7 +78,7 @@ function extract(root) {
     for (const m of text.matchAll(/router\.register\(\s*['"]([^'"]+)['"]/g)) inc(res.routes, m[1]);
     for (const m of text.matchAll(/getElementById\(\s*['"`]([^'"`$]+)['"`]\s*\)/g)) inc(res.ids, m[1]);
     for (const m of text.matchAll(/querySelector(?:All)?\(\s*['"`]#([A-Za-z0-9_-]+)/g)) inc(res.ids, m[1]);
-    for (const m of text.matchAll(/\b(?:t|certText|runtimeText|i18n\.t)\(\s*['"`]([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)['"`]/g)) inc(res.i18nUsed, m[1]);
+    for (const m of text.matchAll(/\b(?:t|runtimeText|i18n\.t)\(\s*['"`]([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)['"`]/g)) inc(res.i18nUsed, m[1]);
     for (const m of text.matchAll(/data-i18n(?:-[a-z]+)?="([A-Za-z0-9_.]+)"/g)) inc(res.i18nUsed, m[1]);
   }
   res.zh = loadLang(path.join(root, 'js/lang/zh-CN.js'));

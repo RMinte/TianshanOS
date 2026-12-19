@@ -2,7 +2,7 @@ async (page) => {
     const results = [];
     const origin=page.url().split('/').slice(0,3).join('/');
     const phase=origin.endsWith('18783')?'after':'baseline';
-    const allowed = /^(toggleLanguageMenu|show(?:ServicesModal|MemoryDetailModal|ShutdownSettingsModal|TimezoneModal|WidgetManager|FanCurveModal|FanAutoHelpModal|DhcpClients|UploadDialog|NewFolderDialog|AddSourceModal|ImportSourceModal|SourceVariables|ExportSourceModal|AddRuleModal|ImportRuleModal|ExportRuleModal|AddActionModal|ImportActionModal|ExportActionModal|ImportSshCommandModal|AddCommandModal|GenerateKeyModal|DeployKeyModal|RevokeKeyModal|ImportSshHostModal|CertGenKeyModal|CertCSRModal|CertInstallModal|CertInstallCAModal|CertViewModal|ConfigPackExportCertModal|ConfigPackImportModal|ConfigPackExportModal|ConfigPackListModal)|openLedModal|editRule|editAction)\(/;
+    const allowed = /^(toggleLanguageMenu|show(?:ServicesModal|MemoryDetailModal|ShutdownSettingsModal|TimezoneModal|WidgetManager|FanCurveModal|FanAutoHelpModal|DhcpClients|UploadDialog|NewFolderDialog|AddSourceModal|SourceVariables|AddRuleModal|AddActionModal|AddCommandModal|GenerateKeyModal|DeployKeyModal|RevokeKeyModal)|openLedModal|editRule|editAction)\(/;
     for (const route of ['/', '/network', '/files', '/automation', '/commands', '/security']) {
         await page.setViewportSize({width:1440,height:1000});
         const url = origin+'/?state=populated&lang=zh-CN#'+route;

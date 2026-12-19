@@ -381,7 +381,7 @@ scenarioTests('ssh', [
     {id: 'key.delete.no-answer', setup: onSecurityConfirmed, act: p => p.evaluate(() => deleteKey('lab-key')), device: security({'key/delete': DROP})},
     {id: 'key.export-public.not-found', setup: onSecurity, act: p => p.evaluate(() => exportKey('lab-key')), device: security({'key/export': '{"code":2,"message":"key_not_found"}'})},
     {id: 'key.export-public.invalid-answer', setup: onSecurity, act: p => p.evaluate(() => exportKey('lab-key')), device: security({'key/export': '{"code":0,"data":{}}'})},
-    {id: 'key.export-private.no-answer', setup: onSecurityConfirmed, act: p => p.evaluate(() => exportPrivateKey('lab-key')), device: security({'key/exportPrivate': DROP})},
+    {id: 'key.export-public.no-answer', setup: onSecurity, act: p => p.evaluate(() => exportKey('lab-key')), device: security({'key/export': DROP})},
     {id: 'key.deploy.wrong-password', setup: async p => { await onSecurity(p); await fillDeploy(p); }, act: p => p.evaluate(() => deployKey()), device: security({'ssh/copyid': wireSsh('wire-ssh-auth-failed.json')}), show: {inline: '#deploy-result'}},
     {id: 'key.deploy.timeout', setup: async p => { await onSecurity(p); await fillDeploy(p); }, act: p => p.evaluate(() => deployKey()), device: security({'ssh/copyid': wireSsh('wire-ssh-timeout.json')}), show: {inline: '#deploy-result'}},
     {id: 'key.deploy.host-key-changed', setup: async p => { await onSecurity(p); await fillDeploy(p); }, act: p => p.evaluate(() => deployKey()), device: security({'ssh/copyid': wireSsh('wire-changed-host.json')}), show: {inline: '#deploy-result'}},

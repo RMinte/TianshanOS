@@ -1678,17 +1678,6 @@ function applyProtectionWriteResult(result) {
     return true;
 }
 
-function updateProtectionUI(running, initialized = true) {
-    if (initialized === false) {
-        powerProtectionState.status = 'uninitialized';
-    } else if (typeof running === 'boolean') {
-        powerProtectionState.status = running ? 'on' : 'off';
-    } else {
-        powerProtectionState.status = 'unknown';
-    }
-    renderProtectionSwitchState();
-}
-
 async function runPowerWriteGate(fn) {
     if (powerProtectionState.activeWritePromise || powerProtectionState.writing) {
         return { gated: true, result: undefined };
@@ -5513,15 +5502,6 @@ async function applyFanImport() {
     });
 }
 
-/**
- * 更新曲线预览（风扇选择变化时）
- */
-async function updateFanCurvePreview() {
-    const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase === 'writing') return;
-    drawCurvePreview();
-}
-
 async function serviceAction(name, action) {
     try {
         if (action === 'restart') requireApiSuccess(await api.serviceRestart(name), 'service.restart');
@@ -5671,19 +5651,6 @@ const WIDGET_TYPES = {
         get description() { return t('dataWidget.typeLogDesc'); },
         defaultConfig: { maxLines: 15, color: '#495057', fullWidth: true }
     }
-};
-
-/**
- * 布局选项定义
- */
-const LAYOUT_OPTIONS = {
-    width: [
-        { value: 'auto', get label() { return t('runtimeRepair.automatic'); }, get desc() { return t('dataWidget.layoutAutoDesc'); } },
-        { value: 'small', get label() { return t('dataWidget.layoutSmall'); }, get desc() { return t('dataWidget.layoutSmallDesc'); } },
-        { value: 'medium', get label() { return t('dataWidget.layoutMedium'); }, get desc() { return t('dataWidget.layoutMediumDesc'); } },
-        { value: 'large', get label() { return t('dataWidget.layoutLarge'); }, get desc() { return t('dataWidget.layoutLargeDesc'); } },
-        { value: 'full', get label() { return t('dataWidget.layoutFull'); }, get desc() { return t('dataWidget.layoutFullDesc'); } }
-    ]
 };
 
 /**
@@ -7027,8 +6994,6 @@ async function deleteDataWidget(widgetId) {
 
 // ==================== 快捷操作（手动触发规则） ====================
 
-let _sshExecCircuitBreaker = { failUntil: 0, failCount: 0 };
-
 /**
  * 刷新快捷操作面板
  */
@@ -7608,9 +7573,8 @@ async function applyTimezone() {
 //                         LED 页面
 // =========================================================================
 
-// 存储设备信息和特效列表
+// 存储设备信息
 let ledDevices = {};
-let ledEffects = [];
 
 // LED 取色：h 0–359，s 0–100，V 固定 100%（亮度由亮度条单独控制）
 function hsvToHex(h, s) {
@@ -10046,9 +10010,9 @@ function clearSelection() {
     updateSelectionUI();
 }
 
-function showOperationSummary(key, success, failures, extra = {}) {
-    const message = t(key, {success, fail: failures.length, ...extra});
-    showToast(message, failures.length ? (success ? 'warning' : 'error') : extra.invalid ? 'warning' : 'success', 7000);
+function showOperationSummary(key, success, failures) {
+    const message = t(key, {success, fail: failures.length});
+    showToast(message, failures.length ? (success ? 'warning' : 'error') : 'success', 7000);
     let panel = document.getElementById('operation-summary');
     if (!panel) {
         panel = document.createElement('div');
@@ -10386,8 +10350,6 @@ function formatFileSize(bytes) {
 // 上传相关
 let filesToUpload = [];
 let uploadGeneration = 0;
-const uploadPathVersions = new Map();
-const uploadPendingPaths = new Map();
 
 function showUploadDialog() {
     uploadGeneration++;
@@ -10458,45 +10420,26 @@ async function uploadFiles() {
     const files = [...filesToUpload];
     const items = [...list.querySelectorAll('.upload-item')];
     const failures = [];
-    let success = 0, invalid = 0;
-    // Invalidate every old entry before starting the first request.
-    for (const row of items) while (row.children.length > 3) row.children[3].remove();
-    const versions = files.map(file => {
-        const path = destination + '/' + file.name;
-        const version = {contended: false};
-        uploadPathVersions.set(path, version);
-        return version;
-    });
+    let success = 0;
     for (const [index, file] of files.entries()) {
         const path = destination + '/' + file.name;
         const row = items[index];
         const current = () => generation === uploadGeneration &&
-            document.getElementById('upload-list') === list && [...list.children].includes(row) &&
-            uploadPathVersions.get(path) === versions[index];
+            document.getElementById('upload-list') === list && [...list.children].includes(row);
         const state = row?.children[1];
         if (current() && state) state.textContent = t('files.uploading');
-        const pending = uploadPendingPaths.get(path) || new Set();
-        if (pending.size) {
-            versions[index].contended = true;
-            for (const version of pending) version.contended = true;
-        }
-        pending.add(versions[index]); uploadPendingPaths.set(path, pending);
         try {
             await api.fileUpload(path, file);
             success++;
-            if (!current()) continue;
-            if (state) state.textContent = t('promptRepair.uploaded');
+            if (current() && state) state.textContent = t('promptRepair.uploaded');
         } catch (error) {
             const message = failureText({ op: 'file.upload', error, endpoint: 'storage.upload', write: true });
             failures.push({path, message});
             if (current() && state) state.textContent = message;
-        } finally {
-            pending.delete(versions[index]);
-            if (!pending.size) uploadPendingPaths.delete(path);
         }
     }
     if (generation !== uploadGeneration) return {success, failures};
-    const summary = showOperationSummary('promptRepair.uploadSummary', success, failures, {invalid});
+    const summary = showOperationSummary('promptRepair.uploadSummary', success, failures);
     // Refresh is a separate read: its failure must never change confirmed upload results.
     if (success && pageCurrent() && document.getElementById('page-content') === page && currentFilePath === destination && document.getElementById('file-list')) {
         const refreshed = await refreshFilesPage();
@@ -10606,66 +10549,6 @@ async function deleteFile(path) {
         reportFailure({ op: 'file.delete', error: e, write: true });
     }
 }
-
-// =========================================================================
-//                         配置页面
-// =========================================================================
-
-// 模块描述信息
-const CONFIG_MODULE_INFO = {
-    net: { get name() { return t('nav.network'); }, icon: 'ri-global-line', get description() { return t('configPage.moduleNetDesc'); } },
-    dhcp: { name: 'DHCP', icon: 'ri-router-line', get description() { return t('configPage.moduleDhcpDesc'); } },
-    wifi: { name: 'WiFi', icon: 'ri-wifi-line', get description() { return t('configPage.moduleWifiDesc'); } },
-    led: { name: 'LED', icon: 'ri-lightbulb-line', get description() { return t('configPage.moduleLedDesc'); } },
-    fan: { get name() { return t('automation.fan'); }, icon: 'ri-tornado-line', get description() { return t('configPage.moduleFanDesc'); } },
-    device: { get name() { return t('common.devices'); }, icon: 'ri-computer-line', get description() { return t('configPage.moduleDeviceDesc'); } },
-    system: { get name() { return t('nav.system'); }, icon: 'ri-settings-line', get description() { return t('configPage.moduleSystemDesc'); } }
-};
-
-// 配置项的用户友好描述
-const CONFIG_KEY_LABELS = {
-    // net
-    'eth.enabled': { get label() { return t('configPage.ethEnabled'); }, type: 'bool' },
-    'eth.dhcp': { get label() { return t('network.dhcpClients'); }, type: 'bool' },
-    'eth.ip': { get label() { return t('system.ipAddress'); }, type: 'ip' },
-    'eth.netmask': { get label() { return t('network.subnetMask'); }, type: 'ip' },
-    'eth.gateway': { get label() { return t('network.gateway'); }, type: 'ip' },
-    'hostname': { get label() { return t('network.hostname'); }, type: 'string' },
-    // dhcp
-    'enabled': { get label() { return t('common.enable'); }, type: 'bool' },
-    'start_ip': { get label() { return t('configPage.startIp'); }, type: 'ip' },
-    'end_ip': { get label() { return t('configPage.endIp'); }, type: 'ip' },
-    'lease_time': { get label() { return t('configPage.leaseTime'); }, type: 'number' },
-    // wifi
-    'mode': { get label() { return t('network.mode'); }, type: 'select', options: ['off', 'ap', 'sta', 'apsta'] },
-    'ap.ssid': { label: 'AP SSID', type: 'string' },
-    'ap.password': { get label() { return t('configPage.apPassword'); }, type: 'password' },
-    'ap.channel': { get label() { return t('configPage.apChannel'); }, type: 'number', min: 1, max: 13 },
-    'ap.max_conn': { get label() { return t('network.maxConnections'); }, type: 'number', min: 1, max: 10 },
-    'ap.hidden': { get label() { return t('networkPage.hideSSID'); }, type: 'bool' },
-    // led
-    'brightness': { get label() { return t('led.brightness'); }, type: 'number', min: 0, max: 255 },
-    'effect_speed': { get label() { return t('configPage.effectSpeed'); }, type: 'number', min: 1, max: 100 },
-    'power_on_effect': { get label() { return t('configPage.powerOnEffect'); }, type: 'string' },
-    'idle_effect': { get label() { return t('configPage.idleEffect'); }, type: 'string' },
-    // fan
-    'min_duty': { get label() { return t('configPage.minDuty'); }, type: 'number', min: 0, max: 100 },
-    'max_duty': { get label() { return t('configPage.maxDuty'); }, type: 'number', min: 0, max: 100 },
-    'target_temp': { get label() { return t('configPage.targetTemp'); }, type: 'number', min: 20, max: 80 },
-    // device
-    'agx.auto_power_on': { get label() { return t('configPage.agxAutoPowerOn'); }, type: 'bool' },
-    'agx.power_on_delay': { get label() { return t('configPage.powerOnDelay'); }, type: 'number' },
-    'agx.force_off_timeout': { get label() { return t('configPage.forceOffTimeout'); }, type: 'number' },
-    'monitor.enabled': { get label() { return t('configPage.monitorEnabled'); }, type: 'bool' },
-    'monitor.interval': { get label() { return t('configPage.monitorInterval'); }, type: 'number' },
-    // system
-    'timezone': { get label() { return t('common.timezone'); }, type: 'string' },
-    'log_level': { get label() { return t('configPage.logLevel'); }, type: 'select', options: ['none', 'error', 'warn', 'info', 'debug', 'verbose'] },
-    'console.enabled': { get label() { return t('configPage.consoleEnabled'); }, type: 'bool' },
-    'console.baudrate': { get label() { return t('configPage.baudrate'); }, type: 'select', options: [9600, 115200, 460800, 921600] },
-    'webui.enabled': { get label() { return t('configPage.webuiEnabled'); }, type: 'bool' },
-    'webui.port': { get label() { return t('configPage.webuiPort'); }, type: 'number', min: 1, max: 65535 }
-};
 
 // =========================================================================
 //                         指令页面
@@ -13794,9 +13677,9 @@ async function doRevokeFromHost() {
         } else if (result.data?.found === false) {
             box.className = 'result-box';box.textContent = t('securityPage.keyNotFoundOnServer');
             button.textContent = configText('deleteLocalHost');button.onclick = openDelete;
-        } else packBox(box, {op: 'key.revoke', params, result, endpoint: 'ssh.revoke'});
+        } else showKeyFailure(box, {op: 'key.revoke', params, result, endpoint: 'ssh.revoke'});
     } catch (error) {
-        if (context.current()) packBox(box, {op: 'key.revoke', params, error, endpoint: 'ssh.revoke', write: true});
+        if (context.current()) showKeyFailure(box, {op: 'key.revoke', params, error, endpoint: 'ssh.revoke', write: true});
     } finally {context.busy = false;if (context.current()) button.disabled = false;}
 }
 
@@ -13900,24 +13783,6 @@ async function exportKey(id) {
     }
 }
 
-async function exportPrivateKey(id) {
-    // 安全确认
-    if (!await confirmAction(typeof t === 'function' ? t('ui.confirmExportPrivateKey', { id }) : `安全警告\n\n您正在导出私钥 "${id}"。\n\n私钥是高度敏感的安全凭证，请确保：\n• 不要在公共网络传输\n• 不要分享给他人\n• 安全存储在本地\n\n确定要继续吗？`, { primary: t('ui.exportAnyway'), tone: 'danger' })) {
-        return;
-    }
-    
-    try {
-        const result = await api.keyExportPrivate(id);
-        if (result.data?.private_key) {
-            showPrivkeyModal(id, result.data.private_key, result.data.type, result.data.comment);
-        } else {
-            reportFailure({ op: 'key.exportPrivate', params: { name: id }, result, token: result.code === 0 ? 'invalid_response' : undefined, endpoint: 'key.exportPrivate', write: false });
-        }
-    } catch (e) {
-        reportFailure({ op: 'key.exportPrivate', params: { name: id }, error: e, endpoint: 'key.exportPrivate', write: false });
-    }
-}
-
 function showPubkeyModal(id, pubkey, type, comment) {
     // 创建临时弹窗
     let modal = document.getElementById('pubkey-modal');
@@ -13937,28 +13802,6 @@ function showPubkeyModal(id, pubkey, type, comment) {
 
 function closePubkeyModal() {
     const modal = document.getElementById('pubkey-modal');
-    if (modal) modal.classList.add('hidden');
-}
-
-function showPrivkeyModal(id, privkey, type, comment) {
-    // 创建临时弹窗
-    let modal = document.getElementById('privkey-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'privkey-modal';
-        modal.className = 'modal';
-        document.body.appendChild(modal);
-    }
-    
-    modal.innerHTML = sheet(560, `${t('securityPage.privkeyExport')} - ${escapeHtml(id)}`,
-        `<div class="warnrow" style="margin:0 0 10px"><svg class="i"><use href="#ri-alert-line"/></svg><span><strong>${t('securityPage.securityWarning')}</strong>: ${t('securityPage.privkeyWarning')}</span></div><div class="t-note" style="margin-bottom:10px">${t('securityPage.keyTypeLabel')}: ${escapeHtml(type)}${comment ? ' | ' + t('securityPage.commentLabel') + ': ' + escapeHtml(comment) : ''}</div><textarea class="field mono" id="privkey-content" readonly style="height:200px" title="${escapeHtml(t('securityPage.privkeyHint', {id}))}">${escapeHtml(privkey)}</textarea>`,
-        `<button class="btn lg" onclick="copyPrivkey()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('common.copyToClipboard')}</button><button class="btn lg" onclick="${configurationHandler('downloadPrivkey', id)}"><svg class="i"><use href="#ri-download-line"/></svg>${t('files.downloadFile')}</button><button class="btn lg primary" onclick="closePrivkeyModal()">${t('common.close')}</button>`);
-    
-    modal.classList.remove('hidden');
-}
-
-function closePrivkeyModal() {
-    const modal = document.getElementById('privkey-modal');
     if (modal) modal.classList.add('hidden');
 }
 
@@ -13986,33 +13829,6 @@ function downloadPubkey(id) {
         a.click();
         document.body.removeChild(a);
         showToast(typeof t === 'function' ? t('toast.downloadedPublicKey', { id }) : `已下载 ${id}.pub`, 'success');
-    }
-}
-
-async function copyPrivkey() {
-    const textarea = document.getElementById('privkey-content');
-    if (textarea) {
-        try {
-            await copyTextToClipboard(textarea.value);
-            showToast((typeof t === 'function' ? t('toast.copied') : '已复制到剪贴板'), 'success');
-        } catch (e) {
-            reportCopyFailure(e);
-        }
-    }
-}
-
-function downloadPrivkey(id) {
-    const textarea = document.getElementById('privkey-content');
-    if (textarea) {
-        // 使用 Data URL 避免 HTTP 安全警告
-        const dataUrl = 'data:text/plain;charset=utf-8,' + encodeURIComponent(textarea.value);
-        const a = document.createElement('a');
-        a.href = dataUrl;
-        a.download = id;  // 私钥文件不带扩展名
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        showToast(typeof t === 'function' ? t('toast.downloadedPrivateKey', { id }) : `已下载 ${id}`, 'success');
     }
 }
 
@@ -14075,7 +13891,7 @@ async function deployKey() {
         if(!refreshed){box.appendChild(document.createTextNode('\n'+t('promptRepair.deployedHostsRefreshFailed')));tone='warning';}
         box.classList.add(tone);showToast(registered?summary:box.innerText,tone,6000);
     } catch(error){
-        if(context.current())packBox(box,{op:'key.deploy',params:{host:`${user}@${host}:${port}`,key:keyId,user,port},error,endpoint:'ssh.copyid',write:true});
+        if(context.current())showKeyFailure(box,{op:'key.deploy',params:{host:`${user}@${host}:${port}`,key:keyId,user,port},error,endpoint:'ssh.copyid',write:true});
     } finally {
         context.busy=false;if(context.current())button.disabled=context.remoteDeployed||!context.version;
     }
@@ -14140,10 +13956,10 @@ async function revokeKey() {
             resultBox.classList.add('warning');
             showToast((typeof t === 'function' ? t('toast.publicKeyNotFound') : '公钥未找到'), 'warning');
         } else {
-            packBox(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: revokeKeyId, user, port }, token: 'invalid_response', endpoint: 'ssh.revoke' });
+            showKeyFailure(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: revokeKeyId, user, port }, token: 'invalid_response', endpoint: 'ssh.revoke' });
         }
     } catch (e) {
-        packBox(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: currentRevokeKeyId, user, port }, error: e, endpoint: 'ssh.revoke', write: true });
+        showKeyFailure(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: currentRevokeKeyId, user, port }, error: e, endpoint: 'ssh.revoke', write: true });
     } finally {
         revokeBtn.disabled = false;
     }
@@ -14950,8 +14766,7 @@ function toggleNoteDetails(link) {
     return false;   // the link is only a button
 }
 
-// A failure inside the result box of a dialog (config pack export / verification / import, deploying a key ...).
-function packBox(box, spec) {
+function showKeyFailure(box, spec) {
     const failure = describeFailure(spec);
     box.classList.remove('hidden', 'success', 'warning', 'error');
     box.classList.add('result-box', 'error');
@@ -15341,15 +15156,10 @@ window.hideRevokeHostModal = hideRevokeHostModal;
 window.doRevokeFromHost = doRevokeFromHost;
 window.deleteKey = deleteKey;
 window.exportKey = exportKey;
-window.exportPrivateKey = exportPrivateKey;
 window.showPubkeyModal = showPubkeyModal;
 window.closePubkeyModal = closePubkeyModal;
 window.copyPubkey = copyPubkey;
 window.downloadPubkey = downloadPubkey;
-window.showPrivkeyModal = showPrivkeyModal;
-window.closePrivkeyModal = closePrivkeyModal;
-window.copyPrivkey = copyPrivkey;
-window.downloadPrivkey = downloadPrivkey;
 window.showGenerateKeyModal = showGenerateKeyModal;
 window.hideGenerateKeyModal = hideGenerateKeyModal;
 window.generateKey = generateKey;
@@ -16826,17 +16636,6 @@ window.saveOtaServer = saveOtaServer;
 window.checkForUpdates = checkForUpdates;
 window.upgradeFromServer = upgradeFromServer;
 window.upgradeViaProxy = upgradeViaProxy;
-
-// =========================================================================
-//                         日志页面
-// =========================================================================
-
-let logRefreshInterval = null;
-let logAutoScroll = true;
-let logLastTimestamp = 0;
-let logWsConnected = false;
-// =========================================================================
-// 日志页面已废弃 - 功能已整合到终端页面的日志模态框
 
 // =========================================================================
 //                         内存详情模态框

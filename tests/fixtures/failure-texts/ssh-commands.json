@@ -190,29 +190,5 @@
       "text": "Failed to read the host list: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.",
       "details": null
     }
-  },
-  "pack.export-command.not-allowed": {
-    "zh-CN": {
-      "type": "inline",
-      "text": "导出“restart”（SSH 指令）失败：这台设备不是开发者设备，没有导出配置包的权限。请在开发者设备上导出配置包。",
-      "details": "原因代号：pack_not_allowed\n接口：ssh.commands.export\n原始信息：Permission denied (not a developer device)\n时间：<time>"
-    },
-    "en-US": {
-      "type": "inline",
-      "text": "Failed to export “restart” (SSH command): this device is not a developer device and may not export config packs. Export the config pack on a developer device.",
-      "details": "Reason code: pack_not_allowed\nAPI: ssh.commands.export\nOriginal text: Permission denied (not a developer device)\nTime: <time>"
-    }
-  },
-  "pack.export-host.cert-unavailable": {
-    "zh-CN": {
-      "type": "inline",
-      "text": "导出“root@192.0.2.8”（SSH 主机）失败：设备证书不可用。请先到「安全」页检查设备证书。",
-      "details": "原因代号：device_cert_unavailable\n接口：ssh.hosts.export\n原始信息：ESP_FAIL\n时间：<time>"
-    },
-    "en-US": {
-      "type": "inline",
-      "text": "Failed to export “root@192.0.2.8” (SSH host): the device certificate is not available. Check the device certificate on the Security page first.",
-      "details": "Reason code: device_cert_unavailable\nAPI: ssh.hosts.export\nOriginal text: ESP_FAIL\nTime: <time>"
-    }
   }
 }

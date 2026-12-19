@@ -510,7 +510,6 @@ class TianShanAPI {
     async getSystemInfo() { return this.call('system.info', null, 'GET'); }
     async getMemoryInfo() { return this.call('system.memory', null, 'GET'); }
     async getMemoryDetail() { return this.call('system.memory_detail', null, 'GET'); }
-    async getTasks() { return this.call('system.tasks', null, 'GET'); }
     async reboot(delay = 0) { return this.call('system.reboot', { delay }, 'POST'); }
 
     // =====================================================================
@@ -519,9 +518,7 @@ class TianShanAPI {
 
     async timeInfo() { return this.call('time.info', null, 'GET'); }
     async timeSync(timestampMs) { return this.call('time.sync', { timestamp_ms: timestampMs }, 'POST'); }
-    async timeSetNtp(server, index = 0) { return this.call('time.set_ntp', { server, index }, 'POST'); }
     async timeSetTimezone(timezone) { return this.call('time.set_timezone', { timezone }, 'POST'); }
-    async timeForceSync() { return this.call('time.force_sync', null, 'POST'); }
 
     // =====================================================================
     //                         配置 API (config.*)
@@ -530,23 +527,11 @@ class TianShanAPI {
     // 基础配置
     async configGet(key) { return this.call('config.get', { key }, 'GET'); }
     async configSet(key, value, persist = false) { return this.call('config.set', { key, value, persist }, 'POST'); }
-    async configDelete(key) { return this.call('config.delete', { key }, 'POST'); }
-    async configList(prefix = '') { return this.call('config.list', prefix ? { prefix } : null, 'GET'); }
-    async configSave() { return this.call('config.save', null, 'POST'); }
-
-    // 模块化配置
-    async configModuleList() { return this.call('config.module.list', null, 'GET'); }
-    async configModuleShow(module) { return this.call('config.module.show', { module }, 'GET'); }
-    async configModuleSet(module, key, value) { return this.call('config.module.set', { module, key, value }, 'POST'); }
-    async configModuleSave(module = null) { return this.call('config.module.save', module ? { module } : null, 'POST'); }
-    async configModuleReset(module, persist = true) { return this.call('config.module.reset', { module, persist }, 'POST'); }
-
     // =====================================================================
     //                         服务 API (service.*)
     // =====================================================================
 
     async serviceList() { return this.call('service.list', null, 'GET'); }
-    async serviceStatus(name) { return this.call('service.status', { name }, 'GET'); }
     async serviceStart(name) { return this.call('service.start', { name }, 'POST'); }
     async serviceStop(name) { return this.call('service.stop', { name }, 'POST'); }
     async serviceRestart(name) { return this.call('service.restart', { name }, 'POST'); }
@@ -558,27 +543,13 @@ class TianShanAPI {
     async ledList() { return this.call('led.list', null, 'GET'); }
     async ledBrightness(device, brightness) { return this.call('led.brightness', { device, brightness }, 'POST'); }
     async ledClear(device) { return this.call('led.clear', { device }, 'POST'); }
-    async ledSet(device, index, color) { return this.call('led.set', { device, index, color }, 'POST'); }
     async ledFill(device, color) { return this.call('led.fill', { device, color }, 'POST'); }
-    async ledEffectList(device = null) { return this.call('led.effect.list', device ? { device } : null, 'GET'); }
     async ledEffectStart(device, effect, params = {}) { return this.call('led.effect.start', { device, effect, ...params }, 'POST'); }
     async ledEffectStop(device) { return this.call('led.effect.stop', { device }, 'POST'); }
-    async ledColorParse(color) { return this.call('led.color.parse', { color }, 'GET'); }
-    async ledFilterList() { return this.call('led.filter.list', null, 'GET'); }
-    async ledFilterStart(device, filter, speed = 50) { return this.call('led.filter.start', { device, filter, speed }, 'POST'); }
-    async ledFilterStop(device) { return this.call('led.filter.stop', { device }, 'POST'); }
-    async ledSave(device) { return this.call('led.save', { device }, 'POST'); }
-
-    // Matrix-specific LED APIs
-    async ledImage(path, device = 'matrix', center = 'image') { return this.call('led.image', { device, path, center }, 'POST'); }
-    async ledQrcode(text, options = {}) { return this.call('led.qrcode', { device: 'matrix', text, ...options }, 'POST'); }
-    async ledText(text, options = {}) { return this.call('led.text', { device: 'matrix', text, ...options }, 'POST'); }
-    async ledTextStop(device = 'matrix') { return this.call('led.text.stop', { device }, 'POST'); }
 
     // Color Correction APIs
     async ledColorCorrectionGet() { return this.call('led.color_correction.get', null, 'GET'); }
     async ledColorCorrectionSet(config) { return this.call('led.color_correction.set', config, 'POST'); }
-    async ledColorCorrectionReset() { return this.call('led.color_correction.reset', null, 'POST'); }
     async ledColorCorrectionExport() { return this.call('led.color_correction.export', null, 'POST'); }
     async ledColorCorrectionImport() { return this.call('led.color_correction.import', null, 'POST'); }
 
@@ -604,9 +575,6 @@ class TianShanAPI {
     }
     async wifiApStations() { return this.call('network.wifi.ap.stations', null, 'GET'); }
 
-    // 以太网
-    async ethStatus() { return this.call('network.eth.status', null, 'GET'); }
-
     // 主机名
     async hostname(name = null) {
         return name ? this.call('network.hostname', { hostname: name }, 'POST') : this.call('network.hostname', null, 'POST');
@@ -615,8 +583,6 @@ class TianShanAPI {
     // DHCP 服务器
     async dhcpStatus(iface = null) { return this.call('dhcp.status', iface ? { interface: iface } : null, 'GET'); }
     async dhcpClients(iface = null) { return this.call('dhcp.clients', iface ? { interface: iface } : null, 'GET'); }
-    async dhcpStart(iface = 'ap') { return this.call('dhcp.start', { interface: iface }, 'POST'); }
-    async dhcpStop(iface = 'ap') { return this.call('dhcp.stop', { interface: iface }, 'POST'); }
 
     // NAT 网关
     async natStatus() { return this.call('nat.status', null, 'GET'); }
@@ -625,38 +591,29 @@ class TianShanAPI {
     async natSave() { return this.call('nat.save', null, 'POST'); }
 
     // =====================================================================
-    //                         设备 API (device.*, monitor.*, fan.*)
+    //                         风扇 API (fan.*)
     // =====================================================================
 
-    async deviceStatus(name = null) { return this.call('device.status', name ? { name } : null, 'GET'); }
-    async devicePower(name, on) { return this.call('device.power', { name, on }, 'POST'); }
-    async deviceReset(name) { return this.call('device.reset', { name }, 'POST'); }
-    async agxStatus() { return this.call('monitor.status', null, 'GET'); }
-    async agxData() { return this.call('monitor.data', null, 'GET'); }
     async fanStatus(id = null) { return this.call('fan.status', id !== null ? { id } : null, 'GET'); }
     async fanSet(id, duty) { return this.call('fan.set', { id, duty }, 'POST'); }
-    async fanMode(id, mode) { return this.call('fan.mode', { id, mode }, 'POST'); }
 
     // =====================================================================
     //                         电源 API (power.*)
     // =====================================================================
 
     async powerStatus() { return this.call('power.status', null, 'GET'); }
-    async powerVoltage(channel = null) { return this.call('power.voltage', channel !== null ? { channel } : null, 'GET'); }
-    async powerStats() { return this.call('power.stats', null, 'GET'); }
     async powerProtectionStatus() { return this.call('power.protection.status', null, 'GET'); }
     async powerProtectionSet(config) { return this.call('power.protection.set', config, 'POST'); }
     async powerProtectionConfig() { return this.call('power.protection.config', null, 'GET'); }
 
     // =====================================================================
-    //                         存储/GPIO/温度 API
+    //                         存储 API
     // =====================================================================
 
     async storageStatus() { return this.call('storage.status', null, 'GET'); }
     async storageMount() { return this.call('storage.mount', null, 'POST'); }
     async storageUnmount() { return this.call('storage.unmount', null, 'POST'); }
     async storageList(path = '/sdcard') { return this.call('storage.list', { path }, 'POST'); }
-    async storageRead(path) { return this.call('storage.read', { path }, 'POST'); }
     async storageDelete(path) { return this.call('storage.delete', { path }, 'POST'); }
     async storageMkdir(path) { return this.call('storage.mkdir', { path }, 'POST'); }
     async storageRename(from, to) { return this.call('storage.rename', { from, to }, 'POST'); }
@@ -699,12 +656,8 @@ class TianShanAPI {
         return json;
     }
 
-    async gpioList() { return this.call('gpio.list', null, 'GET'); }
-    async gpioInfo(pin) { return this.call('gpio.info', { pin }, 'GET'); }
-    async tempStatus() { return this.call('temp.status', null, 'GET'); }
-
     // =====================================================================
-    //                         SSH/SFTP API
+    //                         SSH API
     // =====================================================================
 
     // SSH 测试连接 - 支持密码或密钥认证
@@ -763,8 +716,6 @@ class TianShanAPI {
             accept_changed: options.accept_changed ?? false
         }, 'POST');
     }
-    async sshKeygen(id, type = 'ecdsa', comment = '') { return this.call('ssh.keygen', { id, type, comment }, 'POST'); }
-    async sftpLs(host, user, password, path, port = 22) { return this.call('sftp.ls', { host, user, password, path, port }, 'POST'); }
 
     // =====================================================================
     //                         Key Management API
@@ -780,18 +731,12 @@ class TianShanAPI {
     }
     async keyDelete(id) { return this.call('key.delete', { id }, 'POST'); }
     async keyExport(id) { return this.call('key.export', { id }, 'GET'); }
-    async keyExportPrivate(id) { return this.call('key.exportPrivate', { id }, 'POST'); }
 
     // =====================================================================
     //                         Known Hosts API
     // =====================================================================
 
-    async hostsList() { return this.call('hosts.list', null, 'GET'); }
-    async hostsInfo(host, port = 22) { return this.call('hosts.info', { host, port }, 'GET'); }
-    async hostsRemove(host, port = 22) { return this.call('hosts.remove', { host, port }, 'POST'); }
     async hostsUpdate(host, port = 22) { return this.call('hosts.update', { host, port }, 'POST'); }
-    async hostsClear() { return this.call('hosts.clear', {}, 'POST'); }
-
 }
 
 // =========================================================================

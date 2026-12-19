@@ -371,22 +371,6 @@ esp_err_t ts_keystore_import_from_file(const char *id,
 esp_err_t ts_keystore_export_public_key_to_file(const char *id, const char *path);
 
 /**
- * @brief Export a key to file (DEPRECATED)
- * 
- * @deprecated Use ts_keystore_export_public_key_to_file() instead.
- *             This function now only exports the public key for security.
- * 
- * @param[in] id    Key identifier
- * @param[in] path  Path for public key file
- * 
- * @return
- *      - ESP_OK on success
- *      - ESP_ERR_NOT_FOUND if key doesn't exist
- */
-__attribute__((deprecated("Use ts_keystore_export_public_key_to_file() instead")))
-esp_err_t ts_keystore_export_to_file(const char *id, const char *path);
-
-/**
  * @brief Generate a new key pair and store it
  * 
  * Generates a new key pair and stores it in the keystore.
