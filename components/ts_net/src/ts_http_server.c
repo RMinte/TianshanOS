@@ -6,7 +6,9 @@
  */
 
 #include "ts_http_server.h"
+#include "ts_https_server.h"
 #include "esp_attr.h"
+#include "esp_https_server.h"
 #include "ts_core.h"  /* TS_MALLOC_PSRAM */
 #include "ts_log.h"
 #include "ts_storage.h"
@@ -109,7 +111,7 @@ esp_err_t ts_http_server_start(void)
     config.task_caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
     
     httpd_handle_t started = NULL;
-    esp_err_t ret = httpd_start(&started, &config);
+    esp_err_t ret = ts_web_listener_start(&started, &config);
     if (ret == ESP_OK) {
         s_server = started;
         TS_LOGI(TAG, "HTTP server started on port %u", config.server_port);
@@ -124,6 +126,7 @@ esp_err_t ts_http_server_admit_ws(httpd_req_t *req, unsigned client_limit)
     size_t count = TS_HTTP_MAX_CLIENTS;
     unsigned upgraded = 0;
     unsigned limit = client_limit < TS_HTTP_MAX_WS_CLIENTS ? client_limit : TS_HTTP_MAX_WS_CLIENTS;
+    if (ts_web_is_secure(req->handle) && limit > 2) limit = 2;
     if (httpd_get_client_list(req->handle, &count, fds) != ESP_OK) return ESP_FAIL;
     for (size_t i = 0; i < count; ++i)
         upgraded += httpd_ws_get_fd_info(req->handle, fds[i]) == HTTPD_WS_CLIENT_WEBSOCKET;
@@ -150,7 +153,7 @@ esp_err_t ts_http_server_stop(void)
     ret = s_before_stop ? s_before_stop(s_server) : ESP_OK;
     if (ret != ESP_OK) goto done;
     httpd_handle_t stopped = s_server;
-    ret = httpd_stop(stopped);
+    ret = ts_web_is_secure(stopped) ? httpd_ssl_stop(stopped) : httpd_stop(stopped);
     if (ret != ESP_OK) goto done;
     if (s_after_stop) s_after_stop(stopped);
     s_server = NULL;
@@ -309,13 +312,6 @@ esp_err_t ts_http_server_register_route(const ts_http_route_t *route)
     }
     
     return ESP_OK;
-}
-
-esp_err_t ts_http_server_sync_routes_to_https(void)
-{
-    // HTTPS 功能未实现
-    TS_LOGW(TAG, "HTTPS server not available");
-    return ESP_ERR_NOT_SUPPORTED;
 }
 
 esp_err_t ts_http_server_unregister_route(const char *uri, ts_http_method_t method)

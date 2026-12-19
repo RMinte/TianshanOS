@@ -5,6 +5,7 @@
 
 #include "ts_webui.h"
 #include "ts_http_server.h"
+#include "ts_https_server.h"
 #include "ts_api.h"
 #include "ts_fan_overlay.h"
 #include "ts_security.h"
@@ -723,6 +724,12 @@ static esp_err_t ota_www_upload_handler(ts_http_request_t *req, void *user_data)
     return ota_upload_reply(req, false);
 }
 
+static esp_err_t restart_listener(void)
+{
+    esp_err_t err = ts_webui_stop();
+    return err == ESP_OK ? ts_webui_start() : err;
+}
+
 esp_err_t ts_webui_api_init(void)
 {
     TS_LOGI(TAG, "Initializing API routes");
@@ -737,7 +744,7 @@ esp_err_t ts_webui_api_init(void)
         .requires_auth = false,
         .user_data = NULL
     };
-    ts_http_server_register_route(&login);
+    if (ts_http_server_register_route(&login) != ESP_OK) return ESP_FAIL;
     
     ts_http_route_t logout = {
         .uri = API_PREFIX "/auth/logout",
@@ -746,7 +753,7 @@ esp_err_t ts_webui_api_init(void)
         .requires_auth = true,
         .user_data = NULL
     };
-    ts_http_server_register_route(&logout);
+    if (ts_http_server_register_route(&logout) != ESP_OK) return ESP_FAIL;
     
     // File download route (must be registered BEFORE generic handler)
     ts_http_route_t file_download = {
@@ -757,7 +764,7 @@ esp_err_t ts_webui_api_init(void)
         .required_level = TS_PERM_READ,
         .user_data = NULL
     };
-    ts_http_server_register_route(&file_download);
+    if (ts_http_server_register_route(&file_download) != ESP_OK) return ESP_FAIL;
     
     // File upload route
     ts_http_route_t file_upload = {
@@ -770,7 +777,7 @@ esp_err_t ts_webui_api_init(void)
         .required_level = TS_PERM_ADMIN,
         .user_data = NULL
     };
-    ts_http_server_register_route(&file_upload);
+    if (ts_http_server_register_route(&file_upload) != ESP_OK) return ESP_FAIL;
     
     // OTA firmware upload route (Browser Proxy Upgrade)
     ts_http_route_t ota_firmware = {
@@ -783,7 +790,7 @@ esp_err_t ts_webui_api_init(void)
         .required_level = TS_PERM_ADMIN,
         .user_data = NULL
     };
-    ts_http_server_register_route(&ota_firmware);
+    if (ts_http_server_register_route(&ota_firmware) != ESP_OK) return ESP_FAIL;
     
     // WWW partition upload route
     ts_http_route_t ota_www = {
@@ -796,8 +803,20 @@ esp_err_t ts_webui_api_init(void)
         .required_level = TS_PERM_ADMIN,
         .user_data = NULL
     };
-    ts_http_server_register_route(&ota_www);
-    
+    if (ts_http_server_register_route(&ota_www) != ESP_OK) return ESP_FAIL;
+
+    const ts_http_route_t security[] = {
+        {.uri=API_PREFIX "/security/https", .method=TS_HTTP_GET, .requires_auth=true,
+         .required_level=TS_PERM_ADMIN, .handler=ts_web_tls_status},
+        {.uri=API_PREFIX "/security/https", .method=TS_HTTP_POST, .requires_auth=true,
+         .required_level=TS_PERM_ADMIN, .max_body_bytes=12288, .handler=ts_web_tls_configure,
+         .user_data=(void *)restart_listener},
+    };
+    for (size_t i=0; i<sizeof(security)/sizeof(security[0]); ++i) {
+        esp_err_t err=ts_http_server_register_route(&security[i]);
+        if (err!=ESP_OK) return err;
+    }
+
     // Generic API handler for all other routes
     size_t generic_body_limit=1024U*1024U;
     ts_http_method_t methods[] = {TS_HTTP_GET, TS_HTTP_POST, TS_HTTP_PUT, TS_HTTP_DELETE};
@@ -814,6 +833,7 @@ esp_err_t ts_webui_api_init(void)
             .user_data = NULL
         };
         esp_err_t ret = ts_http_server_register_route(&route);
+        if (ret != ESP_OK) return ret;
         TS_LOGD(TAG, "Register API %s handler: %s", method_names[i], esp_err_to_name(ret));
     }
     
@@ -825,7 +845,7 @@ esp_err_t ts_webui_api_init(void)
         .requires_auth = false,
         .user_data = NULL
     };
-    ts_http_server_register_route(&options);
+    if (ts_http_server_register_route(&options) != ESP_OK) return ESP_FAIL;
     
     TS_LOGI(TAG, "API routes registered");
     return ESP_OK;

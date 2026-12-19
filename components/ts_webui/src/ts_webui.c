@@ -115,6 +115,8 @@ esp_err_t ts_webui_start(void)
     ret = ts_webui_api_init();
     if (ret != ESP_OK) {
         TS_LOGW(TAG, "API init failed");
+        ts_http_server_stop();
+        return ret;
     }
     
 #ifdef CONFIG_TS_WEBUI_WS_ENABLE
@@ -135,7 +137,8 @@ esp_err_t ts_webui_start(void)
         .user_data = NULL,
         .requires_auth = false
     };
-    ts_http_server_register_route(&static_route);
+    ret = ts_http_server_register_route(&static_route);
+    if (ret != ESP_OK) { ts_http_server_stop(); return ret; }
     
     s_running = true;
     TS_LOGI(TAG, "WebUI started");

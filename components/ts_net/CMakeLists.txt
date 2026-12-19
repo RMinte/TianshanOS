@@ -30,6 +30,7 @@ idf_component_register(
     PRIV_REQUIRES
         driver
         esp_event
+        nvs_flash
         esp_timer
         nvs_flash
 )
