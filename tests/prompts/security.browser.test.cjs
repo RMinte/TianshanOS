@@ -4,7 +4,7 @@ const { chromium } = require('playwright');
 const { startFixture, pageUrl } = require('../macos27-r2/lib.cjs');
 
 test('Security page keeps host keys, operations, login and delivery separate', async t => {
-    const fx = await startFixture('components/ts_webui/web');
+    const fx = await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
     t.after(() => fx.stop());
     const browser = await chromium.launch({channel:'chrome'});
     t.after(() => browser.close());
@@ -23,8 +23,8 @@ test('Security page keeps host keys, operations, login and delivery separate', a
         const path = url.pathname.replace('/api/v1/', '');
         let data;
         if (path === 'license/status') {
-            data = {result:'TS_LIC_OK',vault_active:licensed,binding_code:'TEST',
-                identity:{status:'registered',model_no:'RM-01',sn:'TEST'},features:licensed?[{id:'vault.1',state:'active'}]:[]};
+            data = {result:'TS_LIC_OK',vault_active:licensed,device_binding:'TSD1-TEST-ONLY', os_version:'0.7.3',
+                identity:{status:'registered',model_no:'RM-01',sn:'TEST-01',manufactured_on:'2026-12-10',issued_at:'2026-12-19'},features:licensed?[{id:'tti.1',name:'TTI 智能温控',state:'active',min_os_version:'0.7.2',issued_at:'2026-12-18'},{id:'vault.1',state:'active',name:'商业加密保护',min_os_version:'0.7.3',issued_at:'2026-12-19'}]:[]};
         } else if (path === 'security/https') data = {source:'self',enabled:url.protocol==='https:',expiry:'2029-12-19'};
         else if (path === 'security/lock') {
             if (request.method()==='POST') locked=request.postData()!=='unlock:fixture';
@@ -47,10 +47,19 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     });
     const goto = (route,lang='zh-CN',protocol='https') => page.goto(pageUrl(protocol+'://controller.invalid',route,{lang}));
     await goto('/security','zh-CN','http');
+    await render('http');
     await page.click('#btn-enc-jetson');
     await page.locator('.modal:not(.hidden) .sheet').first().waitFor();
     assert.deepEqual(calls,[]);
-    await goto('/security?resume=jetson');
+    await render('guide');
+    await page.locator('.confirm-sheet .btn.primary').click();
+    await page.waitForURL(u=>u.protocol==='https:'&&u.hash.includes('resume=jetson'));
+    await page.locator('#login-modal:not(.hidden)').waitFor();
+    await render('reauth');
+    assert.deepEqual(calls,[]);
+    await page.locator('#login-form input[type=text]').fill('root');
+    await page.locator('#login-form input[type=password]').fill('fixture');
+    await page.locator('#login-form button[type=submit]').click();
     await page.waitForFunction(()=>document.activeElement?.id==='btn-enc-jetson');
     assert.deepEqual(calls,[]);
     await render('security-day');
@@ -69,7 +78,14 @@ test('Security page keeps host keys, operations, login and delivery separate', a
         assert((await require('node:fs/promises').readFile(await download.path(),'utf8')).includes(await key.textContent()));
         await page.check('#rk-ack');
         await render('recovery-'+id);
-        await slider.press('End');
+        if(id==='jetson'){
+            const box=await slider.boundingBox();
+            const track=await page.locator('#rk-slide').boundingBox();
+            await page.mouse.move(box.x+8,box.y+8);
+            await page.mouse.down();
+            await page.mouse.move(track.x+track.width-4,box.y+8,{steps:12});
+            await page.mouse.up();
+        }else await slider.press('End');
         await key.waitFor({state:'detached'});
         assert(!(await page.locator('body').innerText()).includes('TEST-ONLY-'));
         await page.locator('#btn-delivery-lock:enabled').waitFor();
@@ -80,14 +96,25 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     await render('mobile');
     assert.deepEqual(calls,[['vault/enable','jetson'],['vault/enable','n305'],['vault/lockdown','jetson'],['vault/lockdown','n305']]);
     await page.click('#sw-admin-lock');
+    await render('unlock');
     await page.fill('#u-pwd','fixture');
     await page.click('#confirm-unlock');
     await page.click('#btn-keys-modal:enabled');
+    await page.locator('.modal.show .xbtn').click();
+    await page.locator('#key-details').waitFor({state:'detached'});
+    await page.click('#btn-keys-modal:enabled');
     await page.click('#key-details');
     await page.locator('#sec-ssh-trust').waitFor();
+    hosts.jetson.ready=false;
+    hosts.n305.encrypted=false;
+    await page.reload();
+    await page.locator('#btn-enc-n305:enabled').waitFor();
+    assert.equal(await page.locator('#btn-enc-jetson').count(),0);
+    assert.equal(await page.locator('#sec-vault .sec-inline-note.warn').count(),1);
     licensed=false;
     await goto('/security','en-US');
     await page.locator('#go-license').waitFor();
+    assert.equal(await page.locator('#sec-vault [id^=btn-enc-]').count(),0);
     assert(await page.locator('.page-security').evaluate(el=>el.scrollWidth<=el.clientWidth));
     assert.deepEqual(errors,[]);
 });

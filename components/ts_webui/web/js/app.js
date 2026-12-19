@@ -12322,8 +12322,6 @@ function secSwitch(id, on, label, disabled = false) {
 function drawVault(v) {
     if (!activeSecurity(v)) return;
     const box = v.page.querySelector('#sec-vault');
-    const importButton = v.page.querySelector('#btn-import-tslic');
-    importButton?.classList.toggle('primary',!vaultGranted());
     const records = securityHosts.map(h => v.hosts[h]);
     const count = records.filter(s => s?.encrypted).length;
     const delivered = maintenanceLocked && records.every(s => s?.ssh_restricted === true);
@@ -12550,7 +12548,7 @@ function drawHttps(v) {
 }
 
 function securityPopup(v, width, title, body, foot) {
-    const modal=secDialog(sheet(width,title,body,foot,'this.closest(".modal").remove()'));
+    const modal=secDialog(sheet(width,title,body,foot,"this.closest('.modal').remove()"));
     router.navigation?.onDispose(() => modal.remove());
     modal.onclick=e=>{if (e.target===modal || e.target.closest('[data-close]')) modal.remove();};
     modal.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();modal.remove();}};
@@ -12600,7 +12598,7 @@ function hostRows() {
 function showHostSecurity(v, selected) {
     if (maintenanceLocked) return;
     const rows=hostRows().filter(s=>!selected||selected.ip===s.ip);
-    const title=selected ? secText('connection')+' · '+escapeHtml(selected.label+' · '+selected.ip) : secText('credentials');
+    const title=selected ? secText('connection')+' · '+escapeHtml(selected.label+' · '+selected.ip) : 'SSH '+secText('credentials');
     const linked = new Set(rows.map(({h})=>h?.keyid).filter(Boolean));
     const keys = (v.keys||[]).filter(k=>linked.has(k.id));
     const local = keys.length ? row(secText('localPair'),
@@ -12952,8 +12950,8 @@ function renderDeviceLicenseSection() {
             ${kvRow(t('securityPage.dlFieldSn'), escapeHtml(st.identity.sn))}
             ${kvRow(t('securityPage.dlFieldBinding'), bindingVal)}
             ${kvRow(t('securityPage.dlFieldIssuedAt'), escapeHtml(st.identity.issued_at || '-'))}
-            ${kvRow(t('securityPage.dlFieldOsVersion'), 'v'+escapeHtml(st.os_version))}
             ${st.identity.manufactured_on ? kvRow(t('securityPage.dlFieldManufactured'), escapeHtml(st.identity.manufactured_on)) : ''}
+            ${kvRow(t('securityPage.dlFieldOsVersion'), 'v'+escapeHtml(st.os_version))}
         </div>` : `
         <div class="t-note" style="margin:12px 0 4px">${t('securityPage.dlUnregisteredHint')}</div>
         <div class="kv-grid k2">
