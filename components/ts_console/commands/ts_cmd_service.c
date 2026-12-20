@@ -17,6 +17,14 @@
 #include "ts_console.h"
 #include "ts_service.h"
 #include "ts_https_server.h"
+#include "ts_maintenance.h"
+#include "ts_security.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "mbedtls/constant_time.h"
+#include "mbedtls/sha256.h"
+#include "factory_verifier.h"
 #include "mbedtls/platform_util.h"
 #include "ts_api.h"
 #include "ts_log.h"
@@ -37,6 +45,7 @@ static struct {
     struct arg_lit *stop;
     struct arg_lit *restart;
     struct arg_lit *recover_https;
+    struct arg_lit *unlock;
     struct arg_lit *deps;
     struct arg_str *name;
     struct arg_lit *json;
@@ -180,6 +189,54 @@ static int do_service_list(bool json_output)
     
     ts_console_printf("\n");
     
+    return 0;
+}
+
+// Only the local UART task can supply input. No command arguments or history.
+static int unlock_local(void)
+{
+    static unsigned failures;
+    static int64_t retry_at;
+    int64_t remaining=retry_at-esp_timer_get_time();
+    if (remaining>0) {
+        ts_console_error("Too many attempts. Try again in %u seconds.\n",(unsigned)((remaining+999999)/1000000));
+        return 1;
+    }
+    if (ts_web_job_busy()) {
+        ts_console_error("An encryption operation is in progress. Try again when it finishes.\n");
+        return 1;
+    }
+    char secret[65]={0};
+    bool entered=ts_console_local_secret(secret,sizeof(secret));
+    bool ok=false;
+    if (entered && strlen(secret)==32) {
+        unsigned char material[sizeof(factory_salt)+32], digest[32];
+        memcpy(material,factory_salt,sizeof(factory_salt));
+        memcpy(material+sizeof(factory_salt),secret,32);
+        ok=mbedtls_sha256(material,sizeof(material),digest,0)==0 &&
+           mbedtls_ct_memcmp(digest,factory_digest,sizeof(digest))==0;
+        mbedtls_platform_zeroize(material,sizeof(material));
+        mbedtls_platform_zeroize(digest,sizeof(digest));
+    }
+    ts_perm_level_t level=TS_PERM_NONE;
+    if (entered && !ok) ok=ts_auth_verify_password("root",secret,&level)==ESP_OK && level==TS_PERM_ROOT;
+    mbedtls_platform_zeroize(secret,sizeof(secret));
+    if (!entered) return 1;
+    if (!ok) {
+        if (++failures==5) {
+            retry_at=esp_timer_get_time()+300000000LL;
+            failures=0;
+        }
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        ts_console_error("Local authentication failed.\n");
+        return 1;
+    }
+    failures=0;
+    if (ts_web_job_busy() || ts_maintenance_set(false)!=ESP_OK) {
+        ts_console_error("Could not save the unlock. Retry after the current operation.\n");
+        return 1;
+    }
+    ts_console_printf("Maintenance unlocked.\n");
     return 0;
 }
 
@@ -339,6 +396,7 @@ static int cmd_service(int argc, char **argv)
         ts_console_printf("      --start         Start a service\n");
         ts_console_printf("      --stop          Stop a service\n");
         ts_console_printf("      --restart       Restart a service\n");
+        ts_console_printf("      --unlock        Unlock maintenance with root or factory credentials (physical UART only)\n");
         ts_console_printf("      --recover-https Replace a failed certificate with a self-signed one (local root)\n");
         ts_console_printf("  -n, --name <name>   Service name\n");
         ts_console_printf("  -j, --json          Output in JSON format\n");
@@ -355,6 +413,12 @@ static int cmd_service(int argc, char **argv)
         return 1;
     }
     
+    if (s_service_args.unlock->count) return argc==2 ? unlock_local() : 1;
+    if (ts_maintenance_locked() && (s_service_args.recover_https->count || s_service_args.start->count ||
+                                    s_service_args.stop->count || s_service_args.restart->count)) {
+        ts_console_error("Unlock maintenance first.\n");
+        return 1;
+    }
     if (s_service_args.recover_https->count) {
         if (argc!=2) return 1;
         char secret[65]={0};
@@ -417,9 +481,10 @@ esp_err_t ts_cmd_service_register(void)
     s_service_args.deps    = arg_lit0(NULL, "deps", "Show dependencies");
     s_service_args.name    = arg_str0("n", "name", "<name>", "Service name");
     s_service_args.json    = arg_lit0("j", "json", "JSON output");
+    s_service_args.unlock  = arg_lit0(NULL, "unlock", "Unlock maintenance with root or factory credentials (physical UART only)");
     s_service_args.recover_https = arg_lit0(NULL, "recover-https", "Replace a failed HTTPS identity (local root only)");
     s_service_args.help    = arg_lit0("h", "help", "Show help");
-    s_service_args.end     = arg_end(10);
+    s_service_args.end     = arg_end(11);
     
     const ts_console_cmd_t cmd = {
         .command = "service",

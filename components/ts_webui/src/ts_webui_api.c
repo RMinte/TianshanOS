@@ -10,6 +10,7 @@
 #include "ts_api.h"
 #include "ts_fan_overlay.h"
 #include "ts_security.h"
+#include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_log.h"
 #include "ts_ota.h"
@@ -636,6 +637,7 @@ static esp_err_t file_upload_handler(ts_http_request_t *req, void *user_data)
  * is required; APP completeness is finally checked by the SDK installer. */
 static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
 {
+    if (ts_maintenance_locked()) return ts_http_send_error(req, 403, "maintenance_locked");
     if (!is_binary_upload_complete(req) || !req->body || !req->body_len)
         return ts_http_send_error(req, 400, "Incomplete or empty OTA upload");
     uint32_t caller = 0;

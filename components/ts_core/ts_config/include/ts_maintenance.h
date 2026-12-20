@@ -27,7 +27,14 @@ static inline bool ts_maintenance_blocks_api(const char *name)
     if (!strncmp(name,"ssh.",4))
         return strcmp(name,"ssh.hosts.list") && strcmp(name,"ssh.hosts.get") &&
                strcmp(name,"ssh.commands.list") && strcmp(name,"ssh.commands.get") &&
-               strcmp(name,"ssh.cancel");
+               strcmp(name,"ssh.exec_status") && strcmp(name,"ssh.cancel");
+    if (!strncmp(name,"ota.",4))
+        return strcmp(name,"ota.status") && strcmp(name,"ota.progress") &&
+               strcmp(name,"ota.www.progress") && strcmp(name,"ota.version") &&
+               strcmp(name,"ota.partitions") && strcmp(name,"ota.server.get") &&
+               strcmp(name,"ota.test_connection");
+    if (!strcmp(name,"service.start") || !strcmp(name,"service.stop") ||
+        !strcmp(name,"service.restart") || !strcmp(name,"config.module.reset")) return true;
     if (!strncmp(name,"sftp.",5) || !strncmp(name,"scp.",4)) return true;
     if (!strncmp(name,"key.",4)) return strcmp(name,"key.list") && strcmp(name,"key.info");
     if (!strncmp(name,"hosts.",6)) return strcmp(name,"hosts.list") && strcmp(name,"hosts.info");

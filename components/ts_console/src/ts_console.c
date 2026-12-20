@@ -869,7 +869,7 @@ bool ts_console_local_secret(char *out, size_t capacity)
         s_console.config.output != TS_CONSOLE_OUTPUT_UART || ts_console_current_context()) return false;
     /* No command line, echo, persistent history or WebSocket output. */
     size_t used=0;
-    ts_console_printf("Root password: ");
+    ts_console_printf("Password: ");
     while (s_console.running) {
         unsigned char c;
         if (console_read_byte(&c,pdMS_TO_TICKS(15000))!=1 || c==3) break;

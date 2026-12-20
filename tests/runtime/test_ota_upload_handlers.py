@@ -21,6 +21,8 @@ code=RTOS+r"""
 #define ESP_PARTITION_SUBTYPE_DATA_SPIFFS 0x82
 #define TS_OTA_RECOVERY_FIRMWARE_PATH "/sdcard/recovery/TianShanOS.bin"
 #define TS_OTA_RECOVERY_WWW_PATH "/sdcard/recovery/www.bin"
+static bool locked;
+#define ts_maintenance_locked() locked
 static bool busy,no_reboot,send_failure,deny_auth,cache_failure,manifest_failure;
 static unsigned writes,installs,renames,replacements,manifests,reboots,unlinks,status,allocations,fail_allocation,checks;
 static esp_err_t write_result,install_result;
@@ -65,6 +67,7 @@ int main(void){
  for(unsigned kind=0;kind<2;kind++){
   reset();handlers[kind](&req,NULL);check(status==200&&writes==1&&installs==1&&!renames&&replacements==1&&cache[kind]==2&&cache[!kind]==1&&manifests==1&&reboots==(kind==0)&&unlinks==1&&!pending_exists,"existing APP/WWW cache replaced through owner under FAT rename semantics");unsigned allocated=allocations;
   for(unsigned fail=1;fail<=allocated;fail++){reset();fail_allocation=fail;handlers[kind](&req,NULL);check(status==500&&!writes&&!installs&&!renames&&!replacements&&!manifests&&!reboots,"all acknowledgement allocation faults precede persistent effects");}
+  reset();locked=true;handlers[kind](&req,NULL);check(status==403&&!writes&&!installs&&!allocations,"unlock before either image upload");locked=false;
   reset();deny_auth=true;handlers[kind](&req,NULL);check(status==403&&!writes&&!installs&&!allocations,"real admin identity required before effects");
   reset();raw.content_len++;handlers[kind](&req,NULL);check(status==400&&!writes&&!installs&&!allocations,"truncated upload rejected before persistence");raw.content_len--;
   reset();req.body_len=5000;raw.content_len=5000;handlers[kind](&req,NULL);check(status==400&&!writes&&!installs,"capacity guard precedes header access/write");req.body_len=raw.content_len=sizeof(bytes);

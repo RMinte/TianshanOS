@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include "ts_console.h"
 #include "ts_config.h"
+#include "ts_maintenance.h"
 #include "ts_api.h"
 #include "ts_config_module.h"
 #include "ts_config_meta.h"
@@ -506,6 +507,10 @@ static int do_config_allsave(void)
 
 static int do_config_reset(const char *key, ts_config_module_t module)
 {
+    if (ts_maintenance_locked()) {
+        ts_console_error("Unlock maintenance before resetting settings.\n");
+        return 1;
+    }
     if (module <= TS_CONFIG_MODULE_MAX) {
         /* 重置模块 */
         const char *mod_name = module == TS_CONFIG_MODULE_MAX ? "ALL" : ts_config_module_get_name(module);

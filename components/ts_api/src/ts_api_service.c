@@ -308,7 +308,7 @@ static const ts_api_endpoint_t s_service_endpoints[] = {
     },
     {
         .name = "service.start",
-        .external_access = TS_API_ACCESS_ADMIN,
+        .external_access = TS_API_ACCESS_ROOT,
         .allowed_methods = TS_API_METHOD_WRITE,
         .description = "Start a service",
         .category = TS_API_CAT_SYSTEM,
@@ -317,7 +317,7 @@ static const ts_api_endpoint_t s_service_endpoints[] = {
     },
     {
         .name = "service.stop",
-        .external_access = TS_API_ACCESS_ADMIN,
+        .external_access = TS_API_ACCESS_ROOT,
         .allowed_methods = TS_API_METHOD_WRITE,
         .description = "Stop a service",
         .category = TS_API_CAT_SYSTEM,
@@ -326,7 +326,7 @@ static const ts_api_endpoint_t s_service_endpoints[] = {
     },
     {
         .name = "service.restart",
-        .external_access = TS_API_ACCESS_ADMIN,
+        .external_access = TS_API_ACCESS_ROOT,
         .allowed_methods = TS_API_METHOD_WRITE,
         .description = "Restart a service",
         .category = TS_API_CAT_SYSTEM,
