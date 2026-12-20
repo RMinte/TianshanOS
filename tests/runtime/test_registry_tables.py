@@ -42,6 +42,12 @@ code = r'''
 #include <string.h>
 #include <strings.h>
 #include "ts_api.h"
+#ifndef ESP_ERR_NOT_ALLOWED
+#define ESP_ERR_NOT_ALLOWED 0x10d
+#endif
+#include "ts_maintenance.h"
+bool ts_maintenance_locked(void){return false;}
+
 #include "ts_security.h"
 #include "freertos/semphr.h"
 #define TS_LOGD(...) ((void)0)
@@ -53,9 +59,6 @@ code = r'''
 #define MALLOC_CAP_8BIT 2
 static void *heap_caps_calloc(size_t n, size_t size, unsigned caps) {
     (void)caps; return calloc(n, size);
-}
-static cJSON *ts_config_pack_parse_import_request(const char *s, size_t n) {
-    (void)n; return cJSON_Parse(s);
 }
 '''
 code += api
@@ -161,13 +164,26 @@ static void test_modules(void) {
 '''
 
 # Compile initialization/default mappings and public in-memory pin operations.
-# No GPIO driver or persistence operation is used by this regression.
+# Stub the stored bytes, not the loader or the mapping tables.
 pins = source('components/ts_hal/src/ts_pin_manager.c')
 prefix = pins[:pins.index('\nesp_err_t ts_pin_manager_load_config(')]
 prefix = re.sub(r'^#include[^\n]*\n|^#define TAG[^\n]*\n', '', prefix, flags=re.M)
 code += '\n#include "esp_attr.h"\n#include "ts_pin_manager.h"\n#include "soc/soc_caps.h"\n#define CONFIG_IDF_TARGET_ESP32S3 1\n'
 code += prefix
-for name in ['ts_pin_manager_load_defaults', 'ts_pin_manager_set_mapping',
+code += r'''
+typedef int nvs_handle_t;
+#define TS_MALLOC_PSRAM malloc
+#define NVS_READONLY 0
+static const uint8_t *pin_blob;
+static int nvs_open(const char *ns,int mode,int *handle){*handle=1;return ESP_OK;}
+static void nvs_close(int handle){}
+static int nvs_get_blob(int h,const char *key,void *out,size_t *size){
+    *size=6;
+    if(out)memcpy(out,pin_blob,*size);
+    return ESP_OK;
+}
+'''
+for name in ['ts_pin_manager_load_nvs', 'ts_pin_manager_load_defaults', 'ts_pin_manager_set_mapping',
              'ts_pin_manager_get_gpio', 'ts_pin_manager_get_function',
              'ts_pin_manager_acquire', 'ts_pin_manager_release',
              'ts_pin_manager_is_available', 'ts_pin_manager_get_capabilities',
@@ -177,35 +193,37 @@ code += r'''
 static void test_pins(void) {
     assert(ts_pin_manager_init() == ESP_OK);
     assert(ts_pin_manager_load_defaults() == ESP_OK);
-    assert(ts_pin_manager_get_gpio(TS_PIN_FUNC_USB_MUX_2) == 48);
-    assert(ts_pin_manager_get_function(48) == TS_PIN_FUNC_USB_MUX_2);
+    assert(ts_pin_manager_get_gpio(TS_PIN_FUNC_USB_MUX_0) == 8);
+    assert(ts_pin_manager_get_function(8) == TS_PIN_FUNC_USB_MUX_0);
+    assert(ts_pin_manager_get_gpio(TS_PIN_FUNC_USB_MUX_1) == 48);
+    assert(ts_pin_manager_get_function(48) == TS_PIN_FUNC_USB_MUX_1);
     assert(ts_pin_manager_get_gpio(TS_PIN_FUNC_POWER_UART_RX) == 47);
     assert(ts_pin_manager_get_function(47) == TS_PIN_FUNC_POWER_UART_RX);
     assert(ts_pin_manager_get_gpio(TS_PIN_FUNC_FAN_PWM_0) == 41);
     assert(ts_pin_manager_get_gpio(TS_PIN_FUNC_LED_TOUCH) == 45);
     ts_pin_status_t status[49]; size_t count = 49;
     assert(ts_pin_manager_get_status(status, &count) == ESP_OK && count == 49);
-    assert(status[48].gpio_num == 48 && status[48].function == TS_PIN_FUNC_USB_MUX_2);
+    assert(status[48].gpio_num == 48 && status[48].function == TS_PIN_FUNC_USB_MUX_1);
     assert(status[48].state == TS_PIN_STATE_FREE && !strcmp(status[48].owner, ""));
     assert(ts_pin_manager_get_capabilities(48) & TS_PIN_CAP_GPIO_OUT);
     assert(ts_pin_manager_get_capabilities(48) & TS_PIN_CAP_PWM);
     assert(ts_pin_manager_is_available(48));
-    assert(ts_pin_manager_acquire(TS_PIN_FUNC_USB_MUX_2, "fixture") == ESP_OK);
+    assert(ts_pin_manager_acquire(TS_PIN_FUNC_USB_MUX_1, "fixture") == ESP_OK);
     assert(!ts_pin_manager_is_available(48));
     count = 49; assert(ts_pin_manager_get_status(status, &count) == ESP_OK);
     assert(status[48].state == TS_PIN_STATE_ALLOCATED && !strcmp(status[48].owner, "fixture"));
-    assert(ts_pin_manager_release(TS_PIN_FUNC_USB_MUX_2) == ESP_OK);
+    assert(ts_pin_manager_release(TS_PIN_FUNC_USB_MUX_1) == ESP_OK);
     assert(ts_pin_manager_is_available(48));
     assert(ts_pin_manager_set_mapping(TS_PIN_FUNC_DEBUG_0, 48) == ESP_ERR_INVALID_STATE);
-    assert(ts_pin_manager_set_mapping(TS_PIN_FUNC_USB_MUX_2, -1) == ESP_OK);
-    assert(ts_pin_manager_get_gpio(TS_PIN_FUNC_USB_MUX_2) == -1);
+    assert(ts_pin_manager_set_mapping(TS_PIN_FUNC_USB_MUX_1, -1) == ESP_OK);
+    assert(ts_pin_manager_get_gpio(TS_PIN_FUNC_USB_MUX_1) == -1);
     assert(ts_pin_manager_get_function(48) == TS_PIN_FUNC_MAX);
-    assert(ts_pin_manager_set_mapping(TS_PIN_FUNC_USB_MUX_2, 48) == ESP_OK);
+    assert(ts_pin_manager_set_mapping(TS_PIN_FUNC_USB_MUX_1, 48) == ESP_OK);
     ts_pin_mapping_t mappings[TS_PIN_FUNC_MAX]; count = TS_PIN_FUNC_MAX;
     assert(ts_pin_manager_get_mappings(mappings, &count) == ESP_OK);
     bool found = false;
-    for (size_t i = 0; i < count; ++i) if (mappings[i].function == TS_PIN_FUNC_USB_MUX_2) {
-        assert(mappings[i].gpio_num == 48 && !strcmp(mappings[i].name, "USB_MUX_2")); found = true;
+    for (size_t i = 0; i < count; ++i) if (mappings[i].function == TS_PIN_FUNC_USB_MUX_1) {
+        assert(mappings[i].gpio_num == 48 && !strcmp(mappings[i].name, "USB_MUX_1")); found = true;
     }
     assert(found);
     assert(ts_pin_manager_set_mapping(TS_PIN_FUNC_DEBUG_0, -2) == ESP_ERR_INVALID_ARG);
@@ -213,9 +231,27 @@ static void test_pins(void) {
     assert(ts_pin_manager_get_function(49) == TS_PIN_FUNC_MAX);
     assert(ts_pin_manager_get_capabilities(49) == 0);
     assert(!ts_pin_manager_is_available(49));
-    assert(ts_pin_manager_get_function(48) == TS_PIN_FUNC_USB_MUX_2);
+    assert(ts_pin_manager_get_function(48) == TS_PIN_FUNC_USB_MUX_1);
     assert(ts_pin_manager_deinit() == ESP_OK);
-    puts("PASS default GPIO48, public status/mappings, acquire/release, -1 and upper boundary");
+    const uint8_t blobs[][6]={
+        {TS_PIN_FUNC_USB_MUX_1,8,TS_PIN_FUNC_USB_MUX_2,48,TS_PIN_FUNC_DEBUG_0,10},
+        {TS_PIN_FUNC_USB_MUX_0,8,TS_PIN_FUNC_USB_MUX_1,48,TS_PIN_FUNC_DEBUG_0,10},
+        {TS_PIN_FUNC_USB_MUX_0,48,TS_PIN_FUNC_USB_MUX_1,8,TS_PIN_FUNC_DEBUG_0,10}
+    };
+    for(int i=0;i<3;i++){
+        pin_blob=blobs[i];
+        assert(ts_pin_manager_init()==ESP_OK);
+        assert(ts_pin_manager_load_nvs()==ESP_OK);
+        assert(ts_pin_manager_load_defaults()==ESP_OK);
+        assert(ts_pin_manager_get_gpio(TS_PIN_FUNC_DEBUG_0)==10);
+        // Preserve nonstandard assignments for the driver to reject.
+        assert(ts_pin_manager_get_gpio(TS_PIN_FUNC_USB_MUX_0)==(i==2?48:8));
+        assert(ts_pin_manager_get_gpio(TS_PIN_FUNC_USB_MUX_1)==(i==2?8:48));
+        assert(ts_pin_manager_get_function(8)==(i==2?TS_PIN_FUNC_USB_MUX_1:TS_PIN_FUNC_USB_MUX_0));
+        assert(ts_pin_manager_get_function(48)==(i==2?TS_PIN_FUNC_USB_MUX_0:TS_PIN_FUNC_USB_MUX_1));
+        assert(ts_pin_manager_deinit()==ESP_OK);
+    }
+    puts("PASS USB legacy/current/custom mappings, default GPIO48, public status/mappings, acquire/release, -1 and upper boundary");
 }
 int main(int argc, char **argv) {
     if (argc == 1 || !strcmp(argv[1], "categories")) test_categories();

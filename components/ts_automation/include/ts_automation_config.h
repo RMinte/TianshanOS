@@ -8,7 +8,7 @@ extern "C" {
 typedef enum { TS_AUTO_CONFIG_SD, TS_AUTO_CONFIG_INTERNAL } ts_auto_config_source_t;
 typedef struct ts_auto_config_view ts_auto_config_view_t;
 typedef struct {
-    bool loaded, enabled, paused, uncertain;
+    bool loaded, enabled, paused, uncertain, maintenance_locked;
     bool configured, sd_available, internal_exists, internal_valid;
     bool comparison_known, backup_matches, awaiting_sd_choice;
     uint32_t internal_saved_at;

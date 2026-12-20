@@ -24,8 +24,8 @@ cc "${common[@]}" -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/inc
 "$CONFIG_TEST_BUILD/codec"
 migration_includes=(-Itests/runtime/led_persist_stubs -Itests/runtime/storage_stubs
   -I"$IDF_PATH/components/nvs_flash/include" -Itests/runtime/rule_pack/stubs
-  -Icomponents/ts_core/ts_config/include -Icomponents/ts_cert/include
-  -Icomponents/ts_config_pack/include -Icomponents/ts_led/include
+  -Icomponents/ts_core/ts_config/include
+  -Icomponents/ts_led/include
   -Icomponents/ts_storage/include -I"$IDF_PATH/components/json/cJSON")
 cc "${common[@]}" "${migration_includes[@]}" -include tests/runtime/led_persist_stubs/paths.h \
   -c components/ts_led/src/ts_led_color_correction.c -o "$CONFIG_TEST_BUILD/led_persistence.o"
@@ -153,8 +153,10 @@ for name in ['same_host','action_variable','action_result_begin','action_result_
     parts.append(action[match.start():action.index('\n}',match.start())+2])
 Path(sys.argv[1],'action_identity.inc').write_text('\n'.join(parts))
 match=re.search(r'^static esp_err_t execute_entry\([^;]+?\)\s*\{',action,re.M)
-parts=[]
-for name in ['exec_cli_bound','ts_action_exec_set_var','execute_action_internal','execute_entry']:
+gpio=Path('components/ts_hal/src/ts_gpio.c').read_text()
+start=gpio.index('esp_err_t ts_gpio_drive_output(')
+parts=[gpio[start:gpio.index('\n}',start)+2]]
+for name in ['ssh_origin','exec_saved_cli','exec_cli_bound','ts_action_exec_gpio','ts_action_exec_set_var','execute_action_internal','execute_entry']:
     match=re.search(r'^(?:static )?[^\n;]+\b'+name+r'\([^;]+?\)\s*\{',action,re.M)
     assert match,name
     parts.append(action[match.start():action.index('\n}',match.start())+2])
@@ -180,7 +182,7 @@ parts=[]
 if os.environ.get('EXPORT_API_TEST_SOURCE'):
     match=re.search(r'^static const char \*action_type_to_string\([^;]+?\)\s*\{',api,re.M);assert match
     parts.append(api[match.start():api.index('\n}',match.start())+2])
-for name in ['api_config_status','api_config_refresh','api_config_backup','config_operation',
+for name in ['api_automation_test_gpio','api_config_status','api_config_refresh','api_config_backup','config_operation',
              'api_config_preview','api_config_apply','api_config_enable','api_automation_reload',
              'trigger_reject_token','trigger_reject_code','api_automation_rules_list','api_automation_rules_trigger','action_execute_failure','api_automation_actions_execute']:
     match=re.search(r'^(?:static )?[^\n;]+\b'+name+r'\([^;]+?\)\s*\{',api,re.M)
@@ -200,14 +202,16 @@ Path(sys.argv[1],'config_api.inc').write_text('\n'.join(parts))
 
 PY
 cc "${common[@]}" -DCONFIG_TS_AUTOMATION_MAX_RULES=64 -Itests/stubs -Itests/runtime/storage_stubs -Icomponents/ts_automation/include \
+  -Icomponents/ts_console/include -idirafter tests/ws_subscriptions/stubs \
   -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/src -Icomponents/ts_security/include \
-  -Icomponents/ts_core/ts_config/include -Icomponents/ts_cert/include -Icomponents/ts_config_pack/include \
+  -Icomponents/ts_core/ts_config/include \
   -Icomponents/ts_storage/include \
   -Icomponents/ts_jsonpath/include \
   -Icomponents/ts_api/include \
   -I"$IDF_PATH/components/json/cJSON" -I"$CONFIG_TEST_BUILD" \
   -Icomponents/ts_http_fetch/include -Itests/runtime/http_fetch_stubs -I"$IDF_PATH/components/http_parser" \
   components/ts_http_fetch/src/ts_http_url.c "$IDF_PATH/components/http_parser/http_parser.c" \
+  -idirafter "$IDF_PATH/components/console" "$IDF_PATH/components/console/split_argv.c" "$IDF_PATH"/components/console/argtable3/*.c \
   tests/runtime/test_automation_config.c components/ts_api/src/ts_api_auto_config.c \
   components/ts_automation/src/ts_automation_document.c \
   components/ts_automation/src/ts_automation_control.c \
@@ -226,7 +230,7 @@ cc "${common[@]}" -DCONFIG_TS_AUTOMATION_MAX_RULES=64 -Itests/stubs -Itests/runt
 cc "${common[@]}" -Itests/runtime/storage_stubs -I"$IDF_PATH/components/nvs_flash/include" \
   -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/src \
   -Icomponents/ts_automation/include -Icomponents/ts_security/include \
-  -Icomponents/ts_config_pack/include -Icomponents/ts_core/ts_config/include \
+  -Icomponents/ts_core/ts_config/include \
   -I"$IDF_PATH/components/json/cJSON" tests/runtime/test_automation_legacy.c \
   tests/runtime/storage_stubs/crypto.c \
   components/ts_automation/src/ts_automation_document.c components/ts_automation/src/ts_rule_codec.c \

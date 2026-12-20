@@ -22,6 +22,7 @@ extern "C" {
 
 /** USB MUX target */
 typedef enum {
+    TS_USB_MUX_UNKNOWN = -1,    /**< Selection cannot be read */
     TS_USB_MUX_ESP32 = 0,       /**< Route to ESP32 (default) */
     TS_USB_MUX_AGX,             /**< Route to AGX */
     TS_USB_MUX_LPMU,            /**< Route to LPMU */
@@ -60,9 +61,12 @@ esp_err_t ts_usb_mux_configure(const ts_usb_mux_pins_t *pins);
  */
 esp_err_t ts_usb_mux_set_target(ts_usb_mux_target_t target);
 
+/** Enforce the maintenance restriction without changing the saved preference. */
+esp_err_t ts_usb_mux_enforce_lock(void);
+
 /**
  * @brief Get current USB MUX target
- * @return Current target
+ * @return Selected route, or TS_USB_MUX_UNKNOWN if the pins cannot be read
  */
 ts_usb_mux_target_t ts_usb_mux_get_target(void);
 

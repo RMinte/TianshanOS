@@ -22,6 +22,7 @@
  */
 
 #include "ts_api.h"
+#include "ts_maintenance.h"
 #include "ts_security.h"
 #include "ts_action_filter.h"
 #include "ts_api_service.h"
@@ -162,8 +163,16 @@ static const char *engine_refusal_token(ts_automation_state_t state, bool pausin
 /**
  * @brief automation.start - Start the automation engine
  */
+static bool manual_engine_locked(ts_api_result_t *result)
+{
+    if (!ts_maintenance_locked()) return false;
+    ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
+    return true;
+}
+
 static esp_err_t api_automation_start(const cJSON *params, ts_api_result_t *result)
 {
+    if (manual_engine_locked(result)) return ESP_OK;
     esp_err_t ret = ts_automation_start();
 
     if (ret == ESP_OK) {
@@ -186,6 +195,7 @@ static esp_err_t api_automation_start(const cJSON *params, ts_api_result_t *resu
  */
 static esp_err_t api_automation_stop(const cJSON *params, ts_api_result_t *result)
 {
+    if (manual_engine_locked(result)) return ESP_OK;
     esp_err_t ret = ts_automation_stop();
 
     if (ret == ESP_OK) {
@@ -206,6 +216,7 @@ static esp_err_t api_automation_stop(const cJSON *params, ts_api_result_t *resul
  */
 static esp_err_t api_automation_pause(const cJSON *params, ts_api_result_t *result)
 {
+    if (manual_engine_locked(result)) return ESP_OK;
     esp_err_t ret = ts_automation_pause();
 
     if (ret == ESP_OK) {
@@ -226,6 +237,7 @@ static esp_err_t api_automation_pause(const cJSON *params, ts_api_result_t *resu
  */
 static esp_err_t api_automation_resume(const cJSON *params, ts_api_result_t *result)
 {
+    if (manual_engine_locked(result)) return ESP_OK;
     esp_err_t ret = ts_automation_resume();
 
     if (ret == ESP_OK) {
@@ -246,7 +258,12 @@ static esp_err_t api_automation_resume(const cJSON *params, ts_api_result_t *res
  * in place afterwards; a committed save is never followed by reply allocation. */
 static esp_err_t api_config_status(const cJSON *params,ts_api_result_t *result)
 {
-    (void)params;if(ts_api_auto_reply_prepare(result))ts_api_auto_reply_finish(result,ESP_OK,NULL);return ESP_OK;
+    (void)params;
+    if (ts_api_auto_reply_prepare(result)) {
+        ts_api_auto_reply_finish(result,ESP_OK,NULL);
+        cJSON_AddBoolToObject(result->data,"maintenance_locked",ts_maintenance_locked());
+    }
+    return ESP_OK;
 }
 static esp_err_t api_config_refresh(const cJSON *params,ts_api_result_t *result)
 {
@@ -567,6 +584,7 @@ static esp_err_t api_service_list(const cJSON *params,ts_api_result_t *result)
     (void)params;cJSON *data=cJSON_CreateObject(),*items=cJSON_CreateArray();
     if(!data||!items){cJSON_Delete(data);cJSON_Delete(items);return ESP_ERR_NO_MEM;}
     cJSON_AddItemToObject(data,"items",items);
+    cJSON_AddBoolToObject(data,"maintenance_locked",ts_maintenance_locked());
     const ts_auto_config_view_t *view=ts_auto_config_acquire();
     const ts_auto_document_t *document=ts_auto_config_definitions(view);
     for(unsigned i=0;i<TS_SSH_RUN_SLOTS;++i){
@@ -873,6 +891,10 @@ static esp_err_t api_automation_test_gpio(const cJSON *params, ts_api_result_t *
         }
     };
 
+    if (ts_rm01_usb_selector(action.gpio.pin)) {
+        ts_api_result_error(result, TS_API_ERR_NO_PERMISSION, "no_permission");
+        return ESP_ERR_NOT_ALLOWED;
+    }
     esp_err_t ret = ts_action_execute(&action);
 
     if (ret == ESP_OK) {

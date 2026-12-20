@@ -58,7 +58,7 @@ static esp_err_t check_log(watch_slot_t *slot, const char *command, int *match) 
     char log_file[256];
     esp_err_t ret=ts_ssh_service_target(slot->config->run_id,slot->config->run_generation,&host,log_file);
     if(ret!=ESP_OK)goto done;
-    ret=ts_ssh_service_connect(&host,&session,&key,cancelled,slot);
+    ret=ts_ssh_service_connect(&host,&session,&key,cancelled,slot,slot->config->source);
     if (ret == ESP_OK)
         ret = ts_ssh_service_verify_instance(slot->config->run_id, slot->config->run_generation, session);
     if (ret == ESP_OK)

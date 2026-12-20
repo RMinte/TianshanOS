@@ -295,7 +295,7 @@ static bool start_deadline_passed(void *context)
     return deadline && esp_timer_get_time()/1000>=deadline;
 }
 esp_err_t ts_ssh_service_check_start(const char *command_id,const ts_ssh_host_config_t *host,
-    const char *exclude_run,int64_t deadline,const char **reason)
+    const char *exclude_run,int64_t deadline,const char **reason,ts_ssh_origin_t source)
 {
     if(reason)*reason=NULL;
     if(!initialized||!command_id||!host)return ESP_ERR_INVALID_STATE;
@@ -312,7 +312,7 @@ esp_err_t ts_ssh_service_check_start(const char *command_id,const ts_ssh_host_co
         xSemaphoreGive(mutex);if(!matches)continue;
         ts_ssh_session_t session=NULL;char *key=NULL;const char *failed=NULL,*stage=NULL;
         bool running=true;char identity[96]={0};
-        esp_err_t ret=ts_ssh_service_connect(&record.host,&session,&key,start_deadline_passed,&deadline);
+        esp_err_t ret=ts_ssh_service_connect(&record.host,&session,&key,start_deadline_passed,&deadline,source);
         if(ret!=ESP_OK)failed=ret==TS_SSH_ERR_HOST_UNKNOWN?"ssh_host_key_unknown":
             ret==TS_SSH_ERR_HOST_CHANGED?"ssh_host_key_changed":ret==ESP_ERR_NO_MEM?"out_of_memory":!key?"ssh_key_unavailable":
             session?ts_ssh_connect_reason(session,&stage):"ssh_connect_failed";
@@ -387,13 +387,13 @@ esp_err_t ts_ssh_service_begin_reserved(const char *id,ts_ssh_session_t session,
 {
     if(failure)*failure=NULL;
     if(!session||!generation)return ESP_ERR_INVALID_ARG;
-    ts_ssh_run_record_t record;int64_t deadline=0;
+    ts_ssh_run_record_t record;int64_t deadline=0;ts_ssh_origin_t source=TS_SSH_MANUAL;
     xSemaphoreTake(mutex,portMAX_DELAY);service_t *s=find(id);
     bool current=s&&operation_id&&s->pending_control==operation_id&&!s->status.busy&&(s->durable||index_of(s)==TS_SSH_RUNS_MAX);
-    if(current){s->operation=operation_id;s->status.busy=true;record=s->record;deadline=s->origin.deadline_ms;}
+    if(current){s->operation=operation_id;s->status.busy=true;record=s->record;deadline=s->origin.deadline_ms;source=s->origin.source;}
     xSemaphoreGive(mutex);if(!current)return ESP_ERR_INVALID_STATE;
     const char *reason=NULL;
-    esp_err_t ret=ts_ssh_service_check_start(record.command_id,&record.host,id,deadline,&reason);
+    esp_err_t ret=ts_ssh_service_check_start(record.command_id,&record.host,id,deadline,&reason,source);
     if(ret!=ESP_OK){
         if(failure)*failure=reason;
         ts_ssh_service_set_operation_reason(id,operation_id,reason);
@@ -477,12 +477,12 @@ bool ts_ssh_service_launch_command(const char *id,const char *expanded,char *out
     return more>=0&&(size_t)more<cap-n;
 }
 esp_err_t ts_ssh_service_connect(const ts_ssh_host_config_t *host,ts_ssh_session_t *session,char **key,
-    bool (*cancelled)(void *),void *context)
+    bool (*cancelled)(void *),void *context,ts_ssh_origin_t source)
 {
     if(host->auth_type!=TS_SSH_HOST_AUTH_KEY||!host->keyid[0])return ESP_ERR_INVALID_STATE;
     size_t length=0;esp_err_t ret=ts_keystore_load_private_key(host->keyid,key,&length);
     if(ret!=ESP_OK)return ret;
-    ts_ssh_config_t cfg=TS_SSH_DEFAULT_CONFIG();cfg.host=host->host;cfg.port=host->port;cfg.username=host->username;
+    ts_ssh_config_t cfg=TS_SSH_DEFAULT_CONFIG();cfg.origin=source;cfg.host=host->host;cfg.port=host->port;cfg.username=host->username;
     cfg.auth_method=TS_SSH_AUTH_PUBLICKEY;cfg.auth.key.private_key=(const uint8_t *)*key;cfg.auth.key.private_key_len=length;
     cfg.timeout_ms=5000;cfg.max_output_bytes=128;cfg.cancelled=cancelled;cfg.cancel_context=context;
     ret=ts_ssh_session_create(&cfg,session);return ret==ESP_OK?ts_ssh_connect(*session):ret;
@@ -503,7 +503,7 @@ esp_err_t ts_ssh_service_execute_control(const char *id,uint32_t operation_id,ts
     /* Verification is an operation on a run, not a new observation generation. */
     if(kind==TS_SERVICE_STOP)ts_ssh_log_watch_cancel_run(id);
     ts_ssh_session_t session=NULL;char *key=NULL;bool running=true;char identity[96]={0};
-    esp_err_t ret=ts_ssh_service_connect(&record.host,&session,&key,NULL,NULL);
+    esp_err_t ret=ts_ssh_service_connect(&record.host,&session,&key,NULL,NULL,TS_SSH_MANUAL);
     const char *reason=NULL,*stage=NULL;
     if(ret!=ESP_OK)reason=ret==ESP_ERR_NO_MEM?"out_of_memory":!key?"ssh_key_unavailable":
         session?ts_ssh_connect_reason(session,&stage):"ssh_connect_failed";

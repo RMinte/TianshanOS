@@ -13,6 +13,7 @@
  * @date 2026-01-31
  */
 
+#include "ts_automation_config.h"
 #include "ts_console.h"
 #include "ts_rule_engine.h"
 #include "ts_api.h"

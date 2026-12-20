@@ -15,6 +15,7 @@
  * @date 2026-01-18
  */
 
+#include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_console.h"
 #include "ts_i18n.h"
@@ -406,6 +407,7 @@ static const char *shell_input_callback(size_t *out_len, void *user_data)
 {
     static char input_buf[64];
     ts_ssh_shell_t shell = (ts_ssh_shell_t)user_data;
+    if (ts_maintenance_locked()) { *out_len=0; ts_ssh_shell_request_close(shell); return NULL; }
     
     *out_len = 0;
     
@@ -642,7 +644,7 @@ static int do_ssh_forward(const char *host, int port, const char *user,
     
     /* The owning command initialized cancellation before submission. */
     /* 等待用户中断 */
-    while (!ts_console_interrupted()) {
+    while (!ts_maintenance_locked() && !ts_console_interrupted()) {
         /* 检查 UART 输入 */
         uint8_t ch;
         int len = 0;
@@ -1552,7 +1554,11 @@ static int ssh_cmd_handler(int argc, char **argv)
 {
     /* 解析参数 */
     int nerrors = arg_parse(argc, argv, (void **)&s_ssh_args);
-    
+    if (ts_maintenance_locked()) {
+        printf("Maintenance locked\n");
+        return 1;
+    }
+
     /* 显示帮助 */
     if (s_ssh_args.help->count > 0) {
         ts_console_printf("\n%s\n\n", TS_STR(TS_STR_SSH_HELP_USAGE));

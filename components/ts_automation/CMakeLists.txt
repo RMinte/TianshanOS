@@ -34,6 +34,7 @@ idf_component_register(
         ts_security
 
         ts_console
+        console
         ts_jsonpath
 
         esp_http_client

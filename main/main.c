@@ -1,3 +1,4 @@
+#include "ts_maintenance.h"
 #include "ts_time_sync.h"
 /**
  * @file main.c
@@ -157,6 +158,8 @@ void app_main(void)
         ESP_LOGE(TAG, "Configuration migration failed: %s", esp_err_to_name(ret));
         return;
     }
+
+    if (ts_maintenance_init() != ESP_OK) ESP_LOGE(TAG, "Maintenance state unavailable, locked");
 
     // 注册所有核心服务
     ESP_LOGI(TAG, "Registering core services...");

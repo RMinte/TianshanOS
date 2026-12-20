@@ -7,7 +7,7 @@ import os,re,subprocess
 root=Path.cwd();sdk=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))/'components/json/cJSON'
 source=Path('components/ts_automation/src/ts_action_manager.c').read_text()
 def fn(name,src=source):
- m=re.search(r'^(?:static )?(?:esp_err_t|void|bool|int|uint64_t|cJSON \*)\s*'+name+r'\([^;]+?\)\s*\{',src,re.M);assert m,name
+ m=re.search(r'^(?:static )?(?:esp_err_t|void|bool|int|uint64_t|ts_ssh_origin_t|cJSON \*)\s*'+name+r'\([^;]+?\)\s*\{',src,re.M);assert m,name
  return src[m.start():src.index('\n}',m.start())+2]
 def typedef(name):
  end=source.index('} '+name+';')+len('} '+name+';');start=source.rfind('typedef struct {',0,end)
@@ -17,6 +17,9 @@ code=code.replace('static char last_target[64]', 'static atomic_bool hold_connec
 code=code.replace('++connections;strcpy(last_target,session->host);', '++connections;strcpy(last_target,session->host);if(hold_connect){connect_entered=true;while(hold_connect){struct timespec delay={0,1000000};nanosleep(&delay,NULL);}}')
 code+=r'''
 #include "ts_action_manager.h"
+static bool locked;
+#define ts_maintenance_locked() locked
+#define ESP_ERR_NOT_ALLOWED 0x10d
 #include "ts_api.h"
 #include "ts_automation_document.h"
 #define SERVICE_QUEUE_TIMEOUT_MS 30000
@@ -75,7 +78,7 @@ for suffix,typ in [('led','led'),('gpio','gpio'),('log','log'),('set_var','set_v
 code+=re.search(r'^static const char \*const cli_outputs[^;]+;',source,re.M).group(0)+'\n'
 for name in ['same_host','action_variable','ts_action_snapshot_current','action_result_begin','action_result_end',
              'ts_action_snapshot_release','snapshot_command','ts_action_get_ssh_host','action_finished','direct_service_admit',
-             'direct_service_finished','entry_finished','ts_action_manager_check_start','prepare_run','ts_action_service_control','ts_action_expand_variables',
+             'direct_service_finished','entry_finished','ts_action_manager_check_start','ssh_origin','prepare_run','ts_action_service_control','ts_action_expand_variables',
              'exec_ssh_bound','automatic_start_expired','action_ssh_output','exec_ssh_advanced','exec_ssh_ref_bound','execute_bound_ref','execute_action_internal','execute_service_control','execute_entry']:
  code+='\n'+fn(name)
 api=Path('components/ts_api/src/ts_api_ssh.c').read_text();core=Path('components/ts_api/src/ts_api.c').read_text();automation=Path('components/ts_api/src/ts_api_automation.c').read_text()
@@ -119,7 +122,7 @@ int main(void)
     strcpy(inline_host.host,"192.0.2.8");strcpy(inline_host.username,"operator");strcpy(inline_host.key_path,"original-key");
     ts_action_result_t inline_result={0};unsigned before_inline=connections;
     missing_key=true;
-    assert(exec_ssh_bound(&inline_ssh,&inline_host,&inline_result)==ESP_ERR_NOT_FOUND);
+    assert(exec_ssh_bound(&inline_ssh,&inline_host,&inline_result,TS_SSH_MANUAL)==ESP_ERR_NOT_FOUND);
     assert(inline_result.status==TS_ACTION_STATUS_FAILED&&!strcmp(inline_result.reason,"ssh_key_unavailable")&&connections==before_inline);
     missing_key=false;
     strcpy(command.id,"command");strcpy(command.host_id,"host");strcpy(command.name,"job");strcpy(command.var_name,"job");
@@ -150,6 +153,18 @@ int main(void)
     assert(launches==1&&strstr(launched_command,"${value}")&&!strcmp(cached(run_id).operation_phase,"succeeded"));
     submit(TS_SERVICE_START,command.id,reply_id);drain();assert(launches==1&&!strcmp(cached(reply_id).operation_reason,"service_already_running"));
     assert(remote_running&&!strcmp(cached(run_id).state,"running")&&!strcmp(status_value,"running"));
+    assert(last_origin==TS_SSH_MANUAL);
+    locked=true;
+    rejected_control(TS_SERVICE_VERIFY,run_id,"no_permission");
+    rejected_control(TS_SERVICE_STOP,run_id,"no_permission");
+    rejected_control(TS_SERVICE_START,command.id,"no_permission");
+    cJSON *query=cJSON_CreateObject();cJSON_AddStringToObject(query,"run_id",run_id);
+    ts_api_result_t local={0};unsigned seen=connections;
+    assert(service_request(query,&local,false)==ESP_OK && local.code==TS_API_OK && !has_queue && connections==seen);
+    cJSON_Delete(local.data);cJSON_Delete(query);locked=false;
+    submit(TS_SERVICE_STOP,run_id,reply_id);locked=true;drain();
+    assert(remote_running && !has_queue && connections==seen);
+    locked=false;
     ts_action_result_t checked_running={0};unsigned prior_connections=connections;
     ts_auto_action_t automatic={.type=TS_AUTO_ACT_SSH_CMD_REF};strcpy(automatic.ssh_ref.cmd_id,command.id);
     assert(snapshot_command(&automatic,true,NULL)==ESP_OK);
@@ -206,7 +221,7 @@ int main(void)
     submit(TS_SERVICE_START,command.id,run_id);queued.enqueue_time-=SERVICE_QUEUE_TIMEOUT_MS;before=connections;drain();
     assert(connections==before&&!strcmp(cached(run_id).operation_phase,"expired"));
     const char *admission_reason=NULL;fail_send=true;assert(ts_action_service_control(command.id,TS_SERVICE_START,run_id,&operation,&admission_reason)==ESP_ERR_NO_MEM&&!s_ctx->direct_pending&&!strcmp(admission_reason,"service_queue_full"));fail_send=false;
-    assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,NULL)==ESP_OK);
+    assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,NULL,TS_SSH_MANUAL)==ESP_OK);
     /* A rebooted host needs no manual verify before the next start. A live or
      * unreachable host must never receive a duplicate launch. */
     submit(TS_SERVICE_START,command.id,run_id);drain();unsigned launches_before=launches;
@@ -225,12 +240,17 @@ int main(void)
     /* Automation expands variables through the same managed background path. */
     definition_present=true;ts_auto_action_t action={.type=TS_AUTO_ACT_SSH_CMD_REF};strcpy(action.ssh_ref.cmd_id,command.id);
     assert(snapshot_command(&action,true,NULL)==ESP_OK);ts_action_result_t result={0};
+    action.runtime_rule_instance=7;action.runtime_scheduled=true;locked=true;
     unsigned timestamps_before=timestamp_writes,codes_before=exit_code_writes;
     assert(execute_bound_ref(&action,&result)==ESP_OK&&strstr(launched_command,"expanded")&&!strstr(launched_command,"${value}"));
     assert(timestamp_writes==timestamps_before+1&&exit_code_writes==codes_before+1&&!strcmp(status_value,"running"));
     ts_action_queue_entry_t check={.action=action,.service_check=true};ts_action_result_t checked={0};
+    assert(last_origin==TS_SSH_AUTOMATION);
+    last_origin=TS_SSH_MANUAL;
     unsigned preflight_launches=launches;
     assert(execute_entry(&check,&checked)==ESP_ERR_INVALID_STATE&&!strcmp(checked.reason,"service_already_running")&&launches==preflight_launches);
+    assert(last_origin==TS_SSH_AUTOMATION);
+    locked=false;
     ts_action_snapshot_release(&action);
     ts_ssh_run_record_t record;ts_ssh_service_status_t state;assert(ts_ssh_service_get(0,&record,&state)==ESP_OK);
     submit(TS_SERVICE_STOP,record.run_id,reply_id);drain();assert(!remote_running);

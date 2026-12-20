@@ -3,6 +3,7 @@
  * @brief WebSocket Implementation with Terminal Support (including SSH Shell)
  */
 
+#include "ts_maintenance.h"
 #include "ts_webui.h"
 #include "ts_http_server.h"
 #include "ts_log.h"
@@ -297,7 +298,7 @@ static void ssh_poll_task(void *arg)
     char buf[SSH_OUTPUT_BUF_SIZE];
     while(ts_ws_op_starting(op))vTaskDelay(1);
     while(ts_ws_op_is_open(op)) {
-        if(ctx->disconnect_requested){ssh_disconnecting(ctx);break;}
+        if(ts_maintenance_locked() || ctx->disconnect_requested){ssh_disconnecting(ctx);break;}
         size_t n=0;
         xSemaphoreTake(ctx->io,portMAX_DELAY);
         esp_err_t ret=ts_ssh_shell_read(ctx->shell,buf,sizeof(buf)-1,&n);
@@ -974,6 +975,9 @@ static esp_err_t ws_handler(httpd_req_t *req)
                     }
                     TS_LOGD(TAG, "Terminal session stopped");
                 }
+            }
+            else if (ts_maintenance_locked() && !strncmp(type->valuestring,"ssh_",4)) {
+                ssh_request_error(req,"no_permission");
             }
             /* SSH Shell 消息处理 */
             else if (strcmp(type->valuestring, "ssh_connect") == 0) {
@@ -1873,6 +1877,8 @@ static void ssh_exec_task(void *arg)
     uint32_t session_id = params->session_id;
     int exit_code = -1;
     esp_err_t ret;
+    const char *setup_error = NULL, *stage = NULL, *detail = NULL;
+    bool blocked = false;
     char *key_buf = NULL;
     size_t key_len = 0;
     
@@ -1892,24 +1898,13 @@ static void ssh_exec_task(void *arg)
             params->config.auth.key.private_key_path = NULL;
             params->config.auth.key.passphrase = NULL;
         } else {
-            stop_reason=ts_ws_op_business_end(params->op,false);
-            if(stop_reason){ret=ESP_ERR_TIMEOUT;goto execution_finished;}
             TS_LOGE(TAG, "Failed to load SSH key: %s", esp_err_to_name(ret));
-            /* 发送错误消息 */
-            if(!params->pending_final) {
-        cJSON *msg = cJSON_CreateObject();
-        bool encoded=msg!=NULL;
-            encoded = (cJSON_AddStringToObject(msg, "type", "ssh_exec_error"))!=NULL && encoded;
-            encoded = (cJSON_AddNumberToObject(msg, "session_id", session_id))!=NULL && encoded;
-            encoded = (cJSON_AddStringToObject(msg, "error", "key_not_found"))!=NULL && encoded;
-            char *json = encoded?cJSON_PrintUnformatted(msg):NULL;
-            cJSON_Delete(msg);
-            exec_stage_result(params,json); free(json);
-        }
-            goto cleanup;
+            setup_error = "key_not_found";
+            ret = ESP_ERR_NOT_FOUND;
+            goto execution_finished;
         }
     }
-    
+
     if(ts_ws_op_cancelled(params->op)){ret=ESP_ERR_TIMEOUT;goto execution_finished;}
 
     /* 创建 SSH 会话 */
@@ -1917,46 +1912,20 @@ static void ssh_exec_task(void *arg)
     ret = ts_ssh_session_create(&params->config, &created);
     xSemaphoreTake(params->io,portMAX_DELAY);params->session=created;xSemaphoreGive(params->io);
     if (ret != ESP_OK) {
-        stop_reason=ts_ws_op_business_end(params->op,false);
-        if(stop_reason){ret=ESP_ERR_TIMEOUT;goto execution_finished;}
         TS_LOGE(TAG, "Failed to create SSH session: %s", esp_err_to_name(ret));
-        if(!params->pending_final) {
-        cJSON *msg = cJSON_CreateObject();
-        bool encoded=msg!=NULL;
-        encoded = (cJSON_AddStringToObject(msg, "type", "ssh_exec_error"))!=NULL && encoded;
-        encoded = (cJSON_AddNumberToObject(msg, "session_id", session_id))!=NULL && encoded;
-        encoded = (cJSON_AddStringToObject(msg, "error", "no_memory"))!=NULL && encoded;
-        char *json = encoded?cJSON_PrintUnformatted(msg):NULL;
-        cJSON_Delete(msg);
-        exec_stage_result(params,json); free(json);
-        }
-        goto cleanup;
+        setup_error = "no_memory";
+        goto execution_finished;
     }
-    
-    /* 连接 */
+
     ret = ts_ssh_connect(params->session);
     if (ret != ESP_OK) {
-        stop_reason=ts_ws_op_business_end(params->op,ret==ESP_ERR_TIMEOUT);
-        if(stop_reason)goto execution_finished;
-        const char *err = ts_ssh_get_error(params->session);
-        TS_LOGE(TAG, "SSH connect failed: %s", err ? err : "unknown");
-        if(!params->pending_final) {
-        cJSON *msg = cJSON_CreateObject();
-        bool encoded=msg!=NULL;
-        encoded = (cJSON_AddStringToObject(msg, "type", "ssh_exec_error"))!=NULL && encoded;
-        encoded = (cJSON_AddNumberToObject(msg, "session_id", session_id))!=NULL && encoded;
-        const char *stage = "connect";
-        const char *reason = ts_ssh_connect_reason(params->session, &stage);
-        encoded = (cJSON_AddStringToObject(msg, "error", reason))!=NULL && encoded;
-        encoded = (cJSON_AddStringToObject(msg, "stage", stage))!=NULL && encoded;
-        if (err && err[0]) encoded = (cJSON_AddStringToObject(msg, "detail", err))!=NULL && encoded;
-        char *json = encoded?cJSON_PrintUnformatted(msg):NULL;
-        cJSON_Delete(msg);
-        exec_stage_result(params,json); free(json);
-        }
-        goto cleanup;
+        TS_LOGE(TAG, "SSH connect failed: %s", esp_err_to_name(ret));
+        detail = ts_ssh_get_error(params->session);
+        stage = "connect";
+        setup_error = ts_ssh_connect_reason(params->session, &stage);
+        goto execution_finished;
     }
-    
+
     if(ts_ws_op_cancelled(params->op)){ret=ESP_ERR_TIMEOUT;goto execution_finished;}
 
     /* 发送开始消息 */
@@ -2011,12 +1980,15 @@ static void ssh_exec_task(void *arg)
     /* This lock-ordered claim is the conservative irreversible boundary.
      * After it, cancellation is cooperative: remote execution may have begun. */
     if(!ts_ws_op_claim_submit(params->op)){ret=ESP_ERR_TIMEOUT;goto execution_finished;}
+    blocked = ts_maintenance_locked();
+    if (blocked) { ret=ESP_ERR_NOT_ALLOWED; goto execution_finished; }
     ret = ts_ssh_exec_stream(params->session, params->command,
                               ssh_exec_output_callback, 
                               params,
                               &exit_code);
     
 execution_finished:
+    /* All admitted operations settle exactly once before releasing the worker. */
     TS_WS_TEST_POINT("C04");
     stop_reason=ts_ws_op_business_end(params->op,ret==ESP_ERR_TIMEOUT);
     TS_WS_TEST_POINT("C05");
@@ -2098,27 +2070,20 @@ execution_finished:
     /* 诊断日志：检查变量写入条件 */
     TS_LOGI(TAG, "SSH exec finished: has_var=%d, status=%d, is_cancelled=%d, exit_code=%d", params->var_name[0] != 0, status, status == TS_WEBUI_SSH_STATUS_CANCELLED, exit_code);
     
-    /* 存储结果到变量系统 - 包括取消状态也要更新 */
+    const char *status_str = "unknown";
+    switch (status) {
+        case TS_WEBUI_SSH_STATUS_SUCCESS:       status_str = "success"; break;
+        case TS_WEBUI_SSH_STATUS_FAILED:        status_str = "failed"; break;
+        case TS_WEBUI_SSH_STATUS_TIMEOUT:       status_str = "timeout"; break;
+        case TS_WEBUI_SSH_STATUS_MATCH_SUCCESS: status_str = "match_success"; break;
+        case TS_WEBUI_SSH_STATUS_MATCH_FAILED:  status_str = "match_failed"; break;
+        case TS_WEBUI_SSH_STATUS_CANCELLED:     status_str = "cancelled"; break;
+        default: break;
+    }
+    if (params->conditions_incomplete) status_str="unknown";
+
+    /* 对所有完成路径使用同一状态，包括取消、准备失败和运维锁定。 */
     if (params->var_name[0] && exec_variables_begin(params)) {
-        const char *status_str = "unknown";
-        switch (status) {
-            case TS_WEBUI_SSH_STATUS_SUCCESS:       status_str = "success"; break;
-            case TS_WEBUI_SSH_STATUS_FAILED:        status_str = "failed"; break;
-            case TS_WEBUI_SSH_STATUS_TIMEOUT:       status_str = "timeout"; break;
-            case TS_WEBUI_SSH_STATUS_MATCH_SUCCESS: status_str = "match_success"; break;
-            case TS_WEBUI_SSH_STATUS_MATCH_FAILED:  status_str = "match_failed"; break;
-            case TS_WEBUI_SSH_STATUS_CANCELLED:     status_str = "cancelled"; break;
-            default: break;
-        }
-        
-        /* 注意：不再调用 ts_var_store_ssh_result()，
-         * 因为它使用旧的 ts_var 系统且会把所有值转成字符串。
-         * 现在只使用 ts_automation 变量系统 */
-        
-        /* 同步更新到 ts_automation 变量系统 - 使用 register 确保变量存在并更新 */
-        if(params->conditions_incomplete)status_str="unknown";
-        TS_LOGI(TAG, "Writing SSH result to variables (exit_code=%d)", exit_code);
-        
         char full_var_name[96];  /* 足够容纳 source_id + suffix */
         ts_auto_variable_t var = {0};
         strncpy(var.source_id, params->var_name, sizeof(var.source_id) - 1);
@@ -2177,70 +2142,54 @@ execution_finished:
         exec_variables_end();
     }
     
-    /* 发送完成消息 */
-    {
-        if(!params->pending_final) {
-        cJSON *msg = cJSON_CreateObject();
-        bool encoded=msg!=NULL;
-        encoded = (cJSON_AddStringToObject(msg, "type",
-            status == TS_WEBUI_SSH_STATUS_CANCELLED ? "ssh_exec_cancelled" : "ssh_exec_done"))!=NULL && encoded;
-        encoded = (cJSON_AddNumberToObject(msg, "session_id", session_id))!=NULL && encoded;
-        
-        encoded = (cJSON_AddStringToObject(msg,"execution_status",
-            ret==ESP_OK && exit_code>=0 ? (exit_code==0?"success":"failed") : "unknown"))!=NULL && encoded;
-        if (status != TS_WEBUI_SSH_STATUS_CANCELLED) {
-            encoded = (cJSON_AddNumberToObject(msg, "exit_code", exit_code))!=NULL && encoded;
-            
-            /* 状态字符串 */
-            const char *status_str = "unknown";
-            switch (status) {
-                case TS_WEBUI_SSH_STATUS_SUCCESS:       status_str = "success"; break;
-                case TS_WEBUI_SSH_STATUS_FAILED:        status_str = "failed"; break;
-                case TS_WEBUI_SSH_STATUS_TIMEOUT:       status_str = "timeout"; break;
-                case TS_WEBUI_SSH_STATUS_MATCH_SUCCESS: status_str = "match_success"; break;
-                case TS_WEBUI_SSH_STATUS_MATCH_FAILED:  status_str = "match_failed"; break;
-                default: break;
-            }
-            if(params->conditions_incomplete)status_str="unknown";
-            encoded = (cJSON_AddStringToObject(msg, "status", status_str))!=NULL && encoded;
-            
+    /* Preserve the setup-error wire format and the first cancellation reason. */
+    bool cancelled = status == TS_WEBUI_SSH_STATUS_CANCELLED;
+    bool setup_failed = setup_error && stop_reason == OP_STOP_NONE;
+    const char *type = setup_failed ? "ssh_exec_error" : cancelled ? "ssh_exec_cancelled" : "ssh_exec_done";
+    cJSON *msg = cJSON_CreateObject();
+    bool encoded = msg && cJSON_AddStringToObject(msg,"type",type) &&
+                   cJSON_AddNumberToObject(msg,"session_id",session_id);
+    if (setup_failed) {
+        encoded = encoded && cJSON_AddStringToObject(msg,"error",setup_error);
+        if (stage) encoded = encoded && cJSON_AddStringToObject(msg,"stage",stage);
+        if (detail && *detail) encoded = encoded && cJSON_AddStringToObject(msg,"detail",detail);
+    } else {
+        const char *execution = blocked ? "failed" :
+            ret == ESP_OK && exit_code >= 0 ? (exit_code == 0 ? "success" : "failed") : "unknown";
+        encoded = encoded && cJSON_AddStringToObject(msg,"execution_status",execution);
+        if (!cancelled) {
+            encoded = encoded && cJSON_AddNumberToObject(msg,"exit_code",exit_code);
+            encoded = encoded && cJSON_AddStringToObject(msg,"status",status_str);
             /* 简单的成功标志 */
             bool is_success = !params->conditions_incomplete && (status == TS_WEBUI_SSH_STATUS_SUCCESS ||
                               status == TS_WEBUI_SSH_STATUS_MATCH_SUCCESS);
-            encoded = (cJSON_AddBoolToObject(msg, "success", is_success))!=NULL && encoded;
+            encoded = encoded && cJSON_AddBoolToObject(msg, "success", is_success);
             
             /* 模式匹配结果 */
             if (params->expect_pattern) {
-                encoded = (cJSON_AddBoolToObject(msg, "expect_matched", expect_matched))!=NULL && encoded;
+                encoded = encoded && cJSON_AddBoolToObject(msg, "expect_matched", expect_matched);
             }
             if (params->fail_pattern) {
-                encoded = (cJSON_AddBoolToObject(msg, "fail_matched", fail_matched))!=NULL && encoded;
+                encoded = encoded && cJSON_AddBoolToObject(msg, "fail_matched", fail_matched);
             }
             
             /* 提取的值 */
             if (extracted_value) {
-                encoded = (cJSON_AddStringToObject(msg, "extracted", extracted_value))!=NULL && encoded;
+                encoded = encoded && cJSON_AddStringToObject(msg, "extracted", extracted_value);
             }
             
-            /* 错误信息 */
             if (ret != ESP_OK && ret != ESP_ERR_TIMEOUT) {
-                encoded = (cJSON_AddStringToObject(msg, "error", ts_ssh_get_error(params->session)))!=NULL && encoded;
+                const char *error = blocked ? "maintenance_locked" : ts_ssh_get_error(params->session);
+                encoded = encoded && cJSON_AddStringToObject(msg,"error",error);
             }
         }
-        
-        char *json = encoded?cJSON_PrintUnformatted(msg):NULL;
-        cJSON_Delete(msg);
-        exec_stage_result(params,json); free(json);
-        }
     }
-    
-    /* 释放提取的值 */
-    if (extracted_value) {
-        free(extracted_value);
-    }
+    char *json = encoded ? cJSON_PrintUnformatted(msg) : NULL;
+    cJSON_Delete(msg);
+    exec_stage_result(params,json);
+    free(json);
+    free(extracted_value);
 
-cleanup:
-    ts_ws_op_business_end(params->op,false);
     /* 清理密钥缓冲区 */
     if (key_buf) {
         memset(key_buf, 0, key_len);
@@ -2248,10 +2197,8 @@ cleanup:
     }
     
     xSemaphoreTake(params->io,portMAX_DELAY);
-    params->timer_closing=true;
     if(params->session){ts_ssh_disconnect(params->session);ts_ssh_session_destroy(params->session);params->session=NULL;}
     xSemaphoreGive(params->io);
-    if(params->timer_phase==1)params->timer_phase=2;
     ts_ws_op_executor_done(params->op);
 
     TS_LOGI(TAG, "SSH exec task ended: session_id=%lu", (unsigned long)session_id);

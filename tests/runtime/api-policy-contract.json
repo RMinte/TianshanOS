@@ -71,22 +71,10 @@
     14,
     1
   ],
-  "automation.actions.export": [
-    5,
-    4,
-    2,
-    1
-  ],
   "automation.actions.get": [
     2,
     1,
     3,
-    1
-  ],
-  "automation.actions.import": [
-    5,
-    4,
-    2,
     1
   ],
   "automation.actions.list": [
@@ -197,22 +185,10 @@
     14,
     1
   ],
-  "automation.rules.export": [
-    5,
-    4,
-    2,
-    1
-  ],
   "automation.rules.get": [
     2,
     1,
     3,
-    1
-  ],
-  "automation.rules.import": [
-    5,
-    4,
-    2,
     1
   ],
   "automation.rules.list": [
@@ -279,18 +255,6 @@
     4,
     3,
     14,
-    1
-  ],
-  "automation.sources.export": [
-    5,
-    4,
-    2,
-    1
-  ],
-  "automation.sources.import": [
-    5,
-    4,
-    2,
     1
   ],
   "automation.sources.list": [
@@ -377,48 +341,6 @@
     14,
     1
   ],
-  "cert.delete": [
-    4,
-    3,
-    14,
-    -1
-  ],
-  "cert.generate_csr": [
-    4,
-    3,
-    14,
-    -1
-  ],
-  "cert.generate_keypair": [
-    4,
-    3,
-    14,
-    -1
-  ],
-  "cert.get_certificate": [
-    1,
-    0,
-    3,
-    -1
-  ],
-  "cert.install": [
-    4,
-    3,
-    14,
-    -1
-  ],
-  "cert.install_ca": [
-    4,
-    3,
-    14,
-    -1
-  ],
-  "cert.status": [
-    1,
-    0,
-    3,
-    -1
-  ],
   "config.delete": [
     4,
     3,
@@ -466,54 +388,6 @@
     1,
     3,
     1
-  ],
-  "config.pack.apply": [
-    4,
-    3,
-    14,
-    -1
-  ],
-  "config.pack.content": [
-    4,
-    3,
-    14,
-    -1
-  ],
-  "config.pack.export": [
-    4,
-    3,
-    14,
-    -1
-  ],
-  "config.pack.export_cert": [
-    2,
-    1,
-    3,
-    -1
-  ],
-  "config.pack.import": [
-    4,
-    3,
-    14,
-    -1
-  ],
-  "config.pack.info": [
-    2,
-    1,
-    3,
-    -1
-  ],
-  "config.pack.list": [
-    2,
-    1,
-    3,
-    -1
-  ],
-  "config.pack.verify": [
-    4,
-    3,
-    14,
-    -1
   ],
   "config.save": [
     4,
@@ -1379,22 +1253,10 @@
     14,
     1
   ],
-  "ssh.commands.export": [
-    5,
-    4,
-    14,
-    1
-  ],
   "ssh.commands.get": [
     2,
     1,
     3,
-    1
-  ],
-  "ssh.commands.import": [
-    5,
-    4,
-    14,
     1
   ],
   "ssh.commands.list": [
@@ -1445,22 +1307,10 @@
     14,
     1
   ],
-  "ssh.hosts.export": [
-    4,
-    3,
-    14,
-    1
-  ],
   "ssh.hosts.get": [
     2,
     1,
     3,
-    1
-  ],
-  "ssh.hosts.import": [
-    4,
-    3,
-    14,
     1
   ],
   "ssh.hosts.list": [

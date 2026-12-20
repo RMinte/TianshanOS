@@ -9,6 +9,7 @@
  */
 
 #include "ts_ssh_transport.h"
+#include "ts_maintenance.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -50,9 +51,32 @@ struct ts_ssh_session_s {
     char *username_copy;      /**< 用户名副本 */
     char *password_copy;      /**< 密码副本 */
     atomic_bool abort_flag;
+    uint32_t generation;
+    LIBSSH2_SEND_FUNC((*send_data));
+    LIBSSH2_RECV_FUNC((*recv_data));
     int64_t deadline_us; /**< 中止标志 */
     ts_ssh_fail_t fail;       /**< where the last connect attempt failed */
 };
+
+static bool permitted(ts_ssh_session_t s)
+{
+    return s->config.origin == TS_SSH_AUTOMATION ||
+           (!ts_maintenance_locked() && s->generation == ts_maintenance_generation());
+}
+
+/* All libssh2 channels share this transport, including open shells, forwarding
+ * and transfers. Keep cleanup on the owning task when access is revoked. */
+static LIBSSH2_SEND_FUNC(checked_send)
+{
+    ts_ssh_session_t s=*abstract;
+    return permitted(s) ? s->send_data(socket,buffer,length,flags,abstract) : -ENOTCONN;
+}
+
+static LIBSSH2_RECV_FUNC(checked_recv)
+{
+    ts_ssh_session_t s=*abstract;
+    return permitted(s) ? s->recv_data(socket,buffer,length,flags,abstract) : 0;
+}
 
 /** 全局初始化标志 */
 static bool s_initialized = false;
@@ -69,7 +93,7 @@ void ts_ssh_operation_begin(ts_ssh_session_t s) {
 }
 
 bool ts_ssh_operation_expired(ts_ssh_session_t s) {
-    return atomic_load(&s->abort_flag) ||
+    return !permitted(s) || atomic_load(&s->abort_flag) ||
            (s->config.cancelled && s->config.cancelled(s->config.cancel_context)) ||
            esp_timer_get_time() >= s->deadline_us;
 }
@@ -184,6 +208,7 @@ esp_err_t ts_ssh_session_create(const ts_ssh_config_t *config, ts_ssh_session_t 
     }
 
     /* 复制配置 */
+    session->generation=ts_maintenance_generation();
     session->config = *config;
     session->config.port = config->port ? config->port : 22;
     session->config.timeout_ms = config->timeout_ms ? config->timeout_ms : 10000;
@@ -263,6 +288,7 @@ esp_err_t ts_ssh_connect_with_verifier(ts_ssh_session_t s, ts_ssh_verify_cb_t ve
                                        void *context) {
     if (!s)
         return ESP_ERR_INVALID_ARG;
+    if (!permitted(s)) return ESP_ERR_NOT_ALLOWED;
     if (s->state == TS_SSH_STATE_CONNECTED)
         return ESP_OK;
     if (s->session || s->sock >= 0)
@@ -308,11 +334,13 @@ esp_err_t ts_ssh_connect_with_verifier(ts_ssh_session_t s, ts_ssh_verify_cb_t ve
         }
         break;
     }
-    s->session = libssh2_session_init();
+    s->session = libssh2_session_init_ex(NULL,NULL,NULL,s);
     if (!s->session) {
         ret = ESP_ERR_NO_MEM;
         goto failed;
     }
+    s->send_data=libssh2_session_callback_set(s->session,LIBSSH2_CALLBACK_SEND,(void *)checked_send);
+    s->recv_data=libssh2_session_callback_set(s->session,LIBSSH2_CALLBACK_RECV,(void *)checked_recv);
     libssh2_session_set_blocking(s->session, 0);
     while ((rc = libssh2_session_handshake(s->session, s->sock)) == LIBSSH2_ERROR_EAGAIN)
         if (ts_ssh_wait_socket(s) < 0)
@@ -417,11 +445,11 @@ esp_err_t ts_ssh_disconnect(ts_ssh_session_t s) {
 }
 
 bool ts_ssh_is_connected(ts_ssh_session_t session) {
-    return session && session->state == TS_SSH_STATE_CONNECTED;
+    return session && permitted(session) && session->state == TS_SSH_STATE_CONNECTED;
 }
 
 ts_ssh_state_t ts_ssh_get_state(ts_ssh_session_t session) {
-    return session ? session->state : TS_SSH_STATE_DISCONNECTED;
+    return session && permitted(session) ? session->state : TS_SSH_STATE_DISCONNECTED;
 }
 
 static esp_err_t exec_command(ts_ssh_session_t s, const char *command, ts_ssh_output_cb_t callback,
@@ -429,6 +457,7 @@ static esp_err_t exec_command(ts_ssh_session_t s, const char *command, ts_ssh_ou
                               const char *input, size_t input_len) {
     if (!s || !command || (!callback && !result) || (!input && input_len))
         return ESP_ERR_INVALID_ARG;
+    if (!permitted(s)) return ESP_ERR_NOT_ALLOWED;
     if (!ts_ssh_is_connected(s))
         return ESP_ERR_INVALID_STATE;
     if (result) {

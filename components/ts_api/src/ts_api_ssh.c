@@ -1447,7 +1447,8 @@ esp_err_t ts_api_service_control(const cJSON *params, ts_api_result_t *result, t
     esp_err_t ret=ts_action_service_control(id,kind,run_id,&operation_id,&reason);
     if(ret!=ESP_OK){
         cJSON_Delete(data);
-        ts_api_result_error(result,ret==ESP_ERR_INVALID_STATE?TS_API_ERR_BUSY:
+        ts_api_result_error(result,ret==ESP_ERR_NOT_ALLOWED?TS_API_ERR_NO_PERMISSION:
+            ret==ESP_ERR_INVALID_STATE?TS_API_ERR_BUSY:
             ret==ESP_ERR_NO_MEM?TS_API_ERR_NO_MEM:ret==ESP_ERR_NOT_FOUND?TS_API_ERR_NOT_FOUND:
             ret==ESP_ERR_INVALID_ARG?TS_API_ERR_INVALID_ARG:ret==ESP_ERR_NOT_SUPPORTED?TS_API_ERR_NOT_SUPPORTED:TS_API_ERR_INTERNAL,reason);
         return ret;

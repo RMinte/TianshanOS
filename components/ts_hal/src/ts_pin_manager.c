@@ -14,6 +14,7 @@
 #include "ts_core.h"  /* TS_MALLOC_PSRAM */
 #include "ts_log.h"
 #include "ts_config.h"
+#include "ts_maintenance.h"
 #include "cJSON.h"
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -398,6 +399,18 @@ esp_err_t ts_pin_manager_load_nvs(void)
             }
         }
         
+        // Recognize only the original RM-01 pair, without rewriting user NVS.
+        if (s_pin_map[TS_PIN_FUNC_USB_MUX_0].gpio_num < 0 &&
+            s_pin_map[TS_PIN_FUNC_USB_MUX_1].gpio_num == TS_RM01_USB_SEL0 &&
+            s_pin_map[TS_PIN_FUNC_USB_MUX_2].gpio_num == TS_RM01_USB_SEL1 &&
+            s_gpio_map[TS_RM01_USB_SEL0].function == TS_PIN_FUNC_USB_MUX_1 &&
+            s_gpio_map[TS_RM01_USB_SEL1].function == TS_PIN_FUNC_USB_MUX_2) {
+            s_pin_map[TS_PIN_FUNC_USB_MUX_0].gpio_num = TS_RM01_USB_SEL0;
+            s_pin_map[TS_PIN_FUNC_USB_MUX_1].gpio_num = TS_RM01_USB_SEL1;
+            s_pin_map[TS_PIN_FUNC_USB_MUX_2].gpio_num = -1;
+            s_gpio_map[TS_RM01_USB_SEL0].function = TS_PIN_FUNC_USB_MUX_0;
+            s_gpio_map[TS_RM01_USB_SEL1].function = TS_PIN_FUNC_USB_MUX_1;
+        }
         xSemaphoreGive(s_mutex);
         TS_LOGI(TAG, "Loaded %d pin mappings from NVS", loaded);
     }
@@ -493,8 +506,10 @@ esp_err_t ts_pin_manager_load_defaults(void)
     SET_DEFAULT_PIN(TS_PIN_FUNC_ETH_RST, 39);
     
     /* USB MUX */
-    SET_DEFAULT_PIN(TS_PIN_FUNC_USB_MUX_1, 8);
-    SET_DEFAULT_PIN(TS_PIN_FUNC_USB_MUX_2, 48);
+    if (s_gpio_map[TS_RM01_USB_SEL0].function == TS_PIN_FUNC_MAX)
+        SET_DEFAULT_PIN(TS_PIN_FUNC_USB_MUX_0, TS_RM01_USB_SEL0);
+    if (s_gpio_map[TS_RM01_USB_SEL1].function == TS_PIN_FUNC_MAX)
+        SET_DEFAULT_PIN(TS_PIN_FUNC_USB_MUX_1, TS_RM01_USB_SEL1);
     
     /* Device Control (与 robOS 一致) */
     SET_DEFAULT_PIN(TS_PIN_FUNC_AGX_POWER, 3);          // GPIO3: 强制关机 (LOW=force off, HIGH=normal)

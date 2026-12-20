@@ -458,6 +458,7 @@ typedef struct {
     /* Template reference (for rule actions) */
     int64_t runtime_deadline_ms; /**< Automatic start deadline; never serialized. */
     bool runtime_snapshot; /**< Execution-only; never serialized. */
+    bool runtime_scheduled; /**< Set only when the rule engine admits an automatic run. */
     void *runtime_binding; /**< Owned execution snapshot; never serialized. */
     uint64_t runtime_epoch, runtime_template_instance;
     uint32_t runtime_rule_instance;

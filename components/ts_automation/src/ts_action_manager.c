@@ -40,6 +40,10 @@
 #include "ts_device_ctrl.h"
 #include "ts_core.h"
 #include "ts_console.h"
+#include "esp_console.h"
+#include "argtable3/argtable3.h"
+#include "mbedtls/platform_util.h"
+#include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_config_module.h"
 
@@ -250,6 +254,7 @@ esp_err_t ts_action_snapshot(const ts_auto_action_t *source, ts_auto_action_t *o
         if (ret != ESP_OK)
             return ret;
     }
+    out->runtime_scheduled = false;
     unsigned variables=out->type==TS_AUTO_ACT_SET_VAR?1:out->type==TS_AUTO_ACT_CLI&&out->cli.var_name[0]?3:0;
     if(variables)out->runtime_epoch=ts_auto_config_execution_epoch();
     for(unsigned i=0;i<variables;++i)out->runtime_variables[i]=action_variable(out,i);
@@ -661,8 +666,13 @@ esp_err_t ts_action_cancel_all(void)
 /*                       Individual Action Executors                          */
 /*===========================================================================*/
 
+static ts_ssh_origin_t ssh_origin(const ts_auto_action_t *action)
+{
+    return action->runtime_scheduled && action->runtime_rule_instance ? TS_SSH_AUTOMATION : TS_SSH_MANUAL;
+}
+
 static esp_err_t exec_ssh_bound(const ts_auto_action_ssh_t *ssh,const ts_action_ssh_host_t *snapshot,
-                                  ts_action_result_t *result)
+                                  ts_action_result_t *result,ts_ssh_origin_t source)
 {
     if (!ssh || !result || !snapshot) {
         return ESP_ERR_INVALID_ARG;
@@ -696,6 +706,7 @@ static esp_err_t exec_ssh_bound(const ts_auto_action_ssh_t *ssh,const ts_action_
 
     /* Create SSH session */
     ts_ssh_config_t config = TS_SSH_DEFAULT_CONFIG();
+    config.origin = source;
     config.host = host.host;
     config.port = host.port;
     config.username = host.username;
@@ -1218,28 +1229,7 @@ esp_err_t ts_action_exec_gpio(const ts_auto_action_gpio_t *gpio_action,
     uint8_t pin = gpio_action->pin;
     bool level = gpio_action->level;
     uint32_t pulse_ms = gpio_action->pulse_ms;
-    
-    ESP_LOGD(TAG, "GPIO action: pin=%d, level=%d, pulse_ms=%lu", 
-             pin, level, pulse_ms);
-    
-    /* Configure GPIO as output if not already */
-    gpio_config_t io_conf = {
-        .pin_bit_mask = (1ULL << pin),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    esp_err_t ret = gpio_config(&io_conf);
-    if (ret != ESP_OK) {
-        snprintf(result->output, sizeof(result->output), 
-                 "GPIO config failed: %s", esp_err_to_name(ret));
-        result->status = TS_ACTION_STATUS_FAILED;
-        return ret;
-    }
-    
-    /* Set level */
-    ret = gpio_set_level(pin, level ? 1 : 0);
+    esp_err_t ret = ts_gpio_drive_output(pin, level, true);
     if (ret != ESP_OK) {
         snprintf(result->output, sizeof(result->output), 
                  "GPIO set failed: %s", esp_err_to_name(ret));
@@ -1250,12 +1240,13 @@ esp_err_t ts_action_exec_gpio(const ts_auto_action_gpio_t *gpio_action,
     /* If pulse mode, wait and toggle back */
     if (pulse_ms > 0) {
         vTaskDelay(pdMS_TO_TICKS(pulse_ms));
-        ret = gpio_set_level(pin, level ? 0 : 1);
+        /* The lock can change while a pulse is sleeping. */
+        ret = ts_gpio_drive_output(pin, !level, false);
         if (ret != ESP_OK) {
             ESP_LOGW(TAG, "GPIO pulse restore failed: %s", esp_err_to_name(ret));
         }
         snprintf(result->output, sizeof(result->output), 
-                 "GPIO %d pulse %lu ms", pin, pulse_ms);
+                 "GPIO %d pulse %lu ms", pin, (unsigned long)pulse_ms);
     } else {
         snprintf(result->output, sizeof(result->output), 
                  "GPIO %d set to %d", pin, level);
@@ -1424,7 +1415,7 @@ static esp_err_t prepare_run(const ts_auto_action_t *action,const action_binding
         .auth_type=binding->host.use_key_auth?TS_SSH_HOST_AUTH_KEY:TS_SSH_HOST_AUTH_PASSWORD};
     strcpy(host.id,binding->host.id);strcpy(host.host,binding->host.host);strcpy(host.username,binding->host.username);
     snprintf(host.keyid,sizeof(host.keyid),"%.31s",binding->host.key_path);
-    ts_ssh_run_origin_t origin={.epoch=ts_auto_config_binding_epoch(),.deadline_ms=action->runtime_deadline_ms,
+    ts_ssh_run_origin_t origin={.source=ssh_origin(action),.epoch=ts_auto_config_binding_epoch(),.deadline_ms=action->runtime_deadline_ms,
         .command_instance=binding->command.instance,.host_instance=binding->host_instance};
     strcpy(origin.rule,binding->owner_rule);strcpy(origin.config_version,binding->config_version);
     if(binding->command.var_name[0]){
@@ -1442,6 +1433,7 @@ esp_err_t ts_action_service_control(const char *id,ts_service_operation_t kind,
     if(!id||!id[0]||strlen(id)>=TS_SSH_CMD_ID_MAX||!operation_id||!run_id||
         kind<TS_SERVICE_START||kind>TS_SERVICE_STOP)return ESP_ERR_INVALID_ARG;
     *operation_id=0;run_id[0]=0;*reason=NULL;
+    if (ts_maintenance_locked()) {*reason="no_permission";return ESP_ERR_NOT_ALLOWED;}
     if(!direct_service_admit(reason))return ESP_ERR_INVALID_STATE;
     ts_action_queue_entry_t *entry=heap_caps_calloc(1,sizeof(*entry),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!entry){*reason="out_of_memory";direct_service_finished();direct_service_finished();return ESP_ERR_NO_MEM;}
@@ -1656,6 +1648,7 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
 
     /* Create SSH session */
     ts_ssh_config_t config = TS_SSH_DEFAULT_CONFIG();
+    config.origin = ssh_origin(origin);
     config.host = host.host;
     config.port = host.port;
     config.username = host.username;
@@ -1805,6 +1798,7 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
                 .timeout_sec = cmd_config.ready_timeout_sec > 0 ? cmd_config.ready_timeout_sec : 60,
                 .check_interval_ms = cmd_config.ready_check_interval_ms > 0 ? cmd_config.ready_check_interval_ms : 3000
             };
+            watch_config.source = config.origin;
             watch_config.run_generation = run_generation;
             strcpy(watch_config.run_id, run_id);
             strncpy(watch_config.ready_pattern, cmd_config.ready_pattern, sizeof(watch_config.ready_pattern) - 1);
@@ -1863,9 +1857,64 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
     return ret;
 }
 
-/**
- * @brief Execute CLI command action
- */
+/* Legacy saved SSH actions use the SDK's CLI grammar, but never enter the
+ * interactive console or grant its dispatcher a privileged execution mode. */
+static esp_err_t exec_saved_cli(const char *command, ts_cmd_result_t *result)
+{
+    char line[TS_AUTO_PATH_MAX_LEN], *argv[24];
+    snprintf(line,sizeof(line),"%s",command);
+    size_t argc=esp_console_split_argv(line,argv,24);
+    if (!argc || strcmp(argv[0],"ssh")) {
+        mbedtls_platform_zeroize(line,sizeof(line));
+        return ts_console_exec(command,result);
+    }
+    struct arg_str *host=arg_str1(NULL,"host",NULL,NULL), *user=arg_str1(NULL,"user",NULL,NULL);
+    struct arg_str *password=arg_str0(NULL,"password",NULL,NULL), *key=arg_str0(NULL,"key",NULL,NULL);
+    struct arg_str *keyid=arg_str0(NULL,"keyid",NULL,NULL), *exec=arg_str0(NULL,"exec",NULL,NULL);
+    struct arg_int *port=arg_int0(NULL,"port",NULL,NULL), *timeout=arg_int0(NULL,"timeout",NULL,NULL);
+    struct arg_lit *test=arg_lit0(NULL,"test",NULL);
+    void *args[]={host,user,password,key,keyid,exec,port,timeout,test,arg_lit0("v","verbose",NULL),arg_end(1)};
+    esp_err_t ret=ESP_ERR_NO_MEM;
+    ts_ssh_session_t session=NULL;
+    char *loaded=NULL;
+    size_t length=0;
+    result->code=1;
+    if (arg_nullcheck(args)) goto done;
+    ret=ESP_ERR_INVALID_ARG;
+    if (argc>=23 || arg_parse(argc,argv,args) ||
+        exec->count+test->count!=1 || (!key->count && !keyid->count && !password->count)) goto done;
+    ts_ssh_config_t cfg=TS_SSH_DEFAULT_CONFIG();
+    cfg.origin=TS_SSH_AUTOMATION;
+    cfg.host=host->sval[0];
+    cfg.username=user->sval[0];
+    if (port->count) cfg.port=port->ival[0];
+    if (timeout->count) cfg.timeout_ms=timeout->ival[0]*1000u;
+    if (key->count) {
+        cfg.auth_method=TS_SSH_AUTH_PUBLICKEY;
+        cfg.auth.key.private_key_path=key->sval[0];
+    } else if (keyid->count) {
+        ret=ts_keystore_load_private_key(keyid->sval[0],&loaded,&length);
+        if (ret!=ESP_OK) goto done;
+        cfg.auth_method=TS_SSH_AUTH_PUBLICKEY;
+        cfg.auth.key.private_key=(const uint8_t *)loaded;
+        cfg.auth.key.private_key_len=length;
+    } else cfg.auth.password=password->sval[0];
+    ret=ts_ssh_session_create(&cfg,&session);
+    if (ret==ESP_OK) ret=ts_ssh_connect(session);
+    if (ret==ESP_OK && exec->count) {
+        ts_ssh_exec_result_t out={0};
+        ret=ts_ssh_exec(session,exec->sval[0],&out);
+        if (ret==ESP_OK) result->code=out.exit_code;
+        ts_ssh_exec_result_free(&out);
+    } else if (ret==ESP_OK) result->code=0;
+done:
+    if (session) ts_ssh_session_destroy(session);
+    if (loaded) { mbedtls_platform_zeroize(loaded,length);free(loaded); }
+    mbedtls_platform_zeroize(line,sizeof(line));
+    arg_freetable(args,sizeof(args)/sizeof(*args));
+    return ret;
+}
+
 static esp_err_t exec_cli_bound(const ts_auto_action_cli_t *cli,
                               ts_action_result_t *result,const ts_auto_action_t *origin)
 {
@@ -1886,10 +1935,10 @@ static esp_err_t exec_cli_bound(const ts_auto_action_cli_t *cli,
 
     ESP_LOGD(TAG, "Executing CLI command (%u bytes)", (unsigned)strlen(cli->command));
 
-    /* Execute CLI command using ts_console_exec */
-    ts_cmd_result_t cmd_result = {0};
-    esp_err_t ret = ts_console_exec(cli->command, &cmd_result);
-    
+    ts_cmd_result_t cmd_result={0};
+    esp_err_t ret=ssh_origin(origin)==TS_SSH_AUTOMATION
+        ? exec_saved_cli(cli->command,&cmd_result) : ts_console_exec(cli->command,&cmd_result);
+
     result->duration_ms = (esp_timer_get_time() - start_time) / 1000;
     result->timestamp = esp_timer_get_time() / 1000;
     result->exit_code = cmd_result.code;
@@ -1975,7 +2024,7 @@ static esp_err_t execute_action_internal(const ts_auto_action_t *action,
 {
     switch (action->type) {
         case TS_AUTO_ACT_SSH_CMD:
-            return exec_ssh_bound(&action->ssh,action->runtime_binding?&((action_binding_t*)action->runtime_binding)->host:NULL,result);
+            return exec_ssh_bound(&action->ssh,action->runtime_binding?&((action_binding_t*)action->runtime_binding)->host:NULL,result,ssh_origin(action));
             
         case TS_AUTO_ACT_SSH_CMD_REF:
             return execute_bound_ref(action, result);
@@ -2019,6 +2068,11 @@ static esp_err_t execute_action_internal(const ts_auto_action_t *action,
 /*===========================================================================*/
 
 static esp_err_t execute_service_control(const ts_action_queue_entry_t *entry, ts_action_result_t *result) {
+    if (ts_maintenance_locked()) {
+        result->status=TS_ACTION_STATUS_FAILED;
+        result->reason="no_permission";
+        return ESP_ERR_NOT_ALLOWED;
+    }
     if (esp_timer_get_time() / 1000 - entry->enqueue_time >= SERVICE_QUEUE_TIMEOUT_MS) {
         result->status = TS_ACTION_STATUS_TIMEOUT;
         return ESP_ERR_TIMEOUT; /* Still queued: completion reports expired, never executes. */
@@ -2059,7 +2113,7 @@ static esp_err_t execute_entry(const ts_action_queue_entry_t *entry,ts_action_re
         const action_binding_t *binding=entry->action.runtime_binding;
         ts_ssh_host_config_t host={.port=binding->host.port};
         strcpy(host.host,binding->host.host);strcpy(host.username,binding->host.username);
-        execution_error=ts_ssh_service_check_start(binding->command.id,&host,NULL,entry->action.runtime_deadline_ms,&result->reason);
+        execution_error=ts_ssh_service_check_start(binding->command.id,&host,NULL,entry->action.runtime_deadline_ms,&result->reason,ssh_origin(&entry->action));
         result->status=execution_error==ESP_OK?TS_ACTION_STATUS_SUCCESS:TS_ACTION_STATUS_FAILED;
     }
     else if (admitted && entry->service_operation_id)

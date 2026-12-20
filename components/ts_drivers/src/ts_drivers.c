@@ -14,6 +14,8 @@
 #include "sdkconfig.h"
 #include "driver/gpio.h"
 
+#include "ts_maintenance.h"
+
 #define TAG "ts_drivers"
 
 // Default fan GPIO pin (from pins.json: FAN_PWM_0=41)
@@ -27,8 +29,6 @@
 #define GPIO_AGX_FORCE_RECOVERY 40
 #define GPIO_LPMU_POWER         46
 #define GPIO_LPMU_RESET         2
-#define GPIO_USB_MUX_SEL0       8
-#define GPIO_USB_MUX_SEL1       48
 
 esp_err_t ts_drivers_init(void)
 {
@@ -122,15 +122,15 @@ esp_err_t ts_drivers_init(void)
     } else {
         // Configure USB MUX
         ts_usb_mux_pins_t mux_pins = {
-            .gpio_sel0 = GPIO_USB_MUX_SEL0,
-            .gpio_sel1 = GPIO_USB_MUX_SEL1
+            .gpio_sel0 = TS_RM01_USB_SEL0,
+            .gpio_sel1 = TS_RM01_USB_SEL1
         };
         ret = ts_usb_mux_configure(&mux_pins);
         if (ret != ESP_OK) {
             TS_LOGW(TAG, "USB MUX configure failed: %s", esp_err_to_name(ret));
         } else {
             TS_LOGI(TAG, "USB MUX configured (sel0=%d, sel1=%d)",
-                    GPIO_USB_MUX_SEL0, GPIO_USB_MUX_SEL1);
+                    TS_RM01_USB_SEL0, TS_RM01_USB_SEL1);
         }
     }
 #endif

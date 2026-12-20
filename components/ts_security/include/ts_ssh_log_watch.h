@@ -25,6 +25,7 @@
 #define TS_SSH_LOG_WATCH_H
 
 #include "esp_err.h"
+#include "ts_ssh_client.h"
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -40,6 +41,7 @@ extern "C" {
  * @brief 日志监测配置
  */
 typedef struct {
+    ts_ssh_origin_t source;
     uint32_t run_generation;
     char run_id[32];                 /**< Independent persisted run identity */
     char ready_pattern[128];         /**< 就绪匹配模式 */

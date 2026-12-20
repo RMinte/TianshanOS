@@ -39,6 +39,7 @@ typedef struct {
 /* In-memory publication permission. epoch is configuration binding ownership,
  * not action execution permission. Never restored from the persistent record. */
 typedef struct {
+    ts_ssh_origin_t source;
     uint64_t epoch, command_instance, host_instance, variables[2];
     int64_t deadline_ms;
     char rule[TS_AUTO_NAME_MAX_LEN], config_version[33];
@@ -50,7 +51,7 @@ bool ts_ssh_binding_try_lock(void);
 void ts_ssh_binding_unlock(void);
 /* Executor-only: verify retained runs once before allowing a new start. */
 esp_err_t ts_ssh_service_check_start(const char *command_id, const ts_ssh_host_config_t *host,
-    const char *exclude_run, int64_t deadline_ms, const char **reason);
+    const char *exclude_run, int64_t deadline_ms, const char **reason, ts_ssh_origin_t source);
 /* Saves the planned locator before returning a launch reservation. */
 esp_err_t ts_ssh_service_prepare(const ts_ssh_command_config_t *command,
     const ts_ssh_host_config_t *host, const ts_ssh_run_origin_t *origin,
@@ -90,7 +91,7 @@ bool ts_ssh_service_observe_at(const char *run_id, uint32_t generation, uint64_t
 void ts_ssh_service_cancel_observation(const char *run_id, uint32_t generation);
 /* Connect using the frozen target and key reference. Caller owns session/key. */
 esp_err_t ts_ssh_service_connect(const ts_ssh_host_config_t *host, ts_ssh_session_t *session,
-    char **key, bool (*cancelled)(void *), void *context);
+    char **key, bool (*cancelled)(void *), void *context, ts_ssh_origin_t source);
 
 #ifdef __cplusplus
 }

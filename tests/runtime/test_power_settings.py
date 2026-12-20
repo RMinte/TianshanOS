@@ -40,6 +40,12 @@ code = r'''
 #include <stdlib.h>
 #include <string.h>
 #include "ts_api.h"
+#ifndef ESP_ERR_NOT_ALLOWED
+#define ESP_ERR_NOT_ALLOWED 0x10d
+#endif
+#define ts_maintenance_locked() 0
+#define ts_maintenance_blocks_api(name) 0
+
 #include "ts_security.h"
 #include "ts_power_policy.h"
 #include "ts_power_monitor.h"
@@ -54,7 +60,6 @@ code = r'''
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_8BIT 2
 static void *heap_caps_calloc(size_t n, size_t size, unsigned caps) { (void)caps; return calloc(n, size); }
-static cJSON *ts_config_pack_parse_import_request(const char *s, size_t n) { (void)n; return cJSON_Parse(s); }
 static bool get_failure, save_failure, config_lock_failure;
 static unsigned threshold_sets, hold_sets, delay_sets, fan_sets, saves, starts, stops;
 static ts_power_policy_config_t saved_config;

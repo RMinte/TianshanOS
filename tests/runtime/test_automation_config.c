@@ -6,6 +6,9 @@
 #include "test_automation_file.c"
 #undef main
 #include "../../components/ts_automation/src/ts_automation_config.c"
+static bool maintenance_locked;
+bool ts_maintenance_locked(void) { return maintenance_locked; }
+#include "ts_console.h"
 #include "ts_variable.h"
 #include "ts_action_manager.h"
 #include "ts_source_runtime.h"
@@ -123,7 +126,10 @@ static unsigned template_executions;
 static esp_err_t template_execution_ret=ESP_OK;
 static ts_action_result_t template_outcome={.status=TS_ACTION_STATUS_SUCCESS};
 esp_err_t ts_action_manager_execute(const ts_auto_action_t *action,ts_action_result_t *out)
-{ (void)action;++template_executions;if(out)*out=template_outcome;return template_execution_ret; }
+{
+    if(action->type==TS_AUTO_ACT_GPIO)return ts_action_exec_gpio(&action->gpio,out);
+    ++template_executions;if(out)*out=template_outcome;return template_execution_ret;
+}
 esp_err_t ts_action_queue(const ts_auto_action_t *action,ts_action_callback_t callback,void *context,uint8_t priority)
 { (void)action;(void)callback;(void)context;(void)priority;return ESP_OK; }
 
@@ -135,7 +141,7 @@ static bool block_action,action_reached,action_released;
 static unsigned rule_actions;
 bool ts_action_manager_accepting(void) { return !refuse_actions; }
 esp_err_t ts_action_manager_check_start(const ts_auto_action_t *a,ts_action_result_t *result,bool automatic) {(void)automatic;if(a->type==TS_AUTO_ACT_SSH_CMD_REF){++preflight_checks;if(refuse_service){result->reason=preflight_reason;return ESP_ERR_INVALID_STATE;}}return ESP_OK;}
-esp_err_t ts_ssh_service_check_start(const char *id,const ts_ssh_host_config_t *host,const char *exclude,int64_t deadline,const char **reason)
+esp_err_t ts_ssh_service_check_start(const char *id,const ts_ssh_host_config_t *host,const char *exclude,int64_t deadline,const char **reason,ts_ssh_origin_t source)
 {(void)id;(void)host;(void)exclude;(void)deadline;if(reason)*reason=NULL;return refuse_service?ESP_ERR_INVALID_STATE:ESP_OK;}
 esp_err_t ts_action_submit_background(const ts_auto_action_t *action,ts_action_result_t *result)
 {return ts_action_manager_execute(action,result);}
@@ -145,9 +151,10 @@ esp_err_t ts_ssh_service_import_legacy(const ts_ssh_command_config_t *command,co
 typedef void *QueueHandle_t;
 #include "action_identity.inc"
 static esp_err_t execute_auto_sequence(const ts_auto_action_t *,int,int *,int *,unsigned *,ts_action_result_t *);
+static bool exercise_actions;
 static esp_err_t execute_actions_with_stats(const ts_auto_action_t *actions,int count,int *ok,int *failed,unsigned *resume,ts_action_result_t *result)
 {
-    if(resume)return execute_auto_sequence(actions,count,ok,failed,resume,result);
+    if(resume || exercise_actions)return execute_auto_sequence(actions,count,ok,failed,resume,result);
     (void)actions;(void)result;pthread_mutex_lock(&execution_gate);
     if(block_action){action_reached=true;pthread_cond_broadcast(&execution_changed);while(!action_released)pthread_cond_wait(&execution_changed,&execution_gate);}
     pthread_mutex_unlock(&execution_gate);rule_actions+=count;if(resume)*resume=count;*ok=count;*failed=0;return ESP_OK;
@@ -205,20 +212,43 @@ static void automation_task(void *arg);
 static const char *esp_err_to_name(esp_err_t error){(void)error;return "mock platform error";}
 static unsigned execution_io;
 static void (*execution_hook)(void);
-typedef struct {int code;char *message;void *data;size_t data_size;} ts_cmd_result_t;
-static esp_err_t ts_console_exec(const char *command,ts_cmd_result_t *result)
+static unsigned scheduled_calls;
+#include "argtable3/argtable3.h"
+size_t esp_console_split_argv(char *,char **,size_t);
+static void wipe_secret(void *data,size_t length){memset(data,0,length);}
+#define mbedtls_platform_zeroize wipe_secret
+esp_err_t ts_console_exec(const char *command,ts_cmd_result_t *result)
 {
-    (void)command;++execution_io;if(execution_hook)execution_hook();
-    result->code=0;result->message=strdup("completed");return ESP_OK;
+    ++execution_io;if(execution_hook)execution_hook();
+    result->code=maintenance_locked && !strncmp(command,"ssh ",4);
+    result->message=strdup("completed");return ESP_OK;
 }
+esp_err_t ts_keystore_load_private_key(const char *id,char **out,size_t *len)
+{assert(!strcmp(id,"fixture"));*out=strdup("dummy");*len=5;return ESP_OK;}
+esp_err_t ts_ssh_session_create(const ts_ssh_config_t *cfg,ts_ssh_session_t *out)
+{
+    assert(cfg->origin==TS_SSH_AUTOMATION && !strcmp(cfg->host,"host") && !strcmp(cfg->username,"user"));
+    assert(cfg->auth_method==TS_SSH_AUTH_PUBLICKEY && cfg->auth.key.private_key_len==5);
+    *out=(void*)1;return ESP_OK;
+}
+esp_err_t ts_ssh_connect(ts_ssh_session_t session)
+{assert(session);++scheduled_calls;return ESP_OK;}
+esp_err_t ts_ssh_exec(ts_ssh_session_t session,const char *cmd,ts_ssh_exec_result_t *result)
+{assert(session && !strcmp(cmd,"read status"));result->exit_code=0;return ESP_OK;}
+esp_err_t ts_ssh_session_destroy(ts_ssh_session_t session){assert(session);return ESP_OK;}
+void ts_ssh_exec_result_free(ts_ssh_exec_result_t *result){(void)result;}
 static esp_err_t executed(ts_action_result_t *result)
 {++execution_io;result->status=TS_ACTION_STATUS_SUCCESS;return ESP_OK;}
-static esp_err_t exec_ssh_bound(const ts_auto_action_ssh_t *ssh,const ts_action_ssh_host_t *host,ts_action_result_t *result)
+static esp_err_t exec_ssh_bound(const ts_auto_action_ssh_t *ssh,const ts_action_ssh_host_t *host,ts_action_result_t *result,ts_ssh_origin_t source)
 {(void)ssh;assert(host);return executed(result);}
 static esp_err_t execute_bound_ref(const ts_auto_action_t *action,ts_action_result_t *result)
 {assert(action->runtime_binding);return executed(result);}
 esp_err_t ts_action_exec_led(const ts_auto_action_led_t *action,ts_action_result_t *result){(void)action;return executed(result);}
-esp_err_t ts_action_exec_gpio(const ts_auto_action_gpio_t *action,ts_action_result_t *result){(void)action;return executed(result);}
+typedef struct {uint64_t pin_bit_mask;int mode,pull_up_en,pull_down_en,intr_type;} gpio_config_t;
+enum {GPIO_MODE_OUTPUT=1,GPIO_PULLUP_DISABLE=0,GPIO_PULLDOWN_DISABLE=0,GPIO_INTR_DISABLE=0};
+static unsigned pin_configs,pin_writes;
+static esp_err_t gpio_config(const gpio_config_t *config){assert(config->pin_bit_mask);++pin_configs;return ESP_OK;}
+static esp_err_t gpio_set_level(int pin,int level){(void)pin;(void)level;++pin_writes;return ESP_OK;}
 esp_err_t ts_action_exec_log(const ts_auto_action_log_t *action,ts_action_result_t *result){(void)action;return executed(result);}
 esp_err_t ts_action_exec_device(const ts_auto_action_device_t *action,ts_action_result_t *result){(void)action;return executed(result);}
 static bool fail_webhook;
@@ -875,6 +905,7 @@ int main(void)
     assert(ts_auto_config_definitions(held)->host_count==1);
     ts_auto_config_release(held);
     action_lifecycle_cases();
+    maintenance_action_cases();
     config_api_cases();
     lifecycle_crud_api_cases();
     reference_origin_api_cases();

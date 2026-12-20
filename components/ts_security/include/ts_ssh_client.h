@@ -35,6 +35,10 @@ typedef enum {
 /** SSH session handle */
 typedef struct ts_ssh_session_s *ts_ssh_session_t;
 
+/* Only a scheduled, frozen rule action supplies AUTOMATION. Never decoded
+ * from user configuration or restored from a previous run. */
+typedef enum { TS_SSH_MANUAL = 0, TS_SSH_AUTOMATION } ts_ssh_origin_t;
+
 /** SSH connection configuration */
 typedef struct {
     const char *host;               /**< Remote host address */
@@ -55,6 +59,7 @@ typedef struct {
     void *cancel_context;
     size_t max_output_bytes; /**< Per-stream bound, default 64 KiB */
     bool verify_host_key;           /**< Verify server host key */
+    ts_ssh_origin_t origin;
 } ts_ssh_config_t;
 
 /** Default SSH configuration */

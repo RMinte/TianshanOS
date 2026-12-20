@@ -4,6 +4,7 @@
 idf_component_register(
     SRCS
         "src/ts_config.c"
+        "src/ts_maintenance.c"
         "src/ts_config_nvs.c"
         "src/ts_config_partitions.c"
         "src/ts_config_migrate.c"

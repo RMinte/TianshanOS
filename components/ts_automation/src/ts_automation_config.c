@@ -1,3 +1,4 @@
+#include "ts_maintenance.h"
 #include "ts_automation_config.h"
 #include "ts_variable.h"
 #include "ts_automation_file.h"
@@ -128,6 +129,7 @@ static void initialize(void)
 static void status_locked(ts_auto_config_status_t *out)
 {
     memset(out,0,sizeof(*out));
+    out->maintenance_locked = ts_maintenance_locked();
     out->loaded = s_config.current != NULL;
     out->source = s_config.source;
     out->paused = s_config.paused;
@@ -304,12 +306,20 @@ static esp_err_t check_version(const char *expected, ts_auto_config_error_t *err
     return ESP_OK;
 }
 
+/* All user edits, including forced deletes, must be admitted before they can
+ * pause the engine or modify persistent control state. Boot loading is separate. */
+static esp_err_t check_edit(const char *version, ts_auto_config_error_t *error)
+{
+    if (ts_maintenance_locked()) return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
+    return check_version(version,error);
+}
+
 esp_err_t ts_auto_config_edit_begin(const char *active_version, ts_auto_config_error_t *error)
 {
     if (!s_config.writer || !active_version || !active_version[0])
         return fail(error, "configuration_version_required", ESP_ERR_INVALID_ARG);
     xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
-    esp_err_t ret = check_version(active_version, error);
+    esp_err_t ret = check_edit(active_version, error);
     if (ret != ESP_OK) xSemaphoreGiveRecursive(s_config.writer);
     return ret;
 }
@@ -624,6 +634,10 @@ static esp_err_t save_prepared(ts_auto_config_view_t *view, prepared_runtime_t *
 
 static esp_err_t commit(cJSON *json, bool force_pause, bool resume, ts_auto_config_error_t *error)
 {
+    if (ts_maintenance_locked()) {
+        cJSON_Delete(json);
+        return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
+    }
     const cJSON *old_revision = cJSON_GetObjectItemCaseSensitive(json, "revision");
     bool revision_ok = true;
     if (cJSON_IsNumber(old_revision) && old_revision->valuedouble >= 0 &&
@@ -754,7 +768,7 @@ static esp_err_t set_item(ts_auto_config_kind_t kind, const cJSON *value, const 
     const cJSON *id = cJSON_GetObjectItemCaseSensitive(value, id_key);
     if (!cJSON_IsString(id) || !ts_rule_id_valid(id->valuestring)) return ESP_ERR_INVALID_ARG;
     xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
-    esp_err_t ret = check_version(active_version, error);
+    esp_err_t ret = check_edit(active_version, error);
     if (ret == ESP_OK) ret = ts_auto_document_check_item(kind, value, error);
     cJSON *json = ret == ESP_OK ? copy_current() : NULL;
     if (ret == ESP_OK && !json) ret = fail(error, "out_of_memory", ESP_ERR_NO_MEM);
@@ -834,7 +848,7 @@ esp_err_t ts_auto_config_replace_collection(ts_auto_config_kind_t kind, const cJ
     if (cJSON_GetArraySize(array) > ts_auto_config_limit(kind))
         return fail(error, kind == TS_AUTO_CONFIG_RULE ? "too_many_rules" : "too_many_items", ESP_ERR_INVALID_SIZE);
     xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
-    esp_err_t ret = check_version(active_version, error);
+    esp_err_t ret = check_edit(active_version, error);
     const cJSON *item;
     cJSON_ArrayForEach(item, array) {
         if (ret != ESP_OK) break;
@@ -853,7 +867,7 @@ esp_err_t ts_auto_config_import(cJSON *document,const char *active_version,ts_au
 {
     if(!s_config.writer||!cJSON_IsObject(document)){cJSON_Delete(document);return ESP_ERR_INVALID_ARG;}
     xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);
-    esp_err_t ret=check_version(active_version,error);
+    esp_err_t ret=check_edit(active_version,error);
     if(ret==ESP_OK){ret=commit(document,false,false,error);document=NULL;}
     cJSON_Delete(document);xSemaphoreGiveRecursive(s_config.writer);return ret;
 }
@@ -866,7 +880,7 @@ esp_err_t ts_auto_config_delete(ts_auto_config_kind_t kind, const char *id,
     if (!s_config.writer) return ESP_ERR_INVALID_STATE;
     if (impact) *impact = NULL;
     xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
-    esp_err_t ret = check_version(active_version, error);
+    esp_err_t ret = check_edit(active_version, error);
     cJSON *json = ret == ESP_OK ? copy_current() : NULL;
     if (ret == ESP_OK && !json) ret = fail(error, "out_of_memory", ESP_ERR_NO_MEM);
     if (ret == ESP_OK)
@@ -902,7 +916,7 @@ esp_err_t ts_auto_config_enable(bool enabled, const char *active_version, ts_aut
 {
     if (!s_config.writer) return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
-    esp_err_t ret = check_version(active_version, error);
+    esp_err_t ret = check_edit(active_version, error);
     cJSON *json = ret == ESP_OK ? copy_current() : NULL;
     if (ret == ESP_OK && !json) ret = fail(error, "out_of_memory", ESP_ERR_NO_MEM);
     if (ret == ESP_OK &&
@@ -1025,6 +1039,7 @@ esp_err_t ts_auto_config_storage_changed(ts_auto_config_error_t *error)
 
 esp_err_t ts_auto_config_reload(ts_auto_config_error_t *error)
 {
+    if (ts_maintenance_locked()) return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
     if(!s_config.writer)return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);ts_storage_sd_lock();
     ts_auto_config_source_t source=s_config.source;
@@ -1042,6 +1057,7 @@ static esp_err_t mode_version(const char *version,ts_auto_config_error_t *error)
 
 esp_err_t ts_auto_config_backup(const char *version,ts_auto_config_error_t *error)
 {
+    if (ts_maintenance_locked()) return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
     if(!s_config.writer)return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);ts_storage_sd_lock();
     esp_err_t ret=refresh_mode_locked(true,error);
@@ -1212,6 +1228,7 @@ done:
 
 esp_err_t ts_auto_config_apply(ts_auto_config_operation_t operation,const char *version,const char *target_version,ts_auto_config_error_t *error)
 {
+    if (ts_maintenance_locked()) return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
     if(!s_config.writer)return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);ts_storage_sd_lock();
     esp_err_t ret=refresh_mode_locked(true,error);

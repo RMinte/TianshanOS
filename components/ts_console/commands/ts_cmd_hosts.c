@@ -24,6 +24,7 @@
 #include "ts_api.h"
 #include "ts_log.h"
 #include "ts_known_hosts.h"
+#include "ts_maintenance.h"
 #include "ts_ssh_hosts_config.h"
 #include "argtable3/argtable3.h"
 #include <string.h>
@@ -515,6 +516,11 @@ static int hosts_cmd_handler(int argc, char **argv)
         return 1;
     }
     
+    if (ts_maintenance_locked() && (s_hosts_args.clear->count || s_hosts_args.remove->count)) {
+        ts_console_printf("Maintenance locked\n");
+        return 1;
+    }
+
     /* 获取通用参数 */
     const char *host = (s_hosts_args.host->count > 0) ? s_hosts_args.host->sval[0] : NULL;
     const char *id = (s_hosts_args.id->count > 0) ? s_hosts_args.id->sval[0] : NULL;

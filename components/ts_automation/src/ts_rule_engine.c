@@ -796,8 +796,12 @@ static esp_err_t execute_rule(const char *id, bool manual, bool *triggered, ts_r
         }
     }
     xSemaphoreGive(s_rule_ctx.mutex);
-    if (valid)
-        for (unsigned n = 0; n < r.action_count; ++n) ts_action_snapshot_owner(&frozen[n], r.id, r.instance);
+    if (valid) {
+        for (unsigned n = 0; n < r.action_count; ++n) {
+            ts_action_snapshot_owner(&frozen[n], r.id, r.instance);
+            frozen[n].runtime_scheduled = !manual;
+        }
+    }
     ts_ssh_binding_unlock();
     if (!valid) {
         for (unsigned n = 0; n < r.action_count; n++)

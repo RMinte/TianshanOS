@@ -75,6 +75,7 @@ esp_err_t ts_ssh_hosts_config_get(const char *id,ts_ssh_host_config_t *out)
 static bool missing_key;
 esp_err_t ts_keystore_load_private_key(const char *id,char **key,size_t *length)
 {assert(!strcmp(id,"original-key"));if(missing_key)return ESP_ERR_NOT_FOUND;*key=strdup("PRIVATE SYNTHETIC MATERIAL");*length=strlen(*key);return ESP_OK;}
+static ts_ssh_origin_t last_origin;
 struct ts_ssh_session_s {char host[64],username[32];};
 static char last_target[64],last_command[8192],launched_command[8192];static bool remote_running,fail_transport,invalidate_on_log,ready_log=true;
 static const char *verify_during_log;
@@ -82,7 +83,7 @@ static unsigned log_reads;
 static esp_err_t control(const char *id,ts_service_operation_t kind);
 static char identity[96]="abcd-1234:123:456";
 esp_err_t ts_ssh_session_create(const ts_ssh_config_t *cfg,ts_ssh_session_t *out)
-{*out=calloc(1,sizeof(**out));strcpy((*out)->host,cfg->host);strcpy((*out)->username,cfg->username);return ESP_OK;}
+{last_origin=cfg->origin;*out=calloc(1,sizeof(**out));strcpy((*out)->host,cfg->host);strcpy((*out)->username,cfg->username);return ESP_OK;}
 esp_err_t ts_ssh_session_destroy(ts_ssh_session_t session){free(session);return ESP_OK;}
 esp_err_t ts_ssh_connect(ts_ssh_session_t session){++connections;strcpy(last_target,session->host);return fail_transport?ESP_ERR_TIMEOUT:ESP_OK;}
 const char *ts_ssh_connect_reason(ts_ssh_session_t session,const char **stage){(void)session;*stage=fail_transport?"timeout":"connect";return fail_transport?"ssh_connect_timeout":"ssh_connect_failed";}
@@ -136,7 +137,7 @@ static void start(char id[32],bool fail_receipt_save)
     ts_ssh_run_origin_t source=origin();uint32_t operation;
     assert(ts_ssh_service_prepare(&command,&current_host,&source,id,&operation,NULL)==ESP_OK);
     assert(durable_count()&&launches==0);assert(ts_ssh_service_operation_begin(id,operation)==ESP_OK);
-    ts_ssh_session_t session=NULL;char *key=NULL;assert(ts_ssh_service_connect(&current_host,&session,&key,NULL,NULL)==ESP_OK);
+    ts_ssh_session_t session=NULL;char *key=NULL;assert(ts_ssh_service_connect(&current_host,&session,&key,NULL,NULL,TS_SSH_MANUAL)==ESP_OK);
     uint32_t generation;assert(ts_ssh_service_begin_reserved(id,session,operation,&generation,NULL)==ESP_OK);
     char text[8192];assert(ts_ssh_service_launch_command(id,"printf '%s' literal",text,sizeof(text)));
     ts_ssh_exec_result_t result={0};assert(ts_ssh_exec(session,text,&result)==ESP_OK);
@@ -154,7 +155,7 @@ static int real_remote_cases(void)
         char id[32],text[8192];uint32_t operation,generation;
         ts_ssh_run_origin_t source=origin();ts_ssh_session_t session=NULL;char *key=NULL;
         assert(ts_ssh_service_prepare(&command,&current_host,&source,id,&operation,NULL)==ESP_OK);
-        assert(ts_ssh_service_connect(&current_host,&session,&key,NULL,NULL)==ESP_OK);
+        assert(ts_ssh_service_connect(&current_host,&session,&key,NULL,NULL,TS_SSH_MANUAL)==ESP_OK);
         assert(ts_ssh_service_begin_reserved(id,session,operation,&generation,NULL)==ESP_OK);
         assert(ts_ssh_service_launch_command(id,pass==2?"sleep 20":"true",text,sizeof(text)));
         ts_ssh_exec_result_t receipt={0};assert(ts_ssh_exec(session,text,&receipt)==ESP_OK&&receipt.exit_code==0);
@@ -171,7 +172,7 @@ static int real_remote_cases(void)
             }
         }
         assert(!strcmp(cached(id).state,"stopped")&&!durable_count());
-        assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,NULL)==ESP_OK);
+        assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,NULL,TS_SSH_MANUAL)==ESP_OK);
         ts_ssh_exec_result_free(&receipt);ts_ssh_session_destroy(session);free(key);
     }
     puts("PASS real Linux launcher/probe: fast exit, restart verification, relaunch and live group stop");
@@ -192,11 +193,11 @@ int main(void)
     ts_ssh_run_record_t saved;ts_ssh_service_status_t status;
     assert(ts_ssh_service_get(0,&saved,&status)==ESP_OK&&strlen(saved.rule)==TS_AUTO_NAME_MAX_LEN-1);
     assert(strstr(saved.locator,id)&&saved.host.port==22&&!strcmp(saved.config_version,"frozen-version"));
-    assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,&reason)==ESP_ERR_INVALID_STATE&&!strcmp(reason,"service_already_running"));
+    assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,&reason,TS_SSH_MANUAL)==ESP_ERR_INVALID_STATE&&!strcmp(reason,"service_already_running"));
     ts_ssh_service_observe(id,status.generation,"checking");
     assert(control(id,TS_SERVICE_VERIFY)==ESP_OK&&!strcmp(cached(id).state,"checking")&&cached(id).generation==status.generation);
     ts_ssh_service_observe(id,status.generation,"ready");
-    assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,&reason)==ESP_ERR_INVALID_STATE);
+    assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,&reason,TS_SSH_MANUAL)==ESP_ERR_INVALID_STATE);
     assert(!strcmp(cached(id).state,"ready")&&cached(id).generation==status.generation);
     char selected[TS_SSH_RUN_ID_MAX];ts_ssh_service_status_t projected;
     assert(ts_ssh_service_current(command.id,&current_host,command.instance,command.object_id,selected,&projected)&&!strcmp(selected,id));
@@ -230,7 +231,7 @@ int main(void)
     /* Controller and host restarts leave a record, not a permanent start lock. */
     strcpy(current_host.host,"192.0.2.8");launches=0;start(id,false);remote_running=false;
     reboot_registry();assert(!strcmp(cached(id).state,"unknown"));
-    assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,&reason)==ESP_OK&&!durable_count());
+    assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,&reason,TS_SSH_MANUAL)==ESP_OK&&!durable_count());
     launches=0;start(id,false);assert(remote_running);assert(control(id,TS_SERVICE_STOP)==ESP_OK);
 
     /* A failed receipt write still leaves the pre-launch locator on flash. */
@@ -298,7 +299,7 @@ int main(void)
      * Unrelated records remain untouched; a stopped matching run releases its slot. */
     assert(ts_ssh_service_plan(&command,&current_host,&source,id,&operation,NULL)==ESP_OK&&durable_count()==TS_SSH_RUNS_MAX);
     ts_ssh_session_t session=NULL;char *key=NULL;uint32_t generation;
-    assert(ts_ssh_service_connect(&current_host,&session,&key,NULL,NULL)==ESP_OK);
+    assert(ts_ssh_service_connect(&current_host,&session,&key,NULL,NULL,TS_SSH_MANUAL)==ESP_OK);
     assert(ts_ssh_service_begin_reserved(id,session,operation,&generation,NULL)==ESP_ERR_INVALID_SIZE);
     ts_ssh_service_complete_operation(id,operation,ESP_ERR_INVALID_SIZE);
     strcpy(command.id,"c0");remote_running=false;

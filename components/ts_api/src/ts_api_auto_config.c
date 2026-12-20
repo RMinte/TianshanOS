@@ -331,6 +331,7 @@ esp_err_t ts_api_auto_list(ts_auto_config_kind_t kind,const cJSON *params,const 
     cJSON_AddNumberToObject(data,"count",cJSON_GetArraySize(items));cJSON_AddNumberToObject(data,"total",total);
     cJSON_AddStringToObject(data,"active_version",status.active_version);
     cJSON_AddStringToObject(data,"load_error",status.error.reason?status.error.reason:"");
+    cJSON_AddBoolToObject(data,"maintenance_locked",status.maintenance_locked);
     cJSON_AddBoolToObject(data,"paused",status.paused);
     ts_auto_config_release(view);ts_api_result_ok(result,data);return ESP_OK;
 }
