@@ -149,17 +149,18 @@ static bool validate_pair(material_t *p, char *date, bool installed, const char 
     }
     if (ok && date) snprintf(date,12,"%04u-%02u-%02u",(unsigned)crt.valid_to.year%10000,
                            (unsigned)crt.valid_to.mon%100,(unsigned)crt.valid_to.day%100);
-    time_t now = time(NULL);
-    if (ok && (!p->custom || !installed) && now < TS_FIRMWARE_DAY) {
-        // Before clock sync we can only prove expiry before the firmware build.
-        mbedtls_x509_time built;
-        ok = !mbedtls_x509_time_gmtime(TS_FIRMWARE_DAY, &built) &&
-             mbedtls_x509_time_cmp(&crt.valid_to, &built) >= 0;
-    } else if (ok && now > 1735689600) {
+    // Keep the installed enterprise identity available even before clock sync.
+    if (ok && !(installed && p->custom)) {
+        time_t now=time(NULL);
         mbedtls_x509_time today;
-        ok = !mbedtls_x509_time_gmtime(now, &today) &&
-             mbedtls_x509_time_cmp(&today, &crt.valid_from) >= 0 &&
-             ((installed && p->custom) || mbedtls_x509_time_cmp(&today, &crt.valid_to) <= 0);
+        if (now < TS_FIRMWARE_DAY) {
+            ok = !mbedtls_x509_time_gmtime(TS_FIRMWARE_DAY, &today) &&
+                 mbedtls_x509_time_cmp(&crt.valid_to, &today) >= 0;
+        } else {
+            ok = !mbedtls_x509_time_gmtime(now, &today) &&
+                 mbedtls_x509_time_cmp(&today, &crt.valid_from) >= 0 &&
+                 mbedtls_x509_time_cmp(&today, &crt.valid_to) <= 0;
+        }
     }
     if (ok && until) *until=crt.valid_to;
     mbedtls_pk_free(&key);
@@ -219,20 +220,24 @@ static esp_err_t generate_device_pair(material_t *p, uint8_t slot, char *date)
     return store_pair(slot,p);
 }
 
-/* A damaged enterprise identity cannot authenticate a browser. Only the
- * local console can request a new device identity, never a cleartext listener. */
+/* Local root can replace a damaged or running enterprise identity.
+ * Keep the original slot intact until a new device certificate is ready. */
 esp_err_t ts_web_tls_recover_self(const char *password)
 {
     ts_perm_level_t level=TS_PERM_NONE;
-    if (!recovery_slot || ts_auth_verify_password("root",password,&level)!=ESP_OK ||
-        level!=TS_PERM_ROOT) return ESP_ERR_INVALID_STATE;
-    material_t *p=heap_caps_calloc(1,sizeof(*p),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    if (!p) return ESP_ERR_NO_MEM;
-    uint8_t slot=recovery_slot==1?2:1;
-    esp_err_t e=generate_device_pair(p,slot,NULL);
-    dispose(p);
-    if (!e) e=select_slot(slot);
-    if (!e) recovery_slot=0;
+    if (ts_auth_verify_password("root",password,&level)!=ESP_OK ||
+        level!=TS_PERM_ROOT || !ts_web_job_begin()) return ESP_ERR_INVALID_STATE;
+    uint8_t original=recovery_slot ? recovery_slot : (enterprise ? live : 0);
+    esp_err_t e=ESP_ERR_INVALID_STATE;
+    if (original) {
+        uint8_t slot=original==1?2:1;
+        material_t *p=heap_caps_calloc(1,sizeof(*p),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+        e=p ? generate_device_pair(p,slot,NULL) : ESP_ERR_NO_MEM;
+        dispose(p);
+        if (!e) e=select_slot(slot);
+        if (!e) recovery_slot=0;
+    }
+    ts_web_job_end();
     return e;
 }
 

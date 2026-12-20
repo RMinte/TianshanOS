@@ -243,14 +243,30 @@ int main(void){
     m=strlen((char *)pair.key);memcpy(body,pair.cert,n);memcpy(body+n,pair.key,m);
     assert(change((char *)body,n+m)==200 && mode==1 && enterprise);
     assert(revocations==3); // HTTP -> HTTPS -> HTTP -> HTTPS, same-protocol renewal keeps sessions.
+    // A valid installed identity still starts when the offline clock lags behind issuance.
+    device_time=firmware_day-86400;
+    assert(restart()==ESP_OK && enterprise && current==&tls && mode==1 && !recovered);
+    assert(ts_web_tls_recover_self("wrong")!=ESP_OK && mode==1);
     device_time=firmware_day+801LL*86400;
     assert(restart()==ESP_OK && current==&tls && enterprise && mode==1 && !recovered);
     request r_expired={current};ts_http_request_t expired_req={&r_expired,NULL,0};
     ts_web_tls_status(&expired_req,NULL);
     assert(strstr(response,"\"expired\":true"));
+    role=TS_PERM_ADMIN;
+    assert(ts_web_tls_recover_self("fixture")!=ESP_OK && mode==1);
+    role=TS_PERM_ROOT;
+    assert(ts_web_job_begin());
+    assert(ts_web_tls_recover_self("fixture")!=ESP_OK && mode==1);
+    ts_web_job_end();
+    assert(ts_web_tls_recover_self("fixture")==ESP_OK && mode==2);
+    assert(restart()==ESP_OK && current==&tls && !enterprise);
+    assert(ts_web_tls_recover_self("fixture")!=ESP_OK && mode==2);
+    assert(select_slot(1)==ESP_OK && restart()==ESP_OK && enterprise);
     memcpy(body,pair.cert,n);memcpy(body+n,pair.key,m);
     assert(change((char *)body,n+m)==400 && mode==1);
     device_time=time(NULL);
+    assert(ts_web_tls_recover_self("fixture")==ESP_OK && mode==2); // still-valid enterprise certificate
+    assert(select_slot(1)==ESP_OK && restart()==ESP_OK && enterprise);
     assert(ts_web_job_begin());
     assert(change(off,3)==409 && current==&tls);
     ts_web_job_end();

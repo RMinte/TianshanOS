@@ -397,7 +397,7 @@ static int cmd_service(int argc, char **argv)
         ts_console_printf("      --stop          Stop a service\n");
         ts_console_printf("      --restart       Restart a service\n");
         ts_console_printf("      --unlock        Unlock maintenance with root or factory credentials (physical UART only)\n");
-        ts_console_printf("      --recover-https Replace a failed certificate with a self-signed one (local root)\n");
+        ts_console_printf("      --recover-https Switch an enterprise certificate to self-signed (local root)\n");
         ts_console_printf("  -n, --name <name>   Service name\n");
         ts_console_printf("  -j, --json          Output in JSON format\n");
         ts_console_printf("  -h, --help          Show this help\n\n");
@@ -425,7 +425,7 @@ static int cmd_service(int argc, char **argv)
         bool ok=ts_console_local_secret(secret,sizeof(secret)) && ts_web_tls_recover_self(secret)==ESP_OK;
         mbedtls_platform_zeroize(secret,sizeof(secret));
         ts_console_printf(ok ? "New device certificate selected. Restart the device.\n" :
-                               "HTTPS recovery requires local root access and a failed certificate.\n");
+                               "Could not replace the enterprise certificate. Check the local root password and try again when idle.\n");
         return ok ? 0 : 1;
     }
     bool json = s_service_args.json->count > 0;
@@ -482,7 +482,7 @@ esp_err_t ts_cmd_service_register(void)
     s_service_args.name    = arg_str0("n", "name", "<name>", "Service name");
     s_service_args.json    = arg_lit0("j", "json", "JSON output");
     s_service_args.unlock  = arg_lit0(NULL, "unlock", "Unlock maintenance with root or factory credentials (physical UART only)");
-    s_service_args.recover_https = arg_lit0(NULL, "recover-https", "Replace a failed HTTPS identity (local root only)");
+    s_service_args.recover_https = arg_lit0(NULL, "recover-https", "Switch enterprise HTTPS to self-signed (local root only)");
     s_service_args.help    = arg_lit0("h", "help", "Show help");
     s_service_args.end     = arg_end(11);
     
