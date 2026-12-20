@@ -1809,9 +1809,11 @@ async function toggleUsbMux() {
             updateUsbMuxButton();
             showToast(t('system.usbSwitchedTo', { name: usbMuxDisplayName(newTarget) }), 'success');
         } else {
+            await refreshUsbMuxStatus();
             reportFailure({ op: 'system.usbmux', result, write: true });
         }
     } catch (e) {
+        await refreshUsbMuxStatus();
         reportFailure({ op: 'system.usbmux', error: e, write: true });
     }
 }
@@ -10705,7 +10707,7 @@ function commandEmptyState(title, description, icon = 'ri-file-list-line') {
         <div class="command-empty-icon"><svg class="i" aria-hidden="true"><use href="#${icon}"/></svg></div>
         <h2 class="command-empty-title">${title}</h2>
         <p class="command-empty-description">${description}</p>
-        <button type="button" class="btn command-empty-action" onclick="showAddCommandModal()"><svg class="i" aria-hidden="true"><use href="#ri-add-line"/></svg>${t('ssh.createFirstCommand')}</button>
+        <button type="button" class="btn command-empty-action" ${maintenanceLocked ? "disabled" : ""} onclick="showAddCommandModal()"><svg class="i" aria-hidden="true"><use href="#ri-add-line"/></svg>${t('ssh.createFirstCommand')}</button>
     </div>`;
 }
 function commandSelectionEmptyState() {
@@ -10850,6 +10852,18 @@ async function loadCommandsPage() {
     `;
     
     mountPageModals(content);
+    if (typeof subscriptionManager!=='undefined' && subscriptionManager && router.navigation) {
+        const manager=subscriptionManager;
+        const sync=async()=>{
+            await loadSshCommands();
+            if (!pageCurrent()) return;
+            content.querySelectorAll('[onclick="showAddCommandModal()"]').forEach(b=>b.disabled=maintenanceLocked);
+            refreshCommandsList();
+            renderServiceLamps();
+        };
+        manager.subscribe('security.lock',sync);
+        router.navigation.onDispose(()=>manager.unsubscribe('security.lock',sync));
+    }
     // 加载主机列表
     await loadHostSelector();
     if (!pageCurrent()) return;
@@ -12221,8 +12235,8 @@ let securityOp = false;
 let maintenanceLocked = false;
 const activeSecurity = v => securityView === v && v.page.isConnected && api.token === v.token;
 const vaultProducts = {
-    jetson: {id:'vault.agx.1', flag:'vault_agx_active', label:'vaultInference', resume:'inference'},
-    n305: {id:'vault.lpmu.1', flag:'vault_lpmu_active', label:'vaultApplication', resume:'application'}
+    jetson: {id:'vault.agx.1', flag:'vault_agx_active', label:'vaultInference'},
+    n305: {id:'vault.lpmu.1', flag:'vault_lpmu_active', label:'vaultApplication'}
 };
 const vaultGranted = host => deviceLicense?.[vaultProducts[host].flag] === true;
 const grantedHosts = () => securityHosts.filter(vaultGranted);
@@ -12233,7 +12247,7 @@ async function secRequest(path, body) {
     const response = await fetch('/api/v1/' + path, {
         headers: {Authorization: 'Bearer ' + api.token, 'Content-Type': 'application/octet-stream'},
         cache: 'no-store', redirect: 'error', method: body === undefined ? 'GET' : 'POST', body,
-        signal: body===undefined ? globalThis.AbortSignal?.timeout?.(12000) : undefined
+        signal: body===undefined || path.startsWith('vault/ack?') ? globalThis.AbortSignal?.timeout?.(12000) : undefined
     });
     if (response.status===401 && session && api.token===session) {
         api.clearAuth();
@@ -12266,10 +12280,18 @@ function securityFailure(error, operation, fallback, host) {
     let message=fallback;
     if (status===401) message='expired';
     else if (reason==='license_required') message='hostLicense';
-    else if (reason==='https_required') message='secureFirst';
+    else if (reason==='unprovisioned') message='unpaired';
+    else if (reason==='agent_unreachable') message='unreachable';
+    else if (reason==='agent_invalid') message='invalidReply';
+    else if (reason==='agent_timeout') message='agentTimeout';
+    else if (reason==='receipt_storage') message='receiptStorage';
+    else if (reason==='delivery_pending') message='deliveryPendingAck';
+    else if (reason==='ssh_not_configured') message='sshRequired';
+    else if (reason==='not_ready') message='checkHost';
+    else if (reason==='https_required') message='certGuide';
     else if (reason==='invalid_host') message='invalidHost';
     else if (Object.hasOwn(lockErrors,reason)) message=lockErrors[reason];
-    else if (reason==='lock_update_failed') message=host?'lockFirst':'lockSave';
+    else if (reason==='lock_update_failed') message='lockSave';
     else if (reason==='storage_failed') message='certSave';
     else if (reason==='no_memory') message='limited';
     else if (reason==='certificate_key_type') message='certKeyType';
@@ -12312,10 +12334,10 @@ function secSwitch(id, on, label, disabled = false) {
     return `<button type="button" class="switch ${on ? (id==='sw-admin-lock' ? 'on lock-on' : 'on') : ''}" id="${id}" role="switch" aria-checked="${on}" aria-label="${secText(label)}" ${disabled ? 'disabled' : ''}></button>`;
 }
 
+const signedRecovery = s => s?.encrypted === true && s.recovery_confirmed === true;
 function canDeliver(v, targets) {
     return api.isRoot() && v.lockKnown && (!maintenanceLocked || v.lockComplete) && targets.length>0 &&
-        targets.every(h=>vaultGranted(h) && agentReady(v.hosts[h]) && !v.uncertain.has(h)) &&
-        targets.some(h=>v.hosts[h].encrypted);
+        targets.every(h=>vaultGranted(h) && agentReady(v.hosts[h]) && signedRecovery(v.hosts[h]));
 }
 
 function drawVault(v) {
@@ -12326,13 +12348,14 @@ function drawVault(v) {
     const count=records.filter(s=>s?.encrypted).length;
     const checking=records.some(s=>s===undefined);
     const locked=v.lockKnown && maintenanceLocked && v.lockComplete && targets.length>0;
-    const delivered=locked && records.every(s=>s?.ssh_restricted===true);
-    const partial=locked && !delivered && !securityOp && !checking && records.some(s=>s?.ssh_restricted);
+    const delivered=locked && records.every(s=>signedRecovery(s) && s.ssh_restricted===true);
+    const partial=locked && targets.length===2 && !delivered && !securityOp && !checking && records.some(s=>s?.ssh_restricted);
     const pending=h=>deviceLicense?.features?.some(f=>f.id===vaultProducts[h].id && f.state==='pending_os_upgrade');
     let html='';
     if (deviceLicense) {
         const notices=targets.map(host=>{
             const state=v.hosts[host];
+            if (state?.encrypted && !signedRecovery(state) && !securityOp && !v.uncertain.has(host)) return secText('notSigned',{host:hostLabel(host)});
             if (v.uncertain.has(host)) return secText(state?.encrypted?'missingKey':'uncertain',{host:hostLabel(host)});
             if (state===undefined || agentReady(state)) return '';
             return state?.problem || secText(state?.ready?'noHardware':'missing',{host:hostLabel(host)});
@@ -12408,14 +12431,9 @@ function updateVaultHost(v,host,change) {
 }
 
 async function vaultOperation(v, host) {
-    if (!activeSecurity(v) || !api.isRoot() || securityOp) return;
+    if (!activeSecurity(v) || !api.isRoot() || securityOp || v.switching || v.lockPending) return;
     const targets=grantedHosts();
     if (host ? !targets.includes(host) || v.uncertain.has(host) : !canDeliver(v,targets)) return;
-    if (v.tlsProblem && location.protocol!=='https:') {
-        const message=v.tlsProblem==='unavailable'?'secureRetry':v.tlsProblem;
-        return showToast(secText(message),'error');
-    }
-    if (location.protocol !== 'https:') return httpsGuide(v, host || 'delivery');
     const session=activationSession;
     const sameSession=()=>session===activationSession && api.isRoot();
     const {model_no,sn}=deviceLicense.identity;
@@ -12423,7 +12441,7 @@ async function vaultOperation(v, host) {
     securityOp = true;
     let target=host, confirmed='';
     try {
-        drawVault(v);
+        drawVault(v);drawSsh(v);drawHttps(v);
         while (v.probing) await new Promise(resolve=>setTimeout(resolve,50));
         if (!activeSecurity(v)) return;
         if (host) {
@@ -12433,10 +12451,15 @@ async function vaultOperation(v, host) {
             if (!sameSession()) return;
             if (!response.recovery_key || typeof response.recovery_key !== 'string') throw new Error('missing');
             // Deliver before reading or redrawing any page-owned state.
-            await recoveryDialog(host,response,{model_no,sn});
-            if (sameSession() && activeSecurity(securityView)) updateVaultHost(securityView,host,{encrypted:true});
+            const signed=await recoveryDialog(host,response,{model_no,sn});
+            if (sameSession() && activeSecurity(securityView)) updateVaultHost(securityView,host,{encrypted:true,recovery_confirmed:signed});
         } else {
             if (!canDeliver(v,targets)) return;
+            const yes=await confirmSheet({title:secText('deliver'),width:500,
+                body:secText('deliveryConfirm',{hosts:targets.map(hostLabel).join(' · ')}),
+                slide:secText('deliverySlide'),tone:'danger'});
+            if (!yes || !sameSession() || !activeSecurity(v) || !canDeliver(v,targets) ||
+                targets.length!==grantedHosts().length) return;
             for (target of targets) {
                 if (!activeSecurity(v) || !api.isRoot() || !vaultGranted(target)) return;
                 if (maintenanceLocked && v.hosts[target]?.ssh_restricted) { confirmed=target; continue; }
@@ -12450,7 +12473,7 @@ async function vaultOperation(v, host) {
     } catch (error) {
         if (!activeSecurity(v)) return;
         const uncertain=!error?.httpStatus || error.httpStatus>=500 || error.httpStatus===408 || error.httpStatus<400;
-        if (host && uncertain && error?.rawMessage!=='busy') v.uncertain.add(host);
+        if (host && uncertain && !['busy','unprovisioned','agent_unreachable','receipt_storage','not_ready'].includes(error?.rawMessage)) v.uncertain.add(host);
         const completed=confirmed ? secText('deliveryProgress',{host:hostLabel(confirmed)})+' ' : '';
         showToast(completed+securityFailure(error,host?'encryptAction':'deliverAction',host?'uncertain':'partial',target),'error');
     } finally {
@@ -12459,7 +12482,7 @@ async function vaultOperation(v, host) {
         const view=securityView;
         if (sameSession() && activeSecurity(view)) {
             await readLock(view);
-            if (activeSecurity(view)) { drawVault(view); void probeVault(view); }
+            if (activeSecurity(view)) { drawVault(view);drawSsh(view);drawHttps(view);void probeVault(view); }
         }
     }
 }
@@ -12476,6 +12499,7 @@ function recoveryDialog(host, response, identity) {
             <div class="rk-box"><span id="rk-value"></span><button class="btn sm" id="rk-copy">${secIcon('file-copy')}${txt('copy')}</button></div>
             <div class="acts wrap"><button class="btn sm" id="rk-dl">${secIcon('download')}${txt('download')}</button>
                 <span class="t-note">${txt('offline')}</span></div>
+            <div id="rk-error" class="form-error" role="alert"></div>
             <label class="ack-row"><input id="rk-ack" type="checkbox"><span>${txt('ack')}</span></label>`,
             `<div class="lg-slide is-disabled" id="rk-slide" aria-disabled="true"><div class="lg-slide-fill"></div>
             <span class="lg-slide-label">${txt('slide')}</span><div class="lg-slide-thumb" role="slider" tabindex="-1" aria-label="${txt('slide')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" stroke="currentColor" fill="none" stroke-width="2"/></svg></div></div>`));
@@ -12487,7 +12511,7 @@ function recoveryDialog(host, response, identity) {
         badge.className='tag warn';badge.textContent=txt('once');modal.querySelector('.sh').append(badge);
         el('value').textContent=key;
         el('copy').onclick=async()=>{
-            try {await navigator.clipboard.writeText(key);showToast(txt('copied'),'success');}
+            try {await copyTextToClipboard(key);showToast(txt('copied'),'success');}
             catch {showToast(txt('copyError'),'error');}
         };
         el('dl').onclick=()=>{
@@ -12514,23 +12538,38 @@ function recoveryDialog(host, response, identity) {
             slide.setAttribute('aria-disabled',String(!ack.checked));
             thumb.tabIndex=ack.checked?0:-1;
         };
-        const finish=()=>{
+        const dismiss=()=>finish(false);
+        const timeout=setTimeout(dismiss,5*60*1000);
+        const finish=signed=>{
+            clearTimeout(timeout);
             key='';el('value').textContent='';
             window.removeEventListener('keydown',guard,true);
-            window.removeEventListener('authChanged',finish);
+            window.removeEventListener('authChanged',dismiss);
             modal.replaceChildren();modal.remove();
             behind.forEach(el=>el.inert=false);
-            resolve();
+            resolve(signed);
         };
-        window.addEventListener('authChanged',finish);
-        bindSlideToConfirm(slide,()=>{if(ack.checked)finish();});
+        window.addEventListener('authChanged',dismiss);
+        bindSlideToConfirm(slide,async()=>{
+            if (!key || !ack.checked) return;
+            try {
+                const result=await secRequest('vault/ack?host='+host,'');
+                if (!key) return;
+                if (result.recovery_confirmed===true) return finish(true);
+                el('error').textContent=txt('receiptRetry');
+            } catch (error) {
+                if (!key) return;
+                el('error').textContent=txt(error?.rawMessage==='receipt_mismatch'?'receiptMismatch':'receiptRetry');
+            }
+            ack.disabled=false;
+            return false;
+        });
     });
 }
 
 async function httpsGuide(v, resume) {
     const yes = await confirmSheet({width:480,title:secText('guide'),bodyHtml:
-        secNote(secText(resume==='custom'?'certGuide':resume==='delivery'?'deliveryGuide':'guideBody',
-            {host:hostLabel(resume)}),'warn') +
+        secNote(secText('certGuide'),'warn') +
         grp(row(secText('source'),`<span class="tag accent">${secText('self')}</span>`),'margin-top:12px'),
         primary:secText('proceed'), secondary:secText('later')});
     if (yes && activeSecurity(v)) await changeTransport(v,'self',resume);
@@ -12539,6 +12578,7 @@ async function httpsGuide(v, resume) {
 async function changeTransport(v, body, resume='') {
     if (!activeSecurity(v) || !api.isRoot() || v.switching || securityOp) return;
     v.switching=true;
+    if (body instanceof Blob) {v.crt=v.key=null;drawHttps(v);}
     try {
         const {target_scheme,target_port}=await secRequest('security/https',body);
         if (!target_scheme || !target_port) return showToast(secText('switchManual'),'info');
@@ -12547,7 +12587,7 @@ async function changeTransport(v, body, resume='') {
         url.port=String(target_port);
         url.hash='/security?'+new URLSearchParams({
             ...(url.origin !== location.origin ? {reauth:'1'} : {}),
-            ...(resume ? {resume:vaultProducts[resume]?.resume || resume} : {})
+            ...(resume ? {resume} : {})
         });
         // Only the UI destination crosses origins. Never transfer the token or
         // trigger a potentially irreversible operation from a URL.
@@ -12574,7 +12614,7 @@ function drawHttps(v) {
         card.querySelector('#retry-https')?.addEventListener('click',()=>readHttps(v));
         return;
     }
-    const summary = enabled ? secText('enabled')+' · '+secText(v.tls.source==='custom'?'custom':'self') : 'HTTP';
+    const summary = v.tls.expired ? secText('expiredLabel') : enabled ? secText('enabled')+' · '+secText(v.tls.source==='custom'?'custom':'self') : 'HTTP';
     const seg = ['self','custom'].map(id=>`<button type="button" data-src="${id}" aria-pressed="${id===v.source}" class="${id===v.source?'on':''}">${secText(id)}</button>`).join('');
     const fileBox=(key,label,button,accept)=>`<div class="sec-upload-box"><div>
         <div>${secText(label)}</div><div class="t-note mono">${escapeHtml(v[key]?.name || t('common.noFileSelected'))}</div>
@@ -12582,7 +12622,7 @@ function drawHttps(v) {
         <button class="btn sm" id="btn-up-${key}">${secText(button)}</button></div>`;
     const files=fileBox('crt','certFile','pickCert','.crt,.pem')+fileBox('key','keyFile','pickKey','.key,.pem');
     const own=enabled && v.tls?.source==='self';
-    card.innerHTML = secSummary('https','httpsNote',secDot(summary,enabled?'ok':'')) +
+    card.innerHTML = secSummary('https','httpsNote',secDot(summary,v.tls.expired?'warn':enabled?'ok':'')) +
         `<div class="sec-group-body"><div class="sec-stack">${grp(
             row(secText('switchHttps'),`<span class="state ${enabled?'ok':''}">${secText(enabled?'enabled':'disabled')}</span>`+
                 secSwitch('sw-https',enabled,'switchHttps',!v.tls || v.tls.busy))+
@@ -12593,7 +12633,8 @@ function drawHttps(v) {
             ${custom ? (v.crt && v.key ? `<div class="acts"><button id="apply-cert" class="btn sm">${secText('certApply')}</button></div>` : '') : secNote(secText('warn'))}
             </div></div>`;
     if (v.tls.recovered) card.querySelector('.sec-stack').insertAdjacentHTML('afterbegin',secNote(secText('repaired'),'warn'));
-    if (!api.isRoot()) {
+    if (v.tls.expired) card.querySelector('.sec-stack').insertAdjacentHTML('afterbegin',secNote(secText('certExpired'),'warn'));
+    if (!api.isRoot() || securityOp || v.tls.busy) {
         card.querySelectorAll('button,input').forEach(control=>control.disabled=true);
         return;
     }
@@ -12615,7 +12656,6 @@ function drawHttps(v) {
             v.crt.size>=8192?'certSize':v.key.size>=4096?'keySize':null;
         if (issue) return showToast(secText(issue),'error');
         const body=new Blob([v.crt,new Uint8Array([0]),v.key]);
-        v.crt=v.key=null;drawHttps(v);
         void changeTransport(v,body);
     });
 }
@@ -12703,7 +12743,7 @@ function drawSsh(v) {
     const retryButton=`<button class="btn sm" id="retry-lock">${secText('retry')}</button>`;
     const status=incomplete && api.isRoot() ? retryButton :
         `<span class="state ${v.lockKnown ? locked?'active':'ok' : ''}">${secText(lockState)}</span>`;
-    const switchRow=retry ? retryButton : status+secSwitch('sw-admin-lock',v.lockKnown && locked,'lock',!v.lockKnown || !api.isRoot());
+    const switchRow=retry ? retryButton : status+secSwitch('sw-admin-lock',v.lockKnown && locked,'lock',!v.lockKnown || !api.isRoot() || securityOp);
     el.innerHTML=secSummary('ssh','sshNote',v.lockKnown?secDot(secText(lockState),incomplete?'warn':locked?'accent':'ok'):'')+
         `<div class="sec-group-body"><div class="sec-stack">${grp(
             row(secText('lock'),switchRow,secText(retry?'lockRetry':incomplete||'lockNote'))+hostRows())}
@@ -12771,14 +12811,13 @@ async function startSecurity(v, licenseReady) {
     v.started=true;
     if (resume && location.protocol==='https:') {
         history.replaceState(null,'','#/security');
-        const target=securityHosts.find(h=>vaultProducts[h].resume===resume);
-        const id=target?'btn-enc-'+target:resume==='custom'?'btn-up-crt':'btn-delivery-lock';
-        document.getElementById(id)?.focus();
+        if (resume==='custom') document.getElementById('btn-up-crt')?.focus();
     }
     const poll=async()=>{
         if (!activeSecurity(v)) return;
         if (!document.hidden && !securityOp && !v.switching && !v.lockPending) {
             if (v.lockKnown || v.lockProblem==='unavailable') await readLock(v);
+            if (v.tls?.busy) await readHttps(v);
             await probeVault(v);
         }
         if (activeSecurity(v)) setTimeout(poll,10000);
@@ -14262,7 +14301,13 @@ function bindSlideToConfirm(track, onConfirm) {
         maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
         setProgress(maxTx);
         if (track.id==='rk-slide') track.closest('.sheet').querySelector('#rk-ack').disabled=true;
-        setTimeout(() => onConfirm(), 140);
+        setTimeout(async()=>{
+            if (await onConfirm()===false) {
+                done=false;
+                track.classList.remove('confirmed');
+                setProgress(0);
+            }
+        },140);
     };
     thumb.addEventListener('pointerdown', e => {
         if (done || e.button > 0 || track.getAttribute('aria-disabled')==='true') return;

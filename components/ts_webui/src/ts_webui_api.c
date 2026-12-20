@@ -813,6 +813,8 @@ esp_err_t ts_webui_api_init(void)
          .required_level=TS_PERM_ADMIN, .handler=ts_web_vault_handler,.max_body_bytes=1},
         {.uri=API_PREFIX "/vault/enable", .method=TS_HTTP_POST, .requires_auth=true,
          .required_level=TS_PERM_ROOT, .handler=ts_web_vault_handler,.max_body_bytes=1,.user_data=(void *)1},
+        {.uri=API_PREFIX "/vault/ack", .method=TS_HTTP_POST, .requires_auth=true,
+         .required_level=TS_PERM_ROOT, .handler=ts_web_vault_handler,.max_body_bytes=1,.user_data=(void *)3},
         {.uri=API_PREFIX "/vault/lockdown", .method=TS_HTTP_POST, .requires_auth=true,
          .required_level=TS_PERM_ROOT, .handler=ts_web_vault_handler,.max_body_bytes=1,.user_data=(void *)2},
         {.uri=API_PREFIX "/security/lock", .method=TS_HTTP_GET, .requires_auth=true,

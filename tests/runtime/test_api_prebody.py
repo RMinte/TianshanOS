@@ -97,7 +97,7 @@ static void special_request(unsigned transport,ts_http_route_t *route,const char
  if(allowed)check(selected_body_budget()==300000,"large upload keeps its explicit300s allowance");
 }
 int main(void){
- check(ts_webui_api_init()==ESP_OK&&registered_count==18,"actual route registration retained");
+ check(ts_webui_api_init()==ESP_OK&&registered_count==19,"actual route registration retained");
  unsigned generic=0;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler){++generic;check(registered[i].admit!=NULL,"every generic method owns pre-body policy");}check(generic==4,"all four generic HTTP methods registered");
  for(unsigned i=0;i<registered_count;i++){
   if(registered[i].handler==login_handler)check(registered[i].max_body_bytes==16384&&registered[i].body_timeout_ms==10000,"dedicated login has small explicit byte/time limits");

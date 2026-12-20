@@ -4,7 +4,8 @@
 #include "ts_https_server.h"
 #include "ts_license.h"
 #include "ts_security.h"
-#include "ts_maintenance.h"
+#include "ts_keystore.h"
+#include "ts_ssh_hosts_config.h"
 #include "ts_config_partitions.h"
 #include "esp_tls.h"
 #include "esp_timer.h"
@@ -28,13 +29,15 @@ static const host_t hosts[] = {
     {"n305","10.10.99.99","n305.vault.internal",ts_license_is_vault_lpmu1_active}
 };
 
-typedef enum { V_STATUS, V_ENABLE, V_LOCKDOWN } operation_t;
+typedef enum { V_STATUS, V_ENABLE, V_LOCKDOWN, V_ACK } operation_t;
 typedef struct {
     httpd_req_t *request;
     uint32_t caller;
     const host_t *host;
     operation_t op;
     char ca[4096], cert[4096], key[2048];
+    const char *failure;
+    const char *result;
     char response[4096];
 } vault_job_t;
 
@@ -116,34 +119,35 @@ static char *read_entity(esp_tls_t *tls, char *buf, size_t cap, int64_t deadline
     return NULL;
 }
 
-static char *call_agent(vault_job_t *j)
+static char *call_agent(vault_job_t *j, const host_t *host, operation_t op)
 {
-    if (!credentials(j)) return NULL;
+    j->failure="agent_unreachable";
     esp_tls_cfg_t cfg={
         .cacert_buf=(const unsigned char *)j->ca,.cacert_bytes=strlen(j->ca)+1,
         .clientcert_buf=(const unsigned char *)j->cert,.clientcert_bytes=strlen(j->cert)+1,
         .clientkey_buf=(const unsigned char *)j->key,.clientkey_bytes=strlen(j->key)+1,
-        .common_name=j->host->name,.timeout_ms=j->op==V_STATUS ? 1500 : 8000,
+        .common_name=host->name,.timeout_ms=op==V_STATUS ? 1500 : op==V_ENABLE ? 30000 : 8000,
     };
     esp_tls_t *tls=esp_tls_init();
     if (!tls) return NULL;
     char *body=NULL;
-    if (esp_tls_conn_new_sync(j->host->ip,strlen(j->host->ip),443,&cfg,tls)!=1) goto done;
-    if (!job_allowed(j)) goto done;
-    const char *path=j->op==V_STATUS?"status":j->op==V_ENABLE?"enable":"lockdown";
-    const char *payload=j->op==V_STATUS?"":j->op==V_ENABLE?"{}":
+    if (esp_tls_conn_new_sync(host->ip,strlen(host->ip),443,&cfg,tls)!=1) goto done;
+    j->failure="agent_invalid";
+    if (!job_allowed(j) || !host->active()) goto done;
+    const char *path=op==V_STATUS?"status":op==V_ENABLE?"enable":"lockdown";
+    const char *payload=op==V_STATUS?"":op==V_ENABLE?"{}":
         "{\"ssh_restricted\":true,\"sshd_running\":true,\"password_login\":false,\"public_key_only\":true,\"allow_from\":\"10.10.99.97\"}";
     char request[512];
     int size=snprintf(request,sizeof(request),
         "%s /vault/%s HTTP/1.1\r\nHost: %s\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: %u\r\n\r\n%s",
-        j->op==V_STATUS?"GET":"POST",path,j->host->name,(unsigned)strlen(payload),payload);
+        op==V_STATUS?"GET":"POST",path,host->name,(unsigned)strlen(payload),payload);
     if (size<=0 || size>=sizeof(request)) goto done;
     const int64_t deadline=esp_timer_get_time()+cfg.timeout_ms*1000LL;
     if (!write_request(tls, request, size, deadline)) goto done;
     body=read_entity(tls,j->response,sizeof(j->response),deadline);
+    if (!body && esp_timer_get_time()>=deadline) j->failure="agent_timeout";
 done:
     esp_tls_conn_destroy(tls);
-    mbedtls_platform_zeroize(j->key,sizeof(j->key));
     return body;
 }
 
@@ -172,7 +176,12 @@ static bool recovery_entity(const char *s)
     return *s=='}' && !*space(s+1);
 }
 
-static bool public_status(char *body, operation_t op)
+typedef struct {
+    char id[128];
+    bool ready, encrypted, confirmed;
+} host_status_t;
+
+static bool public_status(char *body, operation_t op, host_status_t *state)
 {
     if (strstr(body,"recovery_key")) return false;
     cJSON *doc=cJSON_ParseWithOpts(body,NULL,true);
@@ -189,21 +198,120 @@ static bool public_status(char *body, operation_t op)
     }
     if (op==V_LOCKDOWN) ok=ok && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(doc,"ssh_restricted"));
     else for (unsigned i=0;i<8;i++) if (!cJSON_HasObjectItem(doc,fields[i])) ok=false;
+    if (ok && state) {
+        const char *id=cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(doc,"hardware_id"));
+        ok=id && *id && strlen(id)<sizeof(state->id);
+        if (ok) strcpy(state->id,id);
+        state->ready=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(doc,"ready")) &&
+                     cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(doc,"tpm_or_hw_available"));
+        state->encrypted=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(doc,"encrypted"));
+    }
     cJSON_Delete(doc);
     return ok;
+}
+
+// A single vault job runs at a time. Only a successful enable opens a receipt
+// for its initiating session. Persist the acknowledged hardware ID, never the key.
+typedef struct { uint32_t caller; char id[128]; } pending_t;
+static pending_t pending[2];
+
+static const char *receipt(const vault_job_t *j, const host_t *host, host_status_t *state)
+{
+    pending_t *p=&pending[host-hosts];
+    bool clear=!state->encrypted;
+    if (clear || strcmp(p->id,state->id)) *p=(pending_t){0};
+    nvs_handle_t h;
+    if (nvs_open("vault_ack",NVS_READWRITE,&h)!=ESP_OK) return "receipt_storage";
+    char saved[sizeof(state->id)];
+    size_t n=sizeof(saved);
+    esp_err_t e=nvs_get_str(h,host->id,saved,&n);
+    if (e==ESP_ERR_NVS_NOT_FOUND) e=ESP_OK;
+    else if (!e) {
+        if (clear || strcmp(saved,state->id)) {
+            e=nvs_erase_key(h,host->id);
+            if (!e) e=nvs_commit(h);
+        } else state->confirmed=true;
+    }
+    if (!e && j->op==V_ACK && !state->confirmed && p->caller==j->caller && *p->id) {
+        e=nvs_set_str(h,host->id,state->id);
+        if (!e) e=nvs_commit(h);
+        if (!e) {
+            state->confirmed=true;
+            *p=(pending_t){0};
+        }
+    }
+    nvs_close(h);
+    return e ? "receipt_storage" : NULL;
+}
+
+static const char *check_host(vault_job_t *j, const host_t *host, host_status_t *state)
+{
+    char *body=call_agent(j,host,V_STATUS);
+    if (!body) return j->failure;
+    if (!public_status(body,V_STATUS,state)) return "agent_invalid";
+    if (!job_allowed(j)) return "no_permission";
+    const char *error=receipt(j,host,state);
+    if (error) return error;
+    if (j->op==V_STATUS) {
+        // Preserve the validated host fields. The receipt belongs to this board.
+        char *end=strrchr(body,'}');
+        size_t room=sizeof(j->response)-(end-j->response);
+        int n=snprintf(end,room,",\"recovery_confirmed\":%s}",state->confirmed?"true":"false");
+        if (n<0 || (size_t)n>=room) return "agent_invalid";
+        j->result=body;
+    }
+    return NULL;
+}
+
+static const char *perform(vault_job_t *j)
+{
+    if (j->op==V_LOCKDOWN) {
+        for (unsigned i=0;i<2;i++) {
+            const host_t *h=&hosts[i];
+            if (!h->active()) continue;
+            host_status_t state={0};
+            const char *error=check_host(j,h,&state);
+            if (error) return error;
+            if (!state.ready || !state.encrypted || !state.confirmed) return "delivery_pending";
+            ts_ssh_host_config_t config;
+            if (ts_ssh_hosts_config_find(h->ip,22,NULL,&config)!=ESP_OK || !config.enabled ||
+                config.auth_type!=TS_SSH_HOST_AUTH_KEY || !ts_keystore_key_exists(config.keyid))
+                return "ssh_not_configured";
+        }
+        const char *error=ts_web_lock_for_delivery();
+        if (error) return error;
+    } else {
+        host_status_t state={0};
+        const char *error=check_host(j,j->host,&state);
+        if (error || j->op==V_STATUS) return error;
+        if (j->op==V_ACK) {
+            if (!state.confirmed) return "receipt_mismatch";
+            j->result="{\"recovery_confirmed\":true}";
+            return NULL;
+        }
+        if (!state.ready || state.encrypted) return "not_ready";
+        pending_t *p=&pending[j->host-hosts];
+        strcpy(p->id,state.id);
+    }
+    char *body=call_agent(j,j->host,j->op);
+    if (!body) return j->failure;
+    if (!job_allowed(j)) return "no_permission";
+    if (j->op==V_ENABLE) {
+        if (!recovery_entity(body)) return "agent_invalid";
+        pending[j->host-hosts].caller=j->caller;
+    } else if (!public_status(body,V_LOCKDOWN,NULL)) return "agent_invalid";
+    j->result=body;
+    return NULL;
 }
 
 static void run_vault(void *arg)
 {
     vault_job_t *j=arg;
     ts_http_request_t response={.req=j->request};
-    char *body=call_agent(j);
-    if (body && (j->op==V_ENABLE ? recovery_entity(body) : public_status(body,j->op)) &&
-        job_allowed(j)) {
-        ts_http_send_json(&response,200,body);
-    } else {
-        ts_http_send_error(&response,503,"agent_unavailable");
-    }
+    const char *error=credentials(j) ? perform(j) : "unprovisioned";
+    mbedtls_platform_zeroize(j->key,sizeof(j->key));
+    if (error) ts_http_send_error(&response,503,error);
+    else ts_http_send_json(&response,200,j->result);
     mbedtls_platform_zeroize(j->response,sizeof(j->response));
     httpd_req_async_handler_complete(j->request);
     mbedtls_platform_zeroize(j,sizeof(*j));
@@ -215,7 +323,6 @@ static void run_vault(void *arg)
 esp_err_t ts_web_vault_handler(ts_http_request_t *r, void *ctx)
 {
     operation_t op=(operation_t)(uintptr_t)ctx;
-    if (op!=V_STATUS && !ts_web_is_secure(r->req->handle)) return ts_http_send_error(r,403,"https_required");
     char auth[128],host[16];
     uint32_t id=0;
     ts_perm_level_t level=TS_PERM_NONE;
@@ -230,13 +337,6 @@ esp_err_t ts_web_vault_handler(ts_http_request_t *r, void *ctx)
     if (!target) return ts_http_send_error(r,400,"invalid_host");
     if (!target->active()) return ts_http_send_error(r,403,"license_required");
     if (!ts_web_job_begin()) return ts_http_send_error(r,409,"busy");
-    if (op==V_LOCKDOWN) {
-        const char *error=ts_web_lock_for_delivery();
-        if (error) {
-            ts_web_job_end();
-            return ts_http_send_error(r,500,error);
-        }
-    }
     vault_job_t *job=heap_caps_calloc(1,sizeof(*job),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if (job) {
         job->host=target;job->caller=id;job->op=op;

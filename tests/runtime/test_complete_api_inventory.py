@@ -122,7 +122,7 @@ with tempfile.TemporaryDirectory(prefix='ts-auth-policy-') as tmp:
         if name == '/*': continue
         name=name.lstrip('/')
         http[name]=http.get(name,0) | {'GET':1,'POST':2,'PUT':4,'DELETE':8}[method]
-    assert len(http)==11, 'Review dedicated routes before updating browser contracts'
+    assert len(http)==12 and http["vault/ack"]==2, 'Review dedicated routes before updating browser contracts'
     contract={'logical':contract,'http':http}
     fixture=ROOT/'tests/prompts/api-methods.json'
     if args.write_method_contract:

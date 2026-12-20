@@ -8,6 +8,7 @@
     "ota/www": 2,
     "security/https": 3,
     "security/lock": 3,
+    "vault/ack": 2,
     "vault/enable": 2,
     "vault/lockdown": 2,
     "vault/status": 1

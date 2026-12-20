@@ -148,7 +148,7 @@ static void exercise_routes(void) {
    public_generic++;assert(!s_registered_routes[i].requires_auth);request(i,NULL,true);
   }
  }
- assert(security==7&&uploads==3&&public_generic==4);assert(ts_http_server_stop()==ESP_OK);
+ assert(security==8&&uploads==3&&public_generic==4);assert(ts_http_server_stop()==ESP_OK);
  puts("PASS actual HTTP routes/wrapper: upload roles enforce original Admin file/firmware/WWW capability before body/read/allocation on HTTP and HTTPS; public generic routes unchanged (also auth-disabled build)");
 }
 

@@ -13,7 +13,7 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     const errors = [], calls = [];
     page.on('pageerror', e => errors.push(e.message));
     const hosts = {jetson:{ready:true,encrypted:false,ssh_restricted:false},n305:{ready:true,encrypted:false,ssh_restricted:false}};
-    let locked = false, licensed = true, lostResponse = '';
+    let locked = false, licensed = true, lostResponse = '', failAck = true;
     const render = async n => {
         if (process.env.SECURITY_PREVIEW) await page.waitForTimeout(500);
         if (process.env.SECURITY_PREVIEW) await page.screenshot({path:process.env.SECURITY_PREVIEW+'/'+n+'.png'});
@@ -32,12 +32,19 @@ test('Security page keeps host keys, operations, login and delivery separate', a
             if (request.method()==='POST') locked=request.postData()!=='unlock:fixture';
             data={locked,complete:true};
         } else if (path === 'vault/status') data={...hosts[host],tpm_or_hw_available:true};
-        else if (path === 'vault/enable' || path === 'vault/lockdown') {
-            assert.equal(url.protocol,'https:');
+        else if (path === 'vault/ack') {
+            assert.equal(request.method(),'POST');
+            assert(!request.postData());
+            calls.push([path,host]);
+            if (failAck) { failAck=false; return route.abort(); }
+            hosts[host].recovery_confirmed=true;
+            data={recovery_confirmed:true};
+        } else if (path === 'vault/enable' || path === 'vault/lockdown') {
+            assert.equal(url.protocol,'http:');
             assert.equal(request.method(),'POST');
             calls.push([path,host]);
             if (path.endsWith('enable')) {
-                hosts[host].encrypted=true;
+                hosts[host].encrypted=true;hosts[host].recovery_confirmed=false;
                 if (host===lostResponse) return route.abort();
                 data={recovery_key:'TEST-ONLY-'+host+'-12345678'};
             } else {
@@ -52,23 +59,13 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     const goto = (route,lang='zh-CN',protocol='https') => page.goto(pageUrl(protocol+'://controller.invalid',route,{lang}));
     await goto('/security','zh-CN','http');
     await render('http');
-    await page.click('#btn-enc-jetson');
-    await page.locator('.modal:not(.hidden) .sheet').first().waitFor();
-    assert.deepEqual(calls,[]);
-    await render('guide');
-    await page.locator('.confirm-sheet .btn.primary').click();
-    await page.waitForURL(u=>u.protocol==='https:'&&u.hash.includes('resume=inference'));
-    await page.locator('#login-modal:not(.hidden)').waitFor();
-    await render('reauth');
-    assert.deepEqual(calls,[]);
-    await page.locator('#login-form input[type=text]').fill('root');
-    const password=page.locator('#login-form input[type=password]');
-    await password.fill('fixture');
-    await page.evaluate(()=>showLoginModal());
-    assert(await password.evaluate(input=>input===document.activeElement));
-    await page.locator('#login-form button[type=submit]').click();
-    await page.waitForFunction(()=>document.activeElement?.id==='btn-enc-jetson');
-    assert.deepEqual(calls,[]);
+    await page.evaluate(()=>{
+        document.execCommand=command=>{
+            window.copied=command==='copy' && document.activeElement.tagName==='TEXTAREA' &&
+                document.activeElement.value===document.getElementById('rk-value').textContent;
+            return window.copied;
+        };
+    });
     const text=await page.locator('.page-security').innerText();
     assert.doesNotMatch(text,/jetson|n305|vault\.|tti\.1|NVMe|CFexpress|烧熔丝|保护内容/i);
     const methods=page.locator('#sec-vault .sec-vault-tile .kv:first-child');
@@ -95,6 +92,9 @@ test('Security page keeps host keys, operations, login and delivery separate', a
         assert(card.includes(name) && card.includes(await key.textContent()));
         assert((await page.locator('#recovery-dialog .st').innerText()).includes(name));
         await page.check('#rk-ack');
+        await page.click('#rk-copy');
+        assert(await page.evaluate(()=>window.copied));
+        assert(await page.locator('#sw-admin-lock').isDisabled());
         await render('recovery-'+id);
         if(id==='jetson'){
             const box=await slider.boundingBox();
@@ -103,12 +103,24 @@ test('Security page keeps host keys, operations, login and delivery separate', a
             await page.mouse.down();
             await page.mouse.move(track.x+track.width-4,box.y+8,{steps:12});
             await page.mouse.up();
-        }else await slider.press('End');
+            await page.locator('#rk-error:not(:empty)').waitFor();
+            assert(await key.isVisible());
+            assert.equal(await page.locator('#btn-delivery-lock:enabled').count(),0);
+        }
+        await slider.press('End');
         await key.waitFor({state:'detached'});
         assert(!(await page.locator('body').innerText()).includes('TEST-ONLY-'));
-        await page.locator('#btn-delivery-lock:enabled').waitFor();
+        await page.locator('#btn-delivery-lock:'+(id==='jetson'?'disabled':'enabled')).waitFor();
     }
     await page.click('#btn-delivery-lock');
+    const confirm=page.locator('[data-lg-slide] .lg-slide-thumb');
+    await confirm.waitFor();
+    assert(!locked);
+    await render('delivery-confirm');
+    await page.keyboard.press('Escape');
+    assert(!locked && !calls.some(([path])=>path==='vault/lockdown'));
+    await page.click('#btn-delivery-lock');
+    await confirm.press('End');
     await page.locator('#sec-ssh-lock summary').getByText('已锁定',{exact:true}).waitFor();
     await page.locator('#sec-vault .dl-head').getByText('已交付锁定',{exact:true}).waitFor();
     assert.equal(await page.locator('#sec-vault > .sep, #sec-vault > .acts').count(),0);
@@ -117,7 +129,7 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     await page.waitForSelector('#sw-admin-lock[aria-checked="true"]');
     await page.waitForSelector('#btn-keys-modal:disabled');
     await render('mobile');
-    assert.deepEqual(calls,[['vault/enable','jetson'],['vault/enable','n305'],['vault/lockdown','jetson'],['vault/lockdown','n305']]);
+    assert.deepEqual(calls,[['vault/enable','jetson'],['vault/ack','jetson'],['vault/ack','jetson'],['vault/enable','n305'],['vault/ack','n305'],['vault/lockdown','jetson'],['vault/lockdown','n305']]);
     await page.click('#sw-admin-lock');
     await render('unlock');
     await page.fill('#u-pwd','fixture');
@@ -131,6 +143,7 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     hosts.n305.ssh_restricted=false;
     await page.reload();
     await page.locator('#btn-delivery-lock:enabled').click();
+    await confirm.press('End');
     const note=page.locator('#sec-vault .sec-inline-note.warn');
     await note.getByText(/推理计算机已完成交付锁定。\s*应用计算机尚未锁定/).waitFor();
     assert.doesNotMatch(await note.innerText(), /jetson|n305|agent_unavailable|vault\./i);
@@ -145,8 +158,11 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     assert(await page.locator('#btn-enc-n305').isEnabled());
     assert(await page.locator('#btn-delivery-lock').isDisabled());
     assert.equal(await page.locator('#recovery-dialog').count(),0);
+    await page.reload();
+    await note.getByText(/推理计算机.*签收/).waitFor();
+    assert(await page.locator('#btn-delivery-lock').isDisabled());
     lostResponse='';
-    hosts.jetson.ready=false;
+    hosts.jetson.ready=false;hosts.jetson.encrypted=false;
     hosts.n305.encrypted=false;
     await page.reload();
     await page.locator('#btn-enc-n305:enabled').waitFor();
@@ -187,6 +203,19 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     await page.click('#confirm-unlock');
     await page.waitForSelector('#btn-keys-modal:enabled');
     assert.equal(locked,false);
+    assert.equal(calls.length,before);
+    await goto('/security','zh-CN','http');
+    await page.locator('#sec-https summary').click();
+    await page.click('#sw-https:enabled');
+    await page.waitForURL(u=>u.protocol==='https:'&&u.hash.includes('reauth=1'));
+    await page.locator('#login-modal:not(.hidden)').waitFor();
+    await page.fill('#login-form input[type=text]','root');
+    const password=page.locator('#login-form input[type=password]');
+    await password.fill('fixture');
+    await page.evaluate(()=>showLoginModal());
+    assert(await password.evaluate(input=>input===document.activeElement));
+    await page.locator('#login-form button[type=submit]').click();
+    await page.locator('#sw-https[aria-checked=true]').waitFor({state:'attached'});
     assert.equal(calls.length,before);
     assert.deepEqual(errors,[]);
 });
@@ -320,7 +349,8 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
         else if(path==='security/https') data={enabled:true,source:'self',expiry:'2028-12-01'};
         else if(path.startsWith('vault/')){
             calls.push([path,host]);
-            if(path==='vault/status') data={ready:true,encrypted,ssh_restricted:locked,tpm_or_hw_available:true};
+            if(path==='vault/status') data={ready:true,encrypted,recovery_confirmed:encrypted,ssh_restricted:locked,tpm_or_hw_available:true};
+            if(path==='vault/ack')data={recovery_confirmed:true};
             if(path==='vault/enable'){encrypted=true;data={recovery_key:'SAMPLE-RECOVERY-CARD'};}
             if(path==='vault/lockdown'){locked=true;data={ssh_restricted:true};}
         } else return route.fulfill({response:await route.fetch({url:fx.origin+url.pathname+url.search})});
@@ -359,10 +389,11 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
         await page.check('#rk-ack');
         await page.locator('#rk-slide .lg-slide-thumb').press('End');
         await page.click('#btn-delivery-lock:enabled');
+        await page.locator('[data-lg-slide] .lg-slide-thumb').press('End');
         await page.locator('#sw-admin-lock[aria-checked=true]').waitFor({state:'attached'});
         assert(locked && encrypted);
         assert(calls.every(([,h])=>h===host));
-        assert.deepEqual(calls.filter(([path])=>path!=='vault/status'),[['vault/enable',host],['vault/lockdown',host]]);
+        assert.deepEqual(calls.filter(([path])=>path!=='vault/status'),[['vault/enable',host],['vault/ack',host],['vault/lockdown',host]]);
         await open('admin',lang);
         await page.locator('#sw-admin-lock[aria-checked=true]').waitFor({state:'attached'});
         assert(await page.locator('#sw-admin-lock').isDisabled());
@@ -497,6 +528,10 @@ test('HTTPS rejects unsupported certificate keys without switching the active li
         await page.click('[data-src="custom"]');
         for(const id of ['crt','key'])await page.setInputFiles('#file-'+id,{name:'sample.'+id,mimeType:'text/plain',buffer:Buffer.from('fixture')});
         const before=page.url();
+        await page.evaluate(()=>{securityOp=true;drawHttps(securityView);});
+        assert(await page.locator('#apply-cert').isDisabled());
+        await page.evaluate(()=>{securityOp=false;drawHttps(securityView);});
+        assert.match(await page.locator('#sec-https').innerText(),/sample.key/);
         await page.click('#apply-cert');
         await page.getByText(/ECDSA P-256.*RSA.*2048/).first().waitFor();
         assert.equal(page.url(),before);
@@ -510,7 +545,7 @@ test('A one-time result belongs to the initiating session and computer, not a ca
     t.after(()=>fx.stop());
     const browser=await chromium.launch({channel:'chrome'});
     t.after(()=>browser.close());
-    const cases=['import','other import','navigate','language','logout','lost cache','delivery','waiting','snapshot','render'];
+    const cases=['timeout','import','other import','navigate','language','logout','lost cache','delivery','waiting','snapshot','render'];
     for(const scenario of cases) await t.test(scenario,async t=>{
         const page=await browser.newPage({reducedMotion:'reduce'});
         t.after(()=>page.close());
@@ -531,7 +566,8 @@ test('A one-time result belongs to the initiating session and computer, not a ca
             else if(path==='license/import'){imported=true;data={result:'TS_LIC_OK'};}
             else if(path==='security/lock')data={locked:delivery&&done,complete:true};
             else if(path==='security/https')data={enabled:true,source:'self'};
-            else if(path==='vault/status')data={ready:true,tpm_or_hw_available:true,encrypted:delivery||done,ssh_restricted:delivery&&done};
+            else if(path==='vault/status')data={ready:true,tpm_or_hw_available:true,encrypted:delivery||done,recovery_confirmed:delivery||done,ssh_restricted:delivery&&done};
+            else if(path==='vault/ack'){writes.push([path,host]);data={recovery_confirmed:true};}
             else if(path==='vault/enable'||path==='vault/lockdown'){
                 writes.push([path,url.searchParams.get('host')]);
                 await replied.promise;
@@ -542,6 +578,10 @@ test('A one-time result belongs to the initiating session and computer, not a ca
         });
         const leaving=()=>page.evaluate(()=>!window.dispatchEvent(new Event('beforeunload',{cancelable:true})));
         await page.goto(pageUrl('https://controller.invalid','/security'));
+        if(scenario==='timeout')await page.evaluate(()=>{
+            const timer=window.setTimeout;
+            window.setTimeout=(cb,ms,...rest)=>ms===300000?(window.expireKey=cb,0):timer(cb,ms,...rest);
+        });
         const endpoint=delivery?'vault/lockdown':'vault/enable';
         if(scenario==='snapshot'){
             await page.locator('#btn-enc-'+host+':enabled').waitFor();
@@ -549,6 +589,7 @@ test('A one-time result belongs to the initiating session and computer, not a ca
         }
         const pending=page.waitForRequest(req=>req.url().includes(endpoint));
         await page.click(delivery?'#btn-delivery-lock:enabled':'#btn-enc-'+host+':enabled');
+        if(delivery)await page.locator('[data-lg-slide] .lg-slide-thumb').press('End');
         if(scenario==='snapshot')await page.evaluate(()=>{
             deviceLicense.identity.sn='UPDATED';
             securityView.probing=false;
@@ -596,7 +637,8 @@ test('A one-time result belongs to the initiating session and computer, not a ca
             const text=await require('node:fs/promises').readFile(await download.path(),'utf8');
             assert(text.includes('ORIGINAL')&&!text.includes('UPDATED')&&text.includes('TEST-ONLY-'+host));
             assert(download.suggestedFilename().includes(scenario==='language'?'Application-Computer':host==='jetson'?'推理计算机':'应用计算机'));
-            if(scenario==='waiting')await page.evaluate(()=>api.clearAuth());
+            if(scenario==='timeout')await page.evaluate(()=>window.expireKey());
+            else if(scenario==='waiting')await page.evaluate(()=>api.clearAuth());
             else {
                 await page.check('#rk-ack');
                 await page.locator('#rk-slide .lg-slide-thumb').press('End');
@@ -604,7 +646,7 @@ test('A one-time result belongs to the initiating session and computer, not a ca
             await key.waitFor({state:'detached'});
         }
         assert(!await leaving());
-        assert.deepEqual(writes,[[endpoint,host]]);
+        assert.deepEqual(writes,delivery||['logout','waiting','timeout'].includes(scenario)?[[endpoint,host]]:[[endpoint,host],['vault/ack',host]]);
         assert.deepEqual(errors,[]);
     });
 });
@@ -649,4 +691,33 @@ test('HTTPS switch uses the device port, preserves the hostname and never guesse
         await page.unrouteAll({behavior:'wait'});
         await page.close();
     }
+});
+
+test('Busy HTTPS recovers, a failed USB preference save reads the live route, and command buttons follow the lock',async t=>{
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    t.after(()=>fx.stop());
+    const browser=await chromium.launch({channel:'chrome'});
+    t.after(()=>browser.close());
+    const page=await browser.newPage({reducedMotion:'reduce'});
+    page.setDefaultTimeout(5000);
+    let reads=0;
+    await page.route('**/api/v1/security/https',route=>route.fulfill({json:{code:0,data:{enabled:true,source:'custom',busy:++reads===1,expired:true}}}));
+    await page.goto(pageUrl(fx.origin,'/security',{lang:'zh-CN'}));
+    await page.locator('#sec-https summary').getByText('证书已过期').click();
+    await page.locator('#sw-https:disabled').waitFor();
+    await page.locator('#sw-https:enabled').waitFor({timeout:12500});
+    assert.equal(reads,2);
+    const result=await page.evaluate(async()=>{
+        const original=api.call;
+        api.call=async name=>name==='device.usb.set'?{code:10}:{code:0,data:{target:'agx',configured:true}};
+        usbMuxConfigured=true;usbMuxTarget='esp32';
+        await toggleUsbMux();
+        api.call=original;
+        return usbMuxTarget;
+    });
+    assert.equal(result,'agx');
+    await page.route('**/api/v1/ssh/commands/list*',route=>route.fulfill({json:{code:0,data:{commands:[],maintenance_locked:true}}}));
+    await page.goto(pageUrl(fx.origin,'/commands',{lang:'en-US'}));
+    await page.locator('.command-empty-action:disabled').waitFor();
+    assert.equal(await page.locator('[onclick="showAddCommandModal()"]:disabled').count(),2);
 });
