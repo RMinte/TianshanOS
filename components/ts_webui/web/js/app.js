@@ -12285,6 +12285,7 @@ function securityFailure(error, operation, fallback, host) {
     else if (reason==='agent_invalid') message='invalidReply';
     else if (reason==='agent_timeout') message='agentTimeout';
     else if (reason==='receipt_storage') message='receiptStorage';
+    else if (reason==='receipt_mismatch') message='receiptMismatch';
     else if (reason==='delivery_pending') message='deliveryPendingAck';
     else if (reason==='ssh_not_configured') message='sshRequired';
     else if (reason==='not_ready') message='checkHost';
@@ -12356,7 +12357,7 @@ function drawVault(v) {
         const notices=targets.map(host=>{
             const state=v.hosts[host];
             if (state?.encrypted && !signedRecovery(state) && !securityOp && !v.uncertain.has(host)) return secText('notSigned',{host:hostLabel(host)});
-            if (v.uncertain.has(host)) return secText(state?.encrypted?'missingKey':'uncertain',{host:hostLabel(host)});
+            if (v.uncertain.has(host) && !signedRecovery(state)) return secText(state?.encrypted?'missingKey':'uncertain',{host:hostLabel(host)});
             if (state===undefined || agentReady(state)) return '';
             return state?.problem || secText(state?.ready?'noHardware':'missing',{host:hostLabel(host)});
         }).filter(Boolean);
@@ -12383,6 +12384,7 @@ function drawVault(v) {
                 body=`<div class="kv-grid k2">${kvRow(secText('encryptionMethod'),'LUKS AES-256')}
                     ${kvRow(secText('binding'),ok?secText(inference?'hardwareBound':'tpmBound'):'—')}</div>
                     <div class="sec-vault-tile-f"><span class="tag ok">${secText('granted')}</span>
+                    ${s?.encrypted && !signedRecovery(s) && s.hardware_id && api.isRoot()?`<button class="btn sm" id="btn-ack-${host}" ${securityOp?'disabled':''}>${secText('confirmBackup')}</button>`:''}
                     ${ok && !s.encrypted && api.isRoot()?`<button class="btn sm" id="btn-enc-${host}" ${securityOp || v.uncertain.has(host)?'disabled':''}>${secIcon('lock')}${secText('enable')}</button>`:''}</div>`;
             }
             return `<div class="sec-vault-tile${enabled?'':' unlicensed'}"><div class="sec-vault-tile-h">
@@ -12396,7 +12398,10 @@ function drawVault(v) {
     box.innerHTML=`<div class="dl-head"><span class="t-section">${secText('vault')}</span>${badge}
         <span class="t-note">${secText('vaultNote')}</span></div>${html}`;
     box.querySelectorAll('[data-go-license]').forEach(link=>link.onclick=showLicenseImportModal);
-    for (const host of targets) box.querySelector('#btn-enc-'+host)?.addEventListener('click',()=>vaultOperation(v,host));
+    for (const host of targets) {
+        box.querySelector('#btn-enc-'+host)?.addEventListener('click',()=>vaultOperation(v,host));
+        box.querySelector('#btn-ack-'+host)?.addEventListener('click',()=>vaultOperation(v,host,v.hosts[host].hardware_id));
+    }
     box.querySelector('#btn-delivery-lock')?.addEventListener('click',()=>vaultOperation(v,null));
 }
 
@@ -12430,10 +12435,10 @@ function updateVaultHost(v,host,change) {
     if (row) Object.assign(row,change);
 }
 
-async function vaultOperation(v, host) {
+async function vaultOperation(v, host, backupId) {
     if (!activeSecurity(v) || !api.isRoot() || securityOp || v.switching || v.lockPending) return;
     const targets=grantedHosts();
-    if (host ? !targets.includes(host) || v.uncertain.has(host) : !canDeliver(v,targets)) return;
+    if (host ? !targets.includes(host) || (!backupId && v.uncertain.has(host)) : !canDeliver(v,targets)) return;
     const session=activationSession;
     const sameSession=()=>session===activationSession && api.isRoot();
     const {model_no,sn}=deviceLicense.identity;
@@ -12444,7 +12449,16 @@ async function vaultOperation(v, host) {
         drawVault(v);drawSsh(v);drawHttps(v);
         while (v.probing) await new Promise(resolve=>setTimeout(resolve,50));
         if (!activeSecurity(v)) return;
-        if (host) {
+        if (backupId) {
+            const confirmed=await confirmSheet({title:secText('confirmBackup'),
+                body:secText('backupReview',{host:hostLabel(host)}),slide:secText('backupSlide')});
+            if (!confirmed || !sameSession() || !activeSecurity(v) || !vaultGranted(host)) return;
+            const result=await secRequest('vault/ack?host='+host,backupId);
+            if (!sameSession() || !activeSecurity(v)) return;
+            if (result.recovery_confirmed!==true) return showToast(secText('receiptRetry'),'error');
+            v.uncertain.delete(host);
+            updateVaultHost(v,host,{recovery_confirmed:true});
+        } else if (host) {
             if (!vaultGranted(host) || !agentReady(v.hosts[host]) || v.hosts[host].encrypted) return;
             window.addEventListener('beforeunload',leave);
             const response = await secRequest('vault/enable?host='+host,'');
@@ -12472,6 +12486,7 @@ async function vaultOperation(v, host) {
         }
     } catch (error) {
         if (!activeSecurity(v)) return;
+        if (backupId) return showToast(securityFailure(error,'confirmBackup','receiptRetry',host),'error');
         const uncertain=!error?.httpStatus || error.httpStatus>=500 || error.httpStatus===408 || error.httpStatus<400;
         if (host && uncertain && !['busy','unprovisioned','agent_unreachable','receipt_storage','not_ready'].includes(error?.rawMessage)) v.uncertain.add(host);
         const completed=confirmed ? secText('deliveryProgress',{host:hostLabel(confirmed)})+' ' : '';
@@ -12496,7 +12511,7 @@ function recoveryDialog(host, response, identity) {
     return new Promise(resolve=>{
         const modal=secDialog(sheet(540,txt('recovery'),`
             <div class="t-note">${txt('disclaimer')}</div>
-            <div class="rk-box"><span id="rk-value"></span><button class="btn sm" id="rk-copy">${secIcon('file-copy')}${txt('copy')}</button></div>
+            <div class="rk-box"><span id="rk-value"></span><button class="btn sm hidden" id="rk-show">${txt('showKey')}</button><button class="btn sm" id="rk-copy">${secIcon('file-copy')}${txt('copy')}</button></div>
             <div class="acts wrap"><button class="btn sm" id="rk-dl">${secIcon('download')}${txt('download')}</button>
                 <span class="t-note">${txt('offline')}</span></div>
             <div id="rk-error" class="form-error" role="alert"></div>
@@ -12509,7 +12524,19 @@ function recoveryDialog(host, response, identity) {
         const el=id=>modal.querySelector('#rk-'+id);
         const badge=document.createElement('span');
         badge.className='tag warn';badge.textContent=txt('once');modal.querySelector('.sh').append(badge);
-        el('value').textContent=key;
+        let timeout;
+        const reveal=()=>{
+            el('value').textContent=key;
+            el('value').classList.remove('hidden');
+            el('show').classList.add('hidden');
+            timeout=setTimeout(()=>{
+                el('value').textContent='';
+                el('value').classList.add('hidden');
+                el('show').classList.remove('hidden');
+            },5*60*1000);
+        };
+        reveal();
+        el('show').onclick=()=>{reveal();el('copy').focus();};
         el('copy').onclick=async()=>{
             try {await copyTextToClipboard(key);showToast(txt('copied'),'success');}
             catch {showToast(txt('copyError'),'error');}
@@ -12527,7 +12554,7 @@ function recoveryDialog(host, response, identity) {
         const guard=e=>{
             if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();}
             if(e.key==='Tab'){
-                const first=el('copy'),last=ack.checked?thumb:ack;
+                const first=el('show').classList.contains('hidden')?el('copy'):el('show'),last=ack.checked?thumb:ack;
                 if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
                 else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
             }
@@ -12539,7 +12566,6 @@ function recoveryDialog(host, response, identity) {
             thumb.tabIndex=ack.checked?0:-1;
         };
         const dismiss=()=>finish(false);
-        const timeout=setTimeout(dismiss,5*60*1000);
         const finish=signed=>{
             clearTimeout(timeout);
             key='';el('value').textContent='';

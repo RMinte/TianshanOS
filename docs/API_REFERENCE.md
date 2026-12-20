@@ -1532,7 +1532,7 @@ POST /api/v1/ota/www/start_sdcard
 | `POST security/lock` | 提交 `lock` 或 `unlock:` 紧接当前账号密码。建议先启用可信 HTTPS |
 | `GET vault/status?host=jetson` | 查询单台主机及本机签收状态 recovery_confirmed，不返回恢复密钥 |
 | `POST vault/enable?host=jetson` | 空请求体。成功时仅返回一次 recovery_key |
-| `POST vault/ack?host=jetson` | 空请求体。同一 root 会话明确确认保存后提交。只保存已签收的硬件编号，返回 recovery_confirmed |
+| `POST vault/ack?host=jetson` | 首次签收由发起加密的 root 会话提交空请求体。补签由 root 核对离线备份后，在请求体中直接提交本次查看的 hardware_id（最长 127 字节）。设备核对当前硬件编号和加密状态，只保存已签收的硬件编号。返回 recovery_confirmed。不要上传恢复密钥 |
 | `POST vault/lockdown?host=jetson` | 空请求体。检查所有授权主机已就绪、加密、签收且已配置免密登录，再开启运维锁定并要求指定主机收紧 SSH 登录策略 |
 
 浏览器可通过 HTTP 或 HTTPS 使用上述加密操作。HTTP 会明文传输登录信息和恢复密钥。签收仅由管理板记录，观察到硬件编号变更或未加密时失效。未配置配对凭据返回 `unprovisioned`。主机加密服务连接失败返回 `agent_unreachable`。

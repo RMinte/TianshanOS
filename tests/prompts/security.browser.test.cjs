@@ -3,6 +3,23 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const { startFixture, pageUrl } = require('../macos27-r2/lib.cjs');
 
+// The fingerprint list is the final read in refreshSecurityPage. Subscribe
+// before submitting the form, then let the active route handlers drain.
+async function signInAfterSwitch(page, enabled) {
+    const hosts=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/hosts/list');
+    await page.locator('#login-form button[type=submit]').click();
+    const response=await hosts;
+    assert(response.ok());
+    await response.finished();
+    await page.locator(`#sw-https[aria-checked=${enabled}]`).waitFor({state:'attached'});
+    assert(await page.evaluate(()=>window._sshHostsData!=null));
+}
+
+async function closeInterceptedPage(page) {
+    await page.unrouteAll({behavior:'wait'});
+    await page.close();
+}
+
 test('Security page keeps host keys, operations, login and delivery separate', async t => {
     const fx = await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
     t.after(() => fx.stop());
@@ -214,11 +231,8 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     await password.fill('fixture');
     await page.evaluate(()=>showLoginModal());
     assert(await password.evaluate(input=>input===document.activeElement));
-    await page.locator('#login-form button[type=submit]').click();
-    await page.locator('#sw-https[aria-checked=true]').waitFor({state:'attached'});
-    await page.waitForFunction(()=>window._sshHostsData!==null);
-    await page.unrouteAll({behavior:'wait'});
-    await page.close();
+    await signInAfterSwitch(page,true);
+    await closeInterceptedPage(page);
     assert.equal(calls.length,before);
     assert.deepEqual(errors,[]);
 });
@@ -640,8 +654,20 @@ test('A one-time result belongs to the initiating session and computer, not a ca
             const text=await require('node:fs/promises').readFile(await download.path(),'utf8');
             assert(text.includes('ORIGINAL')&&!text.includes('UPDATED')&&text.includes('TEST-ONLY-'+host));
             assert(download.suggestedFilename().includes(scenario==='language'?'Application-Computer':host==='jetson'?'推理计算机':'应用计算机'));
-            if(scenario==='timeout')await page.evaluate(()=>window.expireKey());
-            else if(scenario==='waiting')await page.evaluate(()=>api.clearAuth());
+            if(scenario==='timeout'){
+                await page.evaluate(()=>window.expireKey());
+                assert(await page.locator('#recovery-dialog').isVisible());
+                assert(!(await page.locator('#recovery-dialog').innerText()).includes('TEST-ONLY-'));
+                assert.equal(writes.length,1);
+                const [saved]=await Promise.all([page.waitForEvent('download'),page.click('#rk-dl')]);
+                assert((await require('node:fs/promises').readFile(await saved.path(),'utf8')).includes('TEST-ONLY-'+host));
+                if(process.env.SECURITY_PREVIEW)await page.screenshot({path:process.env.SECURITY_PREVIEW+'/masked.png'});
+                await page.click('#rk-show');
+                assert.equal(await key.innerText(),'TEST-ONLY-'+host);
+                await page.evaluate(()=>window.expireKey());
+                assert(!(await key.innerText()).includes('TEST-ONLY-'));
+            }
+            if(scenario==='waiting')await page.evaluate(()=>api.clearAuth());
             else {
                 await page.check('#rk-ack');
                 await page.locator('#rk-slide .lg-slide-thumb').press('End');
@@ -649,7 +675,7 @@ test('A one-time result belongs to the initiating session and computer, not a ca
             await key.waitFor({state:'detached'});
         }
         assert(!await leaving());
-        assert.deepEqual(writes,delivery||['logout','waiting','timeout'].includes(scenario)?[[endpoint,host]]:[[endpoint,host],['vault/ack',host]]);
+        assert.deepEqual(writes,delivery||['logout','waiting'].includes(scenario)?[[endpoint,host]]:[[endpoint,host],['vault/ack',host]]);
         assert.deepEqual(errors,[]);
     });
 });
@@ -683,16 +709,14 @@ test('HTTPS switch uses the device port, preserves the hostname and never guesse
             assert(!page.url().includes('local-fixture'));
             await page.fill('#login-form input[type=text]','root');
             await page.fill('#login-form input[type=password]','fixture');
-            await page.click('#login-form button[type=submit]');
-            await page.locator('#sw-https[aria-checked=false]').waitFor({state:'attached'});
+            await signInAfterSwitch(page,false);
             assert.equal(new URL(page.url()).origin,origin);
         }else{
             await page.getByText(/正在切换.*手动访问/).waitFor();
             assert.equal(new URL(page.url()).protocol,'https:');
         }
         assert.deepEqual(writes,['off']);
-        await page.unrouteAll({behavior:'wait'});
-        await page.close();
+        await closeInterceptedPage(page);
     }
 });
 
@@ -723,4 +747,59 @@ test('Busy HTTPS recovers, a failed USB preference save reads the live route, an
     await page.goto(pageUrl(fx.origin,'/commands',{lang:'en-US'}));
     await page.locator('.command-empty-action:disabled').waitFor();
     assert.equal(await page.locator('[onclick="showAddCommandModal()"]:disabled').count(),2);
+});
+
+test('Root confirms an existing backup after restart without re-encrypting or transmitting a key',async t=>{
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    const browser=await chromium.launch({channel:'chrome'});
+    t.after(async()=>{await browser.close();await fx.stop();});
+    for (const [role,lang,width] of [['admin','zh-CN',390],['root','zh-CN',390],['root','en-US',1280]]){
+        const page=await browser.newPage({viewport:{width,height:860},reducedMotion:'reduce'});
+        page.setDefaultTimeout(5500);
+        const writes=[];
+        let confirmed=false,hardware='fixture-A';
+        await page.route('**/api/v1/**',async route=>{
+            const request=route.request(),url=new URL(request.url()),path=url.pathname.slice(8);
+            let data;
+            if(path==='license/status')data={result:'TS_LIC_OK',features:[],identity:{status:'registered'},vault_agx_active:true};
+            else if(path==='security/https')data={enabled:false,source:'self'};
+            else if(path==='security/lock')data={locked:false,complete:true};
+            else if(path==='vault/status')data={hardware_id:hardware,encrypted:true,recovery_confirmed:confirmed,ready:true,tpm_or_hw_available:true,ssh_restricted:false};
+            else if(path.startsWith('vault/')){
+                writes.push([path,url.searchParams.get('host'),request.postData()]);
+                if(request.postData()!==hardware)return route.fulfill({status:409,json:{error:'receipt_mismatch'}});
+                confirmed=true;
+                data={recovery_confirmed:true};
+            }else return route.continue();
+            return route.fulfill({json:{code:0,data}});
+        });
+        const open=()=>page.goto(pageUrl(fx.origin,'/security',{role,lang}));
+        await open();
+        await page.locator('#sec-vault .sec-vault-tile .state.ok, #sec-vault .sec-inline-note.warn').first().waitFor();
+        const button=page.locator('#btn-ack-jetson');
+        if(role==='root'){
+            const slide=page.locator('[data-lg-slide] .lg-slide-thumb');
+            if(lang==='en-US')await page.evaluate(()=>document.documentElement.dataset.theme='dark');
+            await button.click();
+            await slide.waitFor();
+            assert.equal(await page.locator('#rk-value').count(),0);
+            assert(!(await page.locator('.confirm-sheet').innerText()).includes('fixture-A'));
+            if(process.env.SECURITY_PREVIEW)await page.screenshot({animations:'disabled',path:process.env.SECURITY_PREVIEW+'/confirm-'+lang+'.png'});
+            await page.keyboard.press('Escape');
+            assert.deepEqual(writes,[]);
+            await button.click();
+            hardware='fixture-B';
+            await slide.press('End');
+            await page.waitForFunction(()=>!securityOp&&securityView.hosts.jetson?.hardware_id==='fixture-B');
+            assert(await page.locator('#btn-delivery-lock').isDisabled());
+            await button.click();
+            await slide.press('End');
+            await page.locator('#btn-delivery-lock:enabled').waitFor();
+            assert.deepEqual(writes,[['vault/ack','jetson','fixture-A'],['vault/ack','jetson','fixture-B']]);
+            await open();
+            await page.locator('#btn-delivery-lock:enabled').waitFor();
+        }
+        assert.equal(await button.count(),0);
+        await closeInterceptedPage(page);
+    }
 });

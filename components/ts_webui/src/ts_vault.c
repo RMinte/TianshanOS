@@ -30,11 +30,13 @@ static const host_t hosts[] = {
 };
 
 typedef enum { V_STATUS, V_ENABLE, V_LOCKDOWN, V_ACK } operation_t;
+typedef char hardware_id_t[128];
 typedef struct {
     httpd_req_t *request;
     uint32_t caller;
     const host_t *host;
     operation_t op;
+    hardware_id_t ack_id;
     char ca[4096], cert[4096], key[2048];
     const char *failure;
     const char *result;
@@ -177,7 +179,7 @@ static bool recovery_entity(const char *s)
 }
 
 typedef struct {
-    char id[128];
+    hardware_id_t id;
     bool ready, encrypted, confirmed;
 } host_status_t;
 
@@ -210,16 +212,15 @@ static bool public_status(char *body, operation_t op, host_status_t *state)
     return ok;
 }
 
-// A single vault job runs at a time. Only a successful enable opens a receipt
-// for its initiating session. Persist the acknowledged hardware ID, never the key.
-typedef struct { uint32_t caller; char id[128]; } pending_t;
+// Immediate confirmation belongs to the initiating session. Later confirmation
+// names the hardware the operator reviewed. Both save only its current ID.
+typedef struct { uint32_t caller; hardware_id_t id; } pending_t;
 static pending_t pending[2];
 
 static const char *receipt(const vault_job_t *j, const host_t *host, host_status_t *state)
 {
     pending_t *p=&pending[host-hosts];
-    bool clear=!state->encrypted;
-    if (clear || strcmp(p->id,state->id)) *p=(pending_t){0};
+    if (!state->encrypted || strcmp(p->id,state->id)) *p=(pending_t){0};
     nvs_handle_t h;
     if (nvs_open("vault_ack",NVS_READWRITE,&h)!=ESP_OK) return "receipt_storage";
     char saved[sizeof(state->id)];
@@ -227,12 +228,14 @@ static const char *receipt(const vault_job_t *j, const host_t *host, host_status
     esp_err_t e=nvs_get_str(h,host->id,saved,&n);
     if (e==ESP_ERR_NVS_NOT_FOUND) e=ESP_OK;
     else if (!e) {
-        if (clear || strcmp(saved,state->id)) {
+        if (!state->encrypted || strcmp(saved,state->id)) {
             e=nvs_erase_key(h,host->id);
             if (!e) e=nvs_commit(h);
         } else state->confirmed=true;
     }
-    if (!e && j->op==V_ACK && !state->confirmed && p->caller==j->caller && *p->id) {
+    bool later=*j->ack_id!='\0';
+    bool matches=later ? !strcmp(j->ack_id,state->id) : *p->id && p->caller==j->caller;
+    if (!e && j->op==V_ACK && !state->confirmed && state->encrypted && matches) {
         e=nvs_set_str(h,host->id,state->id);
         if (!e) e=nvs_commit(h);
         if (!e) {
@@ -241,7 +244,9 @@ static const char *receipt(const vault_job_t *j, const host_t *host, host_status
         }
     }
     nvs_close(h);
-    return e ? "receipt_storage" : NULL;
+    if (e) return "receipt_storage";
+    if (j->op==V_ACK && (!state->confirmed || (later && !matches))) return "receipt_mismatch";
+    return NULL;
 }
 
 static const char *check_host(vault_job_t *j, const host_t *host, host_status_t *state)
@@ -285,7 +290,6 @@ static const char *perform(vault_job_t *j)
         const char *error=check_host(j,j->host,&state);
         if (error || j->op==V_STATUS) return error;
         if (j->op==V_ACK) {
-            if (!state.confirmed) return "receipt_mismatch";
             j->result="{\"recovery_confirmed\":true}";
             return NULL;
         }
@@ -310,7 +314,7 @@ static void run_vault(void *arg)
     ts_http_request_t response={.req=j->request};
     const char *error=credentials(j) ? perform(j) : "unprovisioned";
     mbedtls_platform_zeroize(j->key,sizeof(j->key));
-    if (error) ts_http_send_error(&response,503,error);
+    if (error) ts_http_send_error(&response,!strcmp(error,"receipt_mismatch") ? 409 : 503,error);
     else ts_http_send_json(&response,200,j->result);
     mbedtls_platform_zeroize(j->response,sizeof(j->response));
     httpd_req_async_handler_complete(j->request);
@@ -330,7 +334,9 @@ esp_err_t ts_web_vault_handler(ts_http_request_t *r, void *ctx)
                !ts_auth_validate_request(auth,&id,&level) && level>=required_level(op);
     mbedtls_platform_zeroize(auth,sizeof(auth));
     if (!valid) return ts_http_send_error(r,403,"no_permission");
-    if (ts_http_get_query_param(r,"host",host,sizeof(host))!=ESP_OK || r->body_len)
+    if (r->body_len && (op!=V_ACK || r->body_len>=sizeof(hardware_id_t) ||
+                        memchr(r->body,0,r->body_len))) return ts_http_send_error(r,400,"receipt_mismatch");
+    if (ts_http_get_query_param(r,"host",host,sizeof(host))!=ESP_OK)
         return ts_http_send_error(r,400,"invalid_host");
     const host_t *target=NULL;
     for (unsigned i=0;i<2;i++) if (!strcmp(host,hosts[i].id)) target=&hosts[i];
@@ -340,6 +346,7 @@ esp_err_t ts_web_vault_handler(ts_http_request_t *r, void *ctx)
     vault_job_t *job=heap_caps_calloc(1,sizeof(*job),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if (job) {
         job->host=target;job->caller=id;job->op=op;
+        if (r->body_len) memcpy(job->ack_id,r->body,r->body_len);
         if (httpd_req_async_handler_begin(r->req,&job->request)==ESP_OK) {
             if (xTaskCreate(run_vault,"vault",10240,job,4,NULL)==pdPASS) return ESP_OK;
             httpd_req_async_handler_complete(job->request);

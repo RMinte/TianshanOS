@@ -110,7 +110,23 @@ int main(void) {
     assert(!perform(&job) && !*saved[0]);
     job.op=V_ENABLE;assert(!perform(&job));hardware[0]="D";
     job.op=V_ACK;assert(perform(&job) && !*saved[0]);
-    puts("PASS vault framing, explicit receipt, replacement, roles, single and dual delivery");
+    // Reboot: the original session and in-memory pending receipt no longer exist.
+    memset(pending,0,sizeof(pending)); job.caller=3;
+    assert(perform(&job) && !*saved[0]);
+    strcpy(job.ack_id,"A");
+    assert(perform(&job) && !*saved[0]); // wrong hardware
+    strcpy(job.ack_id,"D");
+    encrypted[0]=false;
+    assert(perform(&job) && !*saved[0]);
+    encrypted[0]=true;
+    level=TS_PERM_ADMIN;
+    assert(perform(&job) && !*saved[0]);
+    level=TS_PERM_ROOT;
+    assert(!perform(&job) && !strcmp(saved[0],"D") && writes==3 && enables==3);
+    assert(!perform(&job) && writes==3);
+    job.op=V_LOCKDOWN;
+    assert(perform(&job) && locks==2); // other computer still requires its own receipt
+    puts("PASS explicit and later receipts, restart, hardware binding, single and dual delivery");
 }
 '''
 json = Path(os.environ['IDF_PATH']) / 'components/json/cJSON'
