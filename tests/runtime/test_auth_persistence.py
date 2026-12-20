@@ -699,6 +699,10 @@ static int token_tests(void){
  check(ts_security_generate_token(a,fresh,sizeof(fresh))==ESP_OK&&strcmp(first,fresh),"reissue produces new opaque credential");
  check(ts_security_validate_token(first,&out)!=ESP_OK&&ts_security_validate_token(fresh,&out)==ESP_OK&&out==a,"only successful reissue replaces previous credential");
  check(ts_security_generate_token(a,changed,1)==ESP_ERR_INVALID_ARG&&ts_security_validate_token(fresh,&out)==ESP_OK,"failed issuance preserves prior usable credential");
+ check(ts_security_destroy_all_sessions()==ESP_OK&&!ts_security_check_permission(a,TS_PERM_READ)&&!ts_security_check_permission(b,TS_PERM_READ),"protocol change ends both roles");
+ check(ts_security_validate_token(fresh,&out)!=ESP_OK&&ts_security_validate_token(other,&out)!=ESP_OK,"old credentials retired");
+ assert(ts_security_create_session("admin",TS_PERM_ADMIN,&b)==ESP_OK&&ts_security_generate_token(b,other,sizeof(other))==ESP_OK);
+ assert(ts_security_create_session("root",TS_PERM_ROOT,&a)==ESP_OK&&ts_security_generate_token(a,fresh,sizeof(fresh))==ESP_OK);
  check(ts_security_destroy_session(a)==ESP_OK&&ts_security_validate_token(fresh,&out)!=ESP_OK,"logout invalidates full issued credential");
  ts_session_t session;assert(ts_security_validate_session(b,&session)==ESP_OK);clock_us=((int64_t)session.expires_at+1)*1000000;
  snprintf(bearer,sizeof(bearer),"Bearer %s",other);

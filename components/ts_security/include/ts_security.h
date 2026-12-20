@@ -72,6 +72,7 @@ esp_err_t ts_security_validate_session(uint32_t session_id, ts_session_t *sessio
  * @brief Destroy session
  */
 esp_err_t ts_security_destroy_session(uint32_t session_id);
+esp_err_t ts_security_destroy_all_sessions(void);
 
 /**
  * @brief Revoke every session belonging to a trusted client identity.

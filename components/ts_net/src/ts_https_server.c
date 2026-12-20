@@ -46,6 +46,7 @@ static uint8_t saved;
 static bool enterprise, recovered;
 static uint8_t recovery_slot;
 static char expiry[12];
+static mbedtls_x509_time valid_until;
 
 static const char *slot_key(unsigned slot) { return slot == 1 ? "pair_a" : "pair_b"; }
 static void dispose(material_t *p)
@@ -124,7 +125,7 @@ static bool server_usage(const mbedtls_x509_crt *crt, bool installed)
     return false;
 }
 
-static bool validate_pair(material_t *p, char *date, bool installed, const char **reason)
+static bool validate_pair(material_t *p, char *date, bool installed, const char **reason, mbedtls_x509_time *until)
 {
     if (!memchr(p->cert,0,sizeof(p->cert)) || !memchr(p->key,0,sizeof(p->key))) return false;
     mbedtls_x509_crt crt;
@@ -149,14 +150,18 @@ static bool validate_pair(material_t *p, char *date, bool installed, const char 
     if (ok && date) snprintf(date,12,"%04u-%02u-%02u",(unsigned)crt.valid_to.year%10000,
                            (unsigned)crt.valid_to.mon%100,(unsigned)crt.valid_to.day%100);
     time_t now = time(NULL);
-    if (ok && !p->custom && now < TS_FIRMWARE_DAY) {
+    if (ok && (!p->custom || !installed) && now < TS_FIRMWARE_DAY) {
         // Before clock sync we can only prove expiry before the firmware build.
         mbedtls_x509_time built;
         ok = !mbedtls_x509_time_gmtime(TS_FIRMWARE_DAY, &built) &&
              mbedtls_x509_time_cmp(&crt.valid_to, &built) >= 0;
     } else if (ok && now > 1735689600) {
-        ok = !mbedtls_x509_time_is_past(&crt.valid_to) && !mbedtls_x509_time_is_future(&crt.valid_from);
+        mbedtls_x509_time today;
+        ok = !mbedtls_x509_time_gmtime(now, &today) &&
+             mbedtls_x509_time_cmp(&today, &crt.valid_from) >= 0 &&
+             ((installed && p->custom) || mbedtls_x509_time_cmp(&today, &crt.valid_to) <= 0);
     }
+    if (ok && until) *until=crt.valid_to;
     mbedtls_pk_free(&key);
     mbedtls_x509_crt_free(&crt);
     return ok;
@@ -164,7 +169,7 @@ static bool validate_pair(material_t *p, char *date, bool installed, const char 
 
 static bool validate(material_t *p, char *date)
 {
-    return validate_pair(p, date, true, NULL);
+    return validate_pair(p, date, true, NULL, NULL);
 }
 
 static esp_err_t load_pair(unsigned slot, material_t *p)
@@ -267,6 +272,9 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
         slot=0;
     }
     if (slot > 2) return ESP_ERR_INVALID_STATE;
+    // The old listener has stopped. Revoke its sessions before accepting requests.
+    if (pending >= 0 && (!!live != !!slot) && ts_security_destroy_all_sessions() != ESP_OK)
+        return ESP_ERR_INVALID_STATE;
     config->server_port = web_port(slot != 0);
     esp_err_t e;
     if (!slot) {
@@ -280,7 +288,8 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
     /* Without readable metadata we cannot infer that this was self-signed. */
     p->custom=1;
     e=load_pair(slot,p);
-    if (!e && !validate(p,date)) e=ESP_ERR_INVALID_STATE;
+    mbedtls_x509_time until;
+    if (!e && !validate_pair(p,date,true,NULL,&until)) e=ESP_ERR_INVALID_STATE;
     const bool unusable=pending<0 && (e==ESP_ERR_INVALID_STATE || e==ESP_ERR_INVALID_SIZE ||
                                      e==ESP_ERR_NVS_NOT_FOUND || e==ESP_ERR_NOT_FOUND);
     const bool repair=unusable && !p->custom;
@@ -308,6 +317,7 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
             recovery_slot=0;
             live=slot;
             enterprise=p->custom;
+            if (enterprise) valid_until=until;
             memcpy(expiry,date,sizeof(expiry));
             recovered=repair;
             if (pending<0) saved=slot;
@@ -322,9 +332,12 @@ esp_err_t ts_web_listener_start(httpd_handle_t *out, httpd_config_t *config)
 
 esp_err_t ts_web_tls_status(ts_http_request_t *r, void *ctx)
 {
-    char status[160];
-    snprintf(status,sizeof(status),"{\"code\":0,\"data\":{\"enabled\":%s,\"source\":\"%s\",\"expiry\":\"%s\",\"busy\":%s,\"recovered\":%s}}",
-             ts_web_is_secure(r->req->handle)?"true":"false",enterprise?"custom":"self",expiry,switching?"true":"false",recovered?"true":"false");
+    char status[180];
+    mbedtls_x509_time today;
+    bool expired=enterprise && !mbedtls_x509_time_gmtime(time(NULL), &today) &&
+                 mbedtls_x509_time_cmp(&today, &valid_until)>0;
+    snprintf(status,sizeof(status),"{\"code\":0,\"data\":{\"enabled\":%s,\"source\":\"%s\",\"expiry\":\"%s\",\"busy\":%s,\"recovered\":%s,\"expired\":%s}}",
+             ts_web_is_secure(r->req->handle)?"true":"false",enterprise?"custom":"self",expiry,switching?"true":"false",recovered?"true":"false",expired?"true":"false");
     return ts_http_send_json(r,200,status);
 }
 
@@ -406,7 +419,7 @@ esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
             mbedtls_platform_zeroize(r->body,r->body_len);
         }
         if (!reuse) {
-            if (!validate_pair(p,NULL,false,&reason)) goto fail;
+            if (!validate_pair(p,NULL,false,&reason,NULL)) goto fail;
             esp_err_t e=store_pair(slot,p);
             if (e) {code=500;reason="storage_failed";goto fail;}
         }

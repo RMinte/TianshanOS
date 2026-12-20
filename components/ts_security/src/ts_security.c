@@ -301,6 +301,14 @@ static esp_err_t ts_security_validate_token_locked(const char *token, uint32_t *
 }
 
 /* Public entry points serialize every access to the shared session slots. */
+esp_err_t ts_security_destroy_all_sessions(void)
+{
+    if (!session_lock()) return ESP_ERR_INVALID_STATE;
+    memset(s_sessions, 0, sizeof(s_sessions));
+    session_unlock();
+    return ESP_OK;
+}
+
 void ts_security_destroy_sessions_by_client(const char *client_id)
 {
     if (!session_lock()) return;

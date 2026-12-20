@@ -49,7 +49,8 @@ static esp_err_t ts_auth_validate_request(char *token,uint32_t *id,ts_perm_level
 static int ts_auth_verify_password(const char *name,const char *password,ts_perm_level_t *level){
     assert(!strcmp(name,"root"));*level=role;return strcmp(password,"fixture")?ESP_FAIL:ESP_OK;
 }
-static int status, writes;
+static int status, writes, revocations;
+static int ts_security_destroy_all_sessions(void){revocations++;return ESP_OK;}
 static char response[160];
 static int ts_http_send_error(ts_http_request_t *r,int code,const char *msg){status=code;snprintf(response,sizeof(response),"%s",msg);return 0;}
 #define ts_http_send_json ts_http_send_error
@@ -209,6 +210,7 @@ int main(void){
     assert(change(denied,4)==403 && current==&http && !mode);
     role=TS_PERM_ROOT;
     assert(change(on,4)==200 && mode==1 && current==&tls);
+    assert(revocations==1);
     material_t pair={0},newpair={0};
     assert(!load_pair(1,&pair)&&validate(&pair,NULL));
     check_validity(&pair,firmware_day);
@@ -240,6 +242,15 @@ int main(void){
     for(size_t i=0;i<n+m;i++)assert(!body[i]);
     m=strlen((char *)pair.key);memcpy(body,pair.cert,n);memcpy(body+n,pair.key,m);
     assert(change((char *)body,n+m)==200 && mode==1 && enterprise);
+    assert(revocations==3); // HTTP -> HTTPS -> HTTP -> HTTPS, same-protocol renewal keeps sessions.
+    device_time=firmware_day+801LL*86400;
+    assert(restart()==ESP_OK && current==&tls && enterprise && mode==1 && !recovered);
+    request r_expired={current};ts_http_request_t expired_req={&r_expired,NULL,0};
+    ts_web_tls_status(&expired_req,NULL);
+    assert(strstr(response,"\"expired\":true"));
+    memcpy(body,pair.cert,n);memcpy(body+n,pair.key,m);
+    assert(change((char *)body,n+m)==400 && mode==1);
+    device_time=time(NULL);
     assert(ts_web_job_begin());
     assert(change(off,3)==409 && current==&tls);
     ts_web_job_end();
