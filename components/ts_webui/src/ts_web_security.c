@@ -25,16 +25,8 @@ static lock_status_t lock_status(void)
     return status;
 }
 
-static const char *update_lock(bool enable, lock_status_t *status)
+static void notify_lock(const lock_status_t *status)
 {
-    ts_maintenance_enter();
-    esp_err_t saved = ts_maintenance_set(enable);
-    // Keep the runtime restriction even if committing the preference failed.
-    esp_err_t usb = enable ? ts_usb_mux_enforce_lock() : ESP_OK;
-    *status = lock_status();
-    if (usb != ESP_OK && !status->reason) status->reason = "usb_switch_failed";
-    ts_maintenance_leave();
-
     cJSON *event = cJSON_CreateObject();
     if (event) {
         cJSON_AddBoolToObject(event, "locked", status->locked);
@@ -43,6 +35,23 @@ static const char *update_lock(bool enable, lock_status_t *status)
         ts_ws_broadcast_to_topic("security.lock", event);
         cJSON_Delete(event);
     }
+}
+
+void ts_web_notify_unlocked(void)
+{
+    notify_lock(&(lock_status_t){.locked=false});
+}
+
+static const char *update_lock(bool enable, lock_status_t *status)
+{
+    ts_maintenance_enter();
+    esp_err_t saved = ts_maintenance_set(enable);
+    // Keep the runtime restriction even if committing the preference failed.
+    esp_err_t usb = enable ? ts_usb_mux_enforce_lock() : ESP_OK;
+    *status = lock_status();
+    if (usb != ESP_OK && !status->reason) status->reason = "usb_switch_failed";
+    if (enable) notify_lock(status);
+    ts_maintenance_leave();
     if (saved != ESP_OK && !enable) return "lock_update_failed";
     return status->reason;
 }

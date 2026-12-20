@@ -79,7 +79,9 @@ enum { TS_PERM_NONE,TS_PERM_ROOT,TS_HTTP_POST };
 #define ts_web_job_busy() false
 #define mbedtls_platform_zeroize(p,n) memset(p,0,n)
 static cJSON *event_data,*response;
+static int notifications;
 static void ts_ws_broadcast_to_topic(const char *topic,cJSON *obj){
+    notifications++;
     assert(!strcmp(topic,"security.lock"));cJSON_Delete(event_data);event_data=cJSON_Duplicate(obj,1);
 }
 static int ts_http_send_error(ts_http_request_t *r,int status,const char *why){return status;}
@@ -111,6 +113,7 @@ static void lock_request(int expected){
 static const ts_usb_mux_pins_t board={8,48};
 static void boot(void){
     assert(ts_maintenance_init()==ESP_OK && ts_usb_mux_init()==ESP_OK);
+    ts_maintenance_on_unlock(ts_web_notify_unlocked);
     assert(ts_usb_mux_configure(&board)==ESP_OK);
 }
 static void *concurrent_switch(void *ignored){
@@ -174,7 +177,15 @@ int main(void){
     assert(!persisted[0] && route()==TS_USB_MUX_DISCONNECT);
     state(true,"lock_save_failed",true);
     storage_error=false;lock_request(200);assert(persisted[0]);state(true,NULL,true);
-    unlock();state(false,NULL,true);
+    int before_unlock=notifications;
+    storage_error=true;
+    assert(ts_maintenance_set(false)!=ESP_OK && ts_maintenance_locked() && notifications==before_unlock);
+    storage_error=false;
+    assert(ts_maintenance_set(false)==ESP_OK && notifications==before_unlock+1);
+    state(false,NULL,true);
+    lock_request(200);
+    before_unlock=notifications;
+    unlock();state(false,NULL,true);assert(notifications==before_unlock+1);
     ts_usb_mux_deinit();boot();assert(route()==TS_USB_MUX_ESP32);
     ts_usb_mux_deinit();
     boot();transitions();ts_usb_mux_deinit();

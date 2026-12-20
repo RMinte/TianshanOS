@@ -24,6 +24,7 @@ static bool ts_http_server_is_stopping(void){return s_stopping;}
 static bool s_initialized=true;
 static bool s_running=true;
 esp_err_t ts_webui_stop(void);
+static void ts_maintenance_on_unlock(void (*notify)(void)) {assert(!notify);}
 #include "webui_stop.inc"
 #undef s_initialized
 int main(void){

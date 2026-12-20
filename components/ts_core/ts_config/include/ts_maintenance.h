@@ -12,6 +12,7 @@ void ts_maintenance_enter(void);
 void ts_maintenance_leave(void);
 bool ts_maintenance_saved(void);
 esp_err_t ts_maintenance_set(bool locked);
+void ts_maintenance_on_unlock(void (*notify)(void));
 
 /* RM01 dedicates both selectors to its USB driver, even when unlocked. */
 #define TS_RM01_USB_SEL0 8

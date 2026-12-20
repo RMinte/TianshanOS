@@ -5,6 +5,7 @@
 #include "freertos/semphr.h"
 
 static atomic_bool locked = true;
+static void (*notify_unlocked)(void);
 /* Never revive an interactive connection after a lock/unlock cycle. */
 static atomic_uint generation;
 uint32_t ts_maintenance_generation(void) { return atomic_load(&generation); }
@@ -17,6 +18,13 @@ void ts_maintenance_leave(void) { xSemaphoreGiveRecursive(mutex); }
 bool ts_maintenance_saved(void) { return stored_lock; }
 
 bool ts_maintenance_locked(void) { return atomic_load(&locked); }
+
+void ts_maintenance_on_unlock(void (*notify)(void))
+{
+    ts_maintenance_enter();
+    notify_unlocked=notify;
+    ts_maintenance_leave();
+}
 
 esp_err_t ts_maintenance_init(void)
 {
@@ -56,6 +64,7 @@ esp_err_t ts_maintenance_set(bool enable)
     if (!err) {
         stored_lock = enable;
         atomic_store(&locked,enable);
+        if (!enable && notify_unlocked) notify_unlocked();
     }
     ts_maintenance_leave();
     return err;
