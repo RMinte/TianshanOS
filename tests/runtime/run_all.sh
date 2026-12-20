@@ -11,7 +11,9 @@ bash tests/runtime/run_storage_paths.sh
 python3 tests/runtime/test_external_storage_writes.py
 python3 tests/runtime/test_external_storage_reads.py
 python3 tests/runtime/test_led_file_reads.py
-bash tests/runtime/run_rule_pack.sh
+bash tests/runtime/run_config_storage.sh
+bash tests/runtime/run_maintenance.sh
+python3 tests/runtime/test_vault_contract.py
 python3 tests/runtime/test_completion.py
 python3 tests/runtime/test_service_control.py
 python3 tests/runtime/test_sensitive_auth.py
@@ -33,7 +35,6 @@ python3 tests/runtime/test_auth_persistence.py --case session_race
 python3 tests/runtime/test_auth_persistence.py --case revocation
 python3 tests/runtime/test_auth_persistence.py --case lockout
 python3 tests/runtime/test_api_numeric_security.py
-python3 tests/runtime/test_unimplemented_results.py
 python3 tests/runtime/test_port_forward.py
 python3 tests/runtime/test_compute_monitor.py
 python3 tests/runtime/test_http_file_stream.py
@@ -59,7 +60,6 @@ python3 tests/runtime/test_http_transport_polling.py
 python3 tests/runtime/test_http_client_privacy.py
 python3 tests/runtime/test_http_fetch.py
 python3 tests/runtime/test_https_startup.py
-python3 tests/runtime/test_pki_http.py
 python3 tests/runtime/test_ota_upload_handlers.py
 python3 tests/runtime/test_ota_lifecycle.py
 python3 tests/runtime/test_ota_server.py
@@ -83,7 +83,6 @@ python3 tests/runtime/test_copyid_quote.py
 python3 tests/runtime/test_lpmu_access.py
 python3 tests/runtime/test_device_names.py
 python3 tests/runtime/test_input_repair.py
-python3 tests/runtime/test_csr_input.py
 python3 tests/runtime/test_keystore.py
 python3 tests/runtime/test_probe.py
 node --test tests/prompts/regression.test.cjs

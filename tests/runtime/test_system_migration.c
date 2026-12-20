@@ -78,7 +78,7 @@ esp_err_t nvs_open(const char *ns, nvs_open_mode_t mode, nvs_handle_t *out)
 void nvs_close(nvs_handle_t handle) { assert(handle > 0 && handle <= handle_count); }
 static esp_err_t get(nvs_handle_t h, const char *key, nvs_type_t type, void *out, size_t *size)
 {
-    if (!strcmp(handles[h].ns, "ts_keystore") ||
+    if (!strcmp(handles[h].ns, "ts_keystore") || !strcmp(handles[h].ns, "vault_agent") ||
         (!strcmp(handles[h].ns, "ts_pki") && !strcmp(key, "privkey"))) ++private_reads;
     record_t *r = find(handles[h].partition, handles[h].ns, key);
     if (!r) return ESP_ERR_NVS_NOT_FOUND;
@@ -303,15 +303,35 @@ static void driver_storage(void)
     puts("PASS system driver storage: selected power migration, actual save failure, one-time temperature conversion, NVS edits and cleared bindings survive restart");
 }
 
+static const char *const agent_keys[] = {"agent_ca", "client_crt", "client_key"};
+
+static void provision_agent(void)
+{
+    for (size_t i = 0; i < 3; ++i)
+        put("keys_nvs", "vault_agent", agent_keys[i], NVS_TYPE_STR, agent_keys[i], strlen(agent_keys[i])+1);
+}
+
+static void assert_agent_preserved(void)
+{
+    for (size_t i = 0; i < 3; ++i) {
+        record_t *r = find("keys_nvs", "vault_agent", agent_keys[i]);
+        assert(r && !strcmp((const char *)r->data, agent_keys[i]));
+        assert(!system_record("vault_agent", agent_keys[i]));
+    }
+    assert(!private_reads);
+}
+
 int main(void)
 {
     fixture();
+    provision_agent();
     fail_auth_commit=true;
     assert(ts_config_migrate_system(true)==ESP_FAIL);
     assert(!system_record("ts_cfg_state","system_v") && !erased && !private_reads);
     assert(find("keys_nvs","ts_auth","cred_root")); /* Failed writes cannot destroy old data. */
     fail_auth_commit=false;
     assert(ts_config_migrate_system(true)==ESP_OK);
+    assert_agent_preserved();
     assert(system_record("ts_auth","cred_root") && system_record("ts_pki","cert") && system_record("phy","cal"));
     assert(!system_record("ts_pki","privkey") && !system_record("ts_keystore","index") && !system_record("ts_ssh_cmd","c_0"));
     assert(find("keys_nvs","ts_pki","privkey") && find("keys_nvs","ts_ssh_cmd","c_0") && !private_reads);
@@ -325,10 +345,14 @@ int main(void)
     put("nvs","ts_auth","cred_root",NVS_TYPE_BLOB,"new",4);
     put("keys_nvs","ts_auth","cred_root",NVS_TYPE_BLOB,"stale",6);
     assert(ts_config_migrate_system(true)==ESP_OK);
+    assert_agent_preserved();
     assert(!memcmp(system_record("ts_auth","cred_root")->data,"new",4)); /* Never replay after completion. */
     fixture();
     assert(ts_config_migrate_system(false)==ESP_OK && !file_reads && !private_reads);
     assert(system_record("ts_auth","cred_root") && system_record("ts_net","config"));
+    provision_agent(); /* Factory provisioning after migration must survive the next boot too. */
+    assert(ts_config_migrate_system(false)==ESP_OK);
+    assert_agent_preserved();
     fixture(); encrypted_net = encrypted_late = true;
     assert(ts_services_prepare_config() == ESP_OK && boot_schemas == 1);
     assert(!memcmp(system_record("ts_net","config")->data,"{\"eth.ip\":\"192.0.2.9\"}",22));
