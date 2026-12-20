@@ -45,7 +45,7 @@ The prompt is not an account-settings screen that you can reopen at any time. If
 2. Expand Account Security and find the root or admin password controls. Fill in the new password and its confirmation.
 3. Select Set root password or Set admin password. The interface accepts 4-64 characters; four characters is a technical minimum. Use a long, unique password.
 
-**Check the result:** sign in with the new password in a private browsing window before signing out of the original session. Setting a new password does not automatically end existing sessions.
+**Check the result:** changing the password ends all sessions for that account. Sign in again with the new password.
 
 **If sign-in fails:** check the account and device address first. Five consecutive failed attempts trigger a lockout of about five minutes. Avoid repeated guesses.
 
@@ -61,7 +61,7 @@ For initial setup, create an RSA key, deploy its public key, review the result, 
 
 ### 3.1 Create a key
 
-1. Expand Remote access and administrator lock, select Manage remote access, then select Generate New Key in Key Management.
+1. Expand Remote access and maintenance lock, select Manage remote access, then select Generate New Key in Key Management.
 2. Choose an unused key ID, such as `backup01`. Use a short combination of English letters and numbers, no more than 10 characters, with no commas. The actual limit is 10 UTF-8 bytes; non-ASCII characters can use more than one byte each.
 3. Choose RSA 2048 or RSA 4096. RSA 2048 is the default. ECDSA options are shown, but the current SSH workflow does not support them; choose RSA for SSH.
 4. Add a comment or alias if useful. You cannot change the Exportable setting on this page after generating the key.
@@ -230,14 +230,14 @@ Before switching, check that the TTI client supports HTTPS and trusts the contro
 ### 9.2 Protect each computer
 
 1. On TianshanOS 0.7.3 or later, import the license for Inference Computer Encryption or Application Computer Encryption under Device Identity & Licensing. Import additional licenses here to retain existing grants.
-2. Back up the data. Sign in as root and enable encryption on the licensed computer. If prompted to enable HTTPS, sign in again and check the selected computer before continuing.
+2. Back up the data. Sign in as root and enable encryption on the licensed computer. HTTP sends the recovery key in plain text. Use HTTPS to protect it in transit.
 3. Each recovery key appears once and works only for its computer. Verify the computer name and device serial number, then download the recovery card to offline media.
-4. Tick the acknowledgment and slide right to close. Keyboard users can focus the slider and press End. If interrupted, check the encryption status before taking any further action.
+4. Select the checkbox and slide to confirm receipt. If the request fails, reconnect and slide again. The window closes after 5 minutes without confirming receipt. Keyboard users can focus the slider and press End. If interrupted, check the encryption status before taking any further action.
 
-### 9.3 Administrator lock and delivery
+### 9.3 Maintenance lock and delivery
 
-Passwordless sign-in and administrator lock require no commercial license. Open Remote access and administrator lock and select Manage remote access for the tasks in Chapters 3 and 4. Fingerprints show the first ten characters. Choose View to compare the full fingerprint.
+Passwordless sign-in and maintenance lock require no commercial license. Open Remote access and maintenance lock and select Manage remote access for the tasks in Chapters 3 and 4. Fingerprints show the first ten characters. Choose View to compare the full fingerprint.
 
-Only root can turn on administrator lock. It restricts interactive SSH, SFTP, console SSH, key changes and exports, SSH-related command and automation edits, and routing C3 to the controller. Saved automation, temperature monitoring and direct C3 connections to the computers remain available. Unlock with the root password.
+Only root can turn on maintenance lock. It restricts interactive SSH, SFTP, console SSH, key changes and exports, edits to commands and automation settings, and routing C3 to the controller. Saved automation, temperature monitoring and direct C3 connections to the computers remain available. Unlock with the root password.
 
-Before delivery, verify saved automation using the controller's public key on each licensed computer. As root, lock for delivery to enable administrator lock and restrict SSH access on licensed computers. SSH stays running and accepts only public-key sign-in from the controller. If you licensed just one computer, you can proceed after encrypting it. Unlocking the controller does not restore password sign-in on the computers.
+Before delivery, verify saved automation using the controller's public key on each licensed computer. After encrypting each licensed computer and confirming receipt of its recovery key, select Lock for delivery as root. Check the list and slide to enable the maintenance lock and restrict SSH access on licensed computers. SSH stays running and accepts only public-key sign-in from the controller. If only one computer is licensed, these steps apply only to that computer. Unlocking the controller does not restore password sign-in on the computers.

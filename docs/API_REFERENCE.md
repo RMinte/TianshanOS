@@ -1522,17 +1522,20 @@ POST /api/v1/ota/www/start_sdcard
 
 ## 安全页专用 HTTP 接口
 
-以下路径相对于 `/api/v1/`。GET 允许 admin、root 读取，POST 仅允许 root 操作。写请求使用原始请求体。切换协议后重新登录。浏览器不得自动重放写操作。
+以下路径相对于 `/api/v1/`。GET 允许 admin、root 读取，POST 仅允许 root 操作。写请求使用原始请求体。切换协议会注销所有会话，请重新登录。浏览器不得自动重放写操作。
 
 | 方法与路径 | 请求与行为 |
 |---|---|
-| `GET security/https` | 查询 enabled、source、expiry、busy、recovered |
+| `GET security/https` | 查询 enabled、source、expiry、busy、recovered、expired |
 | `POST security/https` | `self` 生成或复用自签名证书，`renew` 重新生成，`off` 切回 HTTP。企业证书仅经 HTTPS 提交，使用 PEM 证书链、一个 NUL 字节、PEM 私钥，分别小于 8192 和 4096 字节。返回 switching 后应在新地址验证实际状态 |
-| `GET security/lock` | 读取管理板锁定状态 locked |
+| `GET security/lock` | 读取 locked、complete 和未完成原因 reason |
 | `POST security/lock` | 提交 `lock` 或 `unlock:` 紧接当前账号密码。建议先启用可信 HTTPS |
-| `GET vault/status?host=jetson` | 查询单台主机，不返回恢复密钥 |
-| `POST vault/enable?host=jetson` | HTTPS，空请求体。成功时仅返回一次 recovery_key |
-| `POST vault/lockdown?host=jetson` | HTTPS，空请求体。先锁定管理板，再要求指定主机收紧 SSH 登录策略 |
+| `GET vault/status?host=jetson` | 查询单台主机及本机签收状态 recovery_confirmed，不返回恢复密钥 |
+| `POST vault/enable?host=jetson` | 空请求体。成功时仅返回一次 recovery_key |
+| `POST vault/ack?host=jetson` | 空请求体。同一 root 会话明确确认保存后提交。只保存已签收的硬件编号，返回 recovery_confirmed |
+| `POST vault/lockdown?host=jetson` | 空请求体。检查所有授权主机已就绪、加密、签收且已配置免密登录，再开启运维锁定并要求指定主机收紧 SSH 登录策略 |
+
+浏览器可通过 HTTP 或 HTTPS 使用上述加密操作。HTTP 会明文传输登录信息和恢复密钥。签收仅由管理板记录，观察到硬件编号变更或未加密时失效。未配置配对凭据返回 `unprovisioned`。主机加密服务连接失败返回 `agent_unreachable`。
 
 保险箱按主机校验授权，最低系统版本为 0.7.3。`host=jetson` 对应 `vault.agx.1` 和 `license.status` 的 `vault_agx_active`，`host=n305` 对应 `vault.lpmu.1` 和 `vault_lpmu_active`。只请求已授权的主机。忙时返回 409。503 或连接中断后先核对主机状态，切勿自动重试加密。主机应拒绝对已加密区再次初始化。交付操作需逐台检查已授权主机返回的 ssh_restricted，管理板解锁仅影响本机。
 
