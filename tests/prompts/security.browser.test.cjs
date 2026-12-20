@@ -661,8 +661,41 @@ test('A one-time result belongs to the initiating session and computer, not a ca
                 assert.equal(writes.length,1);
                 const [saved]=await Promise.all([page.waitForEvent('download'),page.click('#rk-dl')]);
                 assert((await require('node:fs/promises').readFile(await saved.path(),'utf8')).includes('TEST-ONLY-'+host));
-                if(process.env.SECURITY_PREVIEW)await page.screenshot({path:process.env.SECURITY_PREVIEW+'/masked.png'});
+                assert.equal(await key.innerText(),'••••-••••-••••-••••');
+                for (const [width,theme] of [[1280,'light'],[1280,'dark'],[320,'dark'],[390,'light']]){
+                    await page.setViewportSize({width,height:860});
+                    await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+                    await page.waitForFunction(()=>!document.querySelector('.rk-box').getAnimations({subtree:true}).length);
+                    const layout=await page.locator('.rk-box').evaluate(box=>{
+                        const [value,show,copy]=['value','show','copy'].map(id=>box.querySelector('#rk-'+id));
+                        const [v,s,c]=[value,show,copy].map(el=>el.getBoundingClientRect());
+                        const css=getComputedStyle(box), sample=document.createElement('span').style;
+                        const token=name=>{sample.color=css.getPropertyValue(name);return sample.color;};
+                        return {
+                            themed:css.backgroundColor===token('--panel-2')&&css.borderTopColor===token('--hair-strong')&&
+                                css.borderRadius===css.getPropertyValue('--r-inner').trim()&&getComputedStyle(value).color===token('--ink-3'),
+                            aligned:s.width===c.width&&s.height===c.height&&s.top===c.top,
+                            fits:v.right<s.left&&s.right<c.left&&c.right<=box.getBoundingClientRect().right&&
+                                 box.scrollWidth<=box.clientWidth&&value.scrollWidth<=value.clientWidth
+                        };
+                    });
+                    assert(layout.themed,JSON.stringify({width,theme,layout}));
+                    if(process.env.SECURITY_PREVIEW)await page.locator('#recovery-dialog .sheet').screenshot({
+                        animations:'disabled',path:process.env.SECURITY_PREVIEW+'/masked-'+width+'-'+theme+'.png'});
+                    assert(layout.aligned&&layout.fits,JSON.stringify({width,theme,layout}));
+                }
                 await page.click('#rk-show');
+                await page.waitForFunction(()=>!document.querySelector('.rk-box').getAnimations({subtree:true}).length);
+                assert.deepEqual(await key.evaluate(el=>{
+                    const css=getComputedStyle(el);
+                    const sample=document.createElement('span').style;
+                    sample.color=css.getPropertyValue('--ink');
+                    sample.fontFamily=css.getPropertyValue('--mono');
+                    return [css.color===sample.color,css.fontFamily===sample.fontFamily,css.fontWeight,
+                        Math.round(100*parseFloat(css.letterSpacing)/parseFloat(css.fontSize))];
+                }),[true,true,'600',4]);
+                if(process.env.SECURITY_PREVIEW)await page.locator('#recovery-dialog .sheet').screenshot({
+                    animations:'disabled',path:process.env.SECURITY_PREVIEW+'/visible-390-light.png'});
                 assert.equal(await key.innerText(),'TEST-ONLY-'+host);
                 await page.evaluate(()=>window.expireKey());
                 assert(!(await key.innerText()).includes('TEST-ONLY-'));

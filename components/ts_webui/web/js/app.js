@@ -12511,7 +12511,12 @@ function recoveryDialog(host, response, identity) {
     return new Promise(resolve=>{
         const modal=secDialog(sheet(540,txt('recovery'),`
             <div class="t-note">${txt('disclaimer')}</div>
-            <div class="rk-box"><span id="rk-value"></span><button class="btn sm hidden" id="rk-show">${txt('showKey')}</button><button class="btn sm" id="rk-copy">${secIcon('file-copy')}${txt('copy')}</button></div>
+            <div class="rk-box"><span id="rk-value"></span>
+                <div class="rk-actions">
+                    <button class="btn sm hidden" id="rk-show">${secIcon('eye')}${txt('showKey')}</button>
+                    <button class="btn sm" id="rk-copy">${secIcon('file-copy')}${txt('copy')}</button>
+                </div>
+            </div>
             <div class="acts wrap"><button class="btn sm" id="rk-dl">${secIcon('download')}${txt('download')}</button>
                 <span class="t-note">${txt('offline')}</span></div>
             <div id="rk-error" class="form-error" role="alert"></div>
@@ -12527,11 +12532,11 @@ function recoveryDialog(host, response, identity) {
         let timeout;
         const reveal=()=>{
             el('value').textContent=key;
-            el('value').classList.remove('hidden');
+            el('value').classList.remove('masked');
             el('show').classList.add('hidden');
             timeout=setTimeout(()=>{
-                el('value').textContent='';
-                el('value').classList.add('hidden');
+                el('value').textContent='••••-••••-••••-••••';
+                el('value').classList.add('masked');
                 el('show').classList.remove('hidden');
             },5*60*1000);
         };
@@ -12854,9 +12859,9 @@ async function startSecurity(v, licenseReady) {
 async function loadSecurityPage() {
     const pageCurrent = capturePageValidity();
     clearInterval(refreshInterval);
-    
+
     // 取消系统页面的订阅
-    
+
     const content = document.getElementById('page-content');
     const showPasswordLabel = t('securityPage.showPassword');
     const pwField = (id, label, placeholder) => `
@@ -13719,7 +13724,7 @@ function revokeKeyFromHost(index) {
         reportFailure({ op: 'host.lookup', phase: 'blocked', token: 'list_stale' });
         return;
     }
-    
+
     // 创建撤销确认弹窗
     let modal = document.getElementById('revoke-host-modal');
     if (!modal) {

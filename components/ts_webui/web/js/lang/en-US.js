@@ -162,7 +162,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         checkHost: "The computer’s status changed. Check encryption status again.",
         deliveryConfirm: "Lock {hosts} for delivery?\nOnly this device will be able to sign in with a key. Unlocking maintenance will not restore password sign-in. Make sure key-based sign-in works.",
         deliverySlide: "Slide to lock for delivery",
-        showKey: "Show key",
+        showKey: "Show",
         confirmBackup: "Confirm backup",
         backupReview: "Check the recovery key for the {host}. Slide to confirm you saved it offline. If you have no backup, cancel and contact support.",
         backupSlide: "Slide to confirm backup",

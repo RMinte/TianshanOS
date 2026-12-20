@@ -162,7 +162,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         checkHost: "计算机状态已变化，请重新检查加密状态。",
         deliveryConfirm: "即将锁定{hosts}。\n锁定后仅允许本机通过密钥登录。解除运维锁定不会恢复密码登录。请确认免密登录可用。",
         deliverySlide: "滑动确认交付锁定",
-        showKey: "显示恢复密钥",
+        showKey: "显示",
         confirmBackup: "确认已保存",
         backupReview: "请核对{host}的恢复密钥备份。仅在确认已离线保存后滑动。没有备份请取消并联系售后。",
         backupSlide: "滑动确认已保存",
