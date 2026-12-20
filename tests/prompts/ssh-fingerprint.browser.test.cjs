@@ -195,19 +195,19 @@ for (const language of ['zh-CN', 'en-US']) {
     const zh = language === 'zh-CN';
     for (const [file, expectedZh, expectedEn, stage] of [
         ['wire-ssh-auth-failed.json', '连接 192.0.2.8 失败：主机拒绝了用户“test”的登录。请检查用户名，以及密码或密钥是否正确。',
-            'Failed to connect to 192.0.2.8: the host rejected the sign-in attempt for user “test”. Check the username and that the password or key is correct.', 'auth'],
+            'Failed to connect to 192.0.2.8: the host rejected the sign-in attempt for user “test”. Check the username and the password or SSH key.', 'auth'],
         ['wire-ssh-port-refused.json', '连接 192.0.2.8 失败：对方拒绝了连接（端口 22）。请确认目标主机上的 SSH 服务已启动、端口号正确。',
-            'Failed to connect to 192.0.2.8: the connection was refused (port 22). Make sure SSH is running on the host and the port number is right.', 'refused'],
+            'Failed to connect to 192.0.2.8: the connection was refused (port 22). Make sure SSH is running on the host and the port number is correct.', 'refused'],
         ['wire-ssh-dns-failed.json', '连接 192.0.2.8 失败：无法解析这个主机名。请检查主机地址的拼写，以及设备的 DNS 设置。',
-            'Failed to connect to 192.0.2.8: the host name cannot be resolved. Check the spelling of the host address and the device\'s DNS settings.', 'dns'],
+            'Failed to connect to 192.0.2.8: the hostname could not be resolved. Check the hostname and the device’s DNS settings.', 'dns'],
         ['wire-ssh-unreachable.json', '连接 192.0.2.8 失败：无法到达这台主机。请检查主机是否开机、网络是否连通。',
             'Failed to connect to 192.0.2.8: the host cannot be reached. Check that the host is on and the network is connected.', 'unreachable'],
         ['wire-ssh-timeout.json', '连接 192.0.2.8 失败：连接超时。请确认主机已开机、网络可达，且没有防火墙拦截。',
             'Failed to connect to 192.0.2.8: the connection timed out. Make sure the host is on, reachable, and not blocked by a firewall.', 'timeout'],
         ['wire-ssh-handshake-failed.json', '连接 192.0.2.8 失败：无法建立 SSH 加密连接。请确认这个端口运行的是 SSH 服务。',
-            'Failed to connect to 192.0.2.8: an SSH session could not be set up. Make sure this port runs an SSH service.', 'handshake'],
+            'Failed to connect to 192.0.2.8: the SSH session could not be established. Make sure SSH is listening on this port.', 'handshake'],
         ['wire-ssh-connect-failed.json', '连接 192.0.2.8 失败：无法建立 SSH 连接。可在「终端」页打开「系统日志」查看这次操作的详细记录。',
-            'Failed to connect to 192.0.2.8: the SSH connection could not be made. Open Terminal → System Logs to see the details of this operation.', 'connect'],
+            'Failed to connect to 192.0.2.8: the SSH connection could not be established. Open Terminal → System logs for details.', 'connect'],
     ]) {
         test(`${language}: connection failure ${file.replace('wire-ssh-', '').replace('.json', '')}: the message says where it stopped, the details keep the device text`, async () => {
             await withPage(language, () => device(file), async ({page, execRequests}) => {
@@ -232,7 +232,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await toastKind(page, 'error');
             await page.waitForFunction(text => document.querySelector('#toast .toast-msg')?.textContent === text,
                 zh ? '连接 192.0.2.8 失败：设备没有提供它的指纹，无法在这里确认。请把固件和 WebUI 一起升级到同一版本。'
-                   : 'Failed to connect to 192.0.2.8: the device did not provide its fingerprint, so it cannot be confirmed here. Upgrade the firmware and the WebUI to the same version.');
+                   : 'Failed to connect to 192.0.2.8: the host did not provide a fingerprint to verify. Update the firmware and web interface to the same version.');
             assert.equal(await sheet(page).count(), 0);
             assert.equal(execRequests.length, 1);
         });
@@ -249,7 +249,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await toastKind(page, 'error');
             await page.waitForFunction(text => document.querySelector('#toast .toast-msg')?.textContent === text,
                 zh ? '连接 192.0.2.8 失败：它出示的指纹和你刚才确认的不一样。为安全起见没有信任它；请核实后重新测试。'
-                   : 'Failed to connect to 192.0.2.8: it presented a different fingerprint from the one you just confirmed. For safety it was not trusted; check it and test again.');
+                   : 'Failed to connect to 192.0.2.8: the host presented a different fingerprint from the one you confirmed. The device did not trust the new fingerprint. Verify it with the host administrator before testing again.');
         });
     });
 }

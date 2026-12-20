@@ -37,7 +37,7 @@ async (page) => {
    await page.evaluate(outcome=>{fanOutcome=outcome;fixtureFan.duty=outcome==='success'?70:37;fixtureFan.target_duty=outcome==='success'?70:37;updateFanInfo({fans:[fixtureFan]});},outcome);
    await page.evaluate(async()=>{await setFanSpeed(0,70);});
    const toast=await page.locator('#toast').evaluate(el=>el.querySelector('.toast-msg')?.textContent??el.textContent);
-   const expected=outcome==='success'?(language==='zh-CN'?'风扇0已设为70%。':'Fan 0 set to 70%.'):outcome==='unknown'?(language==='zh-CN'?'设置风扇 0 转速的结果未确认':'The result of setting the speed of fan 0 is unconfirmed'):(language==='zh-CN'?'设置风扇 0 的转速失败':'Failed to set the speed of fan 0');
+   const expected=outcome==='success'?(language==='zh-CN'?'风扇0已设为70%。':'Fan 0 set to 70%.'):outcome==='unknown'?(language==='zh-CN'?'设置风扇 0 转速的结果未确认':'Could not confirm the speed setting for fan 0'):(language==='zh-CN'?'设置风扇 0 的转速失败':'Failed to set the speed of fan 0');
    if(!toast.includes(expected)||toast.includes('fixture')||toast.includes('fan.setting'))throw Error(outcome+' toast: '+toast);
    const big=await page.locator('.fan-speed-num').textContent();if(big!==(outcome==='unknown'?'--':outcome==='success'?'70':'37'))throw Error(outcome+' output: '+big);
    if(outcome==='unknown'&&(!await page.locator('.fan-slider').isDisabled()||await page.locator('.fan-draft').textContent()!==''))throw Error('unknown keeps active draft');

@@ -10,6 +10,12 @@ const { harness } = require('../prompts/harness.cjs');
     h.el('fans-grid');
 
     const isZh = lang === 'zh-CN';
+    assert.equal(h.run("t('fanPage.tempSourceLabel')"), isZh ? '温控源' : 'Temp Source');
+    assert(h.run("t('fanPage.ttiBarUnlicensed')").includes(isZh ? 'TTI 智能温控' : 'TTI Smart Cooling'));
+    const smartHelp = h.run("t('fanPage.smartHelpBody')");
+    const ttiHelp = h.run("t('fanPage.ttiHelpBody')");
+    assert(smartHelp.includes(isZh ? '实时学习整机散热响应' : 'learns how the system responds to cooling'));
+    for (const term of ['vLLM', 'SGLang', isZh ? '整机热容模型' : 'thermal mass']) assert(ttiHelp.includes(term));
     const sampleHorizon = [
       [5, 46.2, 40],
       [20, 48.0, 55],
@@ -35,7 +41,7 @@ const { harness } = require('../prompts/harness.cjs');
     assert(html.includes('→ 70%'), 'A5: TTI arrow uses tti_target_duty 70%');
     assert(!html.includes('→ 15%'), 'A5: TTI arrow never uses Smart target_duty');
     assert(html.includes('tti-dot active'), 'A5: green dot active');
-    assert(html.includes(isZh ? 'TTI 协同中 · 已同步推理引擎数据' : 'TTI Active · Synced with inference engine'), 'A5: finalized green status copy');
+    assert(html.includes(isZh ? 'TTI 协同中 · 已同步推理引擎数据' : 'TTI active · Synced with the inference engine'), 'A5: finalized green status copy');
     assert(html.includes('data-chart-kind="tti"'), 'A5: fresh TTI dual-layer chart');
     assert(html.includes('fan-tti-step-area'), 'A5: TTI step layer present');
 
@@ -143,8 +149,8 @@ const { harness } = require('../prompts/harness.cjs');
     };
     h.run('updateFanInfo(fixture)');
     html = h.el('fans-grid').innerHTML;
-    assert(html.includes(isZh ? '电源保护停扇' : 'Power Protection Stop'), 'A6b: power_forced_off alert');
-    assert(!html.includes(isZh ? '已自动由智能模式护航' : 'Smart mode guarding'), 'A6b: no false Smart escort claim under power_forced_off');
+    assert(html.includes(isZh ? '电源保护停扇' : 'Stopped by power protection'), 'A6b: power_forced_off alert');
+    assert(!html.includes(isZh ? '已由智能模式护航' : 'Smart mode active'), 'A6b: no false Smart escort claim under power_forced_off');
 
     // A6c: Unknown output (duty_valid:false) renders '--', hides arrow; confirmed duty + fault keeps confirmed duty + fault alert & hides arrow
     h.ctx.fixture = {
@@ -308,7 +314,7 @@ const { harness } = require('../prompts/harness.cjs');
     // A9d (U1): locked cross-fan draft notice translated in both locales
     const lockedNotice = h.run(`t('modalSettings.fanDraftLocked', { id: 0 })`);
     assert(!lockedNotice.includes(fallbackNeedle), 'A9d/U1: fanDraftLocked translated');
-    assert(lang === 'zh-CN' ? lockedNotice.includes('暂不可保存') : lockedNotice.toLowerCase().includes('disabled'),
+    assert(lang === 'zh-CN' ? lockedNotice.includes('暂不可保存') : lockedNotice.includes('Wait for the settings to load before saving.'),
       'A9d/U1: fanDraftLocked states saving is disabled');
 
     console.log(`PASS WebUI v3.2 A5/A6/A7/A8/A9 (${lang})`);

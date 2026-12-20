@@ -104,7 +104,7 @@ for(const language of ['zh-CN','en-US']) {
    await page.waitForFunction(()=>document.getElementById('deploy-result').classList.contains('error'));
    assert.equal(copies.length,3);assert.equal(copies[2].params.accept_changed,false);
    assert.equal(await page.locator('.confirm-sheet').count(),0);
-   assert((await page.locator('#deploy-result').textContent()).includes(language==='zh-CN'?'指纹和之前登记的不一样':'differs from the one registered before'));
+   assert((await page.locator('#deploy-result').textContent()).includes(language==='zh-CN'?'指纹和之前登记的不一样':'the host fingerprint has changed'));
    assert((await page.locator('#ssh-hosts-table-body').textContent()).includes(host.id));
    assert.deepEqual(errors,[]);
   } finally {await context.close();}

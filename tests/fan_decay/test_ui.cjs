@@ -17,7 +17,7 @@ const {harness} = require('../prompts/harness.cjs');
                 assert(html.includes(`fan-speed-num">${duty}</span>`), mode);
                 assert.equal(html.includes('class="fan-slider"'), mode === 'manual' || mode === 'off', mode);
                 assert.equal(html.includes('data-pane-kind="smart"'), mode === 'auto', mode);
-                assert(html.includes('48.8°C') || html.includes('48.8 °C'), mode);
+                assert(html.includes('48.8 °C'), mode);
                 assert(!html.includes('fan-global-duty'));
                 assert(!html.includes('fanPage.'), language);
             }

@@ -23,9 +23,18 @@ for (const language of ['zh-CN','en-US']) test(`${language}: automation tables a
         ? {code:0,data:{...d.status(),sources:[{id:'source-with-a-long-name-for-alignment',label:'Source label',type:'rest',enabled:true,poll_interval_ms:1000}]}}
         : d.respond(call);
     await kit.withPage(language, respond, async ({page}) => {
-        for (const width of [390,1440]) {
+        for (const width of [320,390,1440]) {
             await page.setViewportSize({width,height:900});
             await automation(page);
+            const en = language === 'en-US';
+            for (const [name, checked, action] of [
+                [en ? 'Data source “Source label”' : 'Source label', 'true', 'Disable data source'],
+                [en ? 'Rule “Rule <one>”' : 'Rule <one>', 'false', 'Enable rule'],
+            ]) {
+                const control = page.getByRole('switch', {name, exact: true});
+                assert.equal(await control.getAttribute('aria-checked'), checked);
+                if (en) assert.equal(await control.getAttribute('title'), action);
+            }
             const tables = await page.evaluate(() => ['sources-list','rules-list','actions-list'].map(id => {
                 const card = document.getElementById(id), header = card.querySelector('.tr.th');
                 const left = card.getBoundingClientRect().left;
@@ -58,7 +67,7 @@ for (const lang of ['zh-CN','en-US']) {
             await page.waitForFunction(() => automationConfigStatus?.internal_exists);
             assert.equal(d.state.calls.filter(c => c.endpoint === 'automation/config/backup').length, 1);
             const body = await page.locator('#automation-config-body').innerText();
-            assert.match(body, /SSH/);assert.match(body, lang === 'zh-CN' ? /密钥.*图片.*字体.*日志/ : /Keys.*images.*fonts.*logs/);
+            assert.match(body, /SSH/);assert.match(body, lang === 'zh-CN' ? /密钥.*图片.*字体.*日志/ : /Excludes keys, images, fonts, and logs/);
             await page.evaluate(() => closeModal('automation-config-modal'));
             d.state.source = 'internal';
             await page.evaluate(() => showAutomationConfig());
@@ -255,7 +264,7 @@ test('empty, loading and unavailable states retain the dashboard widget and appr
     assert.match(await grid.innerText(),lang==='zh-CN'?/配置无法读取/:/could not be read/);
     if(role==='root'){const out=path.resolve(__dirname,'../../output/playwright/reviewer');fs.mkdirSync(out,{recursive:true});await page.setViewportSize({width:390,height:900});await grid.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'unavailable-'+lang+'.png')});}
    }
-   if(role!=='root')assert.match(await grid.innerText(),lang==='zh-CN'?/管理员/:/administrator/);
+   if(role!=='root')assert.match(await grid.innerText(),lang==='zh-CN'?/管理员/:/root access/);
   });
  }
 });
@@ -368,7 +377,7 @@ for(const language of ['zh-CN','en-US'])test(`${language}: emergency mode explai
  await kit.withPage(language,d.respond,async({page})=>{
   await page.setViewportSize({width:390,height:900});await automation(page);
   await page.waitForFunction(()=>automationConfigStatus?.source==='internal');
-  const expected=language==='zh-CN'?/图片和字体/:/images and fonts/;
+  const expected=language==='zh-CN'?/图片和字体/:/Images and fonts/;
   assert.match(await page.locator('#automation-config-summary').innerText(),expected);
   await page.evaluate(()=>showAutomationConfig());
   assert.match(await page.locator('#automation-config-modal [role="status"]').first().innerText(),expected);
@@ -398,7 +407,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: unloaded configuration shows 
   assert((await page.locator('#automation-config-summary').innerText()).includes(wording.notLoaded));
   assert(!(await page.locator('#automation-config-summary').innerText()).includes(wording.usingSd));
   assert((await page.locator('#actions-list').innerText()).includes(wording.reason));
-  await page.getByRole('button',{name:lang==='zh-CN'?'配置与备份':'Configuration & backup',exact:true}).click();
+  await page.getByRole('button',{name:lang==='zh-CN'?'配置与备份':'Configuration and backup',exact:true}).click();
   await page.waitForFunction(reason=>document.getElementById('automation-config-body')?.textContent.includes(reason),wording.reason);
   assert((await page.locator('#automation-config-body').innerText()).includes(wording.reason));
   assert.equal(await page.locator('[data-config-operation="backup"]').isEnabled(),false);
@@ -824,6 +833,7 @@ for (const language of ['zh-CN','en-US']) {
             const helpModal=page.locator('#fan-temp-help-modal');
             assert.equal(await helpModal.count(),1);
             assert.equal(await helpModal.getAttribute('role'),'dialog');
+            assert.match(await helpModal.locator('.fan-help-example').innerText(),/60\u00a0°C.*40\u00a0°C.*54(?:\.0)?\u00a0°C/);
             assert.equal(await helpModal.getAttribute('aria-modal'),'true');
             assert.equal(await helpModal.getAttribute('aria-labelledby'),'fan-temp-help-title');
             assert.equal(await page.locator('#fan-temp-help-title').count(),1);
@@ -871,7 +881,7 @@ for (const language of ['zh-CN','en-US']) {
                 assert.deepEqual(await page.evaluate(()=>fanConfirmedBindings),[{name:'current',weight:1}]);
                 assert.equal(await page.locator('#temp-var-bindings-container select').inputValue(),'current');
                 assert.deepEqual(await page.evaluate(()=>availableTempVars.map(v=>v.name)),['current']);
-                assert.equal(await page.locator('#fan-curve-temp-current').innerText(),'77.0°C');
+                assert.equal(await page.locator('#fan-curve-temp-current').innerText(),'77.0 °C');
                 assert.equal(await page.locator('#temp-source-hint').innerText(),'');
                 assert.equal(await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isEnabled(),true);
                 assert.equal(await page.locator('#fan-settings-save-btn').isEnabled(),true);

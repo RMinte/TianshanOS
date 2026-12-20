@@ -87,7 +87,7 @@ test('terminal logs receive history and live messages only while the modal is op
   const message=text=>modal.locator('.log-message').getByText(text,{exact:true});
   const send=frame=>page.evaluate(frame=>ws.ws.message(frame),frame);
   const logCommands=()=>page.evaluate(()=>ws.ws.sent.map(frame=>frame.type).filter(type=>type.startsWith('log_')));
-  await page.getByRole('button',{name:'System Logs',exact:true}).click();
+  await page.getByRole('button',{name:'System logs',exact:true}).click();
   await modal.waitFor({state:'visible'});
   assert.deepEqual(await logCommands(),['log_subscribe','log_get_history']);
   await send({type:'log_history',logs:[{message:'initial history'}]});
@@ -490,8 +490,8 @@ for(const language of ['zh-CN','en-US']) {
     if(!['early','closed'].includes(mode))assert.equal(result.before,0);
     if(mode==='timeout'){assert.equal(result.deadlines,1);assert.equal(result.cleared,1);}
     if(!cancelled&&mode!=='http-error')assert(result.hasSession);
-    if(['auth-error','timeout','closed'].includes(mode))assert.match(result.text,language==='zh-CN'?/指令已提交，实时输出尚未连接/:/Command submitted; live output is not connected/);
-    if(mode==='http-error'){assert(!result.hasSession);assert.doesNotMatch(result.text,/实时输出尚未连接|live output is not connected/);}
+    if(['auth-error','timeout','closed'].includes(mode))assert.match(result.text,language==='zh-CN'?/指令已提交，实时输出尚未连接/:/Command submitted\. Live output is unavailable\./);
+    if(mode==='http-error'){assert(!result.hasSession);assert.doesNotMatch(result.text,/实时输出尚未连接|Live output is unavailable/);}
     if(mode==='auth-error')assert.equal(result.token,'admin-token');
     if(result.params)assert.equal(result.params.command,'printf ordinary');
     assert.deepEqual(errors,[]);
@@ -537,7 +537,7 @@ for(const language of ['zh-CN','en-US'])test(`A02: no-auth server ACK keeps real
   assert.equal(ack.sent[0].type,'auth');assert.equal(ack.sent[0].token,null);assert.equal(ack.sent[1].type,'subscribe');
   await page.locator('.page-commands .btn-exec').click();await page.waitForFunction(()=>currentExecSessionId===25);
   await page.evaluate(()=>ws.ws.message({type:'ssh_exec_output',session_id:25,data:'VALUE_FROM_SERVER\n'}));
-  const output=await page.locator('#exec-result').innerText();assert.match(output,/VALUE_FROM_SERVER/);assert.doesNotMatch(output,/实时输出尚未连接|live output is not connected/);
+  const output=await page.locator('#exec-result').innerText();assert.match(output,/VALUE_FROM_SERVER/);assert.doesNotMatch(output,/实时输出尚未连接|Live output is unavailable/);
   assert.equal(submissions.length,1);assert.equal(submissions[0].authorization,null);assert.deepEqual(errors,[]);
   if(process.env.TS_TEST_EVIDENCE_DIR)await page.screenshot({path:path.join(process.env.TS_TEST_EVIDENCE_DIR,`a02-noauth-${language}-output-connected.png`)});
  }finally{await context.close();}
@@ -572,7 +572,9 @@ for(const language of ['zh-CN','en-US']){
     if(count===2)await page.getByRole('checkbox',{name:'B folder',exact:true}).check();
     const before=await page.evaluate(()=>fileListReads);
     await page.locator('#batch-toolbar button[onclick="batchDelete()"]').click();
-    assert.match(await page.locator('.confirm-sheet').innerText(),new RegExp(String(count)));
+    assert.match(await page.locator('.confirm-sheet').innerText(), count === 1
+      ? (language==='zh-CN' ? /选中的 1 个/ : /Delete this item\?/)
+      : (language==='zh-CN' ? /选中的 2 个/ : /Delete 2 selected items\?/));
     await page.locator('.confirm-sheet button[data-r="1"]').click();
     await page.waitForFunction(()=>document.getElementById('operation-summary'));
     assert.deepEqual(await page.evaluate(()=>deleteCalls),['/sdcard/A 中文.txt','/sdcard/B folder'].slice(0,count));
@@ -778,17 +780,17 @@ for(const language of ['zh-CN','en-US']){
    const modal=page.locator('#memory-detail-modal');await page.locator('#task-memory-table').waitFor();
    for(const key of ['stack_alloc','stack_used','stack_usage_pct'])assert.match(await page.locator(`th[data-sort="${key}"]`).innerText(),language==='zh-CN'?/估算/:/est\./);
    assert.doesNotMatch(await page.locator('th[data-sort="stack_hwm"]').innerText(),/估算|est\./);
-   assert.match(await modal.innerText(),language==='zh-CN'?/测得的最低剩余量/:/measured minimum/);
-   assert.match(await modal.innerText(),language==='zh-CN'?/剩余栈 <256B 为危险区域，<512B 为警告区域/:/Remaining stack <256B is danger zone, <512B is warning zone/);
+   assert.match(await modal.innerText(),language==='zh-CN'?/测得的最低剩余量/:/Minimum free stack is the lowest amount recorded since each task started/);
+   assert.match(await modal.innerText(),language==='zh-CN'?/剩余栈 <256B 为危险区域，<512B 为警告区域/:/Warning: 256–511 B\. Critical: below 256 B/);
    const row=name=>page.locator('#task-table-body tr').filter({has:page.locator('td:first-child',{hasText:new RegExp('^'+name+'$')})});
    assert.deepEqual(await row('missing').locator('td').allTextContents().then(c=>c.slice(1,5)),['-','-','333 B','-']);
    assert.deepEqual(await row('zero').locator('td').allTextContents().then(c=>c.slice(1,5)),['0 B','0 B','600 B','0%']);
-   await page.locator('th[data-sort="stack_hwm"]').click();assert.match(await modal.innerText(),language==='zh-CN'?/测得的最低剩余量/:/measured minimum/);
+   await page.locator('th[data-sort="stack_hwm"]').click();assert.match(await modal.innerText(),language==='zh-CN'?/测得的最低剩余量/:/Minimum free stack is the lowest amount recorded since each task started/);
    await modal.locator('button[onclick="hideMemoryDetailModal()"]').click();await detail.click();await page.locator('#task-memory-table').waitFor();assert.equal(await page.evaluate(()=>memoryReads),2);
    assert.deepEqual(f.errors,[]);
    if(process.env.TS_TEST_EVIDENCE_DIR){
     const close=page.locator('#toast .toast-close');if(await close.isVisible())await close.click();
-    await modal.getByText(/测得的最低剩余量|measured minimum/).scrollIntoViewIfNeeded();
+    await modal.getByText(/测得的最低剩余量|Minimum free stack is the lowest amount recorded since each task started/).scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(process.env.TS_TEST_EVIDENCE_DIR,`F72-${language}.png`)});
    }
   }finally{await f.context.close();}

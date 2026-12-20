@@ -162,7 +162,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         retry: "重试",
         check: "正在检查",
     },
-    computerNames: { controller: '管理板', agx: '推理计算机', lpmu: '应用计算机' },
+    computerNames: { agx: '推理计算机', lpmu: '应用计算机' },
     conditionEditor: {
         variableRequired: "请选择条件变量。",
         variableInvalid: "条件变量名称无效或过长（最多 63 个 UTF-8 字节）。",
@@ -485,6 +485,8 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
 
     // 通用
     common: {
+        switchTheme: "切换外观 / Toggle Theme",
+        dayAgo: "天前",
         params: '参数',
         customTimezoneShort: '自定义时区',
         timezoneExampleShort: '例如 CST-8',
@@ -608,6 +610,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     
     // 首页/系统总览
     system: {
+        agxPowerOffConfirm: "点击关闭推理计算机电源",
         usbDisconnected: "已断开",
         resourceMonitorOob: '带外管理计算机',
         memoryDetailTitle: '内存详情',
@@ -743,9 +746,9 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         statusUnavailable: '风扇状态不可用',
         importConfig: '导入配置',
         exportConfig: '导出配置',
-        enterValidTemp: '请输入有效温度 (0-100°C)',
+        enterValidTemp: '请输入有效温度 (0-100 °C)',
         testTempCleared: '测试温度已清除，恢复正常模式',
-        testTempSet: '测试温度已设置为 {temp}°C',
+        testTempSet: '测试温度已设置为 {temp} °C',
         speedSet: '风扇{id}已设为{speed}%。',
         modeSwitch: '风扇 {id} 模式已切换为 {mode}',
         modeAppliedNotSaved: '风扇模式已切换，但未保存。重启后可能恢复之前的模式。',
@@ -771,6 +774,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     
     // 网络
     network: {
+        wifiOff: "WiFi 模式已切换为 关闭",
         status: '网络状态',
         ethernet: '以太网',
         wifi: 'WiFi',
@@ -936,6 +940,12 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     
     // 自动化
     automation: {
+        ruleSwitch: "{name}",
+        sourceSwitch: "{name}",
+        enableRule: "已启用",
+        disableRule: "已禁用",
+        enableSource: "已启用",
+        disableSource: "已禁用",
         ruleShowPanel: '显示在面板',
         ruleAllowManualTrigger: '允许手动触发',
         bootDelay: '开机延迟',
@@ -1365,6 +1375,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
 
     // SSH/Commands 页面
     sshPage: {
+        failureMatched: "失败匹配",
         // 匹配结果标签
         matchResultTitle: '匹配结果',
         wsMessageHint: 'WebSocket 消息字段可在 <code>handleSshExecMessage(msg)</code> 回调中使用',
@@ -1770,6 +1781,9 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     
     // 风扇控制
     fanPage: {
+        partialSave: "部分设置已生效，其余步骤失败：",
+        chartNow: "现在",
+        chartForecast: "+45s 预测",
         modeSmart: '智能',
         modeTti: 'TTI',
         settings: '设置',
@@ -1784,7 +1798,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         intervalShort: '间隔',
         tempTestGroup: '温度调试',
         tempTestDrawer: '温度调试（模拟输入）',
-        tempTestActive: '正在模拟 {temp}°C',
+        tempTestActive: '正在模拟 {temp} °C',
         tempTestTransientNote: '仅临时注入模拟温度用于验证调速响应，不随设置保存。',
         testTempActiveBadge: '调试',
         curveEditorTitle: '风扇 {id} · 自定义曲线',
@@ -1792,7 +1806,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         tempSourceHelpLabel: '温控源与加权说明',
         tempSourceHelpTitle: '温控源 · 多传感器加权',
         tempSourceHelpBody: '温控源用于指定风扇调速所依据的温度变量。RM-01 采用异构双系统同腔散热，绑定多个芯片温度后，系统会按各自权重计算加权平均温度作为综合控风依据。',
-        tempSourceHelpExample: '例如绑定 GPU（权重 0.7）与 CPU（权重 0.3）：当 GPU 60°C、CPU 40°C 时，综合有效温度 = 60×0.7 + 40×0.3 = 54.0°C。',
+        tempSourceHelpExample: '例如绑定 GPU（权重 0.7）与 CPU（权重 0.3）：当 GPU 60\u00a0°C、CPU 40\u00a0°C 时，综合有效温度 = 60×0.7 + 40×0.3 = 54.0\u00a0°C。',
         tempSourceHelpFoot: '若仅绑定单个变量，权重保持 1 即可；绑定多个变量时，建议各权重总和为 1.0。修改温控源后点击底部「保存设置」一并生效。',
         incompleteVarBinding: '请为已添加的温控变量选择变量名，或删除空白行',
         invalidWeightError: '请输入 0–1 之间的有效权重数值',
@@ -1912,7 +1926,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         tempBoundToVar: '温度已绑定到变量: {var}',
         unbindSuccess: '温度变量绑定已解除',
         dutyOrderError: '最小占空比不能大于最大占空比',
-        hysteresisRangeError: "调速温差（温度迟滞）必须在 0–20°C 范围内。",
+        hysteresisRangeError: "调速温差（温度迟滞）必须在 0–20 °C 范围内。",
         intervalRangeError: "两次调速的最小间隔必须在 0.1–60 秒之间。",
         curveApplied: '风扇 {id} 曲线已应用并保存',
         configManagement: '配置管理',
@@ -2285,6 +2299,12 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
 
     // UI 动态文本
     ui: {
+        slidePowerOff: "向右滑动以断电",
+        slidePowerPress: "向右滑动以触发",
+        slideStopFan: "向右滑动以停转风扇",
+        slideRestart: "向右滑动以重启",
+        slideRollback: "向右滑动以回滚并重启",
+        deleteOneItem: "确定要删除选中的 1 个文件/文件夹吗？此操作不可撤销！",
         unmount: '卸载',
         rollbackReboot: '回滚并重启',
         abortUpgrade: '中止升级',

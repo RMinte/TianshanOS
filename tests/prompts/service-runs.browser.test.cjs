@@ -43,7 +43,7 @@ test('failed verification reports the original account and leaves the run contro
   assert.match(await kit.toastText(page),/original-user/);
   assert.match(await row(page,OLD).innerText(),/original-user/);
   await page.waitForFunction(id=>!document.querySelector(`[data-run="${id}"] [data-run-action="verify"]`).disabled,OLD);
-  assert.match(await row(page,OLD).locator('[data-run-status]').innerText(),/unconfirmed/i);
+  assert.match(await row(page,OLD).locator('[data-run-status]').innerText(),/Remote status unknown/i);
  });
 });
 for(const index of [0,1])test(`${index===0?'ordinary':'ready-pattern'} background command uses managed admission and its run ID`,async()=>{
@@ -250,7 +250,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard has explicit contro
  await kit.withPage(lang,respond,async({page,calls})=>{
   await page.evaluate(async()=>{await loadSystemPage();await refreshQuickActions();});
   const card=page.locator('#quick-action-model-rule');
-  assert.deepEqual(await card.locator('[data-quick-action]').allTextContents(),lang==='zh-CN'?['启动','停止','查看日志']:['Start','Stop','View Log']);
+  assert.deepEqual(await card.locator('[data-quick-action]').allTextContents(),lang==='zh-CN'?['启动','停止','查看日志']:['Start','Stop','View log']);
   for(const width of [390,1440]){
    await page.setViewportSize({width,height:1000});
    assert.equal(await card.evaluate(el=>el.scrollWidth>el.clientWidth),false);
@@ -332,12 +332,12 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: automatic retry status stays 
   await page.waitForFunction(()=>!automaticStartPoll || document.querySelector('[data-rule-start-status]'));
   const note=page.locator('#quick-action-model-rule [data-rule-start-status]');
   await page.evaluate(()=>renderAutomaticStarts([{id:'model-rule',state:'waiting',reason:'service_outcome_unknown',retry_after_ms:30000}]));
-  assert.match(await note.innerText(),lang==='zh-CN'?/30 秒后再检查，确认前不会重复启动/:/30 seconds before starting another copy/);
+  assert.match(await note.innerText(),lang==='zh-CN'?/30 秒后再检查，确认前不会重复启动/:/Checking again in 30 s before starting another instance/);
   await page.evaluate(()=>renderAutomaticStarts([{id:'model-rule',state:'failed',reason:'ssh_auth_failed'}]));
-  assert.match(await note.innerText(),lang==='zh-CN'?/自动启动已停止/:/Automatic start stopped/);
+  assert.match(await note.innerText(),lang==='zh-CN'?/自动启动已停止/:/Automatic startup stopped/);
   assert.doesNotMatch(await note.innerText(),/ssh_auth_failed|failure\.reasons/);
   await page.evaluate(()=>renderAutomaticStarts([{id:'model-rule',state:'failed',reason:'automatic_start_timeout'}]));
-  assert.match(await note.innerText(),lang==='zh-CN'?/已等待 6 分钟/:/after 6 minutes/);
+  assert.match(await note.innerText(),lang==='zh-CN'?/已等待 6 分钟/:/Could not start within 6 minutes/);
   assert.equal(await page.locator('#toast.show').count(),0);
   assert.equal(calls.filter(c=>['automation/rules/trigger','ssh/services/start'].includes(c.endpoint)).length,0);
   await page.setViewportSize({width:390,height:1000});

@@ -19,7 +19,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the action template list: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.",
+      "text": "Failed to read the action template list: the device did not return a specific reason. Check Terminal → System logs for details.",
       "details": null
     }
   },
@@ -31,8 +31,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to read action template “Restart AGX”: it was not found on the device. It may have been deleted; refresh the list.",
-      "details": "Reason code: not_found\nAPI: automation.actions.get\nOriginal text: Template not found\nTime: <time>"
+      "text": "Failed to read action template “Restart AGX”: the item was not found on the device. Refresh the list to see if the item was removed.",
+      "details": "Reason code: not_found\nAPI: automation.actions.get\nOriginal message: Template not found\nTime: <time>"
     }
   },
   "action.save.capacity": {
@@ -67,7 +67,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to save action template “Restart AGX”: the configuration could not be written to its current storage location. Check the storage, then read the saved contents again.",
+      "text": "Failed to save action template “Restart AGX”: the configuration could not be written to its current storage location. Check storage and reload the saved configuration.",
       "details": "Reason code: storage_write_failed\nAPI: automation.actions.add\nTime: <time>"
     }
   },
@@ -79,7 +79,7 @@
     },
     "en-US": {
       "type": "field",
-      "text": "Please enter a command line",
+      "text": "Enter a command.",
       "focused": true
     }
   },
@@ -91,7 +91,7 @@
     },
     "en-US": {
       "type": "field",
-      "text": "Please enter an action ID",
+      "text": "Enter an action ID.",
       "focused": true
     }
   },
@@ -103,8 +103,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of saving action template “Restart AGX” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: automation.actions.add\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm whether action template “Restart AGX” was saved. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: automation.actions.add\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "action.save.ok": {
@@ -139,8 +139,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to test action template “Restart AGX”: the action did not run successfully. Click Details to see what the device returned.",
-      "details": "Reason code: action_failed\nAPI: automation.actions.execute\nOriginal text: command exited with 3\nTime: <time>"
+      "text": "Failed to test action template “Restart AGX”: the action did not run successfully. Select Details to see what the device returned.",
+      "details": "Reason code: action_failed\nAPI: automation.actions.execute\nOriginal message: command exited with 3\nTime: <time>"
     }
   },
   "action.test.failed-without-output": {
@@ -151,8 +151,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to test action template “Restart AGX”: the action did not run successfully. Click Details to see what the device returned.",
-      "details": "Reason code: action_failed\nAPI: automation.actions.execute\nOriginal text: Action failed: ESP_FAIL (status=3)\nTime: <time>"
+      "text": "Failed to test action template “Restart AGX”: the action did not run successfully. Select Details to see what the device returned.",
+      "details": "Reason code: action_failed\nAPI: automation.actions.execute\nOriginal message: Action failed: ESP_FAIL (status=3)\nTime: <time>"
     }
   },
   "action.test.font-unavailable": {
@@ -164,7 +164,7 @@
     "en-US": {
       "type": "error",
       "text": "Failed to test action template “Restart AGX”: the font needed by this action could not be read. Insert the SD card containing the font, or edit the action to choose another font. The emergency backup contains configuration only.",
-      "details": "Reason code: action_font_unavailable\nAPI: automation.actions.execute\nOriginal text: /sdcard/fonts/pixel9x9.fnt\nTime: <time>"
+      "details": "Reason code: action_font_unavailable\nAPI: automation.actions.execute\nOriginal message: /sdcard/fonts/pixel9x9.fnt\nTime: <time>"
     }
   },
   "action.test.image-unavailable": {
@@ -176,7 +176,7 @@
     "en-US": {
       "type": "error",
       "text": "Failed to test action template “Restart AGX”: the image needed by this action could not be read. Insert the SD card containing the image, or edit the action to choose another image. The emergency backup contains configuration only.",
-      "details": "Reason code: action_image_unavailable\nAPI: automation.actions.execute\nOriginal text: /sdcard/images/missing.png\nTime: <time>"
+      "details": "Reason code: action_image_unavailable\nAPI: automation.actions.execute\nOriginal message: /sdcard/images/missing.png\nTime: <time>"
     }
   },
   "action.test.no-answer": {
@@ -187,8 +187,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of testing action template “Restart AGX” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: automation.actions.execute\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm the test result for action template “Restart AGX”. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: automation.actions.execute\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "action.test.not-found": {
@@ -199,8 +199,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to test action template “Restart AGX”: it was not found on the device. It may have been deleted; refresh the list.",
-      "details": "Reason code: not_found\nAPI: automation.actions.execute\nOriginal text: Template not found\nTime: <time>"
+      "text": "Failed to test action template “Restart AGX”: the item was not found on the device. Refresh the list to see if the item was removed.",
+      "details": "Reason code: not_found\nAPI: automation.actions.execute\nOriginal message: Template not found\nTime: <time>"
     }
   },
   "action.test.ok": {
@@ -223,8 +223,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to test action template “Restart AGX”: the action timed out. Check that what the action targets (such as the host or command) is available.",
-      "details": "Reason code: action_timeout\nAPI: automation.actions.execute\nOriginal text: no answer\nTime: <time>"
+      "text": "Failed to test action template “Restart AGX”: the action timed out. Check that the host, command, or other resource used by the action is available.",
+      "details": "Reason code: action_timeout\nAPI: automation.actions.execute\nOriginal message: no answer\nTime: <time>"
     }
   },
   "engine.pause.already-paused": {
@@ -235,7 +235,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to pause the automation engine: the automation engine is paused. To resume it, click Stop first, then Start.",
+      "text": "Failed to pause the automation engine: the automation engine is paused. To resume automation, select Stop, then Start.",
       "details": "Reason code: engine_paused\nAPI: automation.pause\nTime: <time>"
     }
   },
@@ -247,7 +247,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to pause the automation engine: the automation engine is not running. Click Start first.",
+      "text": "Failed to pause the automation engine: the automation engine is not running. Select Start first.",
       "details": "Reason code: engine_not_running\nAPI: automation.pause\nTime: <time>"
     }
   },
@@ -271,7 +271,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to reload the automation configuration: the current automation configuration could not be read. Check its storage location, then read the configuration again.",
+      "text": "Failed to reload the automation configuration: the current automation configuration could not be read. Check where the configuration is stored, then reload it.",
       "details": "Reason code: configuration_unavailable\nAPI: automation.reload\nTime: <time>"
     }
   },
@@ -283,8 +283,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of starting the automation engine is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: automation.start\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm whether the automation engine started. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: automation.start\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "engine.start.no-memory": {
@@ -295,7 +295,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to start the automation engine: the device is low on memory. Try again later; restart the device if it keeps failing.",
+      "text": "Failed to start the automation engine: the device is low on memory. Try again later. If this continues, check memory usage before restarting.",
       "details": "Reason code: no_memory\nAPI: automation.start\nTime: <time>"
     }
   },
@@ -319,8 +319,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to start the automation engine: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.",
-      "details": "Reason code: no_detail\nAPI: automation.start\nOriginal text: Failed to start automation engine\nTime: <time>"
+      "text": "Failed to start the automation engine: the device did not return a specific reason. Check Terminal → System logs for details.",
+      "details": "Reason code: no_detail\nAPI: automation.start\nOriginal message: Failed to start automation engine\nTime: <time>"
     }
   },
   "engine.start.paused": {
@@ -331,7 +331,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to start the automation engine: the automation engine is paused. To resume it, click Stop first, then Start.",
+      "text": "Failed to start the automation engine: the automation engine is paused. To resume automation, select Stop, then Start.",
       "details": "Reason code: engine_paused\nAPI: automation.start\nTime: <time>"
     }
   },
@@ -343,7 +343,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to start the automation engine: the automation engine is stopping, still busy with actions, or not initialized yet. Wait a few seconds and try again.",
+      "text": "Failed to start the automation engine: the automation engine is starting, stopping, or still processing actions. Wait a few seconds and try again.",
       "details": "Reason code: engine_unavailable\nAPI: automation.start\nTime: <time>"
     }
   },
@@ -355,7 +355,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the automation engine status: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.",
+      "text": "Failed to read the automation engine status: the device did not return a specific reason. Check Terminal → System logs for details.",
       "details": null
     }
   },
@@ -367,8 +367,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of stopping the automation engine is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: automation.stop\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm whether the automation engine stopped. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: automation.stop\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "engine.stop.timeout": {
@@ -391,7 +391,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "-- Loading... --",
+      "text": "-- Loading… --",
       "details": null
     }
   },
@@ -428,7 +428,7 @@
     "en-US": {
       "type": "error",
       "text": "Failed to read the action template list: the device cannot be reached. Check the network connection between this computer and the device.",
-      "details": "Reason code: network_lost\nAPI: automation.actions.list\nOriginal text: Failed to fetch\nTime: <time>"
+      "details": "Reason code: network_lost\nAPI: automation.actions.list\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "rule.add-action.no-templates": {
@@ -439,7 +439,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "The operation failed: the current configuration or storage location has changed. Refresh and check the current contents before submitting your changes.",
+      "text": "Failed to complete the operation: the current configuration or storage location has changed. Refresh and check the current contents before submitting your changes.",
       "details": null
     }
   },
@@ -463,7 +463,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the rule list: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.",
+      "text": "Failed to read the rule list: the device did not return a specific reason. Check Terminal → System logs for details.",
       "details": null
     }
   },
@@ -476,7 +476,7 @@
     "en-US": {
       "type": "error",
       "text": "Failed to read rule “Night off”: the device cannot be reached. Check the network connection between this computer and the device.",
-      "details": "Reason code: network_lost\nAPI: automation.rules.get\nOriginal text: Failed to fetch\nTime: <time>"
+      "details": "Reason code: network_lost\nAPI: automation.rules.get\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "rule.load.not-found": {
@@ -487,8 +487,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to read rule “Night off”: the rule was not found on the device. It may have been deleted; refresh the page.",
-      "details": "Reason code: rule_not_found\nAPI: automation.rules.get\nOriginal text: Rule not found\nTime: <time>"
+      "text": "Failed to read rule “Night off”: the rule was not found on the device. Refresh the page. The rule may have been deleted.",
+      "details": "Reason code: rule_not_found\nAPI: automation.rules.get\nOriginal message: Rule not found\nTime: <time>"
     }
   },
   "rule.trigger.engine-not-accepting": {
@@ -499,7 +499,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to trigger rule “Night off”: the automation engine is not accepting runs right now (it may be reloading its configuration, or stopped). Wait a few seconds and try again. If it keeps happening, restart the “automation” service in the service list on the System page.",
+      "text": "Failed to trigger rule “Night off”: the automation engine is reloading or unavailable. Wait a few seconds and try again. If the problem continues, check the automation service under System → Services.",
       "details": "Reason code: engine_not_accepting\nAPI: automation.rules.trigger\nTime: <time>"
     }
   },
@@ -511,8 +511,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of triggering rule “Night off” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: automation.rules.trigger\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm whether rule “Night off” was triggered. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: automation.rules.trigger\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "rule.trigger.not-allowed": {
@@ -523,7 +523,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to trigger rule “Night off”: the rule does not allow manual execution. Turn on “Allow manual execution” in the rule settings.",
+      "text": "Failed to trigger rule “Night off”: the rule does not allow manual execution. Turn on “Allow manual runs” in the rule settings.",
       "details": "Reason code: manual_not_allowed\nAPI: automation.rules.trigger\nTime: <time>"
     }
   },
@@ -571,8 +571,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of creating data source “Temperature” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: automation.sources.add\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm whether data source “Temperature” was created. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: automation.sources.add\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "source.add.ok": {
@@ -595,7 +595,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to create data source “Temperature”: the current automation configuration could not be read. Check its storage location, then read the configuration again.",
+      "text": "Failed to create data source “Temperature”: the current automation configuration could not be read. Check where the configuration is stored, then reload it.",
       "details": "Reason code: configuration_unavailable\nAPI: automation.sources.add\nTime: <time>"
     }
   },
@@ -607,7 +607,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to disable data source “Temperature”: it was not found on the device. It may have been deleted; refresh the list.",
+      "text": "Failed to disable data source “Temperature”: the item was not found on the device. Refresh the list to see if the item was removed.",
       "details": "Reason code: not_found\nAPI: automation.sources.disable\nTime: <time>"
     }
   },
@@ -619,7 +619,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to enable data source “Temperature”: the configuration could not be written to its current storage location. Check the storage, then read the saved contents again.",
+      "text": "Failed to enable data source “Temperature”: the configuration could not be written to its current storage location. Check storage and reload the saved configuration.",
       "details": "Reason code: storage_write_failed\nAPI: automation.sources.enable\nTime: <time>"
     }
   },
@@ -631,8 +631,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of enabling data source “Temperature” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: automation.sources.enable\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm whether data source “Temperature” was enabled. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: automation.sources.enable\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "source.enable.ok": {
@@ -667,7 +667,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "The request to “http://192.0.2.9/api/status” failed: the device cannot connect to this address. Check the address and port, that the other side is online, and the device’s own network (including DNS).",
+      "text": "Failed to complete the request to “http://192.0.2.9/api/status”: the device cannot connect to this address. Check the address and port. Make sure the server is online and the device can reach it.",
       "details": null
     }
   },
@@ -679,7 +679,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "The request to “http://192.0.2.9/api/status” failed: the other side answered with HTTP error 401. Check the path of the address and the authentication header; click Details to see what it returned.",
+      "text": "Failed to complete the request to “http://192.0.2.9/api/status”: the server returned HTTP 401. Check the URL path and authorization header. Select Details to view the server response.",
       "details": null
     }
   },
@@ -691,7 +691,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "The request to “not an address” failed: the device could not start this connection. Check that the address is written correctly.",
+      "text": "Failed to complete the request to “not an address”: the device could not start this connection. Check the server address.",
       "details": null
     }
   },
@@ -703,7 +703,7 @@
     },
     "en-US": {
       "type": "field",
-      "text": "Please enter the API address",
+      "text": "Enter the API URL.",
       "focused": true
     }
   },
@@ -715,7 +715,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "The request to “http://192.0.2.9/api/status” failed: the device cannot be reached. Check the network connection between this computer and the device.",
+      "text": "Failed to complete the request to “http://192.0.2.9/api/status”: the device cannot be reached. Check the network connection between this computer and the device.",
       "details": null
     }
   },
@@ -727,7 +727,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to connect to Socket.IO “http://192.0.2.9:3000”: the connection timed out. Make sure the other side is online, reachable, and not blocked by a firewall.",
+      "text": "Failed to connect to the Socket.IO server at “http://192.0.2.9:3000”: the connection timed out. Check that the server is online and reachable through the firewall.",
       "details": null
     }
   },
@@ -739,7 +739,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to connect to Socket.IO “http://192.0.2.9:3000”: it connected, but no event arrived after waiting. Check the event name, or leave it empty so the device discovers it.",
+      "text": "Failed to connect to the Socket.IO server at “http://192.0.2.9:3000”: the connection opened, but no event arrived before the timeout. Check the event name or leave it blank to discover events.",
       "details": null
     }
   },
@@ -751,7 +751,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to connect to Socket.IO “http://192.0.2.9:3000”: the other side did not answer the way a Socket.IO server does. Make sure this is the address of a Socket.IO server and that the protocol versions are compatible.",
+      "text": "Failed to connect to the Socket.IO server at “http://192.0.2.9:3000”: the server did not return a valid Socket.IO response. Check the Socket.IO server URL and protocol version.",
       "details": null
     }
   },
@@ -763,7 +763,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to connect to WebSocket “ws://192.0.2.9:81/feed”: the connection could not be established (the other side did not respond, or refused it). Check the address and port, and that the other side supports WebSocket.",
+      "text": "Failed to connect to the WebSocket server at “ws://192.0.2.9:81/feed”: the server refused the connection or did not respond. Check the address and port. Make sure the server supports WebSocket.",
       "details": null
     }
   },
@@ -775,7 +775,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to connect to WebSocket “ws://192.0.2.9:81/feed”: it connected, but no message arrived after waiting. Make sure this address pushes messages by itself.",
+      "text": "Failed to connect to the WebSocket server at “ws://192.0.2.9:81/feed”: the connection opened, but no message arrived before the timeout. Check that the server sends messages without waiting for a request.",
       "details": null
     }
   },
@@ -787,7 +787,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to connect to WebSocket “ws://192.0.2.9:81/feed”: the device could not start the WebSocket connection. Check that the address is written correctly.",
+      "text": "Failed to connect to the WebSocket server at “ws://192.0.2.9:81/feed”: the device could not start the WebSocket connection. Check the WebSocket URL.",
       "details": null
     }
   },
@@ -799,7 +799,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to connect to WebSocket “ws://192.0.2.9:81/feed”: the connection timed out. Make sure the other side is online, reachable, and not blocked by a firewall.",
+      "text": "Failed to connect to the WebSocket server at “ws://192.0.2.9:81/feed”: the connection timed out. Check that the server is online and reachable through the firewall.",
       "details": null
     }
   },
@@ -823,7 +823,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the variable list: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.",
+      "text": "Failed to read the variable list: the device did not return a specific reason. Check Terminal → System logs for details.",
       "details": null
     }
   }

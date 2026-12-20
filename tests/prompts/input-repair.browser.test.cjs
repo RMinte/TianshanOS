@@ -866,12 +866,12 @@ for (const [language, mode] of [['zh-CN','tti'], ['en-US','smart']]) {
                 });
                 assert.ok(layout.inside && layout.gap === 0 && layout.fits, JSON.stringify(layout));
             }
-            assert.equal(await page.locator('#fan-import-btn').innerText(),language==='zh-CN'?'导入配置':'Import Config');
-            assert.equal(await page.locator('#fan-export-btn').innerText(),language==='zh-CN'?'导出配置':'Export Config');
+            assert.equal(await page.locator('#fan-import-btn').innerText(),language==='zh-CN'?'导入配置':'Import settings');
+            assert.equal(await page.locator('#fan-export-btn').innerText(),language==='zh-CN'?'导出配置':'Export settings');
             await chooseFanConfig(page, legacyFanConfig);
             const panel = page.locator('.fan-import-preview');
             await panel.waitFor();
-            assert.match(await panel.innerText(),/30.5°C/);
+            assert.match(await panel.innerText(),/30\.5 °C/);
             assert.match(await panel.innerText(),/4200 ms/);
             assert.match(await panel.innerText(),/TTI/);
             await panel.locator('.sf button').first().click();

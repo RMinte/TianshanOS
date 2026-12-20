@@ -83,41 +83,41 @@ for (const language of ['zh-CN', 'en-US']) {
     const cases = [
         // [op, phase, params, device result, token override, expected]
         ['rule.disable', 'failed', {name}, {code: 1, rawMessage: 'storage_write_failed'}, null,
-            zh ? '禁用规则“夜间关灯”失败：配置没有成功写入当前存储位置。请检查存储是否可用，再重新读取已保存的内容。' : 'Failed to disable rule “Night off”: the configuration could not be written to its current storage location. Check the storage, then read the saved contents again.'],
+            zh ? '禁用规则“夜间关灯”失败：配置没有成功写入当前存储位置。请检查存储是否可用，再重新读取已保存的内容。' : 'Failed to disable rule “Night off”: the configuration could not be written to its current storage location. Check storage and reload the saved configuration.'],
         ['rule.enable', 'failed', {name}, {code: 1, rawMessage: 'configuration_changed'}, null,
             zh ? '启用规则“夜间关灯”失败：当前配置或保存位置已经改变。请刷新并核对最新内容，再提交修改。' : 'Failed to enable rule “Night off”: the current configuration or storage location has changed. Refresh and check the current contents before submitting your changes.'],
         ['rule.save', 'failed', {name}, {code: 1, rawMessage: 'too_many_rules'}, null,
             zh ? '保存规则“夜间关灯”失败：规则数量已达 64 条上限。请先删除不用的规则，再新增。' : 'Failed to save rule “Night off”: the limit of 64 rules has been reached. Remove unused rules before adding another.'],
         ['rule.save', 'failed', {name}, {code: 1, rawMessage: 'save_outcome_unknown'}, null,
-            zh ? '保存规则“夜间关灯”的结果未确认。请重新读取已保存的配置，核对内容；确认前不要重复提交。' : 'The result of saving rule “Night off” is unconfirmed. Read the saved configuration and check its contents. Do not submit again until the result is confirmed.'],
+            zh ? '保存规则“夜间关灯”的结果未确认。请重新读取已保存的配置，核对内容；确认前不要重复提交。' : 'Could not confirm whether rule “Night off” was saved. Reload the saved configuration and check it before submitting again.'],
         ['quick.start', 'blocked', {name}, null, 'rule_disabled',
-            zh ? '无法启动“夜间关灯”：这条规则已禁用。请先到「自动化」页启用它。' : 'Can\'t start “Night off”: the rule is disabled. Enable it on the Automation page first.'],
+            zh ? '无法启动“夜间关灯”：这条规则已禁用。请先到「自动化」页启用它。' : 'Could not start “Night off”: the rule is disabled. Enable it on the Automation page first.'],
         ['quick.start', 'blocked', {name}, null, 'manual_not_allowed',
-            zh ? '无法启动“夜间关灯”：这条规则没有开启“允许手动执行”。请在规则设置里打开“允许手动执行”。' : 'Can\'t start “Night off”: the rule does not allow manual execution. Turn on “Allow manual execution” in the rule settings.'],
+            zh ? '无法启动“夜间关灯”：这条规则没有开启“允许手动执行”。请在规则设置里打开“允许手动执行”。' : 'Could not start “Night off”: the rule does not allow manual execution. Turn on “Allow manual runs” in the rule settings.'],
         ['quick.start', 'failed', {name}, {code: 4, rawMessage: 'engine_not_accepting'}, null,
             zh ? '启动“夜间关灯”失败：自动化引擎暂时没有接收执行请求（可能正在重载配置，或已停止）。请稍等几秒再试。一直不行，请到「系统」页的服务列表里重启“automation”服务。'
-               : 'Failed to start “Night off”: the automation engine is not accepting runs right now (it may be reloading its configuration, or stopped). Wait a few seconds and try again. If it keeps happening, restart the “automation” service in the service list on the System page.'],
+               : 'Failed to start “Night off”: the automation engine is reloading or unavailable. Wait a few seconds and try again. If the problem continues, check the automation service under System → Services.'],
         ['quick.start', 'failed', {name}, {code: 2, rawMessage: 'Rule not found'}, null,
-            zh ? '启动“夜间关灯”失败：设备上找不到这条规则。它可能已被删除，请刷新页面。' : 'Failed to start “Night off”: the rule was not found on the device. It may have been deleted; refresh the page.'],
+            zh ? '启动“夜间关灯”失败：设备上找不到这条规则。它可能已被删除，请刷新页面。' : 'Failed to start “Night off”: the rule was not found on the device. Refresh the page. The rule may have been deleted.'],
         ['ssh.connect', 'failed', ssh, {code: 10, rawMessage: 'ssh_auth_failed'}, null,
-            zh ? '连接 192.0.2.8 失败：主机拒绝了用户“test”的登录。请检查用户名，以及密码或密钥是否正确。' : 'Failed to connect to 192.0.2.8: the host rejected the sign-in attempt for user “test”. Check the username and that the password or key is correct.'],
+            zh ? '连接 192.0.2.8 失败：主机拒绝了用户“test”的登录。请检查用户名，以及密码或密钥是否正确。' : 'Failed to connect to 192.0.2.8: the host rejected the sign-in attempt for user “test”. Check the username and the password or SSH key.'],
         ['ssh.connect', 'failed', ssh, {code: 10, rawMessage: 'ssh_port_refused'}, null,
-            zh ? '连接 192.0.2.8 失败：对方拒绝了连接（端口 22）。请确认目标主机上的 SSH 服务已启动、端口号正确。' : 'Failed to connect to 192.0.2.8: the connection was refused (port 22). Make sure SSH is running on the host and the port number is right.'],
+            zh ? '连接 192.0.2.8 失败：对方拒绝了连接（端口 22）。请确认目标主机上的 SSH 服务已启动、端口号正确。' : 'Failed to connect to 192.0.2.8: the connection was refused (port 22). Make sure SSH is running on the host and the port number is correct.'],
         // a reason the page does not know is described honestly, by the class of the error - never as a code or an English device text
         ['rule.disable', 'failed', {name}, {code: 7, rawMessage: 'some_future_reason'}, null,
-            zh ? '禁用规则“夜间关灯”失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。' : 'Failed to disable rule “Night off”: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.'],
+            zh ? '禁用规则“夜间关灯”失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。' : 'Failed to disable rule “Night off”: the device did not return a specific reason. Check Terminal → System logs for details.'],
         ['rule.disable', 'failed', {name}, {code: 4, rawMessage: 'Some English text'}, null,
             zh ? '禁用规则“夜间关灯”失败：设备正在处理另一项操作。等它完成后再试。' : 'Failed to disable rule “Night off”: the device is busy with another operation. Wait for it to finish, then try again.'],
         // new page, firmware that predates the reason tokens: what the old firmware sent is still described honestly
         ['ssh.connect', 'failed', ssh, {code: 10, rawMessage: 'SSH connection failed (code=259)'}, null,
             zh ? '连接 192.0.2.8 失败：无法连接到目标。请检查网络连接和目标的地址。' : 'Failed to connect to 192.0.2.8: the target could not be reached. Check the network connection and the target address.'],
         ['quick.start', 'failed', {name}, {code: 7, rawMessage: 'Failed to trigger rule'}, null,
-            zh ? '启动“夜间关灯”失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。' : 'Failed to start “Night off”: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.'],
+            zh ? '启动“夜间关灯”失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。' : 'Failed to start “Night off”: the device did not return a specific reason. Check Terminal → System logs for details.'],
         ['rule.disable', 'failed', {name}, {code: 1, rawMessage: 'configuration_invalid'}, null,
             zh ? '禁用规则“夜间关灯”失败：配置中有无法识别或不完整的内容。请检查有问题的项目，修正后再保存。' : 'Failed to disable rule “Night off”: the configuration contains unrecognized or incomplete items. Check the affected items and correct them before saving.'],
         // an operation the page has no text for still gets a sentence
         ['nothing.like.this', 'failed', {}, {code: 6, rawMessage: ''}, null,
-            zh ? '操作失败：设备可用内存不足。请稍后再试；仍然失败请重启设备。' : 'The operation failed: the device is low on memory. Try again later; restart the device if it keeps failing.'],
+            zh ? '操作失败：设备可用内存不足。请稍后再试；仍然失败请重启设备。' : 'Failed to complete the operation: the device is low on memory. Try again later. If this continues, check memory usage before restarting.'],
     ];
     test(`${language}: describeFailure gives the exact sentence for each case and never leaks codes or placeholders`, async () => {
         await withPage(language, undefined, async ({page}) => {
@@ -168,7 +168,7 @@ for (const language of ['zh-CN', 'en-US']) {
     test(`${language}: rules: a real save failure names the rule and its storage problem`, async () => {
         await withPage(language, rulesDevice(() => fixture('wire-config-storage-failed.json')), async ({page, calls}) => {
             await (await rulesPage(page)).click();
-            await expectToast(page, 'error', zh ? '禁用规则“夜间关灯”失败：配置没有成功写入当前存储位置。请检查存储是否可用，再重新读取已保存的内容。' : 'Failed to disable rule “Night off”: the configuration could not be written to its current storage location. Check the storage, then read the saved contents again.');
+            await expectToast(page, 'error', zh ? '禁用规则“夜间关灯”失败：配置没有成功写入当前存储位置。请检查存储是否可用，再重新读取已保存的内容。' : 'Failed to disable rule “Night off”: the configuration could not be written to its current storage location. Check storage and reload the saved configuration.');
             // the machine word lives only in the folded details
             assert(!(await toastText(page)).includes('storage_write_failed'));
             await page.locator('#toast .toast-more').click();
@@ -201,14 +201,14 @@ for (const language of ['zh-CN', 'en-US']) {
     test(`${language}: rules: an unconfirmed result is a warning that says not to repeat it`, async () => {
         await withPage(language, rulesDevice(() => fixture('wire-config-save-unknown.json')), async ({page}) => {
             await (await rulesPage(page)).click();
-            await expectToast(page, 'warning', zh ? '禁用规则“夜间关灯”的结果未确认。请重新读取已保存的配置，核对内容；确认前不要重复提交。' : 'The result of disabling rule “Night off” is unconfirmed. Read the saved configuration and check its contents. Do not submit again until the result is confirmed.');
+            await expectToast(page, 'warning', zh ? '禁用规则“夜间关灯”的结果未确认。请重新读取已保存的配置，核对内容；确认前不要重复提交。' : 'Could not confirm whether rule “Night off” was disabled. Reload the saved configuration and check it before submitting again.');
         });
         // the write never got an answer
         await withPage(language, rulesDevice(() => { throw new Error('unused'); }), async ({page, calls}) => {
             const toggle = await rulesPage(page);
             await page.route('**/api/v1/automation/rules/disable', route => route.abort());
             await toggle.click();
-            await expectToast(page, 'warning', zh ? '禁用规则“夜间关灯”的结果未确认。请先刷新核对当前状态，不要重复提交。' : 'The result of disabling rule “Night off” is unconfirmed. Refresh and check the current state before repeating the operation.');
+            await expectToast(page, 'warning', zh ? '禁用规则“夜间关灯”的结果未确认。请先刷新核对当前状态，不要重复提交。' : 'Could not confirm whether rule “Night off” was disabled. Refresh and check the current state before repeating the operation.');
         });
     });
 
@@ -240,7 +240,7 @@ for (const language of ['zh-CN', 'en-US']) {
                 await card.locator('.quick-action-name').click();
                 const expected = await page.evaluate(token => describeFailure({op: 'quick.start', phase: 'blocked', params: {name: document.querySelector('.quick-action-name').textContent}, token}).message, token);
                 await expectToast(page, 'warning', expected);
-                assert(expected.startsWith(zh ? '无法启动“夜间关灯”：' : 'Can\'t start “Night off”: '), expected);
+                assert(expected.startsWith(zh ? '无法启动“夜间关灯”：' : 'Could not start “Night off”: '), expected);
                 assert.equal(calls.filter(c => c.endpoint === 'automation/rules/trigger').length, 0);   // nothing was sent
             });
         }
@@ -264,17 +264,17 @@ for (const language of ['zh-CN', 'en-US']) {
 
     for (const [file, expectedZh, expectedEn] of [
         ['wire-trigger-engine-not-accepting.json', '启动“夜间关灯”失败：自动化引擎暂时没有接收执行请求（可能正在重载配置，或已停止）。请稍等几秒再试。一直不行，请到「系统」页的服务列表里重启“automation”服务。',
-            'Failed to start “Night off”: the automation engine is not accepting runs right now (it may be reloading its configuration, or stopped). Wait a few seconds and try again. If it keeps happening, restart the “automation” service in the service list on the System page.'],
+            'Failed to start “Night off”: the automation engine is reloading or unavailable. Wait a few seconds and try again. If the problem continues, check the automation service under System → Services.'],
         ['wire-trigger-rule-disabled.json', '启动“夜间关灯”失败：这条规则已禁用。请先到「自动化」页启用它。', 'Failed to start “Night off”: the rule is disabled. Enable it on the Automation page first.'],
         ['wire-trigger-manual-not-allowed.json', '启动“夜间关灯”失败：这条规则没有开启“允许手动执行”。请在规则设置里打开“允许手动执行”。',
-            'Failed to start “Night off”: the rule does not allow manual execution. Turn on “Allow manual execution” in the rule settings.'],
-        ['wire-trigger-execution-busy.json', '启动“夜间关灯”失败：它正在执行中。等执行完成后再试。', 'Failed to start “Night off”: it is running right now. Wait for it to finish, then try again.'],
+            'Failed to start “Night off”: the rule does not allow manual execution. Turn on “Allow manual runs” in the rule settings.'],
+        ['wire-trigger-execution-busy.json', '启动“夜间关灯”失败：它正在执行中。等执行完成后再试。', 'Failed to start “Night off”: this task is already running. Wait for it to finish, then try again.'],
         ['wire-trigger-service-not-admissible.json', '启动“夜间关灯”失败：后台服务暂时不能启动。请在运行记录列表中核验已有服务，或停止不再需要的服务。',
-            'Failed to start “Night off”: the background service cannot be started yet. Verify existing services or stop services you no longer need in the Run records.'],
-        ['wire-trigger-service-running.json', '启动“夜间关灯”失败：这个任务仍在原主机运行。请查看日志；如需重新启动，先在运行记录中停止它。', 'Failed to start “Night off”: this task is still running on the original host. View its log, or stop it in Run records before starting it again.'],
-        ['wire-trigger-not-found.json', '启动“夜间关灯”失败：设备上找不到这条规则。它可能已被删除，请刷新页面。', 'Failed to start “Night off”: the rule was not found on the device. It may have been deleted; refresh the page.'],
+            'Failed to start “Night off”: the background service cannot be started yet. Open Run records to check or stop existing services before starting another one.'],
+        ['wire-trigger-service-running.json', '启动“夜间关灯”失败：这个任务仍在原主机运行。请查看日志；如需重新启动，先在运行记录中停止它。', 'Failed to start “Night off”: this task is still running on the original host. Check its log or stop the task in Run records before starting it again.'],
+        ['wire-trigger-not-found.json', '启动“夜间关灯”失败：设备上找不到这条规则。它可能已被删除，请刷新页面。', 'Failed to start “Night off”: the rule was not found on the device. Refresh the page. The rule may have been deleted.'],
         ['wire-trigger-generic.json', '启动“夜间关灯”失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。',
-            'Failed to start “Night off”: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.'],
+            'Failed to start “Night off”: the device did not return a specific reason. Check Terminal → System logs for details.'],
     ]) {
         test(`${language}: quick actions: when the device refuses (${file.replace('wire-trigger-', '').replace('.json', '')}) the sentence says why`, async () => {
             await withPage(language, quickDevice({}, fixture(file)), async ({page, calls}) => {

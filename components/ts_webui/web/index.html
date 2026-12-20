@@ -41,7 +41,7 @@
             </nav>
             <div class="user-menu g-ctl">
                 <span class="state" id="ws-status" data-i18n-title="network.disconnected" role="status"></span>
-                <button id="theme-toggle" class="btn sm quiet icon round" type="button" onclick="toggleTheme()" aria-label="切换外观 / Toggle Theme" title="切换外观 / Toggle Theme"><svg class="i icon-moon" aria-hidden="true"><use href="#ri-moon-line"/></svg><svg class="i icon-sun" aria-hidden="true"><use href="#ri-sun-line"/></svg></button>
+                <button id="theme-toggle" class="btn sm quiet icon round" type="button" onclick="toggleTheme()" data-i18n-title="common.switchTheme" aria-label="切换外观 / Toggle Theme" title="切换外观 / Toggle Theme"><svg class="i icon-moon" aria-hidden="true"><use href="#ri-moon-line"/></svg><svg class="i icon-sun" aria-hidden="true"><use href="#ri-sun-line"/></svg></button>
                 <div class="lang-switch" id="lang-switch" title="切换语言 / Switch Language">
                     <button class="btn sm quiet icon round" onclick="toggleLanguageMenu()" aria-label="切换语言 / Switch Language"><svg class="i"><use href="#ri-global-line"/></svg><span id="lang-name" class="sr-only">中文</span></button>
                 </div>
@@ -304,6 +304,10 @@
             i18n.setLanguage(lang, first);
             document.getElementById('lang-name').textContent = lang === 'zh-CN' ? '中文' : 'EN';
             i18n.translateDOM();
+            document.getElementById('theme-toggle').setAttribute('aria-label', i18n.translate('common.switchTheme'));
+            var menu = document.getElementById('lang-switch');
+            menu.title = lang === 'en-US' ? '切换语言 / Switch language' : '切换语言 / Switch Language';
+            menu.querySelector('button').setAttribute('aria-label', menu.title);
             document.getElementById('language-status').hidden = true;
             window.closeLanguageMenu();
             if (typeof updateAuthUI === 'function') updateAuthUI();

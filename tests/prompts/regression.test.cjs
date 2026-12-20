@@ -113,7 +113,7 @@ for(const lang of ['zh-CN','en-US']) {
     assert.equal(h.el('upload-list').children[0].children[0].textContent,filename);
     let result=await h.run('uploadFiles()');assert.equal(result.success,1);assert.equal(result.failures.length,1);
     assert.equal(h.el('operation-summary').children[0].textContent.split('\n')[0],
-        lang==='zh-CN'?'上传结果：1 项已上传，1 项失败或未确认。':'Upload results: 1 uploaded, 1 failed or unconfirmed.');
+        lang==='zh-CN'?'上传结果：1 项已上传，1 项失败或未确认。':'Uploaded: 1 · Failed or unconfirmed: 1');
     assert(!h.el('upload-modal').classList.contains('hidden'));assert.equal(h.el('upload-list').children[0].children.length,3);
  });
  test(`${lang}: SSH actual event handler honors terminal states and diagnoses conflicts`,async()=>{
@@ -127,7 +127,7 @@ for(const lang of ['zh-CN','en-US']) {
     h.ctx.handleSshExecMessage({type:'ssh_exec_cancelled',session_id:17});
     assert.equal(h.run('currentExecSessionId'),null);
     assert(h.el('exec-result').textContent.includes(h.ctx.t('promptRepair.sshCancelOutput')));
-    assert.match(h.el('exec-result').textContent,lang==='zh-CN'?/远端命令是否终止尚未确认/:/remote command termination is not confirmed/);
+    assert.match(h.el('exec-result').textContent,lang==='zh-CN'?/远端命令是否终止尚未确认/:/Check the host to see whether the command stopped/);
     assert.equal(h.el('toast').textContent,h.ctx.t('toast.commandCancelled'));
     h.run("acknowledgeExecSession(claimExecDisplay('ssh',document.getElementById('exec-result')),16);toastDeadline=0;");
     h.el('exec-result').textContent='';
@@ -143,7 +143,7 @@ for(const lang of ['zh-CN','en-US']) {
  test(`${lang}: background command timeout is unconfirmed and never resubmitted`,async()=>{
     const h=await setup(lang);for(const id of ['exec-result','exec-result-section','cancel-exec-btn','nohup-actions','toast'])h.el(id);
     h.run("recordConfigurationList('commands',{active_version:'shown'},[]);selectedHostId='test';sshCommands={test:[{id:'id',name:'name',command:'echo test',nohup:true}]};window._cmdHostsList=[{id:'test',username:'user',host:'fixture',port:22}];window.calls=0;api.call=async()=>{window.calls++;throw new ApiOperationError({},'ssh.services.start',{kind:'timeout',uncertain:true});};");
-    await h.run('executeCommand(0)');assert.equal(h.ctx.calls,1);assert.match(h.el('exec-result').textContent,/未确认|unconfirmed|not confirmed|could not be confirmed/);await h.advance(10000);assert.equal(h.ctx.calls,1);
+    await h.run('executeCommand(0)');assert.equal(h.ctx.calls,1);assert.match(h.el('exec-result').textContent,/未确认|Could not confirm whether service “name” started/);await h.advance(10000);assert.equal(h.ctx.calls,1);
     h.run("api.call=async()=>{window.calls++;return {code:5,error:'timeout'};};");await h.run('executeCommand(0)');assert.equal(h.ctx.calls,2);assert(!h.el('toast').classList.contains('toast-success'));
  });
  test(`${lang}: terminal restoration waits for acknowledgement; timeout/failure stay distinct`,async()=>{

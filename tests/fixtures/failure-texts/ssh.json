@@ -7,7 +7,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to copy to the clipboard: the browser does not let this page write to the clipboard. Select the text and copy it by hand. Some browsers disable the clipboard on pages opened over HTTP.",
+      "text": "Failed to copy to the clipboard: the browser does not let this page write to the clipboard. Select the text and copy it manually. Clipboard access may be restricted over HTTP.",
       "details": "Reason code: clipboard_denied\nPage error: Write permission denied.\nTime: <time>"
     }
   },
@@ -31,7 +31,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the host list: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.",
+      "text": "Failed to read the host list: the device did not return a specific reason. Check Terminal → System logs for details.",
       "details": null
     }
   },
@@ -43,7 +43,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the fingerprint of this host differs from the one registered before. The server may have been reinstalled, or someone may be impersonating it. Check the fingerprint on the Security page first.",
+      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host fingerprint has changed. The server may have been reinstalled, or someone may be impersonating it. Check the fingerprint on the Security page first.",
       "details": "Reason code: ssh_host_key_changed\nAPI: ssh.revoke\nTime: <time>"
     }
   },
@@ -68,7 +68,7 @@
     "en-US": {
       "type": "inline",
       "text": "The result of revoking key “lab-key” from “root@192.0.2.8:22” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: ssh.revoke\nOriginal text: Failed to fetch\nTime: <time>"
+      "details": "Reason code: result_unknown\nAPI: ssh.revoke\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "host.revoke.wrong-password": {
@@ -79,8 +79,8 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and that the password or key is correct.",
-      "details": "Reason code: ssh_auth_failed\nAPI: ssh.revoke\nOriginal text: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
+      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and the password or SSH key.",
+      "details": "Reason code: ssh_auth_failed\nAPI: ssh.revoke\nOriginal message: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
     }
   },
   "key.delete.no-answer": {
@@ -92,7 +92,7 @@
     "en-US": {
       "type": "warning",
       "text": "The result of deleting key “lab-key” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: key.delete\nOriginal text: Failed to fetch\nTime: <time>"
+      "details": "Reason code: result_unknown\nAPI: key.delete\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "key.delete.not-found": {
@@ -103,7 +103,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to delete key “lab-key”: the device’s keystore has no such key. Refresh the key list, or generate the key again.",
+      "text": "Failed to delete key “lab-key”: the selected key was not found on the device. Refresh the key list and check which key the connection uses.",
       "details": "Reason code: key_not_found\nAPI: key.delete\nTime: <time>"
     }
   },
@@ -127,7 +127,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the fingerprint of this host differs from the one registered before. The server may have been reinstalled, or someone may be impersonating it. Check the fingerprint on the Security page first.",
+      "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the host fingerprint has changed. The server may have been reinstalled, or someone may be impersonating it. Check the fingerprint on the Security page first.",
       "details": "Reason code: ssh_host_key_changed\nAPI: ssh.copyid\nTime: <time>"
     }
   },
@@ -164,7 +164,7 @@
     "en-US": {
       "type": "inline",
       "text": "The result of deploying key “lab-key” to “root@192.0.2.8:22” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: ssh.copyid\nOriginal text: Failed to fetch\nTime: <time>"
+      "details": "Reason code: result_unknown\nAPI: ssh.copyid\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "key.deploy.server-refused": {
@@ -176,7 +176,7 @@
     "en-US": {
       "type": "inline",
       "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the server did not accept the command that installs the public key. Click Details to see what the server returned, and make sure this account may change its own SSH authorization file.",
-      "details": "Reason code: ssh_deploy_failed\nAPI: ssh.copyid\nOriginal text: sh: 1: cannot create /root/.ssh/authorized_keys: Permission denied\nTime: <time>"
+      "details": "Reason code: ssh_deploy_failed\nAPI: ssh.copyid\nOriginal message: sh: 1: cannot create /root/.ssh/authorized_keys: Permission denied\nTime: <time>"
     }
   },
   "key.deploy.timeout": {
@@ -188,7 +188,7 @@
     "en-US": {
       "type": "inline",
       "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the connection timed out. Make sure the host is on, reachable, and not blocked by a firewall.",
-      "details": "Reason code: ssh_connect_timeout\nAPI: ssh.copyid\nOriginal text: SSH connection failed (code=263)\nStage: timeout\nTime: <time>"
+      "details": "Reason code: ssh_connect_timeout\nAPI: ssh.copyid\nOriginal message: SSH connection failed (code=263)\nStage: timeout\nTime: <time>"
     }
   },
   "key.deploy.wrong-password": {
@@ -199,8 +199,8 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and that the password or key is correct.",
-      "details": "Reason code: ssh_auth_failed\nAPI: ssh.copyid\nOriginal text: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
+      "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and the password or SSH key.",
+      "details": "Reason code: ssh_auth_failed\nAPI: ssh.copyid\nOriginal message: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
     }
   },
   "key.export-public.invalid-answer": {
@@ -211,7 +211,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to export the public key of “lab-key”: the device's response could not be read. Refresh the page and try again.",
+      "text": "Failed to export the public key of “lab-key”: the device's response could not be read. Refresh the page and check the current status before trying again.",
       "details": "Reason code: invalid_response\nAPI: key.export\nTime: <time>"
     }
   },
@@ -224,7 +224,7 @@
     "en-US": {
       "type": "error",
       "text": "Failed to export the public key of “lab-key”: the device cannot be reached. Check the network connection between this computer and the device.",
-      "details": "Reason code: network_lost\nAPI: key.export\nOriginal text: Failed to fetch\nTime: <time>"
+      "details": "Reason code: network_lost\nAPI: key.export\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "key.export-public.not-found": {
@@ -235,7 +235,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to export the public key of “lab-key”: the device’s keystore has no such key. Refresh the key list, or generate the key again.",
+      "text": "Failed to export the public key of “lab-key”: the selected key was not found on the device. Refresh the key list and check which key the connection uses.",
       "details": "Reason code: key_not_found\nAPI: key.export\nTime: <time>"
     }
   },
@@ -260,7 +260,7 @@
     "en-US": {
       "type": "inline",
       "text": "The result of revoking key “lab-key” from “root@192.0.2.8:22” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: ssh.revoke\nOriginal text: Failed to fetch\nTime: <time>"
+      "details": "Reason code: result_unknown\nAPI: ssh.revoke\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "key.revoke.server-failed": {
@@ -272,7 +272,7 @@
     "en-US": {
       "type": "inline",
       "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the public key could not be removed from the server. Try again later, or sign in to that server and remove it by hand.",
-      "details": "Reason code: ssh_revoke_failed\nAPI: ssh.revoke\nOriginal text: exit status 1\nTime: <time>"
+      "details": "Reason code: ssh_revoke_failed\nAPI: ssh.revoke\nOriginal message: exit status 1\nTime: <time>"
     }
   },
   "key.revoke.wrong-password": {
@@ -283,8 +283,8 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and that the password or key is correct.",
-      "details": "Reason code: ssh_auth_failed\nAPI: ssh.revoke\nOriginal text: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
+      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and the password or SSH key.",
+      "details": "Reason code: ssh_auth_failed\nAPI: ssh.revoke\nOriginal message: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
     }
   },
   "known-host.list.no-answer": {
@@ -307,7 +307,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the known host fingerprint list: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.",
+      "text": "Failed to read the known host fingerprint list: the device did not return a specific reason. Check Terminal → System logs for details.",
       "details": null
     }
   },
@@ -320,7 +320,7 @@
     "en-US": {
       "type": "warning",
       "text": "The result of deleting the fingerprint record of “192.0.2.8:22” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: hosts.remove\nOriginal text: Failed to fetch\nTime: <time>"
+      "details": "Reason code: result_unknown\nAPI: hosts.remove\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "known-host.remove.not-found": {
@@ -331,8 +331,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to delete the fingerprint record of “192.0.2.8:22”: it was not found on the device. It may have been deleted; refresh the list.",
-      "details": "Reason code: not_found\nAPI: hosts.remove\nOriginal text: Host not found\nTime: <time>"
+      "text": "Failed to delete the fingerprint record of “192.0.2.8:22”: the item was not found on the device. Refresh the list to see if the item was removed.",
+      "details": "Reason code: not_found\nAPI: hosts.remove\nOriginal message: Host not found\nTime: <time>"
     }
   },
   "known-host.remove.ok": {

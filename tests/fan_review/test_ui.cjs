@@ -22,7 +22,7 @@ const records = fs.readFileSync(input, 'utf8').trim().split('\n').map(JSON.parse
   const slider=h.el('fan-slider-0');slider.parentElement={style:{setProperty(){}}};slider.closest=()=>({querySelector:s=>s==='.fan-speed-num'?num:s==='.fan-slider-value'?value:null});
   h.run('updateFanSliderUI(0,70)');test('draft_does_not_replace_output',()=>assert.equal(num.textContent,'37'));
   h.ctx.fixture={fans:[{id:0,mode:'manual',duty:37,duty_valid:true,target_duty:37,enabled:true}]};h.run('updateFanInfo(fixture)');
-  if(!probe){test('draft_survives_poll',()=>{const html=h.el('fans-grid').innerHTML;assert(html.includes(lang==='zh-CN'?'准备设置为 70%':'Ready to set 70%'));assert(html.includes('fan-speed-num">37</span>'));});}
+  if(!probe){test('draft_survives_poll',()=>{const html=h.el('fans-grid').innerHTML;assert(html.includes(lang==='zh-CN'?'准备设置为 70%':'Pending: 70%'));assert(html.includes('fan-speed-num">37</span>'));});}
   console.log(JSON.stringify({language:lang,checks}));
  }
 })().catch(e=>{console.error(e);process.exitCode=1;});

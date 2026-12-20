@@ -581,8 +581,8 @@ document.addEventListener('DOMContentLoaded', () => {
             history.replaceState(null, '', '#/security' + (query.size ? '?' + query : ''));
         }
     }
-    // 初始化认证 UI
-    updateAuthUI();
+    // 首次语言包加载完成后由 selectLanguage 同步账号栏。
+    if (i18n.isReady()) updateAuthUI();
     restoringSession = validateStoredSession();
     const activate = () => {
         document.getElementById('act-modal').close();
@@ -1185,6 +1185,7 @@ function animateSheetHeight(sheetEl, mutateFn, opts = {}) {
     sheetEl.style.height = nextH + 'px';
     timer = setTimeout(finish, 420);
 }
+const isEnglish = () => i18n.getLanguage() === 'en-US';
 const gt = title => `<div class="gt">${title}</div>`;
 function mountPageModals(page) {
     for (const modal of page.querySelectorAll('.modal')) {
@@ -1256,7 +1257,7 @@ async function loadSystemPage() {
                     <div class="card-h">
                         <span class="t-section">${t('system.title')}</span>
                         <div class="acts">
-                            <button type="button" class="btn sm hidden" id="usb-mux-esp-blocked" disabled>${t('computerNames.controller')}</button>
+                            <button type="button" class="btn sm hidden" id="usb-mux-esp-blocked" disabled>${usbMuxDisplayName('esp32')}</button>
                             <button id="usb-mux-btn" class="btn sm" onclick="toggleUsbMux()" title="USB"><svg class="i"><use href="#ri-usb-line"/></svg><span id="usb-mux-target">-</span></button>
                             <button type="button" class="btn sm icon reveal" onclick="showShutdownSettingsModal()" aria-label="${escapeHtml(t('system.shutdownSettings'))}"><svg class="i" aria-hidden="true"><use href="#ri-shut-down-line"/></svg>${revealLbl(t('system.shutdownSettings'))}</button>
                             <button type="button" class="btn sm icon reveal dg" onclick="confirmReboot()" aria-label="${escapeHtml(t('system.reboot'))}"><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${revealLbl(t('system.reboot'))}</button>
@@ -1598,7 +1599,7 @@ function computerDisplayName(device) {
 }
 
 function usbMuxDisplayName(target) {
-    if (target === 'esp32') return t('computerNames.controller');
+    if (target === 'esp32') return 'ESP';
     if (target === 'disconnected') return t('system.usbDisconnected');
     return computerDisplayName(target);
 }
@@ -1842,11 +1843,11 @@ function updateAgxPowerButton() {
 async function toggleAgxPower() {
     const turningOff = !!agxPowerState;
     const action = turningOff ? 'off' : 'on';
-    if (turningOff && !await confirmAction(t('system.agxPowerOffTitle'), {
+    if (turningOff && !await confirmAction(t('system.agxPowerOffConfirm'), {
         title: t('system.agxPowerName'),
         primary: t('system.agxPowerOff'),
         tone: 'danger',
-        slide: true
+        slide: t('ui.slidePowerOff')
     })) return;
     if (turningOff && !agxPowerState) return;
     const toastInfo = turningOff ? t('system.agxPoweringOff') : t('system.agxPoweringOn');
@@ -1881,7 +1882,7 @@ async function toggleLpmuPower() {
         title: t('system.lpmuPowerName'),
         primary: t('common.trigger'),
         tone: 'danger',
-        slide: true
+        slide: t('ui.slidePowerPress')
     })) {
         return;
     }
@@ -1993,7 +1994,7 @@ function updateLpmuPowerButton(remainingSec = 0) {
     let cls = 'warn', status = t('system.lpmuUnknown'), title = t('system.lpmuUnknownTitle');
     if (lpmuState === 'online') { cls = 'ok'; status = t('system.lpmuOnline'); title = t('system.lpmuOnlineTitle'); }
     else if (lpmuState === 'offline') { cls = 'bad'; status = t('system.lpmuOffline'); title = t('system.lpmuOfflineTitle'); }
-    else if (lpmuState === 'detecting') { status = t('system.statusFetching') + (remainingSec > 0 ? ' (' + remainingSec + 's)' : ''); title = t('system.lpmuDetectingTitle'); }
+    else if (lpmuState === 'detecting') { status = t('system.statusFetching') + (remainingSec > 0 ? ' (' + remainingSec + (isEnglish() ? ' s)' : 's)') : ''); title = t('system.lpmuDetectingTitle'); }
     syncPowerButton(document.getElementById('lpmu-power-btn'), 'lpmu', 'ri-computer-line', 'system.lpmuPowerName', cls, status, title);
 }
 
@@ -2083,8 +2084,8 @@ function updateLocalTime() {
     const now = new Date();
     const datetimeElem = document.getElementById('sys-datetime');
     if (datetimeElem) {
-        datetimeElem.textContent = now.toLocaleTimeString('zh-CN', { hour12: false });
-        datetimeElem.title = now.toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+        datetimeElem.textContent = now.toLocaleTimeString(i18n.getLanguage(), { hour12: false });
+        datetimeElem.title = now.toLocaleString(i18n.getLanguage(), { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
     }
 }
 
@@ -2427,7 +2428,8 @@ function fanOutputKnown(fan) {
     return fan.duty_valid !== false && Number.isFinite(fan.duty) && fan.duty >= 0 && fan.duty <= 100;
 }
 
-const FAN_TEMPERATURE_UNKNOWN = '-- °C';
+const CELSIUS_SUFFIX = ' °C';
+const FAN_TEMPERATURE_UNKNOWN = '--' + CELSIUS_SUFFIX;
 const fanModeChanges = new Map();
 const fanSpeedWrites = new Map();
 const fanManualSubModes = new Map();
@@ -2507,7 +2509,7 @@ function setFanModeButtonsBusy(card, busy) {
 
 function fanCardTemperature(data) {
     return data.temp_valid === true && Number.isFinite(data.temperature)
-        ? `${data.temperature.toFixed(1)} °C` : FAN_TEMPERATURE_UNKNOWN;
+        ? `${data.temperature.toFixed(1)}${CELSIUS_SUFFIX}` : FAN_TEMPERATURE_UNKNOWN;
 }
 
 // 浏览器本地时间戳温度滑动窗口（过去 60s + 未来 45s 预测，零 ESP32 CPU/RAM/带宽增量）
@@ -2634,8 +2636,8 @@ function splitThermalSegments(items, getTs, getVal) {
 
 function fmtHorizonLabel(sec) {
     const s = Math.round(sec);
-    if (s >= 60 && s % 60 === 0) return `+${s / 60}m`;
-    return `+${s}s`;
+    if (s >= 60 && s % 60 === 0) return `+${s / 60}${isEnglish() ? " min" : "m"}`;
+    return `+${s}${isEnglish() ? " s" : "s"}`;
 }
 
 const fanLastChartArgs = new Map();
@@ -2869,7 +2871,7 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
             `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="6.5" fill="#007aff" fill-opacity="0.14"/>` +
             `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="3.4" fill="#007aff" stroke="#fff" stroke-width="1.8"/>` +
             (typeof curEff === 'number' && Number.isFinite(curEff)
-                ? `<text x="${effLabelX.toFixed(1)}" y="${effLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="${effColor}" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curEff.toFixed(1)}°C</text>`
+                ? `<text x="${effLabelX.toFixed(1)}" y="${effLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="${effColor}" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curEff.toFixed(1)}${CELSIUS_SUFFIX}</text>`
                 : '');
     }
 
@@ -2915,7 +2917,7 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
             `<path class="fan-tti-pred-line" d="${futD}" fill="none" stroke="#ff9500" stroke-width="1.9" stroke-opacity="0.92" stroke-dasharray="4 3" stroke-linecap="round"/>` +
             `<circle cx="${futLast.x.toFixed(1)}" cy="${futLast.y.toFixed(1)}" r="6.5" fill="#ff9500" fill-opacity="0.14"/>` +
             `<circle cx="${futLast.x.toFixed(1)}" cy="${futLast.y.toFixed(1)}" r="3.2" fill="#ff9500" stroke="#fff" stroke-width="1.8"/>` +
-            `<text x="${(futLast.x - 4).toFixed(1)}" y="${futLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${futLastVal.toFixed(1)}°C</text>`;
+            `<text x="${(futLast.x - 4).toFixed(1)}" y="${futLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${futLastVal.toFixed(1)}${CELSIUS_SUFFIX}</text>`;
     } else if (hasSmartPred && predSegs.length) {
         let predLastPt = null;
         let predFirstX = Infinity;
@@ -2942,27 +2944,25 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
             predHtml +=
                 `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="6.5" fill="#ff9500" fill-opacity="0.14"/>` +
                 `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="3.2" fill="#ff9500" stroke="#fff" stroke-width="1.8"/>` +
-                `<text x="${(predLastPt.x - 4).toFixed(1)}" y="${labelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curPred.toFixed(1)}°C</text>`;
+                `<text x="${(predLastPt.x - 4).toFixed(1)}" y="${labelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curPred.toFixed(1)}${CELSIUS_SUFFIX}</text>`;
         }
     }
 
-    const activeLang = (window.i18n && typeof window.i18n.getLanguage === 'function' ? window.i18n.getLanguage() : localStorage.getItem('ts_language')) || 'zh-CN';
-    const isZh = activeLang.startsWith('zh');
-    const lblNow = isZh ? '现在' : 'Now';
-    const lblSmartPred = isZh ? '+45s 预测' : '+45s Pred';
+    const lblNow = t('fanPage.chartNow');
+    const lblSmartPred = t('fanPage.chartForecast');
     let xAxisHtml = '';
     if (useTtiChart) {
         const xMidFut = (xNow + xEnd) / 2;
         xAxisHtml =
-            `<text x="${x0}" y="${xAxisY}" text-anchor="start">-60s</text>` +
+            `<text x="${x0}" y="${xAxisY}" text-anchor="start">${isEnglish() ? "-60 s" : "-60s"}</text>` +
             `<text x="${xNow.toFixed(1)}" y="${xAxisY}" text-anchor="middle" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
             `<text x="${xMidFut.toFixed(1)}" y="${xAxisY}" text-anchor="middle">${fmtHorizonLabel(ttiHorizonMaxS / 2)}</text>` +
             `<text x="${xEnd}" y="${xAxisY}" text-anchor="end" fill="#4f5761">${fmtHorizonLabel(ttiHorizonMaxS)}</text>`;
     } else {
         const xMid30 = mapHistX(now - 30000);
         xAxisHtml =
-            `<text x="${x0}" y="${xAxisY}" text-anchor="start">-60s</text>` +
-            `<text x="${xMid30.toFixed(0)}" y="${xAxisY}" text-anchor="middle">-30s</text>` +
+            `<text x="${x0}" y="${xAxisY}" text-anchor="start">${isEnglish() ? "-60 s" : "-60s"}</text>` +
+            `<text x="${xMid30.toFixed(0)}" y="${xAxisY}" text-anchor="middle">${isEnglish() ? "-30 s" : "-30s"}</text>` +
             `<text x="${xNow.toFixed(1)}" y="${xAxisY}" text-anchor="${hasSmartPred ? 'middle' : 'end'}" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
             (hasSmartPred ? `<text x="${xEnd}" y="${xAxisY}" text-anchor="end" fill="#4f5761">${lblSmartPred}</text>` : '');
     }
@@ -3354,7 +3354,7 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
 
     const isManualTemp = data?.temp_manual === true;
     const testTempBadge = (isManualTemp && typeof data?.temperature === 'number' && Number.isFinite(data.temperature))
-        ? `<button type="button" class="fan-test-pill" onclick="clearTestTemp()" title="${t('fan.clearTest')}">${t('fanPage.testTempActiveBadge')} ${data.temperature.toFixed(1)}°C ×</button>`
+        ? `<button type="button" class="fan-test-pill" onclick="clearTestTemp()" title="${t('fan.clearTest')}">${t('fanPage.testTempActiveBadge')} ${data.temperature.toFixed(1)}${CELSIUS_SUFFIX} ×</button>`
         : '';
 
     if (uiMode !== 'tti' || !ttiView.live) fanHorizonClock.delete(fan.id);
@@ -3364,13 +3364,11 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
     const showSmartPred = (uiMode === 'smart' || (uiMode === 'tti' && !ttiView.live)) && !fan.temp_stale && typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature);
     const plotBox = measureFanPlotBox(fan.id);
     const plotHtml = thermalHist ? renderFanThermalSvg(fan, thermalHist, showSmartPred, ttiHorizon, isManualTemp, plotBox) : '';
-    const activeLang = (window.i18n && typeof window.i18n.getLanguage === 'function' ? window.i18n.getLanguage() : localStorage.getItem('ts_language')) || 'zh-CN';
-    const isZh = activeLang.startsWith('zh');
     let legendItems = `<span class="fan-legend-item"><i class="fan-legend-line"></i>${t('fanPage.tempSourceLabel')}</span>`;
     if (ttiHasFreshCurve) {
         legendItems += `<span class="fan-legend-item" data-tti-forecast><i class="fan-legend-line pred"></i>${t('fanPage.legendPredShort')}</span><span class="fan-legend-item" data-tti-forecast><i class="fan-legend-step"></i>${t('fanPage.legendPlannedFan')}</span>`;
     } else if (showSmartPred) {
-        legendItems += `<span class="fan-legend-item"><i class="fan-legend-line pred"></i>${isZh ? '+45s 预测' : '+45s Pred'}</span>`;
+        legendItems += `<span class="fan-legend-item"><i class="fan-legend-line pred"></i>${t('fanPage.chartForecast')}</span>`;
     }
     const legendHtml = plotHtml
         ? `<div class="fan-legend">${testTempBadge}${legendItems}</div>`
@@ -3602,7 +3600,7 @@ async function applyTestTemp() {
     const temp = parseFloat(input?.value);
 
     if (isNaN(temp) || temp < 0 || temp > 100) {
-        showToast((typeof t === 'function' ? t('fan.enterValidTemp') : '请输入有效温度 (0-100°C)'), 'warning');
+        showToast((typeof t === 'function' ? t('fan.enterValidTemp') : '请输入有效温度 (0-100 °C)'), 'warning');
         return;
     }
 
@@ -3611,7 +3609,7 @@ async function applyTestTemp() {
             const result = await api.call('temp.manual', { temperature: temp }, 'POST');
 
             if (result.code === 0) {
-                showToast((typeof t === 'function' ? t('fan.testTempSet', { temp }) : `测试温度已设置为 ${temp}°C`), 'success');
+                showToast((typeof t === 'function' ? t('fan.testTempSet', { temp }) : `测试温度已设置为 ${temp} °C`), 'success');
                 syncFanTestChip(temp);
                 await refreshFans();
             } else {
@@ -3687,7 +3685,7 @@ async function setFanSpeed(id, speed) {
                 title: t('fanPage.stopConfirmTitle'),
                 primary: t('fanPage.stopConfirmAction'),
                 tone: 'danger',
-                slide: true,
+                slide: t('ui.slideStopFan'),
                 signal: stop.signal
             });
             if (stop.signal.aborted) return;
@@ -3943,10 +3941,10 @@ function formatTempSourceDisplay(state) {
         statusText = t('fanPage.boundVarCount', { count: s.bindCount });
         statusClass = 'state ok';
     }
-    let tempText = '--°C';
+    let tempText = FAN_TEMPERATURE_UNKNOWN;
     let tempColor = '';
     if (typeof s.tempC === 'number') {
-        tempText = `${s.tempC.toFixed(1)}°C`;
+        tempText = `${s.tempC.toFixed(1)}${CELSIUS_SUFFIX}`;
         tempColor = s.tempWarn ? 'var(--warn)' : '';
     } else if (s.tempKind === 'stale') {
         tempText = t('fanPage.boundVarsStaleShort');
@@ -3958,7 +3956,7 @@ function formatTempSourceDisplay(state) {
         tempText = t('fanPage.boundVarsInvalidShort');
         tempColor = 'var(--warn)';
     } else if (s.tempKind === 'error') {
-        tempText = '??°C';
+        tempText = '??' + CELSIUS_SUFFIX;
         tempColor = 'var(--bad)';
     }
     return { tempText, tempColor, statusText, statusClass };
@@ -4539,7 +4537,7 @@ async function applyFanSettings() {
             return;
         }
         if (limitsFields.has('hysteresis') && (!Number.isFinite(rawHyst) || rawHyst < 0 || rawHyst > 20)) {
-            showToast(typeof t === 'function' ? t('fanPage.hysteresisRangeError') : '温度迟滞必须在 0-20°C 范围内', 'error');
+            showToast(typeof t === 'function' ? t('fanPage.hysteresisRangeError') : '温度迟滞必须在 0-20 °C 范围内', 'error');
             return;
         }
         if (limitsFields.has('min_interval') && (!Number.isInteger(rawInt) || rawInt < 100 || rawInt > 60000)) {
@@ -4637,9 +4635,7 @@ async function applyFanSettings() {
                 showToast(failureText({ op: failedOp, error: e, write: true }) + ' ' + warning, 'warning', 8000);
             } else if (limitsDone || bindDone) {
                 const detail = failureText({ op: failedOp, error: e, write: true });
-                const prefix = typeof i18n !== 'undefined' && i18n.getLanguage?.().startsWith('en')
-                    ? 'Partially saved; remaining step failed: '
-                    : '部分设置已生效，其余步骤失败：';
+                const prefix = t('fanPage.partialSave');
                 showToast(prefix + detail, 'warning');
             } else {
                 reportFailure({ op: failedOp, error: e, write: true });
@@ -4767,7 +4763,7 @@ function buildVarSelectOptions(selectedName) {
     const renderOption = (v) => {
         const name = v.name || '';
         const safeName = typeof escapeHtml === 'function' ? escapeHtml(name) : name;
-        const valueText = typeof v.value === 'number' ? ` (${v.value.toFixed(1)}°C)` : '';
+        const valueText = typeof v.value === 'number' ? ` (${v.value.toFixed(1)}${CELSIUS_SUFFIX})` : '';
         const sel = name === selectedName ? 'selected' : '';
         return `<option value="${safeName}" ${sel}>${safeName}${valueText}</option>`;
     };
@@ -4984,7 +4980,7 @@ function drawCurvePreview() {
         ctx.beginPath(); ctx.moveTo(x, pad.top); ctx.lineTo(x, pad.top + ph); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + pw, y); ctx.stroke();
         ctx.textAlign = 'center';
-        ctx.fillText(v + '°C', px(v), H - 8);
+        ctx.fillText(v + CELSIUS_SUFFIX, px(v), H - 8);
         ctx.textAlign = 'right';
         ctx.fillText(v + '%', pad.left - 8, py(v) + 4);
     }
@@ -5080,7 +5076,7 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = 
             const tempEl = owner.modal.querySelector('#fan-curve-temp-current');
             if (tempEl) {
                 const temp = data.temperature_c?.toFixed(1) || '--';
-                tempEl.textContent = `${temp}°C`;
+                tempEl.textContent = `${temp}${CELSIUS_SUFFIX}`;
                 tempEl.style.color = data.valid ? '' : 'var(--warn)';
             }
         }
@@ -5090,7 +5086,7 @@ async function loadTempSourceStatus(owner = fanCurveModalOwner, { readoutOnly = 
         nextState.tempKind = 'error';
         const tempEl = owner.modal.querySelector('#fan-curve-temp-current');
         if (tempEl) {
-            tempEl.textContent = '??°C';
+            tempEl.textContent = '??' + CELSIUS_SUFFIX;
             tempEl.style.color = 'var(--bad)';
         }
     }
@@ -5386,12 +5382,12 @@ async function writeFanConfigBackup(fanId) {
 
 function previewFanImport(owner, file, current) {
     const values = fanConfigValues(file);
-    const node = p => p ? `${p.temp}°C → ${p.duty}%` : '—';
+    const node = p => p ? `${p.temp}${CELSIUS_SUFFIX} → ${p.duty}%` : '—';
     const compare = (name, before, after) =>
         `<tr><th scope="row">${name}</th><td>${before}</td><td>${after}</td></tr>`;
     const settings = [
         ['minSpeed', 'min_duty', '%'], ['maxSpeed', 'max_duty', '%'],
-        ['tempDiff', 'hysteresis', '°C'], ['minIntervalShort', 'min_interval', ' ms']
+        ['tempDiff', 'hysteresis', CELSIUS_SUFFIX], ['minIntervalShort', 'min_interval', ' ms']
     ].map(([label, key, suffix]) => compare(t('fanPage.' + label), current[key] + suffix, values[key] + suffix));
     const points = Array.from({length: Math.max(current.curve.length, values.curve.length)}, (_, i) =>
         compare(t('fanPage.nodeN', {n: i + 1}), node(current.curve[i]), node(values.curve[i])));
@@ -5517,7 +5513,7 @@ async function serviceAction(name, action) {
 }
 
 async function confirmReboot() {
-    if (await confirmAction(t('system.rebootConfirm'), { primary: t('system.reboot'), tone: 'danger', slide: true })) {
+    if (await confirmAction(t('system.rebootConfirm'), { primary: t('system.reboot'), tone: 'danger', slide: t('ui.slideRestart') })) {
         showToast(t('system.rebootSending'), 'info');
         api.reboot(500)
             .then((result) => {
@@ -6877,7 +6873,7 @@ function showWidgetEditPanel(widgetId) {
         ${gt(t('dataWidget.layoutWidth'))}
         ${grp(layoutRows)}
         ${widget.type !== 'log' ? gt(t('dataWidget.unit')) + grp(
-            row(t('dataWidget.unit'), inp('edit-unit', 90, '%、°C、W', '', `value="${escapeHtml(widget.unit || '')}"`)) +
+            row(t('dataWidget.unit'), inp('edit-unit', 90, isEnglish() ? '%, °C, W' : '%、°C、W', '', `value="${escapeHtml(widget.unit || '')}"`)) +
             row(t('dataWidget.decimals'), num('edit-decimals', 90, widget.decimals ?? 1, 'min="0" max="4"')) +
             (widget.type !== 'text' && widget.type !== 'icon' && widget.type !== 'status' ?
                 row(t('dataWidget.minValue'), num('edit-min', 90, widget.min ?? 0)) + row(t('dataWidget.maxValue'), num('edit-max', 90, widget.max ?? 100)) : '')) : ''}
@@ -8929,7 +8925,7 @@ async function loadNetworkPage() {
                         <div class="net-wifi hidden" id="net-tab-wifi">
                             <div class="between">
                                 <span class="t-label">${t('network.mode')}</span>
-                                <select id="wifi-mode-select" class="field" style="width:120px" onchange="setWifiMode()">
+                                <select id="wifi-mode-select" class="field"${isEnglish() ? '' : ' style="width:120px"'} onchange="setWifiMode()">
                                     <option value="off">${t('network.off')}</option>
                                     <option value="sta">${t('network.sta')}</option>
                                     <option value="ap">${t('network.ap')}</option>
@@ -9032,7 +9028,7 @@ async function loadNetworkPage() {
             
             <!-- DHCP 客户端 -->
             <div class="modal hidden" id="dhcp-clients-section">${sheet(560, t('networkPage.dhcpClients'), `
-                <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="t-label">${t('networkPage.ifaceLabel')}</span><select id="dhcp-iface-select" class="field sm" style="width:140px" onchange="loadDhcpClients()"><option value="ap">WiFi AP</option><option value="eth">Ethernet</option></select><button class="btn icon sm reveal" onclick="loadDhcpClients()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button></div>
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px"><span class="t-label">${t('networkPage.ifaceLabel')}</span><select id="dhcp-iface-select" class="field sm" style="width:140px" onchange="loadDhcpClients()"><option value="ap">${isEnglish() ? t('network.wifiAp') : "WiFi AP"}</option><option value="eth">Ethernet</option></select><button class="btn icon sm reveal" onclick="loadDhcpClients()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button></div>
                 <div class="card data-table cols-dhcp" style="padding:0;background:var(--fill)"><div class="tr th cols-dhcp"><div>MAC</div><div>IP</div><div>${t('networkPage.hostname')}</div></div><div class="table-body" id="dhcp-clients-results"></div></div>`,
                 `<button class="btn lg primary" onclick="hideDhcpClients()">${t('common.close')}</button>`, 'hideDhcpClients()')}</div>
             
@@ -9040,7 +9036,7 @@ async function loadNetworkPage() {
             <div class="modal hidden" id="ap-config-modal">${sheet(560, t('networkPage.apConfig'),
                 grp(
                     row('SSID', inp('ap-ssid-input', 200, '', '', 'placeholder="TianshanOS" aria-label="SSID"')) +
-                    row(t('network.password'), inp('ap-password-input', 200, t('networkPage.apPasswordHint'), '', 'type="password"'), '', t('networkPage.password')) +
+                    row(t('network.password'), inp('ap-password-input', 200, t('networkPage.apPasswordHint'), '', 'type="password"'), isEnglish() ? t('networkPage.password') : '', isEnglish() ? '' : t('networkPage.password')) +
                     row(t('networkPage.channel'), `<select id="ap-channel-input" class="field" style="width:90px"><option value="1">1</option><option value="6" selected>6</option><option value="11">11</option></select>`) +
                     row(t('networkPage.hideSSID'), swc('ap-hidden-input'))),
                 `<button class="btn lg" onclick="hideApConfig()">${t('common.cancel')}</button><button class="btn lg primary" onclick="applyApConfig()">${t('common.apply')}</button>`)}</div>
@@ -9595,23 +9591,12 @@ function getSignalBars(rssi) {
     return '░░░░';
 }
 
-// WiFi 模式显示文本
-function getWifiModeDisplay(mode) {
-    const modeMap = {
-        'off': t('common.close'),
-        'sta': t('network.sta'),
-        'ap': t('network.ap'),
-        'apsta': 'STA+AP'
-    };
-    return modeMap[mode] || mode;
-}
-
 // 设置 WiFi 模式
 async function setWifiMode() {
     const mode = document.getElementById('wifi-mode-select').value;
     try {
         requireApiSuccess(await api.wifiMode(mode), 'wifiMode');
-        showToast(typeof t === 'function' ? t('toast.wifiModeChanged', { mode: getWifiModeDisplay(mode) }) : `WiFi 模式已切换为 ${getWifiModeDisplay(mode)}`, 'success');
+        showToast(mode === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + mode) }), 'success');
         await refreshNetworkPage();
     } catch (e) {
         reportFailure({ op: 'wifi.mode', error: e, write: true });
@@ -10056,7 +10041,7 @@ async function batchDelete() {
     
     const paths = Array.from(selectedFiles);
     const count = paths.length;
-    if (!await confirmAction(typeof t === 'function' ? t('ui.confirmDeleteFiles', { count }) : `确定要删除选中的 ${count} 个文件/文件夹吗？此操作不可撤销！`, { primary: t('common.delete'), tone: 'danger' })) {
+    if (!await confirmAction(count === 1 ? t('ui.deleteOneItem') : t('ui.confirmDeleteFiles', { count }), { primary: t('common.delete'), tone: 'danger' })) {
         return;
     }
     
@@ -10709,7 +10694,7 @@ function renderQuickActionNotice(container, state, reason) {
         '<p class="t-note">' + escapeHtml(loading ? runtimeText('configLoading') :
             (isRoot ? t('automationPage.quickActionsHint') : t('quickActionNotice.quickEmptyNeedRoot'))) + '</p>';
     const detail = loading ? (isRoot ? t('quickActionNotice.loadingDetails') : t('quickActionNotice.quickLoadingNeedRoot')) :
-        unavailable && !isRoot ? t('quickActionNotice.quickEmptyNeedRoot') : '';
+        unavailable && !isRoot ? t(isEnglish() ? 'quickActionNotice.quickLoadingNeedRoot' : 'quickActionNotice.quickEmptyNeedRoot') : '';
     container.innerHTML = '<div class="empty"><p class="t-body">' + escapeHtml(title) + '</p>' + body +
         (detail ? '<p class="t-note">' + escapeHtml(detail) + '</p>' : '') +
         (isRoot ? '<button type="button" class="btn sm" onclick="window.location.hash=\'/automation\'">' + t('quickActionNotice.goAutomation') + '</button>' : '') + '</div>';
@@ -10795,12 +10780,12 @@ async function loadCommandsPage() {
                         <span class="state" id="match-status-badge"></span>
                     </div>
                     <div class="match-grid">
-                        <div><div class="t-label">${t('sshPage.expectMatch')}</div><div class="t-value match-value" id="match-expect-result">-</div><code class="t-note mono">msg.expect_matched</code></div>
-                        <div><div class="t-label">${t('sshPage.failMatch')}</div><div class="t-value match-value" id="match-fail-result">-</div><code class="t-note mono">msg.fail_matched</code></div>
-                        <div><div class="t-label">${t('sshPage.extractContent')}</div><div class="t-value match-value match-extracted" id="match-extracted-result">-</div><code class="t-note mono">msg.extracted</code></div>
-                        <div><div class="t-label">${t('sshPage.finalStatus')}</div><div class="t-value match-value" id="match-final-status">-</div><code class="t-note mono">msg.status</code></div>
+                        <div><div class="t-label">${t('sshPage.expectMatch')}</div><div class="t-value match-value" id="match-expect-result">-</div>${isEnglish() ? '' : '<code class="t-note mono">msg.expect_matched</code>'}</div>
+                        <div><div class="t-label">${t('sshPage.failureMatched')}</div><div class="t-value match-value" id="match-fail-result">-</div>${isEnglish() ? '' : '<code class="t-note mono">msg.fail_matched</code>'}</div>
+                        <div><div class="t-label">${t('sshPage.extractContent')}</div><div class="t-value match-value match-extracted" id="match-extracted-result">-</div>${isEnglish() ? '' : '<code class="t-note mono">msg.extracted</code>'}</div>
+                        <div><div class="t-label">${t('sshPage.finalStatus')}</div><div class="t-value match-value" id="match-final-status">-</div>${isEnglish() ? '' : '<code class="t-note mono">msg.status</code>'}</div>
                     </div>
-                    <div class="t-note">${t('sshPage.wsMessageHint')}</div>
+                    ${isEnglish() ? '' : `<div class="t-note">${t('sshPage.wsMessageHint')}</div>`}
                 </div>
             </div>
         </div>
@@ -10812,11 +10797,11 @@ async function loadCommandsPage() {
                 <div class="grp">
                     ${row(t('ssh.selectHost'), '<select class="field" id="cmd-host-id" style="width:220px"></select>')}
                     ${row(t('common.enable'), swc('cmd-enabled', true))}
-                    <div class="row" id="cmd-id-group"><label class="rl" for="cmd-edit-id">${t('sshPage.cmdId')} *</label><div class="rc"><input type="text" class="field" id="cmd-edit-id" style="width:220px" placeholder="${t('ssh.cmdIdPlaceholderShort')}" title="${escapeHtml(t('sshPage.cmdIdHint'))}" oninput="validateCommandId(this)" required></div></div>
+                    <div class="row" id="cmd-id-group"><label class="rl" for="cmd-edit-id">${t('sshPage.cmdId')} *</label><div class="rc"><input type="text" class="field" id="cmd-edit-id" aria-describedby="cmd-id-error" style="width:220px" placeholder="${t('ssh.cmdIdPlaceholderShort')}" title="${escapeHtml(t('sshPage.cmdIdHint'))}" oninput="validateCommandId(this)" required></div></div>
                     <div class="row"><label class="rl" for="cmd-name">${t('common.name')} *</label><div class="rc"><input type="text" class="field" id="cmd-name" style="width:220px" placeholder="${t('sshPage.cmdNamePlaceholder')}" required></div></div>
                     <div class="row"><label class="rl" for="cmd-desc">${t('common.description')}</label><div class="rc"><input type="text" class="field" id="cmd-desc" style="width:220px" placeholder="${t('sshPage.cmdDescPlaceholder')}" title="${escapeHtml(t('common.optional'))}"></div></div>
                 </div>
-                <span id="cmd-id-error" class="form-error" style="display:none"></span>
+                <span id="cmd-id-error" class="form-error" role="alert" style="display:none"></span>
                 <div class="fl" style="margin-top:14px"><label>${t('common.command')} *</label><textarea class="field mono" id="cmd-command" style="height:64px" placeholder="${t('sshPage.cmdCommandPlaceholder')}" title="${escapeHtml(t('sshPage.multiLineHint'))}" required></textarea></div>
                 ${gt(t('dataWidget.icon'))}
                 <div style="display:flex;justify-content:center;margin-bottom:10px"><div class="seg icon-type-tabs"><button type="button" class="on" data-type="emoji" onclick="switchCmdIconType('emoji')">${t('automation.iconTab')}</button><button type="button" data-type="image" onclick="switchCmdIconType('image')">${t('automation.imageTab')}</button></div></div>
@@ -10858,7 +10843,7 @@ async function loadCommandsPage() {
                     `</div>` +
                     `<div class="row" id="cmd-timeout-group"><div class="rl">${t('ssh.timeoutSec')}</div><div class="rc">${inp('cmd-timeout', 80, '', '', 'type="number" value="30" min="5" max="300" step="5"')}</div></div>`)}
                 <div class="t-note" id="cmd-var-name-hint" style="margin:6px 4px 0">${t('ssh.varNameHint')}</div>
-                <small id="cmd-timeout-hint" class="hidden"></small>
+                <small id="cmd-timeout-hint" class="t-note"></small>
             </div>
             <div class="sf"><button type="button" class="btn lg" onclick="closeCommandModal()">${t('sshPage.cancelBtn')}</button><button type="submit" class="btn lg primary" onclick="saveCommand()">${t('sshPage.saveBtn')}</button></div>
         </form></div>
@@ -11172,8 +11157,6 @@ function showAddCommandModal() {
     updateTimeoutState();
     // 更新 nohup 状态
     updateNohupState();
-    // 更新服务模式状态
-    updateServiceModeState();
 }
 
 function closeCommandModal() {
@@ -11252,9 +11235,7 @@ function updateTimeoutState() {
         timeoutInput.disabled = !isTimeoutEffective;
     }
     if (timeoutHint) {
-        timeoutHint.textContent = isTimeoutEffective 
-            ? (typeof t === 'function' ? t('ssh.matchTimeoutHint') : '匹配超时后命令将被终止')
-            : (typeof t === 'function' ? t('ssh.timeoutConditionHint') : '超时仅在设置了成功/失败模式或勾选了"匹配后停止"时有效');
+        timeoutHint.textContent = t(isTimeoutEffective ? 'ssh.matchTimeoutHint' : 'ssh.timeoutConditionHint');
         timeoutHint.style.color = isTimeoutEffective ? '' : 'var(--ink-3)';
     }
 }
@@ -11264,9 +11245,6 @@ function updateNohupState() {
     const nohup = document.getElementById('cmd-nohup')?.checked;
     const patternOptions = document.getElementById('cmd-pattern-options');
     const serviceModeOptions = document.getElementById('cmd-service-mode-options');
-    const varNameGroup = document.getElementById('cmd-var-name-group');
-    const varNameHint = document.getElementById('cmd-var-name-hint');
-    
     // 显示/隐藏服务模式选项（仅 nohup 启用时显示）
     if (serviceModeOptions) {
         serviceModeOptions.classList.toggle('hidden', !nohup);
@@ -11277,15 +11255,7 @@ function updateNohupState() {
         patternOptions.classList.toggle('hidden', nohup);
     }
     
-    // 更新变量名提示
-    if (varNameGroup && varNameHint) {
-        if (nohup) {
-            varNameHint.innerHTML = (typeof t === 'function' ? t('ssh.serviceModeVarHint') : '服务模式下，状态变量为 <code>${变量名}.status</code>（ready/checking/timeout）');
-        } else {
-            varNameHint.innerHTML = (typeof t === 'function' ? t('ssh.varNameHint') : '执行结果将存储为 <code>${变量名}.status</code>、<code>${变量名}.extracted</code> 等，可在后续命令中引用');
-        }
-    }
-    
+    document.getElementById('cmd-timeout-hint').hidden = nohup || !isEnglish();
     // 如果启用 nohup，清空模式匹配选项
     if (nohup) {
         const fields = ['cmd-expect-pattern', 'cmd-fail-pattern', 'cmd-extract-pattern'];
@@ -11299,8 +11269,8 @@ function updateNohupState() {
         // 禁用 nohup 时，重置服务模式
         const serviceMode = document.getElementById('cmd-service-mode');
         if (serviceMode) serviceMode.checked = false;
-        updateServiceModeState();
     }
+    updateServiceModeState();
 }
 
 /* 更新服务模式选项的状态（显示/隐藏配置字段） */
@@ -11313,6 +11283,11 @@ function updateServiceModeState() {
         serviceModeFields.classList.toggle('hidden', !serviceMode);
     }
     
+    const hint = document.getElementById('cmd-var-name-hint');
+    const background = document.getElementById('cmd-nohup').checked;
+    hint.hidden = isEnglish() && background && !serviceMode;
+    hint.innerHTML = t(background ? 'ssh.serviceModeVarHint' : 'ssh.varNameHint');
+
     // 如果启用服务模式，变量名字段变为必填并提示
     if (varNameInput) {
         if (serviceMode) {
@@ -11394,7 +11369,7 @@ function selectCmdIcon(icon) {
  * 验证指令 ID 格式
  * 与后端 ts_rule_id_valid 和 SSH ID 的 UTF-8 存储长度一致。
  */
-function validateCommandId(input) {
+function validateCommandId(input, submitting = false) {
     const value = input.value;
     const errorSpan = document.getElementById('cmd-id-error');
     
@@ -11412,6 +11387,11 @@ function validateCommandId(input) {
     }
     
     if (errorMsg) {
+        if (submitting) {
+            errorSpan.style.display = 'none';
+            fieldError(input, isEnglish() ? errorMsg : t('toast.commandIdInvalid'));
+            return false;
+        }
         input.style.borderColor = 'var(--bad)';
         errorSpan.innerHTML = '<svg class="i"><use href="#ri-error-warning-line"/></svg> ' + errorMsg;
         errorSpan.style.display = 'block';
@@ -11476,10 +11456,7 @@ async function saveCommand() {
         fieldError('cmd-edit-id', t('toast.fillCommandId'));
         return;
     }
-    if (!validateCommandId(document.getElementById('cmd-edit-id'))) {
-        fieldError('cmd-edit-id', t('toast.commandIdInvalid'));
-        return;
-    }
+    if (!validateCommandId(document.getElementById('cmd-edit-id'), true)) return;
     
     // 服务模式验证
     if (nohup && serviceMode && !readyPattern) {
@@ -11610,8 +11587,6 @@ function editCommand(idx) {
     updateTimeoutState();
     // 更新 nohup 状态（显示/隐藏服务模式选项）
     updateNohupState();
-    // 更新服务模式状态
-    updateServiceModeState();
 }
 
 async function deleteCommand(idx) {
@@ -11939,7 +11914,7 @@ function handleSshExecMessage(msg) {
                         resultPre.textContent += t('sshPage.expectMatch') + ': ' + t('common.yes') + '\n';
                     }
                     if (msg.fail_matched) {
-                        resultPre.textContent += t('sshPage.failMatch') + ': ' + t('common.yes') + '\n';
+                        resultPre.textContent += t('sshPage.failureMatched') + ': ' + t('common.yes') + '\n';
                     }
                     if (msg.extracted) {
                         resultPre.textContent += t('promptRepair.extractedLine', {value: msg.extracted});
@@ -11974,7 +11949,7 @@ function handleSshExecMessage(msg) {
                 
                 // 显示失败模式匹配结果
                 if (msg.conditions_complete !== false && msg.fail_matched !== undefined) {
-                    resultPre.textContent += t('sshPage.failMatch') + ': ' + t(msg.fail_matched ? 'common.yes' : 'common.no') + '\n';
+                    resultPre.textContent += t('sshPage.failureMatched') + ': ' + t(msg.fail_matched ? 'common.yes' : 'common.no') + '\n';
                 }
                 
                 // 显示提取的内容
@@ -14179,7 +14154,7 @@ function formatTimestamp(ts) {
 // =========================================================================
 
 function formatUptime(ms) {
-    if (!ms) return '-';
+    if (ms == null || (ms === 0 && !isEnglish())) return '-';
     const seconds = Math.floor(ms / 1000);
     const minutes = Math.floor(seconds / 60);
     const hours = Math.floor(minutes / 60);
@@ -14331,9 +14306,9 @@ function bindSlideToConfirm(track, onConfirm) {
     });
 }
 
-// 确认弹窗（替代原生 confirm）：返回 Promise。tone='danger' 时主按钮为红色且不响应 Enter；third 为中间的第二选项（返回 'alt'）；slide=true 时启用高危滑动确认条
+// 确认弹窗（替代原生 confirm）：返回 Promise。tone='danger' 时主按钮为红色且不响应 Enter；third 为中间的第二选项（返回 'alt'）；slide 提供完整文案时启用高危滑动确认条
 let confirmSheetSeq = 0;
-function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutral', secondary, third, width = 420, slide = false, signal } = {}) {
+function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutral', secondary, third, width = 420, slide = '', signal } = {}) {
     return new Promise(resolve => {
         const modal = document.createElement('div');
         modal.className = 'modal confirm-sheet';
@@ -14357,10 +14332,8 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
             else if (e.key === 'Enter' && tone !== 'danger' && !slide && e.target.tagName !== 'BUTTON') { e.preventDefault(); finish(true); }
         };
         const primaryLabel = primary || t('common.confirm');
-        const isZh = typeof i18n !== 'undefined' && typeof i18n.getLanguage === 'function' && i18n.getLanguage().startsWith('zh');
-        const slideHint = isZh ? ('向右滑动以' + primaryLabel) : ('Slide to ' + primaryLabel);
         const primaryControl = slide
-            ? `<div class="lg-slide" data-lg-slide><div class="lg-slide-fill"></div><span class="lg-slide-label">${escapeHtml(slideHint)}</span><div class="lg-slide-thumb" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="${escapeHtml(slideHint)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></div></div>`
+            ? `<div class="lg-slide" data-lg-slide><div class="lg-slide-fill"></div><span class="lg-slide-label">${escapeHtml(slide)}</span><div class="lg-slide-thumb" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="${escapeHtml(slide)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></div></div>`
             : `<button type="button" class="btn lg primary${tone === 'danger' ? ' bad' : ''}" data-r="1">${primaryLabel}</button>`;
         modal.innerHTML = sheet(width, escapeHtml(title), `<div class="t-body" style="color:var(--ink-2);white-space:pre-line">${bodyHtml || escapeHtml(body)}</div>`,
             (secondary === false ? '' : `<button type="button" class="btn lg" data-r="0">${secondary || t('common.cancel')}</button>`) +
@@ -15098,7 +15071,7 @@ function renderModalLogs() {
     
     // 渲染日志
     const html = filtered.map(entry => {
-        const time = new Date(entry.timestamp).toLocaleTimeString('zh-CN', { hour12: false });
+        const time = new Date(entry.timestamp).toLocaleTimeString(i18n.getLanguage(), { hour12: false });
         const levelClass = `level-${entry.levelName.toLowerCase()}`;
         
         // 高亮关键词
@@ -15423,7 +15396,7 @@ async function loadOtaData() {
             const v = versionResult.data;
             document.getElementById('ota-current-version').textContent = v.version || t('common.unknown');
             document.getElementById('ota-version-meta').textContent = 
-                `${v.project || 'TianshanOS'} · ${v.compile_date || ''} ${v.compile_time || ''} · IDF ${v.idf_version || ''}`;
+                [v.project || 'TianshanOS', [v.compile_date, v.compile_time].filter(Boolean).join(' '), v.idf_version && (isEnglish() ? 'ESP-IDF ' : 'IDF ') + v.idf_version].filter(Boolean).join(' · ');
             currentFirmwareVersion = v;
             syncSysOtaBadge(v);
         }
@@ -16058,7 +16031,7 @@ async function validateOta() {
 }
 
 async function confirmRollback() {
-    if (!await confirmAction(typeof t === 'function' ? t('ui.confirmRollback') : '确认回滚到上一版本固件？\n\n系统将立即重启并加载上一个分区的固件。\n请确保上一版本固件可用！', { primary: t('ui.rollbackReboot'), tone: 'danger', slide: true })) {
+    if (!await confirmAction(t('ui.confirmRollback'), { primary: t('ui.rollbackReboot'), tone: 'danger', slide: t('ui.slideRollback') })) {
         return;
     }
     
@@ -17169,17 +17142,18 @@ async function refreshRules() {
             const cols = 'var(--automation-columns)';
             container.innerHTML = gridTable(cols, `
                 <div class="tr th">
-                    <div>ID</div><div>${t('automationPage.ruleNameHeader')}</div><div>${t('common.enable')}</div><div>${t('automationPage.conditionHeader')}</div><div>${t('automationPage.actionHeader')}</div><div>${t('automationPage.triggerHeader')}</div><div class="act">${t('automationPage.operationHeader')}</div>
+                    <div>ID</div><div>${t('automationPage.ruleNameHeader')}</div><div>${t(isEnglish() ? 'common.enabled' : 'common.enable')}</div><div>${t('automationPage.conditionHeader')}</div><div>${t('automationPage.actionHeader')}</div><div>${t('automationPage.triggerHeader')}</div><div class="act">${t('automationPage.operationHeader')}</div>
                 </div>
                 ${rules.map(r => {
-                    const label = r.enabled ? t('common.disabled') : t('common.enabled');
+                    const label = t('automation.ruleSwitch', { name: r.name || r.id });
+                    const action = t(r.enabled ? 'automation.disableRule' : 'automation.enableRule');
                     const active = r.runtime_active !== false;
                     const handler = (name, ...args) => escapeHtml(name + '(' + args.map(x => JSON.stringify(x)).join(',') + ')');
                     return `
                     <div class="tr">
                         <div><span class="table-clip mono" title="${escapeHtml(r.id)}">${escapeHtml(r.id)}</span></div>
                         <div><div class="automation-name"><span class="table-clip" title="${escapeHtml(r.name || r.id)}">${escapeHtml(r.name || r.id)}</span>${r.manual_trigger ? `<span class="tag">${t('common.manual')}</span>` : ''}</div><p class="t-note" data-rule-start-status="${escapeHtml(r.id)}" aria-live="polite" style="margin:12px 0 0;line-height:1.5" ${r.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(r.automatic_start))}</p></div>
-                        <div class="automation-switch-cell"><button ${maintenanceLocked ? "disabled" : ""} class="switch ${r.enabled ? 'on' : ''}" role="switch" aria-checked="${!!r.enabled}" aria-label="${label}" title="${label}" onclick="${handler('toggleRule', r.id, !r.enabled)}"></button></div>
+                        <div class="automation-switch-cell"><button ${maintenanceLocked ? "disabled" : ""} class="switch ${r.enabled ? 'on' : ''}" role="switch" aria-checked="${!!r.enabled}" aria-label="${escapeHtml(label)}" title="${escapeHtml(action)}" onclick="${handler('toggleRule', r.id, !r.enabled)}"></button></div>
                         <div>${r.conditions_count || 0}</div>
                         <div>${r.actions_count || 0}</div>
                         <div>${r.trigger_count || 0}</div>
@@ -17266,16 +17240,17 @@ async function refreshSources() {
             const cols = 'var(--automation-columns)';
             container.innerHTML = gridTable(cols, `
                 <div class="tr th">
-                    <div>ID</div><div>${t('automationPage.labelHeader')}</div><div>${t('automationPage.typeHeader')}</div><div>${t('common.enable')}</div><div>${t('automationPage.updateIntervalHeader')}</div><div class="act">${t('automationPage.operationHeader')}</div>
+                    <div>ID</div><div>${t('automationPage.labelHeader')}</div><div>${t('automationPage.typeHeader')}</div><div>${t(isEnglish() ? 'common.enabled' : 'common.enable')}</div><div>${t('automationPage.updateIntervalHeader')}</div><div class="act">${t('automationPage.operationHeader')}</div>
                 </div>
                 ${sources.map(s => {
-                    const label = s.enabled ? t('common.disabled') : t('common.enabled');
+                    const label = t('automation.sourceSwitch', { name: s.label || s.id });
+                    const action = t(s.enabled ? 'automation.disableSource' : 'automation.enableSource');
                     return `
                     <div class="tr">
                         <div><span class="table-clip mono" title="${escapeHtml(s.id)}">${escapeHtml(s.id)}</span></div>
                         <div><span class="table-clip" title="${escapeHtml(s.label || s.id)}">${escapeHtml(s.label || s.id)}</span></div>
-                        <div>${escapeHtml(s.type || 'unknown')}</div>
-                        <div class="automation-switch-cell"><button ${maintenanceLocked ? "disabled" : ""} class="switch ${s.enabled ? 'on' : ''}" role="switch" aria-checked="${!!s.enabled}" aria-label="${label}" title="${label}" onclick="${configurationHandler('toggleSource', s.id, !s.enabled)}"></button></div>
+                        <div>${escapeHtml(isEnglish() ? sourceTypeLabel(s.type) : s.type || 'unknown')}</div>
+                        <div class="automation-switch-cell"><button ${maintenanceLocked ? "disabled" : ""} class="switch ${s.enabled ? 'on' : ''}" role="switch" aria-checked="${!!s.enabled}" aria-label="${escapeHtml(label)}" title="${escapeHtml(action)}" onclick="${configurationHandler('toggleSource', s.id, !s.enabled)}"></button></div>
                         <div>${s.poll_interval_ms ? (s.poll_interval_ms / 1000) + ' ' + t('time.seconds') : '-'}</div>
                         <div class="act"><span class="btn-group sm">${icoBtn('ri-eye-line', t('automation.viewVariables'), configurationHandler('showSourceVariables', s.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editSource', s.id), '', maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteSource', s.id), 'dg', maintenanceLocked)}</span></div>
                     </div>`;
@@ -17337,10 +17312,11 @@ function formatTimeAgo(timestamp) {
 function formatAgeMs(ageMs) {
     const age = Math.max(0, ageMs);
     if (age < 1000) return t('common.justNow');
-    if (age < 60000) return `${Math.floor(age / 1000)}${t('common.secondsAgo')}`;
-    if (age < 3600000) return `${Math.floor(age / 60000)}${t('common.minutesAgo')}`;
-    if (age < 86400000) return `${Math.floor(age / 3600000)}${t('common.hoursAgo')}`;
-    return `${Math.floor(age / 86400000)}${t('common.daysAgo')}`;
+    if (age < 60000) return Math.floor(age / 1000) + t('common.secondsAgo');
+    if (age < 3600000) return Math.floor(age / 60000) + t('common.minutesAgo');
+    if (age < 86400000) return Math.floor(age / 3600000) + t('common.hoursAgo');
+    const days = Math.floor(age / 86400000);
+    return days + t(days === 1 ? 'common.dayAgo' : 'common.daysAgo');
 }
 
 function formatVariableUpdateTime(variable) {
@@ -18987,6 +18963,11 @@ async function editRule(id) {
 /**
  * 显示添加数据源模态框
  */
+function sourceTypeLabel(type) {
+    const labels = { http: 'HTTP', rest: 'REST API', websocket: 'WebSocket', socketio: 'Socket.IO', variable: t('automation.variableTab') };
+    return labels[type] || type || t('common.unknown');
+}
+
 function showAddSourceModal() {
     // 移除可能存在的旧模态框
     const oldModal = document.getElementById('add-source-modal');
@@ -18995,7 +18976,6 @@ function showAddSourceModal() {
     const modal = document.createElement('div');
     modal.id = 'add-source-modal';
     modal.className = 'modal';
-    const typeName = { rest: 'REST API', websocket: 'WebSocket', socketio: 'Socket.IO', variable: t('automation.variableTab') };
     const testPanel = (pre, toggle) => `<div id="${pre}-test-result" class="stack-panel" style="display:none"><div style="margin:6px 0 4px"><span class="test-status"></span> <span class="t-note" role="button" style="cursor:pointer" onclick="${toggle}()">${t('sshPage.rawData')} ▸</span></div><pre id="${pre}-json-preview" class="term" style="display:none;height:160px;overflow:auto;font-size:12px;line-height:18px;margin:8px 0 0;white-space:pre-wrap"></pre><div id="${pre}-var-selector"><div class="var-list"></div></div></div>`;
     const testRow = (label, inputId, ph, btnId, fn, pre, toggle, note = '', cls = 'mono') =>
         `<div class="row stack"><div class="rl">${label}${note ? `<small>${note}</small>` : ''}</div><div class="stack-ctl"><input class="field ${cls}" id="${inputId}" placeholder="${ph}" aria-label="${label}"><button type="button" class="btn" id="${btnId}" onclick="${fn}()">${t('automation.testBtn')}</button></div>${testPanel(pre, toggle)}</div>`;
@@ -19409,7 +19389,7 @@ function switchSourceType(type) {
         // 更新分段控件与标题后缀
         document.querySelectorAll('#source-type-tabs button').forEach(tab => tab.classList.toggle('on', tab.dataset.type === type));
         const titleEl = document.getElementById('add-source-title');
-        if (titleEl) titleEl.textContent = t('automation.addSourceTitle') + ' · ' + ({ rest: 'REST API', websocket: 'WebSocket', socketio: 'Socket.IO', variable: t('automation.variableTab') }[type]);
+        if (titleEl) titleEl.textContent = t('automation.addSourceTitle') + ' · ' + sourceTypeLabel(type);
         
         // 切换配置区块
         document.getElementById('source-rest-config').style.display = type === 'rest' ? 'block' : 'none';
@@ -19760,7 +19740,7 @@ function showAddRuleModal(ruleData = null) {
             row(t('automation.enableImmediately'), sw('rule-enabled', true, t('automation.enableImmediately'))) +
             row(t('automation.ruleShowPanel'), sw('rule-show-dashboard', true, t('automation.ruleShowPanel'), `onchange="this.dataset.dirty='true'"`)) +
             row(t('automation.ruleAllowManualTrigger'), sw('rule-allow-manual', true, t('automation.ruleAllowManualTrigger'), `onchange="this.dataset.dirty='true'"`)))}
-        <div class="sec-h" style="margin:18px 4px 6px">
+        <div class="sec-h${isEnglish() ? ' wrap' : ''}" style="margin:18px 4px 6px">
             <span class="t-label">${t('automation.triggerConditions')}</span>
             <span style="display:flex;align-items:center;gap:12px">
                 <span style="display:flex;gap:8px;align-items:center">${sw('rule-manual-only', false, t('automation.manualOnly'), 'onchange="toggleManualOnly()"')}<span class="t-body">${t('automation.manualOnly')}</span></span>

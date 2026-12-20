@@ -202,7 +202,7 @@ for (const language of ['zh-CN', 'en-US']) for (const failure of ['offline', 're
         assert.equal(d.count('system.reboot'), 0);
         const title = d.h.el('ota-state-text').textContent;
         assert(title.includes(language === 'zh-CN' ? '固件' : 'firmware'));
-        if (failure === 'offline') assert(title.includes(language === 'zh-CN' ? '未确认' : 'unconfirmed'));
+        if (failure === 'offline') assert(title.includes(language === 'zh-CN' ? '未确认' : 'Could not confirm'));
         d.state.wwwUpload = 'success';
         await d.h.run("upgradeViaProxy('https://ota.fixture.invalid')");
         assert.equal(d.state.wwwWritten, true, 'the failed attempt must not leave the next attempt blocked');

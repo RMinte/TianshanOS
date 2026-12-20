@@ -53,7 +53,7 @@ for(const language of ['zh-CN','en-US']) {
     handleSshExecMessage({type:'ssh_exec_done',session_id:8,status:'unknown',execution_status:'success',success:false,exit_code:0,output_bytes:11,conditions_complete:false,collection_truncated:true});
     return {complete,gap:output.textContent,finished:owner.finished,cancelHidden:document.getElementById('cancel-exec-btn').style.display==='none',correct:complete.includes('中文"\\\n'),replacement:complete.includes('�')};
    });
-   assert(data.correct&&!data.replacement&&data.finished&&data.cancelHidden);assert.match(data.gap,language==='zh-CN'?/部分日志未收到/:/Some logs did not reach/);assert.match(data.gap,language==='zh-CN'?/退出码 0/:/confirmed exit code 0/);assert.match(data.gap,language==='zh-CN'?/条件判断无法完整确认/:/Conditions cannot be fully confirmed/);assert.deepEqual(errors,[]);
+   assert(data.correct&&!data.replacement&&data.finished&&data.cancelHidden);assert.match(data.gap,language==='zh-CN'?/部分日志未收到/:/Some log entries are missing/);assert.match(data.gap,language==='zh-CN'?/退出码 0/:/Command finished with exit code 0/);assert.match(data.gap,language==='zh-CN'?/条件判断无法完整确认/:/Could not verify all conditions/);assert.deepEqual(errors,[]);
   }finally{await context.close();}
  });
  for(const outputBytes of [0,40]) test('EXEC reopen queries exact result without repeating command '+language+' bytes='+outputBytes,async()=>{
@@ -68,7 +68,7 @@ for(const language of ['zh-CN','en-US']) {
    },outputBytes);
    await page.waitForFunction(()=>execDisplayOwner?.finished);
    const data=await page.evaluate(()=>{const calls=queryCalls,text=document.getElementById('exec-result').textContent;api.clearAuth();return {calls,text,receipt:sessionStorage.getItem(SSH_PENDING_RESULT)};});
-   assert.equal(data.calls.length,1);assert.equal(data.calls[0].name,'ssh.exec_status');assert.equal(data.calls[0].method,'POST');assert.equal(data.calls[0].params.result_key,'b'.repeat(32));assert.equal(data.receipt,null);if(outputBytes)assert.match(data.text,language==='zh-CN'?/部分日志未收到/:/Some logs did not reach/);else assert.doesNotMatch(data.text,language==='zh-CN'?/部分日志未收到/:/Some logs did not reach/);assert.deepEqual(errors,[]);
+   assert.equal(data.calls.length,1);assert.equal(data.calls[0].name,'ssh.exec_status');assert.equal(data.calls[0].method,'POST');assert.equal(data.calls[0].params.result_key,'b'.repeat(32));assert.equal(data.receipt,null);if(outputBytes)assert.match(data.text,language==='zh-CN'?/部分日志未收到/:/Some log entries are missing/);else assert.doesNotMatch(data.text,language==='zh-CN'?/部分日志未收到/:/Some log entries are missing/);assert.deepEqual(errors,[]);
   }finally{await context.close();}
  });
 }

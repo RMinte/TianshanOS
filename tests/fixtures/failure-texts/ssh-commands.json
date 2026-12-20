@@ -7,8 +7,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of cancelling the command is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: ssh.cancel\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm whether the command was canceled. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: ssh.cancel\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "command.cancel.no-session": {
@@ -44,7 +44,7 @@
     "en-US": {
       "type": "error",
       "text": "Failed to run command “Restart AGX” on “root@192.0.2.8:22”: the target could not be reached. Check the network connection and the target address.",
-      "details": "Reason code: target_unreachable\nAPI: ssh.exec_stream\nOriginal text: SSH connection failed (code=259)\nTime: <time>"
+      "details": "Reason code: target_unreachable\nAPI: ssh.exec_stream\nOriginal message: SSH connection failed (code=259)\nTime: <time>"
     }
   },
   "command.run.error-while-running": {
@@ -56,7 +56,7 @@
     "en-US": {
       "type": "error",
       "text": "Failed to run command “Restart AGX” on “root@192.0.2.8:22”: the connection timed out. Make sure the host is on, reachable, and not blocked by a firewall.",
-      "details": "Reason code: ssh_connect_timeout\nAPI: ssh.exec_stream\nOriginal text: SSH connection failed (code=263)\nStage: timeout\nTime: <time>"
+      "details": "Reason code: ssh_connect_timeout\nAPI: ssh.exec_stream\nOriginal message: SSH connection failed (code=263)\nStage: timeout\nTime: <time>"
     }
   },
   "command.run.output-incomplete": {
@@ -67,7 +67,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to run command “Restart AGX” on “root@192.0.2.8:22”: the output of the command did not reach this page completely, so the result on the host is unconfirmed. Check on that host whether the command has finished, and do not simply run it again.",
+      "text": "Failed to run command “Restart AGX” on “root@192.0.2.8:22”: some command output is missing and the remote result is unknown. Check whether the command finished on the host before running it again.",
       "details": "Reason code: ssh_output_incomplete\nAPI: ssh.exec_stream\nTime: <time>"
     }
   },
@@ -79,8 +79,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to run command “Restart AGX” on “root@192.0.2.8:22”: the SSH command could not be started. Try again later; click Details to see what the device returned.",
-      "details": "Reason code: ssh_start_failed\nAPI: ssh.exec_stream\nOriginal text: ESP_ERR_NO_MEM\nTime: <time>"
+      "text": "Failed to run command “Restart AGX” on “root@192.0.2.8:22”: the SSH command could not be started. Try again later. Select Details to see the device response.",
+      "details": "Reason code: ssh_start_failed\nAPI: ssh.exec_stream\nOriginal message: ESP_ERR_NO_MEM\nTime: <time>"
     }
   },
   "command.run.wrong-password": {
@@ -91,8 +91,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to run command “Restart AGX” on “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and that the password or key is correct.",
-      "details": "Reason code: ssh_auth_failed\nAPI: ssh.exec_stream\nOriginal text: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
+      "text": "Failed to run command “Restart AGX” on “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and the password or SSH key.",
+      "details": "Reason code: ssh_auth_failed\nAPI: ssh.exec_stream\nOriginal message: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
     }
   },
   "command.save.bad-id": {
@@ -103,7 +103,7 @@
     },
     "en-US": {
       "type": "field",
-      "text": "The command ID may only contain letters, numbers, underscores and hyphens, cannot start or end with an underscore or hyphen, and can be at most 31 characters long",
+      "text": "Do not use control characters, slashes, or backslashes. The ID cannot be “.” or “..”.",
       "focused": true
     }
   },
@@ -115,8 +115,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to save command “Restart AGX”: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.",
-      "details": "Reason code: no_detail\nAPI: ssh.commands.add\nOriginal text: command_capacity\nTime: <time>"
+      "text": "Failed to save command “Restart AGX”: the device did not return a specific reason. Check Terminal → System logs for details.",
+      "details": "Reason code: no_detail\nAPI: ssh.commands.add\nOriginal message: command_capacity\nTime: <time>"
     }
   },
   "command.save.missing-command": {
@@ -127,7 +127,7 @@
     },
     "en-US": {
       "type": "field",
-      "text": "Please enter the command to run",
+      "text": "Enter the command to run.",
       "focused": true
     }
   },
@@ -139,7 +139,7 @@
     },
     "en-US": {
       "type": "field",
-      "text": "Please enter a command ID",
+      "text": "Enter a command ID.",
       "focused": true
     }
   },
@@ -151,7 +151,7 @@
     },
     "en-US": {
       "type": "field",
-      "text": "Please enter a name for the command",
+      "text": "Enter a command name.",
       "focused": true
     }
   },
@@ -163,8 +163,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of saving command “Restart AGX” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: ssh.commands.add\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm whether command “Restart AGX” was saved. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: ssh.commands.add\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "command.save.ok": {
@@ -187,7 +187,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the host list: the device did not return a specific reason. Open Terminal → System Logs to see the details of this operation.",
+      "text": "Failed to read the host list: the device did not return a specific reason. Check Terminal → System logs for details.",
       "details": null
     }
   }

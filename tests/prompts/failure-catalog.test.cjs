@@ -26,6 +26,14 @@ test('both languages have the same reasons, the same parts of each reason and th
     assert.deepEqual(flat(zh.details).map(([k]) => k).sort(), flat(en.details).map(([k]) => k).sort());
 });
 
+test('engine failures and unconfirmed results have distinct messages', () => {
+    const {engine} = failure('en-US').ops;
+    for (const [action, past] of [['stop', 'stopped'], ['pause', 'paused']]) {
+        assert.equal(engine[action].failed, 'Failed to ' + action + ' the automation engine');
+        assert.equal(engine[action].unknown, 'Could not confirm whether the automation engine ' + past);
+    }
+});
+
 test('every message follows the writing standard in both languages', () => {
     const problems = [];
     for (const lang of ['zh-CN', 'en-US']) {

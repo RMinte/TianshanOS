@@ -45,7 +45,7 @@ for (const language of ['zh-CN','en-US']) {
             const download=await downloadPromise;assert.equal(download.suggestedFilename(),'例 图+1.svg');assert.equal(await download.failure(),null);
             await page.evaluate(()=>{updateCmdIconPreview('/sdcard/missing.svg');updateRuleIconPreview('/sdcard/invalid.svg');sshCommands[selectedHostId][0].icon='/sdcard/missing.svg';refreshCommandsList();});
             await page.waitForFunction(()=>document.querySelector('#cmd-icon-preview .preview-placeholder')&&document.querySelector('#rule-icon-preview .preview-placeholder')&&!document.querySelector('#commands-list [data-command-image-note]').hidden);
-            assert.equal(await page.locator('#cmd-icon-preview').innerText(),language==='zh-CN'?'加载失败':'Load failed');
+            assert.equal(await page.locator('#cmd-icon-preview').innerText(),language==='zh-CN'?'加载失败':'Could not load the icon preview.');
             await page.waitForFunction(()=>fileUrls.created.length===fileUrls.revoked.length);
             assert.equal(await page.evaluate(()=>window.__privateFileExecuted),undefined);
         });

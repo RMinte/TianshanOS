@@ -7,8 +7,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of restarting the device is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: system.reboot\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm whether the device restarted. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: system.reboot\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "fan.setspeed.rejected": {
@@ -20,7 +20,7 @@
     "en-US": {
       "type": "error",
       "text": "Failed to set the speed of fan 0: the device rejected the request as invalid. Check what you entered and try again.",
-      "details": "Reason code: invalid_request\nAPI: fan.set\nOriginal text: Invalid fan id\nTime: <time>"
+      "details": "Reason code: invalid_request\nAPI: fan.set\nOriginal message: Invalid fan id\nTime: <time>"
     }
   },
   "file.createdir.no-answer": {
@@ -31,8 +31,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of creating the folder is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: storage.mkdir\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm whether the folder was created. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: storage.mkdir\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "file.delete.batch-mixed": {
@@ -43,7 +43,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Deletion results: 1 succeeded; 2 failed or are unconfirmed.\n/sdcard/b.txt: The result of deleting the file or folder is unconfirmed. Refresh and check the current state before repeating the operation.\n/sdcard: Failed to delete the file or folder: the root directory cannot be deleted. Delete only the files or folders inside it.",
+      "text": "Deletion results · Deleted: 1 · Failed or unconfirmed: 2\n/sdcard/b.txt: Could not confirm whether the file or folder was deleted. Refresh and check the current state before repeating the operation.\n/sdcard: Failed to delete the file or folder: the root directory cannot be deleted. Delete only the files or folders inside it.",
       "details": null
     }
   },
@@ -55,8 +55,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to delete the file or folder: the file was not found. It may have been deleted; refresh the file list.",
-      "details": "Reason code: file_not_found\nAPI: storage.delete\nOriginal text: File not found\nTime: <time>"
+      "text": "Failed to delete the file or folder: the file was not found. Refresh the file list. The file may have been deleted.",
+      "details": "Reason code: file_not_found\nAPI: storage.delete\nOriginal message: File not found\nTime: <time>"
     }
   },
   "file.mount.failed": {
@@ -67,8 +67,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to mount the SD card: the SD card could not be mounted. Make sure the card is inserted, not damaged, and uses a file system the device supports.",
-      "details": "Reason code: sd_mount_failed\nAPI: storage.mount\nOriginal text: Failed to mount SD card\nTime: <time>"
+      "text": "Failed to mount the SD card: the SD card could not be mounted. Check that the card is inserted, undamaged, and formatted with a supported file system.",
+      "details": "Reason code: sd_mount_failed\nAPI: storage.mount\nOriginal message: Failed to mount SD card\nTime: <time>"
     }
   },
   "led.brightness.device-not-found": {
@@ -79,8 +79,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to set the brightness of LED Matrix (32×32): the LED device was not found. Refresh the page, or check the device configuration.",
-      "details": "Reason code: led_device_not_found\nAPI: led.brightness\nOriginal text: Device not found\nTime: <time>"
+      "text": "Failed to set the brightness of LED matrix (32 × 32): the LED device was not found. Refresh the page, or check the device configuration.",
+      "details": "Reason code: led_device_not_found\nAPI: led.brightness\nOriginal message: Device not found\nTime: <time>"
     }
   },
   "login.locked": {
@@ -91,7 +91,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Sign-in failed: too many wrong attempts have locked this account for a while. Keep the device on and wait 5 minutes before trying again. Restarting begins a new cooldown.",
+      "text": "Failed to sign in: too many failed sign-in attempts temporarily locked this account. Leave the device on and wait 5 minutes. Restarting the device resets the timer.",
       "details": null
     }
   },
@@ -103,7 +103,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Sign-in failed: the device cannot be reached. Check the network connection between this computer and the device.",
+      "text": "Failed to sign in: the device cannot be reached. Check the network connection between this computer and the device.",
       "details": null
     }
   },
@@ -115,7 +115,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Sign-in failed: the username or password is wrong. Check them and try again.",
+      "text": "Failed to sign in: the username or password is incorrect. Check them and try again.",
       "details": null
     }
   },
@@ -127,8 +127,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to switch NAT: the device is not connected to an upstream WiFi network. Connect the device to WiFi first, then turn on NAT.",
-      "details": "Reason code: wifi_sta_not_connected\nAPI: nat.enable\nOriginal text: WiFi STA not connected\nTime: <time>"
+      "text": "Failed to change the NAT setting: the device is not connected to an upstream Wi-Fi network. Connect to a Wi-Fi network before enabling NAT.",
+      "details": "Reason code: wifi_sta_not_connected\nAPI: nat.enable\nOriginal message: WiFi STA not connected\nTime: <time>"
     }
   },
   "ota.check.server-unreachable": {
@@ -139,7 +139,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to check for updates: your browser could not reach the OTA server. Check the server address, that the server is online, and that it allows cross-origin access.",
+      "text": "Failed to check for updates: your browser could not reach the OTA server. Check the server address and availability. Confirm that it allows requests from this page.",
       "details": null
     }
   },
@@ -151,7 +151,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Could not start the upgrade from the SD card: the firmware file /sdcard/ota/TianShanOS.bin was not found on the SD card. Check the path and that the SD card is inserted.",
+      "text": "Failed to start the update from the SD card: the firmware file /sdcard/ota/TianShanOS.bin was not found on the SD card. Check the path and make sure the SD card is inserted.",
       "details": null
     }
   },
@@ -163,7 +163,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Could not start the upgrade from the SD card: there is no firmware file (.bin) in the folder /sdcard/ota. Put the firmware into this folder, or enter the path of the firmware file itself.",
+      "text": "Failed to start the update from the SD card: there is no firmware file (.bin) in the folder /sdcard/ota. Add a firmware file to this folder or enter the full file path.",
       "details": null
     }
   },
@@ -175,8 +175,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "The upgrade failed: the device reported an error during the upgrade. Click Details to see the reason the device gave.",
-      "details": "Reason code: ota_failed\nAPI: ota.proxy\nOriginal text: Not enough space\nTime: <time>"
+      "text": "Failed to complete the update: the device reported an update error. Select Details to see the device response.",
+      "details": "Reason code: ota_failed\nAPI: ota.proxy\nOriginal message: Not enough space\nTime: <time>"
     }
   },
   "ota.upload.no-answer": {
@@ -187,7 +187,7 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of the upgrade is unconfirmed. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm the update result. Refresh and check the current state before repeating the operation.",
       "details": "Reason code: result_unknown\nAPI: ota.proxy\nTime: <time>"
     }
   },
@@ -211,8 +211,8 @@
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of stopping service “automation” is unconfirmed. Refresh and check the current state before repeating the operation.",
-      "details": "Reason code: result_unknown\nAPI: service.stop\nOriginal text: Failed to fetch\nTime: <time>"
+      "text": "Could not confirm whether service “automation” stopped. Refresh and check the current state before repeating the operation.",
+      "details": "Reason code: result_unknown\nAPI: service.stop\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "system.hostname.rejected": {
@@ -223,8 +223,8 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to set the host name: the device rejected the request as invalid. Check what you entered and try again.",
-      "details": "Reason code: invalid_request\nAPI: hostname\nOriginal text: Invalid hostname\nTime: <time>"
+      "text": "Failed to set the hostname: the device rejected the request as invalid. Check what you entered and try again.",
+      "details": "Reason code: invalid_request\nAPI: hostname\nOriginal message: Invalid hostname\nTime: <time>"
     }
   },
   "wifi.scan.wrong-mode": {
@@ -235,7 +235,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to scan for WiFi networks: station mode is not on. Switch the WiFi mode to STA or AP+STA first.",
+      "text": "Failed to scan for Wi-Fi networks: Wi-Fi client mode is off. Select Wi-Fi client (STA) or Client + hotspot (STA + AP).",
       "details": null
     }
   }
