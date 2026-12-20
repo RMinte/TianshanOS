@@ -55,6 +55,7 @@ async function configurationResult(result) {
     const data = result?.data;
     if (!data?.active_version) return;
     const changedSource = data.source && automationConfigStatus && automationConfigStatus.source !== data.source;
+    if (typeof data.maintenance_locked==='boolean') maintenanceLocked=data.maintenance_locked;
     if (data.source) automationConfigStatus = data;
     if (data.saved || changedSource) { ++automationUiGeneration; automationLists.clear(); }
     renderConfigurationSummary();
@@ -69,6 +70,7 @@ function renderConfigurationSummary() {
     const problem = d.awaiting_sd_choice || noCard;
     const dot = problem ? 'warn' : (d.loaded && sd ? 'ok' : '');
     const parts = [[configText(!d.loaded ? 'notLoaded' : sd ? 'usingSd' : 'usingInternal'), false]];
+    if (maintenanceLocked) parts.push([configText('readOnly'), true]);
     if (d.paused) parts.push([configText('paused'), false]);
     if (d.awaiting_sd_choice) parts.push([configText('cardChoice'), true]);
     if (noCard) parts.push([configText('resourcesUnavailable'), true]);
@@ -189,7 +191,7 @@ function renderAutomationConfig(modal, d) {
     const backup = !d.internal_exists ? configText('noBackup') : !d.internal_valid ? configText('backupUnreadable') :
         !d.comparison_known ? configText('comparisonUnknown') : configText(d.backup_matches ? 'backupCurrent' : 'backupBehind');
     const icons = {backup: 'ri-save-line', restore_internal: 'ri-download-line', check: 'ri-refresh-line', disable: 'ri-stop-circle-line', enable: 'ri-play-line'};
-    const button = (operation, label, disabled = false) => `<button type="button" class="btn sm" data-config-operation="${operation}"${disabled ? ' disabled' : ''}>${icons[operation] ? `<svg class="i" aria-hidden="true"><use href="#${icons[operation]}"/></svg>` : ''}${configText(label)}</button>`;
+    const button = (operation, label, disabled = false) => `<button type="button" class="btn sm" data-config-operation="${operation}"${disabled || (maintenanceLocked && operation!=='check') ? ' disabled' : ''}>${icons[operation] ? `<svg class="i" aria-hidden="true"><use href="#${icons[operation]}"/></svg>` : ''}${configText(label)}</button>`;
     const operationRow = (title, note, operation, label, disabled = false) =>
         `<div class="config-operation"><div><h3>${configText(title)}</h3><p class="t-note">${configText(note)}</p></div>${button(operation, label, disabled)}</div>`;
     modal.querySelector('#automation-config-body').innerHTML =
@@ -435,7 +437,7 @@ async function refreshUserVariables() {
         recordConfigurationList('variables', result.data, variables);
         body.innerHTML = variables.length ? variables.map(variable => row(escapeHtml(variable.name),
             `<span class="mono" style="overflow-wrap:anywhere">${escapeHtml(JSON.stringify(variable.value))}</span>` +
-            icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteUserVariable', variable.name), 'dg'))).join('') : `<p class="t-note" style="padding:16px">${configText('noUserVariables')}</p>`;
+            icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteUserVariable', variable.name), 'dg', maintenanceLocked))).join('') : `<p class="t-note" style="padding:16px">${configText('noUserVariables')}</p>`;
     } catch (error) {if (current() && body.isConnected) body.innerHTML = failureNote({error, write: false});}
 }
 function deleteUserVariable(name) {
@@ -571,9 +573,25 @@ class SubscriptionManager {
 // =========================================================================
 
 document.addEventListener('DOMContentLoaded', () => {
+    if (location.hash.startsWith('#/security?')) {
+        const query = new URLSearchParams(location.hash.split('?')[1]);
+        if (query.get('reauth') === '1') {
+            query.delete('reauth');
+            api.clearAuth();
+            history.replaceState(null, '', '#/security' + (query.size ? '?' + query : ''));
+        }
+    }
     // 初始化认证 UI
     updateAuthUI();
-    validateStoredSession();
+    restoringSession = validateStoredSession();
+    const activate = () => {
+        document.getElementById('act-modal').close();
+        if (location.hash === '#/security') document.getElementById('btn-import-tslic')?.focus();
+        else router.navigate('/security');
+    };
+    document.getElementById('act-cta').onclick = activate;
+    document.getElementById('act-modal-go').onclick = activate;
+    window.addEventListener('hashchange', updateActivationLink);
 
     // 仅当 localStorage 无有效语言偏好时，才从设备 system.language 同步（不覆盖用户已有选择）
     (async function syncLanguageFromDevice() {
@@ -645,6 +663,59 @@ window.addEventListener('authExpired', () => {
     showLoginModal();
 });
 
+let restoringSession, activationSession;
+const onSecurityPage = () => location.hash.split('?')[0] === '#/security';
+
+function updateActivationLink() {
+    document.getElementById('act-cta').hidden = onSecurityPage();
+}
+
+function showActivationReminder() {
+    if (!activationSession?.prompt || !activationSession.unregistered ||
+        document.getElementById('password-change-modal')) return;
+    activationSession.prompt = false;
+    document.getElementById('act-modal').showModal();
+}
+
+function startActivationSession(freshLogin) {
+    if (!api.isLoggedIn() || !api.isAdmin()) return;
+    // Only an interactive login queues the dialog. Reloads restore just the banner.
+    activationSession = {prompt: freshLogin};
+    updateActivationLink();
+    if (!onSecurityPage()) refreshActivationBanner();
+}
+
+function refreshActivationBanner() {
+    // A failed background read must not turn into an activation notice.
+    readLicenseStatus().catch(() => {});
+}
+
+function readLicenseStatus() {
+    const session = activationSession;
+    if (!session.request) {
+        session.request = licenseRequest('status').then(data => {
+            if (session !== activationSession) return;
+            session.unregistered = data.identity.status !== 'registered';
+            const banner = document.getElementById('act-banner-wrap');
+            if (session.unregistered) banner.hidden = false;
+            banner.classList.toggle('is-hidden', !session.unregistered);
+            banner.inert = !session.unregistered;
+            if (session.unregistered) showActivationReminder();
+            else document.getElementById('act-modal').close();
+            return data;
+        }).finally(() => { session.request = null; });
+    }
+    return session.request;
+}
+
+window.addEventListener('authChanged', () => {
+    activationSession = null;
+    deviceLicense = null;
+    document.getElementById('act-banner-wrap').hidden = true;
+    document.getElementById('act-modal').close();
+    document.getElementById('password-change-modal')?.remove();
+});
+
 async function validateStoredSession() {
     if (!api.isLoggedIn()) return;
     const token = api.token;
@@ -656,6 +727,8 @@ async function validateStoredSession() {
             api.clearAuth();
             updateAuthUI();
             showLoginModal();
+        } else if (status.level === 'admin' || status.level === 'root') {
+            startActivationSession(false);
         }
     } catch (error) {
         console.debug('Stored session validation failed:', error);
@@ -699,9 +772,10 @@ function updateAuthUI() {
 }
 
 function showLoginModal() {
-    document.getElementById('login-modal').classList.remove('hidden');
-    // 聚焦用户名输入框
-    setTimeout(() => document.getElementById('username')?.focus(), 100);
+    const modal = document.getElementById('login-modal');
+    modal.classList.remove('hidden');
+    // A repeated login request must not move focus out of the password field.
+    if (!modal.contains(document.activeElement)) document.getElementById('username')?.focus();
 }
 
 function closeLoginModal() {
@@ -734,6 +808,7 @@ document.getElementById('login-form')?.addEventListener('submit', async (e) => {
                 showPasswordChangeReminder();
             }
 
+            startActivationSession(true);
             router.navigate();
             if (ws) ws.connect();
             showToast(t('login.welcomeName', { name: username }), 'success');
@@ -791,6 +866,7 @@ function showPasswordChangeReminder() {
 function closePasswordChangeModal() {
     const modal = document.getElementById('password-change-modal');
     if (modal) modal.remove();
+    showActivationReminder();
 }
 
 async function submitPasswordChange() {
@@ -1180,6 +1256,7 @@ async function loadSystemPage() {
                     <div class="card-h">
                         <span class="t-section">${t('system.title')}</span>
                         <div class="acts">
+                            <button type="button" class="btn sm hidden" id="usb-mux-esp-blocked" disabled>${t('computerNames.controller')}</button>
                             <button id="usb-mux-btn" class="btn sm" onclick="toggleUsbMux()" title="USB"><svg class="i"><use href="#ri-usb-line"/></svg><span id="usb-mux-target">-</span></button>
                             <button type="button" class="btn sm icon reveal" onclick="showShutdownSettingsModal()" aria-label="${escapeHtml(t('system.shutdownSettings'))}"><svg class="i" aria-hidden="true"><use href="#ri-shut-down-line"/></svg>${revealLbl(t('system.shutdownSettings'))}</button>
                             <button type="button" class="btn sm icon reveal dg" onclick="confirmReboot()" aria-label="${escapeHtml(t('system.reboot'))}"><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${revealLbl(t('system.reboot'))}</button>
@@ -1330,6 +1407,11 @@ async function loadSystemPage() {
         };
         const manager = subscriptionManager;
         manager.subscribe('system.dashboard', dashboardCallback, {interval: 1000});
+        const onLock = () => { if (document.getElementById('usb-mux-btn')) void refreshUsbMuxStatus(); };
+        if (api.isLoggedIn()) {
+            manager.subscribe('security.lock',onLock);
+            router.navigation?.onDispose(()=>manager.unsubscribe('security.lock',onLock));
+        }
         if (typeof router !== 'undefined') router.navigation?.onDispose(() => manager.unsubscribe('system.dashboard', dashboardCallback));
     }
 
@@ -1516,7 +1598,7 @@ function computerDisplayName(device) {
 }
 
 function usbMuxDisplayName(target) {
-    if (target === 'esp32') return 'ESP';
+    if (target === 'esp32') return t('computerNames.controller');
     if (target === 'disconnected') return t('system.usbDisconnected');
     return computerDisplayName(target);
 }
@@ -1527,6 +1609,7 @@ async function refreshUsbMuxStatus() {
         const result = await api.call('device.usb.status', null, 'GET');
         if (!pageCurrent()) return;
         if (result.code === 0 && result.data) {
+            if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
             usbMuxConfigured = result.data.configured !== false;
             usbMuxTarget = result.data.target || 'esp32';
             updateUsbMuxButton();
@@ -1542,6 +1625,7 @@ async function refreshUsbMuxStatus() {
 function updateUsbMuxButton() {
     const targetEl = document.getElementById('usb-mux-target');
     const btn = document.getElementById('usb-mux-btn');
+    document.getElementById('usb-mux-esp-blocked')?.classList.toggle('hidden', !maintenanceLocked || !usbMuxConfigured);
 
     if (!usbMuxConfigured) {
         if (targetEl) targetEl.textContent = t('common.notConfigured');
@@ -1594,17 +1678,6 @@ function applyProtectionWriteResult(result) {
         return false;
     }
     return true;
-}
-
-function updateProtectionUI(running, initialized = true) {
-    if (initialized === false) {
-        powerProtectionState.status = 'uninitialized';
-    } else if (typeof running === 'boolean') {
-        powerProtectionState.status = running ? 'on' : 'off';
-    } else {
-        powerProtectionState.status = 'unknown';
-    }
-    renderProtectionSwitchState();
 }
 
 async function runPowerWriteGate(fn) {
@@ -1723,9 +1796,8 @@ async function toggleUsbMux() {
     }
 
     // 循环切换: esp32 → agx → lpmu → esp32
-    const currentIdx = USB_MUX_TARGETS.indexOf(usbMuxTarget);
-    const nextIdx = (currentIdx + 1) % USB_MUX_TARGETS.length;
-    const newTarget = USB_MUX_TARGETS[nextIdx];
+    const targets=maintenanceLocked?USB_MUX_TARGETS.filter(t=>t!=='esp32'):USB_MUX_TARGETS;
+    const newTarget = targets[(targets.indexOf(usbMuxTarget)+1)%targets.length];
 
     try {
         showToast(t('system.usbSwitchTo', { name: usbMuxDisplayName(newTarget) }), 'info');
@@ -5432,15 +5504,6 @@ async function applyFanImport() {
     });
 }
 
-/**
- * 更新曲线预览（风扇选择变化时）
- */
-async function updateFanCurvePreview() {
-    const owner = fanCurveModalOwner;
-    if (!fanCurveModalCurrent(owner) || owner.phase === 'writing') return;
-    drawCurvePreview();
-}
-
 async function serviceAction(name, action) {
     try {
         if (action === 'restart') requireApiSuccess(await api.serviceRestart(name), 'service.restart');
@@ -5590,19 +5653,6 @@ const WIDGET_TYPES = {
         get description() { return t('dataWidget.typeLogDesc'); },
         defaultConfig: { maxLines: 15, color: '#495057', fullWidth: true }
     }
-};
-
-/**
- * 布局选项定义
- */
-const LAYOUT_OPTIONS = {
-    width: [
-        { value: 'auto', get label() { return t('runtimeRepair.automatic'); }, get desc() { return t('dataWidget.layoutAutoDesc'); } },
-        { value: 'small', get label() { return t('dataWidget.layoutSmall'); }, get desc() { return t('dataWidget.layoutSmallDesc'); } },
-        { value: 'medium', get label() { return t('dataWidget.layoutMedium'); }, get desc() { return t('dataWidget.layoutMediumDesc'); } },
-        { value: 'large', get label() { return t('dataWidget.layoutLarge'); }, get desc() { return t('dataWidget.layoutLargeDesc'); } },
-        { value: 'full', get label() { return t('dataWidget.layoutFull'); }, get desc() { return t('dataWidget.layoutFullDesc'); } }
-    ]
 };
 
 /**
@@ -6946,8 +6996,6 @@ async function deleteDataWidget(widgetId) {
 
 // ==================== 快捷操作（手动触发规则） ====================
 
-let _sshExecCircuitBreaker = { failUntil: 0, failCount: 0 };
-
 /**
  * 刷新快捷操作面板
  */
@@ -7097,6 +7145,11 @@ function serviceLampState(run) {
     return {key:run.state||'unknown',tone};
 }
 function renderServiceLamps() {
+    document.querySelectorAll('.quick-action-card:has([data-service-commands]) [data-quick-action]').forEach(button=>{
+        button.disabled=maintenanceLocked;
+    });
+    if (!serviceStartInFlight.size && currentNohupInfo?.runId)
+        document.querySelectorAll('#nohup-actions button').forEach(button=>button.disabled=maintenanceLocked);
     document.querySelectorAll('[data-service-commands]').forEach(element=>{
         const ids=[...new Set(JSON.parse(element.dataset.serviceCommands))];
         const runs=ids.map(id=>[...serviceRuns.values()].find(run=>run.current===true&&run.command_id===id));
@@ -7137,6 +7190,7 @@ function renderServiceRuns() {
         body.innerHTML=`<p class="t-note runs-intro">${serviceRunText('explanation')}</p><p class="t-note" data-runs-empty>${serviceRunText('empty')}</p><div class="runs-list" data-runs-rows></div>`;
         body._rows=new Map();
     }
+    body.querySelector('.runs-intro').textContent=serviceRunText(maintenanceLocked?'lockedHistory':'explanation');
     const runs=[...serviceRuns.values()].filter(run=>!body._filter||body._filter(run));
     body.querySelector('[data-runs-empty]').hidden=runs.length>0;
     for (const [id,row] of body._rows) if (!runs.some(run=>run.run_id===id)) {row.remove();body._rows.delete(id);}
@@ -7162,7 +7216,7 @@ function renderServiceRuns() {
         row.querySelector('[data-run-time]').textContent=run.confirmed_ms?serviceRunText('checkedAt',{seconds:Math.floor(run.confirmed_ms/1000)}):serviceRunText('unverifiedHint');
         row.querySelector('[data-run-error]').innerHTML=run.operation_reason?failureNote({token:run.operation_reason,params:{user:run.username},write:false}):'';
         const busy=serviceVerifyInFlight.has(run.run_id)||serviceStopInFlight.has(run.run_id)||['queued','executing'].includes(run.operation_phase);
-        row.querySelectorAll('[data-run-action]').forEach(button=>button.disabled=busy&&button.dataset.runAction!=='log');
+        row.querySelectorAll('[data-run-action]').forEach(button=>button.disabled=maintenanceLocked || (busy && button.dataset.runAction!=='log'));
     }
 }
 async function showQuickActionLogs(ruleId, commandIds) {
@@ -7219,6 +7273,7 @@ function refreshServiceStates() {
         try {
             const result = requireApiSuccess(await api.call('automation.services.list',{}, 'GET'),'automation.services.list');
             if (!read.current() || serviceStatusRead !== read) return;
+            if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
             const records = new Map();
             for (const run of result.data.items || []) {
                 if (versions.get(run.run_id) !== serviceStateVersions.get(run.run_id)) {
@@ -7370,7 +7425,10 @@ window.stopSystemPageTimers = function() {
  * @param {string} ruleId - 规则 ID
  */
 // Local definition availability; backend admission checks independent runs.
-function quickActionBlockReason(card) {return card.dataset.allowed === 'true' ? '' : card.dataset.block || 'rule_details_unavailable';}
+function quickActionBlockReason(card) {
+    if (maintenanceLocked && card.querySelector('[data-service-commands]')) return 'no_permission';
+    return card.dataset.allowed === 'true' ? '' : card.dataset.block || 'rule_details_unavailable';
+}
 async function triggerQuickAction(ruleId) {
     const card = document.getElementById(`quick-action-${ruleId}`);
     if (!card) {
@@ -7527,9 +7585,8 @@ async function applyTimezone() {
 //                         LED 页面
 // =========================================================================
 
-// 存储设备信息和特效列表
+// 存储设备信息
 let ledDevices = {};
-let ledEffects = [];
 
 // LED 取色：h 0–359，s 0–100，V 固定 100%（亮度由亮度条单独控制）
 function hsvToHex(h, s) {
@@ -9965,9 +10022,9 @@ function clearSelection() {
     updateSelectionUI();
 }
 
-function showOperationSummary(key, success, failures, extra = {}) {
-    const message = t(key, {success, fail: failures.length, ...extra});
-    showToast(message, failures.length ? (success ? 'warning' : 'error') : extra.invalid ? 'warning' : 'success', 7000);
+function showOperationSummary(key, success, failures) {
+    const message = t(key, {success, fail: failures.length});
+    showToast(message, failures.length ? (success ? 'warning' : 'error') : 'success', 7000);
     let panel = document.getElementById('operation-summary');
     if (!panel) {
         panel = document.createElement('div');
@@ -10305,8 +10362,6 @@ function formatFileSize(bytes) {
 // 上传相关
 let filesToUpload = [];
 let uploadGeneration = 0;
-const uploadPathVersions = new Map();
-const uploadPendingPaths = new Map();
 
 function showUploadDialog() {
     uploadGeneration++;
@@ -10377,45 +10432,26 @@ async function uploadFiles() {
     const files = [...filesToUpload];
     const items = [...list.querySelectorAll('.upload-item')];
     const failures = [];
-    let success = 0, invalid = 0;
-    // Invalidate every old entry before starting the first request.
-    for (const row of items) while (row.children.length > 3) row.children[3].remove();
-    const versions = files.map(file => {
-        const path = destination + '/' + file.name;
-        const version = {contended: false};
-        uploadPathVersions.set(path, version);
-        return version;
-    });
+    let success = 0;
     for (const [index, file] of files.entries()) {
         const path = destination + '/' + file.name;
         const row = items[index];
         const current = () => generation === uploadGeneration &&
-            document.getElementById('upload-list') === list && [...list.children].includes(row) &&
-            uploadPathVersions.get(path) === versions[index];
+            document.getElementById('upload-list') === list && [...list.children].includes(row);
         const state = row?.children[1];
         if (current() && state) state.textContent = t('files.uploading');
-        const pending = uploadPendingPaths.get(path) || new Set();
-        if (pending.size) {
-            versions[index].contended = true;
-            for (const version of pending) version.contended = true;
-        }
-        pending.add(versions[index]); uploadPendingPaths.set(path, pending);
         try {
             await api.fileUpload(path, file);
             success++;
-            if (!current()) continue;
-            if (state) state.textContent = t('promptRepair.uploaded');
+            if (current() && state) state.textContent = t('promptRepair.uploaded');
         } catch (error) {
             const message = failureText({ op: 'file.upload', error, endpoint: 'storage.upload', write: true });
             failures.push({path, message});
             if (current() && state) state.textContent = message;
-        } finally {
-            pending.delete(versions[index]);
-            if (!pending.size) uploadPendingPaths.delete(path);
         }
     }
     if (generation !== uploadGeneration) return {success, failures};
-    const summary = showOperationSummary('promptRepair.uploadSummary', success, failures, {invalid});
+    const summary = showOperationSummary('promptRepair.uploadSummary', success, failures);
     // Refresh is a separate read: its failure must never change confirmed upload results.
     if (success && pageCurrent() && document.getElementById('page-content') === page && currentFilePath === destination && document.getElementById('file-list')) {
         const refreshed = await refreshFilesPage();
@@ -10527,66 +10563,6 @@ async function deleteFile(path) {
 }
 
 // =========================================================================
-//                         配置页面
-// =========================================================================
-
-// 模块描述信息
-const CONFIG_MODULE_INFO = {
-    net: { get name() { return t('nav.network'); }, icon: 'ri-global-line', get description() { return t('configPage.moduleNetDesc'); } },
-    dhcp: { name: 'DHCP', icon: 'ri-router-line', get description() { return t('configPage.moduleDhcpDesc'); } },
-    wifi: { name: 'WiFi', icon: 'ri-wifi-line', get description() { return t('configPage.moduleWifiDesc'); } },
-    led: { name: 'LED', icon: 'ri-lightbulb-line', get description() { return t('configPage.moduleLedDesc'); } },
-    fan: { get name() { return t('automation.fan'); }, icon: 'ri-tornado-line', get description() { return t('configPage.moduleFanDesc'); } },
-    device: { get name() { return t('common.devices'); }, icon: 'ri-computer-line', get description() { return t('configPage.moduleDeviceDesc'); } },
-    system: { get name() { return t('nav.system'); }, icon: 'ri-settings-line', get description() { return t('configPage.moduleSystemDesc'); } }
-};
-
-// 配置项的用户友好描述
-const CONFIG_KEY_LABELS = {
-    // net
-    'eth.enabled': { get label() { return t('configPage.ethEnabled'); }, type: 'bool' },
-    'eth.dhcp': { get label() { return t('network.dhcpClients'); }, type: 'bool' },
-    'eth.ip': { get label() { return t('system.ipAddress'); }, type: 'ip' },
-    'eth.netmask': { get label() { return t('network.subnetMask'); }, type: 'ip' },
-    'eth.gateway': { get label() { return t('network.gateway'); }, type: 'ip' },
-    'hostname': { get label() { return t('network.hostname'); }, type: 'string' },
-    // dhcp
-    'enabled': { get label() { return t('common.enable'); }, type: 'bool' },
-    'start_ip': { get label() { return t('configPage.startIp'); }, type: 'ip' },
-    'end_ip': { get label() { return t('configPage.endIp'); }, type: 'ip' },
-    'lease_time': { get label() { return t('configPage.leaseTime'); }, type: 'number' },
-    // wifi
-    'mode': { get label() { return t('network.mode'); }, type: 'select', options: ['off', 'ap', 'sta', 'apsta'] },
-    'ap.ssid': { label: 'AP SSID', type: 'string' },
-    'ap.password': { get label() { return t('configPage.apPassword'); }, type: 'password' },
-    'ap.channel': { get label() { return t('configPage.apChannel'); }, type: 'number', min: 1, max: 13 },
-    'ap.max_conn': { get label() { return t('network.maxConnections'); }, type: 'number', min: 1, max: 10 },
-    'ap.hidden': { get label() { return t('networkPage.hideSSID'); }, type: 'bool' },
-    // led
-    'brightness': { get label() { return t('led.brightness'); }, type: 'number', min: 0, max: 255 },
-    'effect_speed': { get label() { return t('configPage.effectSpeed'); }, type: 'number', min: 1, max: 100 },
-    'power_on_effect': { get label() { return t('configPage.powerOnEffect'); }, type: 'string' },
-    'idle_effect': { get label() { return t('configPage.idleEffect'); }, type: 'string' },
-    // fan
-    'min_duty': { get label() { return t('configPage.minDuty'); }, type: 'number', min: 0, max: 100 },
-    'max_duty': { get label() { return t('configPage.maxDuty'); }, type: 'number', min: 0, max: 100 },
-    'target_temp': { get label() { return t('configPage.targetTemp'); }, type: 'number', min: 20, max: 80 },
-    // device
-    'agx.auto_power_on': { get label() { return t('configPage.agxAutoPowerOn'); }, type: 'bool' },
-    'agx.power_on_delay': { get label() { return t('configPage.powerOnDelay'); }, type: 'number' },
-    'agx.force_off_timeout': { get label() { return t('configPage.forceOffTimeout'); }, type: 'number' },
-    'monitor.enabled': { get label() { return t('configPage.monitorEnabled'); }, type: 'bool' },
-    'monitor.interval': { get label() { return t('configPage.monitorInterval'); }, type: 'number' },
-    // system
-    'timezone': { get label() { return t('common.timezone'); }, type: 'string' },
-    'log_level': { get label() { return t('configPage.logLevel'); }, type: 'select', options: ['none', 'error', 'warn', 'info', 'debug', 'verbose'] },
-    'console.enabled': { get label() { return t('configPage.consoleEnabled'); }, type: 'bool' },
-    'console.baudrate': { get label() { return t('configPage.baudrate'); }, type: 'select', options: [9600, 115200, 460800, 921600] },
-    'webui.enabled': { get label() { return t('configPage.webuiEnabled'); }, type: 'bool' },
-    'webui.port': { get label() { return t('configPage.webuiPort'); }, type: 'number', min: 1, max: 65535 }
-};
-
-// =========================================================================
 //                         指令页面
 // =========================================================================
 
@@ -10607,6 +10583,7 @@ async function loadSshCommands() {
         const result = await api.call('ssh.commands.list', {}, 'GET');
         if (!pageCurrent()) return;
         if (result && result.data && result.data.commands) {
+            if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
             recordConfigurationList('commands', result.data, result.data.commands);
             // 按 host_id 组织
             sshCommands = {};
@@ -10773,7 +10750,7 @@ async function loadCommandsPage() {
                     <span class="btn-group sm">
                         <button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button>
                     </span>
-                    <button class="btn sm" onclick="showAddCommandModal()"><svg class="i"><use href="#ri-add-line"/></svg><span data-i18n="ssh.newCommand">${t('ssh.newCommand')}</span></button>
+                    <button class="btn sm" ${maintenanceLocked ? "disabled" : ""} onclick="showAddCommandModal()"><svg class="i"><use href="#ri-add-line"/></svg><span data-i18n="ssh.newCommand">${t('ssh.newCommand')}</span></button>
                 </div>
             </div>
             <div id="host-selector" class="host-selector">
@@ -11055,10 +11032,10 @@ function refreshCommandsList() {
         const serviceActions = cmd.nohup ? icoBtn('ri-server-line',serviceRunText('title'),'showServiceRuns()') : '';
         const varBtn = cmd.varName ? `<button class="btn icon sm cmd-variables" data-variable="${escapeHtml(cmd.varName)}" title="${escapeHtml(t('promptRepair.viewVariables', {name: cmd.varName}))}" aria-label="${escapeHtml(t('promptRepair.viewVariables', {name: cmd.varName}))}"><svg class="i"><use href="#ri-bar-chart-line"/></svg></button>` : '';
         const runTitle = isOrphan ? t('ssh.hostNotExistCannotExec') : cmd.enabled === false ? t('common.disabled') : t('common.run');
-        const runBtn = `<button class="btn icon sm btn-exec" onclick="executeCommand(${idx})" title="${runTitle}" aria-label="${runTitle}" ${isOrphan || cmd.enabled === false ? 'disabled' : ''}><svg class="i"><use href="#ri-play-line"/></svg></button>`;
+        const runBtn = `<button class="btn icon sm btn-exec" onclick="executeCommand(${idx})" title="${runTitle}" aria-label="${runTitle}" ${maintenanceLocked || isOrphan || cmd.enabled === false ? 'disabled' : ''}><svg class="i"><use href="#ri-play-line"/></svg></button>`;
         const execBtns = [runBtn, serviceActions, varBtn].filter(Boolean);
         const execGroupHtml = execBtns.length > 1 ? `<span class="btn-group sm">${execBtns.join('')}</span>` : execBtns.join('');
-        const mgmtGroupHtml = `<span class="btn-group sm">${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`)}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg')}</span>`;
+        const mgmtGroupHtml = `<span class="btn-group sm">${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`, "", maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg', maintenanceLocked)}</span>`;
         const cleanCmd = String(cmd.command || '').trim();
         
         return `
@@ -11765,7 +11742,7 @@ async function executeManagedService(cmd, resultPre, host) {
         if (ownsExecDisplay(owner)) resultPre.textContent += '\n'+failureText({op:'service.start',params:{name:cmd.name,user:owner.user || ''},error,endpoint:'ssh.services.start',write:true});
     } finally {
         serviceStartInFlight.delete(key);
-        if(ownsExecDisplay(owner)&&currentNohupInfo.runId)controls.forEach(button=>button.disabled=false);
+        if(ownsExecDisplay(owner)&&currentNohupInfo.runId)controls.forEach(button=>button.disabled=maintenanceLocked);
     }
 }
 
@@ -11875,6 +11852,7 @@ async function cancelExecution() {
 
 /* 处理 SSH Exec WebSocket 消息 */
 function sshTerminalResult(msg) {
+    if (msg.status === 'failed' && msg.error === 'maintenance_locked') return {key:'sshMaintenanceLocked',type:'error'};
     if (msg.conditions_complete === false) return {key:'sshConditionsUnknown',type:'warning'};
     if (msg.execution_status === 'unknown') return {key:'sshExecutionUnknown',type:'warning'};
     const known = ['success', 'match_success', 'failed', 'match_failed', 'timeout', 'cancelled'];
@@ -11980,7 +11958,9 @@ function handleSshExecMessage(msg) {
         case 'ssh_exec_done':
             if (msg.session_id === owner.sessionId) {
                 resultPre.textContent += t('promptRepair.sshEnd');
-                resultPre.textContent += t('promptRepair.exitCode', {code: msg.exit_code ?? '?'});
+                if (Number.isInteger(msg.exit_code) && msg.exit_code >= 0) {
+                    resultPre.textContent += t('promptRepair.exitCode', {code: msg.exit_code});
+                }
                 
                 // 显示模式匹配结果
                 if (msg.status) {
@@ -12148,7 +12128,7 @@ async function submitRootPasswordSet() {
     errorEl.textContent = '';
 
     if (newPwd !== confirmPwd) {
-        errorEl.textContent = typeof t === 'function' ? t('securityPage.rootPasswordMismatch') : '两次输入的 root 新密码不一致';
+        errorEl.textContent = t('securityPage.rootPasswordMismatch');
         errorEl.classList.remove('hidden');
         return;
     }
@@ -12189,7 +12169,7 @@ async function submitAdminPasswordSet() {
     errorEl.textContent = '';
 
     if (newPwd !== confirmPwd) {
-        errorEl.textContent = typeof t === 'function' ? t('securityPage.adminPasswordMismatch') : '两次输入的 admin 新密码不一致';
+        errorEl.textContent = t('securityPage.adminPasswordMismatch');
         errorEl.classList.remove('hidden');
         return;
     }
@@ -12252,6 +12232,585 @@ function toggleAccountPasswordVisibility(inputId, button) {
     button.setAttribute('aria-label', label);
 }
 
+const securityHosts = ['jetson', 'n305'];
+const hostLabel = host => computerDisplayName(host === 'jetson' ? 'agx' : 'lpmu');
+const secText = (id, params) => t('protection.' + id, params);
+const secIcon = id => `<svg class="i" aria-hidden="true"><use href="#ri-${id}-line"/></svg>`;
+const secDot = (text, cls = '') => `<span class="dl-dot-label ${cls}">${text}</span>`;
+const secNote = (text, cls = 'info') => `<div class="sec-inline-note ${cls}">${secIcon(cls === 'info' ? 'information' : 'alert')}<div>${text}</div></div>`;
+let securityView;
+function syncHostSummary() {
+    if (securityView && activeSecurity(securityView)) drawSsh(securityView);
+}
+let securityOp = false;
+let maintenanceLocked = false;
+const activeSecurity = v => securityView === v && v.page.isConnected && api.token === v.token;
+const vaultProducts = {
+    jetson: {id:'vault.agx.1', flag:'vault_agx_active', label:'vaultInference', resume:'inference'},
+    n305: {id:'vault.lpmu.1', flag:'vault_lpmu_active', label:'vaultApplication', resume:'application'}
+};
+const vaultGranted = host => deviceLicense?.[vaultProducts[host].flag] === true;
+const grantedHosts = () => securityHosts.filter(vaultGranted);
+const agentReady = s => s?.ready === true && s.tpm_or_hw_available === true;
+
+async function secRequest(path, body) {
+    const session=api.token;
+    const response = await fetch('/api/v1/' + path, {
+        headers: {Authorization: 'Bearer ' + api.token, 'Content-Type': 'application/octet-stream'},
+        cache: 'no-store', redirect: 'error', method: body === undefined ? 'GET' : 'POST', body,
+        signal: body===undefined ? globalThis.AbortSignal?.timeout?.(12000) : undefined
+    });
+    if (response.status===401 && session && api.token===session) {
+        api.clearAuth();
+        showLoginModal();
+    }
+    const result = await response.json().catch(()=>null);
+    if (!response.ok || !result || (result.code !== undefined && result.code !== 0)) {
+        throw new ApiOperationError(result || {}, path, {httpStatus:response.status});
+    }
+    return result.data ?? result;
+}
+
+function securityReadProblem(error) {
+    if (error?.httpStatus===404 || error?.httpStatus===405) return 'unsupported';
+    if (error?.httpStatus===403) return 'restricted';
+    return 'unavailable';
+}
+
+const lockErrors = {
+    lock_save_failed: 'lockNotSaved',
+    usb_read_failed: 'lockUsbRead',
+    usb_switch_failed: 'lockUsbSwitch'
+};
+
+function securityFailure(error, operation, fallback, host) {
+    const reason=error?.rawMessage;
+    const status=error?.httpStatus;
+    const params=host ? {host:hostLabel(host)} : {};
+    params.action=secText(operation,params);
+    let message=fallback;
+    if (status===401) message='expired';
+    else if (reason==='license_required') message='hostLicense';
+    else if (reason==='https_required') message='secureFirst';
+    else if (reason==='invalid_host') message='invalidHost';
+    else if (Object.hasOwn(lockErrors,reason)) message=lockErrors[reason];
+    else if (reason==='lock_update_failed') message=host?'lockFirst':'lockSave';
+    else if (reason==='storage_failed') message='certSave';
+    else if (reason==='no_memory') message='limited';
+    else if (reason==='certificate_key_type') message='certKeyType';
+    else if (reason==='certificate_usage') message='certUsage';
+    else if (reason==='invalid_certificate') message=operation==='uploadAction'?'certInvalid':'certGenerate';
+    else if (status===403) {
+        if (operation==='unlockAction' && api.isRoot() && reason==='no_permission') message='wrong';
+        else message=['turnOn','turnOff','renewAction','uploadAction','lockAction','unlockAction','encryptAction','deliverAction'].includes(operation)?'rootOnly':'denied';
+    }
+    else if (status===404 || status===405) message='unsupportedAction';
+    else if (reason==='busy' || status===409 || status===429) message='busy';
+    return secText(message,params);
+}
+
+function licenseFeatureLabel(feature) {
+    const product=Object.values(vaultProducts).find(p=>p.id===feature.id);
+    if (product) return secText(product.label);
+    if (feature.id==='tti.1') return secText('ttiOne');
+    if (feature.id==='tti.2') return secText('ttiTwo');
+    return feature.name && feature.name!==feature.id && !/^(vault|tti)\./i.test(feature.name) ? feature.name : secText('feature');
+}
+
+function secDialog(html, focus) {
+    const modal = document.createElement('div');
+    modal.className = 'modal show';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.innerHTML = html;
+    document.body.appendChild(modal);
+    modal.querySelector(focus || 'button')?.focus();
+    return modal;
+}
+
+function secSummary(title, note, badge) {
+    return `<summary class="account-security-summary"><span class="account-security-label">
+        <span class="t-section">${secText(title)}</span><span class="t-note">${secText(note)}</span>
+        </span><span class="sec-summary-right">${badge}<span class="account-security-chevron" aria-hidden="true"></span></span></summary>`;
+}
+function secSwitch(id, on, label, disabled = false) {
+    return `<button type="button" class="switch ${on ? (id==='sw-admin-lock' ? 'on lock-on' : 'on') : ''}" id="${id}" role="switch" aria-checked="${on}" aria-label="${secText(label)}" ${disabled ? 'disabled' : ''}></button>`;
+}
+
+function canDeliver(v, targets) {
+    return api.isRoot() && v.lockKnown && (!maintenanceLocked || v.lockComplete) && targets.length>0 &&
+        targets.every(h=>vaultGranted(h) && agentReady(v.hosts[h]) && !v.uncertain.has(h)) &&
+        targets.some(h=>v.hosts[h].encrypted);
+}
+
+function drawVault(v) {
+    if (!activeSecurity(v)) return;
+    const box=v.page.querySelector('#sec-vault');
+    const targets=grantedHosts();
+    const records=targets.map(h=>v.hosts[h]);
+    const count=records.filter(s=>s?.encrypted).length;
+    const checking=records.some(s=>s===undefined);
+    const locked=v.lockKnown && maintenanceLocked && v.lockComplete && targets.length>0;
+    const delivered=locked && records.every(s=>s?.ssh_restricted===true);
+    const partial=locked && !delivered && !securityOp && !checking && records.some(s=>s?.ssh_restricted);
+    const pending=h=>deviceLicense?.features?.some(f=>f.id===vaultProducts[h].id && f.state==='pending_os_upgrade');
+    let html='';
+    if (deviceLicense) {
+        const notices=targets.map(host=>{
+            const state=v.hosts[host];
+            if (v.uncertain.has(host)) return secText(state?.encrypted?'missingKey':'uncertain',{host:hostLabel(host)});
+            if (state===undefined || agentReady(state)) return '';
+            return state?.problem || secText(state?.ready?'noHardware':'missing',{host:hostLabel(host)});
+        }).filter(Boolean);
+        if (partial) {
+            const complete=targets.find(h=>v.hosts[h]?.ssh_restricted);
+            const other=targets.find(h=>h!==complete);
+            notices.unshift(secText('deliveryProgress',{host:hostLabel(complete)})+' '+
+                secText(v.hosts[other]?.ssh_restricted===false?'deliveryPending':'partial',{host:hostLabel(other)}));
+        }
+        if (notices.length) html=secNote(notices.map(escapeHtml).join('<br>'),'warn');
+        html+='<div class="sec-vault-grid">'+securityHosts.map(host=>{
+            const s=v.hosts[host], inference=host==='jetson';
+            const enabled=vaultGranted(host), ok=enabled && agentReady(s);
+            let state, kind='', body='';
+            if (!enabled) {
+                state=pending(host)?'upgrade':'notGranted';
+                if (!pending(host)) {
+                    const label=t('securityPage.dlImportBtn');
+                    body=`<div class="sec-vault-tile-f"><button class="btn sm" data-go-license aria-label="${hostLabel(host)} · ${label}">${label}</button></div>`;
+                }
+            } else {
+                state=s===undefined?'check':!ok?'na':s.encrypted?'encrypted':'plain';
+                kind=s===undefined?'':!ok?'warn':s.encrypted?'ok':'';
+                body=`<div class="kv-grid k2">${kvRow(secText('encryptionMethod'),'LUKS AES-256')}
+                    ${kvRow(secText('binding'),ok?secText(inference?'hardwareBound':'tpmBound'):'—')}</div>
+                    <div class="sec-vault-tile-f"><span class="tag ok">${secText('granted')}</span>
+                    ${ok && !s.encrypted && api.isRoot()?`<button class="btn sm" id="btn-enc-${host}" ${securityOp || v.uncertain.has(host)?'disabled':''}>${secIcon('lock')}${secText('enable')}</button>`:''}</div>`;
+            }
+            return `<div class="sec-vault-tile${enabled?'':' unlicensed'}"><div class="sec-vault-tile-h">
+                <span class="sec-vault-tile-t">${secIcon(inference?'cpu':'computer')}${hostLabel(host)}</span>
+                ${secDot(secText(state),kind)}</div>${body}</div>`;
+        }).join('')+'</div>';
+        if (count && !delivered && api.isRoot()) html+=`<hr class="sep"><div class="acts wrap">
+            <button class="btn primary" id="btn-delivery-lock" ${securityOp || !canDeliver(v,targets)?'disabled':''}>${secIcon('shield-keyhole')}${secText('deliver')}</button></div>`;
+    }
+    const badge=count && delivered ? `<span class="tag ok">${secIcon('check')}${secText('delivered')}</span>` : '';
+    box.innerHTML=`<div class="dl-head"><span class="t-section">${secText('vault')}</span>${badge}
+        <span class="t-note">${secText('vaultNote')}</span></div>${html}`;
+    box.querySelectorAll('[data-go-license]').forEach(link=>link.onclick=showLicenseImportModal);
+    for (const host of targets) box.querySelector('#btn-enc-'+host)?.addEventListener('click',()=>vaultOperation(v,host));
+    box.querySelector('#btn-delivery-lock')?.addEventListener('click',()=>vaultOperation(v,null));
+}
+
+async function probeVault(v) {
+    if (!activeSecurity(v) || v.probing || securityOp || !deviceLicense) return;
+    v.probing = true;
+    try {
+        for (const host of grantedHosts()) {
+            if (!activeSecurity(v) || securityOp || !vaultGranted(host)) break;
+            let s;
+            try {
+                s=await secRequest('vault/status?host='+host);
+                if (['ready','tpm_or_hw_available','encrypted','ssh_restricted'].some(k=>typeof s[k]!=='boolean')) {
+                    throw new Error('status');
+                }
+            } catch (error) {
+                s={problem:securityFailure(error,'readAction','readFailed',host)};
+            }
+            if (!activeSecurity(v) || !vaultGranted(host)) continue;
+            if (JSON.stringify(v.hosts[host]) !== JSON.stringify(s)) {
+                v.hosts[host] = s;
+                drawVault(v);
+            }
+        }
+    } finally { v.probing = false; }
+}
+
+// A confirmed host write can outlive the status row. The next probe owns absent rows.
+function updateVaultHost(v,host,change) {
+    const row=v.hosts[host];
+    if (row) Object.assign(row,change);
+}
+
+async function vaultOperation(v, host) {
+    if (!activeSecurity(v) || !api.isRoot() || securityOp) return;
+    const targets=grantedHosts();
+    if (host ? !targets.includes(host) || v.uncertain.has(host) : !canDeliver(v,targets)) return;
+    if (v.tlsProblem && location.protocol!=='https:') {
+        const message=v.tlsProblem==='unavailable'?'secureRetry':v.tlsProblem;
+        return showToast(secText(message),'error');
+    }
+    if (location.protocol !== 'https:') return httpsGuide(v, host || 'delivery');
+    const session=activationSession;
+    const sameSession=()=>session===activationSession && api.isRoot();
+    const {model_no,sn}=deviceLicense.identity;
+    const leave=e=>{if(sameSession()){e.preventDefault();e.returnValue='';}};
+    securityOp = true;
+    let target=host, confirmed='';
+    try {
+        drawVault(v);
+        while (v.probing) await new Promise(resolve=>setTimeout(resolve,50));
+        if (!activeSecurity(v)) return;
+        if (host) {
+            if (!vaultGranted(host) || !agentReady(v.hosts[host]) || v.hosts[host].encrypted) return;
+            window.addEventListener('beforeunload',leave);
+            const response = await secRequest('vault/enable?host='+host,'');
+            if (!sameSession()) return;
+            if (!response.recovery_key || typeof response.recovery_key !== 'string') throw new Error('missing');
+            // Deliver before reading or redrawing any page-owned state.
+            await recoveryDialog(host,response,{model_no,sn});
+            if (sameSession() && activeSecurity(securityView)) updateVaultHost(securityView,host,{encrypted:true});
+        } else {
+            if (!canDeliver(v,targets)) return;
+            for (target of targets) {
+                if (!activeSecurity(v) || !api.isRoot() || !vaultGranted(target)) return;
+                if (maintenanceLocked && v.hosts[target]?.ssh_restricted) { confirmed=target; continue; }
+                const result=await secRequest('vault/lockdown?host='+target,'');
+                if (!sameSession()) return;
+                if (result.ssh_restricted !== true) throw new Error('lock');
+                confirmed=target;
+                updateVaultHost(v,target,{ssh_restricted:true});
+            }
+        }
+    } catch (error) {
+        if (!activeSecurity(v)) return;
+        const uncertain=!error?.httpStatus || error.httpStatus>=500 || error.httpStatus===408 || error.httpStatus<400;
+        if (host && uncertain && error?.rawMessage!=='busy') v.uncertain.add(host);
+        const completed=confirmed ? secText('deliveryProgress',{host:hostLabel(confirmed)})+' ' : '';
+        showToast(completed+securityFailure(error,host?'encryptAction':'deliverAction',host?'uncertain':'partial',target),'error');
+    } finally {
+        window.removeEventListener('beforeunload',leave);
+        securityOp=false;
+        const view=securityView;
+        if (sameSession() && activeSecurity(view)) {
+            await readLock(view);
+            if (activeSecurity(view)) { drawVault(view); void probeVault(view); }
+        }
+    }
+}
+
+function recoveryDialog(host, response, identity) {
+    let key=response.recovery_key;
+    delete response.recovery_key;
+    const label=hostLabel(host);
+    const txt=id=>secText(id,{host:label});
+    const name=secText('cardFile',{host:label.replaceAll(' ','-')});
+    return new Promise(resolve=>{
+        const modal=secDialog(sheet(540,txt('recovery'),`
+            <div class="t-note">${txt('disclaimer')}</div>
+            <div class="rk-box"><span id="rk-value"></span><button class="btn sm" id="rk-copy">${secIcon('file-copy')}${txt('copy')}</button></div>
+            <div class="acts wrap"><button class="btn sm" id="rk-dl">${secIcon('download')}${txt('download')}</button>
+                <span class="t-note">${txt('offline')}</span></div>
+            <label class="ack-row"><input id="rk-ack" type="checkbox"><span>${txt('ack')}</span></label>`,
+            `<div class="lg-slide is-disabled" id="rk-slide" aria-disabled="true"><div class="lg-slide-fill"></div>
+            <span class="lg-slide-label">${txt('slide')}</span><div class="lg-slide-thumb" role="slider" tabindex="-1" aria-label="${txt('slide')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" stroke="currentColor" fill="none" stroke-width="2"/></svg></div></div>`));
+        modal.id='recovery-dialog';
+        const behind = [...document.body.children].filter(el => el !== modal && !el.inert && !el.matches('script,style'));
+        behind.forEach(el => el.inert=true);
+        const el=id=>modal.querySelector('#rk-'+id);
+        const badge=document.createElement('span');
+        badge.className='tag warn';badge.textContent=txt('once');modal.querySelector('.sh').append(badge);
+        el('value').textContent=key;
+        el('copy').onclick=async()=>{
+            try {await navigator.clipboard.writeText(key);showToast(txt('copied'),'success');}
+            catch {showToast(txt('copyError'),'error');}
+        };
+        el('dl').onclick=()=>{
+            const text=[txt('cardTitle'),txt('cardHost')+' · '+label,
+                identity.model_no && t('securityPage.dlFieldModel')+' · '+identity.model_no,
+                identity.sn && t('securityPage.dlFieldSn')+' · '+identity.sn,
+                txt('cardDate')+' · '+new Date().toISOString().slice(0,10),txt('cardKey'),key].filter(Boolean).join('\n');
+            const a=document.createElement('a');a.download=name;
+            a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
+            a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+        };
+        const ack=el('ack'),slide=el('slide'),thumb=slide.querySelector('.lg-slide-thumb');
+        const guard=e=>{
+            if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation();}
+            if(e.key==='Tab'){
+                const first=el('copy'),last=ack.checked?thumb:ack;
+                if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}
+                else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}
+            }
+        };
+        window.addEventListener('keydown',guard,true);
+        ack.onchange=()=>{
+            slide.classList.toggle('is-disabled',!ack.checked);
+            slide.setAttribute('aria-disabled',String(!ack.checked));
+            thumb.tabIndex=ack.checked?0:-1;
+        };
+        const finish=()=>{
+            key='';el('value').textContent='';
+            window.removeEventListener('keydown',guard,true);
+            window.removeEventListener('authChanged',finish);
+            modal.replaceChildren();modal.remove();
+            behind.forEach(el=>el.inert=false);
+            resolve();
+        };
+        window.addEventListener('authChanged',finish);
+        bindSlideToConfirm(slide,()=>{if(ack.checked)finish();});
+    });
+}
+
+async function httpsGuide(v, resume) {
+    const yes = await confirmSheet({width:480,title:secText('guide'),bodyHtml:
+        secNote(secText(resume==='custom'?'certGuide':resume==='delivery'?'deliveryGuide':'guideBody',
+            {host:hostLabel(resume)}),'warn') +
+        grp(row(secText('source'),`<span class="tag accent">${secText('self')}</span>`),'margin-top:12px'),
+        primary:secText('proceed'), secondary:secText('later')});
+    if (yes && activeSecurity(v)) await changeTransport(v,'self',resume);
+}
+
+async function changeTransport(v, body, resume='') {
+    if (!activeSecurity(v) || !api.isRoot() || v.switching || securityOp) return;
+    v.switching=true;
+    try {
+        const {target_scheme,target_port}=await secRequest('security/https',body);
+        if (!target_scheme || !target_port) return showToast(secText('switchManual'),'info');
+        const url=new URL(location.href);
+        url.protocol=target_scheme+':';
+        url.port=String(target_port);
+        url.hash='/security?'+new URLSearchParams({
+            ...(url.origin !== location.origin ? {reauth:'1'} : {}),
+            ...(resume ? {resume:vaultProducts[resume]?.resume || resume} : {})
+        });
+        // Only the UI destination crosses origins. Never transfer the token or
+        // trigger a potentially irreversible operation from a URL.
+        if (url.origin !== location.origin) api.clearAuth();
+        setTimeout(()=>{ if (url.href===location.href) location.reload(); else location.replace(url.href); },1200);
+    } catch (error) {
+        v.switching=false;
+        const action=body==='off'?'turnOff':body==='self'?'turnOn':body==='renew'?'renewAction':'uploadAction';
+        if (activeSecurity(v)) showToast(securityFailure(error,action,'tlsUnknown'),'error');
+    }
+}
+
+function drawHttps(v) {
+    if (!activeSecurity(v)) return;
+    const card=v.page.querySelector('#sec-https');
+    const enabled=location.protocol==='https:', custom=v.source==='custom';
+    if (!v.tls) {
+        const issue=v.tlsProblem;
+        const retry=issue==='unavailable';
+        card.innerHTML=secSummary('https','httpsNote',secDot(secText(issue||'check'),retry?'warn':''))+
+            `<div class="sec-group-body"><div class="sec-stack">${grp(row(secText('switchHttps'),
+                retry ? `<button class="btn sm" id="retry-https">${secText('retry')}</button>` :
+                secSwitch('sw-https',false,'switchHttps',true),retry?secText('secureRetry'):''))}</div></div>`;
+        card.querySelector('#retry-https')?.addEventListener('click',()=>readHttps(v));
+        return;
+    }
+    const summary = enabled ? secText('enabled')+' · '+secText(v.tls.source==='custom'?'custom':'self') : 'HTTP';
+    const seg = ['self','custom'].map(id=>`<button type="button" data-src="${id}" aria-pressed="${id===v.source}" class="${id===v.source?'on':''}">${secText(id)}</button>`).join('');
+    const fileBox=(key,label,button,accept)=>`<div class="sec-upload-box"><div>
+        <div>${secText(label)}</div><div class="t-note mono">${escapeHtml(v[key]?.name || t('common.noFileSelected'))}</div>
+        </div><input hidden type="file" accept="${accept}" id="file-${key}">
+        <button class="btn sm" id="btn-up-${key}">${secText(button)}</button></div>`;
+    const files=fileBox('crt','certFile','pickCert','.crt,.pem')+fileBox('key','keyFile','pickKey','.key,.pem');
+    const own=enabled && v.tls?.source==='self';
+    card.innerHTML = secSummary('https','httpsNote',secDot(summary,enabled?'ok':'')) +
+        `<div class="sec-group-body"><div class="sec-stack">${grp(
+            row(secText('switchHttps'),`<span class="state ${enabled?'ok':''}">${secText(enabled?'enabled':'disabled')}</span>`+
+                secSwitch('sw-https',enabled,'switchHttps',!v.tls || v.tls.busy))+
+            row(secText('source'),`<div class="seg">${seg}</div>`)+
+            (custom ? `<div class="sec-upload-grid">${files}</div>` :
+                row(secText('self'),`<span class="mono t-label">${own ? escapeHtml(location.hostname+' · '+v.tls.expiry) : secText('noCert')}</span>
+                ${enabled?`<button class="btn sm" id="btn-regen-https">${secIcon('refresh')}${secText('renew')}</button>`:''}`)))}
+            ${custom ? (v.crt && v.key ? `<div class="acts"><button id="apply-cert" class="btn sm">${secText('certApply')}</button></div>` : '') : secNote(secText('warn'))}
+            </div></div>`;
+    if (v.tls.recovered) card.querySelector('.sec-stack').insertAdjacentHTML('afterbegin',secNote(secText('repaired'),'warn'));
+    if (!api.isRoot()) {
+        card.querySelectorAll('button,input').forEach(control=>control.disabled=true);
+        return;
+    }
+    card.querySelector('#sw-https').onclick=()=>enabled ? changeTransport(v,'off') :
+        custom ? httpsGuide(v,'custom') : changeTransport(v,'self');
+    card.querySelector('#btn-regen-https')?.addEventListener('click',()=>changeTransport(v,'renew'));
+    card.querySelectorAll('[data-src]').forEach(b=>b.onclick=()=>{
+        v.source=b.dataset.src;v.crt=v.key=null;drawHttps(v);
+    });
+    for (const id of ['crt','key']) {
+        const input=card.querySelector('#file-'+id);
+        if (!input) continue;
+        card.querySelector('#btn-up-'+id).onclick=()=>enabled ? input.click() : httpsGuide(v,'custom');
+        input.onchange=()=>{v[id]=input.files[0];drawHttps(v);};
+    }
+    card.querySelector('#apply-cert')?.addEventListener('click',()=>{
+        if (!enabled) return httpsGuide(v,'custom');
+        const issue=!v.crt?.size?'certEmpty':!v.key?.size?'keyEmpty':
+            v.crt.size>=8192?'certSize':v.key.size>=4096?'keySize':null;
+        if (issue) return showToast(secText(issue),'error');
+        const body=new Blob([v.crt,new Uint8Array([0]),v.key]);
+        v.crt=v.key=null;drawHttps(v);
+        void changeTransport(v,body);
+    });
+}
+
+function securityPopup(v, width, title, body, foot) {
+    const modal=secDialog(sheet(width,title,body,foot,"this.closest('.modal').remove()"));
+    router.navigation?.onDispose(() => modal.remove());
+    modal.onclick=e=>{if (e.target===modal || e.target.closest('[data-close]')) modal.remove();};
+    modal.onkeydown=e=>{if(e.key==='Escape'){e.stopPropagation();modal.remove();}};
+    return modal;
+}
+function applyLock(v,state) {
+    const complete=state.locked && state.complete===true;
+    const issue=state.locked && !complete ? lockErrors[state.reason] || 'lockRetry' : null;
+    const changed=!v.lockKnown || maintenanceLocked!==state.locked || v.lockComplete!==complete || v.lockIssue!==issue;
+    v.lockComplete=complete;
+    maintenanceLocked=state.locked;
+    v.lockKnown=true;
+    v.lockProblem=null;
+    v.lockIssue=issue;
+    if(changed){drawSsh(v);drawVault(v);}
+}
+
+async function setLock(v, password) {
+    if (!api.isRoot() || !v.lockKnown || v.lockPending || securityOp || !activeSecurity(v)) return false;
+    v.lockPending=true;
+    v.readingLock=null;
+    try {
+        const state=await secRequest('security/lock',password===undefined?'lock':'unlock:'+password);
+        if (!activeSecurity(v)) return false;
+        if (state.locked!==(password===undefined)) throw new Error('state');
+        applyLock(v,state);
+        return true;
+    } catch (error) {
+        if (activeSecurity(v)) {
+            showToast(securityFailure(error,password===undefined?'lockAction':'unlockAction','lockUnknown'),'error');
+            v.lockPending=false;
+            await readLock(v);
+        }
+        return false;
+    } finally {v.lockPending=false;}
+}
+function askUnlock(v) {
+    const modal=securityPopup(v,460,secText('unlock'),`<div class="t-note" style="margin-bottom:12px">${secText('unlockNote')}</div>`+grp(row(`<label for="u-pwd">${secText('password')}</label>`,
+        `<input id="u-pwd" class="field" type="password" autocomplete="current-password" placeholder="${secText('enter')}">`)),
+        `<button class="btn lg" data-close>${t('common.cancel')}</button><button class="btn lg primary" id="confirm-unlock">${secText('confirmUnlock')}</button>`);
+    const pwd=modal.querySelector('#u-pwd'),btn=modal.querySelector('#confirm-unlock');
+    pwd.focus();
+    pwd.onkeydown=e=>{if(e.key==='Enter')btn.click();};
+    btn.onclick=async()=>{
+        if (!pwd.value) return pwd.focus();
+        btn.disabled=true;
+        const result=setLock(v,pwd.value);
+        pwd.value='';
+        if (await result) modal.remove();else btn.disabled=false;
+    };
+}
+
+function hostRows() {
+    const saved=Object.values(window._sshHostsData||{});
+    return securityHosts.map((host,i)=>{
+        const ip=i===0?'10.10.99.98':'10.10.99.99';
+        const configured=saved.some(h=>h.host===ip && h.auth_type!=='password' && (h.keyid || h.auth_type==='key'));
+        const status=sshHostsLoadError?'unavailable':!window._sshHostsData?'check':configured?'configured':'notConfigured';
+        return row(hostLabel(host),secDot(secText(status),status==='configured'?'ok':''),ip);
+    }).join('');
+}
+
+function canManageConnections(v) {
+    return activeSecurity(v) && !maintenanceLocked && v.lockKnown;
+}
+
+function closeConnections(v) {
+    v.page.querySelector('#sec-ssh-trust').classList.add('hidden');
+    v.page.querySelector('#btn-keys-modal')?.focus();
+}
+
+function drawSsh(v) {
+    if (!activeSecurity(v)) return;
+    const locked=maintenanceLocked, blocked=!canManageConnections(v);
+    const el=v.page.querySelector('#sec-ssh-lock');
+    const retry=v.lockProblem==='unavailable';
+    const incomplete=v.lockKnown && v.lockIssue;
+    const lockState=v.lockKnown ? incomplete?'lockIncomplete':locked?'locked':'unlocked' : v.lockProblem||'check';
+    const retryButton=`<button class="btn sm" id="retry-lock">${secText('retry')}</button>`;
+    const status=incomplete && api.isRoot() ? retryButton :
+        `<span class="state ${v.lockKnown ? locked?'active':'ok' : ''}">${secText(lockState)}</span>`;
+    const switchRow=retry ? retryButton : status+secSwitch('sw-admin-lock',v.lockKnown && locked,'lock',!v.lockKnown || !api.isRoot());
+    el.innerHTML=secSummary('ssh','sshNote',v.lockKnown?secDot(secText(lockState),incomplete?'warn':locked?'accent':'ok'):'')+
+        `<div class="sec-group-body"><div class="sec-stack">${grp(
+            row(secText('lock'),switchRow,secText(retry?'lockRetry':incomplete||'lockNote'))+hostRows())}
+            <div class="acts"><button class="btn sm" id="btn-keys-modal" ${blocked?'disabled':''}>${secIcon('key')}${secText('details')}</button></div>
+            </div></div>`;
+    el.querySelector('#sw-admin-lock')?.addEventListener('click',()=>locked?askUnlock(v):setLock(v));
+    el.querySelector('#retry-lock')?.addEventListener('click',()=>incomplete?setLock(v):readLock(v));
+    const detail=v.page.querySelector('#sec-ssh-trust');
+    el.querySelector('#btn-keys-modal').onclick=()=>{
+        if(!canManageConnections(v))return;
+        detail.classList.remove('hidden');
+        detail.querySelector('.sb').scrollTop=0;
+        detail.querySelector('.sh button').focus();
+    };
+    if (blocked) detail.classList.add('hidden');
+}
+async function readLock(v) {
+    if (!activeSecurity(v) || v.lockPending || v.readingLock) return;
+    const request=v.readingLock=secRequest('security/lock');
+    try {
+        const state=await request;
+        if (!activeSecurity(v) || v.readingLock!==request) return;
+        if (typeof state.locked!=='boolean') throw new Error('state');
+        applyLock(v,state);
+    } catch (error) {
+        if (!activeSecurity(v) || v.readingLock!==request) return;
+        v.lockKnown=false;
+        v.lockProblem=securityReadProblem(error);
+        drawSsh(v);
+        drawVault(v);
+    } finally {if(v.readingLock===request)v.readingLock=null;}
+}
+async function readHttps(v,resume) {
+    if (!activeSecurity(v) || v.readingHttps) return;
+    v.readingHttps=true;
+    try {
+        const status=await secRequest('security/https');
+        if (!activeSecurity(v)) return;
+        if (typeof status.enabled!=='boolean' || !['self','custom'].includes(status.source)) throw new Error('state');
+        v.tls=status;
+        v.tlsProblem=null;
+        v.source=resume==='custom'?'custom':status.source;
+    } catch (error) {
+        v.tlsProblem=securityReadProblem(error);
+    } finally {
+        v.readingHttps=false;
+        drawHttps(v);
+    }
+}
+async function startSecurity(v, licenseReady) {
+    const resume=new URLSearchParams(location.hash.split('?')[1]||'').get('resume');
+    drawSsh(v);drawHttps(v);drawVault(v);
+    const httpsReady=readHttps(v,resume);
+    await readLock(v);
+    if (!activeSecurity(v)) return;
+    if (v.lockKnown && typeof subscriptionManager!=='undefined' && subscriptionManager && router.navigation) {
+        const manager=subscriptionManager;
+        const sync=()=>{if(activeSecurity(v) && !v.lockPending) void readLock(v);};
+        manager.subscribe('security.lock',sync);
+        router.navigation.onDispose(()=>manager.unsubscribe('security.lock',sync));
+    }
+    await Promise.all([httpsReady,licenseReady]);
+    await probeVault(v);
+    if (!activeSecurity(v)) return;
+    v.started=true;
+    if (resume && location.protocol==='https:') {
+        history.replaceState(null,'','#/security');
+        const target=securityHosts.find(h=>vaultProducts[h].resume===resume);
+        const id=target?'btn-enc-'+target:resume==='custom'?'btn-up-crt':'btn-delivery-lock';
+        document.getElementById(id)?.focus();
+    }
+    const poll=async()=>{
+        if (!activeSecurity(v)) return;
+        if (!document.hidden && !securityOp && !v.switching && !v.lockPending) {
+            if (v.lockKnown || v.lockProblem==='unavailable') await readLock(v);
+            await probeVault(v);
+        }
+        if (activeSecurity(v)) setTimeout(poll,10000);
+    };
+    setTimeout(poll,10000);
+}
+
 async function loadSecurityPage() {
     const pageCurrent = capturePageValidity();
     clearInterval(refreshInterval);
@@ -12279,7 +12838,7 @@ async function loadSecurityPage() {
                     <div id="${errId}" class="form-error hidden" role="alert"></div>
                 </section>`;
     const accountSecuritySection = api.isRoot() ? `
-            <details class="card account-security">
+            <details class="card account-security" id="sec-account">
                 <summary class="account-security-summary">
                     <span class="account-security-label">
                         <span class="t-section">${t('securityPage.accountSecurity')}</span>
@@ -12314,19 +12873,20 @@ async function loadSecurityPage() {
                         <span class="t-section">${t('securityPage.deviceLicenseTitle')}</span>
                         <span class="t-note">${t('securityPage.deviceLicenseDesc')}</span>
                     </div>
-                    <span class="dl-dot-label" id="dl-summary-pill">${t('securityPage.dlStatusUnregistered')}</span>
+                    <span class="dl-dot-label" id="dl-summary-pill">${t('common.loading')}</span>
                 </div>
                 <div id="dl-card-body"></div>
             </section>
+            <section class="card device-license" id="sec-vault"></section>
+            <details class="card account-security" id="sec-https"></details>
+            <details class="card account-security" id="sec-ssh-lock"></details>
             ${accountSecuritySection}
-            <details class="card account-security" id="sec-ssh-trust">
-                <summary class="account-security-summary">
-                    <span class="account-security-label">
-                        <span class="t-section">${t('securityPage.sshTrustTitle')}</span>
-                        <span class="t-note">${t('securityPage.sshTrustDesc')}</span>
-                    </span>
-                    <span class="account-security-chevron" aria-hidden="true"></span>
-                </summary>
+            <div class="modal hidden" id="sec-ssh-trust" role="dialog" aria-modal="true" aria-labelledby="remote-dialog-title">
+              <div class="sheet m-float" style="width:920px">
+                <div class="sh"><span class="st" id="remote-dialog-title">${secText('details')}</span>
+                  <button class="btn sm icon round" aria-label="${t('common.close')}" data-remote-close>${secIcon('close')}</button>
+                </div>
+                <div class="sb">
                 <div class="sec-group-body">
                     <div>
                         <div class="sec-h">
@@ -12334,7 +12894,7 @@ async function loadSecurityPage() {
                             <div class="acts"><button class="btn sm" onclick="showGenerateKeyModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('securityPage.generateNewKey')}</button></div>
                         </div>
                         <div class="card data-table cols-keys" style="padding:0">
-                            <div class="tr th cols-keys"><div>${t('securityPage.keysTableId')}</div><div>${t('securityPage.keysTableType')}</div><div>${t('securityPage.keysTableComment')}</div><div>${t('securityPage.keysTableCreated')}</div><div>${t('securityPage.keysTableExportable')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
+                            <div class="tr th cols-keys"><div>${secText('keyTitle')}</div><div>${secText('keyInfo')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
                             <div class="table-body" id="keys-table-body"></div>
                         </div>
                     </div>
@@ -12342,21 +12902,22 @@ async function loadSecurityPage() {
                         <div class="sec-h">
                             <span class="t-section sec-t">${t('securityPage.deployedHosts')}</span>
                         </div>
-                        <div class="t-note hint" style="margin-bottom:8px"><svg class="i"><use href="#ri-information-line"/></svg>${t('securityPage.hostsHint')}</div>
                         <div class="card data-table cols-hosts" style="padding:0">
-                            <div class="tr th cols-hosts"><div>${t('securityPage.hostId')}</div><div>${t('securityPage.address')}</div><div>${t('securityPage.port')}</div><div>${t('securityPage.username')}</div><div>${t('securityPage.deployKey')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
+                            <div class="tr th cols-hosts"><div>${secText('connection')}</div><div>${secText('signIn')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
                             <div class="table-body" id="ssh-hosts-table-body"></div>
                         </div>
                     </div>
                     <div>
                         <div class="sec-h"><span class="t-section sec-t" title="${escapeHtml(t('securityPage.fingerprintHint'))}">${t('securityPage.knownHostFingerprints')}</span><div class="acts"></div></div>
                         <div class="card data-table cols-known" style="padding:0">
-                            <div class="tr th cols-known"><div>${t('securityPage.host')}</div><div>${t('securityPage.port')}</div><div>${t('securityPage.keyType')}</div><div>${t('securityPage.fingerprintSha256')}</div><div>${t('securityPage.addedTime')}</div><div>${t('securityPage.keysTableActions')}</div></div>
+                            <div class="tr th cols-known"><div>${secText('connection')}</div><div>${secText('fingerprint')}</div><div class="ta-r">${t('securityPage.keysTableActions')}</div></div>
                             <div class="table-body" id="known-hosts-table-body"></div>
                         </div>
                     </div>
                 </div>
-            </details>
+                </div>
+              </div>
+            </div>
             <!-- 生成密钥弹窗 -->
             <div class="modal hidden" id="keygen-modal">${sheet(560, t('securityPage.generateNewKey'),
                 grp(
@@ -12412,7 +12973,13 @@ async function loadSecurityPage() {
                 `<button type="button" class="btn lg" onclick="hideLicenseImportModal()">${t('common.cancel')}</button><button type="button" class="btn lg primary" id="lic-confirm-btn" onclick="confirmDeviceLicense()" disabled>${t('securityPage.dlConfirmImportBtn')}</button>`, 'hideLicenseImportModal()')}</div>
         </div>
     `;
-    loadDeviceLicense();
+    const v=securityView={page:content.querySelector('.page-security'),token:api.token,hosts:{},source:'self',lockKnown:false,uncertain:new Set()};
+    window._knownHostsList=[];window._sshHostsData=null;sshHostsLoadError=null;
+    const detail=v.page.querySelector('#sec-ssh-trust');
+    detail.addEventListener('keydown',ev=>{if(ev.key==='Escape'){ev.stopPropagation();closeConnections(v);}});
+    detail.onclick=ev=>{if(ev.target===detail || ev.target.closest('[data-remote-close]'))closeConnections(v);};
+    const licenseReady=loadDeviceLicense();
+    void startSecurity(v, licenseReady);
     if ((window.location.hash || '').includes('focus=license')) {
         const card = document.getElementById('sec-device-license');
         if (card) {
@@ -12422,47 +12989,81 @@ async function loadSecurityPage() {
         }
     }
     
-    await refreshSecurityPage();
+    await Promise.all([licenseReady,refreshSecurityPage()]);
     if (!pageCurrent()) return;
+    drawSsh(v);
 }
 
 /* ===== 设备身份与功能授权 ===== */
 let deviceLicense = null;
 const dlText = (zh, en) => i18n.getLanguage().startsWith('zh') ? zh : en;
 
+class LicenseNotice extends Error {}
 async function licenseRequest(action, file) {
     const op = 'license.' + action;
-    const reply = file === undefined ? await api.call(op, null, 'GET') : await api.call(op, { file }, 'POST');
-    const { data } = requireApiSuccess(reply, op);
-    if (data?.result?.startsWith('TS_LIC_OK')) return data;
+    const [task,fallback]={
+        status:['licenseView','licenseRead'],preview:['licenseReview','licensePreview'],import:['licenseSave','licenseImport']
+    }[action];
+    let data;
+    try {
+        const reply = file === undefined ? await api.call(op, null, 'GET') : await api.call(op, {file}, 'POST');
+        data=requireApiSuccess(reply,op).data;
+    } catch (error) {
+        throw new LicenseNotice(securityFailure(error,task,fallback));
+    }
+    if (typeof data?.result==='string' && data.result.startsWith('TS_LIC_OK')) {
+        if (action==='preview' && (!data.payload || !data.changes)) throw new LicenseNotice(secText(fallback));
+        return data;
+    }
     const errors = {
-        TS_LIC_ERR_FORMAT: dlText('文件格式无效，请选择不超过 8 KB 的 .tslic 文件。', 'Choose a valid .tslic file up to 8 KB.'),
-        TS_LIC_ERR_SIGNATURE: dlText('签名无效或密钥未受信任，请核对签发文件。', 'Invalid signature or untrusted key. Check the issued file.'),
-        TS_LIC_ERR_DEVICE_MISMATCH: dlText('该授权文件不属于当前设备。', 'This license belongs to another device.'),
-        TS_LIC_ERR_ALREADY_REGISTERED: dlText('本机已登记，请使用绑定本机的授权文件。', 'Already registered. Use a license bound to this device.'),
-        TS_LIC_ERR_STALE_REVISION: dlText('身份版本不匹配，请复制最新设备信息重新签发。', 'Revision mismatch. Copy current device info for reissue.'),
-        TS_LIC_ERR_STORAGE: dlText('无法读写授权存储，请检查设备。', 'License storage unavailable. Check the device.')
+        TS_LIC_ERR_FORMAT:'licenseFormat',
+        TS_LIC_ERR_SIGNATURE:'licenseSignature',
+        TS_LIC_ERR_DEVICE_MISMATCH:'licenseMismatch',
+        TS_LIC_ERR_ALREADY_REGISTERED:'licenseRegistered',
+        TS_LIC_ERR_STALE_REVISION:'licenseStale',
+        TS_LIC_ERR_STORAGE:action==='import'?'licenseStore':'licenseRead'
     };
-    throw new Error(errors[data?.result] || t('common.error'));
+    throw new LicenseNotice(secText(errors[data?.result] || fallback));
 }
 
 async function loadDeviceLicense() {
     const body = document.getElementById('dl-card-body');
     const pill = document.getElementById('dl-summary-pill');
+    const v=securityView;
+    if (!activationSession) await restoringSession;
+    if (!activeSecurity(v)) return;
+    if (!activationSession || !api.isLoggedIn() || !api.isAdmin()) {
+        v.page.querySelector('#sec-device-license').hidden = true;
+        v.page.querySelector('#sec-vault').hidden = true;
+        return;
+    }
     body.replaceChildren();
     deviceLicense = null;
+    drawVault(v);
+    pill.className = 'dl-dot-label';
     pill.textContent = t('common.loading');
     try {
-        const data = await licenseRequest('status');
-        if (body !== document.getElementById('dl-card-body')) return;
+        const data = await readLicenseStatus();
+        if (!data || body !== document.getElementById('dl-card-body')) return;
         deviceLicense = data;
         renderDeviceLicenseSection();
+        if (securityView && activeSecurity(securityView)) {
+            drawVault(securityView);
+            if (securityView.started) void probeVault(securityView);
+        }
     } catch (e) {
-        pill.textContent = '';
-        body.textContent = e.message;
+        if (body !== document.getElementById('dl-card-body') || !activeSecurity(v)) return;
+        deviceLicense=null;
+        pill.textContent=secText('unavailable');
+        body.innerHTML=`<div class="sec-vault-empty"><span class="t-note">${escapeHtml(e instanceof LicenseNotice ? e.message : secText('licenseRead'))}</span>
+            <button class="btn sm" id="retry-license">${secText('retry')}</button></div>`;
+        body.querySelector('#retry-license').onclick=loadDeviceLicense;
+        drawVault(v);
     }
 }
 
+// A selected file and manually pasted text are alternate inputs. Only show the filename and the review.
+const licenseFileContents = new WeakMap();
 let _dlInputDebounce = null;
 let _dlInputSeq = 0;
 let _dlEscHandler = null;
@@ -12474,41 +13075,17 @@ function renderDeviceLicenseSection() {
     const st = deviceLicense;
     const reg = st.identity && st.identity.status === 'registered';
     const feats = Array.isArray(st.features) ? st.features : [];
-    const activeCnt = feats.filter(f => f.state === 'active').length;
-    const pendingCnt = feats.filter(f => f.state === 'pending_os_upgrade').length;
+    pill.className = reg ? 'dl-dot-label ok' : 'dl-dot-label warn';
+    pill.textContent = t(reg ? 'securityPage.dlActivated' : 'securityPage.dlNotActivated');
 
-    if (!reg && feats.length === 0) {
-        pill.className = 'dl-dot-label';
-        pill.textContent = t('securityPage.dlStatusUnregistered');
-    } else if (activeCnt > 0 && pendingCnt === 0) {
-        pill.className = 'dl-dot-label ok';
-        pill.textContent = `${reg ? st.identity.model_no + ' · ' : ''}${t('securityPage.dlStatusLicensedCount', { count: activeCnt })}`;
-    } else if (pendingCnt > 0 && activeCnt === 0) {
-        pill.className = 'dl-dot-label warn';
-        pill.textContent = t('securityPage.dlStatusPendingCount', { count: pendingCnt });
-    } else if (activeCnt > 0 && pendingCnt > 0) {
-        pill.className = 'dl-dot-label ok';
-        pill.textContent = `${t('securityPage.dlStatusLicensedCount', { count: activeCnt })} · ${t('securityPage.dlStatusPendingCount', { count: pendingCnt })}`;
-    } else {
-        pill.className = 'dl-dot-label ok';
-        pill.textContent = reg ? `${st.identity.model_no} · ${st.identity.sn}` : t('securityPage.dlStatusUnregistered');
-    }
-
-    if (st.test) pill.textContent += ' · ' + t('securityPage.dlSigTestTag');
     const copyMiniBtn = `<button type="button" class="dl-copy-mini" onclick="copyDeviceBindingOnly()" title="${escapeHtml(t('securityPage.dlCopyBinding'))}" aria-label="${escapeHtml(t('securityPage.dlCopyBinding'))}"><svg class="i"><use href="#ri-file-copy-line"/></svg></button>`;
     const bindingVal = `<span>${escapeHtml(st.device_binding)}</span>${copyMiniBtn}`;
-    const plateHtml = reg ? `
-        <div class="kv-grid k2">
-            ${kvRow(t('securityPage.dlFieldModel'), escapeHtml(st.identity.model_no))}
-            ${kvRow(t('securityPage.dlFieldSn'), escapeHtml(st.identity.sn))}
+    const plateHtml = `
+        <div class="kv-grid k2 dl-identity">
+            ${kvRow(t('securityPage.dlFieldModel'), reg ? escapeHtml(st.identity.model_no) : '—')}
+            ${kvRow(t('securityPage.dlFieldSn'), reg ? escapeHtml(st.identity.sn) : '—')}
             ${kvRow(t('securityPage.dlFieldBinding'), bindingVal)}
-            ${kvRow(t('securityPage.dlFieldIssuedAt'), escapeHtml(st.identity.issued_at || '-'))}
-            ${st.identity.manufactured_on ? kvRow(t('securityPage.dlFieldManufactured'), escapeHtml(st.identity.manufactured_on)) : ''}
-        </div>` : `
-        <div class="t-note" style="margin:12px 0 4px">${t('securityPage.dlUnregisteredHint')}</div>
-        <div class="kv-grid k2">
-            ${kvRow(t('securityPage.dlFieldBinding'), bindingVal)}
-            ${kvRow(t('securityPage.dlFieldOsVersion'), `v${escapeHtml(st.os_version)}`)}
+            ${kvRow(t('securityPage.dlActivationDate'), escapeHtml(st.identity.activated_on || '—'))}
         </div>`;
 
     const featListHtml = feats.length > 0 ? grp(feats.map(f => {
@@ -12518,10 +13095,10 @@ function renderDeviceLicenseSection() {
             ? t('securityPage.dlFeatPending', { ver: f.min_os_version })
             : t('securityPage.dlFeatActive');
         const subTxt = isPending
-            ? t('securityPage.dlFeatPendingMeta', { cur: st.os_version })
+            ? t('securityPage.dlFeatPendingMeta', { date: f.issued_at })
             : t('securityPage.dlFeatMeta', { ver: f.min_os_version, date: f.issued_at || '-' });
         return row(
-            `${escapeHtml(f.name)} <span class="tag" style="margin-left:6px">${escapeHtml(f.id)}</span>`,
+            escapeHtml(licenseFeatureLabel(f)),
             `<span class="${dotCls}">${escapeHtml(statusTxt)}</span>`,
             escapeHtml(subTxt)
         );
@@ -12532,10 +13109,9 @@ function renderDeviceLicenseSection() {
         <hr class="sep">
         ${gt(t('securityPage.dlKickerFeatures'))}
         ${featListHtml}
-        <hr class="sep">
-        <div class="acts wrap">
+        <div class="acts end">
             <button type="button" class="btn" onclick="copyDeviceIdentityBlock()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('securityPage.dlCopyDeviceInfo')}</button>
-            <button type="button" class="btn primary" onclick="showLicenseImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.dlImportBtn')}</button>
+            <button type="button" class="btn primary" id="btn-import-tslic" onclick="showLicenseImportModal()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.dlImportBtn')}</button>
         </div>`;
 }
 
@@ -12586,7 +13162,7 @@ function showLicenseImportModal() {
     const prevEl = document.getElementById('lic-import-preview');
     const confirmBtn = document.getElementById('lic-confirm-btn');
     if (fileEl) fileEl.value = '';
-    if (contentEl) contentEl.value = '';
+    if (contentEl) { contentEl.value = ''; licenseFileContents.delete(contentEl); }
     if (statusEl) statusEl.textContent = t('common.noFileSelected');
     if (resEl) { resEl.classList.add('hidden'); resEl.textContent = ''; }
     if (prevEl) { prevEl.classList.add('hidden'); prevEl.innerHTML = ''; }
@@ -12597,7 +13173,9 @@ function showLicenseImportModal() {
 }
 
 function hideLicenseImportModal() {
-    if (document.getElementById('lic-import-content')?.readOnly) return;
+    const input=document.getElementById('lic-import-content');
+    if (input?.readOnly) return;
+    if (input) { input.value=''; licenseFileContents.delete(input); }
     ++_dlInputSeq;
     clearTimeout(_dlInputDebounce);
     const modal = document.getElementById('license-import-modal');
@@ -12608,7 +13186,7 @@ function hideLicenseImportModal() {
     }
 }
 
-function onLicenseInputChanged() {
+function onLicenseInputChanged(fromFile = false) {
     ++_dlInputSeq;
     const confirmBtn = document.getElementById('lic-confirm-btn');
     const resEl = document.getElementById('lic-import-result');
@@ -12617,9 +13195,15 @@ function onLicenseInputChanged() {
     clearTimeout(_dlInputDebounce);
     prevEl.classList.add('hidden');
     resEl.classList.add('hidden');
-    const raw = document.getElementById('lic-import-content').value;
+    const input = document.getElementById('lic-import-content');
+    if (!fromFile) {
+        licenseFileContents.delete(input);
+        document.getElementById('lic-import-file').value='';
+        document.getElementById('lic-import-file-status').textContent=t('common.noFileSelected');
+    }
+    const raw = licenseFileContents.get(input) ?? input.value;
     if (new TextEncoder().encode(raw).length > 8192) {
-        showLicenseError(dlText('文件不能超过 8 KB。', 'File exceeds 8 KB.'));
+        showLicenseError(secText('licenseSize'));
     } else if (raw.trim()) _dlInputDebounce = setTimeout(previewDeviceLicense, 220);
 }
 
@@ -12641,19 +13225,21 @@ async function readLicenseFileToModal(file) {
     const statusEl = document.getElementById('lic-import-file-status');
     if (statusEl) statusEl.textContent = `${file.name} (${Math.max(1, Math.round(file.size / 1024 * 10) / 10)} KB)`;
     content.value = '';
-    onLicenseInputChanged();
+    licenseFileContents.delete(content);
+    onLicenseInputChanged(true);
     const seq = _dlInputSeq;
     if (file.size > 8192) {
-        showLicenseError(dlText('文件不能超过 8 KB。', 'File exceeds 8 KB.'));
+        showLicenseError(secText('licenseSize'));
         return;
     }
     try {
         const text = await file.text();
         if (!content.isConnected || seq !== _dlInputSeq) return;
-        content.value = text;
-        onLicenseInputChanged();
+        if (!text.trim()) return showLicenseError(secText('licenseFileEmpty'));
+        licenseFileContents.set(content,text);
+        onLicenseInputChanged(true);
     } catch (e) {
-        if (content.isConnected && seq === _dlInputSeq) showLicenseError(e.message);
+        if (content.isConnected && seq === _dlInputSeq) showLicenseError(secText('licenseFileRead'));
     }
 }
 
@@ -12667,7 +13253,7 @@ function showLicenseError(message) {
 async function previewDeviceLicense() {
     const seq = _dlInputSeq;
     const input = document.getElementById('lic-import-content');
-    const raw = input.value;
+    const raw = licenseFileContents.get(input) ?? input.value;
     const resEl = document.getElementById('lic-import-result');
     const prevEl = document.getElementById('lic-import-preview');
     const confirmBtn = document.getElementById('lic-confirm-btn');
@@ -12681,16 +13267,14 @@ async function previewDeviceLicense() {
         if (!input.isConnected || seq !== _dlInputSeq) return;
         const { payload, test: isTest } = env;
         const isClaim = payload.binding_mode === 'claim_once';
-        let rowsHtml = row(
-            t('securityPage.dlSigValid', { keyId: '' }).replace(/\s*·\s*$/, ''),
-            `<span class="dl-dot-label ${isTest ? 'warn' : 'ok'}">${escapeHtml(env.key_id)}${isTest ? ' · ' + t('securityPage.dlSigTestTag') : ''}</span>`
-        );
-        rowsHtml += row(t('securityPage.dlFieldBinding'), isClaim ? dlText('老机一次性认领（导入后锁定本机身份）', 'One-time claim (locks this identity)') : escapeHtml(payload.device_binding));
+        let rowsHtml = row(t('securityPage.dlSigValid'),
+            `<span class="dl-dot-label ${isTest?'warn':'ok'}">${t(isTest?'securityPage.dlSigTestTag':'securityPage.dlVerified')}</span>`);
+        rowsHtml += row(t('securityPage.dlFieldBinding'), isClaim ? t('securityPage.dlClaim') : escapeHtml(payload.device_binding));
         if (payload.identity) {
             const id = payload.identity;
-            const line = id.revision === env.current_revision ? t('securityPage.dlDiffOwned')
+            const line = id.revision === env.current_revision ? t('securityPage.dlDiffUnchanged')
                 : id.operation === 'correct'
-                ? `${t('securityPage.dlDiffCorrect', { from: env.current_revision, to: id.revision })} · <span class="dl-diff-old mono">${escapeHtml(env.current_sn)}</span><span class="mono">${escapeHtml(id.sn)}</span>`
+                ? `${t('securityPage.dlDiffCorrect')} · <span class="dl-diff-old mono">${escapeHtml(env.current_sn)}</span><span class="mono">${escapeHtml(id.sn)}</span>`
                 : escapeHtml(t('securityPage.dlDiffRegister', { model: id.model_no, sn: id.sn }));
             rowsHtml += row(t('securityPage.dlDiffIdentity'), line);
         }
@@ -12701,7 +13285,7 @@ async function previewDeviceLicense() {
                     ? dlText(`最低系统版本降至 v${f.min_os_version}`, `Minimum OS lowered to v${f.min_os_version}`)
                     : change === 'add' ? t('securityPage.dlDiffAdd') : t('securityPage.dlDiffOwned');
                 return row(
-                    `${escapeHtml(f.name)} <span class="tag mono" style="margin-left:6px">${escapeHtml(f.id)}</span>`,
+                    escapeHtml(licenseFeatureLabel(f)),
                     `<span class="dl-dot-label ${change ? 'ok' : ''}">${escapeHtml(label)}</span>`
                 );
             }).join('');
@@ -12710,31 +13294,33 @@ async function previewDeviceLicense() {
         prevEl.classList.remove('hidden');
         confirmBtn.disabled = false;
     } catch (e) {
-        if (input.isConnected && seq === _dlInputSeq) showLicenseError(e.message);
+        if (input.isConnected && seq === _dlInputSeq) showLicenseError(e instanceof LicenseNotice ? e.message : secText('licensePreview'));
     }
 }
 
 async function confirmDeviceLicense() {
     const button = document.getElementById('lic-confirm-btn');
     if (button.disabled) return;
+    const session = activationSession;
     button.disabled = true;
     const input = document.getElementById('lic-import-content');
     const file = document.getElementById('lic-import-file');
     input.readOnly = file.disabled = true;
     try {
-        const { result } = await licenseRequest('import', input.value);
-        const message = result === 'TS_LIC_OK_ALREADY_OWNED' ? t('securityPage.dlDiffOwned')
+        const { result } = await licenseRequest('import', licenseFileContents.get(input) ?? input.value);
+        const message = result === 'TS_LIC_OK_ALREADY_OWNED' ? t('securityPage.dlNoChanges')
             : result === 'TS_LIC_OK_PENDING_UPGRADE' ? dlText('已保存，部分功能需升级系统。', 'Saved. Some features require an OS upgrade.')
             : dlText('授权文件已导入。', 'License imported.');
         showToast(message, 'success');
     } catch (e) {
         button.disabled = false;
-        if (input.isConnected) showLicenseError(e.message);
+        if (input.isConnected) showLicenseError(e instanceof LicenseNotice ? e.message : secText('licenseImport'));
         return;
     } finally {
         input.readOnly = file.disabled = false;
     }
-    if (!input.isConnected) return;
+    if (!session || session !== activationSession) return;
+    if (!input.isConnected) return refreshActivationBanner();
     hideLicenseImportModal();
     await loadDeviceLicense();
 }
@@ -12747,7 +13333,6 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
     // 密钥列表
     const tbody = document.getElementById('keys-table-body');
     let allKeysHtml = '';
-    let sshKeys = [];
     
     // 1. 加载 SSH 密钥
     try {
@@ -12773,7 +13358,6 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
         }
         
         if (keys.data?.keys && keys.data.keys.length > 0) {
-            sshKeys = keys.data.keys;
             allKeysHtml += keys.data.keys.map(key => {
                 // 隐藏密钥显示别名，否则显示真实 ID
                 const displayId = (key.hidden && key.alias) ? key.alias : key.id;
@@ -12784,15 +13368,15 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
                     <div>
                         <span class="mono">${hiddenIcon}${escapeHtml(displayId)}</span>
                         ${key.alias && !key.hidden ? `<div class="t-note">${escapeHtml(key.alias)}</div>` : ''}
+                        <div class="t-note">SSH ${escapeHtml(key.type_desc || key.type)} · ${secText(key.exportable?'exportable':'localOnly')}</div>
                     </div>
-                    <div>${escapeHtml(key.type_desc || key.type)}</div>
-                    <div><span class="tag">SSH</span> ${(key.comment === 'use for control') ? t('securityPage.commentUseForControl') : (escapeHtml(key.comment) || '-')}</div>
-                    <div>${formatTimestamp(key.created)}</div>
-                    <div>${key.exportable ? t('common.yes') : t('common.no')}</div>
+                    <div>
+                        <div>${key.comment === 'use for control' ? t('securityPage.commentUseForControl') : escapeHtml(key.comment || '—')}</div>
+                        <div class="t-note">${formatTimestamp(key.created)}</div>
+                    </div>
                     <div class="act act-split">
                         <span class="btn-group sm">
                             <button class="btn sm" onclick="${configurationHandler('exportKey', key.id)}" ${key.has_pubkey ? '' : 'disabled'}><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.publicKey')}</button>
-                            <button class="btn sm" onclick="${configurationHandler('exportPrivateKey', key.id)}" ${key.exportable === false ? 'disabled' : ''} title="${key.exportable === false ? t('securityPage.cannotExportPrivateKey') : t('securityPage.exportPrivateKey')}"><svg class="i"><use href="#ri-key-line"/></svg>${t('securityPage.privateKey')}</button>
                             <button class="btn sm" onclick="${configurationHandler('showDeployKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.deployToServer')}"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.deploy')}</button>
                         </span>
                         <span class="btn-group sm">
@@ -12850,13 +13434,15 @@ async function loadSshHostsData() {
         hosts.forEach(h => { data[h.id] = h; });
         window._sshHostsData = data;
         sshHostsLoadError = null;
+        syncHostSummary();
         console.log('loadSshHostsData: loaded', Object.keys(window._sshHostsData).length, 'hosts');
         return true;
     } catch (e) {
         if (!pageCurrent()) return false;
         if (version !== sshHostsLoadVersion) return null;
         console.error('loadSshHostsData error:', e);
-        sshHostsLoadError = e;   // the list says why it is empty
+        sshHostsLoadError = e;
+        syncHostSummary();
         return false;
     }
 }
@@ -12883,11 +13469,8 @@ async function refreshSshHostsList() {
         
         tbody.innerHTML = hosts.map((h, idx) => `
             <div class="tr cols-hosts">
-                <div><span class="mono">${escapeHtml(h.id)}</span></div>
-                <div>${escapeHtml(h.host)}</div>
-                <div>${h.port}</div>
-                <div>${escapeHtml(h.username)}</div>
-                <div><span class="tag">${escapeHtml(h.keyid || 'default')}</span></div>
+                <div><span class="mono">${escapeHtml(h.id)}</span><div class="t-note">${escapeHtml(h.host)}:${escapeHtml(h.port)}</div></div>
+                <div>${escapeHtml(h.username)}<div class="t-note">${h.auth_type==='password'?secText('loginPassword'):secText('loginKey',{key:escapeHtml(h.keyid||'default')})}</div></div>
                 <div class="act act-split">
                     <span class="btn-group sm">
                         <button class="btn sm" onclick="${configurationHandler('editSshHost', h.id)}">${t('common.edit')}</button>
@@ -12913,6 +13496,10 @@ async function refreshSshHostsList() {
 /**
  * 刷新已知主机指纹列表
  */
+function shortFingerprint(value) {
+    const raw=String(value || '').replace(/^SHA256:/i,'');
+    return escapeHtml(raw ? raw.slice(0,10)+(raw.length>10?'…':'') : '—');
+}
 async function refreshKnownHostsList() {
     const pageCurrent = capturePageValidity();
     const tbody = document.getElementById('known-hosts-table-body');
@@ -12928,21 +13515,21 @@ async function refreshKnownHostsList() {
         const hosts = result.data?.hosts || [];
         
         if (hosts.length === 0) {
+            window._knownHostsList=[];
+            syncHostSummary();
             tbody.innerHTML = `<div class="tr table-message" style="color:var(--ink-3)">${t('securityPage.noKnownHostFingerprints')}</div>`;
             return;
         }
         
         // 存储已知主机列表
         window._knownHostsList = hosts;
+        syncHostSummary();
         
         tbody.innerHTML = hosts.map((h, idx) => `
             <div class="tr cols-known">
-                <div><span class="mono">${escapeHtml(h.host)}</span></div>
-                <div>${h.port}</div>
-                <div><span class="tag">${escapeHtml(h.type)}</span></div>
-                <div><span class="mono">${escapeHtml(h.fingerprint.substring(0, 32))}...</span></div>
-                <div>${formatTimestamp(h.added)}</div>
-                <div class="act" style="justify-content:flex-start">
+                <div><span class="mono">${escapeHtml(h.host)}:${escapeHtml(h.port)}</span><div class="t-note">${escapeHtml(h.type)}</div></div>
+                <div><span class="mono">${shortFingerprint(h.fingerprint)}</span><div class="t-note">${formatTimestamp(h.added)}</div></div>
+                <div class="act">
                     <button class="btn sm" onclick="showFullFingerprint(${idx})" title="${t('securityPage.viewFullFingerprint')}">${t('common.view')}</button>
                     <button class="btn sm dg" onclick="removeKnownHost(${idx})" title="${t('securityPage.deleteFingerprint')}">${t('common.delete')}</button>
                 </div>
@@ -13144,9 +13731,9 @@ async function doRevokeFromHost() {
         } else if (result.data?.found === false) {
             box.className = 'result-box';box.textContent = t('securityPage.keyNotFoundOnServer');
             button.textContent = configText('deleteLocalHost');button.onclick = openDelete;
-        } else packBox(box, {op: 'key.revoke', params, result, endpoint: 'ssh.revoke'});
+        } else showKeyFailure(box, {op: 'key.revoke', params, result, endpoint: 'ssh.revoke'});
     } catch (error) {
-        if (context.current()) packBox(box, {op: 'key.revoke', params, error, endpoint: 'ssh.revoke', write: true});
+        if (context.current()) showKeyFailure(box, {op: 'key.revoke', params, error, endpoint: 'ssh.revoke', write: true});
     } finally {context.busy = false;if (context.current()) button.disabled = false;}
 }
 
@@ -13250,24 +13837,6 @@ async function exportKey(id) {
     }
 }
 
-async function exportPrivateKey(id) {
-    // 安全确认
-    if (!await confirmAction(typeof t === 'function' ? t('ui.confirmExportPrivateKey', { id }) : `安全警告\n\n您正在导出私钥 "${id}"。\n\n私钥是高度敏感的安全凭证，请确保：\n• 不要在公共网络传输\n• 不要分享给他人\n• 安全存储在本地\n\n确定要继续吗？`, { primary: t('ui.exportAnyway'), tone: 'danger' })) {
-        return;
-    }
-    
-    try {
-        const result = await api.keyExportPrivate(id);
-        if (result.data?.private_key) {
-            showPrivkeyModal(id, result.data.private_key, result.data.type, result.data.comment);
-        } else {
-            reportFailure({ op: 'key.exportPrivate', params: { name: id }, result, token: result.code === 0 ? 'invalid_response' : undefined, endpoint: 'key.exportPrivate', write: false });
-        }
-    } catch (e) {
-        reportFailure({ op: 'key.exportPrivate', params: { name: id }, error: e, endpoint: 'key.exportPrivate', write: false });
-    }
-}
-
 function showPubkeyModal(id, pubkey, type, comment) {
     // 创建临时弹窗
     let modal = document.getElementById('pubkey-modal');
@@ -13287,28 +13856,6 @@ function showPubkeyModal(id, pubkey, type, comment) {
 
 function closePubkeyModal() {
     const modal = document.getElementById('pubkey-modal');
-    if (modal) modal.classList.add('hidden');
-}
-
-function showPrivkeyModal(id, privkey, type, comment) {
-    // 创建临时弹窗
-    let modal = document.getElementById('privkey-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'privkey-modal';
-        modal.className = 'modal';
-        document.body.appendChild(modal);
-    }
-    
-    modal.innerHTML = sheet(560, `${t('securityPage.privkeyExport')} - ${escapeHtml(id)}`,
-        `<div class="warnrow" style="margin:0 0 10px"><svg class="i"><use href="#ri-alert-line"/></svg><span><strong>${t('securityPage.securityWarning')}</strong>: ${t('securityPage.privkeyWarning')}</span></div><div class="t-note" style="margin-bottom:10px">${t('securityPage.keyTypeLabel')}: ${escapeHtml(type)}${comment ? ' | ' + t('securityPage.commentLabel') + ': ' + escapeHtml(comment) : ''}</div><textarea class="field mono" id="privkey-content" readonly style="height:200px" title="${escapeHtml(t('securityPage.privkeyHint', {id}))}">${escapeHtml(privkey)}</textarea>`,
-        `<button class="btn lg" onclick="copyPrivkey()"><svg class="i"><use href="#ri-file-copy-line"/></svg>${t('common.copyToClipboard')}</button><button class="btn lg" onclick="${configurationHandler('downloadPrivkey', id)}"><svg class="i"><use href="#ri-download-line"/></svg>${t('files.downloadFile')}</button><button class="btn lg primary" onclick="closePrivkeyModal()">${t('common.close')}</button>`);
-    
-    modal.classList.remove('hidden');
-}
-
-function closePrivkeyModal() {
-    const modal = document.getElementById('privkey-modal');
     if (modal) modal.classList.add('hidden');
 }
 
@@ -13336,33 +13883,6 @@ function downloadPubkey(id) {
         a.click();
         document.body.removeChild(a);
         showToast(typeof t === 'function' ? t('toast.downloadedPublicKey', { id }) : `已下载 ${id}.pub`, 'success');
-    }
-}
-
-async function copyPrivkey() {
-    const textarea = document.getElementById('privkey-content');
-    if (textarea) {
-        try {
-            await copyTextToClipboard(textarea.value);
-            showToast((typeof t === 'function' ? t('toast.copied') : '已复制到剪贴板'), 'success');
-        } catch (e) {
-            reportCopyFailure(e);
-        }
-    }
-}
-
-function downloadPrivkey(id) {
-    const textarea = document.getElementById('privkey-content');
-    if (textarea) {
-        // 使用 Data URL 避免 HTTP 安全警告
-        const dataUrl = 'data:text/plain;charset=utf-8,' + encodeURIComponent(textarea.value);
-        const a = document.createElement('a');
-        a.href = dataUrl;
-        a.download = id;  // 私钥文件不带扩展名
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        showToast(typeof t === 'function' ? t('toast.downloadedPrivateKey', { id }) : `已下载 ${id}`, 'success');
     }
 }
 
@@ -13411,12 +13931,14 @@ async function deployKey() {
         if(data?.deployed!==true){requireApiSuccess(result,'ssh.copyid');throw pageFailure('result_unknown');}
         context.remoteDeployed=true;modal.querySelector('#deploy-password').value='';
         const registered=data.registered===true,target=`${user}@${host}:${port}`;
-        const summary=t(data.verified===true?'promptRepair.keyVerified':'promptRepair.keyUnverified',{id:keyId,target});
+        let summary;
+        if(registered)summary=t(data.verified===true?'promptRepair.keyVerified':'promptRepair.keyUnverified',{id:keyId,target});
+        else if(data.registered===false)summary=configText('hostNotSaved');
+        else summary=t('promptRepair.keyRegistrationUnconfirmed',{id:keyId,target});
         box.textContent=summary;
         if(data.registered===false){
-            box.insertAdjacentHTML('beforeend',`<p>${configText('hostNotSaved')}</p>`+failureNote({token:data.registration_error,write:true}));
+            box.insertAdjacentHTML('beforeend',`<p>${failureNote({token:data.registration_error,write:true})}</p>`);
         }
-        else if(!registered)box.textContent=t('promptRepair.keyRegistrationUnconfirmed',{id:keyId,target});
         let tone=registered&&data.verified===true?'success':'warning';
         // Acknowledged remote deployment is never replayed to refresh local rows.
         if(registered){++automationUiGeneration;automationLists.clear();}
@@ -13425,7 +13947,7 @@ async function deployKey() {
         if(!refreshed){box.appendChild(document.createTextNode('\n'+t('promptRepair.deployedHostsRefreshFailed')));tone='warning';}
         box.classList.add(tone);showToast(registered?summary:box.innerText,tone,6000);
     } catch(error){
-        if(context.current())packBox(box,{op:'key.deploy',params:{host:`${user}@${host}:${port}`,key:keyId,user,port},error,endpoint:'ssh.copyid',write:true});
+        if(context.current())showKeyFailure(box,{op:'key.deploy',params:{host:`${user}@${host}:${port}`,key:keyId,user,port},error,endpoint:'ssh.copyid',write:true});
     } finally {
         context.busy=false;if(context.current())button.disabled=context.remoteDeployed||!context.version;
     }
@@ -13456,12 +13978,12 @@ function hideRevokeKeyModal() {
 
 async function revokeKey() {
     if (!currentRevokeKeyId) return;
-    
+
     const host = document.getElementById('revoke-host').value.trim();
     const user = document.getElementById('revoke-user').value.trim();
     const port = parseInt(document.getElementById('revoke-port').value) || 22;
     const password = document.getElementById('revoke-password').value;
-    
+
     if (!host || !user || !password) {
         if (!host) fieldError('revoke-host', t('toast.fillServerHost'));
         else if (!user) fieldError('revoke-user', t('toast.fillServerUser'));
@@ -13471,16 +13993,16 @@ async function revokeKey() {
     
     const resultBox = document.getElementById('revoke-result');
     const revokeBtn = document.getElementById('revoke-btn');
-    
+
     resultBox.classList.remove('hidden', 'success', 'error');
     resultBox.textContent = typeof t === 'function' ? t('securityPage.revokingKey') : '正在撤销密钥...';
     revokeBtn.disabled = true;
-    
+
     try {
         // 调用 ssh.revoke API（与 CLI 逻辑一致）
         const revokeKeyId = currentRevokeKeyId;
         const result = requireApiSuccess(await api.sshRevoke(host, user, password, revokeKeyId, port), 'ssh.revoke');
-        
+
         if (result.data?.revoked === true) {
             resultBox.textContent = typeof t === 'function' ? t('sshPage.revokeSuccess', { target: `${user}@${host}`, count: result.data.removed_count || 1 }) : `撤销成功！已从 ${user}@${host} 移除 ${result.data.removed_count || 1} 个匹配的公钥`;
             resultBox.classList.add('success');
@@ -13490,10 +14012,10 @@ async function revokeKey() {
             resultBox.classList.add('warning');
             showToast((typeof t === 'function' ? t('toast.publicKeyNotFound') : '公钥未找到'), 'warning');
         } else {
-            packBox(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: revokeKeyId, user, port }, token: 'invalid_response', endpoint: 'ssh.revoke' });
+            showKeyFailure(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: revokeKeyId, user, port }, token: 'invalid_response', endpoint: 'ssh.revoke' });
         }
     } catch (e) {
-        packBox(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: currentRevokeKeyId, user, port }, error: e, endpoint: 'ssh.revoke', write: true });
+        showKeyFailure(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: currentRevokeKeyId, user, port }, error: e, endpoint: 'ssh.revoke', write: true });
     } finally {
         revokeBtn.disabled = false;
     }
@@ -13757,17 +14279,18 @@ function bindSlideToConfirm(track, onConfirm) {
         return p;
     };
     const complete = () => {
-        if (done) return;
+        if (done || track.getAttribute('aria-disabled')==='true') return;
         done = true;
         dragging = false;
         track.classList.remove('dragging');
         track.classList.add('confirmed');
         maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
         setProgress(maxTx);
+        if (track.id==='rk-slide') track.closest('.sheet').querySelector('#rk-ack').disabled=true;
         setTimeout(() => onConfirm(), 140);
     };
     thumb.addEventListener('pointerdown', e => {
-        if (done || e.button > 0) return;
+        if (done || e.button > 0 || track.getAttribute('aria-disabled')==='true') return;
         e.preventDefault();
         maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
         startX = e.clientX - curTx;
@@ -13788,9 +14311,11 @@ function bindSlideToConfirm(track, onConfirm) {
         else setProgress(0);
     };
     thumb.addEventListener('pointerup', endDrag);
-    thumb.addEventListener('pointercancel', endDrag);
+    thumb.addEventListener('pointercancel', () => {
+        dragging=false;track.classList.remove('dragging');if(!done)setProgress(0);
+    });
     thumb.addEventListener('keydown', e => {
-        if (done) return;
+        if (done || track.getAttribute('aria-disabled')==='true') return;
         maxTx = Math.max(1, track.clientWidth - thumb.offsetWidth - 6);
         if (e.key === 'ArrowRight') {
             e.preventDefault();
@@ -14297,8 +14822,7 @@ function toggleNoteDetails(link) {
     return false;   // the link is only a button
 }
 
-// A failure inside the result box of a dialog (config pack export / verification / import, deploying a key ...).
-function packBox(box, spec) {
+function showKeyFailure(box, spec) {
     const failure = describeFailure(spec);
     box.classList.remove('hidden', 'success', 'warning', 'error');
     box.classList.add('result-box', 'error');
@@ -14688,15 +15212,10 @@ window.hideRevokeHostModal = hideRevokeHostModal;
 window.doRevokeFromHost = doRevokeFromHost;
 window.deleteKey = deleteKey;
 window.exportKey = exportKey;
-window.exportPrivateKey = exportPrivateKey;
 window.showPubkeyModal = showPubkeyModal;
 window.closePubkeyModal = closePubkeyModal;
 window.copyPubkey = copyPubkey;
 window.downloadPubkey = downloadPubkey;
-window.showPrivkeyModal = showPrivkeyModal;
-window.closePrivkeyModal = closePrivkeyModal;
-window.copyPrivkey = copyPrivkey;
-window.downloadPrivkey = downloadPrivkey;
 window.showGenerateKeyModal = showGenerateKeyModal;
 window.hideGenerateKeyModal = hideGenerateKeyModal;
 window.generateKey = generateKey;
@@ -16175,17 +16694,6 @@ window.upgradeFromServer = upgradeFromServer;
 window.upgradeViaProxy = upgradeViaProxy;
 
 // =========================================================================
-//                         日志页面
-// =========================================================================
-
-let logRefreshInterval = null;
-let logAutoScroll = true;
-let logLastTimestamp = 0;
-let logWsConnected = false;
-// =========================================================================
-// 日志页面已废弃 - 功能已整合到终端页面的日志模态框
-
-// =========================================================================
 //                         内存详情模态框
 // =========================================================================
 
@@ -16503,7 +17011,7 @@ async function loadAutomationPage() {
                         <button type="button" id="auto-btn-start" class="btn sm pw ok" onclick="automationControl('start')"><svg class="i"><use href="#ri-play-line"/></svg>${t('common.start')}</button>
                         <button type="button" id="auto-btn-stop" class="btn sm pw" onclick="automationControl('stop')"><svg class="i"><use href="#ri-stop-line"/></svg>${t('common.stop')}</button>
                         <button type="button" id="auto-btn-pause" class="btn sm" onclick="automationControl('pause')"><svg class="i"><use href="#ri-pause-line"/></svg>${t('common.pause')}</button>
-                        <button type="button" id="auto-btn-reload" class="btn sm icon reveal" onclick="automationControl('reload')" aria-label="${t('common.reload')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.reload'))}</button>
+                        <button type="button" id="auto-btn-reload" data-auto-write class="btn sm icon reveal" onclick="automationControl('reload')" aria-label="${t('common.reload')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.reload'))}</button>
                     </span>
                 </div>
                 <div class="acts">
@@ -16527,7 +17035,7 @@ async function loadAutomationPage() {
                         <span class="btn-group sm">
                             <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshSources()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                         </span>
-                        <button class="btn sm" onclick="showAddSourceModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
+                        <button class="btn sm" data-auto-write onclick="showAddSourceModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
                 </div>
                 <div class="card automation-table automation-table-six" style="padding:0" id="sources-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
@@ -16540,7 +17048,7 @@ async function loadAutomationPage() {
                         <span class="btn-group sm">
                             <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshRules()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                         </span>
-                        <button class="btn sm" onclick="showAddRuleModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
+                        <button class="btn sm" data-auto-write onclick="showAddRuleModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
                 </div>
                 <div class="card automation-table" style="padding:0" id="rules-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
@@ -16553,7 +17061,7 @@ async function loadAutomationPage() {
                         <span class="btn-group sm">
                             <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshActions()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
                         </span>
-                        <button class="btn sm" onclick="showAddActionModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
+                        <button class="btn sm" data-auto-write onclick="showAddActionModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
                     </div>
                 </div>
                 <div class="card automation-table automation-table-six" style="padding:0" id="actions-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
@@ -16561,15 +17069,18 @@ async function loadAutomationPage() {
         </div>
     `;
     
-    // 加载所有数据（忽略单个失败，允许部分加载）
-    await Promise.allSettled([
-        refreshConfigurationStatus(),
-        refreshAutomationStatus(),
-        refreshRules(),
-        refreshSources(),
-        refreshActions()
-    ]);
-    if (!pageCurrent()) return;
+    const refresh = async () => {
+        await refreshConfigurationStatus().catch(error=>reportFailure({error,endpoint:'automation.config.status',write:false}));
+        if (!pageCurrent()) return;
+        content.querySelectorAll('[data-auto-write]').forEach(button=>button.disabled=maintenanceLocked);
+        await Promise.allSettled([refreshAutomationStatus(),refreshRules(),refreshSources(),refreshActions()]);
+    };
+    if (typeof subscriptionManager!=='undefined' && subscriptionManager && router.navigation) {
+        const manager=subscriptionManager;
+        manager.subscribe('security.lock',refresh);
+        router.navigation.onDispose(()=>manager.unsubscribe('security.lock',refresh));
+    }
+    await refresh();
 }
 
 /**
@@ -16587,7 +17098,7 @@ async function refreshAutomationStatus() {
             const d = result.data;
             const stateClass = d.state === 'running' ? 'ok' : d.state === 'paused' ? 'warn' : '';
             const stateText = t(d.state === 'running' ? 'automationPage.stateRunning' : d.state === 'paused' ? 'automationPage.statePaused' : 'automationPage.stateStopped');
-            const setDis = (id, dis) => { const el = document.getElementById(id); if (el) el.disabled = dis; };
+            const setDis = (id, dis) => { const el = document.getElementById(id); if (el) el.disabled = maintenanceLocked || dis; };
             setDis('auto-btn-start', d.state === 'running');
             setDis('auto-btn-stop', d.state !== 'running' && d.state !== 'paused');
             setDis('auto-btn-pause', d.state !== 'running');
@@ -16651,7 +17162,7 @@ async function refreshRules() {
             ruleNames.clear();
             for (const r of rules) ruleNames.set(r.id, r.name || r.id);
             if (rules.length === 0) {
-                container.innerHTML = '<div class="empty"><p class="t-note">' + t('automationPage.noRules') + '</p></div>';
+                container.innerHTML = '<div class="empty"><p class="t-note">' + (maintenanceLocked ? configText('emptyReadOnly') : t('automationPage.noRules')) + '</p></div>';
                 return;
             }
             
@@ -16668,11 +17179,11 @@ async function refreshRules() {
                     <div class="tr">
                         <div><span class="table-clip mono" title="${escapeHtml(r.id)}">${escapeHtml(r.id)}</span></div>
                         <div><div class="automation-name"><span class="table-clip" title="${escapeHtml(r.name || r.id)}">${escapeHtml(r.name || r.id)}</span>${r.manual_trigger ? `<span class="tag">${t('common.manual')}</span>` : ''}</div><p class="t-note" data-rule-start-status="${escapeHtml(r.id)}" aria-live="polite" style="margin:12px 0 0;line-height:1.5" ${r.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(r.automatic_start))}</p></div>
-                        <div class="automation-switch-cell"><button class="switch ${r.enabled ? 'on' : ''}" role="switch" aria-checked="${!!r.enabled}" aria-label="${label}" title="${label}" onclick="${handler('toggleRule', r.id, !r.enabled)}"></button></div>
+                        <div class="automation-switch-cell"><button ${maintenanceLocked ? "disabled" : ""} class="switch ${r.enabled ? 'on' : ''}" role="switch" aria-checked="${!!r.enabled}" aria-label="${label}" title="${label}" onclick="${handler('toggleRule', r.id, !r.enabled)}"></button></div>
                         <div>${r.conditions_count || 0}</div>
                         <div>${r.actions_count || 0}</div>
                         <div>${r.trigger_count || 0}</div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('automation.manualTrigger'), handler('triggerRule', r.id), '', !active || !r.enabled)}${icoBtn('ri-edit-line', t('common.edit'), handler('editRule', r.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), handler('deleteRule', r.id), 'dg')}</span></div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('automation.manualTrigger'), handler('triggerRule', r.id), '', !active || !r.enabled)}${icoBtn('ri-edit-line', t('common.edit'), handler('editRule', r.id), '', maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), handler('deleteRule', r.id), 'dg', maintenanceLocked)}</span></div>
                     </div>`;
                 }).join('')}
             `);
@@ -16748,7 +17259,7 @@ async function refreshSources() {
             sourceNames.clear();
             for (const s of sources) sourceNames.set(s.id, s.label || s.id);
             if (sources.length === 0) {
-                container.innerHTML = '<div class="empty"><p class="t-note">' + t('automationPage.noSources') + '</p></div>';
+                container.innerHTML = '<div class="empty"><p class="t-note">' + (maintenanceLocked ? configText('emptyReadOnly') : t('automationPage.noSources')) + '</p></div>';
                 return;
             }
             
@@ -16764,9 +17275,9 @@ async function refreshSources() {
                         <div><span class="table-clip mono" title="${escapeHtml(s.id)}">${escapeHtml(s.id)}</span></div>
                         <div><span class="table-clip" title="${escapeHtml(s.label || s.id)}">${escapeHtml(s.label || s.id)}</span></div>
                         <div>${escapeHtml(s.type || 'unknown')}</div>
-                        <div class="automation-switch-cell"><button class="switch ${s.enabled ? 'on' : ''}" role="switch" aria-checked="${!!s.enabled}" aria-label="${label}" title="${label}" onclick="${configurationHandler('toggleSource', s.id, !s.enabled)}"></button></div>
+                        <div class="automation-switch-cell"><button ${maintenanceLocked ? "disabled" : ""} class="switch ${s.enabled ? 'on' : ''}" role="switch" aria-checked="${!!s.enabled}" aria-label="${label}" title="${label}" onclick="${configurationHandler('toggleSource', s.id, !s.enabled)}"></button></div>
                         <div>${s.poll_interval_ms ? (s.poll_interval_ms / 1000) + ' ' + t('time.seconds') : '-'}</div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-eye-line', t('automation.viewVariables'), configurationHandler('showSourceVariables', s.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editSource', s.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteSource', s.id), 'dg')}</span></div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-eye-line', t('automation.viewVariables'), configurationHandler('showSourceVariables', s.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editSource', s.id), '', maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteSource', s.id), 'dg', maintenanceLocked)}</span></div>
                     </div>`;
                 }).join('')}
             `);
@@ -16864,7 +17375,7 @@ async function refreshActions() {
         for (const a of actions) actionNames.set(a.id, a.name || a.id);
 
         if (actions.length === 0) {
-            container.innerHTML = '<div class="empty"><p class="t-note">' + t('automationPage.noActions') + '</p></div>';
+            container.innerHTML = '<div class="empty"><p class="t-note">' + (maintenanceLocked ? configText('emptyReadOnly') : t('automationPage.noActions')) + '</p></div>';
         } else {
             const cols = 'var(--automation-columns)';
             container.innerHTML = gridTable(cols, `
@@ -16878,7 +17389,7 @@ async function refreshActions() {
                         <div>${getActionTypeLabel(a.type)}</div>
                         <div>${a.async ? t('automation.asyncAction') : t('automationPage.syncMode')}</div>
                         <div><span class="table-clip" title="${escapeHtml(a.description || '')}">${escapeHtml(a.description || '-')}</span></div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('common.test'), configurationHandler('testAction', a.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editAction', a.id))}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteAction', a.id), 'dg')}</span></div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('common.test'), configurationHandler('testAction', a.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editAction', a.id), '', maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteAction', a.id), 'dg', maintenanceLocked)}</span></div>
                     </div>
                 `).join('')}
             `);
@@ -18920,7 +19431,7 @@ function switchSourceType(type) {
             } else {
                 // 其他类型：允许手动输入
                 sourceIdInput.readOnly = false;
-                sourceIdInput.placeholder = typeof t === 'function' ? t('automation.sourceIdPlaceholder') : '如: agx_temp';
+                sourceIdInput.placeholder = typeof t === 'function' ? t('automation.sourceIdPlaceholder') : '如: cpu_temp';
                 sourceIdInput.value = '';  // 清空之前可能由指令填入的值
             }
         }

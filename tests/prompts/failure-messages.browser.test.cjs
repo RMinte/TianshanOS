@@ -100,7 +100,7 @@ for (const language of ['zh-CN', 'en-US']) {
         ['quick.start', 'failed', {name}, {code: 2, rawMessage: 'Rule not found'}, null,
             zh ? '启动“夜间关灯”失败：设备上找不到这条规则。它可能已被删除，请刷新页面。' : 'Failed to start “Night off”: the rule was not found on the device. It may have been deleted; refresh the page.'],
         ['ssh.connect', 'failed', ssh, {code: 10, rawMessage: 'ssh_auth_failed'}, null,
-            zh ? '连接 192.0.2.8 失败：主机拒绝了用户“test”的登录。请检查用户名，以及密码或密钥是否正确。' : 'Failed to connect to 192.0.2.8: the host rejected the login for user “test”. Check the username and that the password or key is correct.'],
+            zh ? '连接 192.0.2.8 失败：主机拒绝了用户“test”的登录。请检查用户名，以及密码或密钥是否正确。' : 'Failed to connect to 192.0.2.8: the host rejected the sign-in attempt for user “test”. Check the username and that the password or key is correct.'],
         ['ssh.connect', 'failed', ssh, {code: 10, rawMessage: 'ssh_port_refused'}, null,
             zh ? '连接 192.0.2.8 失败：对方拒绝了连接（端口 22）。请确认目标主机上的 SSH 服务已启动、端口号正确。' : 'Failed to connect to 192.0.2.8: the connection was refused (port 22). Make sure SSH is running on the host and the port number is right.'],
         // a reason the page does not know is described honestly, by the class of the error - never as a code or an English device text

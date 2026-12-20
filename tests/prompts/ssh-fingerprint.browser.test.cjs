@@ -35,6 +35,7 @@ async function withPage(language, respond, run) {
                 req.on('end', () => { const params = JSON.parse(body); execRequests.push(params); raw(respond(params, execRequests.length)); });
                 return;
             }
+            if (url.pathname === '/api/v1/security/lock') return raw(JSON.stringify({code:0,data:{locked:false}}));
             if (url.pathname === '/api/v1/ssh/hosts/list') return raw(JSON.stringify({code: 0, data: {hosts: [host]}}));
             if (url.pathname === '/api/v1/hosts/list') return raw(JSON.stringify({code: 0, data: {hosts: []}}));
             if (url.pathname === '/api/v1/key/list') return raw(JSON.stringify({code: 0, data: {keys: []}}));
@@ -62,7 +63,7 @@ async function withPage(language, respond, run) {
         await page.goto(base);
         await page.waitForFunction(() => i18n.isReady());
         await page.evaluate(async () => { closeLoginModal(); await loadSecurityPage(); });
-        await page.locator('#sec-ssh-trust > summary').click();
+        await page.click('#sec-ssh-lock summary');await page.click('#btn-keys-modal:enabled');
         await page.locator(TEST_BUTTON).waitFor();
         await run({page, execRequests});
         assert.deepEqual(errors, []);
@@ -194,7 +195,7 @@ for (const language of ['zh-CN', 'en-US']) {
     const zh = language === 'zh-CN';
     for (const [file, expectedZh, expectedEn, stage] of [
         ['wire-ssh-auth-failed.json', '连接 192.0.2.8 失败：主机拒绝了用户“test”的登录。请检查用户名，以及密码或密钥是否正确。',
-            'Failed to connect to 192.0.2.8: the host rejected the login for user “test”. Check the username and that the password or key is correct.', 'auth'],
+            'Failed to connect to 192.0.2.8: the host rejected the sign-in attempt for user “test”. Check the username and that the password or key is correct.', 'auth'],
         ['wire-ssh-port-refused.json', '连接 192.0.2.8 失败：对方拒绝了连接（端口 22）。请确认目标主机上的 SSH 服务已启动、端口号正确。',
             'Failed to connect to 192.0.2.8: the connection was refused (port 22). Make sure SSH is running on the host and the port number is right.', 'refused'],
         ['wire-ssh-dns-failed.json', '连接 192.0.2.8 失败：无法解析这个主机名。请检查主机地址的拼写，以及设备的 DNS 设置。',

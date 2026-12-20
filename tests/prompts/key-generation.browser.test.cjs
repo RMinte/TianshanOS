@@ -24,7 +24,6 @@ before(async()=>{
    }
    if(u.pathname==='/api/v1/key/list')return send(res,state.listFail?{code:7,error:'list failed'}:{code:0,data:{keys:state.keys}});
    if(u.pathname==='/api/v1/key/info'){state.checks++;return send(res,{code:0,data:{id:u.searchParams.get('id')}});}
-   if(u.pathname==='/api/v1/cert/status')return send(res,{code:0,data:{has_private_key:true,has_certificate:true,cert_info:{subject_cn:'fixture'}}});
    if(u.pathname==='/api/v1/ssh/hosts/list'||u.pathname==='/api/v1/hosts/list')return send(res,{code:0,data:{hosts:[]}});
    return send(res,{code:0,data:{}});
   }
@@ -50,7 +49,7 @@ for(const lang of ['zh-CN','en-US']){
    await new Promise(r=>setTimeout(r,3200));assert(await page.locator('#keygen-status').isVisible());assert((await page.locator('#keygen-status').textContent()).includes('fixture'));assert(await page.locator('#keygen-submit').isDisabled());
    await page.evaluate(()=>generateKey());assert.equal(state.posts.length,1);state.release();await done(page);
    assert(await page.locator('#keygen-modal').evaluate(e=>e.classList.contains('hidden')));assert((await page.locator('#toast').getAttribute('class')).includes('toast-success'));
-   assert((await page.locator('#keys-table-body').textContent()).includes('fixture'));assert((await page.locator('#keys-table-body').textContent()).includes('HTTPS'));assert.match(state.posts[0].request_id,/^kg-/);assert.deepEqual(errors,[]);
+   assert((await page.locator('#keys-table-body').textContent()).includes('fixture'));assert((await page.locator('#keys-table-body').textContent()).includes('SSH'));assert.match(state.posts[0].request_id,/^kg-/);assert.deepEqual(errors,[]);
   }finally{await context.close();}
  });
  test(`${lang}: business and transport failures retain modal with accurate state`,async()=>{

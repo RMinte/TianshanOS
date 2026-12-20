@@ -79,7 +79,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the login for user “root”. Check the username and that the password or key is correct.",
+      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and that the password or key is correct.",
       "details": "Reason code: ssh_auth_failed\nAPI: ssh.revoke\nOriginal text: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
     }
   },
@@ -199,20 +199,8 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the host rejected the login for user “root”. Check the username and that the password or key is correct.",
+      "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and that the password or key is correct.",
       "details": "Reason code: ssh_auth_failed\nAPI: ssh.copyid\nOriginal text: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
-    }
-  },
-  "key.export-private.no-answer": {
-    "zh-CN": {
-      "type": "error",
-      "text": "导出密钥“lab-key”的私钥失败：无法连接到设备。请检查这台电脑与设备之间的网络连接。",
-      "details": "原因代号：network_lost\n接口：key.export.private\n原始信息：Failed to fetch\n时间：<time>"
-    },
-    "en-US": {
-      "type": "error",
-      "text": "Failed to export the private key of “lab-key”: the device cannot be reached. Check the network connection between this computer and the device.",
-      "details": "Reason code: network_lost\nAPI: key.export.private\nOriginal text: Failed to fetch\nTime: <time>"
     }
   },
   "key.export-public.invalid-answer": {
@@ -225,6 +213,18 @@
       "type": "error",
       "text": "Failed to export the public key of “lab-key”: the device's response could not be read. Refresh the page and try again.",
       "details": "Reason code: invalid_response\nAPI: key.export\nTime: <time>"
+    }
+  },
+  "key.export-public.no-answer": {
+    "zh-CN": {
+      "type": "error",
+      "text": "导出密钥“lab-key”的公钥失败：无法连接到设备。请检查这台电脑与设备之间的网络连接。",
+      "details": "原因代号：network_lost\n接口：key.export\n原始信息：Failed to fetch\n时间：<time>"
+    },
+    "en-US": {
+      "type": "error",
+      "text": "Failed to export the public key of “lab-key”: the device cannot be reached. Check the network connection between this computer and the device.",
+      "details": "Reason code: network_lost\nAPI: key.export\nOriginal text: Failed to fetch\nTime: <time>"
     }
   },
   "key.export-public.not-found": {
@@ -271,7 +271,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the public key could not be removed from the server. Try again later, or log in to that server and remove it by hand.",
+      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the public key could not be removed from the server. Try again later, or sign in to that server and remove it by hand.",
       "details": "Reason code: ssh_revoke_failed\nAPI: ssh.revoke\nOriginal text: exit status 1\nTime: <time>"
     }
   },
@@ -283,7 +283,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the login for user “root”. Check the username and that the password or key is correct.",
+      "text": "Failed to revoke key “lab-key” from “root@192.0.2.8:22”: the host rejected the sign-in attempt for user “root”. Check the username and that the password or key is correct.",
       "details": "Reason code: ssh_auth_failed\nAPI: ssh.revoke\nOriginal text: SSH connection failed (code=259)\nStage: auth\nTime: <time>"
     }
   },

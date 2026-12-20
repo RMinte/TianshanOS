@@ -14,66 +14,6 @@
   "sel": "#deploy-key-modal .sheet",
   "after": "document.getElementById('deploy-key-id').parentElement.style.display='none'"
  },
- "csr": {
-  "board": "SheetsSec",
-  "nth": 0,
-  "route": "/security",
-  "open": "showCertCSRModal()",
-  "sel": "#cert-csr-modal .sheet"
- },
- "cert-install": {
-  "board": "SheetsSec",
-  "nth": 1,
-  "route": "/security",
-  "open": "showCertInstallModal()",
-  "sel": "#cert-install-modal .sheet"
- },
- "cert-ca": {
-  "board": "SheetsSec",
-  "nth": 2,
-  "route": "/security",
-  "open": "showCertInstallCAModal()",
-  "sel": "#cert-ca-modal .sheet"
- },
- "cert-view": {
-  "board": "SheetsSec",
-  "nth": 3,
-  "route": "/security",
-  "state": "provisioned",
-  "open": "showCertViewModal()",
-  "sel": "#cert-view-modal .sheet"
- },
- "cert-genkey": {
-  "board": "SheetsSec",
-  "nth": 4,
-  "route": "/security",
-  "open": "showCertGenKeyModal()",
-  "after": "document.getElementById('cert-genkey-existing-warning').classList.remove('hidden');document.getElementById('cert-genkey-btn').classList.add('bad')",
-  "sel": "#cert-genkey-modal .sheet"
- },
- "pack-export": {
-  "board": "SheetsSec",
-  "nth": 5,
-  "route": "/security",
-  "open": "showConfigPackExportModal()",
-  "sel": "#pack-export-modal .sheet",
-  "unclamp": 1,
-  "after": "api.storageList=async()=>({code:0,data:{entries:[{name:'led/effects.json',type:'file',size:1024},{name:'led/text.json',type:'file',size:2048}]}});api.storageRead=async()=>({code:0,data:{content:{a:1}}});packExportCurrentPath='/sdcard';document.getElementById('pack-export-browse-path').value='/sdcard';return (async()=>{await packExportBrowseRefresh();document.querySelector('#pack-export-file-list input[type=checkbox]').click();await new Promise(r=>setTimeout(r,400));document.getElementById('pack-export-selected').style.display='none';document.querySelectorAll('#pack-export-file-list .rc .t-note').forEach(e=>e.style.display='none')})();"
- },
- "pack-import": {
-  "board": "SheetsSec",
-  "nth": 6,
-  "route": "/security",
-  "open": "showConfigPackImportModal()",
-  "sel": "#pack-import-modal .sheet"
- },
- "pack-list": {
-  "board": "SheetsSec",
-  "nth": 7,
-  "route": "/security",
-  "open": "showConfigPackListModal()",
-  "sel": "#pack-list-modal .sheet"
- },
  "revoke": {
   "board": "SheetsSec",
   "nth": 8,
@@ -81,29 +21,6 @@
   "open": "showRevokeKeyModal('fixture-key')",
   "sel": "#revoke-key-modal .sheet",
   "after": "document.getElementById('revoke-key-id').parentElement.style.display='none';document.querySelector('#revoke-key-modal .warnrow').style.display='none'"
- },
- "ssh-host-import": {
-  "board": "SheetsSec",
-  "nth": 10,
-  "route": "/security",
-  "open": "showImportSshHostModal()",
-  "sel": "#import-ssh-host-modal .sheet"
- },
- "source-export": {
-  "board": "SheetsAuto",
-  "nth": 3,
-  "route": "/automation",
-  "open": "showExportSourceModal('fixture-source')",
-  "sel": "#export-source-modal .sheet",
-  "after": "document.querySelector('#export-source-modal .t-note').style.display='none'"
- },
- "source-import": {
-  "board": "SheetsAuto",
-  "nth": 4,
-  "route": "/automation",
-  "open": "showImportSourceModal()",
-  "sel": "#import-source-modal .sheet",
-  "after": "renderImportPreview('source',{id:'agx_temp',signer:'',official:true,note:'',exists:true},t('automation.packTypeSource'));const r=document.getElementById('import-source-result');r.className='result-box success';r.textContent=t('ssh.signatureVerified')"
  },
  "upload": {
   "board": "Sheets2",
