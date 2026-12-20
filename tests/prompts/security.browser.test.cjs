@@ -216,6 +216,9 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     assert(await password.evaluate(input=>input===document.activeElement));
     await page.locator('#login-form button[type=submit]').click();
     await page.locator('#sw-https[aria-checked=true]').waitFor({state:'attached'});
+    await page.waitForFunction(()=>window._sshHostsData!==null);
+    await page.unrouteAll({behavior:'wait'});
+    await page.close();
     assert.equal(calls.length,before);
     assert.deepEqual(errors,[]);
 });
