@@ -264,7 +264,7 @@ test('empty, loading and unavailable states retain the dashboard widget and appr
     assert.match(await grid.innerText(),lang==='zh-CN'?/配置无法读取/:/could not be read/);
     if(role==='root'){const out=path.resolve(__dirname,'../../output/playwright/reviewer');fs.mkdirSync(out,{recursive:true});await page.setViewportSize({width:390,height:900});await grid.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'unavailable-'+lang+'.png')});}
    }
-   if(role!=='root')assert.match(await grid.innerText(),lang==='zh-CN'?/管理员/:/root access/);
+   if(role!=='root')assert.match(await grid.innerText(),lang==='zh-CN'?/有 root 权限/:/root access/);
   });
  }
 });
