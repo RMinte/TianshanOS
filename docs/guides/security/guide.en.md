@@ -10,14 +10,14 @@ For initial setup, follow Chapters 1–3 to change passwords and connect over SS
 
 | Task | Where to go |
 |---|---|
-| Change the device's root or admin password | Account Security; Chapter 2 |
-| Connect to a server using an SSH key | Key Management and Deployed Hosts; Chapter 3 |
-| Copy keys or check a server's identity | Key Management and Known Host Fingerprints; Chapter 4 |
-| Register a device or activate TTI | Device Identity & Licensing, Chapter 5 |
+| Change the device's root or admin password | Account security; Chapter 2 |
+| Connect to a server using an SSH key | Key management and Saved connections; Chapter 3 |
+| Copy keys or check a server's identity | Key management and Known host fingerprints; Chapter 4 |
+| Register a device or activate TTI | Device identity and licensing, Chapter 5 |
 
 ### 1.2 Accounts and device identity
 
-- **admin** can manage SSH and licensing. Only root can see Account Security.
+- **admin** can manage SSH and licensing. Only root can see Account security.
 - **root** can also set the root and admin passwords or reset admin to its default password. These password-management operations check root authorization.
 
 A visible button does not grant additional permissions. Use the account required by the operation and keep device access within a trusted management network.
@@ -42,7 +42,7 @@ The prompt is not an account-settings screen that you can reopen at any time. If
 ### 2.2 Set a password as root
 
 1. Sign in as root and open Security in the navigation bar.
-2. Expand Account Security and find the root or admin password controls. Fill in the new password and its confirmation.
+2. Expand Account security and find the root or admin password controls. Fill in the new password and its confirmation.
 3. Select Set root password or Set admin password. The interface accepts 4-64 characters; four characters is a technical minimum. Use a long, unique password.
 
 **Check the result:** changing the password ends all sessions for that account. Sign in again with the new password.
@@ -51,7 +51,7 @@ The prompt is not an account-settings screen that you can reopen at any time. If
 
 ### 2.3 Reset the admin password
 
-As root, expand Account Security, select Restore default password, and confirm. This restores the admin password to `rm01` and clears the login lockout. Sign in as admin in a new session and set a unique password immediately afterward.
+As root, expand Account security, select Restore default password, and confirm. This restores the admin password to `rm01` and clears the login lockout. Sign in as admin in a new session and set a unique password immediately afterward.
 
 > Use the default password only to recover access temporarily. Change it promptly and sign out of any sessions you no longer need.
 
@@ -61,13 +61,13 @@ For initial setup, create an RSA key, deploy its public key, review the result, 
 
 ### 3.1 Create a key
 
-1. Expand Remote access and maintenance lock, select Manage remote access, then select Generate New Key in Key Management.
+1. Expand Remote access and maintenance lock, select Manage remote access, then select Generate new key in Key management.
 2. Choose an unused key ID, such as `backup01`. Use a short combination of English letters and numbers, no more than 10 characters, with no commas. The actual limit is 10 UTF-8 bytes; non-ASCII characters can use more than one byte each.
 3. Choose RSA 2048 or RSA 4096. RSA 2048 is the default. ECDSA options are shown, but the current SSH workflow does not support them; choose RSA for SSH.
 4. Add a comment or alias if useful. You cannot change the Exportable setting on this page after generating the key.
 5. Set Hidden if needed, then select Generate. This option affects list display; it does not keep the actual key ID secret.
 
-**Check the result:** after completion, the window closes and the list refreshes. Find the intended ID and RSA type, then open Public Key. Check that the complete text starts with `ssh-rsa`.
+**Check the result:** after completion, the window closes and the list refreshes. Find the intended ID and RSA type, then open Public key. Check that the complete text starts with `ssh-rsa`.
 
 **While you wait:** do not submit again. Closing the window does not cancel generation on the device.
 
@@ -88,8 +88,8 @@ Deployment appends the public key to the remote account's `~/.ssh/authorized_key
 
 1. Select Deploy on the intended key's row.
 2. Enter the server address, username, SSH port, and SSH login password.
-3. Review the address and account, then select Start Deploy.
-4. Read the result and check the corresponding record under Deployed Hosts.
+3. Review the address and account, then select Deploy public key.
+4. Read the result and check the corresponding record under Saved connections.
 
 > The new version checks the host fingerprint before password authentication and rejects a changed fingerprint for a known host. However, first-time public-key deployment still automatically saves and trusts an unknown host's fingerprint without asking you to check it first. Use a controlled network for initial deployment and verify the full fingerprint through a trusted channel.
 
@@ -106,7 +106,7 @@ Deployment appends the public key to the remote account's `~/.ssh/authorized_key
 
 ### 3.4 Test the connection
 
-1. Under Deployed Hosts, check the address, port, username, and key ID, then select Test.
+1. Under Saved connections, check the address, port, username, and key ID, then select Test.
 2. If a Host fingerprint confirmation appears, obtain and compare a trusted fingerprint as described in Section 4.3 before choosing Trust & connect.
 3. After connecting, the device attempts the fixed echo command `echo "TianshanOS SSH Test OK"`.
 
@@ -117,10 +117,10 @@ Deployment appends the public key to the remote account's `~/.ssh/authorized_key
 ### 3.5 Revoke access before deleting the local key
 
 1. Confirm that another server-management connection works and that the original key remains on the device.
-2. Select Revoke on the host row, enter the server password, and confirm Revoke & Remove. You can also start from the key row and enter the target details.
+2. Select Revoke on the host row, enter the server password, and select Revoke remote public key. Then choose whether to remove the saved connection. You can also start from the key row and enter the target details.
 3. Read the result, then use a trusted connection to check that the public key and any duplicates are gone from `authorized_keys`. Confirm that the old key no longer works.
 4. Revocation leaves an `authorized_keys.bak` backup. Handle it under the server's backup policy so old authorization is not restored later.
-5. Check that the local host record was removed. The page now checks this request. If remote revocation succeeded but local removal failed, refresh and handle the local cleanup separately.
+5. If you chose to remove the saved connection, check that it no longer appears in Saved connections. If remote revocation succeeded but local removal failed, refresh and handle the local cleanup separately.
 6. Only after every target server has been handled should you delete the old key and unneeded private-key copies.
 
 **If no matching public key is found:** confirm that the account is correct and the key is absent on the server before choosing to remove only the local record.
@@ -133,9 +133,9 @@ Deployment appends the public key to the remote account's `~/.ssh/authorized_key
 
 ### 4.1 Copy a public key
 
-**Public key:** select Public Key and copy the complete, single-line value for the server administrator. This is public material; sending it to the wrong person does not expose the private key. Access is granted when an administrator adds it to an account's authorization list.
+**Public key:** select Public key and copy the complete, single-line value for the server administrator. This is public material; sending it to the wrong person does not expose the private key. Access is granted when an administrator adds it to an account's authorization list.
 
-Key Management lets you copy the public key only. Never paste a private key into chats, tickets, or logs.
+Key management lets you copy the public key only. Never paste a private key into chats, tickets, or logs.
 
 **If Copy does nothing:** browsers may restrict clipboard access on an HTTP page. Select and copy the text manually, then check its boundary markers and completeness. Do not weaken browser security settings to enable copying.
 
@@ -148,13 +148,13 @@ Key Management lets you copy the public key only. Never paste a private key into
 | Delete a key | Deletes local key material without contacting the server or revoking access |
 | Remove a host fingerprint | Deletes a saved server-identity record, not its connection record or remote authorization |
 
-Deployed Hosts is a local list, not a live view of server authorization. An empty list does not prove that access has been removed, and a listed host is not guaranteed to be reachable.
+The Saved connections list shows local records. It does not track authorization changes on the server. An empty list does not prove that access has been removed, and a listed host is not guaranteed to be reachable.
 
 ### 4.3 Check the SSH server fingerprint
 
 A fingerprint identifies the server you are connecting to. This page stores a SHA-256 digest as 64 hexadecimal characters. OpenSSH tools commonly display `SHA256:base64`. Ask the administrator for the same format before comparing; the strings cannot be compared directly.
 
-**After initial deployment:** select View under Known Host Fingerprints and compare the full value with one obtained from a server console, asset inventory, or another trusted channel. The table shows only the first 32 characters, which is not enough for a complete check.
+**After initial deployment:** select View under Known host fingerprints and compare the full value with one obtained from a server console, asset inventory, or another trusted channel. The table shows only the first 32 characters, which is not enough for a complete check.
 
 **When Test asks for confirmation:** the dialog shows the current full fingerprint. Verify it independently before selecting Trust & connect. If it has changed, also check the server identity, IP, port, and maintenance record. Do not approve simply because the dialog appeared.
 
@@ -166,11 +166,11 @@ A fingerprint identifies the server you are connecting to. This page stores a SH
 
 ## 5. Register the device and activate TTI
 
-1. Open Security → Device Identity & Licensing. Select Copy Device Info and send the details to the issuer.
+1. Open Security → Device identity and licensing. Select Copy device info and send the details to the issuer.
 2. When you receive the .tslic file, select Import license. Choose the file or paste its contents. Review the device or feature details before confirming. Verification works offline.
 3. Check activation and feature licenses separately. Registering the device alone does not grant access to TTI.
 
-Activation Date shows when the original registration file was issued. Importing the file later, adding licenses or correcting device details leaves this date unchanged. Older devices show “—” when the original issue date is unknown.
+Activation date shows when the original registration file was issued. Importing the file later, adding licenses or correcting device details leaves this date unchanged. Older devices show “—” when the original issue date is unknown.
 
 ## 6. Check whether TTI is active
 
@@ -182,7 +182,7 @@ Check the TTI 1.0 entitlement and minimum system version. If needed, update the 
 
 | Symptom | What to do |
 |---|---|
-| Account Security is missing | It is shown only to root |
+| Account security is missing | It is shown only to root |
 | A key ID is taken or too long | Choose a short, unused ID; see Section 3.1 |
 | Key generation is unconfirmed | Wait and inspect the record; do not resubmit the same ID |
 | Deployment completes, but a record is missing or Test fails | Check remote authorization, the local record, and sign-in separately; see Section 3.3 |
@@ -229,10 +229,10 @@ Before switching, check that the TTI client supports HTTPS and trusts the contro
 
 ### 9.2 Protect each computer
 
-1. On TianshanOS 0.7.3 or later, import the license for Inference Computer Encryption or Application Computer Encryption under Device Identity & Licensing. Import additional licenses here to retain existing grants.
+1. On TianshanOS 0.7.3 or later, import the license for Inference Computer Encryption or Application Computer Encryption under Device identity and licensing. Import additional licenses here to retain existing grants.
 2. Back up the data. Sign in as root and enable encryption on the licensed computer. HTTP sends the recovery key in plain text. Use HTTPS to protect it in transit.
 3. Each recovery key is available only in this dialog and works only for its computer. Verify the computer name and device serial number, then download the recovery card to offline media.
-4. Select the checkbox and slide to confirm receipt. If the request fails, reconnect and slide again. After 5 minutes, select Show to see the hidden key again. If you closed the dialog after saving a copy, sign in as root and select Confirm recovery key backup on that computer’s card. Check the backup and slide to confirm. This cannot recover a lost key. Keyboard users can focus the slider and press End. If interrupted, check the encryption status before taking any further action.
+4. Select the checkbox and slide to confirm you saved the recovery key. If the request fails, reconnect and slide again. After 5 minutes, select Show to see the hidden key again. If you closed the dialog after saving a copy, sign in as root and select Confirm recovery key backup on that computer’s card. Check the backup and slide to confirm. This cannot recover a lost key. Keyboard users can focus the slider and press End. If interrupted, check the encryption status before taking any further action.
 
 ### 9.3 Maintenance lock and delivery
 
@@ -240,4 +240,4 @@ Passwordless sign-in and maintenance lock require no commercial license. Open Re
 
 Only root can turn on maintenance lock. It restricts interactive SSH, SFTP, console SSH, key changes and exports, edits to commands and automation settings, and routing C3 to the controller. Saved automation, temperature monitoring and direct C3 connections to the computers remain available. Unlock with the root password.
 
-Before delivery, verify saved automation using the controller's public key on each licensed computer. After encrypting each licensed computer and confirming receipt of its recovery key, select Lock for delivery as root. Check the list and slide to enable the maintenance lock and restrict SSH access on licensed computers. SSH stays running and accepts only public-key sign-in from the controller. If only one computer is licensed, these steps apply only to that computer. Unlocking the controller does not restore password sign-in on the computers.
+Before delivery, verify saved automation using the controller's public key on each licensed computer. After you encrypt each licensed computer and confirm you saved its recovery key, select Lock for delivery as root. Check the list and slide to enable the maintenance lock and restrict SSH access on licensed computers. SSH stays running and accepts only public-key sign-in from the controller. If only one computer is licensed, these steps apply only to that computer. Unlocking the controller does not restore password sign-in on the computers.

@@ -710,7 +710,7 @@ esp_err_t ts_cmd_config_register(void)
     
     esp_err_t ret = ts_console_register_cmd(&cmd);
     if (ret == ESP_OK) {
-        TS_LOGI(TAG, "Config commands registered (with pack support)");
+        TS_LOGI(TAG, "Config commands registered");
     }
     
     return ret;

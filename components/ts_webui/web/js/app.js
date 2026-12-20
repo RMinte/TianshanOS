@@ -10696,7 +10696,7 @@ function renderQuickActionNotice(container, state, reason) {
         '<p class="t-note">' + escapeHtml(loading ? runtimeText('configLoading') :
             (isRoot ? t('automationPage.quickActionsHint') : t('quickActionNotice.quickEmptyNeedRoot'))) + '</p>';
     const detail = loading ? (isRoot ? t('quickActionNotice.loadingDetails') : t('quickActionNotice.quickLoadingNeedRoot')) :
-        unavailable && !isRoot ? t(isEnglish() ? 'quickActionNotice.quickLoadingNeedRoot' : 'quickActionNotice.quickEmptyNeedRoot') : '';
+        unavailable && !isRoot ? t('quickActionNotice.quickLoadingNeedRoot') : '';
     container.innerHTML = '<div class="empty"><p class="t-body">' + escapeHtml(title) + '</p>' + body +
         (detail ? '<p class="t-note">' + escapeHtml(detail) + '</p>' : '') +
         (isRoot ? '<button type="button" class="btn sm" onclick="window.location.hash=\'/automation\'">' + t('quickActionNotice.goAutomation') + '</button>' : '') + '</div>';
@@ -12487,7 +12487,7 @@ async function vaultOperation(v, host, backupId) {
         }
     } catch (error) {
         if (!activeSecurity(v)) return;
-        if (backupId) return showToast(securityFailure(error,'confirmBackup','receiptRetry',host),'error');
+        if (backupId) return showToast(securityFailure(error,'confirmBackupAction','receiptRetry',host),'error');
         const uncertain=!error?.httpStatus || error.httpStatus>=500 || error.httpStatus===408 || error.httpStatus<400;
         if (host && uncertain && !['busy','unprovisioned','agent_unreachable','receipt_storage','not_ready'].includes(error?.rawMessage)) v.uncertain.add(host);
         const completed=confirmed ? secText('deliveryProgress',{host:hostLabel(confirmed)})+' ' : '';

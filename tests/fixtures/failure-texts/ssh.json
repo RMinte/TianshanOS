@@ -175,7 +175,7 @@
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the server did not accept the command that installs the public key. Click Details to see what the server returned, and make sure this account may change its own SSH authorization file.",
+      "text": "Failed to deploy key “lab-key” to “root@192.0.2.8:22”: the server did not accept the command that installs the public key. Select Details to see what the server returned, and make sure this account may change its own SSH authorization file.",
       "details": "Reason code: ssh_deploy_failed\nAPI: ssh.copyid\nOriginal message: sh: 1: cannot create /root/.ssh/authorized_keys: Permission denied\nTime: <time>"
     }
   },

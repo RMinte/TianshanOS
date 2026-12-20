@@ -165,6 +165,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         deliverySlide: "滑动确认交付锁定",
         showKey: "显示",
         confirmBackup: "确认已保存恢复密钥",
+        confirmBackupAction: "确认已保存恢复密钥",
         backupReview: "请核对{host}的恢复密钥备份。仅在确认已离线保存后滑动。没有备份请取消并联系售后。",
         backupSlide: "滑动确认已保存",
         notSigned: "{host}已加密，恢复密钥尚未签收。",
@@ -191,9 +192,9 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     },
     quickActionNotice: {
         "quickLoadingTitle": "快捷操作正在加载",
-        "quickEmptyNeedRoot": "暂无快捷操作，请联系管理员配置自动化规则。",
+        "quickEmptyNeedRoot": "暂无快捷操作，请联系有 root 权限的人员配置自动化规则。",
         "loadingDetails": "设备尚未准备好自动化配置，请在“自动化”页查看状态。",
-        "quickLoadingNeedRoot": "自动化配置尚未准备好，请联系管理员查看。",
+        "quickLoadingNeedRoot": "自动化配置尚未准备好，请联系有 root 权限的人员查看。",
         "goAutomation": "打开自动化"
 },
     promptRepair: {
@@ -240,8 +241,8 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         "valueExample": "例如：true、123、${other_var}",
         "webhookConfig": "Webhook 配置",
         "qrVariableHint": "文本或网址，支持 ${变量名}",
-        "noHosts": "暂无主机，请先在 SSH 页面添加。",
-        "noCommands": "该主机暂无命令，请在 SSH 页面添加。",
+        "noHosts": "暂无已保存的连接，请前往「安全」→「管理远程连接」添加。",
+        "noCommands": "该主机暂无指令，请前往「指令」页面添加。",
         "chooseCommand": "请选择命令",
         "chooseAction": "请选择动作模板",
         "unknownFilter": "未知滤镜",
@@ -1015,7 +1016,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         // SSH command config
         sshCmdConfig: 'SSH 命令配置',
         selectCommand: '选择命令',
-        sshCmdHint: '选择已在 SSH 管理页面配置的命令',
+        sshCmdHint: '从「指令」页面选择已保存的指令',
         // LED control config
         ledConfig: 'LED 控制配置',
         selectLedDeviceHint: '选择要控制的 LED 设备',
