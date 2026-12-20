@@ -3,8 +3,6 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "cJSON.h"
-#include "ts_cert.h"
-#include "ts_config_pack.h"
 #include <sys/stat.h>
 #include <errno.h>
 #include <stdio.h>
@@ -115,34 +113,8 @@ static esp_err_t visit_system_entries(bool remove)
     return ret == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : ret;
 }
 
-/* Encrypted legacy files keep precedence. A selected but unreadable pack must
- * not silently import a different plaintext configuration or finish migration. */
-static esp_err_t read_system_file(const char *path, char **raw, size_t *length, bool *encrypted_source)
+static esp_err_t read_system_file(const char *path, char **raw, size_t *length)
 {
-    *encrypted_source = false;
-    char encrypted[80];
-    snprintf(encrypted, sizeof(encrypted), "%.*s.tscfg", (int)strlen(path) - 5, path);
-    struct stat st;
-    if (stat(encrypted, &st) == 0) {
-        *encrypted_source = true;
-        esp_err_t ret = ts_cert_init();
-        if (ret == ESP_OK) ret = ts_config_pack_init();
-        if (ret != ESP_OK) return ret;
-        ts_config_pack_t *pack = NULL;
-        ts_config_pack_result_t packed = ts_config_pack_load(encrypted, &pack);
-        if (packed != TS_CONFIG_PACK_OK || !pack || !pack->content) {
-            ts_config_pack_free(pack);
-            ESP_LOGW(TAG, "Encrypted system config deferred (%s): %s", encrypted,
-                     ts_config_pack_strerror(packed));
-            return ESP_ERR_NOT_FINISHED;
-        }
-        *raw = pack->content;
-        *length = pack->content_len;
-        pack->content = NULL;
-        ts_config_pack_free(pack);
-        return ESP_OK;
-    }
-    if (errno != ENOENT) return ESP_FAIL;
     FILE *f = fopen(path, "rb");
     if (!f) return errno == ENOENT ? ESP_ERR_NOT_FOUND : ESP_FAIL;
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return ESP_FAIL; }
@@ -189,8 +161,7 @@ static esp_err_t import_system_files(void)
         if (i < 9 && (pending & (1U << i))) continue;
         char path[80];
         snprintf(path, sizeof(path), "/sdcard/config/%s.json", modules[i].file);
-        bool encrypted = false;
-        ret = read_system_file(path, &contents[i], &lengths[i], &encrypted);
+        ret = read_system_file(path, &contents[i], &lengths[i] );
         if (ret == ESP_ERR_NOT_FOUND) { ret = ESP_OK; continue; }
         if (ret != ESP_OK) goto done;
         cJSON *json = cJSON_ParseWithLengthOpts(contents[i], lengths[i] + 1, NULL, true);
@@ -199,7 +170,6 @@ static esp_err_t import_system_files(void)
         if (!valid) {
             ESP_LOGW(TAG, "Invalid legacy system file: %s", path);
             free(contents[i]); contents[i] = NULL;
-            if (encrypted) { ret = ESP_ERR_NOT_FINISHED; goto done; }
         }
     }
     for (size_t i = 0; i < MODULE_COUNT; ++i) {

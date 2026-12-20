@@ -365,9 +365,6 @@ typedef struct {
 bool ts_rule_start_status(const char *id,ts_rule_start_status_t *out);
 bool ts_rule_instance_current(uint32_t instance);
 void ts_rule_edit_end(void);
-esp_err_t ts_rule_import_pack(const char *bytes, size_t length, bool preview, bool overwrite,
-    uint32_t expected_revision, uint32_t expected_generation, uint32_t expected_credential,
-    const char *expected_digest, const char *active_version, cJSON **data, const char **reason);
 #ifdef __cplusplus
 }
 #endif

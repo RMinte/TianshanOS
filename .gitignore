@@ -43,12 +43,7 @@ sdkconfig.old
 # ===================
 # PKI Server Sensitive Files
 # ===================
-tools/pki-server/.env
-tools/pki-server/*.db
-tools/pki-server/*.key
-tools/pki-server/*.pem
-tools/pki-server/*.p12
-tools/pki-server/*.crt
+tools/pki-server/
 
 # ===================
 # Private Keys & Secrets (全局)

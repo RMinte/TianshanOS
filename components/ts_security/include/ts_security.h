@@ -23,23 +23,6 @@ typedef enum {
     TS_PERM_ROOT = 4
 } ts_perm_level_t;
 
-/** Key types */
-typedef enum {
-    TS_KEY_TYPE_AES128,
-    TS_KEY_TYPE_AES256,
-    TS_KEY_TYPE_RSA2048,
-    TS_KEY_TYPE_RSA4096,
-    TS_KEY_TYPE_EC_P256,
-    TS_KEY_TYPE_ED25519
-} ts_key_type_t;
-
-/** Certificate types */
-typedef enum {
-    TS_CERT_TYPE_CA,
-    TS_CERT_TYPE_SERVER,
-    TS_CERT_TYPE_CLIENT
-} ts_cert_type_t;
-
 /** Session info */
 typedef struct {
     uint32_t session_id;
@@ -65,11 +48,6 @@ esp_err_t ts_security_deinit(void);
 esp_err_t ts_security_random(void *buf, size_t len);
 
 /**
- * @brief Generate a new key pair
- */
-esp_err_t ts_security_generate_key(const char *name, ts_key_type_t type);
-
-/**
  * @brief Load key from storage
  */
 esp_err_t ts_security_load_key(const char *name, void *key, size_t *key_len);
@@ -78,23 +56,6 @@ esp_err_t ts_security_load_key(const char *name, void *key, size_t *key_len);
  * @brief Store key to storage
  */
 esp_err_t ts_security_store_key(const char *name, const void *key, size_t key_len);
-
-/**
- * @brief Delete key
- */
-esp_err_t ts_security_delete_key(const char *name);
-
-/**
- * @brief Load certificate
- */
-esp_err_t ts_security_load_cert(const char *name, ts_cert_type_t type,
-                                 void *cert, size_t *cert_len);
-
-/**
- * @brief Store certificate
- */
-esp_err_t ts_security_store_cert(const char *name, ts_cert_type_t type,
-                                  const void *cert, size_t cert_len);
 
 /**
  * @brief Create session

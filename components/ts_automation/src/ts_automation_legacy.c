@@ -1,10 +1,9 @@
 #include "ts_automation_legacy.h"
 #include "ts_action_codec.h"
 #include "ts_config_partitions.h"
-#include "ts_config_pack.h"
+#include <ctype.h>
 #include "ts_crypto.h"
 #include "ts_rule_codec.h"
-#include "ts_rule_pack.h"
 #include "ts_ssh_config_codec.h"
 #include "esp_heap_caps.h"
 #include "nvs.h"
@@ -134,7 +133,41 @@ static esp_err_t file_bytes(const char *path, char **out, size_t *length)
     return ESP_OK;
 }
 
-static esp_err_t load_json(const char *path, bool encrypted, ts_auto_config_kind_t kind,
+static bool unambiguous_json(const cJSON *j, unsigned depth) {
+    if (depth > 32) return false;
+    for (const cJSON *a = j->child; a; a = a->next) {
+        if (cJSON_IsObject(j)) {
+            for (const cJSON *b = a->next; b; b = b->next)
+                if (a->string && b->string && !strcmp(a->string, b->string)) return false;
+        }
+        if (!unambiguous_json(a, depth + 1)) return false;
+    }
+    return true;
+}
+static cJSON *legacy_json(const char *text, size_t length) {
+    const size_t limit = 65536;
+    if (!text || !length || length > limit || memchr(text, 0, length))
+        return NULL;
+    bool string = false;
+    unsigned depth = 0;
+    for (size_t i = 0; i < length; ++i) {
+        unsigned char c = text[i];
+        if (string && c == '\\') {
+            if (i + 5 < length && text[i+1] == 'u' && !memcmp(text+i+2, "0000", 4)) return NULL;
+            ++i;
+        } else if (c == '"') string = !string;
+        else if (!string && (c == '{' || c == '[')) { if (++depth > 32) return NULL; }
+        else if (!string && (c == '}' || c == ']')) { if (!depth) return NULL; --depth; }
+    }
+    const char *end = NULL;
+    cJSON *j = cJSON_ParseWithLengthOpts(text, length, &end, false);
+    if (!j) return NULL;
+    while (end < text + length && isspace((unsigned char)*end)) ++end;
+    if (end != text + length || !unambiguous_json(j, 0)) { cJSON_Delete(j); return NULL; }
+    return j;
+}
+
+static esp_err_t load_json(const char *path,
                             cJSON **out,
                             ts_auto_config_error_t *error)
 {
@@ -143,51 +176,17 @@ static esp_err_t load_json(const char *path, bool encrypted, ts_auto_config_kind
     size_t length = 0;
     esp_err_t ret = file_bytes(path, &text, &length);
     if (ret != ESP_OK) return ret;
-    if (encrypted) {
-        ts_config_pack_t *pack = NULL;
-        ts_config_pack_acceptance_t proof = {0};
-        /* All legacy SD files use the same pinned-publisher owner and exact
-         * internal acceptance. The existing selected-rule journal below keeps
-         * its explicit provenance verification; it is not reinterpreted here. */
-        ts_config_pack_result_t got = ts_config_pack_load_rule_mem(text, length, &pack);
-        if (got == TS_CONFIG_PACK_OK) {
-            proof = pack->acceptance;
-            *out = ts_config_pack_parse_json(pack->content, pack->content_len);
-            ts_config_pack_free(pack);
-            const cJSON *type = cJSON_GetObjectItemCaseSensitive(*out, "type");
-            if (kind == TS_AUTO_CONFIG_RULE && cJSON_IsString(type) && !strcmp(type->valuestring, "automation_rule")) {
-                cJSON *value = cJSON_GetObjectItemCaseSensitive(*out, "rule");
-                ts_auto_rule_t rule = {0};
-                ret = ts_rule_decode(value, &rule);
-                cJSON *provenance = ret == ESP_OK ? ts_rule_pack_provenance(&rule, &proof) : NULL;
-                ts_rule_dispose(&rule);
-                if (ret == ESP_OK) {
-                    cJSON_DeleteItemFromObjectCaseSensitive(value,"_package");
-                    if (!provenance || !cJSON_AddItemToObject(value,"_package",provenance)) {
-                        cJSON_Delete(provenance);ret=ESP_ERR_NO_MEM;
-                    }
-                }
-            }
-        } else {
-            if (error) error->reason = ts_rule_pack_error(got);
-            ret = ESP_ERR_INVALID_STATE;
-        }
-    } else *out = ts_config_pack_parse_json(text, length);
+    *out = legacy_json(text, length);
     free(text);
     if (ret != ESP_OK) { cJSON_Delete(*out); *out = NULL; }
     return ret != ESP_OK ? ret : *out ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
-/* A present package owns its basename. Verification failure never tries JSON. */
 static esp_err_t priority_json(const char *base, ts_auto_config_kind_t kind, cJSON **out, ts_auto_config_error_t *error)
 {
     char path[256];
-    if (snprintf(path, sizeof(path), "%s.tscfg", base) >= sizeof(path)) return ESP_ERR_INVALID_SIZE;
-    struct stat st;
-    if (stat(path, &st) == 0) return load_json(path, true, kind, out, error);
-    if (errno != ENOENT) return ESP_FAIL;
     if (snprintf(path, sizeof(path), "%s.json", base) >= sizeof(path)) return ESP_ERR_INVALID_SIZE;
-    return load_json(path, false, kind, out, error);
+    return load_json(path, out, error);
 }
 
 static const cJSON *unwrap(const cJSON *json, ts_auto_config_kind_t kind)
@@ -251,9 +250,8 @@ static esp_err_t directory(cJSON *array, ts_auto_config_kind_t kind, const char 
     bool seen = false;
     struct dirent *entry;
     while ((entry = readdir(dir))) {
-        bool encrypted = suffix(entry->d_name, ".tscfg"), plain = suffix(entry->d_name, ".json");
-        if (!encrypted && !plain) continue;
-        size_t id_length = strlen(entry->d_name) - (encrypted ? 6 : 5);
+        if (!suffix(entry->d_name, ".json")) continue;
+        size_t id_length = strlen(entry->d_name) - 5;
         char id[TS_AUTO_NAME_MAX_LEN];
         if (id_length >= sizeof(id)) { ret = ESP_ERR_INVALID_SIZE; break; }
         memcpy(id, entry->d_name, id_length); id[id_length] = 0;
@@ -261,19 +259,9 @@ static esp_err_t directory(cJSON *array, ts_auto_config_kind_t kind, const char 
         if (!ts_rule_id_valid(id)) { ret = ESP_ERR_INVALID_ARG; break; }
         seen = true;
         if (exclude && !strcmp(exclude, id)) continue;
-        if (plain) {
-            snprintf(path, sizeof(path), LEGACY_CONFIG_DIR "/%s/%s.tscfg", name, id);
-            struct stat st;
-            if (stat(path, &st) == 0) continue;
-            if (errno != ENOENT) { ret = ESP_FAIL; break; }
-        }
-        snprintf(path, sizeof(path), LEGACY_CONFIG_DIR "/%s/%s%s", name, id, encrypted ? ".tscfg" : ".json");
+        snprintf(path, sizeof(path), LEGACY_CONFIG_DIR "/%s/%s.json", name, id);
         cJSON *json = NULL;
-        ret = load_json(path, encrypted, kind, &json, error);
-        if (ret == ESP_OK && encrypted && kind == TS_AUTO_CONFIG_RULE) {
-            const char *type = string(json, "type");
-            if (!type || strcmp(type, "automation_rule")) ret = ESP_ERR_INVALID_ARG;
-        }
+        ret = load_json(path, &json, error);
         if (ret == ESP_OK) ret = append_kind(array, json, kind, replace);
         cJSON_Delete(json);
         if (ret != ESP_OK) {
@@ -319,7 +307,7 @@ static esp_err_t string_list(cJSON *array, ts_auto_config_kind_t kind,
         snprintf(key, sizeof(key), "%s%u", prefix, i);
         ret = nvs_text(handle, key, false, &text);
         if (ret == ESP_OK) {
-            cJSON *json = ts_config_pack_parse_json(text, strlen(text));
+            cJSON *json = legacy_json(text, strlen(text));
             ret = append_kind(array, json, kind, false);
             cJSON_Delete(json);
         }
@@ -403,24 +391,6 @@ static bool digest_matches(const char *text, size_t length, const char *expected
         ts_crypto_hex_encode(hash, sizeof(hash), hex, sizeof(hex)) == ESP_OK && !strcmp(hex, expected);
 }
 
-static bool acceptance(const cJSON *record, ts_config_pack_acceptance_t *out)
-{
-    const cJSON *json = cJSON_GetObjectItemCaseSensitive(record, "acceptance");
-    const cJSON *when = cJSON_GetObjectItemCaseSensitive(json, "accepted_at");
-    if (!number(json, "policy", &out->policy) || !out->policy || !cJSON_IsNumber(when) ||
-        when->valuedouble <= 0 || when->valuedouble > 9007199254740991.0 ||
-        when->valuedouble != (int64_t)when->valuedouble) return false;
-    out->accepted_at = when->valuedouble;
-    const char *keys[] = {"package", "signer", "root", "recipient"};
-    char *values[] = {out->package_sha256, out->signer_sha256, out->root_sha256, out->recipient};
-    for (unsigned i = 0; i < 4; ++i) {
-        const char *value = string(json, keys[i]);
-        if (!value || strlen(value) != 64) return false;
-        memcpy(values[i], value, 65);
-    }
-    return true;
-}
-
 static esp_err_t saved_rule(cJSON *rules, const cJSON *record, bool sd, ts_auto_config_error_t *error)
 {
     uint32_t source, revision, expected_length;
@@ -431,27 +401,8 @@ static esp_err_t saved_rule(cJSON *rules, const cJSON *record, bool sd, ts_auto_
         return ESP_ERR_INVALID_ARG;
     cJSON *json = NULL;
     esp_err_t ret = ESP_OK;
-    ts_config_pack_acceptance_t accepted = {0};
-    if (source == 2) {
-        if (!sd) return failed(error, TS_AUTO_CONFIG_RULE, id, "source_unavailable", ESP_ERR_INVALID_STATE);
-        if (!acceptance(record, &accepted) || !digest || strcmp(accepted.package_sha256, digest))
-            return ESP_ERR_INVALID_ARG;
-        const char *path = string(record, "path");
-        char *bytes = NULL; size_t length = 0;
-        ret = path ? file_bytes(path, &bytes, &length) : ESP_ERR_INVALID_ARG;
-        if (ret == ESP_OK && (length != expected_length || !digest_matches(bytes, length, digest))) ret = ESP_FAIL;
-        if (ret == ESP_OK) {
-            ts_config_pack_t *pack = NULL;
-            ts_config_pack_result_t got = ts_config_pack_load_verified_mem(bytes, length, &accepted, &pack, NULL, NULL);
-            if (got == TS_CONFIG_PACK_OK) {
-                json = ts_config_pack_parse_json(pack->content, pack->content_len);
-                ts_config_pack_free(pack);
-                const char *type = string(json, "type");
-                if (!type || strcmp(type, "automation_rule")) ret = ESP_ERR_INVALID_ARG;
-            } else ret = failed(error, TS_AUTO_CONFIG_RULE, id, ts_rule_pack_error(got), ESP_ERR_INVALID_STATE);
-        }
-        free(bytes);
-    } else {
+    if (source == 2) return failed(error, TS_AUTO_CONFIG_RULE, id, "source_unavailable", ESP_ERR_NOT_SUPPORTED);
+    {
         const cJSON *inline_json = cJSON_GetObjectItemCaseSensitive(record, "json");
         char *bytes = cJSON_PrintUnformatted(inline_json);
         if (!bytes) return ESP_ERR_NO_MEM;
@@ -473,18 +424,6 @@ static esp_err_t saved_rule(cJSON *rules, const cJSON *record, bool sd, ts_auto_
             bool ok = cJSON_HasObjectItem(copy, "revision") ?
                 cJSON_ReplaceItemInObjectCaseSensitive(copy, "revision", rev) : cJSON_AddItemToObject(copy, "revision", rev);
             if (!ok) { cJSON_Delete(rev); ret = ESP_ERR_NO_MEM; }
-            if (ret == ESP_OK && source == 2) {
-                ts_auto_rule_t rule = {0};
-                ret = ts_rule_decode(copy,&rule);
-                cJSON *provenance = ret == ESP_OK ? ts_rule_pack_provenance(&rule,&accepted) : NULL;
-                ts_rule_dispose(&rule);
-                if (ret == ESP_OK) {
-                    cJSON_DeleteItemFromObjectCaseSensitive(copy,"_package");
-                    if (!provenance || !cJSON_AddItemToObject(copy,"_package",provenance)) {
-                        cJSON_Delete(provenance);ret=ESP_ERR_NO_MEM;
-                    }
-                }
-            }
             if (ret == ESP_OK) ret = append(rules, copy, false);
             cJSON_Delete(copy);
         }
@@ -512,7 +451,7 @@ static esp_err_t selected_rules(nvs_handle_t handle, cJSON *rules, bool sd, ts_a
         ret = nvs_text(handle, key, true, &text);
         if (ret == ESP_OK) {
             aggregate_hash = hash_bytes(aggregate_hash, text, strlen(text) + 1);
-            cJSON *json = ts_config_pack_parse_json(text, strlen(text));
+            cJSON *json = legacy_json(text, strlen(text));
             ret = saved_rule(rules, json, sd, error);
             cJSON_Delete(json);
         }
@@ -535,7 +474,7 @@ static esp_err_t bank_rules(nvs_handle_t handle, const legacy_guard_t *guard, cJ
         ret = nvs_text(handle, key, true, &text);
         if (ret == ESP_OK) {
             hash = hash_bytes(hash, text, strlen(text) + 1);
-            cJSON *json = ts_config_pack_parse_json(text, strlen(text));
+            cJSON *json = legacy_json(text, strlen(text));
             ret = append(rules, unwrap(json, TS_AUTO_CONFIG_RULE), false);
             cJSON_Delete(json);
         }
@@ -572,7 +511,7 @@ static esp_err_t guarded_rules(nvs_handle_t handle, cJSON *rules, bool sd, ts_au
             match = ret == ESP_OK && hash_bytes(FNV_OFFSET, text, length) == expected;
         } else if (match) ret = file_bytes(path, &text, &length);
         if (ret != ESP_OK || !match) { free(text); return ESP_ERR_INVALID_STATE; }
-        cJSON *json = ts_config_pack_parse_json(text, length);
+        cJSON *json = legacy_json(text, length);
         const cJSON *value = unwrap(json, TS_AUTO_CONFIG_RULE);
         const char *id = string(value, "id");
         ret = id && !strcmp(id, guard.id) ? append(rules, value, false) : ESP_ERR_INVALID_ARG;

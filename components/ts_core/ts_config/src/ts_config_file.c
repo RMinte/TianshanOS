@@ -244,42 +244,16 @@ esp_err_t ts_config_file_load_all(void)
     int skipped_count = 0;
     struct dirent *entry;
 
-    // 堆分配大型数组，避免栈溢出（事件任务栈只有 4KB）
-    // tscfg_names: 用于记录已有的 .tscfg 文件名（跳过同名 .json）
-    #define MAX_TSCFG_FILES 16
-    #define MAX_NAME_LEN 64
     #define MAX_PATH_LEN 256
     
-    char (*tscfg_names)[MAX_NAME_LEN] = heap_caps_malloc(MAX_TSCFG_FILES * MAX_NAME_LEN, MALLOC_CAP_SPIRAM);
     char *filepath = heap_caps_malloc(MAX_PATH_LEN, MALLOC_CAP_SPIRAM);
     
-    if (tscfg_names == NULL || filepath == NULL) {
+    if (filepath == NULL) {
         ESP_LOGE(TAG, "Failed to allocate memory for config loading");
-        if (tscfg_names) free(tscfg_names);
-        if (filepath) free(filepath);
         closedir(dir);
         return ESP_ERR_NO_MEM;
     }
     
-    int tscfg_name_count = 0;
-    
-    // 第一遍：记录已有的 .tscfg 文件名（用于后续跳过同名 .json）
-    while ((entry = readdir(dir)) != NULL && tscfg_name_count < MAX_TSCFG_FILES) {
-        const char *ext = strrchr(entry->d_name, '.');
-        if (ext != NULL && strcmp(ext, ".tscfg") == 0) {
-            // 提取不含扩展名的名字
-            size_t base_len = ext - entry->d_name;
-            if (base_len < MAX_NAME_LEN) {
-                strncpy(tscfg_names[tscfg_name_count], entry->d_name, base_len);
-                tscfg_names[tscfg_name_count][base_len] = '\0';
-                tscfg_name_count++;
-            }
-        }
-    }
-    
-    // 重置目录指针
-    rewinddir(dir);
-
     while ((entry = readdir(dir)) != NULL) {
         const char *ext = strrchr(entry->d_name, '.');
         if (ext == NULL) continue;
@@ -298,23 +272,6 @@ esp_err_t ts_config_file_load_all(void)
                 continue;
             }
             
-            // 检查是否存在同名 .tscfg（已加载过，跳过）
-            size_t base_len = ext - entry->d_name;
-            bool has_tscfg = false;
-            for (int i = 0; i < tscfg_name_count; i++) {
-                if (strlen(tscfg_names[i]) == base_len &&
-                    strncmp(tscfg_names[i], entry->d_name, base_len) == 0) {
-                    has_tscfg = true;
-                    break;
-                }
-            }
-            
-            if (has_tscfg) {
-                ESP_LOGI(TAG, "Skipping %s (encrypted version exists)", entry->d_name);
-                skipped_count++;
-                continue;
-            }
-
             ESP_LOGI(TAG, "Loading: %s", entry->d_name);
             esp_err_t ret = ts_config_load_json_file(filepath);
             if (ret == ESP_OK) {
@@ -326,16 +283,10 @@ esp_err_t ts_config_file_load_all(void)
     }
 
     // 释放堆内存
-    free(tscfg_names);
     free(filepath);
     closedir(dir);
 
-    if (tscfg_name_count > 0) {
-        ESP_LOGI(TAG, "Loaded %d JSON configs, skipped %d (found %d .tscfg files for deferred loading)", 
-                 loaded_count, skipped_count, tscfg_name_count);
-    } else {
         ESP_LOGI(TAG, "Loaded %d JSON configs, skipped %d", loaded_count, skipped_count);
-    }
     return ESP_OK;
 }
 

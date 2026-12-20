@@ -169,18 +169,6 @@ CONFIG_TS_AUTOMATION_TASK_STACK_SIZE=8192
 CONFIG_TS_AUTOMATION_TASK_PRIORITY=5
 
 # ============================================================================
-# HTTPS/mTLS 控制通道配置
-# ============================================================================
-# 当前禁用 HTTPS，使用 HTTP WebUI
-# 启用时取消注释并删除下面的 "is not set" 行
-# CONFIG_TS_HTTPS_ENABLED is not set
-# CONFIG_TS_HTTPS_PORT=443
-# CONFIG_TS_HTTPS_MAX_CLIENTS=3
-# CONFIG_TS_HTTPS_REQUIRE_CLIENT_CERT=y
-# CONFIG_TS_HTTPS_CTRL_LISTEN_BACKLOG=5
-# CONFIG_TS_HTTPS_SESSION_CACHE_SIZE=4
-
-# ============================================================================
 # WebUI 配置
 # ============================================================================
 CONFIG_TS_WEBUI_ENABLE=y
@@ -244,9 +232,6 @@ CONFIG_SPIFFS_GC_MAX_RUNS=256
 CONFIG_TS_SECURITY_ENABLE=y
 CONFIG_TS_SECURITY_TOKEN_EXPIRE_SEC=86400
 CONFIG_TS_OTA_ENABLED=y
-CONFIG_TS_CERT_ENABLED=y
-# Explicit configuration signing authority confirmed by the device owner.
-CONFIG_TS_CONFIG_PACK_SIGNING_ROOT_SHA256="ae5d4fe5cb45f725f4e8e26178ce583dfe5506e2f2554baf42ae4027fd573140"
 
 # WiFi AP 默认配置（仅当 TS_NET_WIFI_ENABLE=y 时生效）
 # CONFIG_TS_NET_WIFI_AP_SSID="TianShanOS"

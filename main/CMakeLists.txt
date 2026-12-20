@@ -41,10 +41,7 @@ else()
             ts_api
             ts_license
             ts_security
-            ts_cert
-            ts_config_pack
-            ts_pki_client
-            ts_https
+
             ts_webui
             ts_automation
             json  # cJSON for PSRAM hooks

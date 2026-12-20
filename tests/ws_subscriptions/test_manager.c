@@ -130,8 +130,8 @@ int main(void) {
  subscribe(a,"system.cpu",1000);test_now+=1000000;queue_fail=true;run_batch();assert(!s_outstanding);n=total_reads();run_batch();assert(total_reads()==n);queue_fail=false;
  test_now+=1000000;immediate=true;run_batch();assert(!s_outstanding);immediate=false;assert(frames[1]==2);
  puts("PASS T17 T19 T20: queue failure backoff, completion-before-return ownership");
- ts_ws_unsubscribe(a,"system.cpu");subscribe(a,"config.pack.validated",0);
- cJSON*j=cJSON_Parse("{\"path\":\"first\"}");ts_ws_broadcast_to_topic("config.pack.validated",j);cJSON_SetValuestring(cJSON_GetObjectItem(j,"path"),"second");ts_ws_broadcast_to_topic("config.pack.validated",j);cJSON_Delete(j);
+ ts_ws_unsubscribe(a,"system.cpu");subscribe(a,"security.lock",0);
+ cJSON*j=cJSON_Parse("{\"path\":\"first\"}");ts_ws_broadcast_to_topic("security.lock",j);cJSON_SetValuestring(cJSON_GetObjectItem(j,"path"),"second");ts_ws_broadcast_to_topic("security.lock",j);cJSON_Delete(j);
  run_batch();assert(queued==1);pump();assert(strstr(payloads[1],"first"));run_batch();pump();assert(strstr(payloads[1],"second"));
  puts("PASS T23: ordered operation events own borrowed data");
  const char*bad[]={"0","-1","1.5","\"1000\"","4294967296"};for(unsigned i=0;i<5;i++){j=cJSON_CreateObject();cJSON_AddItemToObject(j,"interval",cJSON_Parse(bad[i]));assert(ts_ws_subscribe(a,"system.cpu",j)==ESP_ERR_INVALID_ARG);cJSON_Delete(j);}
@@ -161,8 +161,8 @@ int main(void) {
  run_batch();pump();before=frames[1];run_batch();assert(!queued);test_now+=2000000;run_batch();pump();assert(frames[1]==before+1);
  httpd_ws_frame_t global={.payload=(uint8_t*)"{\"alarm\":true}",.len=14};unsigned f1=frames[1],f2=frames[2],f3=frames[3];assert(ts_ws_transport_broadcast(&global)==0);pump();assert(frames[1]==f1+1&&frames[2]==f2+1&&frames[3]==f3+1);
  puts("PASS T24 T25: bounded non-NUL event parse, retained paced events, original global recipient set");
- ts_ws_unsubscribe(a,"device.status");subscribe(a,"config.pack.validated",0);
- j=cJSON_CreateObject();uint64_t dropped=s_stats.event_dropped;for(int i=0;i<EVENT_SLOTS+1;i++)ts_ws_broadcast_to_topic("config.pack.validated",j);assert(s_stats.event_dropped==dropped+1);cJSON_Delete(j);
+ ts_ws_unsubscribe(a,"device.status");subscribe(a,"security.lock",0);
+ j=cJSON_CreateObject();uint64_t dropped=s_stats.event_dropped;for(int i=0;i<EVENT_SLOTS+1;i++)ts_ws_broadcast_to_topic("security.lock",j);assert(s_stats.event_dropped==dropped+1);cJSON_Delete(j);
  for(int i=0;i<EVENT_SLOTS;i++){run_batch();pump();}stop();assert(!live_allocations);
  puts("PASS T23: bounded event FIFO full is counted, accepted results remain ordered");
  start();
