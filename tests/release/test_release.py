@@ -146,7 +146,7 @@ class ReleaseTests(unittest.TestCase):
             original[80:90] = b'TianShanOS'
             (root / 'security-build.json').write_text(json.dumps(dict(
                 schema=2, development=False, recovery=False, webui_enabled=True,
-                auth_required=True, security_enabled=True, webui_tls=False)))
+                auth_required=True, security_enabled=True, webui_tls=True)))
             validator = ROOT / 'tools/check_release.py'
             (root / 'TianShanOS.bin').write_bytes(original)
             (root / 'www.bin').write_bytes(b'synthetic web')

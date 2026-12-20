@@ -108,7 +108,6 @@ with tempfile.TemporaryDirectory(prefix='ts-origin-sdk-source-') as tmp:
   code+=re.sub(r'^#include[^\n]*\n','',policy,flags=re.M)+'\n'
 http=source('components/ts_net/src/ts_http_server.c')
 for name in ['ts_http_set_cors','ts_http_admit_body','ts_http_receive_body','http_handler_wrapper']:code+=function(http,name)
-code+=function(source('components/ts_net/src/ts_https_server.c'),'https_handler_wrapper')
 code+=function(source('components/ts_webui/src/ts_webui_api.c'),'options_handler')
 code+=r"""
 static esp_err_t business(ts_http_request_t *r,void *ctx){(void)ctx;++businesses;assert(r->body_len==r->req->content_len);if(r->body_len)assert(r->body[r->body_len]==0);ts_http_set_cors(r,"*");return httpd_resp_sendstr(r->req,"{\"ok\":true}");}
@@ -129,7 +128,7 @@ static int dispatch(const char *host,const char *origin,unsigned kind,bool dupli
  header("Host",host);header("Origin",origin);header("X-Unrelated","metadata");if(duplicate_host)header("hOsT",host);if(duplicate_origin)header("ORIGIN",origin);
  struct sock_db sd={.fd=17};struct httpd_data hd={0};hd.hd_req_aux=(struct httpd_req_aux){.scratch=raw_headers,.scratch_cur_size=raw_used,.req_hdrs_count=raw_count,.url_parse_res={.field_set=1,.field_data={{0,8}}},.ws_handshake_detect=kind==2,.sd=&sd};
  hd.hd_req=(httpd_req_t){.handle=&hd,.aux=&hd.hd_req_aux,.uri="/fixture",.method=(kind==2||kind==4)?HTTP_GET:kind==3?HTTP_OPTIONS:HTTP_POST,.content_len=(kind==2||kind==3||kind==4)?0:7};
- ts_http_route_t route={.handler=kind==3?options_handler:business,.requires_auth=needs_auth};selected=(httpd_uri_t){.is_websocket=(kind==2||kind==4),.method=hd.hd_req.method,.user_ctx=&route,.handler=(kind==2||kind==4)?peer:kind==1?https_handler_wrapper:http_handler_wrapper};
+ ts_http_route_t route={.handler=kind==3?options_handler:business,.requires_auth=needs_auth};selected=(httpd_uri_t){.is_websocket=(kind==2||kind==4),.method=hd.hd_req.method,.user_ctx=&route,.handler=(kind==2||kind==4)?peer:http_handler_wrapper};
  return httpd_uri(&hd);
 }
 static void request(const char *host,const char *origin,bool allowed,unsigned kind){

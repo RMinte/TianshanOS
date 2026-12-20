@@ -31,9 +31,6 @@ static inline const char *esp_err_to_name(int e) { return e == 0 ? "ESP_OK" : "T
 #define MALLOC_CAP_8BIT 2
 #define MALLOC_CAP_INTERNAL 4
 #define portMAX_DELAY 0xffffffff
-#define TS_TIME_MIN_VALID_YEAR 2025
-#define TS_EVENT_BASE_PKI "ts_pki"
-#define TS_EVENT_PKI_MATERIAL_CHANGED 1
 #define NVS_READWRITE 1
 typedef int nvs_handle_t;
 typedef pthread_mutex_t StaticSemaphore_t;
@@ -54,13 +51,4 @@ esp_err_t nvs_set_str(nvs_handle_t,const char *,const char *);
 esp_err_t nvs_erase_key(nvs_handle_t,const char *);
 esp_err_t nvs_commit(nvs_handle_t);
 esp_err_t ts_event_post(const char *, int, const void *,size_t,unsigned);
-typedef void *ts_keypair_t;
-#define TS_CRYPTO_KEY_EC_P256 1
-esp_err_t ts_crypto_keypair_generate(int,ts_keypair_t *);
-esp_err_t ts_crypto_keypair_export_private(ts_keypair_t,char *,size_t *);
-void ts_crypto_keypair_free(ts_keypair_t);
-typedef void esp_netif_t;
-typedef struct { struct { uint32_t addr; } ip; } esp_netif_ip_info_t;
-static inline esp_netif_t *esp_netif_get_handle_from_ifkey(const char *p) { (void)p; return NULL; }
-static inline int esp_netif_get_ip_info(esp_netif_t *p,esp_netif_ip_info_t *i) { (void)p; (void)i; return ESP_FAIL; }
 #endif

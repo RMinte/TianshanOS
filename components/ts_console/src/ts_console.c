@@ -79,6 +79,7 @@ static struct {
     SemaphoreHandle_t exit_done;
     TaskHandle_t control_owner;
     bool command_active;
+    bool after_cr;  /* Owned by the UART input task, shared across input modes. */
     cmd_entry_t *cmd_list;
     size_t cmd_count;
     ts_console_output_cb_t output_cb;
@@ -147,20 +148,33 @@ static void check_for_interrupt(void)
 /*                          Private Functions                                 */
 /*===========================================================================*/
 
+/* A CR ends the line immediately. Only its optional LF belongs to that
+ * same line, even when the next byte is read by a different input mode. */
+static int console_read_byte(unsigned char *out, TickType_t timeout)
+{
+    while (s_console.running) {
+        unsigned char c;
+        int n = uart_read_bytes(CONFIG_ESP_CONSOLE_UART_NUM, &c, 1, timeout);
+        if (!s_console.running) return -1;
+        if (n != 1) return n;
+        bool continuation = s_console.after_cr && c == '\n';
+        s_console.after_cr = c == '\r';
+        if (continuation) continue;
+        *out = s_console.after_cr ? '\n' : c;
+        return 1;
+    }
+    return -1;
+}
+
 static ssize_t console_read(int fd, void *buffer, size_t size)
 {
     (void)fd;
-    while (s_console.running) {
-        int count = uart_read_bytes(CONFIG_ESP_CONSOLE_UART_NUM, buffer, size, pdMS_TO_TICKS(50));
-        if (!s_console.running) return -1;
-        if (count > 0) {
-            for (int i = 0; i < count; i++) {
-                if (((char *)buffer)[i] == '\r') ((char *)buffer)[i] = '\n';
-            }
-            return count;
-        }
-    }
-    return -1;
+    if (!size) return 0;
+    int n;
+    do {
+        n = console_read_byte(buffer, pdMS_TO_TICKS(50));
+    } while (n == 0);
+    return n;
 }
 
 static void console_task(void *arg)
@@ -358,6 +372,7 @@ esp_err_t ts_console_init(const ts_console_config_t *config)
             .source_clk = UART_SCLK_DEFAULT,
         };
         /* Install UART driver with RX buffer only */
+        s_console.after_cr = false;
         ESP_ERROR_CHECK(uart_driver_install(uart_num, 256, 0, 0, NULL, 0));
         ESP_ERROR_CHECK(uart_param_config(uart_num, &uart_config));
         
@@ -846,6 +861,28 @@ const char *ts_console_category_name(ts_cmd_category_t category)
         return "Unknown";
     }
     return s_category_names[category];
+}
+
+bool ts_console_local_secret(char *out, size_t capacity)
+{
+    if (s_console.task_handle != xTaskGetCurrentTaskHandle() ||
+        s_console.config.output != TS_CONSOLE_OUTPUT_UART || ts_console_current_context()) return false;
+    /* No command line, echo, persistent history or WebSocket output. */
+    size_t used=0;
+    ts_console_printf("Root password: ");
+    while (s_console.running) {
+        unsigned char c;
+        if (console_read_byte(&c,pdMS_TO_TICKS(15000))!=1 || c==3) break;
+        if (c=='\n') {
+            ts_console_printf("\n");
+            if (used>=capacity) return false;
+            out[used]=0;
+            return used!=0;
+        }
+        if (c==127 || c==8) { if (used) --used; }
+        else if (used<capacity) out[used++]=(char)c;
+    }
+    return false;
 }
 
 const char *ts_console_get_raw_cmdline(void)

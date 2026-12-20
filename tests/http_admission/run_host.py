@@ -33,6 +33,7 @@ static void httpd_sess_delete(struct httpd_data *hd,struct sock_db *s){(void)hd;
 static int httpd_sess_trigger_close_(struct httpd_data *hd,struct sock_db *s){(void)hd;selected=s->fd;return ESP_OK;}
 '''+prefix+function(s,'httpd_sess_close_lru')+'''
 #define TS_HTTP_MAX_CLIENTS 7
+static bool ts_web_is_secure(void *h){return h!=NULL;}
 #define TS_HTTP_MAX_WS_CLIENTS 5
 #define HTTPD_WS_CLIENT_WEBSOCKET 2
 #define HTTPD_WS_TYPE_TEXT 1
@@ -58,6 +59,8 @@ int main(void){
  httpd_req_t req={0};upgraded=5;assert(ts_http_server_admit_ws(&req,8)==ESP_OK&&frames==0);
  upgraded=6;assert(ts_http_server_admit_ws(&req,8)==ESP_FAIL&&frames==2);
  frames=0;upgraded=2;assert(ts_http_server_admit_ws(&req,1)==ESP_FAIL&&frames==2);
+ req.handle=&hd;frames=0;upgraded=2;assert(ts_http_server_admit_ws(&req,8)==ESP_OK);
+ upgraded=3;assert(ts_http_server_admit_ws(&req,8)==ESP_FAIL&&frames==2);
  frames=0;list_error=1;assert(ts_http_server_admit_ws(&req,8)==ESP_FAIL&&frames==0);
  puts("PASS admission: five persistent slots, busy+1013 for excess, smaller application limit, enumeration failure");
 }

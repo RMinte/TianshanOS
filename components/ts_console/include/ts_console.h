@@ -248,7 +248,7 @@ typedef struct {
 esp_err_t ts_console_exec_with_context(const char *cmdline, ts_cmd_result_t *result,
                                      const ts_console_exec_context_t *context);
 const ts_console_exec_context_t *ts_console_current_context(void);
-
+bool ts_console_local_secret(char *out, size_t capacity);
 
 /**
  * @brief Execute a command with arguments

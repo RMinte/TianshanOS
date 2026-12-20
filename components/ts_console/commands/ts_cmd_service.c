@@ -16,6 +16,8 @@
 
 #include "ts_console.h"
 #include "ts_service.h"
+#include "ts_https_server.h"
+#include "mbedtls/platform_util.h"
 #include "ts_api.h"
 #include "ts_log.h"
 #include "argtable3/argtable3.h"
@@ -34,6 +36,7 @@ static struct {
     struct arg_lit *start;
     struct arg_lit *stop;
     struct arg_lit *restart;
+    struct arg_lit *recover_https;
     struct arg_lit *deps;
     struct arg_str *name;
     struct arg_lit *json;
@@ -336,6 +339,7 @@ static int cmd_service(int argc, char **argv)
         ts_console_printf("      --start         Start a service\n");
         ts_console_printf("      --stop          Stop a service\n");
         ts_console_printf("      --restart       Restart a service\n");
+        ts_console_printf("      --recover-https Replace a failed certificate with a self-signed one (local root)\n");
         ts_console_printf("  -n, --name <name>   Service name\n");
         ts_console_printf("  -j, --json          Output in JSON format\n");
         ts_console_printf("  -h, --help          Show this help\n\n");
@@ -351,6 +355,15 @@ static int cmd_service(int argc, char **argv)
         return 1;
     }
     
+    if (s_service_args.recover_https->count) {
+        if (argc!=2) return 1;
+        char secret[65]={0};
+        bool ok=ts_console_local_secret(secret,sizeof(secret)) && ts_web_tls_recover_self(secret)==ESP_OK;
+        mbedtls_platform_zeroize(secret,sizeof(secret));
+        ts_console_printf(ok ? "New device certificate selected. Restart the device.\n" :
+                               "HTTPS recovery requires local root access and a failed certificate.\n");
+        return ok ? 0 : 1;
+    }
     bool json = s_service_args.json->count > 0;
     const char *name = s_service_args.name->count > 0 ? 
                        s_service_args.name->sval[0] : NULL;
@@ -404,6 +417,7 @@ esp_err_t ts_cmd_service_register(void)
     s_service_args.deps    = arg_lit0(NULL, "deps", "Show dependencies");
     s_service_args.name    = arg_str0("n", "name", "<name>", "Service name");
     s_service_args.json    = arg_lit0("j", "json", "JSON output");
+    s_service_args.recover_https = arg_lit0(NULL, "recover-https", "Replace a failed HTTPS identity (local root only)");
     s_service_args.help    = arg_lit0("h", "help", "Show help");
     s_service_args.end     = arg_end(10);
     
