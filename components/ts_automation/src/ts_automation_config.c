@@ -759,8 +759,8 @@ static cJSON *copy_current(void)
     return json;
 }
 
-static esp_err_t set_item(ts_auto_config_kind_t kind, const cJSON *value, const cJSON *package,
-                          const char *active_version, ts_auto_config_error_t *error)
+esp_err_t ts_auto_config_set(ts_auto_config_kind_t kind, const cJSON *value,
+                             const char *active_version, ts_auto_config_error_t *error)
 {
     if (!s_config.writer || (unsigned)kind >= TS_AUTO_CONFIG_KIND_COUNT || !cJSON_IsObject(value))
         return ESP_ERR_INVALID_ARG;
@@ -786,11 +786,6 @@ static esp_err_t set_item(ts_auto_config_kind_t kind, const cJSON *value, const 
         if (ret == ESP_OK && !next) ret = fail(error, "out_of_memory", ESP_ERR_NO_MEM);
         if (ret == ESP_OK && kind == TS_AUTO_CONFIG_RULE) {
             cJSON_DeleteItemFromObjectCaseSensitive(next, "_package");
-            if (package && !set(next, "_package", cJSON_Duplicate(package, true))) {
-                cJSON_Delete(next);cJSON_Delete(json);
-                xSemaphoreGiveRecursive(s_config.writer);
-                return fail(error, "out_of_memory", ESP_ERR_NO_MEM);
-            }
             const cJSON *old = found < 0 ? NULL :
                 cJSON_GetObjectItemCaseSensitive(cJSON_GetArrayItem(array, found), "revision");
             double revision = cJSON_IsNumber(old) ? old->valuedouble + 1 : 1;
@@ -809,19 +804,6 @@ static esp_err_t set_item(ts_auto_config_kind_t kind, const cJSON *value, const 
     cJSON_Delete(json);
     xSemaphoreGiveRecursive(s_config.writer);
     return ret;
-}
-
-esp_err_t ts_auto_config_set(ts_auto_config_kind_t kind, const cJSON *value,
-                             const char *version, ts_auto_config_error_t *error)
-{
-    return set_item(kind, value, NULL, version, error);
-}
-
-esp_err_t ts_auto_config_set_rule_from_pack(const cJSON *value, const cJSON *package,
-                                            const char *version, ts_auto_config_error_t *error)
-{
-    if (!cJSON_IsObject(package)) return ESP_ERR_INVALID_ARG;
-    return set_item(TS_AUTO_CONFIG_RULE, value, package, version, error);
 }
 
 esp_err_t ts_auto_config_delete_preview(ts_auto_config_kind_t kind, const char *id,

@@ -70,10 +70,6 @@ esp_err_t ts_auto_config_edit_begin(const char *active_version, ts_auto_config_e
 void ts_auto_config_edit_end(void);
 esp_err_t ts_auto_config_set(ts_auto_config_kind_t kind, const cJSON *value,
                              const char *active_version, ts_auto_config_error_t *error);
-/* Only the verified package importer attaches provenance. It is not reused to
- * bypass signature verification on a later import. */
-esp_err_t ts_auto_config_set_rule_from_pack(const cJSON *value, const cJSON *package,
-                                            const char *active_version, ts_auto_config_error_t *error);
 esp_err_t ts_auto_config_replace_collection(ts_auto_config_kind_t kind, const cJSON *array,
                                             const char *active_version, ts_auto_config_error_t *error);
 /* Consumes the verified import candidate on every path. A command and its host
