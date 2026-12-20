@@ -520,7 +520,7 @@ test('Incomplete lock stays restricted, retries the write and clears a resolved 
     assert.equal(await page.locator('#retry-lock').count(),0);
 });
 
-test('HTTPS rejects unsupported certificate keys without switching the active listener', async t => {
+test('HTTPS rejects unsupported keys and invalid dates without switching the active listener', async t => {
     const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
     t.after(()=>fx.stop());
     const browser=await chromium.launch({channel:'chrome'});
@@ -533,7 +533,7 @@ test('HTTPS rejects unsupported certificate keys without switching the active li
         if (url.pathname==='/api/v1/security/https'){
             if(req.method()==='POST'){
                 uploads++;
-                return route.fulfill({status:400,json:{error:'certificate_key_type'}});
+                return route.fulfill({status:400,json:{error:uploads%2?'certificate_key_type':'certificate_dates'}});
             }
             return route.fulfill({json:{code:0,data:{enabled:true,source:'self',expiry:'2028-01-01'}}});
         }
@@ -551,10 +551,13 @@ test('HTTPS rejects unsupported certificate keys without switching the active li
         assert.match(await page.locator('#sec-https').innerText(),/sample.key/);
         await page.click('#apply-cert');
         await page.getByText(/ECDSA P-256.*RSA.*2048/).first().waitFor();
+        for(const id of ['crt','key'])await page.setInputFiles('#file-'+id,{name:'early.'+id,mimeType:'text/plain',buffer:Buffer.from('fixture')});
+        await page.click('#apply-cert');
+        await page.getByText(lang==='zh-CN'?/设备时间不在证书有效期内/:/device time is outside/).first().waitFor();
         assert.equal(page.url(),before);
         assert.equal(await page.locator('#sw-https').getAttribute('aria-checked'),'true');
     }
-    assert.equal(uploads,2);
+    assert.equal(uploads,4);
 });
 
 test('A one-time result belongs to the initiating session and computer, not a card', async t => {
@@ -812,6 +815,7 @@ test('Root confirms an existing backup after restart without re-encrypting or tr
         const button=page.locator('#btn-ack-jetson');
         if(role==='root'){
             const slide=page.locator('[data-lg-slide] .lg-slide-thumb');
+            assert.equal(await button.innerText(),lang==='zh-CN'?'确认已保存恢复密钥':'Confirm recovery key backup');
             if(lang==='en-US')await page.evaluate(()=>document.documentElement.dataset.theme='dark');
             await button.click();
             await slide.waitFor();

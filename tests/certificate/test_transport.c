@@ -247,6 +247,13 @@ int main(void){
     device_time=firmware_day-86400;
     assert(restart()==ESP_OK && enterprise && current==&tls && mode==1 && !recovered);
     assert(ts_web_tls_recover_self("wrong")!=ESP_OK && mode==1);
+    // The exact same identity is too early for an upload under the local clock.
+    memcpy(body,pair.cert,n);memcpy(body+n,pair.key,m);
+    assert(change((char *)body,n+m)==400 && !strcmp(response,"certificate_dates") && mode==1);
+    device_time=0;
+    assert(restart()==ESP_OK && enterprise && current==&tls && mode==1);
+    memcpy(body,pair.cert,n);memcpy(body+n,pair.key,m);
+    assert(change((char *)body,n+m)==400 && !strcmp(response,"certificate_dates") && mode==1);
     device_time=firmware_day+801LL*86400;
     assert(restart()==ESP_OK && current==&tls && enterprise && mode==1 && !recovered);
     request r_expired={current};ts_http_request_t expired_req={&r_expired,NULL,0};
@@ -258,12 +265,13 @@ int main(void){
     assert(ts_web_job_begin());
     assert(ts_web_tls_recover_self("fixture")!=ESP_OK && mode==1);
     ts_web_job_end();
+    assert(ts_web_tls_recover_self("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")!=ESP_OK && mode==1);
     assert(ts_web_tls_recover_self("fixture")==ESP_OK && mode==2);
     assert(restart()==ESP_OK && current==&tls && !enterprise);
     assert(ts_web_tls_recover_self("fixture")!=ESP_OK && mode==2);
     assert(select_slot(1)==ESP_OK && restart()==ESP_OK && enterprise);
     memcpy(body,pair.cert,n);memcpy(body+n,pair.key,m);
-    assert(change((char *)body,n+m)==400 && mode==1);
+    assert(change((char *)body,n+m)==400 && !strcmp(response,"certificate_dates") && mode==1);
     device_time=time(NULL);
     assert(ts_web_tls_recover_self("fixture")==ESP_OK && mode==2); // still-valid enterprise certificate
     assert(select_slot(1)==ESP_OK && restart()==ESP_OK && enterprise);

@@ -153,13 +153,14 @@ static bool validate_pair(material_t *p, char *date, bool installed, const char 
     if (ok && !(installed && p->custom)) {
         time_t now=time(NULL);
         mbedtls_x509_time today;
-        if (now < TS_FIRMWARE_DAY) {
+        if (!p->custom && now < TS_FIRMWARE_DAY) {
             ok = !mbedtls_x509_time_gmtime(TS_FIRMWARE_DAY, &today) &&
                  mbedtls_x509_time_cmp(&crt.valid_to, &today) >= 0;
         } else {
             ok = !mbedtls_x509_time_gmtime(now, &today) &&
                  mbedtls_x509_time_cmp(&today, &crt.valid_from) >= 0 &&
                  mbedtls_x509_time_cmp(&today, &crt.valid_to) <= 0;
+            if (!ok && p->custom && reason) *reason="certificate_dates";
         }
     }
     if (ok && until) *until=crt.valid_to;
