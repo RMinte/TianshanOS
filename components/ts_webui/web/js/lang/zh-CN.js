@@ -501,6 +501,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
 
     // 通用
     common: {
+        switchLang: '切换语言',
         switchTheme: "切换外观 / Toggle Theme",
         dayAgo: "天前",
         params: '参数',
@@ -1122,8 +1123,12 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         username: '用户名',
         password: '密码',
         passwordPlaceholder: '请输入密码',
+        showPassword: '显示密码',
+        hidePassword: '隐藏密码',
+        errEmptyUser: '请输入用户名',
+        errEmptyPass: '请输入密码',
         loginButton: '登录',
-        loggingIn: '正在登录…',
+        loggingIn: '正在验证…',
         welcomeName: '欢迎, {name}!',
         sessionExpired: '登录已过期，请重新登录',
         passwordChanged: '密码修改成功！',

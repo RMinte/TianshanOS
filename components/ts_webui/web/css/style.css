@@ -152,6 +152,11 @@ html[data-theme="dark"] .m-float{border-color:rgba(255,255,255,.16);box-shadow:v
 .foot{font-size:12.5px;line-height:19px;color:var(--ink-2);text-align:center}
 footer.foot{flex:none;padding:20px 12px 24px;display:flex;flex-direction:column;gap:4px;color:#1e2a30}
 html[data-theme="dark"] footer.foot{color:#b8c0bd}
+@font-face{font-family:Quantify;font-weight:700;font-display:swap;src:url(/fonts/quantify-bold.woff) format("woff")}
+.foot .q{font-family:var(--display);font-weight:700;letter-spacing:.2px}
+.foot-sub{font-size:11.5px;line-height:17px;color:#2d3c44}
+html[data-theme="dark"] .foot-sub{color:#949d9a}
+.foot-link{font:inherit;color:inherit;text-decoration:none;transition:color .16s ease}
 .loading{display:flex;align-items:center;justify-content:center;gap:10px;padding:60px 0;color:var(--ink-3);font-size:12px;line-height:16px}
 .spin{display:inline-block;width:16px;height:16px;border-radius:50%;border:2px solid var(--fill-2);border-top-color:var(--accent-text);animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -197,9 +202,164 @@ footer.foot{padding-bottom:calc(82px + env(safe-area-inset-bottom,0px))}
 /* Match the solid background that Safari extends outside the page viewport. */
 body::before{background-image:linear-gradient(to bottom,var(--page-bg),transparent min(64px,12%),transparent max(calc(100% - 64px),88%),var(--page-bg)),var(--wall)}
 }
+
+/* Auth shell. Layout, material and initial visibility must survive delayed style.css. */
+html[data-auth="locked"] #app,html[data-auth="checking"] #app,body.is-auth-gate #app,
+html[data-auth="checking"] #login-modal,
+html[data-auth="locked"] body>.modal:not(#login-modal),
+html[data-auth="locked"] .toast-stack{display:none!important}
+html[data-auth="locked"] body::before,html[data-auth="checking"] body::before{background-image:var(--wall)}
+html[data-theme="dark"][data-auth="locked"] body::after{opacity:.024}
+#dot-canvas{position:fixed;inset:0;width:100%;height:100%;z-index:1;display:block;pointer-events:none;opacity:0;transition:opacity .45s var(--spring)}
+html[data-auth="locked"] #dot-canvas{opacity:1}
+#login-modal{
+--r-ctl:12px;
+--glass-float-bg:linear-gradient(160deg,rgba(255,255,255,.74) 0%,rgba(249,252,254,.58) 55%,rgba(255,255,255,.68) 100%);
+--field-bg:rgba(255,255,255,.68);
+--field-bg-hover:rgba(255,255,255,.84);
+--field-bg-focus:rgba(255,255,255,.96);
+--field-border:rgba(15,28,48,.12);
+--field-border-hover:rgba(15,28,48,.22);
+--autofill-bg:#eef5fc;
+--autofill-ring:color-mix(in srgb,var(--accent) 36%,transparent);
+--foot-ink:#1e2a30;
+--foot-sub:rgba(30,42,48,.66);
+}
+html[data-theme="dark"] #login-modal{
+--glass-spec:inset 0 1px 0 rgba(255,255,255,.26),inset 0 -1px 0 rgba(255,255,255,.08),inset 1px 0 0 rgba(255,255,255,.11);
+--glass-float-bg:linear-gradient(160deg,rgba(28,31,31,.76) 0%,rgba(19,22,22,.68) 55%,rgba(24,27,27,.74) 100%);
+--field-bg:rgba(11,13,13,.55);
+--field-bg-hover:rgba(13,16,16,.70);
+--field-bg-focus:rgba(14,17,17,.90);
+--field-border:rgba(255,255,255,.14);
+--field-border-hover:rgba(255,255,255,.24);
+--autofill-bg:#122130;
+--autofill-ring:color-mix(in srgb,var(--accent) 44%,transparent);
+--foot-ink:#b8c0bd;
+--foot-sub:rgba(184,192,189,.62);
+}
+#login-modal{inset:auto;background:transparent;animation:none;position:relative;z-index:2;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(16px + env(safe-area-inset-top,0px)) max(20px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) max(20px,env(safe-area-inset-left,0px));transition:opacity .38s var(--spring),filter .38s var(--spring)}
+#login-modal .auth-tools{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));right:max(24px,env(safe-area-inset-right,0px),calc((100% - 1920px) / 2));z-index:50;height:44px;padding:4px;border-radius:999px;display:flex;align-items:center;gap:2px;animation:tools-in .55s var(--spring) .10s backwards}
+#login-modal .auth-spacer{height:44px;flex:none}
+#login-modal .auth-stage{width:100%;max-width:392px;display:flex;flex-direction:column;align-items:center;margin:auto 0;padding:16px 0 32px}
+#login-modal .auth-crest{display:flex;flex-direction:column;align-items:center;margin-bottom:28px;user-select:none;transition:transform .38s var(--spring),opacity .34s ease}
+/* Center the drawn paths, compensating for the SVGs' unequal side bearings. */
+#login-modal .auth-crest-row{position:relative;right:1px;display:inline-flex;align-items:center;gap:11px;padding:4px 6px;filter:drop-shadow(0 1px 0 rgba(255,255,255,.60))}
+html[data-theme="dark"] #login-modal .auth-crest-row{filter:drop-shadow(0 3px 14px rgba(0,0,0,.55))}
+#login-modal .auth-crest-row .mark path{stroke:var(--ink)}
+#login-modal .auth-crest-row .mark .m-outer{stroke-dasharray:82;stroke-dashoffset:82;animation:draw-stroke .8s var(--spring) .06s forwards}
+#login-modal .auth-crest-row .mark .m-inner{stroke-dasharray:44;stroke-dashoffset:44;animation:draw-stroke .66s var(--spring) .28s forwards}
+#login-modal .auth-crest-row .wm{fill:var(--ink);margin-top:2px;opacity:0;transform:translateY(5px);animation:wm-reveal .68s var(--spring) .16s forwards}
+#login-modal .auth-card-shell{position:relative;width:100%;border-radius:var(--r-sheet);will-change:transform;--entry:card-rise .72s var(--spring) .14s backwards;animation:var(--entry)}
+#login-modal .auth-card{position:relative;z-index:1;width:100%;border-radius:var(--r-sheet);padding:28px 26px 26px;overflow:hidden;background:var(--glass-float-bg);-webkit-backdrop-filter:blur(26px) saturate(1.42) brightness(1.03);backdrop-filter:blur(26px) saturate(1.42) brightness(1.03);border:1px solid var(--glass-border);box-shadow:var(--glass-spec),0 0 0 .5px rgba(13,23,28,.06),0 26px 68px rgba(13,23,28,.13),0 4px 14px rgba(13,23,28,.05)}
+html[data-theme="dark"] #login-modal .auth-card{-webkit-backdrop-filter:blur(28px) saturate(1.30) brightness(1.04);backdrop-filter:blur(28px) saturate(1.30) brightness(1.04);border-color:rgba(255,255,255,.15);box-shadow:var(--glass-spec),0 0 0 .5px rgba(255,255,255,.07),0 32px 80px rgba(0,0,0,.58),0 6px 18px rgba(0,0,0,.32)}
+#login-modal .auth-notice-wrap{display:grid;grid-template-rows:0fr;opacity:0;margin-bottom:0;transition:grid-template-rows .28s var(--spring),opacity .22s ease,margin-bottom .28s var(--spring)}
+#login-modal .auth-notice-wrap.show{grid-template-rows:1fr;opacity:1;margin-bottom:18px}
+#login-modal .auth-notice-inner{overflow:hidden}
+#login-modal .auth-notice{display:flex;align-items:center;gap:8px;padding:9px 13px;border-radius:12px;background:color-mix(in srgb,var(--warn-dot) 10%,transparent);border:1px solid color-mix(in srgb,var(--warn-dot) 24%,transparent);color:var(--warn);font-size:12.5px;line-height:17px;font-weight:500}
+#login-modal .auth-notice::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--warn-dot);flex:none}
+#login-modal .auth-fields{position:relative;z-index:1;display:flex;flex-direction:column;gap:16px}
+#login-modal .auth-field{display:flex;flex-direction:column;gap:7px}
+#login-modal .auth-label{font-size:12.5px;line-height:16px;font-weight:500;color:var(--ink-2);padding-left:2px;letter-spacing:.01em;transition:color .2s ease}
+#login-modal .auth-field:focus-within .auth-label{color:var(--ink)}
+#login-modal .field-wrap{position:relative;display:flex;align-items:center}
+#login-modal .field-icon{position:absolute;left:14px;width:17px;height:17px;color:var(--ink-3);pointer-events:none;transition:color .2s var(--spring)}
+#login-modal .field-wrap:focus-within .field-icon{color:var(--accent-text)}
+#login-modal .field{width:100%;height:46px;padding:0 14px 0 40px;border-radius:var(--r-ctl);border:1px solid var(--field-border);background:var(--field-bg);box-shadow:inset 0 1px 2px rgba(15,28,48,.04);font:400 15px/1 var(--font);color:var(--ink);min-width:0;transition:border-color .2s var(--spring),box-shadow .22s var(--spring),background-color .2s var(--spring)}
+#login-modal .field::placeholder{color:var(--ink-3);opacity:.70}
+#login-modal .field:hover:not(:disabled){background:var(--field-bg-hover);border-color:var(--field-border-hover)}
+#login-modal .field:focus{outline:none;background:var(--field-bg-focus);border-color:var(--accent-text);box-shadow:0 0 0 3.5px color-mix(in srgb,var(--accent) 20%,transparent)}
+html[data-theme="dark"] #login-modal .field{box-shadow:inset 0 1px 2px rgba(0,0,0,.28)}
+#login-modal .auth-card .field:is(:autofill,:-webkit-autofill){border-color:var(--autofill-ring);box-shadow:inset 0 0 0 1.5px var(--autofill-ring),inset 0 0 0 100vmax var(--autofill-bg);-webkit-text-fill-color:var(--ink);caret-color:var(--ink)}
+#login-modal .auth-card .field:is(:autofill,:-webkit-autofill):focus{border-color:var(--accent-text);box-shadow:0 0 0 3.5px color-mix(in srgb,var(--accent) 22%,transparent),inset 0 0 0 100vmax var(--autofill-bg)}
+#login-modal .pwf .field{padding-right:44px}
+#login-modal .pwt{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:34px;height:34px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--ink-3);display:inline-flex;align-items:center;justify-content:center;transition:color .16s ease,background-color .16s ease}
+#login-modal .pwt:hover{color:var(--ink);background:var(--fill)}
+#login-modal .pwt:focus-visible{outline:2px solid var(--accent-text);outline-offset:-2px}
+#login-modal .pwt .icon-eye-off{display:none}
+#login-modal .pwt[aria-pressed="true"] .icon-eye{display:none}
+#login-modal .pwt[aria-pressed="true"] .icon-eye-off{display:block;color:var(--ink)}
+#login-modal .auth-error-wrap{position:relative;z-index:1;display:grid;grid-template-rows:0fr;opacity:0;margin-top:0;transition:grid-template-rows .24s var(--spring),opacity .2s ease,margin-top .24s var(--spring)}
+#login-modal .auth-error-wrap.show{grid-template-rows:1fr;opacity:1;margin-top:12px}
+#login-modal .auth-error-inner{overflow:hidden}
+#login-modal .auth-error{display:flex;align-items:center;gap:7px;padding:2px 3px 0;font-size:12.5px;line-height:18px;font-weight:500;color:var(--bad)}
+#login-modal .auth-error::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--bad-dot);flex:none}
+#login-modal .auth-submit{position:relative;z-index:1;width:100%;height:46px;margin-top:22px;font-size:15px;font-weight:500;letter-spacing:.01em}
+#login-modal footer.foot{flex:none;width:100%;padding:14px 12px 6px;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12.5px;line-height:19px;color:var(--foot-ink);text-align:center;animation:wm-reveal .68s var(--spring) .32s backwards}
+#login-modal .foot-sub{color:var(--foot-sub);font-size:12px;line-height:19px}
+#login-modal .foot .q{letter-spacing:.04em}
+#login-modal .btn.quiet{background:transparent;border-color:transparent;box-shadow:none;color:var(--ink-2)}
+#login-modal .btn.quiet::before{display:none}
+#login-modal .btn.quiet:hover:not(:disabled){transform:none;color:var(--ink);background:rgba(13,23,28,.065);border-color:transparent;box-shadow:none}
+#login-modal .btn.quiet:active:not(:disabled){transform:scale(.94);background:rgba(13,23,28,.11)}
+html[data-theme="dark"] #login-modal .btn.quiet{color:#eef2f0;background:transparent;border-color:transparent;box-shadow:none}
+html[data-theme="dark"] #login-modal .btn.quiet:hover:not(:disabled){color:#fff;background:rgba(255,255,255,.12)}
+#login-modal .btn.round{width:34px;height:34px;padding:0;border-radius:999px}
+#login-modal .btn.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 88%,#fff) 0%,var(--accent-text) 100%);border-color:color-mix(in srgb,var(--accent-press) 86%,transparent);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.40),inset 0 -1px 0 rgba(0,0,0,.14),0 8px 22px color-mix(in srgb,var(--accent) 28%,transparent);color:#fff}
+html[data-theme="dark"] #login-modal .btn.primary{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 86%,#000) 0%,color-mix(in srgb,var(--accent-press) 88%,#000) 100%);border-color:color-mix(in srgb,var(--accent) 44%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.26),0 8px 24px rgba(0,0,0,.42);color:#f4f9ff}
+#login-modal .theme-btn .icon-sun{display:none;width:17.5px;height:17.5px}
+html[data-theme="dark"] #login-modal .theme-btn .icon-moon{display:none}
+html[data-theme="dark"] #login-modal .theme-btn .icon-sun{display:block}
+
+#login-modal .auth-tools{box-shadow:var(--glass-spec),0 8px 26px rgba(13,23,28,.10),0 1px 3px rgba(13,23,28,.05);-webkit-backdrop-filter:blur(16px) saturate(1.36) brightness(1.03);backdrop-filter:blur(16px) saturate(1.36) brightness(1.03)}
+html[data-theme="dark"] #login-modal .auth-tools{box-shadow:var(--glass-spec),0 12px 32px rgba(0,0,0,.46),0 1px 3px rgba(0,0,0,.30);-webkit-backdrop-filter:blur(16px) saturate(1.24) brightness(1.05);backdrop-filter:blur(16px) saturate(1.24) brightness(1.05)}
+#login-modal .foot-link{color:var(--accent-text);font-weight:500}
+#login-modal .auth-submit{gap:7px}
+#login-modal .auth-card .field.err{border-color:var(--bad);box-shadow:0 0 0 3px color-mix(in srgb,var(--bad-dot) 20%,transparent)}
+#login-modal .auth-error{overflow-wrap:anywhere}
+#login-modal .auth-tools button:focus-visible,#login-modal .auth-submit:focus-visible{outline:2px solid var(--accent-text);outline-offset:3px}
+@media(max-width:720px){
+#login-modal .auth-tools{right:max(14px,env(safe-area-inset-right,0px));top:calc(12px + env(safe-area-inset-top,0px));height:40px}
+#login-modal .auth-card{padding:24px 20px 22px;border-radius:24px}
+#login-modal .auth-crest{margin-bottom:22px}
+}
+@media(prefers-reduced-transparency:reduce){
+#login-modal .auth-card,#login-modal .auth-tools{backdrop-filter:none!important;-webkit-backdrop-filter:none!important;background:var(--panel-2)!important}
+}
+@keyframes draw-stroke{to{stroke-dashoffset:0}
+}
+@keyframes wm-reveal{to{opacity:1;transform:none}
+}
+@keyframes tools-in{from{opacity:0;transform:translateY(-8px)}
+to{opacity:1;transform:none}
+}
+@keyframes card-rise{from{opacity:0;transform:translateY(18px) scale(.97)}
+to{opacity:1;transform:none}
+}
+
+@media(prefers-reduced-motion:reduce){
+#login-modal *,#login-modal *::before,#login-modal *::after,#dot-canvas{animation:none!important;transition:none!important}
+#login-modal .auth-crest-row .wm{opacity:1;transform:none}
+#login-modal .auth-crest-row .mark path:is(.m-outer,.m-inner){stroke-dashoffset:0}
+}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.42s;animation-timing-function:cubic-bezier(.22,1,.36,1)}
 /*END*/
 
-@font-face{font-family:Quantify;font-weight:700;font-display:swap;src:url(/fonts/quantify-bold.woff) format("woff")}
+/* Login-only pointer effects and validation feedback. */
+#login-modal .btn.primary::before{background:radial-gradient(circle 110px at var(--px,50%) var(--py,50%),rgba(255,255,255,.36),rgba(255,255,255,0) 68%)}
+#login-modal .btn.primary:hover:not(:disabled){transform:translateY(-.5px);background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 80%,#fff) 0%,var(--accent-press) 100%);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.48),0 10px 26px color-mix(in srgb,var(--accent) 36%,transparent)}
+#login-modal .btn.primary:active:not(:disabled){transform:scale(.976);background:var(--accent-press);box-shadow:inset 0 1px 2px rgba(0,0,0,.22)}
+/* Keep the completed entrance on the timeline so ending a shake cannot replay it. */
+#login-modal .auth-card-shell.is-shake{animation:var(--entry),card-shake .42s cubic-bezier(.36,.07,.19,.97)}
+#login-modal .auth-card-rim{position:absolute;inset:-1px;border-radius:calc(var(--r-sheet) + 1px);padding:1.5px;pointer-events:none;z-index:2;background:radial-gradient( 260px circle at var(--mx,50%) var(--my,0%),rgba(255,255,255,.92) 0%,color-mix(in srgb,var(--accent) 28%,rgba(255,255,255,.5)) 32%,rgba(255,255,255,.10) 58%,transparent 80% );-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);mask-composite:exclude;opacity:.72;transition:opacity .3s ease}
+html[data-theme="dark"] #login-modal .auth-card-rim{background:radial-gradient( 260px circle at var(--mx,50%) var(--my,0%),rgba(255,255,255,.55) 0%,color-mix(in srgb,var(--accent) 34%,transparent) 34%,rgba(255,255,255,.08) 58%,transparent 80% );opacity:.84}
+#login-modal .auth-card-shell.is-error-flash .auth-card-rim{background:radial-gradient(360px circle at 50% 50%,var(--bad-dot) 0%,transparent 82%);opacity:.9}
+#login-modal .auth-card-glare{position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient( 340px circle at var(--mx,50%) var(--my,15%),rgba(255,255,255,.28) 0%,rgba(255,255,255,.05) 42%,transparent 72% );opacity:.6}
+html[data-theme="dark"] #login-modal .auth-card-glare{background:radial-gradient( 340px circle at var(--mx,50%) var(--my,15%),rgba(255,255,255,.08) 0%,rgba(255,255,255,.02) 42%,transparent 72% );opacity:.75}
+#login-modal .ab-spin{display:inline-block;width:14px;height:14px;border-radius:50%;border:2px solid rgba(255,255,255,.32);border-top-color:#fff;flex:none;animation:spin .7s linear infinite}
+@keyframes card-shake{0%,100%{transform:translateX(0)}
+18%{transform:translateX(-7px)}
+36%{transform:translateX(6px)}
+54%{transform:translateX(-4px)}
+72%{transform:translateX(2.5px)}
+88%{transform:translateX(-1px)}
+}
+
+#login-modal .foot-link:hover{text-decoration:underline}
+button.lang-menu-item{width:100%;background:transparent;border:0}
+button.lang-menu-item:focus-visible{outline:2px solid var(--accent-text);outline-offset:-2px}
+
+
 @font-face{font-family:Quantify;font-weight:400;font-display:swap;src:url(/fonts/quantify-bold.woff) format("woff")}
 :focus-visible{outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.38)}
 code,pre,kbd,samp{font-family:var(--mono)}
@@ -391,10 +551,6 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 .fl>label{font-size:13px;line-height:18px;font-weight:500;color:var(--ink-2);padding-left:2px}
 
 /* ===== 外壳补充 ===== */
-.foot .q{font-family:var(--display);font-weight:700;letter-spacing:.2px}
-.foot-sub{font-size:11.5px;line-height:17px;color:#2d3c44}
-html[data-theme="dark"] .foot-sub{color:#949d9a}
-.foot-link{font:inherit;color:inherit;text-decoration:none;transition:color .16s ease}
 .foot-link:hover{color:var(--accent-text);text-decoration:none}
 
 /* ===== 浮层：独立顶层语言菜单（零嵌套 Backdrop Root）/ Toast / 弹窗基础 ===== */
@@ -1246,7 +1402,6 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .led-track{flex:1;position:relative}
 .led-ends{position:absolute;left:0;right:0;top:12px;display:flex;justify-content:space-between;font-size:12px;line-height:16px;color:var(--ink-3);pointer-events:none}
 .led-br.has-ends{margin-bottom:14px}
-#login-form .sb>div:has(>#login-error.hidden){display:none}
 .grp>.row:has(>.rl>small),.grp>.rows>.row:has(>.rl>small){padding:10px 0}
 .card.flush{padding:0}
 .note-more,.dz{cursor:default}
