@@ -744,6 +744,8 @@ window.addEventListener('authChanged', () => {
     if (!api.token) {
         ws?.disconnect();
         window.destroyWebTerminal?.();
+        lastPowerEvent = null;
+        document.getElementById('power-notice')?.remove();
     } else if (ws && !ws.shouldReconnect && router.canNavigate()) {
         ws.connect();
     }
@@ -819,8 +821,16 @@ function updateAuthUI() {
 function showLoginModal(options = {}) {
     const modal = document.getElementById('login-modal');
     const root = document.documentElement;
-    // Some callers (e.g. Security's HTTP 401) clear credentials directly.
-    const expired = options?.expired ?? (root.dataset.auth === 'authenticated' && !api.token);
+    // The head may already say 'locked' before the first interactive entry.
+    const entering = !document.body.classList.contains('is-auth-gate');
+    if (entering || options.expired !== undefined) {
+        const expired = options.expired ?? (root.dataset.auth === 'authenticated' && !api.token);
+        const notice = document.getElementById('auth-notice-wrap');
+        notice.classList.toggle('show', expired);
+        notice.setAttribute('aria-hidden', String(!expired));
+    }
+    if (!entering) return;
+
     root.dataset.auth = 'locked';
     document.body.classList.add('is-auth-gate');
     if (!api.token) {
@@ -841,9 +851,6 @@ function showLoginModal(options = {}) {
     }
     modal.classList.remove('hidden');
     modal.inert = false;
-    const notice = document.getElementById('auth-notice-wrap');
-    notice.classList.toggle('show', expired);
-    notice.setAttribute('aria-hidden', String(!expired));
     loginScreen.open();
     if (!modal.contains(document.activeElement)) {
         const user = document.getElementById('username');
@@ -869,7 +876,7 @@ function loginEffects(shell) {
     const probe = pixel.getContext('2d', {willReadFrequently: true});
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     const colors = {}, waves = [];
-    let width, height, listeners, frame, last, fadeUntil = 0;
+    let width, height, listeners, frame, last, releaseTimer;
     let held, active, strength, x, y, targetX, targetY, rx, ry, tiltX, tiltY;
 
     function syncColors() {
@@ -932,13 +939,14 @@ function loginEffects(shell) {
     function schedule() {
         if (!frame && !document.hidden) frame = requestAnimationFrame(draw);
     }
+    function releaseCanvas() {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        waves.length = 0;
+        canvas.width = canvas.height = 0;
+    }
     function draw(now) {
         frame = 0;
-        if (!listeners && now >= fadeUntil) {
-            waves.length = 0;
-            canvas.width = canvas.height = 0;
-            return;
-        }
         const dt = Math.max(0, Math.min(.05, (now - last) / 1000));
         last = now;
         strength += (Number(active) - strength) * dt * 6;
@@ -986,6 +994,7 @@ function loginEffects(shell) {
         wave,
         start() {
             if (listeners) return;
+            clearTimeout(releaseTimer);
             listeners = new AbortController();
             const options = {signal: listeners.signal, passive: true};
             last = performance.now();
@@ -1009,11 +1018,14 @@ function loginEffects(shell) {
         },
         stop(success) {
             if (!listeners) return;
+            const fade = success && !reduced.matches && !document.hidden;
             reset();
-            if (success) wave('ok');
+            if (fade) wave('ok');
             listeners.abort();
             listeners = null;
-            fadeUntil = success && !reduced.matches ? performance.now() + 450 : 0;
+            // Background tabs can stop delivering animation frames.
+            if (fade) releaseTimer = setTimeout(releaseCanvas, 450);
+            else releaseCanvas();
         }
     };
 }
@@ -16771,6 +16783,7 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
             if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
                 window.removeEventListener('hashchange', onAbort);
                 window.removeEventListener('authExpired', onAbort);
+                window.removeEventListener('authChanged', onAbort);
             }
             if (trapFocus && typeof closeFilesModalLayer === 'function') {
                 closeFilesModalLayer(modal);
@@ -16802,6 +16815,7 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
         if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
             window.addEventListener('hashchange', onAbort);
             window.addEventListener('authExpired', onAbort);
+            window.addEventListener('authChanged', onAbort);
         }
         const initialFocusSel = slide ? null : (tone === 'danger' ? 'button[data-r="0"]' : 'button[data-r="1"]');
         if (trapFocus && typeof openFilesModalLayer === 'function') {
@@ -23548,8 +23562,7 @@ window.triggerQuickAction = triggerQuickAction;
             copyEl.innerHTML = '&copy; 2026 <span class="q">RMinte</span> and its affiliates. All rights reserved.';
             tmEl.innerHTML = '<span class="q">RMinte</span> and the <span class="q">RMinte</span> logo are trademarks or registered trademarks of <span class="q">RMinte</span> and/or its affiliates.';
         }
-        document.getElementById('login-foot-copy').innerHTML = lang.startsWith('zh') ? copyEl.innerHTML :
-            '&copy; 2026 RMinte (Chengdu) AI Technology Co., Ltd. and its affiliates. All rights reserved.';
+        document.getElementById('login-foot-copy').innerHTML = copyEl.innerHTML;
         document.getElementById('login-foot-tm').innerHTML = lang.startsWith('zh') ? tmEl.innerHTML :
             '<span class="q">RMinte</span> and related marks are trademarks or registered trademarks of RMinte AI and its affiliates.';
     }

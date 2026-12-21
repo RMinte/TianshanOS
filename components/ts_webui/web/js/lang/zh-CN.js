@@ -1118,6 +1118,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
 
     // 登录
     login: {
+        connecting: '正在连接设备…',
         dialogTitle: '登录 TianshanOS',
         welcome: 'TianshanOS',
         username: '用户名',

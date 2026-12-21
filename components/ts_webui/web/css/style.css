@@ -207,7 +207,11 @@ body::before{background-image:linear-gradient(to bottom,var(--page-bg),transpare
 html[data-auth="locked"] #app,html[data-auth="checking"] #app,body.is-auth-gate #app,
 html[data-auth="checking"] #login-modal,
 html[data-auth="locked"] body>.modal:not(#login-modal),
-html[data-auth="locked"] .toast-stack{display:none!important}
+html[data-auth="locked"] body>:is(.toast-stack,#power-notice,#lg-select-menu,#lg-input-clear){display:none!important}
+#auth-check{display:none}
+html[data-auth="checking"] #auth-check{position:fixed;inset:0;display:grid;place-items:center;animation:auth-reveal .2s ease .3s backwards}
+#auth-check span{position:absolute;top:calc(50% + 36px);color:var(--ink-2);animation:auth-reveal .2s ease 3s backwards}
+@keyframes auth-reveal{from{visibility:hidden;opacity:0}}
 html[data-auth="locked"] body::before,html[data-auth="checking"] body::before{background-image:var(--wall)}
 html[data-theme="dark"][data-auth="locked"] body::after{opacity:.024}
 #dot-canvas{position:fixed;inset:0;width:100%;height:100%;z-index:1;display:block;pointer-events:none;opacity:0;transition:opacity .45s var(--spring)}
@@ -238,18 +242,19 @@ html[data-theme="dark"] #login-modal{
 --foot-ink:#b8c0bd;
 --foot-sub:rgba(184,192,189,.62);
 }
-#login-modal{inset:auto;background:transparent;animation:none;position:relative;z-index:2;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(16px + env(safe-area-inset-top,0px)) max(20px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) max(20px,env(safe-area-inset-left,0px));transition:opacity .38s var(--spring),filter .38s var(--spring)}
+#login-modal{inset:auto;background:transparent;animation:none;position:relative;z-index:2;min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:calc(16px + env(safe-area-inset-top,0px)) max(20px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) max(20px,env(safe-area-inset-left,0px))}
 #login-modal .auth-tools{position:fixed;top:calc(16px + env(safe-area-inset-top,0px));right:max(24px,env(safe-area-inset-right,0px),calc((100% - 1920px) / 2));z-index:50;height:44px;padding:4px;border-radius:999px;display:flex;align-items:center;gap:2px;animation:tools-in .55s var(--spring) .10s backwards}
 #login-modal .auth-spacer{height:44px;flex:none}
 #login-modal .auth-stage{width:100%;max-width:392px;display:flex;flex-direction:column;align-items:center;margin:auto 0;padding:16px 0 32px}
-#login-modal .auth-crest{display:flex;flex-direction:column;align-items:center;margin-bottom:28px;user-select:none;transition:transform .38s var(--spring),opacity .34s ease}
+#login-modal .auth-crest{display:flex;flex-direction:column;align-items:center;margin-bottom:28px;user-select:none}
 /* Center the drawn paths, compensating for the SVGs' unequal side bearings. */
-#login-modal .auth-crest-row{position:relative;right:1px;display:inline-flex;align-items:center;gap:11px;padding:4px 6px;filter:drop-shadow(0 1px 0 rgba(255,255,255,.60))}
-html[data-theme="dark"] #login-modal .auth-crest-row{filter:drop-shadow(0 3px 14px rgba(0,0,0,.55))}
+.auth-crest-row{position:relative;right:1px;display:inline-flex;align-items:center;gap:11px;padding:4px 6px;filter:drop-shadow(0 1px 0 rgba(255,255,255,.60))}
+html[data-theme="dark"] .auth-crest-row{filter:drop-shadow(0 3px 14px rgba(0,0,0,.55))}
 #login-modal .auth-crest-row .mark path{stroke:var(--ink)}
 #login-modal .auth-crest-row .mark .m-outer{stroke-dasharray:82;stroke-dashoffset:82;animation:draw-stroke .8s var(--spring) .06s forwards}
 #login-modal .auth-crest-row .mark .m-inner{stroke-dasharray:44;stroke-dashoffset:44;animation:draw-stroke .66s var(--spring) .28s forwards}
-#login-modal .auth-crest-row .wm{fill:var(--ink);margin-top:2px;opacity:0;transform:translateY(5px);animation:wm-reveal .68s var(--spring) .16s forwards}
+.auth-crest-row .wm{fill:var(--ink);margin-top:2px}
+#login-modal .auth-crest-row .wm{opacity:0;transform:translateY(5px);animation:wm-reveal .68s var(--spring) .16s forwards}
 #login-modal .auth-card-shell{position:relative;width:100%;border-radius:var(--r-sheet);will-change:transform;--entry:card-rise .72s var(--spring) .14s backwards;animation:var(--entry)}
 #login-modal .auth-card{position:relative;z-index:1;width:100%;border-radius:var(--r-sheet);padding:28px 26px 26px;overflow:hidden;background:var(--glass-float-bg);-webkit-backdrop-filter:blur(26px) saturate(1.42) brightness(1.03);backdrop-filter:blur(26px) saturate(1.42) brightness(1.03);border:1px solid var(--glass-border);box-shadow:var(--glass-spec),0 0 0 .5px rgba(13,23,28,.06),0 26px 68px rgba(13,23,28,.13),0 4px 14px rgba(13,23,28,.05)}
 html[data-theme="dark"] #login-modal .auth-card{-webkit-backdrop-filter:blur(28px) saturate(1.30) brightness(1.04);backdrop-filter:blur(28px) saturate(1.30) brightness(1.04);border-color:rgba(255,255,255,.15);box-shadow:var(--glass-spec),0 0 0 .5px rgba(255,255,255,.07),0 32px 80px rgba(0,0,0,.58),0 6px 18px rgba(0,0,0,.32)}
@@ -328,6 +333,7 @@ to{opacity:1;transform:none}
 }
 
 @media(prefers-reduced-motion:reduce){
+html[data-auth="checking"] #auth-check,#auth-check span{animation-duration:0s}
 #login-modal *,#login-modal *::before,#login-modal *::after,#dot-canvas{animation:none!important;transition:none!important}
 #login-modal .auth-crest-row .wm{opacity:1;transform:none}
 #login-modal .auth-crest-row .mark path:is(.m-outer,.m-inner){stroke-dashoffset:0}
@@ -338,6 +344,8 @@ to{opacity:1;transform:none}
 /* Login-only pointer effects and validation feedback. */
 #login-modal .btn.primary::before{background:radial-gradient(circle 110px at var(--px,50%) var(--py,50%),rgba(255,255,255,.36),rgba(255,255,255,0) 68%)}
 #login-modal .btn.primary:hover:not(:disabled){transform:translateY(-.5px);background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 80%,#fff) 0%,var(--accent-press) 100%);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.48),0 10px 26px color-mix(in srgb,var(--accent) 36%,transparent)}
+html[data-theme="dark"] #login-modal .btn.primary:hover:not(:disabled):not(:active){background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 76%,#000),color-mix(in srgb,var(--accent-press) 78%,#000));box-shadow:inset 0 1px 0 rgba(255,255,255,.26),0 10px 26px rgba(0,0,0,.42)}
+html[data-theme="dark"] #login-modal .btn.primary:hover::before{opacity:.24}
 #login-modal .btn.primary:active:not(:disabled){transform:scale(.976);background:var(--accent-press);box-shadow:inset 0 1px 2px rgba(0,0,0,.22)}
 /* Keep the completed entrance on the timeline so ending a shake cannot replay it. */
 #login-modal .auth-card-shell.is-shake{animation:var(--entry),card-shake .42s cubic-bezier(.36,.07,.19,.97)}

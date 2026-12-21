@@ -98,6 +98,9 @@ test('login controls, inline errors, real submission, expiry, re-entry and logou
     const {page,requests} = await open(t,390);
     await page.goto(fixture.origin+'/?state=populated&role=guest&lang=en-US#/network');
     await expectLock(page,false);
+    const copyright = await page.locator('#login-foot-copy').innerText();
+    assert.equal(copyright,await page.locator('#foot-copy').textContent());
+    assert.match(copyright,/RMinte and its affiliates\./);
     assert.equal(await page.locator('#login-form button').count(),2);
     assert.equal(await page.locator('#login-modal .auth-meta,#auth-version,#login-submit svg').count(),0);
     assert.equal(await page.evaluate(() => document.activeElement.id),'password');
@@ -179,4 +182,111 @@ test('a failed login does not replay the entrance, then the default password rem
     await page.locator('#password-change-modal').waitFor();
     assert(await page.locator('#login-modal').isHidden());
     await page.waitForFunction(() => document.getElementById('dot-canvas').width === 0);
+});
+
+for (const action of ['security 401','logout']) {
+    test(action + ' cancels the old confirmation before the first login Enter', async t => {
+        const {page,requests} = await open(t);
+        await page.goto(fixture.origin+'/?state=populated&role=root&lang=en-US#/');
+        await page.waitForFunction(() => router.startupStarted);
+        await page.route('**/api/v1/security/https', r => r.fulfill({status:401,json:{error:'Unauthorized'}}));
+        await page.evaluate(async action => {
+            window.answer = 'pending';
+            confirmSheet({title:'Confirm'}).then(value => window.answer = value);
+            if (action === 'logout') await logout();
+            else await secRequest('security/https').catch(error => {
+                if (error.httpStatus !== 401) throw error;
+            });
+        }, action);
+        await expectLock(page,action === 'security 401');
+        assert.equal(await page.evaluate(() => window.answer),false);
+        assert.equal(await page.locator('.confirm-sheet').count(),0);
+        await page.locator('#password').fill('fixture');
+        await page.keyboard.press('Enter');
+        await page.locator('#app').waitFor();
+        assert.equal(requests.filter(path => path === 'auth/login').length,1);
+    });
+}
+
+test('checking shows the brand at 300ms and the connection message at 3s without starting the app', async t => {
+    const {page,requests} = await open(t);
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const pending = Promise.withResolvers();
+    await page.route('**/api/v1/auth/status',async route => {
+        await pending.promise;
+        await route.continue();
+    });
+    try {
+        await page.goto(fixture.origin+'/?state=populated&role=root&lang=en-US#/');
+        await page.waitForFunction(() => window.ws && i18n.isReady());
+        // Seek the actual CSS animations so slow test machines see the same phases.
+        const phases = await page.locator('#auth-check').evaluate(check => {
+            const animations = check.getAnimations({subtree:true});
+            for (const a of animations) a.pause();
+            return [250,600,2900,3300].map(time => {
+                for (const a of animations) a.currentTime = time;
+                return ['.auth-crest-row','span'].map(selector =>
+                    getComputedStyle(check.querySelector(selector)).visibility === 'visible');
+            });
+        });
+        assert.deepEqual(phases,[[false,false],[true,false],[true,false],[true,true]]);
+        assert.equal(await page.locator('#auth-check span').innerText(),'Connecting to the device…');
+        assert.deepEqual(requests,['auth/status']);
+        assert(await page.evaluate(() => !ws.ws && !router.startupStarted));
+    } finally { pending.resolve(); }
+    await page.locator('#app').waitFor();
+    assert(await page.locator('#auth-check').isHidden());
+});
+
+test('locking clears power warnings once and repeated prompts keep the language menu open', async t => {
+    const {page} = await open(t);
+    await page.goto(fixture.origin+'/?state=populated&role=root&lang=en-US#/');
+    await page.waitForFunction(() => router.startupStarted);
+    await page.evaluate(() => handlePowerEvent({state:'LOW_VOLTAGE',voltage:12.3,countdown:60}));
+    assert(await page.locator('#power-notice').isVisible());
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('authExpired')));
+    await expectLock(page,true);
+    assert.equal(await page.locator('#power-notice').count(),0);
+    await page.locator('.auth-tools .lang-btn').click();
+    const notices = await page.evaluate(() => {
+        const owner = router.navigation, focused = document.activeElement;
+        return [undefined,{expired:false},{expired:true}].map(options => {
+            showLoginModal(options);
+            return [document.getElementById('auth-notice-wrap').classList.contains('show'),
+                router.navigation === owner, document.activeElement === focused];
+        });
+    });
+    assert.deepEqual(notices,[[true,true,true],[false,true,true],[true,true,true]]);
+    await page.locator('#lang-menu button').first().click();
+    await page.waitForFunction(() => getLanguage() === 'zh-CN');
+    assert.equal(await page.locator('#power-notice').count(),0);
+});
+
+test('canvas is released without another frame and a new login cancels the previous fade', async t => {
+    const {page} = await open(t);
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await page.goto(fixture.origin+'/?state=populated&role=guest&lang=en-US#/');
+    await expectLock(page,false);
+    const sizes = await page.evaluate(() => {
+        const canvas = document.getElementById('dot-canvas');
+        const size = () => [canvas.width,canvas.height];
+        const before = size();
+        Object.defineProperty(document,'hidden',{configurable:true,value:true});
+        closeLoginModal(true);
+        const background = size();
+        delete document.hidden;
+        showLoginModal();
+        closeLoginModal();
+        const immediate = size();
+        showLoginModal();
+        closeLoginModal(true);
+        const fading = size();
+        showLoginModal();
+        return {before,background,immediate,fading};
+    });
+    assert.deepEqual(sizes.background,[0,0]);
+    assert.deepEqual(sizes.immediate,[0,0]);
+    assert.deepEqual(sizes.fading,sizes.before);
+    await page.waitForTimeout(550);
+    assert.deepEqual(await page.locator('#dot-canvas').evaluate(el => [el.width,el.height]),sizes.before);
 });

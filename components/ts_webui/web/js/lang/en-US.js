@@ -1114,6 +1114,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
 
     // Login
     login: {
+        connecting: 'Connecting to the device…',
         dialogTitle: 'Sign in to TianshanOS',
         welcome: 'TianshanOS',
         username: 'Username',
