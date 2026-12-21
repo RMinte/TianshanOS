@@ -222,7 +222,7 @@ for(const language of ['zh-CN','en-US']) {
   const {page,context,errors}=await pageFor(language);try{
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    const result=await page.evaluate(async()=>{
-    closeLoginModal();let entries=[],listCalls=0;
+    closeLoginModal();api.token='fixture';api.level='admin';let entries=[],listCalls=0;
     api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});
     api.storageList=async()=>{listCalls++;return {code:0,data:{entries:[...entries]}};};
     await loadFilesPage();showUploadDialog();
@@ -261,11 +261,11 @@ for (const language of ['zh-CN','en-US']) {
   const {page,context}=await pageFor(language);try{
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    const r=await page.evaluate(async()=>{
-    closeLoginModal();api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});
-    await loadFilesPage();currentFilePath='/sdcard/a';showUploadDialog();handleFileSelect({target:{files:[new File(['a'],'a.txt'),new File(['b'],'b.txt')]}});
+    closeLoginModal();api.token='fixture';api.level='admin';api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});
+    await loadFilesPage();await loadDirectory('/sdcard/a');showUploadDialog();handleFileSelect({target:{files:[new File(['a'],'a.txt'),new File(['b'],'b.txt')]}});
     let resolve;const paths=[];api.fileUpload=async path=>{paths.push(path);if(paths.length===1)await new Promise(r=>resolve=r);return {status:'uploaded'};};
     const pending=uploadFiles();currentFilePath='/sdcard/b';resolve();await pending;
-    showUploadDialog();handleFileSelect({target:{files:[new File(['c'],'c.txt')]}});api.storageList=async()=>({code:7,error:'read failed'});const result=await uploadFiles();
+    await loadDirectory('/sdcard/b');showUploadDialog();handleFileSelect({target:{files:[new File(['c'],'c.txt')]}});api.storageList=async()=>({code:7,error:'read failed'});const result=await uploadFiles();
     return {paths,result,list:document.getElementById('file-list').textContent,summary:document.getElementById('operation-summary').textContent,said:describeFailure({op:'file.list',error:new ApiOperationError({code:7,error:'read failed'},'storage.list'),endpoint:'storage.list',write:false}).message,note:t('promptRepair.listRefreshFailed')};
    });assert.deepEqual(r.paths.slice(0,2),['/sdcard/a/a.txt','/sdcard/a/b.txt']);assert.equal(r.result.success,1);assert.equal(r.result.failures.length,0);assert(r.list.includes(r.said),r.list);assert(r.summary.includes(r.note),r.summary);
   }finally{await context.close();}
@@ -356,11 +356,33 @@ test('R3: late upload completion preserves the latest result and single remove b
  const {page,context}=await pageFor('en-US');try{
   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
   const r=await page.evaluate(async()=>{
-   closeLoginModal();const list=document.createElement('div');list.id='upload-list';document.body.appendChild(list);filesToUpload=[];currentFilePath='/sdcard';handleFileSelect({target:{files:[new File(['x'],'same.json')]}});
-   let finishOld;api.fileUpload=()=>new Promise(r=>finishOld=r);const old=uploadFiles();api.fileUpload=async()=>({status:'uploaded'});await uploadFiles();
-   const before=list.textContent;finishOld({status:'uploaded'});await old;
-   return {buttons:list.querySelectorAll('button').length,before,after:list.textContent};
-  });assert.equal(r.buttons,1);assert.equal(r.before,r.after);
+   closeLoginModal();api.token='fixture';api.level='admin';
+   api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});
+   await loadFilesPage();showUploadDialog();
+   handleFileSelect({target:{files:[new File(['x'],'old.json')]}});
+   let finishOld;const calls=[];
+   api.fileUpload=async p=>{calls.push(p);if(calls.length===1)return new Promise(r=>finishOld=r);return {status:'uploaded'};};
+   const old=uploadFiles();
+   // Duplicate submit while active in same dialog is blocked
+   await uploadFiles();
+   const dupBlocked=calls.length===1;
+   // Close dialog while first upload is in-flight, reopen with new file: old completion must not touch new dialog
+   closeUploadDialog();
+   showUploadDialog();
+   handleFileSelect({target:{files:[new File(['y'],'fresh.json')]}});
+   const list=document.getElementById('upload-list');
+   const before=list.textContent;
+   finishOld({status:'uploaded'});await old;
+   const afterOld=list.textContent;
+   const btnUnlocked=!document.getElementById('upload-btn').disabled;
+   await uploadFiles();
+   return {dupBlocked,buttons:list.querySelectorAll('button').length,before,afterOld,btnUnlocked,calls};
+  });
+  assert.equal(r.dupBlocked,true);
+  assert.equal(r.buttons,1);
+  assert.equal(r.before,r.afterOld);
+  assert.equal(r.btnUnlocked,true);
+  assert.deepEqual(r.calls,['/sdcard/old.json','/sdcard/fresh.json']);
  }finally{await context.close();}
 });
 test('R2: disposed page only removes its dashboard callback',async()=>{
@@ -691,7 +713,7 @@ for(const language of ['zh-CN','en-US']) {
    });
    await f.page.goto(base);await f.page.waitForFunction(()=>i18n.isReady());
    await f.page.evaluate(async directory=>{
-    closeLoginModal();currentFilePath=directory;
+    closeLoginModal();api.token='fixture';api.level='admin';currentFilePath=directory;
     api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});
     await loadFilesPage();showUploadDialog();
    },directory);

@@ -1432,7 +1432,10 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         sdStatusUnknown: 'Status unknown',
         unmountBlockedBusy: 'Wait for active file writes to finish before unmounting the SD card.',
         batchAbortedAuth: 'Sign-in session changed before this item was sent.',
-        uploadSuggestionReset: 'Added files no longer match the suggested folder. Restored the original destination.'
+        uploadSuggestionReset: 'Added files no longer match the suggested folder. Restored the original destination.',
+        uploadWaitingInflight: 'Waiting for the previous file write to finish on the device before submitting.',
+        uploadBackgroundDone: 'Background write finished for “{name}”.',
+        uploadBackgroundFailed: 'Background write failed for “{name}”: {reason}'
     },
 
     // SSH/Commands Page

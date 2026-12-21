@@ -51,6 +51,10 @@ async function openPage(language = 'zh-CN', viewport = { width: 1280, height: 90
     await page.route('**/*', async route => {
         const u = new URL(route.request().url());
         if (u.origin === base && u.pathname.startsWith('/api/')) {
+            if (u.pathname.endsWith('/auth/status')) {
+                await route.fulfill({ json: { code: 0, data: { valid: true, username: 'root', level: 'root' } } });
+                return;
+            }
             await route.fulfill({ json: { code: 0, data: {} } });
             return;
         }
@@ -488,5 +492,466 @@ test('Layout: #file-list data-table tracks and action buttons align at 390px and
                 await context.close();
             }
         }
+    }
+});
+
+test('Review 5c41baa #1: frozen modal targets, focus trap blocks background Shift+Tab, and write entry boundaries', async () => {
+    const { page, context, errors } = await openPage('zh-CN');
+    try {
+        await page.evaluate(async () => {
+            closeLoginModal();
+            window.__uploads = [];
+            window.__mkdirs = [];
+            window.__deletes = [];
+            api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } });
+            api.storageList = async path => {
+                if (path === '/sdcard/images') return { code: 2, error: 'Directory not found' };
+                if (path === '/sdcard/logs') return { code: 0, data: { entries: [{ name: 'images', type: 'dir' }] } };
+                return { code: 0, data: { entries: [{ name: 'config', type: 'dir' }, { name: 'logs', type: 'dir' }] } };
+            };
+            api.fileUpload = async p => { window.__uploads.push(p); return { status: 'uploaded' }; };
+            api.storageMkdir = async p => { window.__mkdirs.push(p); return { code: 0, data: {} }; };
+            api.storageDelete = async p => { window.__deletes.push(p); return { code: 0, data: {} }; };
+            await loadFilesPage();
+        });
+
+        // 1) Open upload modal via real button, Shift+Tab repeatedly cannot activate background sidebar
+        await page.locator('#files-head-acts .files-write-group button').first().click();
+        await page.locator('#upload-modal:not(.hidden)').waitFor();
+        for (let i = 0; i < 12; i++) await page.keyboard.press('Shift+Tab');
+        await page.keyboard.press('Enter');
+        const focusTrap = await page.evaluate(() => ({
+            appInert: document.getElementById('app').inert,
+            insideModal: document.getElementById('upload-modal').contains(document.activeElement),
+            curPath: currentFilePath
+        }));
+        assert.equal(focusTrap.appInert, true);
+        assert.equal(focusTrap.insideModal, true);
+        assert.equal(focusTrap.curPath, '/sdcard');
+
+        // 2) Controlled background navigation while upload modal shows /sdcard must still write to /sdcard/review.txt
+        await page.evaluate(async () => {
+            handleFileSelect({ target: { files: [new File(['hello'], 'review.txt')] } });
+            await loadDirectory('/sdcard/logs');
+            await submitUploadDialog();
+            closeUploadDialog();
+        });
+        assert.deepEqual(await page.evaluate(() => window.__uploads), ['/sdcard/review.txt']);
+
+        // 3) Controlled navigation while newfolder modal is open at /sdcard still creates /sdcard/check
+        await page.evaluate(async () => {
+            await loadDirectory('/sdcard');
+            showNewFolderDialog();
+            document.getElementById('new-folder-name').value = 'check';
+            await loadDirectory('/sdcard/logs');
+            await createNewFolder();
+            closeNewFolderDialog();
+        });
+        assert.deepEqual(await page.evaluate(() => window.__mkdirs), ['/sdcard/check']);
+
+        // 4) Single delete in /sdcard/logs aborted if background directory changes during confirm; /sdcard/config blocked
+        await page.evaluate(async () => {
+            await loadDirectory('/sdcard/logs');
+            const pending = deleteFile('/sdcard/logs/images');
+            await loadDirectory('/sdcard');
+            document.querySelector('.confirm-sheet button[data-r="1"]')?.click();
+            await pending;
+            // Config parent protected from single delete & rename
+            await deleteFile('/sdcard/config');
+            showRenameDialog('/sdcard/config', 'config');
+        });
+        assert.deepEqual(await page.evaluate(() => window.__deletes), []);
+        assert.equal(await page.evaluate(() => document.getElementById('rename-modal').classList.contains('hidden')), true);
+
+        // 5) Missing /sdcard/images allows upload; slow loading dir blocks showUploadDialog
+        const entryCheck = await page.evaluate(async () => {
+            await loadDirectory('/sdcard/images');
+            const stateMissing = sdViewState.state;
+            showUploadDialog();
+            const openOnMissing = !document.getElementById('upload-modal').classList.contains('hidden');
+            handleFileSelect({ target: { files: [new File(['img'], 'dot.png')] } });
+            await submitUploadDialog();
+            closeUploadDialog();
+
+            // Slow loading dir blocks both showUploadDialog and drag-and-drop
+            let releaseSlow;
+            let enteredSlow;
+            const waitSlow = new Promise(res => { enteredSlow = res; });
+            api.storageList = () => {
+                enteredSlow();
+                return new Promise(res => { releaseSlow = res; });
+            };
+            const slow = loadDirectory('/sdcard');
+            await waitSlow;
+            showUploadDialog();
+            const openOnLoading = !document.getElementById('upload-modal').classList.contains('hidden');
+            const dt = new DataTransfer();
+            dt.items.add(new File(['z'], 'loading.txt'));
+            const card = document.getElementById('files-drop-zone');
+            card.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
+            card.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+            const queuedOnLoading = filesToUpload.length;
+            releaseSlow({ code: 0, data: { entries: [] } });
+            await slow;
+            return { stateMissing, openOnMissing, openOnLoading, queuedOnLoading, uploads: window.__uploads };
+        });
+        assert.equal(entryCheck.stateMissing, 'missing');
+        assert.equal(entryCheck.openOnMissing, true);
+        assert.equal(entryCheck.openOnLoading, false);
+        assert.equal(entryCheck.queuedOnLoading, 0);
+        assert.deepEqual(entryCheck.uploads, ['/sdcard/review.txt', '/sdcard/images/dot.png']);
+        assert.deepEqual(errors, []);
+    } finally {
+        await context.close();
+    }
+});
+
+test('Review 5c41baa #2: Esc keeps inflight write protection against unmount, blocks reopen submit until settle, and unmount blocks row writes', async () => {
+    const { page, context, errors } = await openPage('zh-CN');
+    try {
+        const r = await page.evaluate(async () => {
+            closeLoginModal();
+            const uploadCalls = [];
+            const unmountCalls = [];
+            const writeCalls = [];
+            let releaseFirst;
+            let enteredFirst;
+            const waitFirst = new Promise(res => { enteredFirst = res; });
+
+            api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } });
+            api.storageList = async () => ({ code: 0, data: { entries: [{ name: 'keep.txt', type: 'file', size: 5 }] } });
+            api.fileUpload = async p => {
+                uploadCalls.push(p);
+                if (uploadCalls.length === 1) {
+                    enteredFirst();
+                    return new Promise(res => { releaseFirst = res; });
+                }
+                return { status: 'uploaded' };
+            };
+            api.storageUnmount = async () => { unmountCalls.push('unmount'); return { code: 0, data: { status: 'unmounted' } }; };
+            api.storageDelete = async p => { writeCalls.push('del:' + p); return { code: 0, data: {} }; };
+            api.storageRename = async (a, b) => { writeCalls.push('ren:' + a + '->' + b); return { code: 0, data: {} }; };
+            api.storageMkdir = async p => { writeCalls.push('mk:' + p); return { code: 0, data: {} }; };
+            confirmAction = async () => true;
+
+            await loadFilesPage();
+
+            // Scenario 1: hang a.txt, Esc/close dialog, click unmount -> 0 unmount calls, b.txt never sent
+            showUploadDialog();
+            handleFileSelect({ target: { files: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')] } });
+            const batch1 = submitUploadDialog();
+            await waitFirst;
+            closeUploadDialog();
+            await unmountSdCard();
+            const unmountWhileInflight = unmountCalls.length;
+
+            // Scenario 2: reopen upload while first is still inflight -> submit disabled; after settle -> unlocked and old does not clobber new modal
+            showUploadDialog();
+            handleFileSelect({ target: { files: [new File(['c'], 'c.txt')] } });
+            const btnDisabledDuringInflight = document.getElementById('upload-btn').disabled;
+            const newRowsBeforeSettle = document.getElementById('upload-list').textContent;
+            releaseFirst({ status: 'uploaded' });
+            await batch1;
+            const newRowsAfterSettle = document.getElementById('upload-list').textContent;
+            const btnEnabledAfterSettle = !document.getElementById('upload-btn').disabled;
+            await submitUploadDialog();
+            closeUploadDialog();
+
+            // Scenario 3: reverse - hang storageUnmount -> row delete/rename disabled & writes blocked
+            let releaseUnmount;
+            let enteredUnmount;
+            const waitUnmount = new Promise(res => { enteredUnmount = res; });
+            api.storageUnmount = () => {
+                unmountCalls.push('unmount-hang');
+                enteredUnmount();
+                return new Promise(res => { releaseUnmount = res; });
+            };
+            const unmounting = unmountSdCard();
+            await waitUnmount;
+            const rowDelDisabled = document.querySelector('#file-list .btn-delete')?.disabled;
+            await deleteFile('/sdcard/keep.txt');
+            showRenameDialog('/sdcard/keep.txt', 'keep.txt');
+            showNewFolderDialog();
+            releaseUnmount({ code: 0, data: { status: 'unmounted' } });
+            await unmounting;
+
+            return {
+                uploadCalls,
+                unmountWhileInflight,
+                btnDisabledDuringInflight,
+                newRowsUnchanged: newRowsBeforeSettle === newRowsAfterSettle,
+                btnEnabledAfterSettle,
+                rowDelDisabled,
+                writeCalls
+            };
+        });
+
+        assert.deepEqual(r.uploadCalls, ['/sdcard/a.txt', '/sdcard/c.txt']);
+        assert.equal(r.unmountWhileInflight, 0);
+        assert.equal(r.btnDisabledDuringInflight, true);
+        assert.equal(r.newRowsUnchanged, true);
+        assert.equal(r.btnEnabledAfterSettle, true);
+        assert.equal(r.rowDelDisabled, true);
+        assert.deepEqual(r.writeCalls, []);
+        assert.deepEqual(errors, []);
+    } finally {
+        await context.close();
+    }
+});
+
+test('Review 5c41baa #3 & #4: mount true->false->true stops batch, unknown/unmounted blocks submit, rename A cannot close B', async () => {
+    const { page, context, errors } = await openPage('zh-CN');
+    try {
+        const r = await page.evaluate(async () => {
+            closeLoginModal();
+            const uploads = [];
+            let sdMountedVal = true;
+            let releaseFirst;
+            let enteredFirst;
+            const waitFirst = new Promise(res => { enteredFirst = res; });
+
+            api.storageStatus = async () => ({ code: 0, data: { sd: sdMountedVal === 'unknown' ? {} : { mounted: sdMountedVal }, spiffs: { mounted: true } } });
+            api.storageList = async () => ({ code: 0, data: { entries: [{ name: 'a.txt', type: 'file', size: 1 }, { name: 'b.txt', type: 'file', size: 1 }] } });
+            api.fileUpload = async p => {
+                uploads.push(p);
+                if (uploads.length === 1) {
+                    enteredFirst();
+                    return new Promise(res => { releaseFirst = res; });
+                }
+                return { status: 'uploaded' };
+            };
+
+            await loadFilesPage();
+            // 1) true -> false -> true while first file inflight -> second file must NOT send
+            showUploadDialog();
+            handleFileSelect({ target: { files: [new File(['1'], 'f1.txt'), new File(['2'], 'f2.txt')] } });
+            const batch = submitUploadDialog();
+            await waitFirst;
+            sdMountedVal = false;
+            await loadStorageStatus();
+            sdMountedVal = true;
+            await loadStorageStatus();
+            releaseFirst({ status: 'uploaded' });
+            await batch;
+            closeUploadDialog();
+
+            // 2) Open dialog when mounted=true, then status becomes unknown -> submit sends 0
+            await loadDirectory('/sdcard');
+            showUploadDialog();
+            handleFileSelect({ target: { files: [new File(['3'], 'f3.txt')] } });
+            sdMountedVal = 'unknown';
+            await loadStorageStatus();
+            await submitUploadDialog();
+            closeUploadDialog();
+
+            // 3) Rename A pending, close and open rename B, release A -> B stays open with its value
+            sdMountedVal = true;
+            await loadDirectory('/sdcard');
+            let releaseRenameA;
+            let enteredRenameA;
+            const waitRenameA = new Promise(res => { enteredRenameA = res; });
+            api.storageRename = async () => {
+                enteredRenameA();
+                return new Promise(res => { releaseRenameA = res; });
+            };
+            showRenameDialog('/sdcard/a.txt', 'a.txt');
+            document.getElementById('rename-input').value = 'a2.txt';
+            const renameA = doRename();
+            await waitRenameA;
+            closeRenameDialog();
+            showRenameDialog('/sdcard/b.txt', 'b.txt');
+            document.getElementById('rename-input').value = 'b2.txt';
+            document.getElementById('rename-input').focus();
+            releaseRenameA({ code: 0, data: {} });
+            await renameA;
+            const bOpen = !document.getElementById('rename-modal').classList.contains('hidden');
+            const bValue = document.getElementById('rename-input').value;
+            const bFocused = document.activeElement?.id === 'rename-input';
+            closeRenameDialog();
+
+            return { uploads, bOpen, bValue, bFocused };
+        });
+
+        assert.deepEqual(r.uploads, ['/sdcard/f1.txt']);
+        assert.equal(r.bOpen, true);
+        assert.equal(r.bValue, 'b2.txt');
+        assert.equal(r.bFocused, true);
+        assert.deepEqual(errors, []);
+    } finally {
+        await context.close();
+    }
+});
+
+test('Review 5c41baa #5: completed item preserves its real written path after restore and appending new file', async () => {
+    const { page, context, errors } = await openPage('zh-CN');
+    try {
+        const r = await page.evaluate(async () => {
+            closeLoginModal();
+            const uploads = [];
+            api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } });
+            api.storageList = async () => ({ code: 0, data: { entries: [] } });
+            api.fileUpload = async p => { uploads.push(p); return { status: 'uploaded' }; };
+            await loadFilesPage();
+            showUploadDialog();
+            handleFileSelect({ target: { files: [new File(['img'], 'A.png')] } });
+            document.querySelector('#upload-route-hint button').click();
+            await submitUploadDialog();
+            restoreUploadDestination();
+            handleFileSelect({ target: { files: [new File(['img2'], 'B.png')] } });
+            await submitUploadDialog();
+            const rows = [...document.querySelectorAll('#upload-list .upload-item')].map(el => el.textContent);
+            closeUploadDialog();
+            return { uploads, rows };
+        });
+
+        assert.deepEqual(r.uploads, ['/sdcard/images/A.png', '/sdcard/B.png']);
+        assert(r.rows[0].includes('/sdcard/images/A.png'), `Row 0 missing written path: ${r.rows[0]}`);
+        assert(r.rows[1].includes('/sdcard/B.png'), `Row 1 missing written path: ${r.rows[1]}`);
+        assert.deepEqual(errors, []);
+    } finally {
+        await context.close();
+    }
+});
+
+test('Review 5c41baa #4: mobile SPIFFS readable filename, in-viewport batch bar, and zero touch gallery overlap', async () => {
+    for (const lang of ['zh-CN', 'en-US']) {
+        for (const width of [320, 375, 390, 480]) {
+            const { page, context, errors } = await openPage(lang, { width, height: 840 }, { hasTouch: true });
+            try {
+                await page.evaluate(async () => {
+                    closeLoginModal();
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                    api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } });
+                    api.storageList = async path => {
+                        if (path === '/spiffs') return { code: 0, data: { entries: [{ name: 'fixture.txt', type: 'file', size: 128 }] } };
+                        if (path === '/sdcard/images') return { code: 0, data: { entries: [{ name: 'big.png', type: 'file', size: 300000 }] } };
+                        return { code: 0, data: { entries: [{ name: 'one.txt', type: 'file', size: 10 }, { name: 'two.txt', type: 'file', size: 20 }] } };
+                    };
+                    await loadFilesPage();
+                    document.querySelectorAll('#file-list .file-checkbox').forEach(cb => { cb.checked = true; toggleFileSelection(cb.dataset.path, cb); });
+                    const fold = document.getElementById('files-spiffs-fold');
+                    fold.open = true;
+                    await loadSpiffsDirectory('/spiffs');
+                });
+
+                const rootGeom = await page.evaluate(() => {
+                    const label = document.querySelector('#spiffs-file-list .fn-label');
+                    const lr = label.getBoundingClientRect();
+                    const row = label.closest('.spiffs-row').getBoundingClientRect();
+                    const visibleWidth = Math.max(0, Math.min(lr.right, row.right) - Math.max(lr.left, row.left));
+                    const bar = document.getElementById('batch-toolbar').getBoundingClientRect();
+                    const barBtns = [...document.querySelectorAll('#batch-toolbar button')].map(b => {
+                        const r = b.getBoundingClientRect();
+                        return { left: r.left, right: r.right };
+                    });
+                    return { innerWidth, visibleWidth, barLeft: bar.left, barRight: bar.right, barBtns };
+                });
+                assert(rootGeom.visibleWidth >= 45, `${lang}@${width}: SPIFFS filename clipped (${rootGeom.visibleWidth}px)`);
+                assert(rootGeom.barLeft >= -0.5 && rootGeom.barRight <= rootGeom.innerWidth + 0.5, `${lang}@${width}: batch bar overflow [${rootGeom.barLeft}, ${rootGeom.barRight}] vs ${rootGeom.innerWidth}`);
+                for (const b of rootGeom.barBtns) {
+                    assert(b.left >= -0.5 && b.right <= rootGeom.innerWidth + 0.5, `${lang}@${width}: batch button overflow`);
+                }
+
+                if (width === 480) {
+                    await page.evaluate(() => loadDirectory('/sdcard/images'));
+                    const imgGeom = await page.evaluate(() => {
+                        const ph = document.querySelector('.img-placeholder').getBoundingClientRect();
+                        const acts = document.querySelector('.img-tile-acts').getBoundingClientRect();
+                        return { phBottom: ph.bottom, actsTop: acts.top };
+                    });
+                    assert(imgGeom.phBottom <= imgGeom.actsTop + 0.5, `${lang}@480: oversize placeholder overlaps touch action bar (${imgGeom.phBottom} > ${imgGeom.actsTop})`);
+                }
+                assert.deepEqual(errors, []);
+            } finally {
+                await context.close();
+            }
+        }
+    }
+});
+
+test('Review 5c41baa #6 & #7: real DragEvent on whole SD card, invalidated drag after nav, language switch keeps dir+view, and dispose clears inert', async () => {
+    const { page, context, errors } = await openPage('zh-CN');
+    try {
+        const r = await page.evaluate(async () => {
+            closeLoginModal();
+            window.location.hash = '#/files';
+            api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } });
+            api.storageList = async path => {
+                if (path === '/sdcard/images') return { code: 0, data: { entries: [{ name: 'a.png', type: 'file', size: 50 }] } };
+                return { code: 0, data: { entries: [{ name: 'logs', type: 'dir' }] } };
+            };
+            await loadFilesPage();
+
+            const makeDragEvent = (type, file) => {
+                const dt = new DataTransfer();
+                if (file) dt.items.add(file);
+                return new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt });
+            };
+
+            // 1) Drop on left nav inside .files-card enqueues once
+            const nav = document.querySelector('.files-nav');
+            const f1 = new File(['abc'], 'drop.txt');
+            nav.dispatchEvent(makeDragEvent('dragenter', f1));
+            nav.dispatchEvent(makeDragEvent('dragover', f1));
+            nav.dispatchEvent(makeDragEvent('drop', f1));
+            const queuedOnCard = filesToUpload.map(f => f.name);
+            closeUploadDialog();
+
+            // 2) Drag invalidated by directory switch must NOT re-activate on child dragenter or enqueue on drop
+            const main = document.querySelector('.files-main');
+            const f2 = new File(['def'], 'stale.txt');
+            main.dispatchEvent(makeDragEvent('dragenter', f2));
+            await loadDirectory('/sdcard/logs');
+            nav.dispatchEvent(makeDragEvent('dragenter', f2));
+            main.dispatchEvent(makeDragEvent('drop', f2));
+            const queuedAfterInvalidated = filesToUpload.map(f => f.name);
+
+            // 3) Drop on SPIFFS card is rejected
+            const spiffs = document.getElementById('files-spiffs-fold');
+            spiffs.dispatchEvent(makeDragEvent('drop', f2));
+            const queuedOnSpiffs = filesToUpload.map(f => f.name);
+
+            // 4) Language switch in /sdcard/images list view preserves both path and list view, and clears inert
+            await loadDirectory('/sdcard/images');
+            setFilesViewMode('list');
+            showUploadDialog();
+            const inertBeforeLang = document.getElementById('app').inert;
+            captureFilesLanguageReloadState();
+            await loadFilesPage();
+            const inertAfterLang = document.getElementById('app').inert;
+            const pathAfterLang = currentFilePath;
+            const viewAfterLang = filesViewMode;
+
+            // 5) authExpired while modal open clears inert so login modal is usable and resets path
+            showUploadDialog();
+            window.dispatchEvent(new CustomEvent('authExpired'));
+            const inertAfterAuthExpired = document.getElementById('app').inert;
+            const pathAfterAuthExpired = currentFilePath;
+
+            return {
+                queuedOnCard,
+                queuedAfterInvalidated,
+                queuedOnSpiffs,
+                inertBeforeLang,
+                inertAfterLang,
+                pathAfterLang,
+                viewAfterLang,
+                inertAfterAuthExpired,
+                pathAfterAuthExpired
+            };
+        });
+
+        assert.deepEqual(r.queuedOnCard, ['drop.txt']);
+        assert.deepEqual(r.queuedAfterInvalidated, []);
+        assert.deepEqual(r.queuedOnSpiffs, []);
+        assert.equal(r.inertBeforeLang, true);
+        assert.equal(r.inertAfterLang, false);
+        assert.equal(r.pathAfterLang, '/sdcard/images');
+        assert.equal(r.viewAfterLang, 'list');
+        assert.equal(r.inertAfterAuthExpired, false);
+        assert.equal(r.pathAfterAuthExpired, '/sdcard');
+        assert.deepEqual(errors, []);
+    } finally {
+        await context.close();
     }
 });

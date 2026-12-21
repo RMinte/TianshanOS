@@ -19,7 +19,9 @@ for (const language of ['zh-CN', 'en-US']) {
   try {
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    await page.evaluate(()=>{
-    closeLoginModal();window.deleteCalls=0;
+    closeLoginModal();api.token='fixture';api.level='admin';sdMountState.mounted=true;sdMountState.epoch++;
+    sdViewState={path:'/sdcard',generation:++directoryGeneration,mountEpoch:sdMountState.epoch,state:'ready',entries:[{name:'fixture.txt',type:'file',size:1}],entryMap:new Map([['/sdcard/fixture.txt',{name:'fixture.txt',type:'file',size:1}]])};
+    window.deleteCalls=0;
     api.storageDelete=async()=>{deleteCalls++;return {code:0};};
     refreshFilesPage=async()=>{};
     window.pendingDelete=deleteFile('/sdcard/fixture.txt');

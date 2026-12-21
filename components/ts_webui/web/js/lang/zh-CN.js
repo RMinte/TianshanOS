@@ -1441,7 +1441,10 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         sdStatusUnknown: '状态未知',
         unmountBlockedBusy: '当前有文件写入正在进行，请完成后再卸载 SD 卡。',
         batchAbortedAuth: '登录状态已变化，未发送此项。',
-        uploadSuggestionReset: '队列包含其他类型文件，已恢复至原上传目录。'
+        uploadSuggestionReset: '队列包含其他类型文件，已恢复至原上传目录。',
+        uploadWaitingInflight: '上一项文件写入仍在设备端结束中，完成后即可提交。',
+        uploadBackgroundDone: '后台文件“{name}”写入已完成。',
+        uploadBackgroundFailed: '后台文件“{name}”写入失败：{reason}'
     },
 
     // SSH/Commands 页面
