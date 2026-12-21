@@ -88,6 +88,32 @@ static void config_api_cases(void)
     assert(cJSON_IsTrue(cJSON_GetObjectItem(result.data,"serviceMode"))&&cJSON_GetObjectItem(result.data,"readyInterval")->valueint==7000);
     assert(!strcmp(cJSON_GetObjectItem(result.data,"varName")->valuestring,"reply"));free_api(&result);cJSON_Delete(params);
 
+    /* The old service rule has neither UI flag in storage. Both are resolved by the document reader. */
+    maintenance_locked=true;
+    assert(api_automation_rules_list(NULL,&result)==ESP_OK&&result.code==TS_API_OK);
+    listed_rules=cJSON_GetObjectItem(result.data,"rules");linked=false;
+    cJSON_ArrayForEach(listed_rule,listed_rules)if(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(listed_rule,"id")),"auto"))
+        linked=cJSON_IsTrue(cJSON_GetObjectItem(listed_rule,"allow_manual_trigger"))&&
+               cJSON_IsTrue(cJSON_GetObjectItem(listed_rule,"show_on_dashboard"));
+    assert(linked);free_api(&result);
+    ts_ssh_run_record_t model={.rule="auto",.command_id="cmd",.instance="abcd:123:456"};
+    const ts_auto_config_view_t *models=ts_auto_config_acquire();
+    const ts_auto_document_t *doc=ts_auto_config_definitions(models);
+    model.host=doc->hosts[0];strcpy(model.config_version,status().active_version);
+    assert(ts_auto_config_matches_revision(model.config_version,doc->revision));
+    assert(!ts_auto_config_matches_revision(model.config_version,doc->revision+1));
+    strcpy(model.command_object_id,doc->commands[0].object_id);
+    ts_auto_config_release(models);
+    assert(ts_rule_service_owner(&model));
+    mode_reboot();
+    assert(ts_auto_config_open(TS_AUTO_CONFIG_SD,NULL)==ESP_OK);
+    assert(strcmp(status().active_version,model.config_version) && ts_rule_service_owner(&model));
+    strcpy(model.rule,"manual");assert(!ts_rule_service_owner(&model));
+    strcpy(model.rule,"auto");model.command_object_id[0]=0;assert(!ts_rule_service_owner(&model));
+    params=api_params("{\"id\":\"auto\"}");
+    assert(api_automation_rules_trigger(params,&result)==ESP_OK&&result.code==TS_API_OK);
+    free_api(&result);cJSON_Delete(params);maintenance_locked=false;
+
     /* Manual starts stay bound to the version displayed by the client. */
     params=api_params("{\"id\":\"missing_rule_for_version_check\"}");
     assert(api_automation_rules_trigger(params,&result)==ESP_OK&&result.code==TS_API_ERR_NOT_FOUND);free_api(&result);

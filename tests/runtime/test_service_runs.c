@@ -63,7 +63,7 @@ uint64_t ts_auto_config_binding_epoch(void){return epoch;}
 uint64_t ts_auto_config_host_instance(const char *id){return !strcmp(id,current_host.id)?host_instance:0;}
 bool ts_auto_config_template_current(uint64_t instance){return instance==template_instance;}
 bool ts_auto_config_command_current(const char *id,uint64_t instance){return definition_present&&!strcmp(command.id,id)&&command.instance==instance;}
-bool ts_rule_instance_current(uint32_t instance){return definition_present&&instance==7;}
+bool ts_rule_instance_current(uint32_t instance,bool automatic_start){(void)automatic_start;return definition_present&&instance==7;}
 uint64_t ts_variable_instance(const char *name){(void)name;return definition_present?variable_instance:0;}
 esp_err_t ts_variable_set_string(const char *name,const char *value){if(!strcmp(name,"job.status"))snprintf(status_value,sizeof(status_value),"%s",value);else if(!strcmp(name,"job.extracted"))snprintf(extracted_value,sizeof(extracted_value),"%s",value);else if(!strcmp(name,"job.host"))snprintf(host_value,sizeof(host_value),"%s",value);else assert(false);++variable_writes;return ESP_OK;}
 esp_err_t ts_variable_set_int(const char *name,int32_t value){if(!strcmp(name,"job.timestamp"))++timestamp_writes;else if(!strcmp(name,"job.exit_code")){++exit_code_writes;last_exit_code=value;}else assert(!strcmp(name,"job.ready_time"));++variable_writes;return ESP_OK;}
@@ -129,7 +129,7 @@ static esp_err_t control(const char *id,ts_service_operation_t kind)
 {
     uint32_t operation;assert(ts_ssh_service_reserve_operation(id,kind,&operation,NULL)==ESP_OK);
     assert(ts_ssh_service_operation_begin(id,operation)==ESP_OK);ts_ssh_service_status_t result;
-    esp_err_t ret=ts_ssh_service_execute_control(id,operation,kind,&result);
+    esp_err_t ret=ts_ssh_service_execute_control(id,operation,kind,TS_SSH_MANUAL,&result);
     ts_ssh_service_complete_operation(id,operation,ret);return ret;
 }
 static void start(char id[32],bool fail_receipt_save)
@@ -222,7 +222,8 @@ int main(void)
     assert(!ts_ssh_service_current(command.id,&saved.host,command.instance,"bbbbbbbbbbbbbbbbbbbbbbbb",selected,&projected));
     /* The old wire format has no object identity: retain it for explicit control,
      * but never claim that it belongs to a newly created same-ID command. */
-    assert(stored_size[0]>25);stored_size[0]-=25;stored[0][0]=1;
+    assert(stored[0][0]==2 && stored_size[0]==576); /* Readable by 0.7.2 on rollback. */
+    stored_size[0]-=25;stored[0][0]=1;
     reboot_registry();assert(ts_ssh_service_get(0,&saved,&status)==ESP_OK&&!saved.command_object_id[0]);
     assert(!ts_ssh_service_current(command.id,&saved.host,command.instance,command.object_id,selected,&projected));
     assert(control(id,TS_SERVICE_VERIFY)==ESP_OK&&variable_writes==before);

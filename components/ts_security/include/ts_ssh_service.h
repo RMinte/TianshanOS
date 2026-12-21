@@ -28,12 +28,13 @@ typedef struct {
     char operation_reason[48];
 } ts_ssh_service_status_t;
 /* Persistent control ownership, independent of configuration definitions. */
-typedef struct {
+typedef struct ts_ssh_run_record {
     char run_id[TS_SSH_RUN_ID_MAX], command_id[TS_SSH_CMD_ID_MAX], name[TS_SSH_CMD_NAME_MAX];
     char rule[TS_AUTO_NAME_MAX_LEN], config_version[33];
     ts_ssh_host_config_t host;
     char variable[TS_SSH_CMD_VARNAME_MAX], locator[32], instance[96];
     char command_object_id[25];
+    uint32_t rule_instance;  /* Live only. Never restore an instance number after reboot. */
     ts_ssh_run_kind_t kind;
 } ts_ssh_run_record_t;
 /* In-memory publication permission. epoch is configuration binding ownership,
@@ -41,6 +42,7 @@ typedef struct {
 typedef struct {
     ts_ssh_origin_t source;
     uint64_t epoch, command_instance, host_instance, variables[2];
+    uint32_t rule_instance;
     int64_t deadline_ms;
     char rule[TS_AUTO_NAME_MAX_LEN], config_version[33];
 } ts_ssh_run_origin_t;
@@ -73,7 +75,8 @@ esp_err_t ts_ssh_service_finish(const char *run_id, uint32_t generation,
     const char *receipt, ts_ssh_session_t session);
 bool ts_ssh_service_launch_command(const char *run_id, const char *expanded, char *out, size_t capacity);
 esp_err_t ts_ssh_service_execute_control(const char *run_id, uint32_t operation_id,
-    ts_service_operation_t kind, ts_ssh_service_status_t *out);
+    ts_service_operation_t kind, ts_ssh_origin_t source, ts_ssh_service_status_t *out);
+bool ts_ssh_service_record(const char *run_id, ts_ssh_run_record_t *out);
 esp_err_t ts_ssh_service_cached(const char *run_id, ts_ssh_service_status_t *out);
 /* Cached run on a target. A nonzero definition instance scopes display state;
  * zero checks physical runs across definition changes for duplicate admission. */

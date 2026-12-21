@@ -87,16 +87,16 @@ static void maintenance_action_cases(void)
     bool fired=false;
     unsigned runs=scheduled_calls;
     assert(ts_rule_evaluate("auto",&fired)==ESP_OK && fired && scheduled_calls==runs+1);
-    assert(ts_rule_trigger("auto")==ESP_FAIL && scheduled_calls==runs+1);
+    assert(ts_rule_trigger("auto")==ESP_OK && scheduled_calls==runs+2);
     maintenance_locked=false;
-    assert(ts_rule_trigger("auto")==ESP_OK && scheduled_calls==runs+1);
+    assert(ts_rule_trigger("auto")==ESP_OK && scheduled_calls==runs+3);
     assert(write_object(TS_AUTO_CONFIG_ACTION,updated,NULL,NULL)==ESP_OK);
     assert(write_object(TS_AUTO_CONFIG_RULE,inline_rule,NULL,NULL)==ESP_OK);
     maintenance_locked=true;
-    assert(ts_rule_evaluate("inline",&fired)==ESP_OK && fired && scheduled_calls==runs+2);
+    assert(ts_rule_evaluate("inline",&fired)==ESP_OK && fired && scheduled_calls==runs+4);
     maintenance_locked=false;exercise_actions=false;
     lifecycle_seed();
-    puts("PASS saved CLI: automatic inline and template SSH, manual denial, locked create/edit and unlock");
+    puts("PASS saved CLI: automatic and allowed manual SSH, inline and template, locked create/edit and unlock");
 }
 static ts_auto_action_t frozen_rule(void)
 {

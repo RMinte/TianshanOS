@@ -147,7 +147,12 @@ static esp_err_t prepare(const ts_ssh_command_config_t *command,const ts_ssh_hos
         strcpy(s->record.variable,command->var_name);s->record.host=target;
         strcpy(s->record.command_object_id,command->object_id);
         snprintf(s->record.locator,sizeof(s->record.locator),"r_%.24s",s->record.run_id);
-        if(origin){s->origin=*origin;strcpy(s->record.rule,origin->rule);strcpy(s->record.config_version,origin->config_version);}
+        if(origin){
+            s->origin=*origin;
+            s->record.rule_instance=origin->rule_instance;
+            strcpy(s->record.rule,origin->rule);
+            strcpy(s->record.config_version,origin->config_version);
+        }
         if(ret==ESP_OK&&!queued){ret=ts_ssh_run_save(index_of(s),&s->record);if(ret!=ESP_OK&&reason)*reason=ret==ESP_ERR_NO_MEM?"out_of_memory":"service_record_save_failed";}
         if(ret==ESP_OK){
             s->durable=!queued;s->pending_control=token;s->status.generation=token;s->status.operation_id=token;
@@ -487,7 +492,17 @@ esp_err_t ts_ssh_service_connect(const ts_ssh_host_config_t *host,ts_ssh_session
     cfg.timeout_ms=5000;cfg.max_output_bytes=128;cfg.cancelled=cancelled;cfg.cancel_context=context;
     ret=ts_ssh_session_create(&cfg,session);return ret==ESP_OK?ts_ssh_connect(*session):ret;
 }
-esp_err_t ts_ssh_service_execute_control(const char *id,uint32_t operation_id,ts_service_operation_t kind,ts_ssh_service_status_t *out)
+bool ts_ssh_service_record(const char *id, ts_ssh_run_record_t *out)
+{
+    if (!initialized) return false;
+    xSemaphoreTake(mutex,portMAX_DELAY);
+    service_t *s=find(id);
+    if(s)*out=s->record;
+    xSemaphoreGive(mutex);
+    return s!=NULL;
+}
+esp_err_t ts_ssh_service_execute_control(const char *id,uint32_t operation_id,ts_service_operation_t kind,
+                                         ts_ssh_origin_t source,ts_ssh_service_status_t *out)
 {
     if(!id||!operation_id||!out||(kind!=TS_SERVICE_VERIFY&&kind!=TS_SERVICE_STOP))return ESP_ERR_INVALID_ARG;
     ts_ssh_run_record_t record;uint32_t generation=0;
@@ -503,7 +518,7 @@ esp_err_t ts_ssh_service_execute_control(const char *id,uint32_t operation_id,ts
     /* Verification is an operation on a run, not a new observation generation. */
     if(kind==TS_SERVICE_STOP)ts_ssh_log_watch_cancel_run(id);
     ts_ssh_session_t session=NULL;char *key=NULL;bool running=true;char identity[96]={0};
-    esp_err_t ret=ts_ssh_service_connect(&record.host,&session,&key,NULL,NULL,TS_SSH_MANUAL);
+    esp_err_t ret=ts_ssh_service_connect(&record.host,&session,&key,NULL,NULL,source);
     const char *reason=NULL,*stage=NULL;
     if(ret!=ESP_OK)reason=ret==ESP_ERR_NO_MEM?"out_of_memory":!key?"ssh_key_unavailable":
         session?ts_ssh_connect_reason(session,&stage):"ssh_connect_failed";

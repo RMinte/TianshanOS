@@ -644,6 +644,22 @@ static void automatic_start_cases(void)
     assert(ts_rule_evaluate("retry_rule",&fired)==ESP_OK&&fired);
     assert(write_object(TS_AUTO_CONFIG_COMMAND,"{\"id\":\"retry_cmd\",\"host_id\":\"host\",\"name\":\"Retry\",\"command\":\"true\",\"nohup\":true}",NULL,NULL)==ESP_OK);
     assert(ts_rule_evaluate("retry_rule",&fired)==ESP_OK&&!fired);
+    /* Only the owner of a confirmed stop takes over while the condition remains true. */
+    ts_auto_rule_t stopped;assert(ts_rule_acquire("retry_rule",&stopped)==ESP_OK);
+    ts_rule_confirm_service_stop(stopped.instance+1);
+    assert(!ts_rule_start_status("retry_rule",&start));
+    ts_auto_action_t pending={.runtime_rule_instance=stopped.instance,.runtime_deadline_ms=clock_us/1000+30000};
+    assert(ts_action_snapshot_current(&pending));
+    ts_rule_confirm_service_stop(stopped.instance);ts_rule_release(&stopped);
+    assert(!ts_action_snapshot_current(&pending));
+    pending.runtime_deadline_ms=0;assert(ts_action_snapshot_current(&pending));
+    assert(ts_rule_start_status("retry_rule",&start)&&!strcmp(start.state,"manual"));
+    clock_us+=120000000;checked=preflight_checks;
+    assert(ts_rule_evaluate("retry_rule",&fired)==ESP_OK&&!fired&&checked==preflight_checks);
+    assert(ts_variable_set_bool("test.ready",false)==ESP_OK);
+    assert(ts_rule_evaluate("retry_rule",&fired)==ESP_OK&&!fired);
+    assert(ts_variable_set_bool("test.ready",true)==ESP_OK);
+    assert(ts_rule_evaluate("retry_rule",&fired)==ESP_OK&&fired);
     /* A successful manual takeover also retains its cooldown after an edit. */
     assert(ts_rule_trigger_ex("retry_rule",&why)==ESP_OK);
     assert(ts_rule_start_status("retry_rule",&start)&&!strcmp(start.state,"manual"));

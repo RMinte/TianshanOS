@@ -47,6 +47,7 @@ esp_err_t ts_auto_config_install(ts_auto_config_source_t source, const cJSON *js
                                 ts_auto_config_error_t *error);
 void ts_auto_config_close(void);
 void ts_auto_config_status(ts_auto_config_status_t *out);
+bool ts_auto_config_matches_revision(const char version[33],uint32_t revision);
 
 /* Immutable snapshots may outlive publication and permit nested lookups. */
 const ts_auto_config_view_t *ts_auto_config_acquire(void);

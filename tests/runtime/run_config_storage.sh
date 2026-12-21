@@ -129,9 +129,9 @@ parts.append(engine[match.start():engine.index('\n}',match.start())+2])
 parts.append('static bool check_action_condition(const ts_auto_action_t *);')
 for name in ['find_rule_index','record_execution','same_config','ts_rule_engine_init','ts_rule_engine_deinit','ts_rule_acquire',
              'ts_rule_release','rule_dependencies_same','ts_rule_config_discard','ts_rule_config_prepare','ts_rule_config_publish',
-             'ts_rule_config_pause','ts_rule_config_clear','ts_rule_instance_current','ts_rule_get_by_index','ts_rule_count','compare_values','ts_rule_eval_condition',
+             'ts_rule_config_pause','ts_rule_config_clear','ts_rule_instance_current','ts_rule_service_owner','ts_rule_confirm_service_stop','ts_rule_get_by_index','ts_rule_count','compare_values','ts_rule_eval_condition',
              'ts_rule_eval_condition_group','refuse','automatic_start_result','ts_rule_start_status','execute_rule','ts_rule_evaluate','ts_rule_evaluate_all','ts_rule_trigger_ex','ts_rule_trigger_versioned','ts_rule_trigger']:
-    match=re.search(r'^(?:static )?(?:int|bool|void|esp_err_t) '+name+r'\([^;]+?\)\s*\{',engine,re.M)
+    match=re.search(r'^(?:static )?(?:int|uint32_t|bool|void|esp_err_t) '+name+r'\([^;]+?\)\s*\{',engine,re.M)
     assert match,name
     parts.append(engine[match.start():engine.index('\n}',match.start())+2])
 Path(sys.argv[1],'rule_runtime.inc').write_text('\n'.join(parts))

@@ -68,8 +68,8 @@ static struct {
     internal_info_t internal;
     ts_auto_config_error_t load_error;
     ts_auto_control_t control;
-    uint32_t nonce[2];
-    uint64_t generation, execution_epoch, binding_epoch;
+    uint32_t nonce[2], generation;
+    uint64_t execution_epoch, binding_epoch;
     uint64_t next_command_instance;
     uint64_t next_template_instance;
     uint64_t next_host_instance;
@@ -112,9 +112,20 @@ static void free_view(ts_auto_config_view_t *view)
 
 static void next_version(void)
 {
-    ++s_config.generation;
-    snprintf(s_config.version, sizeof(s_config.version), "%08" PRIx32 "%08" PRIx32 "%016" PRIx64,
-             s_config.nonce[0], s_config.nonce[1], s_config.generation);
+    /* Keep the opaque 32-hex version and the existing on-flash run format.
+     * The nonce and counter distinguish live publications. After reboot only
+     * the saved document revision can be compared with the retained run. */
+    if (!s_config.generation) esp_fill_random(s_config.nonce, sizeof(s_config.nonce));
+    const ts_auto_document_t *doc=ts_auto_config_definitions(s_config.current);
+    snprintf(s_config.version,sizeof(s_config.version),"%08" PRIx32 "%08" PRIx32 "%08" PRIx32 "%08" PRIx32,
+             s_config.nonce[0],s_config.nonce[1],doc ? doc->revision : 0,++s_config.generation);
+}
+
+bool ts_auto_config_matches_revision(const char version[33], uint32_t revision)
+{
+    char expected[9];
+    snprintf(expected,sizeof(expected),"%08" PRIx32,revision);
+    return revision && strlen(version)==32 && !memcmp(version+16,expected,8);
 }
 
 static void initialize(void)
@@ -122,7 +133,6 @@ static void initialize(void)
     if (s_config.writer) return; /* Boot owns first initialization. Locks outlive late readers. */
     s_config.writer = xSemaphoreCreateRecursiveMutexStatic(&s_config.writer_storage);
     s_config.state = xSemaphoreCreateMutexStatic(&s_config.state_storage);
-    esp_fill_random(s_config.nonce, sizeof(s_config.nonce));
     next_version();s_config.execution_epoch=1;s_config.binding_epoch=1;
 }
 

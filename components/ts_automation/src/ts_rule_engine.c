@@ -520,14 +520,75 @@ void ts_rule_config_clear(void)
     xSemaphoreGive(s_rule_ctx.mutex);free(previous);
 }
 
-bool ts_rule_instance_current(uint32_t instance)
+bool ts_rule_instance_current(uint32_t instance, bool automatic_start)
 {
     if(!instance||!s_rule_ctx.initialized)return false;
     xSemaphoreTake(s_rule_ctx.mutex,portMAX_DELAY);
     bool current=false;
-    for(int i=0;s_rule_ctx.loaded&&s_rule_ctx.config_enabled&&i<s_rule_ctx.count;++i)
-        current|=s_rule_ctx.rules[i].enabled&&s_rule_ctx.rules[i].instance==instance;
+    for(int i=0;s_rule_ctx.loaded&&s_rule_ctx.config_enabled&&i<s_rule_ctx.count;++i) {
+        if(s_rule_ctx.rules[i].instance!=instance)continue;
+        const char *state=s_rule_ctx.meta[i].start.state;
+        current=s_rule_ctx.rules[i].enabled && !(automatic_start && state && !strcmp(state,"manual"));
+        break;
+    }
     xSemaphoreGive(s_rule_ctx.mutex);return current;
+}
+
+/* The same decision supplies the run list, admission and queued execution.
+ * A restored run has no live rule instance. Require the original saved
+ * generation then, in addition to matching the command and target. */
+uint32_t ts_rule_service_owner(const ts_ssh_run_record_t *run)
+{
+    if (!run->rule[0] || !run->instance[0] || run->kind!=TS_SSH_RUN_GROUP) return 0;
+    uint32_t owner=0;
+    ts_ssh_binding_lock();
+    const ts_auto_config_view_t *view=ts_auto_config_acquire();
+    const ts_auto_document_t *doc=ts_auto_config_definitions(view);
+    const ts_ssh_command_config_t *cmd=binding_definition(doc,TS_AUTO_CONFIG_COMMAND,run->command_id);
+    const ts_ssh_host_config_t *host=binding_definition(doc,TS_AUTO_CONFIG_HOST,run->host.id);
+    if (!cmd || !cmd->enabled || !cmd->nohup || strcmp(cmd->object_id,run->command_object_id) ||
+        !host || strcmp(cmd->host_id,host->id) || strcmp(host->host,run->host.host) ||
+        host->port!=run->host.port || strcmp(host->username,run->host.username) ||
+        host->auth_type!=TS_SSH_HOST_AUTH_KEY || strcmp(host->keyid,run->host.keyid)) goto done;
+    ts_auto_rule_t rule;
+    if (ts_rule_acquire(run->rule,&rule)!=ESP_OK) goto done;
+    bool same=run->rule_instance ? run->rule_instance==rule.instance :
+        ts_auto_config_matches_revision(run->config_version,doc->revision);
+    if (same && rule.enabled && rule.allow_manual_trigger && !rule.reference_unresolved &&
+        ts_rule_instance_current(rule.instance,false)) {
+        for (int n=0;n<rule.action_count;++n) {
+            const ts_auto_action_t *action=&rule.actions[n];
+            if (action->template_id[0]) {
+                const ts_action_template_t *tpl=binding_definition(doc,TS_AUTO_CONFIG_ACTION,action->template_id);
+                if (!tpl || !tpl->enabled) continue;
+                action=&tpl->action;
+            }
+            if (action->type==TS_AUTO_ACT_SSH_CMD_REF && !strcmp(action->ssh_ref.cmd_id,cmd->id)) {
+                owner=rule.instance;
+                break;
+            }
+        }
+    }
+    ts_rule_release(&rule);
+done:
+    ts_auto_config_release(view);
+    ts_ssh_binding_unlock();
+    return owner;
+}
+
+/* A confirmed stop takes over this one automatic episode. A false condition
+ * rearms it, just as for a manual start. Nothing is written to the rule. */
+void ts_rule_confirm_service_stop(uint32_t instance)
+{
+    if (!instance || !s_rule_ctx.initialized) return;
+    xSemaphoreTake(s_rule_ctx.mutex, portMAX_DELAY);
+    for (int i=0; i<s_rule_ctx.count; ++i) {
+        if (s_rule_ctx.rules[i].instance != instance) continue;
+        if (!s_rule_ctx.rules[i].manual_trigger)
+            s_rule_ctx.meta[i].start = (__typeof__(s_rule_ctx.meta[i].start)){.state="manual"};
+        break;
+    }
+    xSemaphoreGive(s_rule_ctx.mutex);
 }
 
 void ts_rule_config_pause(void)
@@ -658,6 +719,7 @@ static esp_err_t refuse(ts_rule_reject_t *why, ts_rule_reject_t reason) {
 static void automatic_start_result(int i,esp_err_t error,const char *reason)
 {
     __typeof__(s_rule_ctx.meta[i].start) *start=&s_rule_ctx.meta[i].start;
+    if(start->state && !strcmp(start->state,"manual"))return;
     start->reason=reason;
     if(error==ESP_OK || (reason&&!strcmp(reason,"service_already_running"))){memset(start,0,sizeof(*start));return;}
     bool temporary=reason && (!strcmp(reason,"ssh_dns_failed")||!strcmp(reason,"ssh_port_refused")||
@@ -779,6 +841,8 @@ static esp_err_t execute_rule(const char *id, bool manual, bool *triggered, ts_r
                           : i < 0 ? TS_RULE_REJECT_CHANGED
                           : !s_rule_ctx.loaded ? TS_RULE_REJECT_NOT_LOADED
                           : s_rule_ctx.meta[i].executing ? TS_RULE_REJECT_RUNNING : TS_RULE_REJECT_CHANGED;
+    if (valid && automatic_start && s_rule_ctx.meta[i].start.state &&
+        !strcmp(s_rule_ctx.meta[i].start.state,"manual")) valid=false;
     if (valid && !manual && !automatic_start && r.cooldown_ms && s_rule_ctx.rules[i].last_trigger_ms &&
         now - s_rule_ctx.rules[i].last_trigger_ms < r.cooldown_ms)
         valid = false;
@@ -799,7 +863,6 @@ static esp_err_t execute_rule(const char *id, bool manual, bool *triggered, ts_r
     if (valid) {
         for (unsigned n = 0; n < r.action_count; ++n) {
             ts_action_snapshot_owner(&frozen[n], r.id, r.instance);
-            frozen[n].runtime_scheduled = !manual;
         }
     }
     ts_ssh_binding_unlock();

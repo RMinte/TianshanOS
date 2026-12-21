@@ -1408,7 +1408,10 @@ async function loadSystemPage() {
         };
         const manager = subscriptionManager;
         manager.subscribe('system.dashboard', dashboardCallback, {interval: 1000});
-        const onLock = () => { if (document.getElementById('usb-mux-btn')) void refreshUsbMuxStatus(); };
+        const onLock = () => {
+            if (document.getElementById('usb-mux-btn')) void refreshUsbMuxStatus();
+            if (document.getElementById('quick-actions-grid')) void refreshServiceStates();
+        };
         if (api.isLoggedIn()) {
             manager.subscribe('security.lock',onLock);
             router.navigation?.onDispose(()=>manager.unsubscribe('security.lock',onLock));
@@ -7104,6 +7107,7 @@ async function refreshQuickActions() {
                     `);
                 }
                 container.innerHTML = cardsHtml.join('');
+                renderServiceLamps();
                 void refreshServiceStates();startServiceStatusRefresh();
                 startAutomaticStartRefresh();
                 
@@ -7143,14 +7147,21 @@ function serviceLampState(run) {
     return {key:run.state||'unknown',tone};
 }
 function renderServiceLamps() {
-    document.querySelectorAll('.quick-action-card:has([data-service-commands]) [data-quick-action]').forEach(button=>{
-        button.disabled=maintenanceLocked;
+    document.querySelectorAll('.quick-action-card [data-quick-action]').forEach(button=>{
+        const card=button.closest('.quick-action-card'), allowed=card.dataset.allowed==='true';
+        switch(button.dataset.quickAction){
+            case 'start': button.disabled=!allowed; break;
+            case 'stop': button.disabled=maintenanceLocked && !allowed; break;
+            case 'log': button.disabled=maintenanceLocked; break;
+        }
     });
     if (!serviceStartInFlight.size && currentNohupInfo?.runId)
         document.querySelectorAll('#nohup-actions button').forEach(button=>button.disabled=maintenanceLocked);
     document.querySelectorAll('[data-service-commands]').forEach(element=>{
         const ids=[...new Set(JSON.parse(element.dataset.serviceCommands))];
-        const runs=ids.map(id=>[...serviceRuns.values()].find(run=>run.current===true&&run.command_id===id));
+        const card=element.closest('.quick-action-card');
+        const runs=ids.map(id=>[...serviceRuns.values()].find(run=>run.current===true && run.command_id===id &&
+            (!maintenanceLocked || !card || run.rule_id===card.dataset.ruleId)));
         const states=runs.map(serviceLampState);
         const mixed=new Set(states.map(state=>state.key)).size>1;
         const state=mixed?{key:'partial',tone:states.some(state=>state.tone==='bad')?'bad':'warn'}:states[0];
@@ -7205,7 +7216,7 @@ function renderServiceRuns() {
             row.dataset.run=run.run_id;
             row.querySelectorAll('[data-run-action]').forEach(button=>button.onclick=()=>{
                 if (button.dataset.runAction==='verify') verifyServiceState(run.run_id);
-                else if (button.dataset.runAction==='stop') quickActionStopProcess(run.run_id,!!run.rule_id);
+                else if (button.dataset.runAction==='stop') quickActionStopProcess(run.run_id,run.can_stop);
                 else showServiceRunLog(run.run_id);
             });
             body.querySelector('[data-runs-rows]').appendChild(row);body._rows.set(run.run_id,row);
@@ -7214,7 +7225,11 @@ function renderServiceRuns() {
         row.querySelector('[data-run-time]').textContent=run.confirmed_ms?serviceRunText('checkedAt',{seconds:Math.floor(run.confirmed_ms/1000)}):serviceRunText('unverifiedHint');
         row.querySelector('[data-run-error]').innerHTML=run.operation_reason?failureNote({token:run.operation_reason,params:{user:run.username},write:false}):'';
         const busy=serviceVerifyInFlight.has(run.run_id)||serviceStopInFlight.has(run.run_id)||['queued','executing'].includes(run.operation_phase);
-        row.querySelectorAll('[data-run-action]').forEach(button=>button.disabled=maintenanceLocked || (busy && button.dataset.runAction!=='log'));
+        row.querySelectorAll('[data-run-action]').forEach(button=>{
+            const action=button.dataset.runAction;
+            const restricted=maintenanceLocked && (action!=='stop' || !run.can_stop);
+            button.disabled=restricted || (busy && action!=='log') || (action==='stop' && run.state==='stopped');
+        });
     }
 }
 async function showQuickActionLogs(ruleId, commandIds) {
@@ -7232,10 +7247,12 @@ async function stopQuickAction(ruleId, commandIds) {
     const loaded=await refreshServiceStates();
     if(!current())return;
     if(!loaded){showToast(serviceRunText('recordsUnavailable'),'warning');return;}
-    const matches=run=>(run.rule_id===ruleId||commandIds.includes(run.command_id))&&run.state!=='stopped';
+    const matches=run=>run.state!=='stopped' && (maintenanceLocked
+        ? run.rule_id===ruleId && run.can_stop
+        : run.rule_id===ruleId || commandIds.includes(run.command_id));
     const runs=[...serviceRuns.values()].filter(matches);
     if(!runs.length){showToast(serviceRunText('nothingToStop'),'info');return;}
-    if(runs.length===1)return quickActionStopProcess(runs[0].run_id,!!runs[0].rule_id);
+    if(runs.length===1)return quickActionStopProcess(runs[0].run_id,runs[0].can_stop);
     await showServiceRuns(matches);
     if(current())showToast(serviceRunText('chooseRunToStop'),'info');
 }
@@ -7424,7 +7441,6 @@ window.stopSystemPageTimers = function() {
  */
 // Local definition availability; backend admission checks independent runs.
 function quickActionBlockReason(card) {
-    if (maintenanceLocked && card.querySelector('[data-service-commands]')) return 'no_permission';
     return card.dataset.allowed === 'true' ? '' : card.dataset.block || 'rule_details_unavailable';
 }
 async function triggerQuickAction(ruleId) {
@@ -17236,7 +17252,7 @@ async function refreshRules() {
                         <div>${r.conditions_count || 0}</div>
                         <div>${r.actions_count || 0}</div>
                         <div>${r.trigger_count || 0}</div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('automation.manualTrigger'), handler('triggerRule', r.id), '', !active || !r.enabled)}${icoBtn('ri-edit-line', t('common.edit'), handler('editRule', r.id), '', maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), handler('deleteRule', r.id), 'dg', maintenanceLocked)}</span></div>
+                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('automation.manualTrigger'), handler('triggerRule', r.id), '', !active || !r.enabled || !r.allow_manual_trigger || r.reference_unresolved)}${icoBtn('ri-edit-line', t('common.edit'), handler('editRule', r.id), '', maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), handler('deleteRule', r.id), 'dg', maintenanceLocked)}</span></div>
                     </div>`;
                 }).join('')}
             `);

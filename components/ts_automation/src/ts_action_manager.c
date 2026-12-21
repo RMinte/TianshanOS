@@ -154,7 +154,7 @@ bool ts_action_snapshot_current(const ts_auto_action_t *action)
 {
     bool current=true;ts_ssh_binding_lock();
     if(action->runtime_epoch)current=action->runtime_epoch==ts_auto_config_execution_epoch();
-    if(current&&action->runtime_rule_instance)current=ts_rule_instance_current(action->runtime_rule_instance);
+    if(current&&action->runtime_rule_instance)current=ts_rule_instance_current(action->runtime_rule_instance,action->runtime_deadline_ms!=0);
     if(current&&action->runtime_template_instance)current=ts_auto_config_template_current(action->runtime_template_instance);
     unsigned variables=action->type==TS_AUTO_ACT_SET_VAR?1:action->type==TS_AUTO_ACT_CLI&&action->cli.var_name[0]?3:0;
     for(unsigned i=0;current&&i<variables;++i)current=action_variable(action,i)==action->runtime_variables[i];
@@ -226,7 +226,7 @@ esp_err_t ts_action_snapshot(const ts_auto_action_t *source, ts_auto_action_t *o
     *out = *source;
     out->runtime_binding = NULL;
     out->runtime_snapshot = true;
-    out->runtime_epoch=out->runtime_template_instance=out->runtime_rule_instance=0;
+    out->runtime_epoch=out->runtime_template_instance=0;
     memset(out->runtime_variables,0,sizeof(out->runtime_variables));
     if (source->template_id[0]) {
         ts_action_template_t *tpl =
@@ -254,7 +254,7 @@ esp_err_t ts_action_snapshot(const ts_auto_action_t *source, ts_auto_action_t *o
         if (ret != ESP_OK)
             return ret;
     }
-    out->runtime_scheduled = false;
+    out->runtime_rule_instance = 0;
     unsigned variables=out->type==TS_AUTO_ACT_SET_VAR?1:out->type==TS_AUTO_ACT_CLI&&out->cli.var_name[0]?3:0;
     if(variables)out->runtime_epoch=ts_auto_config_execution_epoch();
     for(unsigned i=0;i<variables;++i)out->runtime_variables[i]=action_variable(out,i);
@@ -668,7 +668,7 @@ esp_err_t ts_action_cancel_all(void)
 
 static ts_ssh_origin_t ssh_origin(const ts_auto_action_t *action)
 {
-    return action->runtime_scheduled && action->runtime_rule_instance ? TS_SSH_AUTOMATION : TS_SSH_MANUAL;
+    return action->runtime_rule_instance ? TS_SSH_AUTOMATION : TS_SSH_MANUAL;
 }
 
 static esp_err_t exec_ssh_bound(const ts_auto_action_ssh_t *ssh,const ts_action_ssh_host_t *snapshot,
@@ -1417,6 +1417,7 @@ static esp_err_t prepare_run(const ts_auto_action_t *action,const action_binding
     snprintf(host.keyid,sizeof(host.keyid),"%.31s",binding->host.key_path);
     ts_ssh_run_origin_t origin={.source=ssh_origin(action),.epoch=ts_auto_config_binding_epoch(),.deadline_ms=action->runtime_deadline_ms,
         .command_instance=binding->command.instance,.host_instance=binding->host_instance};
+    origin.rule_instance=action->runtime_rule_instance;
     strcpy(origin.rule,binding->owner_rule);strcpy(origin.config_version,binding->config_version);
     if(binding->command.var_name[0]){
         char key[64];snprintf(key,sizeof(key),"%s.status",binding->command.var_name);origin.variables[0]=ts_variable_instance(key);
@@ -1425,6 +1426,13 @@ static esp_err_t prepare_run(const ts_auto_action_t *action,const action_binding
     return queued?ts_ssh_service_plan(&binding->command,&host,&origin,run_id,operation,reason):
         ts_ssh_service_prepare(&binding->command,&host,&origin,run_id,operation,reason);
 }
+static bool service_control_allowed(const char *id,ts_service_operation_t kind,uint32_t *owner)
+{
+    ts_ssh_run_record_t run;
+    *owner=kind==TS_SERVICE_STOP && ts_ssh_service_record(id,&run) ? ts_rule_service_owner(&run) : 0;
+    return *owner || !ts_maintenance_locked();
+}
+
 /* Starts address a saved command; verify/stop address an independent run. */
 esp_err_t ts_action_service_control(const char *id,ts_service_operation_t kind,
     char run_id[TS_SSH_RUN_ID_MAX],uint32_t *operation_id,const char **reason) {
@@ -1433,7 +1441,8 @@ esp_err_t ts_action_service_control(const char *id,ts_service_operation_t kind,
     if(!id||!id[0]||strlen(id)>=TS_SSH_CMD_ID_MAX||!operation_id||!run_id||
         kind<TS_SERVICE_START||kind>TS_SERVICE_STOP)return ESP_ERR_INVALID_ARG;
     *operation_id=0;run_id[0]=0;*reason=NULL;
-    if (ts_maintenance_locked()) {*reason="no_permission";return ESP_ERR_NOT_ALLOWED;}
+    uint32_t owner;
+    if (!service_control_allowed(id,kind,&owner)) {*reason="no_permission";return ESP_ERR_NOT_ALLOWED;}
     if(!direct_service_admit(reason))return ESP_ERR_INVALID_STATE;
     ts_action_queue_entry_t *entry=heap_caps_calloc(1,sizeof(*entry),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!entry){*reason="out_of_memory";direct_service_finished();direct_service_finished();return ESP_ERR_NO_MEM;}
@@ -2068,7 +2077,8 @@ static esp_err_t execute_action_internal(const ts_auto_action_t *action,
 /*===========================================================================*/
 
 static esp_err_t execute_service_control(const ts_action_queue_entry_t *entry, ts_action_result_t *result) {
-    if (ts_maintenance_locked()) {
+    uint32_t owner;
+    if (!service_control_allowed(entry->service_run_id,entry->service_kind,&owner)) {
         result->status=TS_ACTION_STATUS_FAILED;
         result->reason="no_permission";
         return ESP_ERR_NOT_ALLOWED;
@@ -2082,7 +2092,9 @@ static esp_err_t execute_service_control(const ts_action_queue_entry_t *entry, t
     if (ret == ESP_OK) {
         ts_ssh_service_status_t state;
         ret = ts_ssh_service_execute_control(entry->service_run_id, entry->service_operation_id,
-                                             entry->service_kind, &state);
+                                             entry->service_kind,owner?TS_SSH_AUTOMATION:TS_SSH_MANUAL,&state);
+        if (ret==ESP_OK && owner && !strcmp(state.state,"stopped"))
+            ts_rule_confirm_service_stop(owner);
     }
     result->status = ret == ESP_OK ? TS_ACTION_STATUS_SUCCESS :
         ret == ESP_ERR_TIMEOUT ? TS_ACTION_STATUS_TIMEOUT : TS_ACTION_STATUS_FAILED;

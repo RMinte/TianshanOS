@@ -242,6 +242,50 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard log shortcut uses t
  });
 });
 
+for(const lang of ['zh-CN','en-US'])test(lang+': locked admin can switch saved models, never control an unrelated run',async()=>{
+ const d=serviceFixture(), dashboard=dashboardFixture(d);
+ Object.assign(d.state.runs.get(OLD),{state:'running',rule_id:'other-rule',can_stop:true});
+ Object.assign(d.state.runs.get(NEW),{state:'running',rule_id:'model-rule',can_stop:true});
+ d.state.runs.set(START,{...d.state.runs.get(NEW),run_id:START,can_stop:false});
+ await kit.withPage(lang,call=>{
+  const reply=dashboard(call);
+  if(call.endpoint==='automation/services/list')reply.data.maintenance_locked=true;
+  if(call.endpoint==='automation/rules/list'){
+   const [rule]=reply.data.rules;
+   reply.data.rules.push({...rule,id:'blocked',allow_manual_trigger:false},{...rule,id:'disabled',enabled:false});
+  }
+  if(call.endpoint==='automation/rules/trigger')return {code:0};
+  return reply;
+ },async({page,calls})=>{
+  await page.evaluate(async()=>{
+   api.token='fixture';api.username=api.level='admin';
+   await loadSystemPage();await refreshQuickActions();await refreshServiceStates();
+  });
+  const card=page.locator('#quick-action-model-rule'),button=op=>card.locator('[data-quick-action="'+op+'"]');
+  assert(await button('start').isEnabled());
+  assert(await button('stop').isEnabled());
+  assert(await button('log').isDisabled());
+  for(const id of ['disabled','blocked']) for(const op of ['start','stop'])
+   assert(await page.locator('#quick-action-'+id+' [data-quick-action="'+op+'"]').isDisabled());
+  await page.evaluate(()=>showServiceRuns());
+  for(const op of ['verify','log'])assert(await row(page,NEW).locator('[data-run-action="'+op+'"]').isDisabled());
+  assert(await row(page,START).locator('[data-run-action="stop"]').isDisabled());
+  assert(await row(page,NEW).locator('[data-run-action="stop"]').isEnabled());
+  await page.click('[data-service-close]');
+  await button('stop').click();
+  await kit.confirmSheet(page);
+  await page.waitForFunction(id=>serviceRuns.get(id)?.state==='stopped',NEW);
+  assert.deepEqual(d.state.controls,[{endpoint:'automation/services/stop',run_id:NEW}]);
+  assert.equal(d.state.runs.get(OLD).state,'running');
+  for(const trigger of [button('start'),card.locator('.quick-action-name')]){
+   await trigger.click();
+   await page.waitForFunction(()=>!document.getElementById('quick-action-model-rule').classList.contains('triggering'));
+  }
+  assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params.id),['model-rule','model-rule']);
+  assert.equal(d.state.starts.length+d.state.logs.length,0);
+ });
+});
+
 function dashboardFixture(d) {
  return call=>call.endpoint==='automation/rules/list'?{code:0,data:{active_version:'00000000000000000000000000000001',loaded:true,rules:[{id:'model-rule',name:'Qwen model with a long name',enabled:true,manual_trigger:true,allow_manual_trigger:true,show_on_dashboard:true,runtime_active:true,ssh_commands:['model']}]}}:d.respond(call);
 }

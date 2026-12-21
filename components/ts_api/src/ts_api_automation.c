@@ -519,6 +519,8 @@ static esp_err_t api_automation_rules_list(const cJSON *params, ts_api_result_t 
         for(int n=0;document&&n<document->rule_count;++n){
             const ts_auto_rule_t *rule=&document->rules[n];
             if(strcmp(rule->id,id->valuestring))continue;
+            if(!(rule->presentation_fields&1))cJSON_AddBoolToObject(item,"show_on_dashboard",rule->show_on_dashboard);
+            if(!(rule->presentation_fields&2))cJSON_AddBoolToObject(item,"allow_manual_trigger",rule->allow_manual_trigger);
             for(unsigned a=0;a<rule->action_count;++a){
                 const ts_auto_action_t *action=&rule->actions[a];
                 if(action->template_id[0])
@@ -615,6 +617,7 @@ static esp_err_t api_service_list(const cJSON *params,ts_api_result_t *result)
             break;
         }
         cJSON_AddBoolToObject(item,"current",current);
+        cJSON_AddBoolToObject(item,"can_stop",ts_rule_service_owner(&record)!=0);
         cJSON_AddItemToArray(items,item);
     }
     ts_auto_config_release(view);
