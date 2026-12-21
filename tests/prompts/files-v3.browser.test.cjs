@@ -1078,6 +1078,53 @@ test('Review 9ab9ad2 #1 & #3: consecutive rename A->B submits cleanly, missing t
     }
 });
 
+test('File actions cannot follow a path that disappeared or changed type during refresh', async () => {
+    const { page, context, errors } = await openPage();
+    try {
+        const results = await page.evaluate(async () => {
+            closeLoginModal();
+            const file = { name: 'daily', type: 'file', size: 8 };
+            const directory = { name: 'daily', type: 'dir' };
+            const backup = { ...file, name: 'daily.bak' };
+            const path = '/sdcard/daily';
+            let entries = [file];
+            const writes = [];
+            api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true } } });
+            api.storageList = async () => ({ code: 0, data: { entries: structuredClone(entries) } });
+            api.storageRename = async (from, to) => { writes.push([from, to]); return { code: 0 }; };
+            api.storageDelete = async target => { writes.push([target]); return { code: 0 }; };
+            await loadFilesPage();
+
+            const refresh = async next => {
+                entries = next;
+                await refreshFilesPage();
+            };
+            const pending = deleteFile(path);
+            await refresh([backup]);
+            await refresh([backup, directory]);
+            document.querySelector('.confirm-sheet button[data-r="1"]').click();
+            await pending;
+
+            const tryRenameAfter = async (...listings) => {
+                await refresh([file]);
+                showRenameDialog(path, file.name);
+                document.getElementById('rename-input').value = 'new';
+                for (const next of listings) await refresh(next);
+                await doRename();
+                closeRenameDialog();
+            };
+            await tryRenameAfter([]);                       // Last item disappeared.
+            await tryRenameAfter([directory]);              // Same name, different type.
+            await tryRenameAfter([backup], [backup, file]); // Reused name, same type.
+            return writes;
+        });
+        assert.deepEqual(results, []);
+        assert.deepEqual(errors, []);
+    } finally {
+        await context.close();
+    }
+});
+
 test('Review 9ab9ad2 #2: fine-pointer narrow gallery hover clicks checkbox cleanly without triggering preview', async () => {
     for (const lang of ['zh-CN', 'en-US']) {
         for (const width of [344, 480]) {

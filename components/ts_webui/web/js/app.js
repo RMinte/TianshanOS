@@ -9956,14 +9956,9 @@ const sdMountState = {
     busy: false
 };
 
-let sdViewState = {
-    path: '/sdcard',
-    generation: 0,
-    mountEpoch: 0,
-    state: 'idle',   // idle | loading | ready | empty | missing | unmounted | forbidden | error
-    entries: [],
-    entryMap: new Map()
-};
+let directoryGeneration = 0;
+let sdViewState;
+setSdView('idle');
 
 let refreshCandidateSelection = null; // { path, sessionToken, mountEpoch, items: Map<path, type> }
 
@@ -10419,7 +10414,6 @@ function hideDropMask() {
 function resetFilesSessionState(clearViewDom = true) {
     filesSessionToken++;
     directoryGeneration++;
-    directoryNavEpoch++;
     storageStatusGeneration++;
     uploadGeneration++;
     filesPreviewGeneration++;
@@ -10446,14 +10440,7 @@ function resetFilesSessionState(clearViewDom = true) {
     refreshCandidateSelection = null;
     currentFilePath = '/sdcard';
     filesViewMode = 'list';
-    sdViewState = {
-        path: '/sdcard',
-        generation: directoryGeneration,
-        mountEpoch: sdMountState.epoch,
-        state: 'idle',
-        entries: [],
-        entryMap: new Map()
-    };
+    setSdView('idle');
 
     spiffsState.generation++;
     spiffsState.path = '/spiffs';
@@ -10698,14 +10685,7 @@ function applySdMountState(mounted, { gen = null, force = false, updateListIfUnm
 
     if (mounted === false && updateListIfUnmounted) {
         directoryGeneration++;
-        sdViewState = {
-            path: currentFilePath,
-            generation: directoryGeneration,
-            mountEpoch: sdMountState.epoch,
-            state: 'unmounted',
-            entries: [],
-            entryMap: new Map()
-        };
+        setSdView('unmounted');
         selectedFiles.clear();
         refreshCandidateSelection = null;
         revokeAllFileThumbUrls();
@@ -11630,8 +11610,24 @@ async function createMissingDirectory(path) {
     }
 }
 
-let directoryGeneration = 0;
-let directoryNavEpoch = 0;
+function setSdView(state, entries = []) {
+    const path = currentFilePath;
+    const mountEpoch = sdMountState.epoch;
+    const entryMap = new Map();
+    for (const entry of entries) entryMap.set(path + '/' + entry.name, entry);
+    sdViewState = { path, generation: directoryGeneration, mountEpoch, state, entries, entryMap };
+
+    // Once a draft loses its target, reusing that path cannot revive it.
+    const edit = filesRenameSession;
+    if (!edit || edit.targetLost) return;
+    if (path !== edit.dirPath || mountEpoch !== edit.mountEpoch) {
+        edit.targetLost = true;
+    } else if (state !== 'loading') {
+        const next = entryMap.get(edit.originalPath);
+        edit.targetLost = !next || next.type !== edit.originalType;
+    }
+}
+
 async function loadDirectory(path, { preserveViewMode = false } = {}) {
     const targetPath = normalizeFilePath(path);
     if (isSpiffsPath(targetPath) && document.getElementById('spiffs-file-list')) {
@@ -11645,10 +11641,6 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
     const sessionToken = filesSessionToken;
     const prevPath = currentFilePath;
     const sameDirSameMount = prevPath === targetPath && sdViewState.path === targetPath && sdViewState.mountEpoch === sdMountState.epoch;
-    if (!sameDirSameMount) {
-        directoryNavEpoch++;
-    }
-
     if (sameDirSameMount) {
         if (selectedFiles.size > 0 && sdViewState.state === 'ready') {
             const items = new Map();
@@ -11674,14 +11666,7 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
     selectedFiles.clear();
     invalidateDropSession();
     revokeAllFileThumbUrls();
-    sdViewState = {
-        path: targetPath,
-        generation,
-        mountEpoch: sdMountState.epoch,
-        state: 'loading',
-        entries: [],
-        entryMap: new Map()
-    };
+    setSdView('loading');
 
     const listContainer = document.getElementById('file-list');
     const current = () => generation === directoryGeneration && currentFilePath === targetPath && sessionToken === filesSessionToken && document.getElementById('file-list') === listContainer;
@@ -11705,14 +11690,7 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
                 applySdMountState(sdVal, { gen: statusGen, updateListIfUnmounted: false });
                 if (!sdVal) {
                     refreshCandidateSelection = null;
-                    sdViewState = {
-                        path: targetPath,
-                        generation,
-                        mountEpoch: sdMountState.epoch,
-                        state: 'unmounted',
-                        entries: [],
-                        entryMap: new Map()
-                    };
+                    setSdView('unmounted');
                     renderSdUnmountedNotice(listContainer);
                     updateFilesHeaderActions();
                     updateSelectionUI();
@@ -11737,17 +11715,7 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
             if (a.type !== 'dir' && b.type === 'dir') return 1;
             return a.name.localeCompare(b.name);
         });
-        const entryMap = new Map();
-        entries.forEach(e => entryMap.set(targetPath + '/' + e.name, e));
-
-        sdViewState = {
-            path: targetPath,
-            generation,
-            mountEpoch: sdMountState.epoch,
-            state: entries.length ? 'ready' : 'empty',
-            entries,
-            entryMap
-        };
+        setSdView(entries.length ? 'ready' : 'empty', entries);
 
         // Restore candidate selection only if same dir, same session, same mount, still selectable, and exact same type
         selectedFiles.clear();
@@ -11757,7 +11725,7 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
             && refreshCandidateSelection.mountEpoch === sdMountState.epoch) {
             const isAdmin = api.isAdmin();
             refreshCandidateSelection.items.forEach((prevType, candPath) => {
-                const nextEntry = entryMap.get(candPath);
+                const nextEntry = sdViewState.entryMap.get(candPath);
                 if (!nextEntry || nextEntry.type !== prevType) return;
                 if (isProtectedDeleteOrRenamePath(candPath) || (isPrivateSdPath(candPath) && !isAdmin)) return;
                 selectedFiles.add(candPath);
@@ -11780,14 +11748,7 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
         selectedFiles.clear();
         refreshCandidateSelection = null;
         const kind = classifyStorageListError(e, targetPath, sdMountState.mounted);
-        sdViewState = {
-            path: targetPath,
-            generation,
-            mountEpoch: sdMountState.epoch,
-            state: kind,
-            entries: [],
-            entryMap: new Map()
-        };
+        setSdView(kind);
         if (kind === 'unmounted') {
             applySdMountState(false, { force: true, updateListIfUnmounted: false });
             renderSdUnmountedNotice(listContainer);
@@ -12561,13 +12522,19 @@ function showRenameDialog(path, currentName) {
         return;
     }
     const normPath = normalizeFilePath(path);
+    const entry = sdViewState.entryMap.get(normPath);
+    if (!entry) {
+        showToast(t('promptRepair.fileMissing'), 'warning');
+        return;
+    }
     filesRenameSession = {
         id: ++filesRenameSeq,
         sessionToken: filesSessionToken,
         mountEpoch: sdMountState.epoch,
-        navEpoch: directoryNavEpoch,
         dirPath: sdViewState.path,
         originalPath: normPath,
+        originalType: entry.type,
+        targetLost: false,
         submitting: false
     };
     const input = document.getElementById('rename-input');
@@ -12621,9 +12588,12 @@ async function doRename() {
         showToast(t('promptRepair.sdUnavailable'), 'warning');
         return;
     }
-    if (directoryNavEpoch !== session.navEpoch || currentFilePath !== session.dirPath
-        || (sdViewState.state === 'ready' && sdViewState.path === session.dirPath && !sdViewState.entryMap.has(originalPath))) {
+    if (session.targetLost) {
         showToast(t('promptRepair.fileMissing'), 'warning');
+        return;
+    }
+    if (sdViewState.state === 'loading') {
+        showToast(t('common.loading'), 'info');
         return;
     }
 
@@ -12694,15 +12664,14 @@ async function deleteFile(path) {
     const pageCurrent = capturePageValidity();
     const sessionToken = filesSessionToken;
     const mountEpoch = sdMountState.epoch;
-    const navEpoch = directoryNavEpoch;
-    const dirPath = sdViewState.path;
+    // Deletion confirms this exact listing, just like batch deletion.
+    const view = sdViewState;
     const name = normPath.split('/').pop();
     if (!await confirmFilesAction(typeof t === 'function' ? t('common.confirmDeleteItem', { name }) : `确定要删除 "${name}" 吗？`, { primary: t('common.delete'), tone: 'danger' })) {
         return;
     }
     if (sessionToken !== filesSessionToken || !pageCurrent()
-        || directoryNavEpoch !== navEpoch || currentFilePath !== dirPath
-        || (sdViewState.state === 'ready' && sdViewState.path === dirPath && !sdViewState.entryMap.has(normPath))
+        || sdViewState !== view || !view.entryMap.has(normPath)
         || !canIssueSdWrite(normPath, mountEpoch, { protectDeleteOrRename: true })) {
         return;
     }
@@ -12711,7 +12680,7 @@ async function deleteFile(path) {
         requireApiSuccess(await runSdWrite(() => api.storageDelete(normPath)), 'storageDelete');
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         showToast((typeof t === 'function' ? t('toast.deleteSuccess') : '删除成功'), 'success');
-        if (currentFilePath === dirPath) {
+        if (currentFilePath === view.path) {
             refreshFilesPage();
         }
     } catch (e) {
