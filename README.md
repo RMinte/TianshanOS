@@ -1,6 +1,4 @@
-![TianshanOS](assets/tianshanos-banner-en.png)
-
-# TianshanOS · 天山OS
+# TianshanOS
 
 **RM-01 的源码公开带外管理系统**
 
