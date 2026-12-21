@@ -205,9 +205,25 @@ scenarioTests('system', [
     {id: 'file.mount.failed', setup: async p => {await asRoot(p);await p.evaluate(() => { refreshFilesPage = async () => {}; });}, act: p => p.evaluate(() => mountSdCard()), device: {'storage/mount': '{"code":7,"error":"Failed to mount SD card"}'}},
     {id: 'file.delete.not-found', setup: async p => { await sure(p); await p.evaluate(() => { refreshFilesPage = async () => {}; }); }, act: p => p.evaluate(() => deleteFile('/sdcard/a.txt')), device: {'storage/delete': '{"code":2,"error":"File not found"}'}},
     {id: 'file.delete.batch-mixed', show: {inline: '#operation-summary'},
-     setup: async p => { await sure(p); await p.evaluate(() => { refreshFilesPage = async () => {}; selectedFiles.clear(); selectedFiles.add('/sdcard/a.txt'); selectedFiles.add('/sdcard/b.txt'); selectedFiles.add('/sdcard'); }); },
+     setup: async p => {
+         await asRoot(p); await sure(p);
+         await p.evaluate(async () => {
+             currentFilePath = '/sdcard';
+             await loadFilesPage();
+             refreshFilesPage = async () => {};
+             selectedFiles.clear();
+             selectedFiles.add('/sdcard/a.txt');
+             selectedFiles.add('/sdcard/b.txt');
+             selectedFiles.add('/sdcard/c.txt');
+         });
+     },
      act: p => p.evaluate(() => batchDelete()),
-     device: {'storage/delete': call => call.params.path === '/sdcard/a.txt' ? ok() : call.params.path === '/sdcard' ? '{"code":1,"error":"Cannot delete root directory"}' : DROP}},
+     device: {
+         'storage/status': ok({sd: {mounted: true, path: '/sdcard'}, spiffs: {mounted: true, path: '/spiffs'}}),
+         'storage/list': ok({path: '/sdcard', entries: [{name: 'a.txt', type: 'file', size: 1}, {name: 'b.txt', type: 'file', size: 1}, {name: 'c.txt', type: 'file', size: 1}]}),
+         'storage/delete': call => call.params.path === '/sdcard/a.txt' ? ok() : call.params.path === '/sdcard/c.txt' ? '{"code":3,"error":"Permission denied"}' : DROP
+     },
+     verify: ({calls}) => assert.deepEqual([...new Set(calls.filter(c => c.endpoint === 'storage/delete').map(c => c.params.path))], ['/sdcard/a.txt', '/sdcard/b.txt', '/sdcard/c.txt'])},
     {id: 'file.createdir.no-answer', setup: async p => { await dom('<input id="new-folder-name" value="logs"><div id="newfolder-modal" class="hidden"></div>')(p); await p.evaluate(() => { currentFilePath = '/sdcard'; }); },
      act: p => p.evaluate(() => createNewFolder()), device: {'storage/mkdir': DROP}},
     // ---- network

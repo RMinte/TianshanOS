@@ -91,9 +91,10 @@ for(const lang of ['zh-CN','en-US']) {
     for(const id of ['keygen-modal','newfolder-modal','rename-modal'])assert(!h.el(id).classList.contains('hidden'));
  });
  test(`${lang}: batch deletion all / partial / no success with business errors`,async()=>{
-    const h=await setup(lang);h.run('refreshFilesPage=async()=>{};');
+    const h=await setup(lang);h.run("api.token='fixture';api.level='admin';refreshFilesPage=async()=>{};");
     for(const outcomes of [[0,0],[0,3],[3,3]]){
-        h.ctx.outcomes=[...outcomes];h.run("selectedFiles.clear();selectedFiles.add('/a');selectedFiles.add('/b');api.storageDelete=async()=>({code:outcomes.shift(),error:'denied'});");
+        h.ctx.outcomes=[...outcomes];
+        h.run("sdMountState.mounted=true;sdMountState.epoch++;sdViewState={path:'/sdcard',generation:++directoryGeneration,mountEpoch:sdMountState.epoch,state:'ready',entries:[{name:'a.txt',type:'file',size:1},{name:'b.txt',type:'file',size:1}],entryMap:new Map([['/sdcard/a.txt',{name:'a.txt',type:'file',size:1}],['/sdcard/b.txt',{name:'b.txt',type:'file',size:1}]])};selectedFiles.clear();selectedFiles.add('/sdcard/a.txt');selectedFiles.add('/sdcard/b.txt');api.storageDelete=async()=>({code:outcomes.shift(),error:'denied'});");
         const result=await h.run('batchDelete()');assert.equal(result.success,outcomes.filter(x=>x===0).length);assert.equal(result.failures.length,outcomes.filter(x=>x!==0).length);
     }
  });

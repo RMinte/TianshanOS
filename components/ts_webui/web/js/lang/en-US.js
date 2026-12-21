@@ -872,9 +872,11 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         listView: 'List',
         quickLook: 'Preview',
         systemStorage: 'System storage (SPIFFS)',
-        systemStorageDesc: 'Read-only internal flash for maintenance inspection and download',
+        systemStorageDesc: 'Internal flash storage. This page supports browsing, previewing, and downloading files only.',
         targetDir: 'Destination',
         useFolder: 'Use {name}',
+        restoreFolder: 'Restore original folder',
+        retry: 'Retry',
         badgeManaged: 'Managed',
         badgeFont: 'Font',
         badgeFanCurve: 'Fan curve',
@@ -1425,7 +1427,12 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         protectedActionBlocked: 'This path is protected by the system and cannot be modified or deleted.',
         spiffsReadOnlyBlocked: 'SPIFFS system storage is read-only on this page.',
         uploadEmptyFile: 'Empty files (0 B) cannot be uploaded. Remove them and try again.',
-        uploadTooLarge: 'File exceeds the 16 MB upload limit.'
+        uploadTooLarge: 'File exceeds the 16 MB upload limit.',
+        dropNotAllowed: 'Drag-and-drop upload is not allowed here.',
+        sdStatusUnknown: 'Status unknown',
+        unmountBlockedBusy: 'Wait for active file writes to finish before unmounting the SD card.',
+        batchAbortedAuth: 'Sign-in session changed before this item was sent.',
+        uploadSuggestionReset: 'Added files no longer match the suggested folder. Restored the original destination.'
     },
 
     // SSH/Commands Page

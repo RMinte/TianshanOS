@@ -873,9 +873,11 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         listView: '列表',
         quickLook: '预览',
         systemStorage: '系统存储（SPIFFS）',
-        systemStorageDesc: '设备内部只读闪存区，供系统维护查看与下载',
+        systemStorageDesc: '设备内部闪存区，此页仅支持浏览、预览与下载',
         targetDir: '目标目录',
         useFolder: '切换至 {name}',
+        restoreFolder: '恢复原目录',
+        retry: '重试',
         badgeManaged: '系统托管',
         badgeFont: '点阵字体',
         badgeFanCurve: '风扇曲线',
@@ -1434,7 +1436,12 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         protectedActionBlocked: '此路径受系统保护，无法修改或删除。',
         spiffsReadOnlyBlocked: 'SPIFFS 系统存储区在文件页中仅支持只读浏览与下载。',
         uploadEmptyFile: '空文件（0 B）无法上传，请移除后再试。',
-        uploadTooLarge: '文件超过 16 MB 单文件上传上限。'
+        uploadTooLarge: '文件超过 16 MB 单文件上传上限。',
+        dropNotAllowed: '当前区域不支持拖放上传。',
+        sdStatusUnknown: '状态未知',
+        unmountBlockedBusy: '当前有文件写入正在进行，请完成后再卸载 SD 卡。',
+        batchAbortedAuth: '登录状态已变化，未发送此项。',
+        uploadSuggestionReset: '队列包含其他类型文件，已恢复至原上传目录。'
     },
 
     // SSH/Commands 页面

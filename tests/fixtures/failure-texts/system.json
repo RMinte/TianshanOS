@@ -38,12 +38,12 @@
   "file.delete.batch-mixed": {
     "zh-CN": {
       "type": "inline",
-      "text": "删除结果：1 项成功，2 项失败或未确认。\n/sdcard/b.txt: 删除文件或文件夹的结果未确认。请先刷新核对当前状态，不要重复提交。\n/sdcard: 删除文件或文件夹失败：根目录不能删除。请只删除里面的文件或文件夹。",
+      "text": "删除结果：1 项成功，2 项失败或未确认。\n/sdcard/b.txt: 删除文件或文件夹的结果未确认。请先刷新核对当前状态，不要重复提交。\n/sdcard/c.txt: 删除文件或文件夹失败：当前账户没有权限。请换用有权限的账户登录。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "Deletion results · Deleted: 1 · Failed or unconfirmed: 2\n/sdcard/b.txt: Could not confirm whether the file or folder was deleted. Refresh and check the current state before repeating the operation.\n/sdcard: Failed to delete the file or folder: the root directory cannot be deleted. Delete only the files or folders inside it.",
+      "text": "Deletion results · Deleted: 1 · Failed or unconfirmed: 2\n/sdcard/b.txt: Could not confirm whether the file or folder was deleted. Refresh and check the current state before repeating the operation.\n/sdcard/c.txt: Failed to delete the file or folder: your account does not have permission. Sign in with an account that has permission.",
       "details": null
     }
   },

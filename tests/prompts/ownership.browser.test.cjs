@@ -271,22 +271,54 @@ for (const language of ['zh-CN','en-US']) {
   }finally{await context.close();}
  });
  test(`R6: out-of-order directory success and error do not replace latest list ${language}`,async()=>{
-  const {page,context}=await pageFor(language);try{
+  const {page,context,errors}=await pageFor(language);try{
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    const r=await page.evaluate(async()=>{
     closeLoginModal();api.token='fixture';api.level='admin';
     api.storageStatus=async()=>({code:0,data:{sd:{mounted:true},spiffs:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});await loadFilesPage();
-    let release;api.storageList=()=>new Promise(r=>release=r);const old=loadDirectory('/sdcard/old');
-    api.storageList=async()=>({code:0,data:{entries:[{name:'latest.txt',type:'file',size:1}]}});await loadDirectory('/sdcard/new');
-    release({code:0,data:{entries:[{name:'obsolete.txt',type:'file',size:1}]}});await old;
+    // 1) SD out-of-order success with explicit entered/release barrier
+    let enteredOld,releaseOld;const waitOld=new Promise(res=>{enteredOld=res;});const sdListCalls=[];
+    api.storageList=path=>{sdListCalls.push(path);if(path==='/sdcard/old'){enteredOld();return new Promise(res=>{releaseOld=res;});}return Promise.resolve({code:0,data:{entries:[{name:'latest.txt',type:'file',size:1}]}});};
+    const oldReq=loadDirectory('/sdcard/old');await waitOld;
+    await loadDirectory('/sdcard/new');
+    releaseOld({code:0,data:{entries:[{name:'obsolete.txt',type:'file',size:1}]}});await oldReq;
     const first=document.getElementById('file-list').textContent;
-    api.storageList=()=>new Promise(r=>release=r);const oldFailure=loadDirectory('/sdcard/new');
-    api.storageList=async()=>({code:0,data:{entries:[{name:'newest.txt',type:'file',size:1}]}});await loadDirectory('/sdcard/new');release({code:7,error:'old error'});await oldFailure;
-    let releaseSpiffs;api.storageList=()=>new Promise(r=>releaseSpiffs=r);const oldSpiffs=loadSpiffsDirectory('/spiffs/old');
-    api.storageList=async()=>({code:0,data:{entries:[{name:'board.json',type:'file',size:12}]}});await loadSpiffsDirectory('/spiffs/new');
+    // 2) SD out-of-order error with explicit entered/release barrier
+    let enteredFail,releaseFail;const waitFail=new Promise(res=>{enteredFail=res;});let failCount=0;
+    api.storageList=path=>{sdListCalls.push(path);if(path==='/sdcard/new'&&++failCount===1){enteredFail();return new Promise(res=>{releaseFail=res;});}return Promise.resolve({code:0,data:{entries:[{name:'newest.txt',type:'file',size:1}]}});};
+    const oldFail=loadDirectory('/sdcard/new');await waitFail;
+    await loadDirectory('/sdcard/new');
+    releaseFail({code:7,error:'old error'});await oldFail;
+    const last=document.getElementById('file-list').textContent;
+    // 3) Stale storageStatus must not start obsolete storageList
+    let enteredStaleStatus,releaseStaleStatus;const waitStatus=new Promise(res=>{enteredStaleStatus=res;});const afterStaleList=[];
+    api.storageStatus=()=>{enteredStaleStatus();return new Promise(res=>{releaseStaleStatus=res;});};
+    api.storageList=async path=>{afterStaleList.push(path);return {code:0,data:{entries:[{name:'fresh.txt',type:'file',size:1}]}};};
+    const staleStatusReq=loadDirectory('/sdcard/stale-dir');await waitStatus;
+    api.storageStatus=async()=>({code:0,data:{sd:{mounted:true},spiffs:{mounted:true}}});
+    await loadDirectory('/sdcard/fresh-dir');
+    releaseStaleStatus({code:0,data:{sd:{mounted:true},spiffs:{mounted:true}}});await staleStatusReq;
+    // 4) SPIFFS out-of-order & cross-volume isolation
+    let enteredSpiffs,releaseSpiffs;const waitSpiffs=new Promise(res=>{enteredSpiffs=res;});
+    api.storageList=path=>{if(path==='/spiffs/old'){enteredSpiffs();return new Promise(res=>{releaseSpiffs=res;});}return Promise.resolve({code:0,data:{entries:[{name:'board.json',type:'file',size:12}]}});};
+    const oldSpiffs=loadSpiffsDirectory('/spiffs/old');await waitSpiffs;
+    await loadSpiffsDirectory('/spiffs/new');
     releaseSpiffs({code:0,data:{entries:[{name:'stale.json',type:'file',size:12}]}});await oldSpiffs;
-    return {first,last:document.getElementById('file-list').textContent,spiffs:document.getElementById('spiffs-file-list').textContent,path:currentFilePath,spiffsPath:spiffsState.path};
-   });assert(r.first.includes('latest.txt')&&!r.first.includes('obsolete.txt'));assert(r.last.includes('newest.txt')&&!r.last.includes('old error'));assert(r.spiffs.includes('board.json')&&!r.spiffs.includes('stale.json'));assert.equal(r.path,'/sdcard/new');assert.equal(r.spiffsPath,'/spiffs/new');
+    return {
+     first,last,
+     sdFresh:document.getElementById('file-list').textContent,
+     afterStaleList,
+     spiffs:document.getElementById('spiffs-file-list').textContent,
+     path:currentFilePath,spiffsPath:spiffsState.path,sdListCalls
+    };
+   });
+   assert(r.first.includes('latest.txt')&&!r.first.includes('obsolete.txt'));
+   assert(r.last.includes('newest.txt')&&!r.last.includes('old error'));
+   assert.deepEqual(r.afterStaleList,['/sdcard/fresh-dir']);
+   assert(r.sdFresh.includes('fresh.txt'));
+   assert(r.spiffs.includes('board.json')&&!r.spiffs.includes('stale.json'));
+   assert.equal(r.path,'/sdcard/fresh-dir');assert.equal(r.spiffsPath,'/spiffs/new');
+   assert.deepEqual(errors,[]);
   }finally{await context.close();}
  });
 }
