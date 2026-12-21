@@ -20,6 +20,71 @@ async function closeInterceptedPage(page) {
     await page.close();
 }
 
+for(const [scenario,start,role,lang] of [
+    ['timeout on home','/','admin','zh-CN'],
+    ['retry on Security','/security','root','en-US'],
+    ['read-only account','/security','admin','zh-CN'],
+    ['expired login','/security','root','en-US']
+]){
+    test('Stored session: '+scenario,async t=>{
+        const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+        t.after(()=>fx.stop());
+        const browser=await chromium.launch({channel:'chrome'});
+        t.after(()=>browser.close());
+        const page=await browser.newPage({reducedMotion:'reduce'});
+        page.setDefaultTimeout(5000);
+        const errors=[], first=Promise.withResolvers();
+        let checks=0, licenses=0;
+        page.on('pageerror',e=>errors.push(e.message));
+        await page.route('**/api/v1/auth/status',async route=>{
+            if(++checks===1){
+                await first.promise;
+                if(scenario==='timeout on home') return route.abort('timedout');
+                if(scenario==='retry on Security') return route.fulfill({status:503,json:{error:'busy'}});
+            }
+            const data={valid:scenario!=='expired login',level:scenario==='read-only account'?'read':role};
+            return route.fulfill({json:{code:0,data}});
+        });
+        await page.route('**/api/v1/license/status',route=>{
+            licenses++;
+            return route.fulfill({json:{code:0,data:{result:'TS_LIC_OK',identity:{status:'registered',sn:'RESTORED'},features:[]}}});
+        });
+        await page.goto(pageUrl(fx.origin,start,{role,lang}));
+        // Let the initial page and restored login share the same pending check.
+        await page.locator(start==='/'?'#usb-mux-btn':'#sec-device-license').waitFor({state:'attached'});
+        first.resolve();
+        await page.evaluate(()=>restoringSession);
+        assert.equal(checks,1);
+        assert.equal(licenses,0);
+        if(scenario==='read-only account'||scenario==='expired login'){
+            await page.locator('#sec-device-license[hidden]').waitFor({state:'attached'});
+            assert(await page.locator('#sec-vault').isHidden());
+            assert.equal(await page.locator('#retry-license').count(),0);
+            assert.equal(await page.locator('#login-modal').isVisible(),scenario==='expired login');
+            assert.equal(licenses,0);
+        }else{
+            if(start==='/') await page.click('a[href="#/security"]');
+            else {
+                await page.locator('#retry-license').waitFor();
+                assert.match(await page.locator('#dl-card-body').innerText(),/Could not verify your session/);
+                assert(await page.locator('#sec-vault').isVisible());
+                assert.equal(await page.locator('#btn-import-tslic').count(),0);
+                await page.click('#retry-license');
+            }
+            await page.locator('#sec-device-license').getByText('RESTORED').waitFor();
+            await page.locator('#sec-vault [data-go-license]').first().waitFor();
+            assert.equal(licenses,1);
+            assert(!await page.locator('#login-modal').isVisible());
+            assert(!await page.locator('#act-modal').isVisible());
+            await page.evaluate(()=>router.navigate());
+            await page.locator('#sec-device-license').getByText('RESTORED').waitFor();
+            assert.equal(checks,2);
+        }
+        assert.deepEqual(errors,[]);
+        await closeInterceptedPage(page);
+    });
+}
+
 test('Security page keeps host keys, operations, login and delivery separate', async t => {
     const fx = await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
     t.after(() => fx.stop());

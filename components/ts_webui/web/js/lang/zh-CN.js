@@ -57,6 +57,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         switchManual: "设备正在切换访问方式，请手动访问切换后的地址。",
         tlsUnknown: "未能确认是否已{action}，请重新连接设备后查看安全访问状态。",
         licenseRead: "暂时无法读取功能授权，请检查与设备的连接后刷新页面。",
+        sessionRetry: "暂时无法确认登录状态，请检查与设备的连接后重试。",
         licensePreview: "无法核对授权文件，请检查与设备的连接后重新选择文件。",
         licenseImport: "暂时无法确认授权是否已导入，请刷新页面查看已开通的功能。",
         licenseFileRead: "无法打开这个文件，请确认文件可以读取后重新选择。",

@@ -583,7 +583,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     // 首次语言包加载完成后由 selectLanguage 同步账号栏。
     if (i18n.isReady()) updateAuthUI();
-    restoringSession = validateStoredSession();
+    validateStoredSession();
     const activate = () => {
         document.getElementById('act-modal').close();
         if (location.hash === '#/security') document.getElementById('btn-import-tslic')?.focus();
@@ -709,6 +709,7 @@ function readLicenseStatus() {
 }
 
 window.addEventListener('authChanged', () => {
+    restoringSession = null;
     activationSession = null;
     deviceLicense = null;
     document.getElementById('act-banner-wrap').hidden = true;
@@ -716,13 +717,13 @@ window.addEventListener('authChanged', () => {
     document.getElementById('password-change-modal')?.remove();
 });
 
-async function validateStoredSession() {
+function validateStoredSession() {
     if (!api.isLoggedIn()) return;
+    if (restoringSession) return restoringSession;
     const token = api.token;
 
-    try {
-        const status = await api.checkAuthStatus();
-        if (api.token !== token) return;
+    const check = api.checkAuthStatus().then(status => {
+        if (api.token !== token || restoringSession !== check) return;
         if (!status || !status.valid) {
             api.clearAuth();
             updateAuthUI();
@@ -730,9 +731,12 @@ async function validateStoredSession() {
         } else if (status.level === 'admin' || status.level === 'root') {
             startActivationSession(false);
         }
-    } catch (error) {
-        console.debug('Stored session validation failed:', error);
-    }
+    }, () => {
+        if (restoringSession === check) restoringSession = null;
+        return 'unavailable';
+    });
+    restoringSession = check;
+    return check;
 }
 
 function updateAuthUI() {
@@ -13094,19 +13098,20 @@ async function loadDeviceLicense() {
     const body = document.getElementById('dl-card-body');
     const pill = document.getElementById('dl-summary-pill');
     const v=securityView;
-    if (!activationSession) await restoringSession;
-    if (!activeSecurity(v)) return;
-    if (!activationSession || !api.isLoggedIn() || !api.isAdmin()) {
+    const unconfirmed = !activationSession && await validateStoredSession() === 'unavailable';
+    if (!api.isLoggedIn() || !api.isAdmin() || (!activationSession && !unconfirmed)) {
         v.page.querySelector('#sec-device-license').hidden = true;
         v.page.querySelector('#sec-vault').hidden = true;
         return;
     }
+    if (!activeSecurity(v)) return;
     body.replaceChildren();
     deviceLicense = null;
     drawVault(v);
     pill.className = 'dl-dot-label';
     pill.textContent = t('common.loading');
     try {
+        if (unconfirmed) throw new LicenseNotice(secText('sessionRetry'));
         const data = await readLicenseStatus();
         if (!data || body !== document.getElementById('dl-card-body')) return;
         deviceLicense = data;

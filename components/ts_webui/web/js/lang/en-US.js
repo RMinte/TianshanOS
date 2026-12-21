@@ -57,6 +57,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         switchManual: "The device is switching access modes. Open the new address in your browser.",
         tlsUnknown: "Could not confirm the request to {action}. Reconnect and check secure access.",
         licenseRead: "Cannot read the licenses. Check the connection to the device and refresh.",
+        sessionRetry: "Could not verify your session. Check the connection to the device and try again.",
         licensePreview: "Cannot check the license. Check the device connection and select the file again.",
         licenseImport: "Could not confirm the import. Refresh the page to check active features.",
         licenseFileRead: "Cannot open the file. Check that it is readable and select it again.",
