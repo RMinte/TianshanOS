@@ -420,6 +420,8 @@ test('F7: suggestion restore and reset on mixed file addition', async () => {
     try {
         const r = await page.evaluate(async () => {
             closeLoginModal();
+            const uploads = [];
+            api.fileUpload = async path => { uploads.push(path); return { status: 'uploaded' }; };
             api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } });
             api.storageList = async () => ({ code: 0, data: { entries: [] } });
             await loadFilesPage();
@@ -427,16 +429,18 @@ test('F7: suggestion restore and reset on mixed file addition', async () => {
             handleFileSelect({ target: { files: [new File(['img'], 'logo.png')] } });
             const hintBtn = document.querySelector('#upload-route-hint button');
             hintBtn.click();
-            const afterAccept = filesUploadDestination;
+            const afterAccept = document.getElementById('upload-dest-path').textContent;
             const restoreVisible = !document.getElementById('upload-dest-restore').classList.contains('hidden');
             // Append non-image file -> automatically resets back to /sdcard
             handleFileSelect({ target: { files: [new File(['txt'], 'notes.txt')] } });
-            const afterMixed = filesUploadDestination;
-            return { afterAccept, restoreVisible, afterMixed };
+            const afterMixed = document.getElementById('upload-dest-path').textContent;
+            await submitUploadDialog();
+            return { afterAccept, restoreVisible, afterMixed, uploads };
         });
         assert.equal(r.afterAccept, '/sdcard/images');
         assert.equal(r.restoreVisible, true);
         assert.equal(r.afterMixed, '/sdcard');
+        assert.deepEqual(r.uploads, ['/sdcard/logo.png', '/sdcard/notes.txt']);
         assert.deepEqual(errors, []);
     } finally {
         await context.close();
@@ -590,7 +594,7 @@ test('Review 5c41baa #1: frozen modal targets, focus trap blocks background Shif
             const card = document.getElementById('files-drop-zone');
             card.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt }));
             card.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
-            const queuedOnLoading = filesToUpload.length;
+            const queuedOnLoading = filesUploadSession?.items.length ?? 0;
             releaseSlow({ code: 0, data: { entries: [] } });
             await slow;
             return { stateMissing, openOnMissing, openOnLoading, queuedOnLoading, uploads: window.__uploads };
@@ -894,7 +898,8 @@ test('Review 5c41baa #6 & #7: real DragEvent on whole SD card, invalidated drag 
             nav.dispatchEvent(makeDragEvent('dragenter', f1));
             nav.dispatchEvent(makeDragEvent('dragover', f1));
             nav.dispatchEvent(makeDragEvent('drop', f1));
-            const queuedOnCard = filesToUpload.map(f => f.name);
+            const queuedNames = () => filesUploadSession?.items.map(item => item.file.name) ?? [];
+            const queuedOnCard = queuedNames();
             closeUploadDialog();
 
             // 2) Drag invalidated by directory switch must NOT re-activate on child dragenter or enqueue on drop
@@ -904,12 +909,12 @@ test('Review 5c41baa #6 & #7: real DragEvent on whole SD card, invalidated drag 
             await loadDirectory('/sdcard/logs');
             nav.dispatchEvent(makeDragEvent('dragenter', f2));
             main.dispatchEvent(makeDragEvent('drop', f2));
-            const queuedAfterInvalidated = filesToUpload.map(f => f.name);
+            const queuedAfterInvalidated = queuedNames();
 
             // 3) Drop on SPIFFS card is rejected
             const spiffs = document.getElementById('files-spiffs-fold');
             spiffs.dispatchEvent(makeDragEvent('drop', f2));
-            const queuedOnSpiffs = filesToUpload.map(f => f.name);
+            const queuedOnSpiffs = queuedNames();
 
             // 4) Language switch in /sdcard/images list view preserves both path and list view, and clears inert
             await loadDirectory('/sdcard/images');

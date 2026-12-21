@@ -863,6 +863,7 @@ for (const language of ['zh-CN','en-US']) {
   try {
    await page.route('**/api/v1/file/upload?*',async route=>{
     attempts++;assert.equal(route.request().method(),'POST');
+    assert.equal(new URL(route.request().url()).searchParams.get('path'),'/sdcard/replacement.bin');
     assert.equal(route.request().headers().authorization,'Bearer local-root');
     await route.fulfill(attempts===1?{status:409,json:{code:409,error:'file_replace_uncertain'}}:{status:200,json:{status:'uploaded',path:'/sdcard/replacement.bin',size:3}});
    });
@@ -872,7 +873,9 @@ for (const language of ['zh-CN','en-US']) {
     api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});
     await loadFilesPage();currentFilePath='/sdcard';showUploadDialog();handleFileSelect({target:{files:[new File([new Uint8Array([1,0,3])],'replacement.bin')]}});
     const result=await uploadFiles();
-    return {result,text:document.getElementById('upload-list').textContent,selection:filesToUpload.map(f=>f.name),heading:t('failure.ops.file.upload.unknown'),hint:t('failure.reasons.file_replace_uncertain.hint')};
+    const list=document.getElementById('upload-list');
+    const selection=Array.from(list.querySelectorAll('.upload-item'),row=>row.firstElementChild.textContent);
+    return {result,text:list.textContent,selection,heading:t('failure.ops.file.upload.unknown'),hint:t('failure.reasons.file_replace_uncertain.hint')};
    });
    assert.equal(first.result.success,0);assert.equal(first.result.failures.length,1);
    assert.deepEqual(first.selection,['replacement.bin']);assert(first.text.includes(first.heading));assert(first.text.includes(first.hint));assert(!first.text.includes('file_replace_uncertain'));assert.equal(attempts,1);

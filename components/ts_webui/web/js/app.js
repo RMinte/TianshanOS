@@ -9905,7 +9905,6 @@ let currentFilePath = '/sdcard';
 let filesViewMode = 'list';
 let filesSessionToken = 0;
 let filesSummarySeq = 0;
-let filesUploadDestination = '/sdcard';
 let filesUploadBusyToken = 0;
 let filesBatchDeleteToken = 0;
 let sdInflightWriteCount = 0;
@@ -10238,7 +10237,7 @@ function mountFilesBodyModals() {
         {
             id: 'rename-modal',
             html: sheet(460, t('files.renameTitle'),
-                grp(row(t('files.newName'), inp('rename-input', 220, t('files.newNamePlaceholder')))) + '<input type="hidden" id="rename-original-path">',
+                grp(row(t('files.newName'), inp('rename-input', 220, t('files.newNamePlaceholder')))),
                 `<button type="button" class="btn lg" onclick="closeRenameDialog()">${t('common.cancel')}</button><button type="button" class="btn lg primary" id="rename-confirm-btn" onclick="doRename()">${t('common.confirm')}</button>`)
         },
         {
@@ -10442,9 +10441,6 @@ function resetFilesSessionState(clearViewDom = true) {
     spiffsState.loaded = false;
     spiffsState.loading = false;
 
-    filesToUpload = [];
-    filesUploadDestination = '/sdcard';
-
     if (clearViewDom) {
         closeFileQuickLook({ restoreFocus: false });
         closeUploadDialog({ restoreFocus: false });
@@ -10458,8 +10454,6 @@ function resetFilesSessionState(clearViewDom = true) {
         if (nfInput) nfInput.value = '';
         const rnInput = document.getElementById('rename-input');
         if (rnInput) rnInput.value = '';
-        const rnOrig = document.getElementById('rename-original-path');
-        if (rnOrig) rnOrig.value = '';
         const previewModal = document.getElementById('file-preview-modal');
         if (previewModal) previewModal.replaceChildren();
         const listEl = document.getElementById('file-list');
@@ -11972,18 +11966,7 @@ function formatFileSize(bytes) {
 }
 
 // 上传相关
-let filesToUpload = [];
 let uploadGeneration = 0;
-
-function syncUploadSessionMirror() {
-    if (!filesUploadSession) {
-        filesToUpload = [];
-        filesUploadDestination = currentFilePath;
-        return;
-    }
-    filesToUpload = filesUploadSession.items.map(it => it.file);
-    filesUploadDestination = filesUploadSession.destDir;
-}
 
 function ensureUploadSession() {
     if (!filesUploadSession) {
@@ -11995,7 +11978,6 @@ function ensureUploadSession() {
             customDest: false,
             items: []
         };
-        syncUploadSessionMirror();
     }
     return filesUploadSession;
 }
@@ -12019,7 +12001,6 @@ function restoreUploadDestination() {
     if (filesUploadBusyToken || !filesUploadSession) return;
     filesUploadSession.destDir = filesUploadSession.originDir;
     filesUploadSession.customDest = false;
-    syncUploadSessionMirror();
     renderUploadList();
     updateUploadDestinationUI();
 }
@@ -12036,7 +12017,6 @@ function updateUploadDestinationUI() {
             showToast(t('filePage.uploadSuggestionReset'), 'info');
         }
     }
-    syncUploadSessionMirror();
 
     const destPath = session ? session.destDir : currentFilePath;
     const originPath = session ? session.originDir : currentFilePath;
@@ -12082,7 +12062,6 @@ function updateUploadDestinationUI() {
         if (filesUploadBusyToken || !filesUploadSession) return;
         filesUploadSession.destDir = suggestion.path;
         filesUploadSession.customDest = true;
-        syncUploadSessionMirror();
         renderUploadList();
         updateUploadDestinationUI();
     };
@@ -12150,7 +12129,6 @@ function showUploadDialog() {
         customDest: false,
         items: []
     };
-    syncUploadSessionMirror();
     const listEl = document.getElementById('upload-list');
     if (listEl) listEl.replaceChildren();
     const fileInput = document.getElementById('file-input');
@@ -12167,7 +12145,6 @@ function closeUploadDialog({ restoreFocus = true } = {}) {
     uploadGeneration++;
     filesUploadBusyToken = 0;
     filesUploadSession = null;
-    syncUploadSessionMirror();
     const modal = document.getElementById('upload-modal');
     if (modal) {
         modal.classList.add('hidden');
@@ -12223,7 +12200,6 @@ function handleFileSelect(event) {
             error: ''
         });
     });
-    syncUploadSessionMirror();
     renderUploadList();
     updateUploadDestinationUI();
 }
@@ -12231,7 +12207,6 @@ function handleFileSelect(event) {
 function removeUploadFile(index) {
     if (filesUploadBusyToken || !filesUploadSession) return;
     filesUploadSession.items.splice(index, 1);
-    syncUploadSessionMirror();
     renderUploadList();
     updateUploadDestinationUI();
 }
@@ -12508,8 +12483,6 @@ function showRenameDialog(path, currentName) {
     };
     const input = document.getElementById('rename-input');
     if (input) input.value = currentName;
-    const orig = document.getElementById('rename-original-path');
-    if (orig) orig.value = normPath;
     const confirmBtn = document.getElementById('rename-confirm-btn');
     if (confirmBtn) confirmBtn.disabled = false;
     const modal = document.getElementById('rename-modal');
