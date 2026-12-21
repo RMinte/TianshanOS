@@ -303,8 +303,11 @@ test('R2: obsolete system loader cannot update new page; failed navigation retri
   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
   const r=await page.evaluate(async()=>{
    closeLoginModal();api.isLoggedIn=()=>true;api.isRoot=()=>true;
-   let release;api.getSystemInfo=()=>new Promise(r=>release=r);let oldUpdates=0;updateSystemInfo=()=>oldUpdates++;
+   const started=Promise.withResolvers();
+   api.getSystemInfo=()=>new Promise(resolve=>started.resolve(resolve));
+   let oldUpdates=0;updateSystemInfo=()=>oldUpdates++;
    const old=router.navigate();
+   const release=await started.promise;
    router.routes['/']=async()=>{document.getElementById('page-content').textContent='new page';};await router.navigate();
    release({code:0,data:{hostname:'obsolete'}});await old;
    const preserved=document.getElementById('page-content').textContent==='new page';
