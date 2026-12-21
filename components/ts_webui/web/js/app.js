@@ -10032,12 +10032,16 @@ function captureFilesLanguageReloadState() {
     };
 }
 
-function canWriteSdPath(path) {
+function canRenderSdWriteControls(path) {
     const p = normalizeFilePath(path);
     if (!api.isAdmin()) return false;
-    if (sdMountState.mounted !== true || sdMountState.busy) return false;
+    if (sdMountState.mounted !== true) return false;
     if (isSpiffsPath(p) || isManagedAutomationPath(p)) return false;
     return p === '/sdcard' || p.startsWith('/sdcard/');
+}
+
+function canWriteSdPath(path) {
+    return canRenderSdWriteControls(path) && !sdMountState.busy;
 }
 
 function canStartSdWriteUi(path) {
@@ -10239,13 +10243,13 @@ function mountFilesBodyModals() {
             id: 'newfolder-modal',
             html: sheet(460, t('files.newFolderTitle'),
                 grp(row(t('common.name'), inp('new-folder-name', 220, t('files.folderNamePlaceholder')))),
-                `<button type="button" class="btn lg" onclick="closeNewFolderDialog()">${t('common.cancel')}</button><button type="button" class="btn lg primary" onclick="createNewFolder()">${t('files.create')}</button>`)
+                `<button type="button" class="btn lg" onclick="closeNewFolderDialog()">${t('common.cancel')}</button><button type="button" class="btn lg primary" id="newfolder-confirm-btn" onclick="createNewFolder()">${t('files.create')}</button>`)
         },
         {
             id: 'rename-modal',
             html: sheet(460, t('files.renameTitle'),
                 grp(row(t('files.newName'), inp('rename-input', 220, t('files.newNamePlaceholder')))) + '<input type="hidden" id="rename-original-path">',
-                `<button type="button" class="btn lg" onclick="closeRenameDialog()">${t('common.cancel')}</button><button type="button" class="btn lg primary" onclick="doRename()">${t('common.confirm')}</button>`)
+                `<button type="button" class="btn lg" onclick="closeRenameDialog()">${t('common.cancel')}</button><button type="button" class="btn lg primary" id="rename-confirm-btn" onclick="doRename()">${t('common.confirm')}</button>`)
         },
         {
             id: 'file-preview-modal',
@@ -10415,6 +10419,7 @@ function hideDropMask() {
 function resetFilesSessionState(clearViewDom = true) {
     filesSessionToken++;
     directoryGeneration++;
+    directoryNavEpoch++;
     storageStatusGeneration++;
     uploadGeneration++;
     filesPreviewGeneration++;
@@ -11472,7 +11477,8 @@ async function refreshFilesPage(opts = {}) {
 }
 
 function renderSdEntries(listContainer, path, entries) {
-    const writable = canWriteSdUi(path);
+    const showWriteCtrls = canRenderSdWriteControls(path);
+    const writeDis = sdMountState.busy ? ' disabled' : '';
     const isAdmin = api.isAdmin();
 
     if (filesViewMode === 'grid' && normalizeFilePath(path) === '/sdcard/images') {
@@ -11495,25 +11501,26 @@ function renderSdEntries(listContainer, path, entries) {
                 `<div class="img-tile-acts"><span class="btn-group sm">` +
                 `<button type="button" class="btn icon sm btn-preview" title="${escapeHtml(t('files.quickLook'))}" aria-label="${escapeHtml(t('files.quickLook'))}"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg></button>` +
                 `<button type="button" class="btn icon sm btn-download" title="${escapeHtml(t('common.download'))}" aria-label="${escapeHtml(t('common.download'))}"><svg class="i" aria-hidden="true"><use href="#ri-download-line"/></svg></button>` +
-                `${writable ? `<button type="button" class="btn icon sm btn-rename" title="${escapeHtml(t('files.renameFile'))}" aria-label="${escapeHtml(t('files.renameFile'))}"><svg class="i" aria-hidden="true"><use href="#ri-edit-line"/></svg></button>` : ''}` +
-                `${writable ? `<button type="button" class="btn icon sm dg btn-delete" title="${escapeHtml(t('common.delete'))}" aria-label="${escapeHtml(t('common.delete'))}"><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg></button>` : ''}` +
+                `${showWriteCtrls ? `<button type="button" class="btn icon sm btn-rename" title="${escapeHtml(t('files.renameFile'))}" aria-label="${escapeHtml(t('files.renameFile'))}"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-edit-line"/></svg></button>` : ''}` +
+                `${showWriteCtrls ? `<button type="button" class="btn icon sm dg btn-delete" title="${escapeHtml(t('common.delete'))}" aria-label="${escapeHtml(t('common.delete'))}"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg></button>` : ''}` +
                 `</span></div>` +
                 `</div>`;
         }).join('');
 
         const galleryBar = `<div class="files-gallery-bar"><label class="files-gallery-select"><input type="checkbox" id="select-all-cb" onchange="toggleSelectAll(this)" title="${escapeHtml(t('files.selectAll'))}" aria-label="${escapeHtml(t('files.selectAll'))}"><span>${escapeHtml(t('files.selectAll'))}</span></label><span class="t-note">${entries.length}</span></div>`;
-        const otherHtml = otherEntries.length ? renderSdListMarkup(path, otherEntries, writable, isAdmin, { omitSelectAll: true }) : '';
+        const otherHtml = otherEntries.length ? renderSdListMarkup(path, otherEntries, showWriteCtrls, isAdmin, { omitSelectAll: true, writeDisabled: sdMountState.busy }) : '';
         listContainer.innerHTML = galleryBar + (tilesHtml ? `<div class="files-grid">${tilesHtml}</div>` : '') + otherHtml;
         setupGalleryThumbObserver(listContainer);
         updateSelectionUI();
         return;
     }
 
-    listContainer.innerHTML = renderSdListMarkup(path, entries, writable, isAdmin, { omitSelectAll: false });
+    listContainer.innerHTML = renderSdListMarkup(path, entries, showWriteCtrls, isAdmin, { omitSelectAll: false, writeDisabled: sdMountState.busy });
     updateSelectionUI();
 }
 
-function renderSdListMarkup(path, entries, writable, isAdmin, { omitSelectAll = false } = {}) {
+function renderSdListMarkup(path, entries, writable, isAdmin, { omitSelectAll = false, writeDisabled = false } = {}) {
+    const writeDis = writeDisabled ? ' disabled' : '';
     const cols = 'minmax(max-content,24px) minmax(max-content,1fr) minmax(max-content,100px) minmax(max-content,148px)';
     const selectAllCell = omitSelectAll
         ? '<div></div>'
@@ -11552,7 +11559,7 @@ function renderSdListMarkup(path, entries, writable, isAdmin, { omitSelectAll = 
                     <div><input type="checkbox" class="file-checkbox" data-path="${escapedPath}" ${isSelected ? 'checked' : ''} ${canSelect ? '' : 'disabled'} onchange="toggleFileSelection(this.dataset.path, this)" aria-label="${escapedName}"></div>
                     <div class="file-name ${clickable ? 'clickable' : ''}">${nameCtrl}${badgeHtml}</div>
                     <div class="file-size-col">${size}</div>
-                    <div class="act"><span class="btn-group sm">${previewable ? `<button type="button" class="btn icon sm btn-preview" title="${escapeHtml(t('files.quickLook'))}" aria-label="${escapeHtml(t('files.quickLook'))}"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg></button>` : ''}${(!isDir && !isPrivateLocked) ? `<button type="button" class="btn icon sm btn-download" title="${t('common.download')}" aria-label="${t('common.download')}"><svg class="i" aria-hidden="true"><use href="#ri-download-line"/></svg></button>` : ''}${canMutate ? `<button type="button" class="btn icon sm btn-rename" title="${t('files.renameFile')}" aria-label="${t('files.renameFile')}"><svg class="i" aria-hidden="true"><use href="#ri-edit-line"/></svg></button><button type="button" class="btn icon sm dg btn-delete" title="${t('common.delete')}" aria-label="${t('common.delete')}"><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg></button>` : ''}</span></div>
+                    <div class="act"><span class="btn-group sm">${previewable ? `<button type="button" class="btn icon sm btn-preview" title="${escapeHtml(t('files.quickLook'))}" aria-label="${escapeHtml(t('files.quickLook'))}"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg></button>` : ''}${(!isDir && !isPrivateLocked) ? `<button type="button" class="btn icon sm btn-download" title="${t('common.download')}" aria-label="${t('common.download')}"><svg class="i" aria-hidden="true"><use href="#ri-download-line"/></svg></button>` : ''}${canMutate ? `<button type="button" class="btn icon sm btn-rename" title="${t('files.renameFile')}" aria-label="${t('files.renameFile')}"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-edit-line"/></svg></button><button type="button" class="btn icon sm dg btn-delete" title="${t('common.delete')}" aria-label="${t('common.delete')}"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg></button>` : ''}</span></div>
                 </div>
             `;
         }).join('')}
@@ -11575,18 +11582,19 @@ function renderSdUnmountedNotice(listContainer) {
 
 function renderSdEmptyOrMissing(listContainer, path, isMissing) {
     const quick = findQuickDir(path);
-    const writable = canWriteSdUi(path);
+    const showWriteCtrls = canRenderSdWriteControls(path);
+    const writeDis = sdMountState.busy ? ' disabled' : '';
     const icon = quick ? quick.icon : 'ri-folder-open-line';
     const title = isMissing ? t('filePage.dirNotExist') : t('filePage.emptyFolder');
     const desc = isMissing
         ? t('filePage.dirNotCreated')
         : (quick ? quick.desc() : t('filePage.emptyDropHint'));
     const actions = [];
-    if (isMissing && writable) {
-        actions.push(`<button type="button" class="btn sm btn-create-missing" data-path="${escapeHtml(path)}" onclick="createMissingDirectory(this.dataset.path)"><svg class="i" aria-hidden="true"><use href="#ri-folder-add-line"/></svg>${escapeHtml(t('filePage.createDir'))}</button>`);
+    if (isMissing && showWriteCtrls) {
+        actions.push(`<button type="button" class="btn sm btn-create-missing" data-path="${escapeHtml(path)}" onclick="createMissingDirectory(this.dataset.path)"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-folder-add-line"/></svg>${escapeHtml(t('filePage.createDir'))}</button>`);
     }
-    if (writable) {
-        actions.push(`<button type="button" class="btn sm btn-empty-upload" onclick="showUploadDialog()"><svg class="i" aria-hidden="true"><use href="#ri-upload-line"/></svg>${escapeHtml(t('files.uploadFiles'))}</button>`);
+    if (showWriteCtrls) {
+        actions.push(`<button type="button" class="btn sm btn-empty-upload" onclick="showUploadDialog()"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-upload-line"/></svg>${escapeHtml(t('files.uploadFiles'))}</button>`);
     }
     listContainer.innerHTML = `
         <div class="files-empty">
@@ -11623,6 +11631,7 @@ async function createMissingDirectory(path) {
 }
 
 let directoryGeneration = 0;
+let directoryNavEpoch = 0;
 async function loadDirectory(path, { preserveViewMode = false } = {}) {
     const targetPath = normalizeFilePath(path);
     if (isSpiffsPath(targetPath) && document.getElementById('spiffs-file-list')) {
@@ -11636,6 +11645,9 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
     const sessionToken = filesSessionToken;
     const prevPath = currentFilePath;
     const sameDirSameMount = prevPath === targetPath && sdViewState.path === targetPath && sdViewState.mountEpoch === sdMountState.epoch;
+    if (!sameDirSameMount) {
+        directoryNavEpoch++;
+    }
 
     if (sameDirSameMount) {
         if (selectedFiles.size > 0 && sdViewState.state === 'ready') {
@@ -12464,10 +12476,13 @@ function showNewFolderDialog() {
         id: ++filesMkdirSeq,
         sessionToken: filesSessionToken,
         mountEpoch: sdMountState.epoch,
-        parentDir: normalizeFilePath(currentFilePath)
+        parentDir: normalizeFilePath(currentFilePath),
+        submitting: false
     };
     const input = document.getElementById('new-folder-name');
     if (input) input.value = '';
+    const confirmBtn = document.getElementById('newfolder-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = false;
     const modal = document.getElementById('newfolder-modal');
     if (modal) {
         modal.classList.remove('hidden');
@@ -12477,6 +12492,8 @@ function showNewFolderDialog() {
 
 function closeNewFolderDialog({ restoreFocus = true } = {}) {
     filesMkdirSession = null;
+    const confirmBtn = document.getElementById('newfolder-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = false;
     const modal = document.getElementById('newfolder-modal');
     if (modal) {
         modal.classList.add('hidden');
@@ -12497,6 +12514,7 @@ async function createNewFolder() {
         showToast(t('promptRepair.sdUnavailable'), 'warning');
         return;
     }
+    if (session.submitting) return;
     const path = normalizeFilePath(session.parentDir + '/' + name);
     if (isSpiffsPath(path) || isManagedAutomationPath(path)) {
         showToast(t('filePage.protectedActionBlocked'), 'warning');
@@ -12508,6 +12526,9 @@ async function createNewFolder() {
     }
     const pageCurrent = capturePageValidity();
     const sessionToken = session.sessionToken;
+    session.submitting = true;
+    const confirmBtn = document.getElementById('newfolder-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = true;
     try {
         requireApiSuccess(await runSdWrite(() => api.storageMkdir(path)), 'storageMkdir');
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
@@ -12519,6 +12540,11 @@ async function createNewFolder() {
             refreshFilesPage();
         }
     } catch (e) {
+        if (filesMkdirSession && filesMkdirSession.id === session.id) {
+            session.submitting = false;
+            const btn = document.getElementById('newfolder-confirm-btn');
+            if (btn) btn.disabled = false;
+        }
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         reportFailure({ op: 'file.createdir', error: e, write: true });
     }
@@ -12539,14 +12565,17 @@ function showRenameDialog(path, currentName) {
         id: ++filesRenameSeq,
         sessionToken: filesSessionToken,
         mountEpoch: sdMountState.epoch,
-        dirGen: sdViewState.generation,
+        navEpoch: directoryNavEpoch,
         dirPath: sdViewState.path,
-        originalPath: normPath
+        originalPath: normPath,
+        submitting: false
     };
     const input = document.getElementById('rename-input');
     if (input) input.value = currentName;
     const orig = document.getElementById('rename-original-path');
     if (orig) orig.value = normPath;
+    const confirmBtn = document.getElementById('rename-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = false;
     const modal = document.getElementById('rename-modal');
     if (modal) {
         modal.classList.remove('hidden');
@@ -12556,6 +12585,8 @@ function showRenameDialog(path, currentName) {
 
 function closeRenameDialog({ restoreFocus = true } = {}) {
     filesRenameSession = null;
+    const confirmBtn = document.getElementById('rename-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = false;
     const modal = document.getElementById('rename-modal');
     if (modal) {
         modal.classList.add('hidden');
@@ -12576,6 +12607,7 @@ async function doRename() {
         showToast(t('promptRepair.sdUnavailable'), 'warning');
         return;
     }
+    if (session.submitting) return;
     const originalPath = session.originalPath;
     const pathParts = originalPath.split('/');
     pathParts.pop();
@@ -12584,15 +12616,22 @@ async function doRename() {
         showToast(t('filePage.protectedActionBlocked'), 'warning');
         return;
     }
-    if (sdViewState.generation !== session.dirGen || sdViewState.path !== session.dirPath
-        || !canIssueSdWrite(originalPath, session.mountEpoch, { protectDeleteOrRename: true })
+    if (!canIssueSdWrite(originalPath, session.mountEpoch, { protectDeleteOrRename: true })
         || !canIssueSdWrite(newPath, session.mountEpoch, { protectDeleteOrRename: true })) {
         showToast(t('promptRepair.sdUnavailable'), 'warning');
+        return;
+    }
+    if (directoryNavEpoch !== session.navEpoch || currentFilePath !== session.dirPath
+        || (sdViewState.state === 'ready' && sdViewState.path === session.dirPath && !sdViewState.entryMap.has(originalPath))) {
+        showToast(t('promptRepair.fileMissing'), 'warning');
         return;
     }
 
     const pageCurrent = capturePageValidity();
     const sessionToken = session.sessionToken;
+    session.submitting = true;
+    const confirmBtn = document.getElementById('rename-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = true;
     try {
         requireApiSuccess(await runSdWrite(() => api.storageRename(originalPath, newPath)), 'storageRename');
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
@@ -12604,6 +12643,11 @@ async function doRename() {
             refreshFilesPage();
         }
     } catch (e) {
+        if (filesRenameSession && filesRenameSession.id === session.id) {
+            session.submitting = false;
+            const btn = document.getElementById('rename-confirm-btn');
+            if (btn) btn.disabled = false;
+        }
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         reportFailure({ op: 'file.rename', error: e, write: true });
     }
@@ -12650,14 +12694,15 @@ async function deleteFile(path) {
     const pageCurrent = capturePageValidity();
     const sessionToken = filesSessionToken;
     const mountEpoch = sdMountState.epoch;
-    const dirGen = sdViewState.generation;
+    const navEpoch = directoryNavEpoch;
     const dirPath = sdViewState.path;
     const name = normPath.split('/').pop();
     if (!await confirmFilesAction(typeof t === 'function' ? t('common.confirmDeleteItem', { name }) : `确定要删除 "${name}" 吗？`, { primary: t('common.delete'), tone: 'danger' })) {
         return;
     }
     if (sessionToken !== filesSessionToken || !pageCurrent()
-        || sdViewState.generation !== dirGen || sdViewState.path !== dirPath
+        || directoryNavEpoch !== navEpoch || currentFilePath !== dirPath
+        || (sdViewState.state === 'ready' && sdViewState.path === dirPath && !sdViewState.entryMap.has(normPath))
         || !canIssueSdWrite(normPath, mountEpoch, { protectDeleteOrRename: true })) {
         return;
     }

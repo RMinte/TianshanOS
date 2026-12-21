@@ -196,7 +196,7 @@ for(const lang of ['zh-CN','en-US']) {
    h.ctx.outcome=code;h.run("api.token='fixture';api.level='admin';sdMountState.mounted=true;sdMountState.epoch++;currentFilePath='/sdcard';sdViewState={path:'/sdcard',generation:++directoryGeneration,mountEpoch:sdMountState.epoch,state:'ready',entries:[],entryMap:new Map()};showUploadDialog();api.fileUpload=async()=>{if(outcome)throw new Error('failed');return {status:'uploaded'};};");
    h.ctx.handleFileSelect({target:{files:[{name:'a',size:1},{name:'b',size:1}]}});
    const result=await h.run('uploadFiles()');assert.equal(result.success,code?0:2);assert.equal(result.failures.length,code?2:0);
-   h.run("sdViewState.state='idle';selectedFiles.clear();selectedFiles.add('/a');selectedFiles.add('/b');api.fileDownload=async()=>{if(outcome)throw new Error('failed');return new Blob(['ok']);};");
+   h.run("sdViewState={path:'/sdcard',generation:++directoryGeneration,mountEpoch:sdMountState.epoch,state:'ready',entries:[{name:'a',type:'file',size:1},{name:'b',type:'file',size:1}],entryMap:new Map([['/sdcard/a',{name:'a',type:'file',size:1}],['/sdcard/b',{name:'b',type:'file',size:1}]])};selectedFiles.clear();selectedFiles.add('/sdcard/a');selectedFiles.add('/sdcard/b');api.fileDownload=async()=>{if(outcome)throw new Error('failed');return new Blob(['ok']);};");
    h.doc.querySelector=s=>s==='main'?h.doc.main:{dataset:{type:'file'}};
    const d=await h.run('batchDownload()');assert.equal(d.success,code?0:2);assert.equal(d.failures.length,code?2:0);
   }

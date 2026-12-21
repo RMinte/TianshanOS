@@ -955,3 +955,213 @@ test('Review 5c41baa #6 & #7: real DragEvent on whole SD card, invalidated drag 
         await context.close();
     }
 });
+
+test('Review 9ab9ad2 #1 & #3: consecutive rename A->B submits cleanly, missing target rejects honestly, and double-click sends once', async () => {
+    const { page, context, errors } = await openPage('zh-CN');
+    try {
+        const r = await page.evaluate(async () => {
+            closeLoginModal();
+            let entries = [
+                { name: 'A.txt', type: 'file', size: 1 },
+                { name: 'B.txt', type: 'file', size: 1 }
+            ];
+            const renameCalls = [];
+            const mkdirCalls = [];
+            let releaseA;
+            let enteredA;
+            const waitA = new Promise(res => { enteredA = res; });
+
+            api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } });
+            api.storageList = async () => ({ code: 0, data: { entries: entries.map(e => ({ ...e })) } });
+            api.storageRename = async (from, to) => {
+                renameCalls.push([from, to]);
+                if (from === '/sdcard/A.txt') {
+                    enteredA();
+                    await new Promise(res => { releaseA = res; });
+                    entries = entries.map(e => e.name === 'A.txt' ? { ...e, name: 'A2.txt' } : e);
+                    return { code: 0, data: {} };
+                }
+                entries = entries.map(e => e.name === 'B.txt' ? { ...e, name: 'B2.txt' } : e);
+                return { code: 0, data: {} };
+            };
+
+            await loadFilesPage();
+            // 1) Start rename A, hang it, close A, open B, let A finish & refresh list, then submit B
+            showRenameDialog('/sdcard/A.txt', 'A.txt');
+            document.getElementById('rename-input').value = 'A2.txt';
+            const pA = doRename();
+            await waitA;
+            // Double-click guard while A is submitting
+            await doRename();
+            const callsDuringA = renameCalls.length;
+            closeRenameDialog();
+
+            showRenameDialog('/sdcard/B.txt', 'B.txt');
+            document.getElementById('rename-input').value = 'B2.txt';
+            releaseA();
+            await pA;
+            // Wait for A's refresh to render A2.txt while B modal stays open
+            const deadline = Date.now() + 1500;
+            while (!document.getElementById('file-list').textContent.includes('A2.txt') && Date.now() < deadline) {
+                await new Promise(res => setTimeout(res, 15));
+            }
+            const bStillOpen = !document.getElementById('rename-modal').classList.contains('hidden');
+            await doRename();
+            const deadline2 = Date.now() + 1500;
+            while (!document.getElementById('file-list').textContent.includes('B2.txt') && Date.now() < deadline2) {
+                await new Promise(res => setTimeout(res, 15));
+            }
+            const finalListText = document.getElementById('file-list').textContent;
+
+            // 2) If target itself disappeared before submit, reject with fileMissing (not sdUnavailable)
+            showRenameDialog('/sdcard/B2.txt', 'B2.txt');
+            entries = entries.filter(e => e.name !== 'B2.txt');
+            await refreshFilesPage();
+            document.getElementById('rename-input').value = 'B3.txt';
+            const beforeMissingCalls = renameCalls.length;
+            toastDeadline = 0;
+            toastPriority = 0;
+            await doRename();
+            const missingToast = (document.getElementById('toast-stack')?.textContent || '') + (document.getElementById('toast')?.textContent || '');
+            const callsAfterMissing = renameCalls.length;
+            closeRenameDialog();
+
+            // 3) Double-click on New Folder sends strictly once, and recovers on failure
+            let releaseMkdir;
+            let enteredMkdir;
+            const waitMkdir = new Promise(res => { enteredMkdir = res; });
+            api.storageMkdir = async p => {
+                mkdirCalls.push(p);
+                enteredMkdir();
+                return new Promise(res => { releaseMkdir = res; });
+            };
+            showNewFolderDialog();
+            document.getElementById('new-folder-name').value = 'archives';
+            const mk1 = createNewFolder();
+            await waitMkdir;
+            const mk2 = createNewFolder();
+            const mkdirBtnDisabled = document.getElementById('newfolder-confirm-btn').disabled;
+            releaseMkdir({ code: 7, error: 'Failed to create directory' });
+            await Promise.all([mk1, mk2]);
+            const mkdirBtnReenabled = !document.getElementById('newfolder-confirm-btn').disabled;
+            closeNewFolderDialog();
+
+            return {
+                callsDuringA,
+                bStillOpen,
+                renameCalls,
+                hasA2: finalListText.includes('A2.txt'),
+                hasB2: finalListText.includes('B2.txt'),
+                beforeMissingCalls,
+                callsAfterMissing,
+                missingToast,
+                expectedMissing: t('promptRepair.fileMissing'),
+                mkdirCalls,
+                mkdirBtnDisabled,
+                mkdirBtnReenabled
+            };
+        });
+
+        assert.equal(r.callsDuringA, 1);
+        assert.equal(r.bStillOpen, true);
+        assert.deepEqual(r.renameCalls, [['/sdcard/A.txt', '/sdcard/A2.txt'], ['/sdcard/B.txt', '/sdcard/B2.txt']]);
+        assert.equal(r.hasA2, true);
+        assert.equal(r.hasB2, true);
+        assert.equal(r.callsAfterMissing, r.beforeMissingCalls);
+        assert(r.missingToast.includes(r.expectedMissing), `Expected fileMissing toast, got: ${r.missingToast}`);
+        assert.deepEqual(r.mkdirCalls, ['/sdcard/archives']);
+        assert.equal(r.mkdirBtnDisabled, true);
+        assert.equal(r.mkdirBtnReenabled, true);
+        assert.deepEqual(errors, []);
+    } finally {
+        await context.close();
+    }
+});
+
+test('Review 9ab9ad2 #2: fine-pointer narrow gallery hover clicks checkbox cleanly without triggering preview', async () => {
+    for (const lang of ['zh-CN', 'en-US']) {
+        for (const width of [344, 480]) {
+            const { page, context, errors } = await openPage(lang, { width, height: 840 }, { hasTouch: false });
+            try {
+                await page.evaluate(async () => {
+                    closeLoginModal();
+                    api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } });
+                    api.storageList = async () => ({
+                        code: 0,
+                        data: {
+                            entries: [
+                                { name: 'icon1.png', type: 'file', size: 120 },
+                                { name: 'icon2.png', type: 'file', size: 140 }
+                            ]
+                        }
+                    });
+                    api.fileDownload = async () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
+                    currentFilePath = '/sdcard/images';
+                    await loadFilesPage();
+                });
+
+                const tile = page.locator('.img-tile').first();
+                await tile.hover();
+                const cb = tile.locator('.file-checkbox');
+                const box = await cb.boundingBox();
+                assert(box && box.width > 0 && box.height > 0, `${lang}@${width}: checkbox visible on hover`);
+                await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+
+                const afterCheck = await page.evaluate(() => ({
+                    selected: selectedFiles.size,
+                    previewHidden: document.getElementById('file-preview-modal').classList.contains('hidden')
+                }));
+                assert.equal(afterCheck.selected, 1, `${lang}@${width}: checkbox center must select item`);
+                assert.equal(afterCheck.previewHidden, true, `${lang}@${width}: checkbox center must not open preview`);
+
+                // Preview button still works cleanly
+                await tile.locator('.btn-preview').click();
+                await page.locator('#file-preview-modal:not(.hidden)').waitFor();
+                await page.evaluate(() => closeFileQuickLook());
+                assert.deepEqual(errors, []);
+            } finally {
+                await context.close();
+            }
+        }
+    }
+});
+
+test('Review 9ab9ad2 #4: navigating during failed unmount restores row write controls automatically', async () => {
+    const { page, context, errors } = await openPage('zh-CN');
+    try {
+        const r = await page.evaluate(async () => {
+            closeLoginModal();
+            let releaseUnmount;
+            let enteredUnmount;
+            const waitUnmount = new Promise(res => { enteredUnmount = res; });
+            api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } });
+            api.storageList = async path => {
+                if (path === '/sdcard/logs') {
+                    return { code: 0, data: { entries: [{ name: 'boot.log', type: 'file', size: 12 }, { name: 'app.log', type: 'file', size: 24 }] } };
+                }
+                return { code: 0, data: { entries: [{ name: 'logs', type: 'dir' }] } };
+            };
+            api.storageUnmount = () => {
+                enteredUnmount();
+                return new Promise(res => { releaseUnmount = res; });
+            };
+            confirmAction = async () => true;
+
+            await loadFilesPage();
+            const unmounting = unmountSdCard();
+            await waitUnmount;
+            await loadDirectory('/sdcard/logs');
+            const duringBusy = [...document.querySelectorAll('#file-list .btn-delete')].map(b => b.disabled);
+            releaseUnmount({ code: 7, error: 'Failed to unmount SD card' });
+            await unmounting;
+            const afterFail = [...document.querySelectorAll('#file-list .btn-delete')].map(b => b.disabled);
+            return { duringBusy, afterFail };
+        });
+
+        assert.deepEqual(r.duringBusy, [true, true]);
+        assert.deepEqual(r.afterFail, [false, false]);
+        assert.deepEqual(errors, []);
+    } finally {
+        await context.close();
+    }
+});
