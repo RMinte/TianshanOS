@@ -9,6 +9,7 @@ before(async()=>{
  server=http.createServer((req,res)=>{
   const u=new URL(req.url,'http://local');
   if(u.pathname.startsWith('/api/')){
+   if(u.pathname==='/api/v1/auth/status')return send(res,{code:0,data:{valid:true,username:'root',level:'root'}});
    if(u.pathname==='/api/v1/key/generate'){
     let body='';req.on('data',part=>body+=part);req.on('end',async()=>{
      const params=JSON.parse(body);state.posts.push(params);state.release=()=>{

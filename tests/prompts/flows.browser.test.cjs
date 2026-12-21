@@ -348,6 +348,7 @@ scenarioTests('automation', [
 const wireSsh = name => fs.readFileSync(path.resolve(__dirname, '../fixtures/ssh-fingerprint', name), 'utf8');
 const sshHost = {id: 'root@192.0.2.8', host: '192.0.2.8', port: 22, username: 'root', keyid: 'lab-key'};
 const security = (overrides = {}) => ({
+    'auth/status': ok({valid: true, username: 'root', level: 'root'}),
     'key/list': ok({keys: [{id: 'lab-key', type: 'rsa2048', bits: 2048}]}),
     'ssh/hosts/list': ok({hosts: [sshHost]}),
     'hosts/list': ok({hosts: [{host: '192.0.2.8', port: 22, type: 'ssh-ed25519', fingerprint: 'SHA256:abcdefghijklmnopqrstuvwxyz0123456789', added: 1700000000}]}),
