@@ -638,9 +638,9 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(() => updateAuthUI(), 0);
     });
 
-    window.dispatchEvent(new CustomEvent('appReady'));
-    // 启动 WebSocket
+    // appReady 可能同步启动首个页面，先准备好实时订阅。
     setupWebSocket();
+    window.dispatchEvent(new CustomEvent('appReady'));
 
     // 全局键盘快捷键
     document.addEventListener('keydown', (e) => {
@@ -980,7 +980,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function setupWebSocket() {
-    ws = new TianShanWS(
+    ws = new TianshanWS(
         (msg) => handleEvent(msg),
         () => { renderWsStatus(true); subscriptionManager?.restore(); },
         () => { resetCpuSmoother(); renderWsStatus(false); }
@@ -1209,13 +1209,6 @@ async function loadSystemPage() {
     const pageCurrent = capturePageValidity();
     clearInterval(refreshInterval);
 
-    // 取消之前设置的快捷操作刷新定时器（防止切换到其他页后仍触发）
-    if (quickActionsTimeoutId) {
-        clearTimeout(quickActionsTimeoutId);
-        quickActionsTimeoutId = null;
-    }
-
-
     // 停止 uptime 计算
     if (window.systemUptimeInterval) {
         clearInterval(window.systemUptimeInterval);
@@ -1374,21 +1367,6 @@ async function loadSystemPage() {
     syncSysOtaBadge();
     if (typeof router !== 'undefined') router.navigation?.onDispose(disposeFanPanel);
 
-    // 初始加载（不含快捷操作，避免 ssh.commands.list 慢响应阻塞）
-    await refreshSystemPageOnce();
-    if (!pageCurrent()) return;
-
-    // 加载数据监控面板（优先执行，确保组件能实时获取变量数据）
-    await initDataWidgets();
-    if (!pageCurrent()) return;
-
-    // 在监控组件初始化后后台加载快捷操作。
-    quickActionsTimeoutId = setTimeout(() => {
-        if (!pageCurrent()) return;
-        quickActionsTimeoutId = null;
-        void refreshQuickActions();
-    }, 0);
-
     // 订阅 WebSocket 实时更新 - 使用聚合订阅（system.dashboard）
     if (subscriptionManager) {
         const dashboardCallback = (msg) => {
@@ -1412,15 +1390,17 @@ async function loadSystemPage() {
         };
         const manager = subscriptionManager;
         manager.subscribe('system.dashboard', dashboardCallback, {interval: 1000});
+        if (typeof router !== 'undefined') router.navigation?.onDispose(() => manager.unsubscribe('system.dashboard', dashboardCallback));
+    }
+
+    if (subscriptionManager && api.isLoggedIn()) {
+        const manager = subscriptionManager;
         const onLock = () => {
             if (document.getElementById('usb-mux-btn')) void refreshUsbMuxStatus();
             if (document.getElementById('quick-actions-grid')) void refreshServiceStates();
         };
-        if (api.isLoggedIn()) {
-            manager.subscribe('security.lock',onLock);
-            router.navigation?.onDispose(()=>manager.unsubscribe('security.lock',onLock));
-        }
-        if (typeof router !== 'undefined') router.navigation?.onDispose(() => manager.unsubscribe('system.dashboard', dashboardCallback));
+        manager.subscribe('security.lock',onLock);
+        router.navigation?.onDispose(()=>manager.unsubscribe('security.lock',onLock));
     }
 
     // 触摸端 ⓘ 启动时间提示：支持点击开关、点击外部或按 Escape 收起（不依赖纯 hover）
@@ -1461,9 +1441,6 @@ async function loadSystemPage() {
     // 启动浏览器本地时间更新定时器
     startLocalTimeUpdate();
 
-    // 启动设备状态实时监控
-    startDeviceStateMonitor();
-
     // 初始化设备面板长按拖拽排序
     const widgetGrid = document.getElementById('data-widgets-grid');
     if (widgetGrid && typeof initLongPressDragSort === 'function') {
@@ -1496,10 +1473,33 @@ async function loadSystemPage() {
         });
         window._destroyQuickSort = destroyQuickSort;
     }
+
+    // 首屏先读风扇和供电。两路各自完成后取下一项，卡片不等其他系统信息。
+    const reads = [
+        refreshFans, refreshPowerReadings,
+        async () => {
+            // 快捷按钮沿用本次读取的运维锁状态。
+            await refreshUsbMuxStatus();
+            if (pageCurrent()) await refreshQuickActions(true);
+        },
+        initDataWidgets, refreshAgxPowerState, fetchProtectionStatus,
+        refreshSystemOverview, refreshServicesAndLeds
+    ];
+    async function loadNext() {
+        while (pageCurrent() && reads.length) {
+            const read = reads.shift();
+            await read();
+        }
+    }
+    await Promise.all([loadNext(), loadNext()]);
+    if (!pageCurrent()) return;
+
+    // 应用计算机的在线检测可能等待一秒，留到首屏加载完再做。
+    await refreshLpmuState();
+    if (pageCurrent()) startDeviceStateMonitor();
 }
 
-// 单次刷新（初始加载）；refreshSystemPage 为别名，供时区/服务操作等调用
-async function refreshSystemPageOnce() {
+async function refreshSystemOverview() {
     const pageCurrent = capturePageValidity();
     // 系统信息
     try {
@@ -1543,26 +1543,27 @@ async function refreshSystemPageOnce() {
         setNetLinkState('eth-status', t('system.ethernet'), null);
         setNetLinkState('wifi-status', t('system.wifi'), null);
     }
+}
 
-    // 电源
+async function refreshPowerReadings() {
+    const pageCurrent = capturePageValidity();
     try {
         const powerStatus = await api.powerStatus();
         if (!pageCurrent()) return;
         if (powerStatus.data) {
             updatePowerInfo(powerStatus.data);
         }
-        await fetchProtectionStatus();
+        return true;
     } catch (e) {
         if (!pageCurrent()) return;
         document.getElementById('voltage').textContent = '-';
         document.getElementById('current').textContent = '-';
         document.getElementById('power-watts').textContent = '-';
     }
+}
 
-    // 风扇
-    if (!pageCurrent()) return;
-    await refreshFans();
-
+async function refreshServicesAndLeds() {
+    const pageCurrent = capturePageValidity();
     // 服务列表
     try {
         const services = await api.serviceList();
@@ -1575,9 +1576,19 @@ async function refreshSystemPageOnce() {
 
     // LED 设备
     await refreshSystemLeds();
-    if (!pageCurrent()) return;
+}
 
-    // 快捷操作已移至 loadSystemPage 末尾后台执行，避免阻塞 initDataWidgets
+// 时区、服务操作后的手动刷新保持原来的顺序，不重新加载卡片。
+async function refreshSystemPageOnce() {
+    const pageCurrent = capturePageValidity();
+    await refreshSystemOverview();
+    if (!pageCurrent()) return;
+    if (await refreshPowerReadings()) await fetchProtectionStatus();
+    if (!pageCurrent()) return;
+    await refreshFans();
+    if (!pageCurrent()) return;
+    await refreshServicesAndLeds();
+    if (!pageCurrent()) return;
 
     // USB Mux 状态
     await refreshUsbMuxStatus();
@@ -1960,11 +1971,6 @@ function startDeviceStateMonitor() {
     if (deviceStateInterval) {
         clearInterval(deviceStateInterval);
     }
-
-    if (!lpmuPollingInterval) {
-        refreshLpmuState();
-    }
-    refreshAgxPowerState();
 
     deviceStateInterval = setInterval(() => {
         if (!lpmuPollingInterval) {
@@ -7038,14 +7044,10 @@ function startAutomaticStartRefresh() {
     };
     automaticStartPoll=setInterval(refresh,10000);
     router.navigation?.onDispose(()=>{clearInterval(automaticStartPoll);automaticStartPoll=null;});
-    void refresh();
+    return refresh();
 }
 
-async function refreshQuickActions() {
-    if (quickActionsTimeoutId) {
-        clearTimeout(quickActionsTimeoutId);
-        quickActionsTimeoutId = null;
-    }
+async function refreshQuickActions(initial = false) {
     const valid = configurationRead('quick-rules');
     const container = document.getElementById('quick-actions-grid');
     if (!container) return;
@@ -7112,10 +7114,14 @@ async function refreshQuickActions() {
                 }
                 container.innerHTML = cardsHtml.join('');
                 renderServiceLamps();
-                void refreshServiceStates();startServiceStatusRefresh();
-                startAutomaticStartRefresh();
-                
-
+                const states = refreshServiceStates();
+                startServiceStatusRefresh();
+                if (initial) {
+                    await states;
+                    if (valid()) return startAutomaticStartRefresh();
+                } else {
+                    startAutomaticStartRefresh();
+                }
             } else {
                 renderQuickActionNotice(container, 'empty');
             }
@@ -7411,7 +7417,6 @@ async function showServiceRunLog(runId, follow = false) {
 // 触发快捷操作后的冷却时间（毫秒），避免连续触发导致后端只执行最后一个
 let _quickActionTriggerCooldownUntil = 0;
 let _quickActionLastTriggeredId = '';
-let quickActionsTimeoutId = null;  // 用于导航时取消，避免 quick-actions-grid not found
 
 /** 供 router 在页面切换时取消快捷操作定时器，并销毁拖拽排序（防止 ghost 残留） */
 window.stopSystemPageTimers = function() {
@@ -7425,10 +7430,6 @@ window.stopSystemPageTimers = function() {
     stopLpmuStatePolling();
     for (const id of Object.keys(logWidgetTimers)) stopLogReading(id);
     stopServiceStatusRefresh();
-    if (quickActionsTimeoutId) {
-        clearTimeout(quickActionsTimeoutId);
-        quickActionsTimeoutId = null;
-    }
     if (typeof window._destroyWidgetSort === 'function') {
         window._destroyWidgetSort();
         window._destroyWidgetSort = null;

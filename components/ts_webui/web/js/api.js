@@ -215,7 +215,7 @@ function describeFailure({op, phase = 'failed', params = {}, result = null, erro
     return {message, details: lines.join('\n'), token: tok, uncertain: unconfirmed, raw};
 }
 
-class TianShanAPI {
+class TianshanAPI {
     constructor() {
         // 从 localStorage 恢复 token（注意 key 是 ts_token）
         this.token = localStorage.getItem('ts_token');
@@ -651,7 +651,12 @@ class TianShanAPI {
         });
         const json = await response.json();
         if (!response.ok || json.status !== 'uploaded' || (json.code !== undefined && json.code !== 0)) {
-            throw new ApiOperationError(json, 'file.upload', {httpStatus: response.status});
+            const metadata = {httpStatus: response.status};
+            if (response.status === 409 && json?.code === undefined &&
+                (json?.error === 'automation_configuration_managed' || json?.error === 'file_replace_uncertain')) {
+                metadata.failureToken = json.error;
+            }
+            throw new ApiOperationError(json, 'file.upload', metadata);
         }
         return json;
     }
@@ -785,7 +790,7 @@ class ConnectionRetry {
     busy() { this.nextDelay = Math.max(this.nextDelay, 5000); }
 }
 
-class TianShanWS {
+class TianshanWS {
     constructor(onMessage, onConnect, onDisconnect) {
         this.ws = null;
         this.onMessage = onMessage;
@@ -945,4 +950,4 @@ class TianShanWS {
 }
 
 // 全局实例
-const api = new TianShanAPI();
+const api = new TianshanAPI();
