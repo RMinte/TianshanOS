@@ -436,7 +436,7 @@ static esp_err_t send_file(ts_http_request_t *req, const char *filepath, bool pr
         else if (strcmp(ext, ".json") == 0) content_type = "application/json";
         else if (strcmp(ext, ".png") == 0) content_type = "image/png";
         else if (strcmp(ext, ".jpg") == 0 || strcmp(ext, ".jpeg") == 0) content_type = "image/jpeg";
-        else if (strcmp(ext, ".svg") == 0) content_type = "image/svg+xml";
+        else if (strcasecmp(ext, ".svg") == 0) content_type = "image/svg+xml";
         else if (strcmp(ext, ".ico") == 0) content_type = "image/x-icon";
         else if (strcmp(ext, ".woff2") == 0) content_type = "font/woff2";
         else if (strcmp(ext, ".woff") == 0) content_type = "font/woff";
