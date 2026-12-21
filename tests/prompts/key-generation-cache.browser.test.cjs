@@ -15,7 +15,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: cached old API, app and langu
  };
  for(const [name,url] of Object.entries(currentUrls))assert.notEqual(url,name+'?v='+oldVersion);
  // Model an older behavior explicitly; whitespace in optimized JS is not a contract.
- const oldApi=api+`\nTianShanAPI.prototype.keyGenerate = async function(id,type,comment,exportable,alias,hidden) {
+ const oldApi=api+`\nTianshanAPI.prototype.keyGenerate = async function(id,type,comment,exportable,alias,hidden) {
   return this.call('key.generate', {id,type,comment,exportable,alias,hidden}, 'POST');
  };\n`;
  const oldApp=app+`\ngenerateKey = async function() {

@@ -334,13 +334,57 @@ test('R2: authenticated startup initializes once',async()=>{
   assert.equal(await page.evaluate(()=>loads),1);assert.equal(await page.evaluate(()=>subscriptionManager.subscriptions.get('system.dashboard').size),1);
  }finally{await context.close();}
 });
+for (const endpoint of ['automation/services/list','automation/status']) {
+ test(`R2: dashboard updates while ${endpoint} is pending`,async()=>{
+  const {page,context,errors}=await pageFor('en-US');
+  const pending=Promise.withResolvers();
+  try {
+   await page.addInitScript(()=>{
+    localStorage.setItem('ts_token','dashboard-fixture');localStorage.setItem('ts_level','root');
+   });
+   await page.route('**/api/v1/auth/status',route=>route.fulfill({json:{code:0,data:{valid:true,level:'root'}}}));
+   // Cached language resources can let the first route start synchronously on appReady.
+   await page.route('**/js/app.js*',async route=>{
+    await page.waitForFunction(()=>window.i18n?.isReady());
+    await route.continue();
+   });
+   await page.route('**/api/v1/automation/rules/list',route=>route.fulfill({json:{code:0,data:{
+    loaded:true,rules:[{id:'demo',name:'Demo',enabled:true,show_on_dashboard:true,allow_manual_trigger:true}]
+   }}}));
+   await page.route('**/api/v1/'+endpoint,async route=>{
+    await pending.promise;
+    await route.fulfill({json:{code:0,data:{}}});
+   });
+   const started=page.waitForRequest('**/api/v1/'+endpoint,{timeout:5000});
+   await page.goto(base);
+   await started;
+   const snapshot=await page.evaluate(()=>{
+    const transport=ws.ws;
+    transport.open();
+    transport.message({type:'data',topic:'system.dashboard',data:{
+     cpu:{cores:[{id:0,usage:37}],total_usage:37},
+     power:{power_chip:{valid:true,crc_valid:true,voltage_v:20}},
+     fan:{fans:[{id:0,mode:'auto',enabled:true,duty:42,duty_valid:true}]}
+    }});
+    return ['#cpu-avg','#voltage','.fan-speed-num'].map(selector=>document.querySelector(selector)?.textContent);
+   });
+   assert.deepEqual(snapshot,['37','20.0 V','42']);
+   assert.equal(await page.evaluate(()=>ws.ws.sent.filter(m=>m.type==='subscribe'&&m.topic==='system.dashboard').length),1);
+   assert.deepEqual(errors,[]);
+  } finally {pending.resolve();await context.close();}
+ });
+}
+
 test('R2: obsolete system loader cannot update new page; failed navigation retries',async()=>{
  const {page,context}=await pageFor('en-US');try{
   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
   const r=await page.evaluate(async()=>{
    closeLoginModal();api.isLoggedIn=()=>true;api.isRoot=()=>true;
-   let release;api.getSystemInfo=()=>new Promise(r=>release=r);let oldUpdates=0;updateSystemInfo=()=>oldUpdates++;
+   const started=Promise.withResolvers();
+   api.getSystemInfo=()=>new Promise(resolve=>started.resolve(resolve));
+   let oldUpdates=0;updateSystemInfo=()=>oldUpdates++;
    const old=router.navigate();
+   const release=await started.promise;
    router.routes['/']=async()=>{document.getElementById('page-content').textContent='new page';};await router.navigate();
    release({code:0,data:{hostname:'obsolete'}});await old;
    const preserved=document.getElementById('page-content').textContent==='new page';
@@ -856,29 +900,42 @@ for(const language of ['zh-CN','en-US']){
  });
 }
 
-// Binary upload replies use the actual API client and upload list, not a copied formatter.
-for (const language of ['zh-CN','en-US']) {
- test(`R06: uncertain file replacement retains selection and explains recovery ${language}`,async()=>{
+// ts_http_send_error returns only {error} for both upload conflicts.
+for (const language of ['zh-CN','en-US']) for (const [reason, uncertain] of [
+ ['automation_configuration_managed', false],
+ ['file_replace_uncertain', true]
+]) {
+ test(`R06: file upload 409 preserves ${reason} without retry ${language}`,async()=>{
   const {page,context,errors}=await pageFor(language);let attempts=0;
   try {
    await page.route('**/api/v1/file/upload?*',async route=>{
     attempts++;assert.equal(route.request().method(),'POST');
     assert.equal(new URL(route.request().url()).searchParams.get('path'),'/sdcard/replacement.bin');
     assert.equal(route.request().headers().authorization,'Bearer local-root');
-    await route.fulfill(attempts===1?{status:409,json:{code:409,error:'file_replace_uncertain'}}:{status:200,json:{status:'uploaded',path:'/sdcard/replacement.bin',size:3}});
+    await route.fulfill(attempts===1?{status:409,json:{error:reason}}:{status:200,json:{status:'uploaded',path:'/sdcard/replacement.bin',size:3}});
    });
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
-   const first=await page.evaluate(async()=>{
+   const first=await page.evaluate(async({reason,uncertain})=>{
     closeLoginModal();api.token='local-root';api.level='root';api.username='root';
     api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});
     await loadFilesPage();currentFilePath='/sdcard';showUploadDialog();handleFileSelect({target:{files:[new File([new Uint8Array([1,0,3])],'replacement.bin')]}});
+    const describe=describeFailure;let failure;
+    describeFailure=spec=>{
+     const value=describe(spec);
+     if(spec.op==='file.upload') failure=value;
+     return value;
+    };
     const result=await uploadFiles();
     const list=document.getElementById('upload-list');
     const selection=Array.from(list.querySelectorAll('.upload-item'),row=>row.firstElementChild.textContent);
-    return {result,text:list.textContent,selection,heading:t('failure.ops.file.upload.unknown'),hint:t('failure.reasons.file_replace_uncertain.hint')};
-   });
+    return {result,failure,text:list.textContent,selection,
+     heading:t('failure.ops.file.upload.'+(uncertain?'unknown':'failed')),
+     why:t('failure.reasons.'+reason+'.why'),hint:t('failure.reasons.'+reason+'.hint')};
+   },{reason,uncertain});
    assert.equal(first.result.success,0);assert.equal(first.result.failures.length,1);
-   assert.deepEqual(first.selection,['replacement.bin']);assert(first.text.includes(first.heading));assert(first.text.includes(first.hint));assert(!first.text.includes('file_replace_uncertain'));assert.equal(attempts,1);
+   assert.equal(first.failure.token,reason);assert.equal(first.failure.uncertain,uncertain);
+   assert.deepEqual(first.selection,['replacement.bin']);assert(first.text.includes(first.heading));assert(first.text.includes(first.hint));assert(!first.text.includes(reason));assert.equal(attempts,1);
+   if(!uncertain) assert(first.text.includes(first.why));
    const second=await page.evaluate(()=>uploadFiles());assert.equal(second.success,1);assert.equal(second.failures.length,0);assert.equal(attempts,2);assert.deepEqual(errors,[]);
   } finally {await context.close();}
  });

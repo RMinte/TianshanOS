@@ -32,6 +32,27 @@ class CssMinifyTests(unittest.TestCase):
         self.assertNotIn(':not (', result)
 
 
+class SpiffsTests(unittest.TestCase):
+    def test_precompressed_sibling_and_unpaired_assets(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / 'optimized'
+            staged = root.parent / 'staged'
+            (root / 'lang').mkdir(parents=True)
+            raw = root / 'lang/en.json'
+            raw.write_bytes(b'{}')
+            packed = root / 'lang/en.json.gz'
+            packed.write_bytes(gzip.compress(raw.read_bytes()))
+            (root / 'font.woff').write_bytes(b'font')
+            module.stage_spiffs(root, staged)
+            self.assertEqual(raw.read_bytes(), b'{}')
+            self.assertFalse((staged / 'lang/en.json').exists())
+            self.assertEqual((staged / 'lang/en.json.gz').read_bytes(), packed.read_bytes())
+            self.assertEqual((staged / 'font.woff').read_bytes(), b'font')
+            packed.write_bytes(gzip.compress(b'stale'))
+            with self.assertRaisesRegex(ValueError, 'Gzip differs'):
+                module.stage_spiffs(root, root.parent / 'stale')
+
+
 class AssetVersionTests(unittest.TestCase):
     def test_new_content_changes_all_entry_urls_and_dynamic_loader_together(self):
         with tempfile.TemporaryDirectory(prefix='tianshan-assets-') as temporary:

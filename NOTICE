@@ -1,0 +1,61 @@
+Required Notice: Copyright RMinte (https://www.rminte.com)
+
+# RMinte Hardware & Security Audit Additional Grant
+
+This document supplements the [PolyForm Noncommercial License 1.0.0](LICENSE)
+governing TianshanOS. In the event of any conflict between the English text
+below and the Chinese reference translation, the English text governs.
+
+## 1. Scope of Additional Grant
+
+In addition to the permissions granted under the PolyForm Noncommercial License
+1.0.0 (`LICENSE`), RMinte grants any individual or organization (including
+commercial entities) that legitimately owns or operates genuine RMinte hardware
+(including RM-01) a non-exclusive, non-transferable, non-sublicensable
+copyright and patent license to read, audit, compile, verify, modify, and
+execute TianshanOS (and modified versions thereof) on that genuine RMinte
+hardware, including in commercial or production environments, solely for
+operating, maintaining, securing, or auditing that genuine RMinte hardware.
+
+## 2. Limitations & Commercial Restrictions
+
+This additional grant does **not** permit using, porting, bundling,
+distributing, or integrating TianshanOS (or any derivative work) on non-RMinte
+hardware, or offering it as part of any commercial product or service.
+
+Any commercial use, distribution, or integration outside genuine RMinte
+hardware requires a separate written commercial license from RMinte
+(<https://www.rminte.com>).
+
+## 3. Notices & Termination
+
+You must retain the `Required Notice:` line above and provide a copy of (or
+reference to) both `LICENSE` and this `NOTICE` with any copy you distribute as
+permitted under `LICENSE`.
+
+Any breach of these terms or the `LICENSE` terminates this additional grant
+under the same terms as the **Violations** section of `LICENSE`.
+
+## 4. Third-Party Components
+
+Third-party components included in or fetched by this repository remain
+governed by their own respective licenses:
+
+- **ESP-IDF and managed Espressif components** (`dependencies.lock`):
+  - `idf`, `espressif/esp_jpeg`, `espressif/esp_websocket_client`,
+    `espressif/led_strip`, `espressif/mdns`: Apache-2.0
+  - `espressif/libpng`: libpng License
+  - `espressif/zlib`: zlib License
+- **`components/ch405labs_esp_libssh2`**: BSD-3-Clause (`libssh2/COPYING`)
+- **`components/linenoise`**: BSD-2-Clause (`components/linenoise/linenoise.c`)
+
+---
+
+## 中文参考说明（非约束性译文）
+
+> 如本中文说明与上方英文条款存在任何不一致，以英文条款为准。
+
+1. **补充授权范围**：在 `LICENSE`（PolyForm Noncommercial License 1.0.0）授予的权限之外，RMinte 向合法拥有或运营正版 RMinte 硬件（含 RM-01）的任何个人或组织（含商业实体）授予非排他、不可转让、不可转授权的著作权与专利许可，允许其在商业或生产环境中阅读、审计、编译、验证、修改 TianshanOS（及其修改版本），并在该等正版 RMinte 硬件上运行，但仅限用于操作、维护、加固或审计该正版 RMinte 硬件。
+2. **限制与商业禁令**：本补充授权**不允许**在非 RMinte 硬件上使用、移植、捆绑、分发或集成 TianshanOS（或其任何衍生作品），也不允许将其作为任何商业产品或服务的一部分对外提供。在正版 RMinte 硬件范围之外的任何商业使用、分发或集成，均需另行获得 RMinte（<https://www.rminte.com>）的书面商业授权。
+3. **声明与终止**：在 `LICENSE` 允许的分发情形下，必须保留顶部的 `Required Notice:` 声明并随附或引用 `LICENSE` 与本 `NOTICE`。违反本声明或 `LICENSE` 任意条款时，本补充授权按 `LICENSE` 中 **Violations** 条款的相同规则终止。
+4. **第三方组件**：本仓库包含或拉取的第三方组件（包括 `dependencies.lock` 中的 ESP-IDF 及乐鑫组件、`components/ch405labs_esp_libssh2`、`components/linenoise`）仍各自适用其原有许可证。

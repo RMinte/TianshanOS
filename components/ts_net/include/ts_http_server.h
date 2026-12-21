@@ -129,13 +129,19 @@ esp_err_t ts_http_send_response(ts_http_request_t *req, int status,
 esp_err_t ts_http_send_json(ts_http_request_t *req, int status, const char *json);
 
 /**
- * @brief Send file response
+ * @brief Serve a public asset, returning ESP_ERR_NOT_FOUND without a response
+ * when neither the original nor its gzip representation exists.
+ */
+esp_err_t ts_http_try_send_file(ts_http_request_t *req, const char *filepath);
+
+/**
+ * @brief Send file response, including a 404 for a missing resource.
  */
 esp_err_t ts_http_send_file(ts_http_request_t *req, const char *filepath);
 
 /**
  * @brief Send an API file download with Cache-Control: no-store.
- * File bytes, content type, gzip and streaming behavior match ts_http_send_file.
+ * Always send the named file without gzip negotiation.
  */
 esp_err_t ts_http_send_private_file(ts_http_request_t *req, const char *filepath);
 
