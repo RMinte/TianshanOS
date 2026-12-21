@@ -298,6 +298,47 @@ test('R2: authenticated startup initializes once',async()=>{
   assert.equal(await page.evaluate(()=>loads),1);assert.equal(await page.evaluate(()=>subscriptionManager.subscriptions.get('system.dashboard').size),1);
  }finally{await context.close();}
 });
+for (const endpoint of ['automation/services/list','automation/status']) {
+ test(`R2: dashboard updates while ${endpoint} is pending`,async()=>{
+  const {page,context,errors}=await pageFor('en-US');
+  const pending=Promise.withResolvers();
+  try {
+   await page.addInitScript(()=>{
+    localStorage.setItem('ts_token','dashboard-fixture');localStorage.setItem('ts_level','root');
+   });
+   await page.route('**/api/v1/auth/status',route=>route.fulfill({json:{code:0,data:{valid:true,level:'root'}}}));
+   // Cached language resources can let the first route start synchronously on appReady.
+   await page.route('**/js/app.js*',async route=>{
+    await page.waitForFunction(()=>window.i18n?.isReady());
+    await route.continue();
+   });
+   await page.route('**/api/v1/automation/rules/list',route=>route.fulfill({json:{code:0,data:{
+    loaded:true,rules:[{id:'demo',name:'Demo',enabled:true,show_on_dashboard:true,allow_manual_trigger:true}]
+   }}}));
+   await page.route('**/api/v1/'+endpoint,async route=>{
+    await pending.promise;
+    await route.fulfill({json:{code:0,data:{}}});
+   });
+   const started=page.waitForRequest('**/api/v1/'+endpoint,{timeout:5000});
+   await page.goto(base);
+   await started;
+   const snapshot=await page.evaluate(()=>{
+    const transport=ws.ws;
+    transport.open();
+    transport.message({type:'data',topic:'system.dashboard',data:{
+     cpu:{cores:[{id:0,usage:37}],total_usage:37},
+     power:{power_chip:{valid:true,crc_valid:true,voltage_v:20}},
+     fan:{fans:[{id:0,mode:'auto',enabled:true,duty:42,duty_valid:true}]}
+    }});
+    return ['#cpu-avg','#voltage','.fan-speed-num'].map(selector=>document.querySelector(selector)?.textContent);
+   });
+   assert.deepEqual(snapshot,['37','20.0 V','42']);
+   assert.equal(await page.evaluate(()=>ws.ws.sent.filter(m=>m.type==='subscribe'&&m.topic==='system.dashboard').length),1);
+   assert.deepEqual(errors,[]);
+  } finally {pending.resolve();await context.close();}
+ });
+}
+
 test('R2: obsolete system loader cannot update new page; failed navigation retries',async()=>{
  const {page,context}=await pageFor('en-US');try{
   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());

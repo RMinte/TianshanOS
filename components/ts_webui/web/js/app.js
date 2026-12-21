@@ -638,9 +638,9 @@ document.addEventListener('DOMContentLoaded', () => {
         setTimeout(() => updateAuthUI(), 0);
     });
 
-    window.dispatchEvent(new CustomEvent('appReady'));
-    // 启动 WebSocket
+    // appReady 可能同步启动首个页面，先准备好实时订阅。
     setupWebSocket();
+    window.dispatchEvent(new CustomEvent('appReady'));
 
     // 全局键盘快捷键
     document.addEventListener('keydown', (e) => {
@@ -1368,7 +1368,7 @@ async function loadSystemPage() {
     if (typeof router !== 'undefined') router.navigation?.onDispose(disposeFanPanel);
 
     // 订阅 WebSocket 实时更新 - 使用聚合订阅（system.dashboard）
-    function subscribeDashboard() {
+    if (subscriptionManager) {
         const dashboardCallback = (msg) => {
             if (!pageCurrent()) return;
             console.log('[System Page] Received dashboard:', msg);
@@ -1493,8 +1493,6 @@ async function loadSystemPage() {
     }
     await Promise.all([loadNext(), loadNext()]);
     if (!pageCurrent()) return;
-
-    if (subscriptionManager) subscribeDashboard();
 
     // 应用计算机的在线检测可能等待一秒，留到首屏加载完再做。
     await refreshLpmuState();
