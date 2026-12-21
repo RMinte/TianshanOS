@@ -16,7 +16,7 @@ test('packaged resources share a content version and retain configuration/run co
    assert(urls.some(url=>new URL(url).pathname===asset&&new URL(url).searchParams.get('v')===version),asset);
   }
   await page.evaluate(()=>loadAutomationPage());await page.evaluate(()=>showAutomationConfig());
-  assert.match(await page.locator('#automation-config-modal').innerText(),/Configuration & backup/);
+  assert.match(await page.locator('#automation-config-modal').innerText(),/Configuration and backup/);
   await page.locator('#automation-config-modal .sf button').click();
   await page.evaluate(()=>showServiceRuns());
   await page.locator(`[data-run="${OLD}"] [data-run-action="verify"]`).click();

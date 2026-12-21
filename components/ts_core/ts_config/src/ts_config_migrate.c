@@ -3,8 +3,6 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "cJSON.h"
-#include "ts_cert.h"
-#include "ts_config_pack.h"
 #include <sys/stat.h>
 #include <errno.h>
 #include <stdio.h>
@@ -14,25 +12,32 @@
 #define MIGRATION_NAMESPACE "ts_cfg_state"
 static const char *TAG = "config_migrate";
 
-/* These definitions are migrated by the automation owner after PKI is ready. */
+/* Before the v0.6.3 split, system settings shared the key partition.
+ * Only these historical owners participate in both copy and cleanup.
+ * New namespaces and automation-owned records stay in place. */
 static bool system_entry(const nvs_entry_info_t *info)
 {
-    static const char *const automation[] = {
-        "action_tpl", "ts_auto_src", "auto_rules", "rule_stage", "ts_ssh_cmd",
-        "ts_ssh_cfg", "ts_rules", "ts_actions", "ts_sources", "ts_var"
+    static const char *const legacy_system[] = {
+        /* Registered modules (ts_config_schemas) and generic settings. */
+        "ts_net", "ts_dhcp", "ts_wifi", "ts_nat", "ts_led", "ts_fan",
+        "ts_device", "ts_system", "ts_temp", "ts_config",
+        /* Direct NVS owners in pre-split firmware. */
+        "ts_auth", "ts_ui", "ts_dhcps", "ts_compute", "ts_pins", "ts_ssh_hosts",
+        "ts_ota", "ota_config", "fan_config", "usb_mux", "led_color", "led_boot",
+        /* ESP-IDF PHY calibration and Wi-Fi storage. */
+        "phy", "nvs.net80211"
     };
-    if (!strcmp(info->namespace_name, "ts_lic") ||
-        !strcmp(info->namespace_name, "ts_keystore") ||
-        (!strcmp(info->namespace_name, "ts_security") && !strncmp(info->key, "key_", 4)) ||
-        (!strcmp(info->namespace_name, "ts_pki") && !strcmp(info->key, "privkey")))
-        return false;
-    for (size_t i = 0; i < sizeof(automation) / sizeof(automation[0]); ++i)
-        if (!strcmp(info->namespace_name, automation[i])) return false;
-    /* Only the nine system schemas carry over; synchronization metadata retires. */
-    if (!strcmp(info->namespace_name, "ts_meta"))
-        return !strncmp(info->key, "schema_v", 8) &&
-               info->key[8] >= '0' && info->key[8] <= '8' && !info->key[9];
-    return true;
+    const char *ns = info->namespace_name;
+    const char *key = info->key;
+    if (!strcmp(ns, "ts_meta"))
+        return !strncmp(key, "schema_v", 8) && key[8] >= '0' && key[8] <= '8' && !key[9];
+    if (!strcmp(ns, "ts_pki"))
+        return !strcmp(key, "cert") || !strcmp(key, "ca_chain") || !strcmp(key, "status");
+    if (!strcmp(ns, "ts_security"))
+        return !strncmp(key, "cert_", 5) && key[5];
+    for (size_t i = 0; i < sizeof(legacy_system) / sizeof(*legacy_system); ++i)
+        if (!strcmp(ns, legacy_system[i])) return true;
+    return false;
 }
 
 static esp_err_t copy_entry(const nvs_entry_info_t *info)
@@ -115,34 +120,8 @@ static esp_err_t visit_system_entries(bool remove)
     return ret == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : ret;
 }
 
-/* Encrypted legacy files keep precedence. A selected but unreadable pack must
- * not silently import a different plaintext configuration or finish migration. */
-static esp_err_t read_system_file(const char *path, char **raw, size_t *length, bool *encrypted_source)
+static esp_err_t read_system_file(const char *path, char **raw, size_t *length)
 {
-    *encrypted_source = false;
-    char encrypted[80];
-    snprintf(encrypted, sizeof(encrypted), "%.*s.tscfg", (int)strlen(path) - 5, path);
-    struct stat st;
-    if (stat(encrypted, &st) == 0) {
-        *encrypted_source = true;
-        esp_err_t ret = ts_cert_init();
-        if (ret == ESP_OK) ret = ts_config_pack_init();
-        if (ret != ESP_OK) return ret;
-        ts_config_pack_t *pack = NULL;
-        ts_config_pack_result_t packed = ts_config_pack_load(encrypted, &pack);
-        if (packed != TS_CONFIG_PACK_OK || !pack || !pack->content) {
-            ts_config_pack_free(pack);
-            ESP_LOGW(TAG, "Encrypted system config deferred (%s): %s", encrypted,
-                     ts_config_pack_strerror(packed));
-            return ESP_ERR_NOT_FINISHED;
-        }
-        *raw = pack->content;
-        *length = pack->content_len;
-        pack->content = NULL;
-        ts_config_pack_free(pack);
-        return ESP_OK;
-    }
-    if (errno != ENOENT) return ESP_FAIL;
     FILE *f = fopen(path, "rb");
     if (!f) return errno == ENOENT ? ESP_ERR_NOT_FOUND : ESP_FAIL;
     if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return ESP_FAIL; }
@@ -189,8 +168,7 @@ static esp_err_t import_system_files(void)
         if (i < 9 && (pending & (1U << i))) continue;
         char path[80];
         snprintf(path, sizeof(path), "/sdcard/config/%s.json", modules[i].file);
-        bool encrypted = false;
-        ret = read_system_file(path, &contents[i], &lengths[i], &encrypted);
+        ret = read_system_file(path, &contents[i], &lengths[i] );
         if (ret == ESP_ERR_NOT_FOUND) { ret = ESP_OK; continue; }
         if (ret != ESP_OK) goto done;
         cJSON *json = cJSON_ParseWithLengthOpts(contents[i], lengths[i] + 1, NULL, true);
@@ -199,7 +177,6 @@ static esp_err_t import_system_files(void)
         if (!valid) {
             ESP_LOGW(TAG, "Invalid legacy system file: %s", path);
             free(contents[i]); contents[i] = NULL;
-            if (encrypted) { ret = ESP_ERR_NOT_FINISHED; goto done; }
         }
     }
     for (size_t i = 0; i < MODULE_COUNT; ++i) {

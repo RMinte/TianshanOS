@@ -49,12 +49,6 @@ esp_err_t ts_cmd_fan_register(void);
 esp_err_t ts_cmd_storage_register(void);
 
 /**
- * @brief 注册 https 命令
- * https --status/--start/--stop/--restart
- */
-esp_err_t ts_cmd_https_register(void);
-
-/**
  * @brief 注册 net 命令
  * net --status/--ip/--set/--dhcp
  */
@@ -156,12 +150,6 @@ esp_err_t ts_cmd_monitor_register(void);
  * ota --status/--progress/--version/--partitions/--url/--file/--validate/--rollback/--abort
  */
 esp_err_t ts_cmd_ota_register(void);
-
-/**
- * @brief 注册 pki 命令（PKI 证书管理）
- * pki --status/--generate/--csr/--install/--install-ca/--export-csr/--info/--reset
- */
-esp_err_t ts_cmd_pki_register(void);
 
 /**
  * @brief 注册 auto 命令（自动化规则管理）

@@ -1516,7 +1516,38 @@ POST /api/v1/ota/www/start_sdcard
 | `license.preview` | POST | 在 `file` 字段提交完整的 .tslic 文件文本，检查导入结果，不写入设备 |
 | `license.import` | POST | 用户核对预览后提交相同的 `file` 文本，设备重新校验并保存 |
 
+`license.status` 的 `identity.activated_on` 为首次整机注册包的官方签发日期（YYYY-MM-DD），未注册或无法确认首次签发日时省略。更正整机资料只更新身份的 `issued_at`，各项功能的签发日期见 `features[].issued_at`。
+
 检查返回数据中的 `result`。遇到 `TS_LIC_ERR_DEVICE_MISMATCH` 时，请核对本机绑定标识并联系签发方。导入后重新查询状态，分别确认整机信息和所需功能。TTI 实际接管风扇还需要配套主机服务就绪。
+
+## 安全页专用 HTTP 接口
+
+以下路径相对于 `/api/v1/`。GET 允许 admin、root 读取，POST 仅允许 root 操作。写请求使用原始请求体。切换协议会注销所有会话，请重新登录。浏览器不得自动重放写操作。
+
+| 方法与路径 | 请求与行为 |
+|---|---|
+| `GET security/https` | 查询 enabled、source、expiry、busy、recovered、expired |
+| `POST security/https` | `self` 生成或复用自签名证书，`renew` 重新生成，`off` 切回 HTTP。企业证书仅经 HTTPS 提交，使用 PEM 证书链、一个 NUL 字节、PEM 私钥，分别小于 8192 和 4096 字节。返回 switching 后应在新地址验证实际状态 |
+| `GET security/lock` | 读取 locked、complete 和未完成原因 reason |
+| `POST security/lock` | 提交 `lock` 或 `unlock:` 紧接当前账号密码。建议先启用可信 HTTPS |
+| `GET vault/status?host=jetson` | 查询单台主机及本机签收状态 recovery_confirmed，不返回恢复密钥 |
+| `POST vault/enable?host=jetson` | 空请求体。成功时仅返回一次 recovery_key |
+| `POST vault/ack?host=jetson` | 首次签收由发起加密的 root 会话提交空请求体。补签由 root 核对离线备份后，在请求体中直接提交本次查看的 hardware_id（最长 127 字节）。设备核对当前硬件编号和加密状态，只保存已签收的硬件编号。返回 recovery_confirmed。不要上传恢复密钥 |
+| `POST vault/lockdown?host=jetson` | 空请求体。检查所有授权主机已就绪、加密、签收且已配置免密登录，再开启运维锁定并要求指定主机收紧 SSH 登录策略 |
+
+浏览器可通过 HTTP 或 HTTPS 使用上述加密操作。HTTP 会明文传输登录信息和恢复密钥。签收仅由管理板记录，观察到硬件编号变更或未加密时失效。未配置配对凭据返回 `unprovisioned`。主机加密服务连接失败返回 `agent_unreachable`。
+
+保险箱按主机校验授权，最低系统版本为 0.7.3。`host=jetson` 对应 `vault.agx.1` 和 `license.status` 的 `vault_agx_active`，`host=n305` 对应 `vault.lpmu.1` 和 `vault_lpmu_active`。只请求已授权的主机。忙时返回 409。503 或连接中断后先核对主机状态，切勿自动重试加密。主机应拒绝对已加密区再次初始化。交付操作需逐台检查已授权主机返回的 ssh_restricted，管理板解锁仅影响本机。
+
+### 镜像集成
+
+管理板用双向 TLS 访问各主机的 443 端口，验证服务器证书和对应名称 `jetson.vault.internal` 或 `n305.vault.internal`。工厂需在密钥分区 `keys_nvs` 的 `vault_agent` 命名空间写入 `agent_ca`、`client_crt`、`client_key` 三个 PEM 字符串。每台设备使用独立客户端身份，主机只允许配对的管理板。凭据缺失时不可用。生产环境应独立核对 NVS 加密与硬件保护配置。
+
+主机返回带单个 Content-Length 的 HTTP 200。响应头和正文合计小于 4096 字节，禁止重定向或分块。正文是 JSON 对象，协议限定如下。
+
+- `GET /vault/status` 返回布尔值 ready、tpm_or_hw_available、encrypted、ssh_restricted，字符串 service_version、hardware_id、mount_state，以及数值 vault_size_gb。
+- `POST /vault/enable` 接受空对象。成功时仅返回字符串 recovery_key，长度 16 至 256 个可见 ASCII 字符，排除空格、双引号和反斜杠。主机在本地完成密钥生成和硬件绑定。两端均不得记录明文。
+- `POST /vault/lockdown` 接受 `{"ssh_restricted":true,"sshd_running":true,"password_login":false,"public_key_only":true,"allow_from":"10.10.99.97"}`。主机须先确认原配管理板公钥可用，保持 sshd 运行，只允许管理板从指定地址使用公钥登录。实际生效后返回 `{"ssh_restricted":true}`。重复请求应可安全处理。
 
 ## 自动化配置迁移
 

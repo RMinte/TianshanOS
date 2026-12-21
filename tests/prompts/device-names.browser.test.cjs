@@ -59,17 +59,21 @@ for(const language of ['zh-CN','en-US'])for(const width of [375,768,1440])test(`
  const d=await kit.open(language,device(),{viewport:{width,height:1000}});
  try{
   await login(d.page);await d.page.locator('#agx-power-btn').waitFor();
+  const heading=d.page.locator('.sys-res-card .t-section').first();
+  assert.equal(await heading.innerText(),language==='zh-CN'?'带外管理计算机':'OOB Management Computer');
+  assert(await heading.evaluate(el=>el.scrollWidth<=el.clientWidth));
   assert.equal(await d.page.evaluate(()=>document.getElementById('agx-power-btn')?.closest('.btn-group')===document.getElementById('lpmu-power-btn')?.closest('.btn-group')),true);
   await verifyPowerReveal(d.page,'#agx-power-btn',language==='zh-CN'?/推理计算机/:/Inference Computer/,language==='zh-CN'?/运行中/:/Running/);
   await verifyPowerReveal(d.page,'#lpmu-power-btn',language==='zh-CN'?/应用计算机/:/Application Computer/,language==='zh-CN'?/在线/:/Online/);
   await d.page.evaluate(()=>{lpmuState='detecting';updateLpmuPowerButton(55);});
-  await verifyPowerReveal(d.page,'#lpmu-power-btn',language==='zh-CN'?/应用计算机/:/Application Computer/,/55s/);
+  await verifyPowerReveal(d.page,'#lpmu-power-btn',language==='zh-CN'?/应用计算机/:/Application Computer/,language==='zh-CN'?/55s/:/55 s/);
   await d.page.evaluate(()=>{lpmuState='online';updateLpmuPowerButton();});
   assert.deepEqual(await overflow(d.page,'#usb-mux-btn'),[]);
   if(width===1440){
    await d.page.locator('#lpmu-power-btn').click();
    await d.page.locator('.confirm-sheet [data-lg-slide]').waitFor();
-   assert.match(await d.page.locator('.confirm-sheet .sh .st').innerText(),language==='zh-CN'?/应用计算机电源/:/Application Computer Power/);
+   assert(await d.page.locator('.confirm-sheet .lg-slide-label').evaluate(el=>el.scrollWidth<=el.clientWidth), 'the complete power button action is visible');
+   assert.match(await d.page.locator('.confirm-sheet .sh .st').innerText(),language==='zh-CN'?/应用计算机电源/:/Application Computer power/);
    await d.page.locator('.confirm-sheet button[data-r="0"]').click();
    assert.equal(d.calls.filter(c=>c.endpoint==='device/power').length,0);
   }
@@ -109,7 +113,7 @@ for(const language of ['zh-CN','en-US'])test(`${language}: user names and comman
   assert.match(await page.locator('.toast-detail').innerText(),/AGX reset complete\nuser LPMU <script>literal<\/script>/);
   assert.equal(await page.locator('#toast script').count(),0);
   await page.evaluate(()=>{document.getElementById('toast').classList.remove('show');showAddActionModal();});
-  const quick=page.locator('#action-type-fields button').filter({hasText:language==='zh-CN'?'推理计算机开机':'Inference Computer Power On'});
+  const quick=page.locator('#action-type-fields button').filter({hasText:language==='zh-CN'?'推理计算机开机':'Turn on the Inference Computer'});
   await quick.click();assert.equal(await page.locator('#action-cli-command').inputValue(),'device --power-on agx0');
  });
 });
@@ -154,7 +158,7 @@ for(const language of ['zh-CN','en-US'])test(`${language}: disconnected USB is e
   });
   assert(!/失败阶段|Failed stage/.test(await page.locator('#network-lpmu-result-modal .t-body').innerText()));
   await page.locator('#network-lpmu-result-modal summary').click();
-  const phase=language==='zh-CN'?'失败阶段：解包项目':'Failed stage: Extracting project';
+  const phase=language==='zh-CN'?'失败阶段：解包项目':'Failed stage: Extracting the setup files';
   await page.waitForFunction(text=>document.querySelector('#network-lpmu-result-modal pre').textContent.includes(text),phase);
   assert((await page.locator('#network-lpmu-result-modal pre').textContent()).includes(phase));
   assert(!/extracting/.test(await page.locator('#network-lpmu-result-modal pre').textContent()));

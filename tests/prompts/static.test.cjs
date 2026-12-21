@@ -6,8 +6,8 @@ const slots=v=>[...new Set([...v.matchAll(/(?<!\$)\{(\w+)\}/g)].map(m=>m[1]))].s
 function walk(n,fn){if(!n||typeof n!=='object')return;fn(n);for(const v of Object.values(n))if(Array.isArray(v)){v.forEach(c=>walk(c,fn));}else if(v&&typeof v==='object')walk(v,fn);}
 function choices(n){if(n?.type==='Literal'&&typeof n.value==='string')return[n.value];if(n?.type==='ConditionalExpression')return[...choices(n.consequent),...choices(n.alternate)];return[];}
 const calls=[];
-const helperNamespaces={configText:'automationConfig.',serviceRunText:'serviceRuns.'};
-for(const f of ['js/app.js','js/api.js','js/terminal.js','js/router.js'])walk(acorn.parse(read(f),{ecmaVersion:'latest',locations:true}),n=>{if(n.type==='CallExpression'&&['t','certText',...Object.keys(helperNamespaces)].includes(n.callee.name))for(const key of choices(n.arguments[0]))calls.push({f,line:n.loc.start.line,key:(helperNamespaces[n.callee.name]||'')+key,params:n.arguments[n.callee.name==='certText'?2:1]});});
+const helperNamespaces={secText:'protection.',configText:'automationConfig.',serviceRunText:'serviceRuns.'};
+for(const f of ['js/app.js','js/api.js','js/terminal.js','js/router.js'])walk(acorn.parse(read(f),{ecmaVersion:'latest',locations:true}),n=>{if(n.type==='CallExpression'&&['t',...Object.keys(helperNamespaces)].includes(n.callee.name))for(const key of choices(n.arguments[0]))calls.push({f,line:n.loc.start.line,key:(helperNamespaces[n.callee.name]||'')+key,params:n.arguments[n.callee.name==='certText'?2:1]});});
 const html=read('index.html');
 for(const f of ['index.html','js/app.js','js/terminal.js'])for(const m of read(f).matchAll(/data-i18n(?:-title|-placeholder)?="([^"]+)"/g))if(!m[1].includes('${'))calls.push({f,key:m[1]});
 for(const m of read('js/app.js').matchAll(/(?:labelKey|descKey): '([^']+)'/g))calls.push({f:'dynamic widget option',key:m[1]});

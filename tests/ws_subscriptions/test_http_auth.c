@@ -69,7 +69,12 @@ static int httpd_ws_send_frame(httpd_req_t *req,httpd_ws_frame_t *frame){(void)r
 /* SDK receive-budget hook and Origin policy have separate whole-policy suites. */
 void ts_httpd_set_body_receive_budget(uint32_t ms){(void)ms;}
 esp_err_t ts_http_validate_browser_request(httpd_req_t *req,char *out,size_t size){(void)req;if(out&&size)out[0]=0;return ESP_OK;}
+#define httpd_ssl_stop httpd_stop
 #include "ts_http_server.c"
+static bool use_tls;
+bool ts_web_is_secure(httpd_handle_t h) {return use_tls && h!=NULL;}
+bool ts_web_job_busy(void) { return false; }
+esp_err_t ts_web_listener_start(httpd_handle_t *h,httpd_config_t *cfg){return httpd_start(h,cfg);}
 static esp_err_t upload_handler(ts_http_request_t *req,void *user_data) {
  assert(user_data==NULL);assert(req->body_len==4&&!memcmp(req->body,"xxxx",4));handled++;return ts_http_send_json(req,200,"{\"status\":\"success\"}");
 }
@@ -81,6 +86,11 @@ static void request(unsigned index,const char *token,bool allowed) {
  assert(response_status==(allowed?200:denied_status));assert(handled==handlers+allowed);
  assert(body_reads==reads+allowed&&body_allocations==allocations+allowed);
 }
+#define ts_web_vault_handler upload_handler
+#define ts_web_lock_handler upload_handler
+#define ts_web_tls_status upload_handler
+#define ts_web_tls_configure upload_handler
+#define restart_listener upload_handler
 #define login_handler upload_handler
 #define logout_handler upload_handler
 #define file_download_handler upload_handler
@@ -93,14 +103,13 @@ static void request(unsigned index,const char *token,bool allowed) {
  * isolates the full transport owner, dedicated route roles and body handling. */
 static bool api_admit(ts_http_request_t *req,void *data){(void)req;(void)data;return true;}
 #include "webui_route_registration.inc"
-#include "https_route_wrapper.inc"
 static void exercise_routes(void) {
  route_count=0;
  assert(ts_http_server_start()==ESP_OK);
  assert(ts_http_server_get_handle()==(void*)11);
  assert(ts_http_server_start()==ESP_OK);
  assert(ts_webui_api_init()==ESP_OK);
- unsigned uploads=0,public_generic=0;
+ unsigned uploads=0,public_generic=0,security=0;
  for(unsigned i=0;i<route_count;i++) {
   const char *uri=captured[i].uri;
   if(!strcmp(uri,"/api/v1/file/upload")||!strcmp(uri,"/api/v1/ota/firmware")||!strcmp(uri,"/api/v1/ota/www")) {
@@ -112,8 +121,6 @@ static void exercise_routes(void) {
 #endif
 #ifdef CONFIG_TS_WEBUI_AUTH_REQUIRED
    request(i,"Bearer read",false);request(i,"Bearer admin",true);request(i,"Bearer root",true);
-   esp_err_t(*original)(httpd_req_t*)=captured[i].handler;captured[i].handler=https_handler_wrapper;
-   request(i,NULL,false);request(i,"Bearer read",false);request(i,"Bearer admin",true);request(i,"Bearer root",true);captured[i].handler=original;
    if(strcmp(uri,"/api/v1/file/upload")){
     ts_http_route_t *copy=captured[i].user_ctx;assert(copy->required_level==TS_PERM_ADMIN);copy->requires_auth=false;
     request(i,"Bearer read",false);request(i,"Bearer admin",true);request(i,"Bearer root",true);copy->requires_auth=true;
@@ -122,15 +129,30 @@ static void exercise_routes(void) {
    request(i,"Bearer read",true);request(i,"Bearer admin",true);request(i,"Bearer root",true);
 #endif
   }
+  if(!strncmp(uri,"/api/v1/security/",17)||!strncmp(uri,"/api/v1/vault/",14)) {
+   ++security;
+   bool write=captured[i].method==HTTP_POST;
+   assert(s_registered_routes[i].requires_auth);
+   assert(((ts_http_route_t *)captured[i].user_ctx)->required_level==(write?TS_PERM_ROOT:TS_PERM_ADMIN));
+#ifdef CONFIG_TS_WEBUI_AUTH_REQUIRED
+   request(i,NULL,false);request(i,"Bearer read",false);
+   httpd_req_t request={.uri=uri,.method=captured[i].method};
+   ts_http_request_t ts_req={.req=&request,.uri=uri,.method=request.method};
+   authorization="Bearer admin";
+   assert(ts_http_authorize_route(&ts_req,captured[i].user_ctx)==!write);
+   authorization="Bearer root";
+   assert(ts_http_authorize_route(&ts_req,captured[i].user_ctx));
+#endif
+  }
   if(!strcmp(uri,"/api/v1/*") && captured[i].method!=HTTP_OPTIONS) {
    public_generic++;assert(!s_registered_routes[i].requires_auth);request(i,NULL,true);
   }
  }
- assert(uploads==3&&public_generic==4);assert(ts_http_server_stop()==ESP_OK);
+ assert(security==8&&uploads==3&&public_generic==4);assert(ts_http_server_stop()==ESP_OK);
  puts("PASS actual HTTP routes/wrapper: upload roles enforce original Admin file/firmware/WWW capability before body/read/allocation on HTTP and HTTPS; public generic routes unchanged (also auth-disabled build)");
 }
 
 int main(void){
- exercise_routes();assert(primary_sdk_stops==1&&!s_server&&!s_route_count);
+ exercise_routes();use_tls=true;exercise_routes();assert(primary_sdk_stops==2&&!s_server&&!s_route_count);
  puts("PASS complete original HTTP owner and dedicated upload roles; HTTPS wrapper admission also checked, SDK boundaries substituted");
 }

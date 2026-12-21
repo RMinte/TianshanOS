@@ -31,6 +31,12 @@ code = r'''
 #include <math.h>
 #define pdPASS 1
 #include "ts_api.h"
+#ifndef ESP_ERR_NOT_ALLOWED
+#define ESP_ERR_NOT_ALLOWED 0x10d
+#endif
+#define ts_maintenance_locked() 0
+#define ts_maintenance_blocks_api(name) 0
+
 #include "ts_security.h"
 #define ESP_ERR_NOT_ALLOWED 0x10d
 #include "freertos/semphr.h"
@@ -45,7 +51,6 @@ code = r'''
 #define pdMS_TO_TICKS(n) (n)
 #define TS_CMD_CAT_SYSTEM 0
 static void *heap_caps_calloc(size_t n,size_t size,unsigned caps){(void)caps;return calloc(n,size);}
-static cJSON *ts_config_pack_parse_import_request(const char *s,size_t n){(void)n;return cJSON_Parse(s);}
 static char output[2048], request_json[256];
 static unsigned tasks, sleeps[4], sleep_count, restarts, task_deletes;
 static int scheduled;

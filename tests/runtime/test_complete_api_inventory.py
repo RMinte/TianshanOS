@@ -26,11 +26,11 @@ finally:sys.argv=argv
 ns['source']=source;exec(compile(text[a:b],str(f),'exec'),ns);code=ns['code'];code=code[:code.index('static esp_err_t mutation(')]
 capacity=int(re.search(r'^CONFIG_TS_API_MAX_ENDPOINTS=(\d+)$', source('sdkconfig'), re.M)[1])
 code=f'#define CONFIG_TS_API_MAX_ENDPOINTS {capacity}\n'+code
-code+='#define ESP_LOGI(...) ((void)0)\n#define ESP_LOGW(...) ((void)0)\n#define ESP_LOGE(...) ((void)0)\nstatic esp_err_t ts_config_pack_init(void){return ESP_OK;}\nstatic esp_err_t ts_ota_init(void){return ESP_OK;}\nstatic void load_ota_server_config(void){}\nstatic void init_ota_server_config(void){}\n'
+code+='#define ESP_LOGI(...) ((void)0)\n#define ESP_LOGW(...) ((void)0)\n#define ESP_LOGE(...) ((void)0)\n\nstatic esp_err_t ts_ota_init(void){return ESP_OK;}\nstatic void load_ota_server_config(void){}\nstatic void init_ota_server_config(void){}\n'
 code+='static esp_err_t lpmu_ensure_mutex(void){return ESP_OK;}\nesp_err_t ts_auth_init(void){return ESP_OK;}\n'
 # Expected values are fixed test data, never derived from ts_api_get_access().
 policy = json.loads((ROOT/'tests/runtime/api-policy-contract.json').read_text())
-assert len(policy) == 285
+assert len(policy) == 260
 code += 'static const struct {const char *name; unsigned mode,level,methods; int raw_auth;} expected[]={\n'
 code += ''.join('{'+json.dumps(name)+','+','.join(map(str,values))+'},\n' for name,values in policy.items())
 code += r"""
@@ -50,7 +50,7 @@ static esp_err_t checked_multiple(const ts_api_endpoint_t *endpoints,size_t coun
  return ESP_OK;
 }
 """
-for module in ['auth', 'automation', 'cert', 'config', 'config_pack', 'device', 'dhcp', 'fan', 'gpio', 'hosts', 'key', 'led', 'license', 'lpmu_access', 'log', 'monitor', 'nat', 'network', 'ota', 'power', 'service', 'sftp', 'ssh', 'storage', 'system', 'temp', 'time', 'ui', 'wifi']:
+for module in ['auth', 'automation', 'config', 'device', 'dhcp', 'fan', 'gpio', 'hosts', 'key', 'led', 'license', 'lpmu_access', 'log', 'monitor', 'nat', 'network', 'ota', 'power', 'service', 'sftp', 'ssh', 'storage', 'system', 'temp', 'time', 'ui', 'wifi']:
     source_text=source('components/ts_api/src/ts_api_'+module+'.c');mask=masked(source_text)
     m=re.search(r'^(?:esp_err_t|void) ts_api_'+module+r'_register\(void\)\s*\{',source_text,re.M);assert m,module
     parts=[]
@@ -69,11 +69,11 @@ code+=ns['function'](source('components/ts_api/src/ts_api.c'),'ts_api_register_a
 code+=r"""
 int main(void){
  check(ts_api_init()==ESP_OK,"registry initializes with full configured capacity");
- check(ts_api_register_all()==ESP_OK,"real register_all orchestrates all 29 modules in production order");
+ check(ts_api_register_all()==ESP_OK,"real register_all orchestrates all 27 modules in production order");
 """
 code+=r"""
  cJSON *names=ts_api_list(TS_API_CAT_MAX);
- check(cJSON_GetArraySize(names)==expected_count,"all 285 expected APIs registered exactly once, including five runtime aliases");
+ check(cJSON_GetArraySize(names)==expected_count,"all 260 expected APIs registered exactly once, including five runtime aliases");
  const cJSON *item;cJSON_ArrayForEach(item,names){const char *name=cJSON_GetStringValue(item);check(name!=NULL,"inventory returns names");if(name)expected_index(name);}
  const unsigned ids[]={0,1,2,3,4,5,6,99};
  cJSON *params=cJSON_Parse("{\"session_id\":4,\"role\":\"root\",\"minimum_level\":0,\"external_access\":1,\"allowed_methods\":15,\"key\":\"system.language\"}");
@@ -93,19 +93,19 @@ code+=r"""
    check(mutations==before+allowed,"denial never reaches substituted business boundary");ts_api_result_free(&result);
   }
  }
- const char *internal[]={"cert.install","fan.set","system.reboot","config.set","time.sync","ssh.exec","auth.root.set_password","monitor.set_server"};
+ const char *internal[]={"fan.set","system.reboot","config.set","time.sync","ssh.exec","auth.root.set_password","monitor.set_server"};
  for(unsigned i=0;i<sizeof(internal)/sizeof(*internal);i++){
   unsigned before=mutations;ts_api_result_t result={0};
   check(ts_api_call(internal[i],params,&result)==ESP_OK&&mutations==before+1,"trusted internal callers retain each former focused probe's contract");ts_api_result_free(&result);
  }
- ts_api_endpoint_t invalid={.name="fixture.invalid",.handler=fixture_cert_api_cert_install,.external_access=TS_API_ACCESS_ROOT};
+ ts_api_endpoint_t invalid={.name="fixture.invalid",.handler=fixture_fan_api_target_lease_set,.external_access=TS_API_ACCESS_ROOT};
  check(ts_api_register(&invalid)==ESP_ERR_INVALID_ARG,"explicit role without methods rejected");
  invalid.allowed_methods=128;check(ts_api_register(&invalid)==ESP_ERR_INVALID_ARG,"unknown method bit rejected");
- ts_api_endpoint_t mislabeled={.name="fixture.management",.handler=fixture_cert_api_cert_install,.permission="cert.manage",.external_access=TS_API_ACCESS_PUBLIC,.allowed_methods=TS_API_METHOD_READ};
+ ts_api_endpoint_t mislabeled={.name="fixture.management",.handler=fixture_fan_api_target_lease_set,.permission="security.manage",.external_access=TS_API_ACCESS_PUBLIC,.allowed_methods=TS_API_METHOD_READ};
  check(ts_api_register(&mislabeled)==ESP_ERR_INVALID_ARG,"contradictory management declaration rejected before admission");
  ts_api_access_t guarded={0};check(ts_api_get_access(mislabeled.name,&guarded)==ESP_ERR_NOT_FOUND,"rejected declaration leaves no callable entry");
  cJSON_Delete(params);cJSON_Delete(names);check(ts_api_deinit()==ESP_OK,"cleanup");
- printf("%u checks, %u failures: 285 independent role/method contracts,29 real registration bodies,5 aliases,8 identities, actual registry/dispatcher; synthetic initialization/business/session boundaries\n",checks,failures);return failures?1:0;
+ printf("%u checks, %u failures: 260 independent role/method contracts,27 real registration bodies,5 aliases,8 identities, actual registry/dispatcher; synthetic initialization/business/session boundaries\n",checks,failures);return failures?1:0;
 }
 """
 with tempfile.TemporaryDirectory(prefix='ts-auth-policy-') as tmp:
@@ -115,10 +115,14 @@ with tempfile.TemporaryDirectory(prefix='ts-auth-policy-') as tmp:
     print(result.stdout,end='');print(result.stderr,end='',file=sys.stderr)
     result.check_returncode()
     contract={name:int(methods) for name,methods in re.findall(r'^METHOD_CONTRACT (\S+) (\d+)$',result.stdout,re.M)}
-    assert len(contract)==285
+    assert len(contract)==260
     routes=ns['function'](source('components/ts_webui/src/ts_webui_api.c'),'ts_webui_api_init')
-    http={name.lstrip('/'): {'GET':1,'POST':2,'PUT':4,'DELETE':8}[method] for name,method in re.findall(r'\.uri\s*=\s*API_PREFIX\s*"([^"]+)",\s*\.method\s*=\s*TS_HTTP_(GET|POST|PUT|DELETE)', routes) if name != '/*'}
-    assert len(http)==6, 'Review dedicated routes before updating browser contracts'
+    http={}
+    for name,method in re.findall(r'\.uri\s*=\s*API_PREFIX\s*"([^"]+)",\s*\.method\s*=\s*TS_HTTP_(GET|POST|PUT|DELETE)', routes):
+        if name == '/*': continue
+        name=name.lstrip('/')
+        http[name]=http.get(name,0) | {'GET':1,'POST':2,'PUT':4,'DELETE':8}[method]
+    assert len(http)==12 and http["vault/ack"]==2, 'Review dedicated routes before updating browser contracts'
     contract={'logical':contract,'http':http}
     fixture=ROOT/'tests/prompts/api-methods.json'
     if args.write_method_contract:

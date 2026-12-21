@@ -12,12 +12,16 @@ for(const lang of ['zh-CN','en-US']){
  test(`${lang}: USB display changes without changing device parameters`,async()=>{
   const h=await ready(lang);h.el('usb-mux-target');h.el('usb-mux-btn');
   h.run("window.requests=[];api.call=async(...args)=>{requests.push(args);return {code:0}};usbMuxConfigured=true;usbMuxTarget='esp32';");
+  h.run('updateUsbMuxButton()');
+  assert.equal(h.el('usb-mux-target').textContent,'ESP');
   await h.run('toggleUsbMux()');
   assert.equal(h.el('usb-mux-target').textContent,lang==='zh-CN'?'推理计算机':'Inference Computer');
   assert.equal(h.ctx.requests[0][0],'device.usb.set');assert.equal(h.ctx.requests[0][1].target,'agx');
   h.run(`i18n.setLanguage('${lang==='zh-CN'?'en-US':'zh-CN'}',true);updateUsbMuxButton()`);
   assert.equal(h.el('usb-mux-target').textContent,lang==='zh-CN'?'Inference Computer':'推理计算机');
   await h.run('toggleUsbMux()');assert.equal(h.ctx.requests[1][1].target,'lpmu');
+  await h.run('toggleUsbMux()');assert.equal(h.ctx.requests[2][1].target,'esp32');
+  assert.equal(h.el('usb-mux-target').textContent,'ESP');
   h.run("usbMuxTarget='disconnected';updateUsbMuxButton()");
   assert.equal(h.el('usb-mux-target').textContent,lang==='zh-CN'?'Disconnected':'已断开');
   h.run("usbMuxTarget='future_target';updateUsbMuxButton()");
@@ -30,8 +34,8 @@ for(const lang of ['zh-CN','en-US']){
     old:describeFailure({op:'network.lpmuaccess',result:{code:6,error:raw},write:true}),
     status:normalizeNetworkLpmuAccessStatus({stage:'failed',running:false,exit_code:-1,last_error:raw,reason:'access_task_unavailable',failure_stage:'queued'})};})()`);
   assert.equal(result.native.message,result.old.message);
-  assert.match(result.native.message,lang==='zh-CN'?/管理控制器.*内存/:/management controller.*memory/);
-  assert.match(result.status.summary,lang==='zh-CN'?/管理控制器.*内存/:/management controller.*memory/);
+  assert.match(result.native.message,lang==='zh-CN'?/管理控制器.*内存/:/OOB Management Computer.*memory/);
+  assert.match(result.status.summary,lang==='zh-CN'?/管理控制器.*内存/:/OOB Management Computer.*memory/);
   assert(!/AGX|LPMU/.test(result.native.message+result.status.summary));
   assert(result.native.details.includes('failed to create LPMU access task'));
   assert.equal(result.status.technicalError,'failed to create LPMU access task');

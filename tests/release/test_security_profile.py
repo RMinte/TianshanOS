@@ -19,7 +19,7 @@ spec.loader.exec_module(module)
 
 
 class SecurityProfileTests(unittest.TestCase):
-    def profile(self, development=False, recovery=False, auth=True, security=True, webui=True, tls=False):
+    def profile(self, development=False, recovery=False, auth=True, security=True, webui=True, tls=True):
         return dict(schema=2, development=development, recovery=recovery,
                     webui_enabled=webui, auth_required=auth, security_enabled=security, webui_tls=tls)
 
@@ -35,17 +35,17 @@ class SecurityProfileTests(unittest.TestCase):
 
     def test_effective_cmake_matrix(self):
         import itertools
-        for dev,recovery,auth,security in itertools.product((False,True),repeat=4):
-            with self.subTest(dev=dev,recovery=recovery,auth=auth,security=security),tempfile.TemporaryDirectory() as folder:
+        for dev,recovery,auth,security,tls in itertools.product((False,True),repeat=5):
+            with self.subTest(dev=dev,recovery=recovery,auth=auth,security=security,tls=tls),tempfile.TemporaryDirectory() as folder:
                 root=Path(folder)
                 values=dict(TS_DEVELOPMENT_BUILD=dev,ROOT_PASSWORD_RESET=recovery,CONFIG_TS_WEBUI_ENABLE=True,
-                            CONFIG_TS_WEBUI_AUTH_REQUIRED=auth,CONFIG_TS_SECURITY_ENABLE=security)
+                            CONFIG_TS_WEBUI_AUTH_REQUIRED=auth,CONFIG_TS_SECURITY_ENABLE=security,CONFIG_ESP_HTTPS_SERVER_ENABLE=tls)
                 commands='\n'.join('set('+name+' '+('ON' if value else 'OFF')+')' for name,value in values.items())
                 script=root/'run.cmake';script.write_text(commands+'\ninclude("'+str(ROOT/'cmake/security_profile.cmake')+'")\n')
                 result=subprocess.run(['cmake','-P',str(script)],cwd=root,capture_output=True,text=True)
-                allowed=dev or recovery or (auth and security)
+                allowed=dev or recovery or (auth and security and tls)
                 self.assertEqual(result.returncode==0,allowed,result.stdout+result.stderr)
-                if allowed:self.assertEqual(json.loads((root/'security-build.json').read_text()),self.profile(dev,recovery,auth,security))
+                if allowed:self.assertEqual(json.loads((root/'security-build.json').read_text()),self.profile(dev,recovery,auth,security,tls=tls and not recovery))
 
 
     def test_standard_artifact_and_byte_binding(self):

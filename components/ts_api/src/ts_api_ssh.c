@@ -32,9 +32,6 @@
 #include "ts_ssh_hosts_config.h"
 #include "ts_ssh_config_codec.h"
 #include "ts_ssh_commands_config.h"
-#include "ts_config_pack.h"
-#include "ts_api_pack.h"
-#include "ts_cert.h"
 #include "ts_webui.h"
 #include "ts_log.h"
 #include "esp_log.h"
@@ -1362,145 +1359,6 @@ static esp_err_t api_ssh_hosts_remove(const cJSON *params,ts_api_result_t *resul
 static esp_err_t api_ssh_hosts_get(const cJSON *params,ts_api_result_t *result)
 { return ts_api_auto_get(TS_AUTO_CONFIG_HOST,params,result); }
 
-/**
- * @brief ssh.hosts.export - 导出单个 SSH 主机配置为 .tscfg
- * 
- * Params: {
- *   "id": "agx0",                    // 主机 ID
- *   "recipient_cert": "-----BEGIN..." // 可选，目标设备证书（不提供则加密给本机）
- * }
- * 
- * Response: {
- *   "tscfg": "{ ... }",  // .tscfg JSON 内容
- *   "filename": "agx0.tscfg"
- * }
- */
-static esp_err_t api_ssh_hosts_export(const cJSON *params, ts_api_result_t *result)
-{
-    if (!params) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Missing parameters");
-        return ESP_OK;
-    }
-    
-    const cJSON *id = cJSON_GetObjectItem(params, "id");
-    if (!id || !cJSON_IsString(id) || !id->valuestring[0]) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Missing 'id' parameter");
-        return ESP_OK;
-    }
-    
-    /* 检查导出权限 */
-    if (!ts_config_pack_can_export()) {
-        ts_api_result_reason(result, TS_API_ERR_NO_PERMISSION, "pack_not_allowed", NULL);
-        return ESP_OK;
-    }
-    
-    /* 获取主机配置 */
-    ts_ssh_host_config_t config;
-    esp_err_t ret = ts_ssh_hosts_config_get(id->valuestring, &config);
-    if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Host not found");
-        return ESP_OK;
-    }
-    
-    /* 构建 JSON 内容 */
-    cJSON *host_json = cJSON_CreateObject();
-    cJSON_AddStringToObject(host_json, "id", config.id);
-    cJSON_AddStringToObject(host_json, "host", config.host);
-    cJSON_AddNumberToObject(host_json, "port", config.port);
-    cJSON_AddStringToObject(host_json, "username", config.username);
-    cJSON_AddStringToObject(host_json, "auth_type", 
-        config.auth_type == TS_SSH_HOST_AUTH_KEY ? "key" : "password");
-    if (config.keyid[0]) {
-        cJSON_AddStringToObject(host_json, "keyid", config.keyid);
-    }
-    cJSON_AddBoolToObject(host_json, "enabled", config.enabled);
-    
-    char *json_str = cJSON_PrintUnformatted(host_json);
-    cJSON_Delete(host_json);
-    if (!json_str) {
-        ts_api_result_error(result, TS_API_ERR_NO_MEM, "no_memory");
-        return ESP_OK;
-    }
-    
-    /* 获取接收方证书（默认使用本机证书） */
-    const cJSON *recipient_cert = cJSON_GetObjectItem(params, "recipient_cert");
-    char *cert_pem = NULL;
-    size_t cert_len = 0;
-    
-    if (recipient_cert && cJSON_IsString(recipient_cert) && recipient_cert->valuestring[0]) {
-        cert_pem = recipient_cert->valuestring;
-        cert_len = strlen(cert_pem);
-    } else {
-        /* 使用本机证书 */
-        cert_pem = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
-        if (!cert_pem) {
-            cJSON_free(json_str);
-            ts_api_result_error(result, TS_API_ERR_NO_MEM, "no_memory");
-            return ESP_OK;
-        }
-        cert_len = 4096;
-        ret = ts_cert_get_certificate(cert_pem, &cert_len);
-        if (ret != ESP_OK) {
-            free(cert_pem);
-            cJSON_free(json_str);
-            ts_api_result_reason(result, TS_API_ERR_INTERNAL, "device_cert_unavailable", esp_err_to_name(ret));
-            return ESP_OK;
-        }
-    }
-    
-    /* 创建加密配置包 */
-    ts_config_pack_export_opts_t opts = {
-        .recipient_cert_pem = cert_pem,
-        .recipient_cert_len = cert_len,
-        .description = "SSH host configuration"
-    };
-    
-    char *tscfg_output = NULL;
-    size_t tscfg_len = 0;
-    
-    ts_config_pack_result_t pack_result = ts_config_pack_create(
-        config.id, json_str, strlen(json_str), &opts, &tscfg_output, &tscfg_len);
-    
-    cJSON_free(json_str);
-    if (!recipient_cert || !cJSON_IsString(recipient_cert)) {
-        free(cert_pem);  /* 只有本机分配的才需要释放 */
-    }
-    
-    if (pack_result != TS_CONFIG_PACK_OK) {
-        pack_failure(result, pack_result);
-        return ESP_OK;
-    }
-    
-    /* 返回结果 */
-    cJSON *data = cJSON_CreateObject();
-    cJSON_AddStringToObject(data, "tscfg", tscfg_output);
-    
-    char filename[64];
-    snprintf(filename, sizeof(filename), "%s.tscfg", config.id);
-    cJSON_AddStringToObject(data, "filename", filename);
-    
-    free(tscfg_output);
-    ts_api_result_ok(result, data);
-    return ESP_OK;
-}
-
-/**
- * @brief ssh.hosts.import - 导入 SSH 主机配置（从 .tscfg）
- * 
- * Params: {
- *   "tscfg": "{ ... }",  // .tscfg JSON 内容
- *   "overwrite": false   // 可选，是否覆盖已存在的配置
- * }
- * 
- * Response: {
- *   "id": "agx0",
- *   "host": "192.168.1.100",
- *   "imported": true
- * }
- */
-static esp_err_t api_ssh_hosts_import(const cJSON *params,ts_api_result_t *result)
-{ return ts_api_auto_pack_import(TS_AUTO_CONFIG_HOST,params,result); }
-
 /*===========================================================================*/
 /*                       SSH Command Config APIs                              */
 /*===========================================================================*/
@@ -1569,192 +1427,6 @@ static esp_err_t api_ssh_commands_remove(const cJSON *params,ts_api_result_t *re
 static esp_err_t api_ssh_commands_get(const cJSON *params,ts_api_result_t *result)
 { return ts_api_auto_get(TS_AUTO_CONFIG_COMMAND,params,result); }
 
-/**
- * @brief ssh.commands.export - 导出单个 SSH 指令配置为 .tscfg
- * 
- * Params: {
- *   "id": "check_gpu",               // 指令 ID
- *   "include_host": false,           // 可选，是否包含依赖的主机配置
- *   "recipient_cert": "-----BEGIN..." // 可选，目标设备证书
- * }
- * 
- * Response: {
- *   "tscfg": "{ ... }",
- *   "filename": "check_gpu.tscfg",
- *   "host_included": false,
- *   "host_id": "agx0"               // 依赖的主机 ID
- * }
- */
-static esp_err_t api_ssh_commands_export(const cJSON *params, ts_api_result_t *result)
-{
-    if (!params) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Missing parameters");
-        return ESP_OK;
-    }
-    
-    const cJSON *id = cJSON_GetObjectItem(params, "id");
-    if (!id || !cJSON_IsString(id) || !id->valuestring[0]) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Missing 'id' parameter");
-        return ESP_OK;
-    }
-    
-    /* 检查导出权限 */
-    if (!ts_config_pack_can_export()) {
-        ts_api_result_reason(result, TS_API_ERR_NO_PERMISSION, "pack_not_allowed", NULL);
-        return ESP_OK;
-    }
-    
-    const cJSON *include_host = cJSON_GetObjectItem(params, "include_host");
-    bool do_include_host = include_host && cJSON_IsTrue(include_host);
-    
-    /* 获取指令配置 */
-    ts_ssh_command_config_t cmd_config;
-    esp_err_t ret = ts_ssh_commands_config_get(id->valuestring, &cmd_config);
-    if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Command not found");
-        return ESP_OK;
-    }
-    
-    /* 构建导出内容 */
-    cJSON *export_json = cJSON_CreateObject();
-    cJSON_AddStringToObject(export_json, "type", "ssh_command");
-    
-    /* 指令配置 */
-    cJSON *cmd_json = cJSON_CreateObject();
-    cJSON_AddStringToObject(cmd_json, "id", cmd_config.id);
-    cJSON_AddStringToObject(cmd_json, "host_id", cmd_config.host_id);
-    cJSON_AddStringToObject(cmd_json, "name", cmd_config.name);
-    cJSON_AddStringToObject(cmd_json, "command", cmd_config.command);
-    if (cmd_config.desc[0]) cJSON_AddStringToObject(cmd_json, "desc", cmd_config.desc);
-    if (cmd_config.icon[0]) cJSON_AddStringToObject(cmd_json, "icon", cmd_config.icon);
-    if (cmd_config.expect_pattern[0]) cJSON_AddStringToObject(cmd_json, "expectPattern", cmd_config.expect_pattern);
-    if (cmd_config.fail_pattern[0]) cJSON_AddStringToObject(cmd_json, "failPattern", cmd_config.fail_pattern);
-    if (cmd_config.extract_pattern[0]) cJSON_AddStringToObject(cmd_json, "extractPattern", cmd_config.extract_pattern);
-    if (cmd_config.var_name[0]) cJSON_AddStringToObject(cmd_json, "varName", cmd_config.var_name);
-    cJSON_AddNumberToObject(cmd_json, "timeout", cmd_config.timeout_sec);
-    cJSON_AddBoolToObject(cmd_json, "stopOnMatch", cmd_config.stop_on_match);
-    cJSON_AddBoolToObject(cmd_json, "nohup", cmd_config.nohup);
-    cJSON_AddBoolToObject(cmd_json, "enabled", cmd_config.enabled);
-    if (cmd_config.service_mode) {
-        cJSON_AddBoolToObject(cmd_json, "serviceMode", true);
-        if (cmd_config.ready_pattern[0]) cJSON_AddStringToObject(cmd_json, "readyPattern", cmd_config.ready_pattern);
-        if (cmd_config.service_fail_pattern[0]) cJSON_AddStringToObject(cmd_json, "serviceFailPattern", cmd_config.service_fail_pattern);
-        if (cmd_config.ready_timeout_sec > 0) cJSON_AddNumberToObject(cmd_json, "readyTimeout", cmd_config.ready_timeout_sec);
-        if (cmd_config.ready_check_interval_ms > 0) cJSON_AddNumberToObject(cmd_json, "readyInterval", cmd_config.ready_check_interval_ms);
-    }
-    cJSON_AddItemToObject(export_json, "command", cmd_json);
-    
-    /* 可选包含主机配置 */
-    bool host_included = false;
-    if (do_include_host && cmd_config.host_id[0]) {
-        ts_ssh_host_config_t host_config;
-        if (ts_ssh_hosts_config_get(cmd_config.host_id, &host_config) == ESP_OK) {
-            cJSON *host_json = cJSON_CreateObject();
-            cJSON_AddStringToObject(host_json, "id", host_config.id);
-            cJSON_AddStringToObject(host_json, "host", host_config.host);
-            cJSON_AddNumberToObject(host_json, "port", host_config.port);
-            cJSON_AddStringToObject(host_json, "username", host_config.username);
-            cJSON_AddStringToObject(host_json, "auth_type", 
-                host_config.auth_type == TS_SSH_HOST_AUTH_KEY ? "key" : "password");
-            if (host_config.keyid[0]) {
-                cJSON_AddStringToObject(host_json, "keyid", host_config.keyid);
-            }
-            cJSON_AddItemToObject(export_json, "host", host_json);
-            host_included = true;
-        }
-    }
-    
-    char *json_str = cJSON_PrintUnformatted(export_json);
-    cJSON_Delete(export_json);
-    if (!json_str) {
-        ts_api_result_error(result, TS_API_ERR_NO_MEM, "no_memory");
-        return ESP_OK;
-    }
-    
-    /* 获取接收方证书 */
-    const cJSON *recipient_cert = cJSON_GetObjectItem(params, "recipient_cert");
-    char *cert_pem = NULL;
-    size_t cert_len = 0;
-    bool free_cert = false;
-    
-    if (recipient_cert && cJSON_IsString(recipient_cert) && recipient_cert->valuestring[0]) {
-        cert_pem = recipient_cert->valuestring;
-        cert_len = strlen(cert_pem);
-    } else {
-        cert_pem = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
-        if (!cert_pem) {
-            cJSON_free(json_str);
-            ts_api_result_error(result, TS_API_ERR_NO_MEM, "no_memory");
-            return ESP_OK;
-        }
-        cert_len = 4096;
-        ret = ts_cert_get_certificate(cert_pem, &cert_len);
-        if (ret != ESP_OK) {
-            free(cert_pem);
-            cJSON_free(json_str);
-            ts_api_result_reason(result, TS_API_ERR_INTERNAL, "device_cert_unavailable", esp_err_to_name(ret));
-            return ESP_OK;
-        }
-        free_cert = true;
-    }
-    
-    /* 创建加密配置包 */
-    ts_config_pack_export_opts_t opts = {
-        .recipient_cert_pem = cert_pem,
-        .recipient_cert_len = cert_len,
-        .description = host_included ? "SSH command with host" : "SSH command configuration"
-    };
-    
-    char *tscfg_output = NULL;
-    size_t tscfg_len = 0;
-    
-    ts_config_pack_result_t pack_result = ts_config_pack_create(
-        cmd_config.id, json_str, strlen(json_str), &opts, &tscfg_output, &tscfg_len);
-    
-    cJSON_free(json_str);
-    if (free_cert) free(cert_pem);
-    
-    if (pack_result != TS_CONFIG_PACK_OK) {
-        pack_failure(result, pack_result);
-        return ESP_OK;
-    }
-    
-    /* 返回结果 */
-    cJSON *data = cJSON_CreateObject();
-    cJSON_AddStringToObject(data, "tscfg", tscfg_output);
-    
-    char filename[64];
-    snprintf(filename, sizeof(filename), "%s.tscfg", cmd_config.id);
-    cJSON_AddStringToObject(data, "filename", filename);
-    cJSON_AddBoolToObject(data, "host_included", host_included);
-    cJSON_AddStringToObject(data, "host_id", cmd_config.host_id);
-    
-    free(tscfg_output);
-    ts_api_result_ok(result, data);
-    return ESP_OK;
-}
-
-/**
- * @brief ssh.commands.import - 导入 SSH 指令配置（从 .tscfg）
- * 
- * Params: {
- *   "tscfg": "{ ... }",
- *   "overwrite": false,    // 可选，是否覆盖已存在的指令
- *   "import_host": true,   // 可选，是否同时导入包含的主机配置
- *   "target_host_id": ""   // 可选，强制使用指定的主机 ID（覆盖配置中的 host_id）
- * }
- * 
- * Response: {
- *   "id": "check_gpu",
- *   "imported": true,
- *   "host_imported": false,
- *   "host_missing": false,  // 如果依赖的主机不存在且未包含
- *   "host_id": "agx0"
- * }
- */
-static esp_err_t api_ssh_commands_import(const cJSON *params,ts_api_result_t *result)
-{ return ts_api_auto_pack_import(TS_AUTO_CONFIG_COMMAND,params,result); }
-
 /*===========================================================================*/
 /*                          Registration                                      */
 /*===========================================================================*/
@@ -1775,7 +1447,8 @@ esp_err_t ts_api_service_control(const cJSON *params, ts_api_result_t *result, t
     esp_err_t ret=ts_action_service_control(id,kind,run_id,&operation_id,&reason);
     if(ret!=ESP_OK){
         cJSON_Delete(data);
-        ts_api_result_error(result,ret==ESP_ERR_INVALID_STATE?TS_API_ERR_BUSY:
+        ts_api_result_error(result,ret==ESP_ERR_NOT_ALLOWED?TS_API_ERR_NO_PERMISSION:
+            ret==ESP_ERR_INVALID_STATE?TS_API_ERR_BUSY:
             ret==ESP_ERR_NO_MEM?TS_API_ERR_NO_MEM:ret==ESP_ERR_NOT_FOUND?TS_API_ERR_NOT_FOUND:
             ret==ESP_ERR_INVALID_ARG?TS_API_ERR_INVALID_ARG:ret==ESP_ERR_NOT_SUPPORTED?TS_API_ERR_NOT_SUPPORTED:TS_API_ERR_INTERNAL,reason);
         return ret;
@@ -1918,24 +1591,6 @@ static const ts_api_endpoint_t ssh_endpoints[] = {
         .allowed_methods = TS_API_METHOD_READ,
         .requires_auth = true,
     },
-    {
-        .name = "ssh.hosts.export",
-        .description = "Export SSH host configuration as .tscfg",
-        .category = TS_API_CAT_SECURITY,
-        .handler = api_ssh_hosts_export,
-        .external_access = TS_API_ACCESS_ADMIN,
-        .allowed_methods = TS_API_METHOD_WRITE,
-        .requires_auth = true,
-    },
-    {
-        .name = "ssh.hosts.import",
-        .description = "Import SSH host configuration from .tscfg",
-        .category = TS_API_CAT_SECURITY,
-        .handler = api_ssh_hosts_import,
-        .external_access = TS_API_ACCESS_ADMIN,
-        .allowed_methods = TS_API_METHOD_WRITE,
-        .requires_auth = true,
-    },
     /* SSH Command Config APIs */
     {
         .name = "ssh.commands.list",
@@ -1980,24 +1635,6 @@ static const ts_api_endpoint_t ssh_endpoints[] = {
         .handler = api_ssh_commands_get,
         .external_access = TS_API_ACCESS_READ,
         .allowed_methods = TS_API_METHOD_READ,
-        .requires_auth = true,
-    },
-    {
-        .name = "ssh.commands.export",
-        .description = "Export SSH command configuration as .tscfg",
-        .category = TS_API_CAT_SECURITY,
-        .handler = api_ssh_commands_export,
-        .external_access = TS_API_ACCESS_ROOT,
-        .allowed_methods = TS_API_METHOD_WRITE,
-        .requires_auth = true,
-    },
-    {
-        .name = "ssh.commands.import",
-        .description = "Import SSH command configuration from .tscfg",
-        .category = TS_API_CAT_SECURITY,
-        .handler = api_ssh_commands_import,
-        .external_access = TS_API_ACCESS_ROOT,
-        .allowed_methods = TS_API_METHOD_WRITE,
         .requires_auth = true,
     },
 };

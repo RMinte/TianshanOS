@@ -268,6 +268,10 @@ stored_type = re.search(r'typedef struct \{.*?\} stored_host_t;', known_source, 
 known = '#include <libssh2.h>\n' + '\n'.join(re.findall(
     r'^#define\s+(?:MAX_HOST_LEN|MAX_FINGERPRINT_LEN)\b.*', known_source, re.M)) + '\n' + stored_type
 known += r'''
+#define ts_maintenance_locked() false
+#ifndef ESP_ERR_NOT_ALLOWED
+#define ESP_ERR_NOT_ALLOWED 0x10d
+#endif
 static struct {bool initialized;nvs_handle_t nvs;SemaphoreHandle_t mutex;} s_state;
 static struct {char key[32];stored_host_t value;} saved_hosts[8];
 static int saved_count, store_writes;

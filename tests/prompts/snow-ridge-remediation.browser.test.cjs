@@ -655,7 +655,7 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
             const el = document.getElementById('power-watts');
             return { text: el.textContent, fits: el.scrollWidth <= el.clientWidth, lbl: el.previousElementSibling?.textContent };
         });
-        assert.deepEqual(pwrMetrics, { text: '140.0 W', fits: true, lbl: 'PD Power' });
+        assert.deepEqual(pwrMetrics, { text: '140.0 W', fits: true, lbl: 'PD power' });
 
         // 2) Exercise the no-hover media query in a touch context.
         const touch = await kit.open('en-US', undefined, {hasTouch:true, viewport:{width:390, height:844}});

@@ -7,7 +7,7 @@
 #include <errno.h>
 #include <unistd.h>
 #include "ts_known_hosts.h"
-struct _LIBSSH2_SESSION {bool local_closed;};
+struct _LIBSSH2_SESSION {bool local_closed;unsigned callbacks;};
 struct _LIBSSH2_CHANNEL {LIBSSH2_SESSION *owner;};
 static LIBSSH2_CHANNEL *driver_channel;
 static int driver_channels,driver_sessions,driver_sockets,driver_writes,driver_phase,driver_reads;
@@ -23,7 +23,7 @@ LIBSSH2_SESSION *libssh2_session_init_ex(LIBSSH2_ALLOC_FUNC((*a)),LIBSSH2_FREE_F
 int libssh2_channel_free(LIBSSH2_CHANNEL*c){if(driver_close_again && !c->owner->local_closed)return LIBSSH2_ERROR_EAGAIN;assert(c==driver_channel);driver_channel=NULL;driver_channels--;free(c);return 0;}
 int libssh2_session_free(LIBSSH2_SESSION*s){if(driver_channel){int r=libssh2_channel_free(driver_channel);if(r)return r;}driver_sessions--;free(s);return 0;}
 void libssh2_session_set_blocking(LIBSSH2_SESSION*s,int b){(void)s;assert(!b);}
-void *libssh2_session_callback_set(LIBSSH2_SESSION*s,int c,void*f){(void)c;(void)f;s->local_closed=true;return NULL;}
+void *libssh2_session_callback_set(LIBSSH2_SESSION*s,int c,void*f){(void)c;(void)f;s->local_closed=++s->callbacks>2;return NULL;}
 int libssh2_session_handshake(LIBSSH2_SESSION*s,libssh2_socket_t f){(void)s;(void)f;return 0;}
 int libssh2_session_block_directions(LIBSSH2_SESSION*s){(void)s;return LIBSSH2_SESSION_BLOCK_INBOUND;}
 int libssh2_session_last_errno(LIBSSH2_SESSION*s){(void)s;return driver_phase==1?LIBSSH2_ERROR_EAGAIN:0;}

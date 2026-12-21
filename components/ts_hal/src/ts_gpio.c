@@ -8,6 +8,7 @@
  */
 
 #include "ts_hal_gpio.h"
+#include "ts_maintenance.h"
 #include "ts_pin_manager.h"
 #include "ts_log.h"
 #include "driver/gpio.h"
@@ -290,6 +291,26 @@ ts_gpio_handle_t ts_gpio_create_raw(int gpio_num, const char *owner)
     return handle;
 }
 
+/* Ad hoc writes from the API, CLI and actions. Owned driver handles (notably
+ * the USB mux) operate via ts_gpio_set_level after checking the target. */
+esp_err_t ts_gpio_drive_output(int pin, int level, bool configure)
+{
+    // The IDF output mask itself shifts by pin, so check both bounds first.
+    if (pin < 0 || pin >= GPIO_NUM_MAX || !GPIO_IS_VALID_OUTPUT_GPIO((gpio_num_t)pin))
+        return ESP_ERR_INVALID_ARG;
+    if (ts_rm01_usb_selector(pin)) return ESP_ERR_NOT_ALLOWED;
+    esp_err_t ret = gpio_set_level(pin, level);
+    if (ret != ESP_OK || !configure) return ret;
+    gpio_config_t output = {
+        .pin_bit_mask = 1ULL << pin,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    return gpio_config(&output);
+}
+
 esp_err_t ts_gpio_configure(ts_gpio_handle_t handle, const ts_gpio_config_t *config)
 {
     if (!s_initialized || handle == NULL || config == NULL) {
@@ -307,7 +328,8 @@ esp_err_t ts_gpio_configure(ts_gpio_handle_t handle, const ts_gpio_config_t *con
      */
     if (is_output && config->initial_level >= 0) {
         int level = config->invert ? !config->initial_level : config->initial_level;
-        gpio_set_level(handle->gpio_num, level);  // 先设置电平
+        esp_err_t err = gpio_set_level(handle->gpio_num, level);
+        if (err != ESP_OK) return err;
     }
     
     gpio_config_t io_conf = {

@@ -4,6 +4,8 @@
  */
 
 #include "ts_webui.h"
+#include "ts_web_security.h"
+#include "ts_maintenance.h"
 #include "ts_http_server.h"
 #include "ts_storage.h"
 #include "ts_log.h"
@@ -78,6 +80,7 @@ esp_err_t ts_webui_init(void)
         return ret;
     }
     
+    ts_maintenance_on_unlock(ts_web_notify_unlocked);
     s_initialized = true;
     TS_LOGI(TAG, "WebUI initialized");
     return ESP_OK;
@@ -92,6 +95,7 @@ esp_err_t ts_webui_deinit(void)
     ret = ts_http_server_deinit();
     if (ret != ESP_OK) return ret;
     
+    ts_maintenance_on_unlock(NULL);
     s_initialized = false;
     return ESP_OK;
 }
@@ -115,6 +119,8 @@ esp_err_t ts_webui_start(void)
     ret = ts_webui_api_init();
     if (ret != ESP_OK) {
         TS_LOGW(TAG, "API init failed");
+        ts_http_server_stop();
+        return ret;
     }
     
 #ifdef CONFIG_TS_WEBUI_WS_ENABLE
@@ -135,7 +141,8 @@ esp_err_t ts_webui_start(void)
         .user_data = NULL,
         .requires_auth = false
     };
-    ts_http_server_register_route(&static_route);
+    ret = ts_http_server_register_route(&static_route);
+    if (ret != ESP_OK) { ts_http_server_stop(); return ret; }
     
     s_running = true;
     TS_LOGI(TAG, "WebUI started");

@@ -162,7 +162,7 @@ esp_err_t ts_ssh_exec_stream(ts_ssh_session_t s,const char *command,ts_ssh_outpu
 #else
 #include "project_driver.inc"
 #endif
-esp_err_t ts_keystore_load_private_key(const char *id,char **out,size_t *n){(void)id;stage("key");*out=host_strdup("fake-key");*n=9;return ESP_OK;}
+esp_err_t ts_keystore_load_private_key(const char *id,char **out,size_t *n){(void)id;stage("key");if(remote_failure==4)return ESP_ERR_NOT_FOUND;*out=host_strdup("fake-key");*n=9;return ESP_OK;}
 static char stored_extract[64];
 esp_err_t ts_variable_upsert(const ts_auto_variable_t *v){
  if(v->value.type==TS_AUTO_VAL_STRING && strstr(v->name,".extracted"))snprintf(stored_extract,sizeof(stored_extract),"%s",v->value.str_val);
@@ -464,6 +464,59 @@ static void matching_regressions(void){
  free(noise);sent_hook=observe;
  puts("PASS interactive SSH: long output matching, split capture waits for suffix, stop on/off and final wire status/value");
 }
+static void exec_setup_failures(void) {
+    const struct { int failure; const char *reason; } cases[] = {
+        {1,"no_memory"}, {2,"ssh_connect_failed"}, {4,"key_not_found"},
+    };
+    for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);i++) {
+        setup();
+        uint32_t id;
+        unsigned submitted=commands_submitted;
+        terminal_frames=0;
+        remote_failure=cases[i].failure;
+        bool use_key=remote_failure==4;
+        assert(observed_exec_start("fake",22,"u",use_key?"key":NULL,use_key?NULL:"p","cmd",&id)==ESP_OK);
+        exec_task.fn(exec_task.arg);
+        drive_all();
+        assert(commands_submitted==submitted && terminal_frames==2);
+        assert(!s_exec_active && s_exec_latest && s_exec_latest->id==id && s_exec_latest->done);
+        assert(strstr(s_exec_latest->json,"\"type\":\"ssh_exec_error\""));
+        assert(strstr(s_exec_latest->json,cases[i].reason));
+        assert(!ts_ws_op_busy());
+        remote_failure=0;
+        finish_all();
+    }
+    puts("PASS SSH setup errors settle once per observer and preserve the error reason");
+}
+
+static void lock_before_submit(void) { fixture_maintenance_locked=true; }
+
+static void maintenance_interrupt(void) {
+    setup();
+    uint32_t id;
+    unsigned submitted=commands_submitted;
+    terminal_frames=0;
+    ts_webui_ssh_options_t opts={.owner_session_id=7,.timeout_ms=1000};
+    assert(ts_webui_ssh_exec_start_ex("fake",22,"u",NULL,"p","cmd",&opts,&id)==ESP_OK);
+    barrier_name="C03";barrier_action=lock_before_submit;
+    exec_task.fn(exec_task.arg);
+    drive_all();
+    assert(fixture_maintenance_locked && !barrier_action);
+    assert(commands_submitted==submitted);
+    assert(terminal_frames==2); // One completion for each connected observer.
+    assert(!s_exec_active && s_exec_latest && s_exec_latest->id==id && s_exec_latest->done);
+    assert(strstr(s_exec_latest->json,"\"status\":\"failed\""));
+    assert(strstr(s_exec_latest->json,"\"execution_status\":\"failed\""));
+    assert(strstr(s_exec_latest->json,"\"error\":\"maintenance_locked\""));
+    assert(!host_timer && !ts_ws_op_busy());
+    fixture_maintenance_locked=false;
+    assert(observed_exec_start("fake",22,"u",NULL,"p","cmd",&id)==ESP_OK);
+    exec_task.fn(exec_task.arg);
+    finish_all();
+    assert(commands_submitted==submitted+1 && terminal_frames==4);
+    puts("PASS maintenance interrupt before submit: no execution, one final per observer, record closed, retry works");
+}
+
 int main(void){
  cJSON_Hooks h={tracked_malloc,tracked_free};cJSON_InitHooks(&h);sent_hook=observe;
  setup();reqs[1].method=1;incoming="{\"type\":\"auth\",\"token\":null}";current=(void*)3;
@@ -488,6 +541,8 @@ int main(void){
   assert(ledger.phase==OP_FREE && !ledger.refs && !ledger.executors);
  }
  operation_cross_tests();
+ exec_setup_failures();
+ maintenance_interrupt();
  full_command_tests();
  foreground_identity_tests();
  matching_regressions();

@@ -36,21 +36,18 @@ const data = {
  'storage/list':{entries:[{name:'fixture.txt',type:'file',size:1024},{name:'images',type:'dir',size:0}]},
  'automation/status':{state:'running',rules_count:0,sources_count:0,variables_count:0,uptime_ms:3600000},
  'automation/rules/list':{rules:[],loaded:true},'automation/sources/list':{sources:[],loaded:true},'automation/actions/list':{actions:[],loaded:true},'automation/variables/list':{variables:[]},
- 'ssh/commands/list':{commands:[]},'ssh/hosts/list':{hosts:[]},'ssh/known_hosts/list':{hosts:[]},
- 'key/list':{keys:[]},'ssh/key/list':{keys:[]},
+ 'ssh/commands/list':{commands:[]},'ssh/hosts/list':{hosts:[]},
+ 'key/list':{keys:[]},
  'ota/version':{version:'BASELINE-FIXTURE'},'ota/status':{state:'idle'},
  'ota/server/get':{url:'https://fixture.invalid/firmware'},
  'ota/progress':{state:'idle',progress:0},
  'ota/partitions':{running:{label:'ota_0',address:65536,size:3145728,version:'FIXTURE-A'},next:{label:'ota_1',address:3211264,size:3145728,version:'FIXTURE-B',is_bootable:true},can_rollback:true},
- 'cert/status':{has_private_key:false,has_certificate:false,has_ca_chain:false,validity:'missing',https:{running:false,port:443}},
  'hosts/list':{hosts:[]},
  'temp/status':{temperature_c:42,valid:true,source:'variable'},
  'temp/bind':{bound_variables:[{name:'fixture.value',weight:1,value:42,valid:true}]},
  'fan/config':{curve:[{temp:30,duty:20},{temp:60,duty:70}],hysteresis:2,min_interval:1000,min_duty:20,max_duty:100},
  'led/color_correction/get':{enabled:true,white_point:{red_scale:1,green_scale:1,blue_scale:1},gamma:{gamma:2.2}},
  'config/get':{value:1},
- 'config/pack/export_cert':{fingerprint:'SHA256:fixture-only',cn:'fixture.invalid',certificate:'LOCAL FIXTURE — NOT A USABLE CERTIFICATE'},
- 'config/pack/list':{files:[{name:'fixture.tscfg',size:1024,signer:'fixture-only',is_official:false,valid:true}]},
 };
 network.ethernet={...network.eth,status:'connected'};
 network.wifi_sta=network.wifi;network.wifi_ap=network.ap;
@@ -93,16 +90,12 @@ http.createServer((req,res)=>{
   if(log)fs.appendFileSync(log,JSON.stringify({time:Date.now(),method:req.method,path:url.pathname,query:url.search,body})+'\n');
   if(url.pathname.startsWith('/api/')){
    const endpoint=url.pathname.replace('/api/v1/','');
+   if(endpoint==='security/lock'||endpoint==='security/https'){
+    res.setHeader('Content-Type','application/json');
+    res.end(JSON.stringify({code:0,data:endpoint==='security/lock'?{locked:false}:{enabled:false,source:'self'}}));return;
+   }
    res.setHeader('Content-Type','application/json');
    if(/macos27_fixture=(populated|provisioned)/.test(req.headers.cookie||'') && populated[endpoint]){res.end(JSON.stringify({code:0,data:populated[endpoint]}));return;}
-   if(req.headers.cookie?.includes('macos27_fixture=provisioned')){
-    const provisioned={'cert/status':{has_private_key:true,has_certificate:true,has_ca_chain:true,validity:'valid',https:{running:true,port:443},cert_info:{subject_cn:'fixture.invalid',issuer_cn:'Fixture CA',validity:'valid'}},'cert/get_certificate':{cert_pem:'FIXTURE ONLY — not a usable certificate'},'config/pack/info':{can_export:true,device_type:'Developer',cert_cn:'fixture.invalid',pack_version:1}};
-    if(provisioned[endpoint]){res.end(JSON.stringify({code:0,data:provisioned[endpoint]}));return;}
-   }
-   if(['automation/sources/import','automation/rules/import','automation/actions/import','ssh/commands/import','ssh/hosts/import'].includes(endpoint)){
-    const input=JSON.parse(body||'{}');
-    if(input.preview===true){const valid=!String(input.tscfg).includes('INVALID');res.end(JSON.stringify({code:0,message:valid?'Synthetic preview only':'Synthetic invalid signature',data:{valid,id:'fixture-import',signer:'LOCAL SYNTHETIC SIGNER',official:false,exists:true,note:'UI branch fixture only; no cryptographic verification'}}));return;}
-   }
    if(endpoint==='auth/status'){const token=JSON.parse(body||'{}').token||'';const role=token.endsWith('admin')?'admin':'root';res.end(JSON.stringify({code:0,data:{valid:true,username:role,level:role,password_changed:true}}));return;}
    if(endpoint==='auth/login'){const input=JSON.parse(body||'{}');res.end(JSON.stringify({code:0,data:{token:'local-fixture-'+(input.username==='root'?'root':'admin'),username:input.username,level:input.username==='root'?'root':'admin',password_changed:true,expires_in:86400}}));return;}
    if(endpoint==='auth/logout'){res.end(JSON.stringify({success:true}));return;}

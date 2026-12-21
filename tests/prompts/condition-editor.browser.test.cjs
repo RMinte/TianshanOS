@@ -154,16 +154,6 @@ test('one escape implementation preserves text and attribute values without doub
   assert.equal((fs.readFileSync(path.join(root,'js/app.js'),'utf8').match(/^function escapeHtml\(/gm)||[]).length,1);
  }finally{await f.context.close();}
 });
-for(const [kind,show,run]of [['source','showExportSourceModal','doExportSource'],['rule','showExportRuleModal','doExportRule'],['action','showExportActionModal','doExportAction'],['ssh-cmd','showExportSshCommandModal','doExportSshCommandFromModal'],['ssh-host','showExportSshHostModal','doExportSshHostFromModal']])test(`${kind}: export button passes quoted IDs as data rather than JavaScript source`,async()=>{
- const f=await fixture();try{
-  const id='id"\'&<>';
-  const returned=await f.page.evaluate(({id,show,run,kind})=>{
-   let received;window[run]=value=>received=value;
-   window[show](id);document.getElementById('export-'+kind+'-btn').click();return received;
-  },{id,show,run,kind});
-  assert.equal(returned,id);
- }finally{await f.context.close();}
-});
 test('inline action conditions remain unchanged even though they are read-only',async()=>{
  const r=rule(1,3);delete r.actions[0].template_id;const f=await fixture(r);
  try{

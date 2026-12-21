@@ -56,7 +56,9 @@ async function open(language, respond = () => undefined, {viewport, hasTouch = f
                 }
                 const out = respond(call);
                 if (out === DROP) { req.socket.destroy(); return; }
-                send(out ?? {code: 0, data: {}});
+                const fallback = call.endpoint === 'security/lock' ? {locked:false} :
+                    call.endpoint === 'security/https' ? {enabled:false,source:'self'} : {};
+                send(out ?? {code: 0, data: fallback});
             });
             return;
         }

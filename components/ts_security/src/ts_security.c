@@ -10,7 +10,6 @@
 #include "ts_crypto.h"
 #include "ts_ssh_hosts_config.h"
 #include "ts_ssh_commands_config.h"
-#include "ts_core.h"  /* TS_MALLOC_PSRAM */
 #include "ts_log.h"
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -32,7 +31,6 @@ typedef struct {
     uint8_t token_data[16];
 } session_slot_t;
 
-static nvs_handle_t s_nvs;
 static nvs_handle_t s_keys_nvs;
 static session_slot_t s_sessions[MAX_SESSIONS];
 static bool s_initialized = false;
@@ -61,16 +59,10 @@ esp_err_t ts_security_init(void)
         if (!s_session_gate) return ESP_ERR_NO_MEM;
     }
     
-    esp_err_t ret = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &s_nvs);
-    if (ret != ESP_OK) {
-        TS_LOGE(TAG, "Failed to open NVS namespace");
-        return ret;
-    }
-    
-    ret = nvs_open_from_partition(TS_CONFIG_KEYS_PARTITION, NVS_NAMESPACE, NVS_READWRITE, &s_keys_nvs);
-    if (ret != ESP_OK) { nvs_close(s_nvs); return ret; }
+    esp_err_t ret = nvs_open_from_partition(TS_CONFIG_KEYS_PARTITION, NVS_NAMESPACE, NVS_READWRITE, &s_keys_nvs);
+    if (ret != ESP_OK) return ret;
 
-    if (!session_lock()) { nvs_close(s_nvs); nvs_close(s_keys_nvs); return ESP_ERR_INVALID_STATE; }
+    if (!session_lock()) { nvs_close(s_keys_nvs); return ESP_ERR_INVALID_STATE; }
     memset(s_sessions, 0, sizeof(s_sessions));
     session_unlock();
     
@@ -101,7 +93,6 @@ esp_err_t ts_security_deinit(void)
 {
     if (!s_initialized) return ESP_OK;
     
-    nvs_close(s_nvs);
     nvs_close(s_keys_nvs);
     s_initialized = false;
     return ESP_OK;
@@ -112,33 +103,6 @@ esp_err_t ts_security_random(void *buf, size_t len)
     if (!buf) return ESP_ERR_INVALID_ARG;
     esp_fill_random(buf, len);
     return ESP_OK;
-}
-
-esp_err_t ts_security_generate_key(const char *name, ts_key_type_t type)
-{
-    if (!name) return ESP_ERR_INVALID_ARG;
-    
-    size_t key_len;
-    switch (type) {
-        case TS_KEY_TYPE_AES128: key_len = 16; break;
-        case TS_KEY_TYPE_AES256: key_len = 32; break;
-        default:
-            TS_LOGW(TAG, "Key type %d not yet implemented", type);
-            return ESP_ERR_NOT_SUPPORTED;
-    }
-    
-    uint8_t *key = TS_MALLOC_PSRAM(key_len);
-    if (!key) return ESP_ERR_NO_MEM;
-    
-    ts_security_random(key, key_len);
-    
-    esp_err_t ret = ts_security_store_key(name, key, key_len);
-    
-    // Clear key from memory
-    memset(key, 0, key_len);
-    free(key);
-    
-    return ret;
 }
 
 esp_err_t ts_security_load_key(const char *name, void *key, size_t *key_len)
@@ -161,46 +125,6 @@ esp_err_t ts_security_store_key(const char *name, const void *key, size_t key_le
     esp_err_t ret = nvs_set_blob(s_keys_nvs, nvs_key, key, key_len);
     if (ret == ESP_OK) {
         ret = nvs_commit(s_keys_nvs);
-    }
-    return ret;
-}
-
-esp_err_t ts_security_delete_key(const char *name)
-{
-    if (!name) return ESP_ERR_INVALID_ARG;
-    
-    char nvs_key[32];
-    snprintf(nvs_key, sizeof(nvs_key), "key_%s", name);
-    
-    esp_err_t ret = nvs_erase_key(s_keys_nvs, nvs_key);
-    if (ret == ESP_OK) {
-        ret = nvs_commit(s_keys_nvs);
-    }
-    return ret;
-}
-
-esp_err_t ts_security_load_cert(const char *name, ts_cert_type_t type,
-                                 void *cert, size_t *cert_len)
-{
-    if (!name || !cert || !cert_len) return ESP_ERR_INVALID_ARG;
-    
-    char nvs_key[32];
-    snprintf(nvs_key, sizeof(nvs_key), "cert_%s", name);
-    
-    return nvs_get_blob(s_nvs, nvs_key, cert, cert_len);
-}
-
-esp_err_t ts_security_store_cert(const char *name, ts_cert_type_t type,
-                                  const void *cert, size_t cert_len)
-{
-    if (!name || !cert) return ESP_ERR_INVALID_ARG;
-    
-    char nvs_key[32];
-    snprintf(nvs_key, sizeof(nvs_key), "cert_%s", name);
-    
-    esp_err_t ret = nvs_set_blob(s_nvs, nvs_key, cert, cert_len);
-    if (ret == ESP_OK) {
-        nvs_commit(s_nvs);
     }
     return ret;
 }
@@ -377,6 +301,14 @@ static esp_err_t ts_security_validate_token_locked(const char *token, uint32_t *
 }
 
 /* Public entry points serialize every access to the shared session slots. */
+esp_err_t ts_security_destroy_all_sessions(void)
+{
+    if (!session_lock()) return ESP_ERR_INVALID_STATE;
+    memset(s_sessions, 0, sizeof(s_sessions));
+    session_unlock();
+    return ESP_OK;
+}
+
 void ts_security_destroy_sessions_by_client(const char *client_id)
 {
     if (!session_lock()) return;

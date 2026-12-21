@@ -8,7 +8,7 @@ extern "C" {
 typedef enum { TS_AUTO_CONFIG_SD, TS_AUTO_CONFIG_INTERNAL } ts_auto_config_source_t;
 typedef struct ts_auto_config_view ts_auto_config_view_t;
 typedef struct {
-    bool loaded, enabled, paused, uncertain;
+    bool loaded, enabled, paused, uncertain, maintenance_locked;
     bool configured, sd_available, internal_exists, internal_valid;
     bool comparison_known, backup_matches, awaiting_sd_choice;
     uint32_t internal_saved_at;
@@ -24,7 +24,7 @@ typedef enum {
     TS_AUTO_RESTORE_INTERNAL
 } ts_auto_config_operation_t;
 
-/* After PKI, SDK variables and empty managers are ready. */
+/* After SDK variables and empty managers are ready. */
 esp_err_t ts_auto_config_startup(ts_auto_config_error_t *error);
 /* Explicit check: inspect the driver once, mount once if needed, and retain
  * internal mode when a card reappears. Periodic status reads do no I/O. */
@@ -38,7 +38,7 @@ esp_err_t ts_auto_config_preview(ts_auto_config_operation_t operation,cJSON **pr
 esp_err_t ts_auto_config_apply(ts_auto_config_operation_t operation,const char *active_version,
                                const char *target_version,ts_auto_config_error_t *error);
 
-/* Boot orchestration calls open after storage, PKI, and the empty managers are
+/* Boot orchestration calls open after storage and the empty managers are
  * ready. Legacy conversion runs before this call, never inside ordinary CRUD. */
 esp_err_t ts_auto_config_open(ts_auto_config_source_t source, ts_auto_config_error_t *error);
 /* One-time migration/import: prepare every runtime view before saving and
@@ -47,6 +47,7 @@ esp_err_t ts_auto_config_install(ts_auto_config_source_t source, const cJSON *js
                                 ts_auto_config_error_t *error);
 void ts_auto_config_close(void);
 void ts_auto_config_status(ts_auto_config_status_t *out);
+bool ts_auto_config_matches_revision(const char version[33],uint32_t revision);
 
 /* Immutable snapshots may outlive publication and permit nested lookups. */
 const ts_auto_config_view_t *ts_auto_config_acquire(void);
@@ -70,10 +71,6 @@ esp_err_t ts_auto_config_edit_begin(const char *active_version, ts_auto_config_e
 void ts_auto_config_edit_end(void);
 esp_err_t ts_auto_config_set(ts_auto_config_kind_t kind, const cJSON *value,
                              const char *active_version, ts_auto_config_error_t *error);
-/* Only the verified package importer attaches provenance. It is not reused to
- * bypass signature verification on a later import. */
-esp_err_t ts_auto_config_set_rule_from_pack(const cJSON *value, const cJSON *package,
-                                            const char *active_version, ts_auto_config_error_t *error);
 esp_err_t ts_auto_config_replace_collection(ts_auto_config_kind_t kind, const cJSON *array,
                                             const char *active_version, ts_auto_config_error_t *error);
 /* Consumes the verified import candidate on every path. A command and its host

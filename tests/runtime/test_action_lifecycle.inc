@@ -3,6 +3,110 @@ static void lifecycle_seed(void)
     cJSON *json=mode_seed();assert(ts_auto_config_install(TS_AUTO_CONFIG_SD,json,NULL)==ESP_OK);cJSON_Delete(json);
     assert(ts_auto_config_enable(true,NULL,NULL)==ESP_OK);
 }
+static void lock_during_pulse(void) {maintenance_locked=true;delay_hook=NULL;}
+
+static void assert_locked_edit(ts_api_handler_t handler,const char *json)
+{
+    ts_auto_config_status_t before=status();
+    cJSON *params=cJSON_Parse(json);
+    assert(params && cJSON_AddStringToObject(params,"active_version",before.active_version));
+    ts_api_result_t result={0};
+    assert(handler(params,&result)==ESP_OK && result.code!=TS_API_OK);
+    assert(!strcmp(result.message,"no_permission"));
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(result.data,"saved")));
+    assert(!strcmp(before.active_version,status().active_version));
+    ts_api_result_free(&result);cJSON_Delete(params);
+}
+
+static void maintenance_action_cases(void)
+{
+    lifecycle_seed();
+    s_ctx->stats_mutex=xSemaphoreCreateMutex();
+    maintenance_locked=true;
+    for(unsigned i=0;i<2;++i){
+        ts_auto_action_gpio_t pin={.pin=i?48:8};
+        cJSON *params=cJSON_CreateObject();cJSON_AddNumberToObject(params,"pin",pin.pin);
+        ts_api_result_t api={0};ts_action_result_t action={0};
+        assert(api_automation_test_gpio(params,&api)==ESP_ERR_NOT_ALLOWED && api.code==TS_API_ERR_NO_PERMISSION);
+        assert(ts_action_exec_gpio(&pin,&action)==ESP_ERR_NOT_ALLOWED && action.status==TS_ACTION_STATUS_FAILED);
+        assert(!pin_configs && !pin_writes);
+        ts_api_result_free(&api);cJSON_Delete(params);
+    }
+    const int invalid[]={-1,22,23,24,25,GPIO_NUM_MAX,63,64,255};
+    for (unsigned n=0;n<sizeof(invalid)/sizeof(invalid[0]);++n) {
+        assert(ts_gpio_drive_output(invalid[n],1,true)==ESP_ERR_INVALID_ARG);
+        assert(ts_gpio_drive_output(invalid[n],0,false)==ESP_ERR_INVALID_ARG);
+    }
+    ts_auto_action_gpio_t legacy={.pin=255,.pulse_ms=10};
+    ts_action_result_t rejected={0};
+    assert(ts_action_exec_gpio(&legacy,&rejected)==ESP_ERR_INVALID_ARG);
+    assert(rejected.status==TS_ACTION_STATUS_FAILED && !pin_configs && !pin_writes);
+    assert(ts_gpio_drive_output(8,0,false)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_gpio_drive_output(48,1,true)==ESP_ERR_NOT_ALLOWED);
+    assert(!pin_configs && !pin_writes);
+    ts_action_result_t result={0};
+    ts_auto_action_gpio_t pin={.pin=10};
+    assert(ts_action_exec_gpio(&pin,&result)==ESP_OK && pin_writes==1);
+    maintenance_locked=false;
+    pin.pin=8;pin.pulse_ms=5;
+    assert(ts_action_exec_gpio(&pin,&result)==ESP_ERR_NOT_ALLOWED && pin_writes==1);
+    assert(ts_gpio_drive_output(48,1,true)==ESP_ERR_NOT_ALLOWED && pin_writes==1);
+    pin.pin=10;delay_hook=lock_during_pulse;
+    assert(ts_action_exec_gpio(&pin,&result)==ESP_OK && pin_writes==3);
+    assert(maintenance_locked);
+    maintenance_locked=false;
+    vSemaphoreDelete(s_ctx->stats_mutex);s_ctx->stats_mutex=NULL;
+    puts("PASS mux protection: test API, action, pulse lock transition, other GPIO and unlock");
+
+    const char *saved="{\"id\":\"action\",\"name\":\"Saved\",\"type\":\"cli\",\"cli\":{\"command\":\"ssh --host host --user user --keyid fixture --test\"}}";
+    const char *updated="{\"id\":\"action\",\"name\":\"Edited\",\"type\":\"cli\",\"cli\":{\"command\":\"ssh --host host --user user --keyid fixture --test\"}}";
+    const char *local="{\"id\":\"local\",\"name\":\"Local\",\"type\":\"cli\",\"cli\":{\"command\":\"led status\"}}";
+    const char *remote="{\"id\":\"local\",\"name\":\"Remote\",\"type\":\"cli\",\"cli\":{\"command\":\"  ssh --host host --user user --keyid fixture --test\"}}";
+    const char *rule="{\"id\":\"auto\",\"name\":\"Saved rule\",\"enabled\":true,\"allow_manual_trigger\":true,"
+        "\"conditions\":[{\"variable\":\"mode_value\",\"value\":1}],\"actions\":[{\"template_id\":\"action\"}]}";
+    const char *inline_rule="{\"id\":\"inline\",\"name\":\"Inline\",\"enabled\":true,"
+        "\"conditions\":[{\"variable\":\"mode_value\",\"value\":1}],\"actions\":[{\"type\":\"cli\",\"command\":\"ssh --host host --user user --keyid fixture --exec \\\"read status\\\"\"}]}";
+    assert(write_object(TS_AUTO_CONFIG_ACTION,saved,NULL,NULL)==ESP_OK);
+    assert(write_object(TS_AUTO_CONFIG_RULE,rule,NULL,NULL)==ESP_OK);
+    maintenance_locked=true;
+    ts_auto_config_error_t error={0};
+    assert(write_object(TS_AUTO_CONFIG_ACTION,remote,NULL,&error)==ESP_ERR_NOT_ALLOWED && !strcmp(error.reason,"no_permission"));
+    assert_locked_edit(api_automation_actions_add,remote);
+    assert_locked_edit(api_automation_rules_add,inline_rule);
+    assert_locked_edit(api_automation_rules_update,
+        "{\"id\":\"manual\",\"name\":\"Manual\",\"manual_trigger\":true,\"allow_manual_trigger\":true,"
+        "\"actions\":[{\"type\":\"cli\",\"command\":\"ssh --host host --user user --keyid fixture --test\"}]}");
+    assert_locked_edit(api_automation_actions_add,local);
+    assert_locked_edit(api_automation_variables_set,"{\"name\":\"manual\",\"value\":5}");
+    assert_locked_edit(api_automation_sources_add,"{\"id\":\"demo\",\"type\":\"rest\"}");
+    ts_auto_config_status_t prior=status();
+    assert(ts_auto_config_enable(false,prior.active_version,&error)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_auto_config_delete(TS_AUTO_CONFIG_ACTION,"action",TS_AUTO_DELETE_FORCE,NULL,true,prior.active_version,NULL,&error)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_auto_config_backup(prior.active_version,&error)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_auto_config_reload(&error)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_auto_config_import(mode_seed(),prior.active_version,&error)==ESP_ERR_NOT_ALLOWED);
+    assert(ts_auto_config_apply(TS_AUTO_RESTORE_INTERNAL,prior.active_version,NULL,&error)==ESP_ERR_NOT_ALLOWED);
+    assert(!status().paused && !strcmp(prior.active_version,status().active_version));
+    assert_locked_edit(api_automation_actions_update,remote);
+    assert_locked_edit(api_automation_actions_update,updated);
+    assert_locked_edit(api_automation_actions_update,
+        "{\"id\":\"action\",\"name\":\"Replaced\",\"type\":\"cli\",\"cli\":{\"command\":\"led status\"}}");
+
+    exercise_actions=true;
+    bool fired=false;
+    unsigned runs=scheduled_calls;
+    assert(ts_rule_evaluate("auto",&fired)==ESP_OK && fired && scheduled_calls==runs+1);
+    assert(ts_rule_trigger("auto")==ESP_OK && scheduled_calls==runs+2);
+    maintenance_locked=false;
+    assert(ts_rule_trigger("auto")==ESP_OK && scheduled_calls==runs+3);
+    assert(write_object(TS_AUTO_CONFIG_ACTION,updated,NULL,NULL)==ESP_OK);
+    assert(write_object(TS_AUTO_CONFIG_RULE,inline_rule,NULL,NULL)==ESP_OK);
+    maintenance_locked=true;
+    assert(ts_rule_evaluate("inline",&fired)==ESP_OK && fired && scheduled_calls==runs+4);
+    maintenance_locked=false;exercise_actions=false;
+    lifecycle_seed();
+    puts("PASS saved CLI: automatic and allowed manual SSH, inline and template, locked create/edit and unlock");
+}
 static ts_auto_action_t frozen_rule(void)
 {
     ts_auto_action_t action={0};ts_auto_rule_t rule;

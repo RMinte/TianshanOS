@@ -1,4 +1,4 @@
-"""Serialize production configuration replies, engine/trigger refusals and action/proxy/package failures.
+"""Serialize production configuration replies, engine/trigger refusals and action/proxy failures.
 
 The shared configuration reply consumes controlled owner outcomes; actual owner decisions,
 file commits and object APIs are checked by run_config_storage.sh. Trigger execution and
@@ -39,7 +39,6 @@ code = r'''
 #include "ts_automation.h"
 #include "ts_action_manager.h"
 #include "ts_source_manager.h"
-#include "ts_config_pack.h"
 #include "ts_automation_config.h"
 #include "ts_api_auto_config.h"
 #define ESP_LOGI(...) ((void)0)
@@ -55,6 +54,8 @@ static esp_err_t mock_ret = ESP_OK;
 static const char *mock_reason;
 esp_err_t ts_rule_trigger_versioned(const char *id,const char *version,ts_rule_reject_t *why,const char **reason)
 {assert(!strcmp(id,"night-off")&&!strcmp(version,"00000000000000000000000000000001"));if(why)*why=mock_why;if(reason)*reason=mock_reason;return mock_ret;}
+static bool engine_locked;
+#define ts_maintenance_locked() engine_locked
 static esp_err_t mock_engine=ESP_OK;
 static ts_auto_config_status_t mock_config;
 static const char *mock_reload_reason;
@@ -68,18 +69,11 @@ esp_err_t ts_automation_get_status(ts_automation_status_t *s) {memset(s,0,sizeof
 '''
 for name in ['ts_api_result_free', 'ts_api_result_ok', 'ts_api_result_error', 'ts_api_result_reason']:
     code += extract('components/ts_api/src/ts_api.c', name)
-code += extract('components/ts_api/src/ts_api_pack.h', 'pack_failure')
 for name in ['config_reply_buffer','ts_api_auto_reply_prepare','config_reply_string','ts_api_auto_reply_finish']:
     code += extract('components/ts_api/src/ts_api_auto_config.c', name)
-for name in ['proxy_http_error', 'automation_state', 'engine_refusal_token', 'api_automation_start', 'api_automation_stop', 'api_automation_pause',
+for name in ['proxy_http_error', 'automation_state', 'engine_refusal_token', 'manual_engine_locked', 'api_automation_start', 'api_automation_stop', 'api_automation_pause',
              'api_automation_reload', 'action_execute_failure', 'trigger_reject_token', 'trigger_reject_code', 'api_automation_rules_trigger']:
     code += extract('components/ts_api/src/ts_api_automation.c', name)
-pack_source = Path('components/ts_config_pack/src/ts_config_pack.c').read_text()
-table = re.search(r'static const char \*s_error_messages\[\] = \{.*?\n\};\n', pack_source, re.S)
-assert table
-code += table.group(0)
-for name in ['ts_config_pack_strerror', 'ts_config_pack_reason']:
-    code += extract('components/ts_config_pack/src/ts_config_pack.c', name)
 web_source = Path('components/ts_webui/src/ts_webui_api.c').read_text()
 start = web_source.index('    if (ret == ESP_OK || result.code == TS_API_OK) {')
 end = web_source.index('\n}\n\nstatic esp_err_t login_handler', start)
@@ -150,6 +144,13 @@ static void engine(esp_err_t (*handler)(const cJSON *,ts_api_result_t *),esp_err
     sent_with_detail(r,capture,code,message,detail);
 }
 int main(void) {
+    engine_locked=true;
+    ts_api_result_t locked={0};
+    assert(api_automation_stop(NULL,&locked)==ESP_OK && locked.code==TS_API_ERR_NO_PERMISSION);
+    ts_api_result_free(&locked);
+    assert(api_automation_pause(NULL,&locked)==ESP_OK && locked.code==TS_API_ERR_NO_PERMISSION);
+    ts_api_result_free(&locked);
+    engine_locked=false;
     mock_config=(ts_auto_config_status_t){.loaded=true,.configured=true,.enabled=true,.sd_available=true,.source=TS_AUTO_CONFIG_SD};
     strcpy(mock_config.active_version,"00000000000000000000000000000001");
     /* the engine's own buttons: start / stop / pause / reload say exactly why they were refused */
@@ -187,21 +188,6 @@ int main(void) {
     {char body[400];memset(body,'x',sizeof body);body[399]=0;ts_api_result_t r={0};proxy_http_error(&r,500,body);
      cJSON *d=cJSON_GetObjectItem(r.data,"data");(void)d;assert(strlen(cJSON_GetObjectItem(r.data,"detail")->valuestring)==160&&cJSON_GetObjectItem(r.data,"status")->valueint==500);ts_api_result_free(&r);}
     {ts_api_result_t r={0};proxy_http_error(&r,404,NULL);assert(cJSON_GetObjectItem(r.data,"status")->valueint==404&&!cJSON_GetObjectItem(r.data,"detail"));ts_api_result_free(&r);}
-    {ts_api_result_t r={0};pack_failure(&r,TS_CONFIG_PACK_ERR_UNSUPPORTED);sent_with_detail(r,"wire-pack-unsupported.json",TS_API_ERR_NOT_SUPPORTED,"pack_apply_unsupported","Generic configuration pack application is not supported");}
-    /* config packs: every result has a reason token of its own, the library's English text goes to the details */
-    {ts_api_result_t r={0};pack_failure(&r,TS_CONFIG_PACK_ERR_RECIPIENT);sent_with_detail(r,"wire-pack-wrong-device.json",TS_API_ERR_INVALID_ARG,"pack_wrong_device","Not intended for this device");}
-    {ts_api_result_t r={0};pack_failure(&r,TS_CONFIG_PACK_ERR_SIGNATURE);sent_with_detail(r,"wire-pack-signature.json",TS_API_ERR_INVALID_ARG,"pack_signature_invalid","Signature verification failed");}
-    {ts_api_result_t r={0};pack_failure(&r,TS_CONFIG_PACK_ERR_PARSE);sent_with_detail(r,"wire-pack-parse.json",TS_API_ERR_INVALID_ARG,"pack_parse_failed","JSON parse error");}
-    {ts_api_result_t r={0};pack_failure(&r,TS_CONFIG_PACK_ERR_PERMISSION);sent_with_detail(r,"wire-pack-not-allowed.json",TS_API_ERR_NO_PERMISSION,"pack_not_allowed","Permission denied (not a developer device)");}
-    {ts_api_result_t r={0};pack_failure(&r,TS_CONFIG_PACK_ERR_NO_MEM);assert(r.code==TS_API_ERR_NO_MEM&&!strcmp(r.message,"no_memory"));ts_api_result_free(&r);}
-    {ts_api_result_t r={0};pack_failure(&r,TS_CONFIG_PACK_ERR_IO);assert(r.code==TS_API_ERR_INTERNAL&&!strcmp(r.message,"pack_io_failed"));ts_api_result_free(&r);}
-    for(int pr=TS_CONFIG_PACK_ERR_PARSE;pr<=TS_CONFIG_PACK_ERR_NOT_INIT;pr++) {
-        const char *token=ts_config_pack_reason((ts_config_pack_result_t)pr);
-        assert(token&&token[0]&&strcmp(token,"pack_verify_failed"));    /* every real failure has its own token */
-        for(const char *c=token;*c;c++) assert((*c>='a'&&*c<='z')||(*c>='0'&&*c<='9')||*c=='_');
-    }
-    assert(!strcmp(ts_config_pack_reason(TS_CONFIG_PACK_OK),"ok"));
-    assert(!strcmp(ts_config_pack_reason((ts_config_pack_result_t)99),"pack_verify_failed"));
     /* every refusal state of the engine has a token, and the token depends only on the state and on start / pause */
     assert(!strcmp(engine_refusal_token(TS_AUTO_STATE_PAUSED,false),"engine_paused")&&!strcmp(engine_refusal_token(TS_AUTO_STATE_PAUSED,true),"engine_paused"));
     assert(!strcmp(engine_refusal_token(TS_AUTO_STATE_RUNNING,true),"engine_unavailable"));   /* running but stopping */
@@ -242,11 +228,11 @@ int main(void) {
     }
     assert(trigger_reject_token(TS_RULE_REJECT_NONE)==NULL);
     free(http_body);
-    puts("PASS production shared configuration replies and current trigger/engine/action/proxy/package failures through the HTTP response chain");
+    puts("PASS production shared configuration replies and current trigger/engine/action/proxy failures through the HTTP response chain");
 }
 '''
 includes = ['tests/runtime/stubs', 'tests/certificate/stubs', 'components/ts_automation/include', 'components/ts_security/include',
-            'components/ts_config_pack/include', 'components/ts_api/include', 'components/ts_api/src', str(idf / 'components/json/cJSON')]
+            'components/ts_api/include', 'components/ts_api/src', str(idf / 'components/json/cJSON')]
 env = {**os.environ, 'DEVELOPER_DIR': '/Library/Developer/CommandLineTools', 'WIRE_DIR': str(wire_dir)}
 for stale in wire_dir.glob('*.json'):
     stale.unlink()

@@ -199,6 +199,7 @@ static int esp_console_run(const char *line,int *result);
     console = Path('components/ts_console/src/ts_console.c').read_text()
     console = console[:console.index('esp_err_t ts_console_exec(')] + body('components/ts_console/src/ts_console.c', 'ts_console_exec')
     code = prelude + re.sub(r'^#include[^\n]*\n', '', console, flags=re.M)
+    code += '\n' + body('components/ts_console/src/ts_console.c','ts_console_local_secret')
     code += '\n#undef TAG\n#include "ts_service.h"\n' + service_source()
     code += r'''
 static ts_service_handle_t console_service;
@@ -207,7 +208,14 @@ static int register_one(const char *name) {ts_console_cmd_t c={.command=name,.fu
 int ts_console_register_builtin_cmds(void) {assert(register_one("help")==ESP_OK);return register_one("version");}
 static int ts_cmd_register_all(void) {return register_one("service");}
 static int esp_console_run(const char *line,int *result) {
+    assert(!!ts_console_current_context()==!strcmp(line,"fixture-remote"));
     snprintf(last_command,sizeof(last_command),"%s",line);*result=0;++commands;
+    if(!strcmp(line,"prompt") || !strcmp(line,"empty")) {
+        char secret[65];
+        bool entered=ts_console_local_secret(secret,sizeof(secret));
+        if(!strcmp(line,"empty"))assert(!entered);
+        else assert(entered && !strcmp(secret,"fixture-input"));
+    }
     if(!strcmp(line,"self-stop"))assert(ts_service_stop(console_service)==ESP_OK);
     else if(!strcmp(line,"self-restart"))assert(ts_service_restart(console_service)==ESP_OK);
     else if(!strcmp(line,"long")){xSemaphoreGive(command_entered);assert(xSemaphoreTake(command_release,portMAX_DELAY));}
@@ -254,12 +262,36 @@ int main(void) {
     ts_service_def_t definition={.name="console",.capabilities=TS_SERVICE_CAP_RESTARTABLE,.init=console_service_init,.start=console_service_start,.stop=console_service_stop};
     assert(ts_service_register(&definition,&console_service)==ESP_OK);assert(ts_service_start(console_service)==ESP_OK);
     command("help\r");assert(!strcmp(last_command,"help"));int count=ts_console_get_cmd_count();assert(count==3);
+    ts_console_exec_context_t remote={.remote=true};
+    assert(ts_console_exec_with_context("fixture-remote",NULL,&remote)==ESP_OK);
+    assert(ts_console_exec("fixture-local",NULL)==ESP_OK);
+    char buf[65];assert(!ts_console_local_secret(buf,sizeof(buf)));
+    // A single logical line ending must survive the change of input mode.
+    FILE *capture=tmpfile();assert(capture);
+    fflush(stdout);int saved_out=dup(STDOUT_FILENO);assert(saved_out>=0);
+    assert(dup2(fileno(capture),STDOUT_FILENO)>=0);
+    const char *eol[]={"\r\n","\r","\n"};
+    int initial=commands;
+    for(int i=0;i<3;i++){
+        char sequence[96];
+        snprintf(sequence,sizeof(sequence),"prompt%sfixture-input%s",eol[i],eol[i]);
+        command(sequence);
+        snprintf(sequence,sizeof(sequence),"empty%s%s",eol[i],eol[i]);
+        command(sequence);
+        command("help\n");assert(!strcmp(last_command,"help"));
+    }
+    assert(commands==initial+9);
+    fflush(stdout);assert(dup2(saved_out,STDOUT_FILENO)>=0);close(saved_out);
+    rewind(capture);char echoed[512]={0};
+    assert(fread(echoed,1,sizeof(echoed)-1,capture)>0);fclose(capture);
+    assert(strstr(echoed,"prompt") && !strstr(echoed,"fixture-input"));
+    puts("PASS local command and hidden input: CRLF/CR/LF, empty line, no echo or extra command");
     for(int i=0;i<3;i++){assert(ts_service_restart(console_service)==ESP_OK);command("version\n");}
     assert(console_sdk_initializations==1&&registrations==3&&driver_installs==1&&ts_console_get_cmd_count()==count);
     int used=consumed;feed("he");WAIT_UNTIL(consumed>=used+2);int reads=uart_reads;WAIT_UNTIL(uart_reads>=reads+2);
     assert(ts_service_restart(console_service)==ESP_OK);command("help\n");assert(!strcmp(last_command,"help"));
     used=consumed;feed("versioX");WAIT_UNTIL(consumed>=used+7);reads=uart_reads;WAIT_UNTIL(uart_reads>=reads+2);command("\b n\b\bn\r\n");assert(!strcmp(last_command,"version"));
-    assert(linenoiseHistorySave("history.txt")==0);FILE *history=fopen("history.txt","r");assert(history);char data[2048]={0};fread(data,1,sizeof(data)-1,history);fclose(history);assert(strstr(data,"help")&&strstr(data,"version"));
+    assert(linenoiseHistorySave("history.txt")==0);FILE *history=fopen("history.txt","r");assert(history);char data[2048]={0};fread(data,1,sizeof(data)-1,history);fclose(history);assert(strstr(data,"help")&&strstr(data,"version")&&!strstr(data,"fixture-input"));
     command("self-restart\n");command("help\n");assert(ts_console_is_running());
     command("self-stop\n");WAIT_UNTIL(!ts_console_is_running());assert(ts_service_get_state(console_service)==TS_SERVICE_STATE_STOPPED);
     /* Join the self-stopping reader before starting another test round. */

@@ -6,14 +6,11 @@
  * - Gamma 查找表（预计算提高性能）
  * - RGB ↔ HSL 转换
  * - 系统 NVS 持久化；SD 卡仅用于一次迁移及显式导入／导出
- * - TSCFG 加密配置支持
  */
 
 #include "ts_led_color_correction.h"
 #include "ts_log.h"
 #include "ts_storage.h"
-#include "ts_config_pack.h"
-#include "ts_cert.h"
 #include <errno.h>
 #include "nvs.h"
 #include "cJSON.h"
@@ -283,17 +280,10 @@ esp_err_t ts_led_cc_init(void)
         const char *legacy = NULL;
         struct stat st;
         if (ts_storage_sd_mounted()) {
-            if (stat(TS_LED_CC_SDCARD_TSCFG_PATH, &st) == 0) legacy = TS_LED_CC_SDCARD_TSCFG_PATH;
-            else if (errno != ENOENT) return ESP_FAIL;
-            else if (stat(TS_LED_CC_SDCARD_JSON_PATH, &st) == 0) legacy = TS_LED_CC_SDCARD_JSON_PATH;
+            if (stat(TS_LED_CC_SDCARD_JSON_PATH, &st) == 0) legacy = TS_LED_CC_SDCARD_JSON_PATH;
             else if (errno != ENOENT) return ESP_FAIL;
         }
         if (legacy) {
-            if (!strcmp(legacy, TS_LED_CC_SDCARD_TSCFG_PATH)) {
-                ret = ts_cert_init();
-                if (ret == ESP_OK) ret = ts_config_pack_init();
-                if (ret != ESP_OK) return ret;
-            }
             ret = read_config_file(legacy, &g_config);
         } else {
             ret = ts_led_cc_load_from_nvs();
@@ -677,39 +667,17 @@ static esp_err_t read_config_file(const char *path, ts_led_cc_config_t *out)
     /* Auto-detect if no path specified */
     if (!file_path) {
         struct stat st;
-        if (stat(TS_LED_CC_SDCARD_TSCFG_PATH, &st) == 0) {
-            file_path = TS_LED_CC_SDCARD_TSCFG_PATH;
-        } else if (stat(TS_LED_CC_SDCARD_JSON_PATH, &st) == 0) {
+        if (stat(TS_LED_CC_SDCARD_JSON_PATH, &st) == 0) {
             file_path = TS_LED_CC_SDCARD_JSON_PATH;
         } else {
             return ESP_ERR_NOT_FOUND;
         }
     }
     
-    /* Check if it's a tscfg file */
-    const char *ext = strrchr(file_path, '.');
-    bool is_tscfg = ext && strcmp(ext, ".tscfg") == 0;
-    
     char *content = NULL;
     size_t content_len = 0;
     
-    if (is_tscfg) {
-        /* Load encrypted config */
-        ts_config_pack_t *pack = NULL;
-        ts_config_pack_result_t res = ts_config_pack_load(file_path, &pack);
-        if (res != TS_CONFIG_PACK_OK) {
-            TS_LOGE(TAG, "Failed to load tscfg: %s", ts_config_pack_strerror(res));
-            return ESP_FAIL;
-        }
-        
-        content = strdup(pack->content);
-        content_len = pack->content_len;
-        ts_config_pack_free(pack);
-        
-        if (!content) {
-            return ESP_ERR_NO_MEM;
-        }
-    } else {
+    {
         /* Load plain JSON */
         struct stat st;
         if (stat(file_path, &st) != 0) {

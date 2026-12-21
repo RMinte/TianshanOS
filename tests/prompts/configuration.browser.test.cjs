@@ -3,15 +3,38 @@ const fs = require('node:fs'), path = require('node:path');
 const kit = require('./pagekit.cjs');
 const {fixture, version, named} = require('./configuration-fixture.cjs');
 kit.install();
+for (const lang of ['zh-CN','en-US']) test(lang+': locked automation displays settings without editing them', async () => {
+    const d=fixture();
+    await kit.withPage(lang,call=>call.endpoint==='automation/config/status'
+        ? {code:0,data:d.status({maintenance_locked:true})} : d.respond(call), async ({page})=>{
+        await automation(page);
+        await page.locator('#automation-config-summary').getByText(lang==='zh-CN'?'配置只读':'Read-only').waitFor({timeout:4000});
+        assert(await page.locator('#rules-list [role=switch]').first().isDisabled());
+        assert.doesNotMatch(await page.locator('#sources-list').innerText(),/Select Add|点击.*添加/);
+        assert(await page.locator('[onclick="showAddActionModal()"]').isDisabled());
+        await page.evaluate(()=>showAutomationConfig());
+        assert(await page.locator('[data-config-operation=backup]').isDisabled());
+        assert(await page.locator('[data-config-operation=check]').isEnabled());
+    });
+});
 for (const language of ['zh-CN','en-US']) test(`${language}: automation tables align columns and keep controls inside their cells`, async () => {
     const d = fixture();
     const respond = call => call.endpoint === 'automation/sources/list'
         ? {code:0,data:{...d.status(),sources:[{id:'source-with-a-long-name-for-alignment',label:'Source label',type:'rest',enabled:true,poll_interval_ms:1000}]}}
         : d.respond(call);
     await kit.withPage(language, respond, async ({page}) => {
-        for (const width of [390,1440]) {
+        for (const width of [320,390,1440]) {
             await page.setViewportSize({width,height:900});
             await automation(page);
+            const en = language === 'en-US';
+            for (const [name, checked, action] of [
+                [en ? 'Data source “Source label”' : 'Source label', 'true', 'Disable data source'],
+                [en ? 'Rule “Rule <one>”' : 'Rule <one>', 'false', 'Enable rule'],
+            ]) {
+                const control = page.getByRole('switch', {name, exact: true});
+                assert.equal(await control.getAttribute('aria-checked'), checked);
+                if (en) assert.equal(await control.getAttribute('title'), action);
+            }
             const tables = await page.evaluate(() => ['sources-list','rules-list','actions-list'].map(id => {
                 const card = document.getElementById(id), header = card.querySelector('.tr.th');
                 const left = card.getBoundingClientRect().left;
@@ -35,11 +58,6 @@ async function automation(page) {
     await page.evaluate(() => loadAutomationPage());
     await page.waitForFunction(() => configurationList('actions')?.version);
 }
-async function file(page, key) {
-    await page.locator(`#import-${key}-file`).setInputFiles({name: 'fixture.tscfg', mimeType: 'application/json', buffer: Buffer.from('{"fixture":true}')});
-    await page.locator(`#import-${key}-btn`).waitFor();
-    await page.waitForFunction(key => !document.getElementById(`import-${key}-btn`).disabled, key);
-}
 for (const lang of ['zh-CN','en-US']) {
     test(`${lang}: SD backup, card choice and preview cancellation`, async () => {
         const d = fixture();
@@ -49,7 +67,7 @@ for (const lang of ['zh-CN','en-US']) {
             await page.waitForFunction(() => automationConfigStatus?.internal_exists);
             assert.equal(d.state.calls.filter(c => c.endpoint === 'automation/config/backup').length, 1);
             const body = await page.locator('#automation-config-body').innerText();
-            assert.match(body, /SSH/);assert.match(body, lang === 'zh-CN' ? /密钥.*图片.*字体.*日志/ : /Keys.*images.*fonts.*logs/);
+            assert.match(body, /SSH/);assert.match(body, lang === 'zh-CN' ? /密钥.*图片.*字体.*日志/ : /Excludes keys, images, fonts, and logs/);
             await page.evaluate(() => closeModal('automation-config-modal'));
             d.state.source = 'internal';
             await page.evaluate(() => showAutomationConfig());
@@ -108,36 +126,6 @@ for (const lang of ['zh-CN','en-US']) {
         });
     });
 }
-for (const [key,show] of [['ssh-host','showImportSshHostModal'],['ssh-cmd','showImportSshCommandModal'],['source','showImportSourceModal'],['action','showImportActionModal'],['rule','showImportRuleModal']]) {
-    test(`${key}: import submits the verified package and configuration version`, async () => {
-        const d = fixture();d.state.source = 'internal';
-        await kit.withPage('zh-CN', d.respond, async ({page}) => {
-            await automation(page);await page.evaluate(show => window[show](), show);await file(page,key);
-            await page.locator(`#import-${key}-overwrite`).check();
-            await page.locator(`#import-${key}-btn`).click();
-            await page.waitForFunction(key => document.getElementById(`import-${key}-result`).classList.contains('success') && !document.getElementById(`import-${key}-modal`)._pack.preview,key);
-            const [preview,write] = d.state.calls.filter(c => c.endpoint.endsWith('/import'));
-            assert.equal(write.params.active_version, version(1));assert.equal(write.params.tscfg,preview.params.tscfg);
-            assert.equal(write.params[key === 'rule' ? 'credential_generation' : 'expected_credential'],7);
-            assert.equal(write.params[key === 'rule' ? 'package_digest' : 'expected_digest'],'a'.repeat(64));
-            assert.equal(write.params.overwrite,true);
-            assert.equal(await page.locator(`#import-${key}-btn`).isDisabled(),true);
-            assert.doesNotMatch(await page.locator(`#import-${key}-result`).innerText(),/重启|restart/i);
-            assert.equal(d.state.source,'internal');
-        });
-    });
-}
-test('a stale import keeps the file and never repeats the write', async () => {
-    const d=fixture();
-    await kit.withPage('en-US',d.respond,async({page})=>{
-        await automation(page);await page.evaluate(()=>showImportActionModal());await file(page,'action');++d.state.revision;
-        await page.locator('#import-action-btn').click();
-        await page.locator('#import-action-result.error').waitFor();
-        assert.equal(await page.locator('#import-action-file').evaluate(el=>el.files[0].name),'fixture.tscfg');
-        assert.equal(d.state.calls.filter(c=>c.endpoint==='automation/actions/import'&&!c.params.preview).length,1);
-        assert.equal(await page.locator('#import-action-btn').isDisabled(),true);
-    });
-});
 test('English and Chinese configuration panels fit a phone and desktop', async () => {
     const dir=path.resolve('output/playwright');fs.mkdirSync(dir,{recursive:true});
     for (const lang of ['zh-CN','en-US']) for (const width of [390,1440]) {
@@ -276,7 +264,7 @@ test('empty, loading and unavailable states retain the dashboard widget and appr
     assert.match(await grid.innerText(),lang==='zh-CN'?/配置无法读取/:/could not be read/);
     if(role==='root'){const out=path.resolve(__dirname,'../../output/playwright/reviewer');fs.mkdirSync(out,{recursive:true});await page.setViewportSize({width:390,height:900});await grid.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'unavailable-'+lang+'.png')});}
    }
-   if(role!=='root')assert.match(await grid.innerText(),lang==='zh-CN'?/管理员/:/administrator/);
+   if(role!=='root')assert.match(await grid.innerText(),lang==='zh-CN'?/有 root 权限/:/root access/);
   });
  }
 });
@@ -299,14 +287,18 @@ test('a closed deployment cannot fill or unlock a newly opened key deployment',a
   assert.equal(await page.locator('#deploy-btn').isDisabled(),false);
  });
 });
-test('deployment distinguishes a remote success from a local version conflict without replay',async()=>{
+for(const language of ['zh-CN','en-US'])for(const verified of [true,false])
+test(`${language}: deployment distinguishes a remote success from a local version conflict without replay (verified=${verified})`,async()=>{
  const d=fixture();
- await kit.withPage('zh-CN',call=>call.endpoint==='ssh/copyid'?{code:4,message:'host_registration_failed',data:{deployed:true,registered:false,verified:true,registration_error:'configuration_changed'}}:d.respond(call),async({page,calls})=>{
+ await kit.withPage(language,call=>call.endpoint==='ssh/copyid'?{code:4,message:'host_registration_failed',data:{deployed:true,registered:false,verified,registration_error:'configuration_changed'}}:d.respond(call),async({page,calls})=>{
   await page.evaluate(async()=>{await loadSecurityPage();await refreshSshHostsList();showDeployKeyModal('test-key');});
   await page.locator('#deploy-host').fill('192.0.2.8');await page.locator('#deploy-password').fill('synthetic');await page.locator('#deploy-btn').click();
   await page.locator('#deploy-result.warning').waitFor();
-  assert.match(await page.locator('#deploy-result').innerText(),/已部署/);assert.match(await page.locator('#deploy-result').innerText(),/没有保存/);
-  assert.doesNotMatch(await page.locator('#deploy-result').innerText(),/ESP_ERR|NVS|服务保护/);
+  for(const text of [await page.locator('#deploy-result').innerText(),await kit.toastText(page)]){
+   assert.match(text,language==='zh-CN'?/公钥已部署到远程主机，但未能保存连接/:/The public key was deployed, but the connection could not be saved/);
+   assert.match(text,language==='zh-CN'?/当前配置或保存位置已经改变/:/configuration|Refresh/);
+   assert.doesNotMatch(text,/连接已保存|The connection was saved|ESP_ERR|NVS|服务保护/);
+  }
   assert.equal(await page.locator('#deploy-btn').isDisabled(),true);assert.equal(await page.locator('#deploy-password').inputValue(),'');
   assert.equal(calls.filter(c=>c.endpoint==='ssh/copyid').length,1);
  });
@@ -385,7 +377,7 @@ for(const language of ['zh-CN','en-US'])test(`${language}: emergency mode explai
  await kit.withPage(language,d.respond,async({page})=>{
   await page.setViewportSize({width:390,height:900});await automation(page);
   await page.waitForFunction(()=>automationConfigStatus?.source==='internal');
-  const expected=language==='zh-CN'?/图片和字体/:/images and fonts/;
+  const expected=language==='zh-CN'?/图片和字体/:/Images and fonts/;
   assert.match(await page.locator('#automation-config-summary').innerText(),expected);
   await page.evaluate(()=>showAutomationConfig());
   assert.match(await page.locator('#automation-config-modal [role="status"]').first().innerText(),expected);
@@ -403,19 +395,19 @@ for(const language of ['zh-CN','en-US'])test(`${language}: an asynchronous templ
  });
 });
 
-for(const lang of ['zh-CN','en-US'])test(`${lang}: unloaded configuration shows the actual signer setup problem without claiming SD is in use`,async()=>{
+for(const lang of ['zh-CN','en-US'])test(`${lang}: unloaded configuration shows the actual storage error without claiming SD is in use`,async()=>{
  const f=fixture();
  await kit.withPage(lang,call=>{
-  if(call.endpoint==='automation/config/status')return {code:0,data:f.status({loaded:false,configured:false,paused:true,enabled:false,load_error:'signing_trust_unconfigured'})};
-  if(['automation/rules/list','automation/actions/list','automation/sources/list'].includes(call.endpoint))return {code:1,message:'signing_trust_unconfigured'};
+  if(call.endpoint==='automation/config/status')return {code:0,data:f.status({loaded:false,configured:false,paused:true,enabled:false,load_error:'storage_unavailable'})};
+  if(['automation/rules/list','automation/actions/list','automation/sources/list'].includes(call.endpoint))return {code:1,message:'storage_unavailable'};
   return f.respond(call);
  },async({page,errors})=>{
   await page.evaluate(()=>loadAutomationPage());
-  const wording=await page.evaluate(()=>({notLoaded:configText('notLoaded'),usingSd:configText('usingSd'),reason:t('failure.reasons.signing_trust_unconfigured.why')}));
+  const wording=await page.evaluate(()=>({notLoaded:configText('notLoaded'),usingSd:configText('usingSd'),reason:t('failure.reasons.storage_unavailable.why')}));
   assert((await page.locator('#automation-config-summary').innerText()).includes(wording.notLoaded));
   assert(!(await page.locator('#automation-config-summary').innerText()).includes(wording.usingSd));
   assert((await page.locator('#actions-list').innerText()).includes(wording.reason));
-  await page.getByRole('button',{name:lang==='zh-CN'?'配置与备份':'Configuration & backup',exact:true}).click();
+  await page.getByRole('button',{name:lang==='zh-CN'?'配置与备份':'Configuration and backup',exact:true}).click();
   await page.waitForFunction(reason=>document.getElementById('automation-config-body')?.textContent.includes(reason),wording.reason);
   assert((await page.locator('#automation-config-body').innerText()).includes(wording.reason));
   assert.equal(await page.locator('[data-config-operation="backup"]').isEnabled(),false);
@@ -430,14 +422,14 @@ test('configuration identifiers remain literal in command and host controls',asy
   call.endpoint==='key/list'?{code:0,data:{keys:[{id:key,type:'ed25519',has_pubkey:true,exportable:true}]}}:d.respond(call),async({page})=>{
   await page.evaluate(()=>loadCommandsPage());await page.locator('[data-host-id]').click();
   assert.equal(await page.evaluate(()=>selectedHostId),id);
-  await page.evaluate(()=>{window.exported=[];window.exportSshCommand=id=>window.exported.push(id);});
-  await page.locator('.command-card .act button[onclick*="exportSshCommand"]').click();
+  await page.evaluate(()=>{window.exported=[];window.editCommand=i=>window.exported.push(sshCommands[selectedHostId][i].id);});
+  await page.locator('.command-card .act button[onclick*="editCommand"]').click();
   assert.deepEqual(await page.evaluate(()=>window.exported),[cmd]);
   await page.evaluate(()=>loadSecurityPage());
-  await page.locator('#sec-ssh-trust > summary').click();
+  await page.click('#sec-ssh-lock summary');await page.click('#btn-keys-modal:enabled');
   await page.locator('#ssh-hosts-table-body .tr').waitFor();
-  await page.evaluate(()=>{window.exportedHosts=[];window.exportSshHost=id=>window.exportedHosts.push(id);});
-  await page.locator('#ssh-hosts-table-body button[onclick*="exportSshHost"]').click();
+  await page.evaluate(()=>{window.exportedHosts=[];window.editSshHost=id=>window.exportedHosts.push(id);});
+  await page.locator('#ssh-hosts-table-body button[onclick*="editSshHost"]').click();
   assert.deepEqual(await page.evaluate(()=>window.exportedHosts),[id]);
   await page.evaluate(()=>{window.exportedKeys=[];window.exportKey=id=>window.exportedKeys.push(id);});
   await page.locator('#keys-table-body button[onclick*="exportKey"]').click();
@@ -497,7 +489,7 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    });
    if(width>=1000)assert(geometry.center<=1.5,'buttons centered in unified command header');
    assert(geometry.within,'command action buttons stay within card bounds');
-   assert.equal(geometry.buttons.length,6);
+   assert.equal(geometry.buttons.length,5);
    const headingLines=await page.locator('.page-commands>.sec-h:first-child>.sec-t').evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);return r.getClientRects().length;});assert.equal(headingLines,1,'host heading remains on one line');
    assert.equal(new Set(geometry.buttons.map(x=>x.y)).size,1,'action buttons share one horizontal row');
    assert.equal(new Set(geometry.buttons.map(x=>x.h)).size,1,'action buttons share uniform height');
@@ -841,6 +833,7 @@ for (const language of ['zh-CN','en-US']) {
             const helpModal=page.locator('#fan-temp-help-modal');
             assert.equal(await helpModal.count(),1);
             assert.equal(await helpModal.getAttribute('role'),'dialog');
+            assert.match(await helpModal.locator('.fan-help-example').innerText(),/60\u00a0°C.*40\u00a0°C.*54(?:\.0)?\u00a0°C/);
             assert.equal(await helpModal.getAttribute('aria-modal'),'true');
             assert.equal(await helpModal.getAttribute('aria-labelledby'),'fan-temp-help-title');
             assert.equal(await page.locator('#fan-temp-help-title').count(),1);
@@ -888,7 +881,7 @@ for (const language of ['zh-CN','en-US']) {
                 assert.deepEqual(await page.evaluate(()=>fanConfirmedBindings),[{name:'current',weight:1}]);
                 assert.equal(await page.locator('#temp-var-bindings-container select').inputValue(),'current');
                 assert.deepEqual(await page.evaluate(()=>availableTempVars.map(v=>v.name)),['current']);
-                assert.equal(await page.locator('#fan-curve-temp-current').innerText(),'77.0°C');
+                assert.equal(await page.locator('#fan-curve-temp-current').innerText(),'77.0 °C');
                 assert.equal(await page.locator('#temp-source-hint').innerText(),'');
                 assert.equal(await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isEnabled(),true);
                 assert.equal(await page.locator('#fan-settings-save-btn').isEnabled(),true);
@@ -1186,34 +1179,6 @@ for(const language of ['zh-CN','en-US']) {
  });
 }
 
-for(const language of ['zh-CN','en-US'])test(`${language}: F48 source and action export downloads feed the original import preview and confirmation`,async()=>{
- const d=fixture(),calls=[],payloads={source:JSON.stringify({fixture:'source export bytes'}),action:JSON.stringify({fixture:'action export bytes'})};
- const respond=call=>{
-  calls.push(call);
-  if(call.endpoint==='automation/sources/list')return {code:0,data:{...d.status(),sources:[{id:'source',label:'SSH variable source',type:'variable',enabled:false,poll_interval_ms:60000}]}};
-  const kind=call.endpoint==='automation/sources/export'?'source':call.endpoint==='automation/actions/export'?'action':null;
-  if(kind)return {code:0,data:{tscfg:payloads[kind],filename:`${kind}_${call.params.id}.tscfg`}};
-  return d.respond(call);
- };
- await kit.withPage(language,respond,async({page})=>{
-  await automation(page);
-  for(const [key,collection,id,title] of [['source','sources','source','Source'],['action','actions','act','Action']]){
-   await page.locator(`#${collection}-list [onclick*="showExport${title}Modal"]`).first().click();
-   const download=page.waitForEvent('download');await page.locator(`#export-${key}-btn`).click();const artifact=await download;
-   assert.equal(artifact.suggestedFilename(),`${key}_${id}.tscfg`);const bytes=fs.readFileSync(await artifact.path());assert.equal(bytes.toString(),payloads[key]);
-   const exported=calls.find(call=>call.endpoint===`automation/${collection}/export`);assert.deepEqual(exported.params,{id});
-   await page.waitForFunction(key=>document.getElementById(`export-${key}-modal`).classList.contains('hidden'),key);
-   await page.locator(`[onclick="showImport${title}Modal()"]`).click();
-   await page.locator(`#import-${key}-file`).setInputFiles({name:artifact.suggestedFilename(),mimeType:'application/json',buffer:bytes});
-   await page.waitForFunction(key=>!document.getElementById(`import-${key}-btn`).disabled,key);
-   const previews=calls.filter(call=>call.endpoint===`automation/${collection}/import`);assert.equal(previews.length,1);assert.equal(previews[0].params.preview,true);assert.equal(previews[0].params.tscfg,payloads[key]);
-   await page.locator(`#import-${key}-overwrite`).check();await page.locator(`#import-${key}-btn`).click();
-   await page.waitForFunction(key=>document.getElementById(`import-${key}-result`).classList.contains('success'),key);
-   const writes=calls.filter(call=>call.endpoint===`automation/${collection}/import`);assert.equal(writes.length,2);assert.equal(writes[1].params.tscfg,payloads[key]);assert.equal(writes[1].params.overwrite,true);assert.equal(writes[1].params.active_version,previews[0].params.active_version);
-   await page.locator(`#import-${key}-modal .sf button`).first().click();
-  }
- });
-});
 
 const quickRulesRoute = '**/api/v1/automation/rules/list';
 function quickRules(id, revision) {

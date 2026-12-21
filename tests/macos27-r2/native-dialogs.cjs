@@ -60,18 +60,6 @@ const path = require('node:path');
       ok(name + ' 确认：发出请求', c2.length > 0, c2.join('|'));
     }
 
-    // 3. 导出指令三按钮
-    await page.evaluate(() => { window._configPackStatus = { can_export: false }; window.__exp = []; window.doExportSshCommand = (id, cert, inc) => { window.__exp.push([id, cert, inc]); }; });
-    for (const [b, want] of [['0', 0], ['alt', 1], ['1', 1]]) {
-      await page.evaluate(() => { window.__exp.length = 0; window.eval('exportSshCommand("c1")'); });
-      await page.waitForSelector('.confirm-sheet');
-      const info = await sheetInfo();
-      if (b === '0') ok('导出指令：三个按钮', info.buttons.length === 3, info.buttons.join('/'));
-      await click(b); await page.waitForTimeout(100);
-      const e = await page.evaluate(() => window.__exp);
-      ok('导出指令 ' + b, e.length === want && (b === '0' || e[0][2] === (b === '1')), JSON.stringify(e));
-    }
-
     // 4. TOFU 指纹
     await page.evaluate(() => { window._sshHostsList = [{ id: 'h', host: '10.0.0.1', port: 22, username: 'u' }]; window.__ex = 0; const o = api.call.bind(api); api.call = (n, p) => { if (n === 'ssh.exec') { window.__ex++; window.__last = p; return Promise.resolve(window.__ex === 1 ? { code: 1002, data: { fingerprint: 'SHA256:abcd' } } : { code: 0, data: {} }); } return o(n, p); }; });
     for (const b of ['0', '1']) {

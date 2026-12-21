@@ -363,11 +363,11 @@ typedef struct {
     uint32_t retry_after_ms;
 } ts_rule_start_status_t;
 bool ts_rule_start_status(const char *id,ts_rule_start_status_t *out);
-bool ts_rule_instance_current(uint32_t instance);
+bool ts_rule_instance_current(uint32_t instance, bool automatic_start);
+struct ts_ssh_run_record;
+uint32_t ts_rule_service_owner(const struct ts_ssh_run_record *run);
+void ts_rule_confirm_service_stop(uint32_t instance);
 void ts_rule_edit_end(void);
-esp_err_t ts_rule_import_pack(const char *bytes, size_t length, bool preview, bool overwrite,
-    uint32_t expected_revision, uint32_t expected_generation, uint32_t expected_credential,
-    const char *expected_digest, const char *active_version, cJSON **data, const char **reason);
 #ifdef __cplusplus
 }
 #endif

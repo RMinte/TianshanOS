@@ -2,19 +2,18 @@ async (page) => {
     const origin = new URL(page.url()).origin;
     if (origin !== 'http://127.0.0.1:18783') throw new Error('Local fixture only');
     const phase=origin.endsWith('18783')?'after':'baseline';
-    const handlers = ['showGenerateKeyModal()', "showDeployKeyModal('fixture-key')", "showRevokeKeyModal('fixture-key')",
-        'showImportSshHostModal()', 'showCertGenKeyModal()', 'showCertCSRModal()', 'showCertInstallModal()',
-        'showCertInstallCAModal()', 'showCertViewModal()', 'showConfigPackExportCertModal()',
-        'showConfigPackImportModal()', 'showConfigPackExportModal()', 'showConfigPackListModal()'];
+    const handlers = ['showGenerateKeyModal()', "showDeployKeyModal('fixture-key')", "showRevokeKeyModal('fixture-key')"];
     const results = [], errors = [];
     page.on('pageerror',e=>errors.push(e.message));
     for (const width of [1440,390]) for (const handler of handlers) {
         await page.setViewportSize({width,height:900});
         await page.goto(origin+'/?state=provisioned&lang=en-US#/security');
         await page.reload();
+        await page.click('#sec-ssh-lock summary');
+        await page.click('#btn-keys-modal:enabled');
         const button=page.locator('[onclick='+JSON.stringify(handler)+']').filter({visible:true}).first();
         await button.click();
-        const modal=page.locator('.modal:visible').last();
+        const modal=page.locator('.modal:visible:not(#sec-ssh-trust)').last();
         await modal.waitFor();
         await page.waitForTimeout(100);
         const record = await modal.evaluate(el=>({id:el.id,parent:el.parentElement.id||el.parentElement.tagName,

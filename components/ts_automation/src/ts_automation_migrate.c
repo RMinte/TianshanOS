@@ -2,7 +2,6 @@
 #include "ts_automation_legacy.h"
 #include "ts_automation_file.h"
 #include "ts_config_partitions.h"
-#include "ts_config_pack.h"
 #include "ts_ssh_service.h"
 #include "ts_ssh_config_codec.h"
 #include "esp_log.h"
@@ -84,8 +83,7 @@ esp_err_t ts_auto_config_migrate(bool sd_available, bool *installed, ts_auto_con
         char *bytes = NULL;cJSON *legacy=NULL;
         ret = ts_auto_file_load(sd_available ? TS_AUTO_FILE_SD : TS_AUTO_FILE_INTERNAL, &bytes);
         if (ret == ESP_ERR_NOT_FOUND) {
-            ret = ts_config_pack_init();
-            if (ret == ESP_OK) ret = ts_auto_legacy_read(sd_available, &legacy, error);
+            ret = ts_auto_legacy_read(sd_available, &legacy, error);
             bool empty=true;
             for(unsigned kind=0;legacy && kind<TS_AUTO_CONFIG_KIND_COUNT;++kind)
                 if(cJSON_GetArraySize(cJSON_GetObjectItemCaseSensitive(legacy,ts_auto_config_collection(kind))))empty=false;
@@ -121,8 +119,7 @@ esp_err_t ts_auto_config_migrate(bool sd_available, bool *installed, ts_auto_con
         /* Read the original definitions even when a prior boot committed the
          * new file. Local deletion must not erase the old process locator. */
         if(ret==ESP_OK&&!legacy){
-            ret=ts_config_pack_init();
-            if(ret==ESP_OK)ret=ts_auto_legacy_read(sd_available,&legacy,error);
+            ret=ts_auto_legacy_read(sd_available,&legacy,error);
         }
         if(ret==ESP_OK)ret=register_legacy_services(legacy,error);
         cJSON_Delete(legacy);

@@ -15,6 +15,7 @@
 
 #include "ts_storage.h"
 #include "ts_keystore.h"
+#include "ts_maintenance.h"
 #include "ts_crypto.h"
 #include "ts_core.h"  /* TS_MALLOC_PSRAM */
 #include "nvs_flash.h"
@@ -463,7 +464,7 @@ static esp_err_t create_key(const char *id, const ts_keystore_keypair_t *keypair
     char old_index[MAX_INDEX_LEN];
     bool index_present;
     xSemaphoreTake(s_keystore.write_lock, portMAX_DELAY);
-    esp_err_t ret = check_new_key(id, old_index, &index_present, detail);
+    esp_err_t ret = ts_maintenance_locked() ? ESP_ERR_NOT_ALLOWED : check_new_key(id, old_index, &index_present, detail);
     if (ret == ESP_OK) {
         ret = write_new_key_locked(id, keypair, type, opts, detail);
         if (ret != ESP_OK) {
@@ -599,6 +600,10 @@ esp_err_t ts_keystore_delete_key(const char *id)
     }
     
     xSemaphoreTake(s_keystore.write_lock, portMAX_DELAY);
+    if (ts_maintenance_locked()) {
+        xSemaphoreGive(s_keystore.write_lock);
+        return ESP_ERR_NOT_ALLOWED;
+    }
     if (!s_keystore.initialized) {
         xSemaphoreGive(s_keystore.write_lock);
         return ESP_ERR_INVALID_STATE;
@@ -718,6 +723,10 @@ esp_err_t ts_keystore_read_exportable_private_record(const char *id,
     memset(info, 0, sizeof(*info));
     if (!s_keystore.write_lock) return ESP_ERR_INVALID_STATE;
     xSemaphoreTake(s_keystore.write_lock, portMAX_DELAY);
+    if (ts_maintenance_locked()) {
+        xSemaphoreGive(s_keystore.write_lock);
+        return ESP_ERR_NOT_ALLOWED;
+    }
     esp_err_t ret = s_keystore.initialized ? load_metadata(id, info) : ESP_ERR_INVALID_STATE;
     if (ret == ESP_ERR_NVS_NOT_FOUND) ret = ESP_ERR_NOT_FOUND;
     if (ret == ESP_OK && !info->exportable) ret = ESP_ERR_NOT_ALLOWED;
@@ -772,6 +781,7 @@ static esp_err_t read_key_file(const char *path, size_t maximum, bool optional, 
 
 esp_err_t ts_keystore_import_from_file(const char *id, const char *path, const char *comment)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!s_keystore.initialized) return ESP_ERR_INVALID_STATE;
     if (!valid_key_id(id) || !path) return ESP_ERR_INVALID_ARG;
     char pub_path[256];
@@ -795,6 +805,7 @@ esp_err_t ts_keystore_import_from_file(const char *id, const char *path, const c
 
 esp_err_t ts_keystore_export_public_key_to_file(const char *id, const char *path)
 {
+    if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!s_keystore.initialized) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -832,17 +843,6 @@ esp_err_t ts_keystore_export_public_key_to_file(const char *id, const char *path
 
     ESP_LOGI(TAG, "Public key exported to file");
     return ESP_OK;
-}
-
-/* 
- * 兼容性包装器 - 已废弃，仅导出公钥
- * @deprecated 使用 ts_keystore_export_public_key_to_file() 替代
- */
-esp_err_t ts_keystore_export_to_file(const char *id, const char *path)
-{
-    ESP_LOGW(TAG, "ts_keystore_export_to_file() is deprecated, use ts_keystore_export_public_key_to_file()");
-    ESP_LOGW(TAG, "Security policy: Private keys NEVER leave secure storage unless exportable=true");
-    return ts_keystore_export_public_key_to_file(id, path);
 }
 
 esp_err_t ts_keystore_export_private_key_to_file(const char *id, const char *path)

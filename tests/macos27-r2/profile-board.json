@@ -198,9 +198,6 @@
    }
   ]
  },
- "config/pack/list": {
-  "files": []
- },
  "fan/config": {
   "curve": [
    {

@@ -93,8 +93,6 @@ code += body('components/ts_net/src/ts_http_server.c', 'ts_http_receive_body')
 code += body('components/ts_net/src/ts_http_server.c', 'http_handler_wrapper')
 code += sender_body('components/ts_net/src/ts_http_server.c','ts_http_send_response')
 code += sender_body('components/ts_net/src/ts_http_server.c','ts_http_send_json')
-code += '\ntypedef ts_http_request_t ts_https_req_t;\n'
-code += sender_body('components/ts_https/src/ts_https.c','ts_https_send_json')
 code += r'''
 static int route_file(ts_http_request_t *r,void *p){return ts_http_send_file(r,p);}
 static int route_private_file(ts_http_request_t *r,void *p){return ts_http_send_private_file(r,p);}
@@ -108,13 +106,9 @@ int main(void){
  int statuses[]={200,201,400,401,403,404,409,413,429,500,503};
  for(unsigned i=0;i<sizeof(statuses)/sizeof(*statuses);++i){
   reset();assert(ts_http_send_json(&json_req,statuses[i],json)==ESP_OK&&!strcmp(cache,"no-store")&&header_calls==1&&received==strlen(json)&&!memcmp(wire,json,received));
-  reset();assert(ts_https_send_json(&json_req,statuses[i],json)==ESP_OK&&!strcmp(cache,"no-store")&&header_calls==1&&received==strlen(json)&&!memcmp(wire,json,received));
  }
  reset();fail_header=1;assert(ts_http_send_json(&json_req,200,json)==ESP_FAIL&&!received);
- reset();fail_header=1;assert(ts_https_send_json(&json_req,200,json)==ESP_FAIL&&!received);
  reset();assert(ts_http_send_json(NULL,200,json)==ESP_ERR_INVALID_ARG&&!header_calls&&!received);
- assert(ts_https_send_json(NULL,200,json)==ESP_ERR_INVALID_ARG&&!header_calls&&!received);
- assert(ts_https_send_json(&json_req,200,NULL)==ESP_ERR_INVALID_ARG&&!header_calls&&!received);
  reset();assert(ts_http_send_json(&json_req,200,NULL)==ESP_OK&&!strcmp(cache,"no-store")&&!received);
  puts("PASS actual HTTP/HTTPS JSON senders: eleven success/error statuses no-store and exact body; cache header failure emits no private body; original empty/null contracts preserved");
  for(size_t i=0;i<sizeof(payload);i++)payload[i]=(char)(i%251);

@@ -30,8 +30,7 @@ static record_t records[128];
 static size_t record_count;
 static struct { char partition[16], ns[16]; } handles[128];
 static unsigned handle_count, file_reads, private_reads, erased;
-static bool fail_auth_commit, encrypted_net, fail_pack, encrypted_late;
-static unsigned pack_reads;
+static bool fail_auth_commit, encrypted_net, encrypted_late;
 static const char *color_file;
 static bool color_sd=true, fail_color_write, fail_power_write;
 struct nvs_opaque_iterator_t { size_t index; };
@@ -79,7 +78,7 @@ esp_err_t nvs_open(const char *ns, nvs_open_mode_t mode, nvs_handle_t *out)
 void nvs_close(nvs_handle_t handle) { assert(handle > 0 && handle <= handle_count); }
 static esp_err_t get(nvs_handle_t h, const char *key, nvs_type_t type, void *out, size_t *size)
 {
-    if (!strcmp(handles[h].ns, "ts_keystore") ||
+    if (!strcmp(handles[h].ns,"future_owner") || !strcmp(handles[h].ns, "ts_keystore") || !strcmp(handles[h].ns, "vault_agent") ||
         (!strcmp(handles[h].ns, "ts_pki") && !strcmp(key, "privkey"))) ++private_reads;
     record_t *r = find(handles[h].partition, handles[h].ns, key);
     if (!r) return ESP_ERR_NVS_NOT_FOUND;
@@ -148,29 +147,6 @@ int legacy_stat(const char *path, struct stat *out)
     if (encrypted_net && strstr(path, "/net.tscfg")) { memset(out,0,sizeof(*out)); return 0; }
     errno=ENOENT; return -1;
 }
-esp_err_t ts_cert_init(void)
-{
-    /* Public identity has moved before a reader needs the original private key. */
-    assert(find("nvs","ts_pki","cert") && find("keys_nvs","ts_pki","privkey"));
-    return ESP_OK;
-}
-esp_err_t ts_config_pack_init(void) { return ESP_OK; }
-ts_config_pack_result_t ts_config_pack_load(const char *path, ts_config_pack_t **out)
-{
-    ++pack_reads;
-    if(strstr(path,"/ui_widgets.tscfg")) return TS_CONFIG_PACK_ERR_SIGNATURE;
-    assert(strstr(path,"/net.tscfg"));
-    if (fail_pack) return TS_CONFIG_PACK_ERR_DECRYPT;
-    *out=calloc(1,sizeof(**out)); assert(*out);
-    (*out)->content=strdup("{\"eth.ip\":\"192.0.2.8\"}");
-    (*out)->content_len=strlen((*out)->content);
-    return TS_CONFIG_PACK_OK;
-}
-const char *ts_config_pack_strerror(ts_config_pack_result_t result){(void)result;return "synthetic selected pack trust error";}
-void ts_config_pack_free(ts_config_pack_t *pack)
-{
-    if (pack) { free(pack->content); free(pack); }
-}
 FILE *legacy_file(const char *path, const char *mode)
 {
     (void)mode; ++file_reads;
@@ -185,8 +161,12 @@ static void fixture(void)
 {
     for (size_t i=0;i<record_count;++i) free(records[i].data);
     memset(records,0,sizeof(records)); record_count=handle_count=0;
-    file_reads=private_reads=erased=pack_reads=0; fail_auth_commit=encrypted_net=fail_pack=fail_color_write=encrypted_late=false;
+    file_reads=private_reads=erased = 0; fail_auth_commit=encrypted_net=fail_color_write=encrypted_late=false;
     color_file=NULL;color_sd=true;
+    put("keys_nvs","ts_meta","schema_v8",NVS_TYPE_STR,"eight",6);
+    put("keys_nvs","ts_meta","schema_v9",NVS_TYPE_STR,"nine",5);
+    put("keys_nvs","future_owner","sample",NVS_TYPE_STR,"retained",9);
+    put("keys_nvs","ts_pki","future_key",NVS_TYPE_STR,"retained",9);
     put("keys_nvs","ts_keystore","index",NVS_TYPE_STR,"synthetic-key",14);
     put("keys_nvs","ts_pki","privkey",NVS_TYPE_STR,"synthetic-private",18);
     put("keys_nvs","ts_security","key_sample",NVS_TYPE_BLOB,"synthetic-aes",14);
@@ -327,15 +307,58 @@ static void driver_storage(void)
     puts("PASS system driver storage: selected power migration, actual save failure, one-time temperature conversion, NVS edits and cleared bindings survive restart");
 }
 
+static const char *const agent_keys[] = {"agent_ca", "client_crt", "client_key"};
+
+static void provision_agent(void)
+{
+    for (size_t i = 0; i < 3; ++i)
+        put("keys_nvs", "vault_agent", agent_keys[i], NVS_TYPE_STR, agent_keys[i], strlen(agent_keys[i])+1);
+}
+
+static void assert_agent_preserved(void)
+{
+    for (size_t i = 0; i < 3; ++i) {
+        record_t *r = find("keys_nvs", "vault_agent", agent_keys[i]);
+        assert(r && !strcmp((const char *)r->data, agent_keys[i]));
+        assert(!system_record("vault_agent", agent_keys[i]));
+    }
+    assert(!private_reads);
+}
+
 int main(void)
 {
+    static const char *const legacy[] = {
+        "ts_net","ts_dhcp","ts_wifi","ts_nat","ts_led","ts_fan","ts_device","ts_system","ts_temp",
+        "ts_config","ts_auth","ts_ui","ts_dhcps","ts_compute","ts_pins","ts_ssh_hosts","ts_ota",
+        "ota_config","fan_config","usb_mux","led_color","led_boot","phy","nvs.net80211"
+    };
+    for (size_t i=0; i<sizeof(legacy)/sizeof(*legacy); ++i) {
+        fixture();
+        put("keys_nvs",legacy[i],"legacy_value",NVS_TYPE_STR,"test",5);
+        assert(ts_config_migrate_system(false)==ESP_OK);
+        record_t *moved=system_record(legacy[i],"legacy_value");
+        assert(moved && !memcmp(moved->data,"test",5) && !find("keys_nvs",legacy[i],"legacy_value"));
+    }
     fixture();
+    provision_agent();
+    put("keys_nvs","ts_lic","slot_1",NVS_TYPE_STR,"fixture",8);
+    put("keys_nvs","ts_security","cert_local",NVS_TYPE_STR,"public",7);
+    put("keys_nvs","ts_security","future_field",NVS_TYPE_STR,"unknown",8);
     fail_auth_commit=true;
     assert(ts_config_migrate_system(true)==ESP_FAIL);
     assert(!system_record("ts_cfg_state","system_v") && !erased && !private_reads);
     assert(find("keys_nvs","ts_auth","cred_root")); /* Failed writes cannot destroy old data. */
     fail_auth_commit=false;
     assert(ts_config_migrate_system(true)==ESP_OK);
+    assert_agent_preserved();
+    assert(system_record("ts_security","cert_local") && !find("keys_nvs","ts_security","cert_local"));
+    assert(find("keys_nvs","ts_security","future_field") && !system_record("ts_security","future_field"));
+    assert(find("keys_nvs","ts_lic","slot_1") && !system_record("ts_lic","slot_1"));
+    assert(find("keys_nvs","vault_agent","client_crt") && !system_record("vault_agent","client_crt"));
+    assert(!find("keys_nvs","ts_meta","schema_v8") && system_record("ts_meta","schema_v8"));
+    assert(find("keys_nvs","ts_meta","schema_v9") && !system_record("ts_meta","schema_v9"));
+    assert(find("keys_nvs","future_owner","sample") && !system_record("future_owner","sample"));
+    assert(find("keys_nvs","ts_pki","future_key") && !system_record("ts_pki","future_key"));
     assert(system_record("ts_auth","cred_root") && system_record("ts_pki","cert") && system_record("phy","cal"));
     assert(!system_record("ts_pki","privkey") && !system_record("ts_keystore","index") && !system_record("ts_ssh_cmd","c_0"));
     assert(find("keys_nvs","ts_pki","privkey") && find("keys_nvs","ts_ssh_cmd","c_0") && !private_reads);
@@ -349,33 +372,18 @@ int main(void)
     put("nvs","ts_auth","cred_root",NVS_TYPE_BLOB,"new",4);
     put("keys_nvs","ts_auth","cred_root",NVS_TYPE_BLOB,"stale",6);
     assert(ts_config_migrate_system(true)==ESP_OK);
+    assert_agent_preserved();
+    assert(find("keys_nvs","future_owner","sample") && !system_record("future_owner","sample"));
     assert(!memcmp(system_record("ts_auth","cred_root")->data,"new",4)); /* Never replay after completion. */
     fixture();
     assert(ts_config_migrate_system(false)==ESP_OK && !file_reads && !private_reads);
     assert(system_record("ts_auth","cred_root") && system_record("ts_net","config"));
-    fixture(); encrypted_net=fail_pack=true;
-    assert(ts_config_migrate_system(true)==ESP_ERR_NOT_FINISHED && pack_reads==1 && !erased);
-    assert(system_record("ts_cfg_state","system_base_v"));
-    /* A Root password change while SD trust is pending is never replayed away. */
-    put("nvs","ts_auth","cred_root",NVS_TYPE_BLOB,"current-root",13);
-    assert(ts_config_migrate_system(true)==ESP_ERR_NOT_FINISHED);
-    assert(!memcmp(system_record("ts_auth","cred_root")->data,"current-root",13));
-    assert(!system_record("ts_cfg_state","system_v") && find("keys_nvs","ts_auth","cred_root"));
-    fail_pack=false;
-    assert(ts_config_migrate_system(true)==ESP_OK && pack_reads==3);
-    assert(!memcmp(system_record("ts_auth","cred_root")->data,"current-root",13));
-    assert(!memcmp(system_record("ts_net","config")->data,"{\"eth.ip\":\"192.0.2.8\"}",22));
-    put("nvs","ts_ui","widgets",NVS_TYPE_BLOB,"{\"widgets\":[1]}",15);
-    unsigned reads=file_reads;
-    assert(ts_config_migrate_system(true)==ESP_OK && reads==file_reads && pack_reads==3);
-    assert(!memcmp(system_record("ts_ui","widgets")->data,"{\"widgets\":[1]}",15));
-    fixture();encrypted_net=encrypted_late=true;
-    assert(ts_config_migrate_system(true)==ESP_ERR_NOT_FINISHED&&!erased);
-    assert(!memcmp(system_record("ts_net","config")->data,"{\"eth.ip\":\"192.0.2.1\"}",22));
-    fixture();encrypted_net=fail_pack=true;boot_schemas=0;
-    assert(ts_services_prepare_config()==ESP_OK&&boot_schemas==1);
-    assert(!system_record("ts_cfg_state","system_v")&&!erased);
-    assert(!memcmp(system_record("ts_net","config")->data,"{\"eth.ip\":\"192.0.2.1\"}",22));
+    provision_agent(); /* Factory provisioning after migration must survive the next boot too. */
+    assert(ts_config_migrate_system(false)==ESP_OK);
+    assert_agent_preserved();
+    fixture(); encrypted_net = encrypted_late = true;
+    assert(ts_services_prepare_config() == ESP_OK && boot_schemas == 1);
+    assert(!memcmp(system_record("ts_net","config")->data,"{\"eth.ip\":\"192.0.2.9\"}",22));
     color_storage();
     driver_storage();
     fixture();

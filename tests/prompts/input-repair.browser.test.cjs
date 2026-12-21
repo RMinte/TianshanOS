@@ -194,19 +194,6 @@ test('JSON field and command-variable buttons pass unmodified quotes and Unicode
   await f.page.locator('.cmd-variables').click();assert.equal(await f.page.evaluate(()=>selectedVariable),name);assert.deepEqual(f.errors,[]);
  }finally{await f.context.close();}
 });
-test('CSR UI uses UTF-8 byte bounds and preserves the organization data',async()=>{
- const f=await fixture();try{
-  await f.page.evaluate(()=>{
-   document.body.insertAdjacentHTML('beforeend','<input id="csr-device-id"><input id="csr-org"><input id="csr-ou"><div id="csr-gen-result"></div><div id="csr-result-box"></div><button id="csr-gen-btn"></button><textarea id="csr-pem-output"></textarea>');
-   api.certGenerateCSR=async params=>{writes.push(params);return {code:0,data:{csr_pem:'synthetic display-only PEM'}};};
-  });
-  await f.page.locator('#csr-device-id').fill('中'.repeat(22));await f.page.evaluate(()=>generateCSR());assert.equal(await f.page.evaluate(()=>writes.length),0);
-  assert.equal(await f.page.locator('#csr-device-id').getAttribute('aria-invalid'),'true');
-  await f.page.locator('#csr-device-id').fill('中'.repeat(21));await f.page.locator('#csr-org').fill('ACME, Ltd\\tail');await f.page.evaluate(()=>generateCSR());
-  assert.deepEqual(await f.page.evaluate(()=>writes[0]),{device_id:'中'.repeat(21),organization:'ACME, Ltd\\tail'});
-  assert.equal(await f.page.locator('#csr-device-id').getAttribute('aria-invalid'),null);assert.deepEqual(f.errors,[]);
- }finally{await f.context.close();}
-});
 for(const language of ['zh-CN','en-US'])for(const params of [undefined,{angle:0},{speed:40,wavelength:8,amplitude:128,angle:0}]){
  test(`${language}: ${JSON.stringify(params)} preserves field presence through metadata and one-field edits`,async()=>{
   const f=await fixture(language);try{
@@ -879,12 +866,12 @@ for (const [language, mode] of [['zh-CN','tti'], ['en-US','smart']]) {
                 });
                 assert.ok(layout.inside && layout.gap === 0 && layout.fits, JSON.stringify(layout));
             }
-            assert.equal(await page.locator('#fan-import-btn').innerText(),language==='zh-CN'?'导入配置':'Import Config');
-            assert.equal(await page.locator('#fan-export-btn').innerText(),language==='zh-CN'?'导出配置':'Export Config');
+            assert.equal(await page.locator('#fan-import-btn').innerText(),language==='zh-CN'?'导入配置':'Import settings');
+            assert.equal(await page.locator('#fan-export-btn').innerText(),language==='zh-CN'?'导出配置':'Export settings');
             await chooseFanConfig(page, legacyFanConfig);
             const panel = page.locator('.fan-import-preview');
             await panel.waitFor();
-            assert.match(await panel.innerText(),/30.5°C/);
+            assert.match(await panel.innerText(),/30\.5 °C/);
             assert.match(await panel.innerText(),/4200 ms/);
             assert.match(await panel.innerText(),/TTI/);
             await panel.locator('.sf button').first().click();

@@ -5,13 +5,15 @@
 
 #include "ts_webui.h"
 #include "ts_http_server.h"
+#include "ts_https_server.h"
+#include "ts_web_security.h"
 #include "ts_api.h"
 #include "ts_fan_overlay.h"
 #include "ts_security.h"
+#include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_log.h"
 #include "ts_ota.h"
-#include "ts_config_pack.h"
 #include "ts_ws_subscriptions.h"
 #include "cJSON.h"
 #include "freertos/FreeRTOS.h"
@@ -228,9 +230,6 @@ static esp_err_t api_handler(ts_http_request_t *req, void *user_data)
     }
 
     bool key_generation = strcmp(api_name, "key.generate") == 0;
-    bool rule_import = strcmp(api_name,"automation.rules.import")==0;
-    if(rule_import&&(!is_binary_upload_complete(req)||!req->body||httpd_req_get_url_query_len(req->req)>0))
-        return ts_http_send_error(req,400,"invalid_pack");
     int64_t key_started = key_generation ? esp_timer_get_time() : 0;
     char key_request_id[32] = "legacy";
     if (key_generation) TS_LOGI(TAG, "key.generate received");
@@ -266,11 +265,10 @@ static esp_err_t api_handler(ts_http_request_t *req, void *user_data)
     }
 
     if (req->body_len > 0) {
-        cJSON *body = rule_import ? ts_config_pack_parse_import_request(req->body, req->body_len)
-                                 : ts_api_params_parse_object(req->body, req->body_len);
+        cJSON *body = ts_api_params_parse_object(req->body, req->body_len);
         if (!body || !cJSON_IsObject(body) || !ts_api_params_unique(body, 0)) {
             cJSON_Delete(body); cJSON_Delete(request);
-            return ts_http_send_error(req, 400, rule_import ? "invalid_pack" : "Invalid JSON parameters");
+            return ts_http_send_error(req, 400, "Invalid JSON parameters");
         }
         cJSON *item;
         cJSON_ArrayForEach(item, body) {
@@ -615,55 +613,6 @@ static esp_err_t file_upload_handler(ts_http_request_t *req, void *user_data)
     cJSON_AddNumberToObject(response, "size", req->body_len);
     cJSON_AddStringToObject(response, "status", "uploaded");
     
-    // === 检测 .tscfg 配置包并自动验证 ===
-    const char *ext = strrchr(path, '.');
-    if (ext && strcasecmp(ext, TS_CONFIG_PACK_EXT) == 0) {
-        TS_LOGI(TAG, "Detected config pack upload: %s", path);
-        
-        // 验证配置包
-        ts_config_pack_sig_info_t sig_info = {0};
-        ts_config_pack_result_t pack_result = ts_config_pack_verify(path, &sig_info);
-        
-        // 添加验证结果到响应
-        cJSON *validation = cJSON_CreateObject();
-        cJSON_AddBoolToObject(validation, "valid", pack_result == TS_CONFIG_PACK_OK);
-        cJSON_AddNumberToObject(validation, "result_code", pack_result);
-        cJSON_AddStringToObject(validation, "result_message", ts_config_pack_strerror(pack_result));
-        cJSON_AddStringToObject(validation, "reason", ts_config_pack_reason(pack_result));
-        
-        if (pack_result == TS_CONFIG_PACK_OK || sig_info.signer_cn[0] != '\0') {
-            cJSON *sig = cJSON_CreateObject();
-            cJSON_AddBoolToObject(sig, "valid", sig_info.valid);
-            cJSON_AddBoolToObject(sig, "is_official", sig_info.is_official);
-            cJSON_AddStringToObject(sig, "signer_cn", sig_info.signer_cn);
-            cJSON_AddStringToObject(sig, "signer_ou", sig_info.signer_ou);
-            cJSON_AddNumberToObject(sig, "signed_at", (double)sig_info.signed_at);
-            cJSON_AddItemToObject(validation, "signature", sig);
-        }
-        
-        cJSON_AddItemToObject(response, "config_pack", validation);
-        
-        // 通过 WebSocket 广播验证结果
-        cJSON *ws_data = cJSON_CreateObject();
-        cJSON_AddStringToObject(ws_data, "path", path);
-        cJSON_AddStringToObject(ws_data, "status", 
-                               pack_result == TS_CONFIG_PACK_OK ? "success" : "error");
-        cJSON_AddNumberToObject(ws_data, "result_code", pack_result);
-        cJSON_AddStringToObject(ws_data, "result_message", ts_config_pack_strerror(pack_result));
-        cJSON_AddStringToObject(ws_data, "reason", ts_config_pack_reason(pack_result));
-        
-        if (pack_result == TS_CONFIG_PACK_OK || sig_info.signer_cn[0] != '\0') {
-            cJSON *ws_sig = cJSON_CreateObject();
-            cJSON_AddBoolToObject(ws_sig, "valid", sig_info.valid);
-            cJSON_AddBoolToObject(ws_sig, "is_official", sig_info.is_official);
-            cJSON_AddStringToObject(ws_sig, "signer_cn", sig_info.signer_cn);
-            cJSON_AddItemToObject(ws_data, "signature", ws_sig);
-        }
-        
-        ts_ws_broadcast_to_topic("config.pack.validated", ws_data);
-        cJSON_Delete(ws_data);
-    }
-    
     char *json = cJSON_PrintUnformatted(response);
     cJSON_Delete(response);
     
@@ -688,6 +637,7 @@ static esp_err_t file_upload_handler(ts_http_request_t *req, void *user_data)
  * is required; APP completeness is finally checked by the SDK installer. */
 static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
 {
+    if (ts_maintenance_locked()) return ts_http_send_error(req, 403, "maintenance_locked");
     if (!is_binary_upload_complete(req) || !req->body || !req->body_len)
         return ts_http_send_error(req, 400, "Incomplete or empty OTA upload");
     uint32_t caller = 0;
@@ -777,6 +727,12 @@ static esp_err_t ota_www_upload_handler(ts_http_request_t *req, void *user_data)
     return ota_upload_reply(req, false);
 }
 
+static esp_err_t restart_listener(void)
+{
+    esp_err_t err = ts_webui_stop();
+    return err == ESP_OK ? ts_webui_start() : err;
+}
+
 esp_err_t ts_webui_api_init(void)
 {
     TS_LOGI(TAG, "Initializing API routes");
@@ -791,7 +747,7 @@ esp_err_t ts_webui_api_init(void)
         .requires_auth = false,
         .user_data = NULL
     };
-    ts_http_server_register_route(&login);
+    if (ts_http_server_register_route(&login) != ESP_OK) return ESP_FAIL;
     
     ts_http_route_t logout = {
         .uri = API_PREFIX "/auth/logout",
@@ -800,7 +756,7 @@ esp_err_t ts_webui_api_init(void)
         .requires_auth = true,
         .user_data = NULL
     };
-    ts_http_server_register_route(&logout);
+    if (ts_http_server_register_route(&logout) != ESP_OK) return ESP_FAIL;
     
     // File download route (must be registered BEFORE generic handler)
     ts_http_route_t file_download = {
@@ -811,7 +767,7 @@ esp_err_t ts_webui_api_init(void)
         .required_level = TS_PERM_READ,
         .user_data = NULL
     };
-    ts_http_server_register_route(&file_download);
+    if (ts_http_server_register_route(&file_download) != ESP_OK) return ESP_FAIL;
     
     // File upload route
     ts_http_route_t file_upload = {
@@ -824,7 +780,7 @@ esp_err_t ts_webui_api_init(void)
         .required_level = TS_PERM_ADMIN,
         .user_data = NULL
     };
-    ts_http_server_register_route(&file_upload);
+    if (ts_http_server_register_route(&file_upload) != ESP_OK) return ESP_FAIL;
     
     // OTA firmware upload route (Browser Proxy Upgrade)
     ts_http_route_t ota_firmware = {
@@ -837,7 +793,7 @@ esp_err_t ts_webui_api_init(void)
         .required_level = TS_PERM_ADMIN,
         .user_data = NULL
     };
-    ts_http_server_register_route(&ota_firmware);
+    if (ts_http_server_register_route(&ota_firmware) != ESP_OK) return ESP_FAIL;
     
     // WWW partition upload route
     ts_http_route_t ota_www = {
@@ -850,15 +806,34 @@ esp_err_t ts_webui_api_init(void)
         .required_level = TS_PERM_ADMIN,
         .user_data = NULL
     };
-    ts_http_server_register_route(&ota_www);
-    
+    if (ts_http_server_register_route(&ota_www) != ESP_OK) return ESP_FAIL;
+
+    const ts_http_route_t security[] = {
+        {.uri=API_PREFIX "/vault/status", .method=TS_HTTP_GET, .requires_auth=true,
+         .required_level=TS_PERM_ADMIN, .handler=ts_web_vault_handler,.max_body_bytes=1},
+        {.uri=API_PREFIX "/vault/enable", .method=TS_HTTP_POST, .requires_auth=true,
+         .required_level=TS_PERM_ROOT, .handler=ts_web_vault_handler,.max_body_bytes=1,.user_data=(void *)1},
+        {.uri=API_PREFIX "/vault/ack", .method=TS_HTTP_POST, .requires_auth=true,
+         .required_level=TS_PERM_ROOT, .handler=ts_web_vault_handler,.max_body_bytes=127,.user_data=(void *)3},
+        {.uri=API_PREFIX "/vault/lockdown", .method=TS_HTTP_POST, .requires_auth=true,
+         .required_level=TS_PERM_ROOT, .handler=ts_web_vault_handler,.max_body_bytes=1,.user_data=(void *)2},
+        {.uri=API_PREFIX "/security/lock", .method=TS_HTTP_GET, .requires_auth=true,
+         .required_level=TS_PERM_ADMIN, .handler=ts_web_lock_handler},
+        {.uri=API_PREFIX "/security/lock", .method=TS_HTTP_POST, .requires_auth=true,
+         .required_level=TS_PERM_ROOT, .max_body_bytes=80, .handler=ts_web_lock_handler},
+        {.uri=API_PREFIX "/security/https", .method=TS_HTTP_GET, .requires_auth=true,
+         .required_level=TS_PERM_ADMIN, .handler=ts_web_tls_status},
+        {.uri=API_PREFIX "/security/https", .method=TS_HTTP_POST, .requires_auth=true,
+         .required_level=TS_PERM_ROOT, .max_body_bytes=12288, .handler=ts_web_tls_configure,
+         .user_data=(void *)restart_listener},
+    };
+    for (size_t i=0; i<sizeof(security)/sizeof(security[0]); ++i) {
+        esp_err_t err=ts_http_server_register_route(&security[i]);
+        if (err!=ESP_OK) return err;
+    }
+
     // Generic API handler for all other routes
     size_t generic_body_limit=1024U*1024U;
-#ifdef CONFIG_TS_CONFIG_PACK_MAX_SIZE
-    /* Preserve the existing escaped import envelope of the configured pack size. */
-    size_t pack_envelope=(size_t)CONFIG_TS_CONFIG_PACK_MAX_SIZE*6U+1024U;
-    if (pack_envelope>generic_body_limit) generic_body_limit=pack_envelope;
-#endif
     ts_http_method_t methods[] = {TS_HTTP_GET, TS_HTTP_POST, TS_HTTP_PUT, TS_HTTP_DELETE};
     const char *method_names[] = {"GET", "POST", "PUT", "DELETE"};
     for (int i = 0; i < 4; i++) {
@@ -873,6 +848,7 @@ esp_err_t ts_webui_api_init(void)
             .user_data = NULL
         };
         esp_err_t ret = ts_http_server_register_route(&route);
+        if (ret != ESP_OK) return ret;
         TS_LOGD(TAG, "Register API %s handler: %s", method_names[i], esp_err_to_name(ret));
     }
     
@@ -884,7 +860,7 @@ esp_err_t ts_webui_api_init(void)
         .requires_auth = false,
         .user_data = NULL
     };
-    ts_http_server_register_route(&options);
+    if (ts_http_server_register_route(&options) != ESP_OK) return ESP_FAIL;
     
     TS_LOGI(TAG, "API routes registered");
     return ESP_OK;

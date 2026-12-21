@@ -42,9 +42,9 @@ int main(void){
  ts_api_endpoint_t internals[]={
  {.name="fixture.internal",.handler=mutation},
  {.name="automation.hidden_internal",.handler=mutation,.requires_auth=true},
- {.name="fixture.cert.manage",.handler=mutation,.permission="cert.manage"},
+ {.name="fixture.security.manage",.handler=mutation,.permission="security.manage"},
  {.name="system.unexposed",.handler=mutation,.requires_auth=true,.permission="admin"}};
- cJSON *params=cJSON_Parse("{\"session_id\":4,\"role\":\"root\",\"permission\":\"cert.manage\",\"minimum_level\":0}");
+ cJSON *params=cJSON_Parse("{\"session_id\":4,\"role\":\"root\",\"permission\":\"security.manage\",\"minimum_level\":0}");
  for(unsigned n=0;n<4;n++){
   check(ts_api_register(&internals[n])==ESP_OK,"internal-only operation registers for trusted C use");
   ts_api_access_t access={0};check(ts_api_get_access(internals[n].name,&access)==ESP_OK,"internal metadata query succeeds");

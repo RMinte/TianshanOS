@@ -7,8 +7,8 @@
  * @date 2026-01-15
  */
 
+#include "ts_maintenance.h"
 #include "ts_api.h"
-#include "ts_config_pack.h"
 #include "ts_security.h"
 #include "ts_storage.h"
 #include "ts_core.h"  /* TS_STRDUP_PSRAM, TS_CALLOC_PSRAM */
@@ -205,7 +205,7 @@ esp_err_t ts_api_register(const ts_api_endpoint_t *endpoint)
     /* Reject a contradictory management declaration at registration; never
      * rewrite an admitted operation's role from a name or permission string. */
     if (endpoint->external_access != TS_API_ACCESS_INTERNAL && endpoint->permission &&
-        !strcmp(endpoint->permission, "cert.manage") &&
+        !strcmp(endpoint->permission, "security.manage") &&
         ((endpoint->external_access != TS_API_ACCESS_ADMIN &&
           endpoint->external_access != TS_API_ACCESS_ROOT) ||
          (endpoint->allowed_methods & ~TS_API_METHOD_WRITE)))
@@ -362,6 +362,13 @@ void ts_api_parse_query(cJSON *params, char *query)
 }
 
 
+static bool maintenance_denied(const char *name, ts_api_result_t *result)
+{
+    if (!ts_maintenance_blocks_api(name)) return false;
+    ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
+    return true;
+}
+
 static esp_err_t api_call_dispatch(const char *name, const cJSON *params, uint32_t caller_session_id,
                                    bool external, ts_api_result_t *result)
 {
@@ -394,6 +401,7 @@ static esp_err_t api_call_dispatch(const char *name, const cJSON *params, uint32
     
     xSemaphoreGive(s_api.mutex);
     
+    if (maintenance_denied(name,result)) return ESP_ERR_NOT_ALLOWED;
     /* Call handler */
     TS_LOGD(TAG, "Calling API: %s", name);
     esp_err_t ret = external && session_handler ? session_handler(params, caller_session_id, result) : handler(params, result);
@@ -583,6 +591,7 @@ esp_err_t ts_api_call_for_session(const char *name, const cJSON *params,
     (void)access;
     (void)session_id;
 #endif
+    if (maintenance_denied(name,result)) return ESP_ERR_NOT_ALLOWED;
     /* Invoke the handler copied with this policy, never a second name lookup
      * that could select a concurrently replaced operation. */
     esp_err_t ret = session_handler ? session_handler(params, session_id, result) : handler(params, result);
@@ -626,8 +635,7 @@ esp_err_t ts_api_call_str(const char *name, const char *params_json, ts_api_resu
     cJSON *params = NULL;
     
     if (params_json && strlen(params_json) > 0) {
-        params = name&&!strcmp(name,"automation.rules.import") ?
-            ts_config_pack_parse_import_request(params_json,strlen(params_json)) : cJSON_Parse(params_json);
+        params = cJSON_Parse(params_json);
         if (params == NULL) {
             if (result) {
                 ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid JSON");
@@ -1029,13 +1037,6 @@ esp_err_t ts_api_register_all(void)
         return ret;
     }
     
-    /* Certificate (PKI) APIs */
-    ret = ts_api_cert_register();
-    if (ret != ESP_OK) {
-        TS_LOGE(TAG, "Failed to register Certificate APIs: %s", esp_err_to_name(ret));
-        return ret;
-    }
-    
     /* Authentication APIs */
     ret = ts_api_auth_register();
     if (ret != ESP_OK) {
@@ -1047,13 +1048,6 @@ esp_err_t ts_api_register_all(void)
     ret = ts_api_ui_register();
     if (ret != ESP_OK) {
         TS_LOGE(TAG, "Failed to register UI APIs: %s", esp_err_to_name(ret));
-        return ret;
-    }
-    
-    /* Config Pack APIs */
-    ret = ts_api_config_pack_register();
-    if (ret != ESP_OK) {
-        TS_LOGE(TAG, "Failed to register Config Pack APIs: %s", esp_err_to_name(ret));
         return ret;
     }
     

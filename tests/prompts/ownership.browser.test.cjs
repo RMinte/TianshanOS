@@ -87,7 +87,7 @@ test('terminal logs receive history and live messages only while the modal is op
   const message=text=>modal.locator('.log-message').getByText(text,{exact:true});
   const send=frame=>page.evaluate(frame=>ws.ws.message(frame),frame);
   const logCommands=()=>page.evaluate(()=>ws.ws.sent.map(frame=>frame.type).filter(type=>type.startsWith('log_')));
-  await page.getByRole('button',{name:'System Logs',exact:true}).click();
+  await page.getByRole('button',{name:'System logs',exact:true}).click();
   await modal.waitFor({state:'visible'});
   assert.deepEqual(await logCommands(),['log_subscribe','log_get_history']);
   await send({type:'log_history',logs:[{message:'initial history'}]});
@@ -218,38 +218,6 @@ for(const language of ['zh-CN','en-US'])test(`F71 normal: settings form saves no
 
 
 for(const language of ['zh-CN','en-US']) {
- test('review2: successful retry retains old failure '+language,async()=>{
-  const {page,context,errors}=await pageFor(language);try{
-   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
-   const result=await page.evaluate(async()=>{
-    closeLoginModal();showConfigPackApplyConfirm('/sdcard/a.tscfg',{valid:true});
-    api.call=async()=>({code:7,message:'fixture failure'});
-    await applyConfigPackFromPath('/sdcard/a.tscfg');
-    const failure=document.getElementById('toast').textContent;
-    api.call=async()=>({code:0,data:{success:true}});
-    await applyConfigPackFromPath('/sdcard/a.tscfg');
-    return {failure,afterSuccess:document.getElementById('toast').textContent,dialogClosed:!document.getElementById('config-pack-apply-confirm')};
-   });
-   console.log(JSON.stringify({case:'successful retry',language,...result,errors}));
-   assert.notEqual(result.afterSuccess,result.failure);assert.equal(result.dialogClosed,true);assert.deepEqual(errors,[]);
-  }finally{await context.close();}
- });
- test('review2: prior completion closes new package confirmation '+language,async()=>{
-  const {page,context,errors}=await pageFor(language);try{
-   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
-   const result=await page.evaluate(async()=>{
-    closeLoginModal();showConfigPackApplyConfirm('/sdcard/a.tscfg',{valid:true});
-    let resolve;api.call=()=>new Promise(r=>resolve=r);
-    const pending=applyConfigPackFromPath('/sdcard/a.tscfg');
-    closeConfigPackApplyConfirm();showConfigPackApplyConfirm('/sdcard/b.tscfg',{valid:true});
-    const before=document.getElementById('config-pack-apply-confirm').textContent;
-    resolve({code:0,data:{success:true}});await pending;
-    return {secondShown:before.includes('b.tscfg'),secondRemoved:!document.getElementById('config-pack-apply-confirm'),toast:document.getElementById('toast').textContent};
-   });
-   console.log(JSON.stringify({case:'late completion',language,...result,errors}));
-   assert.equal(result.secondShown,true);assert.equal(result.secondRemoved,false);assert.deepEqual(errors,[]);
-  }finally{await context.close();}
- });
  test('review2: uploaded file missing after dialog close '+language,async()=>{
   const {page,context,errors}=await pageFor(language);try{
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
@@ -287,48 +255,6 @@ for (const language of ['zh-CN','en-US']) {
    });
    assert.equal(r.login.raw,'Invalid credentials');assert.equal(r.login.uncertain,false);assert.equal(r.login.status,401);
    assert.equal(r.confirmed.serverConfirmed,true);assert.equal(r.failed,false);assert.equal(r.offline,false);assert(r.cleared&&r.otherRejected);
-  }finally{await context.close();}
- });
- test(`R3: late validation cannot revive an old apply entry ${language}`,async()=>{
-  const {page,context}=await pageFor(language);try{
-   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
-   const r=await page.evaluate(async()=>{
-    closeLoginModal();const list=document.createElement('div');list.id='upload-list';document.body.appendChild(list);
-    filesToUpload=[];currentFilePath='/sdcard';handleFileSelect({target:{files:[new File(['x'],'same.tscfg')]}});
-    let resolve;api.fileUpload=()=>new Promise(r=>resolve=r);const old=uploadFiles();
-    api.fileUpload=async()=>({status:'uploaded',config_pack:{valid:false,result_message:'bad signature'}});await uploadFiles();
-    const before=list.textContent;resolve({status:'uploaded',config_pack:{valid:true,signature:{signer_cn:'old'}}});await old;
-    return {before,after:list.textContent,buttons:list.querySelectorAll('button').length};
-   });
-   assert.equal(r.before,r.after);assert.equal(r.buttons,1);
-  }finally{await context.close();}
- });
- test(`R3: previously opened confirmation loses validity on reupload ${language}`,async()=>{
-  const {page,context}=await pageFor(language);try{
-   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
-   const r=await page.evaluate(async()=>{
-    closeLoginModal();const list=document.createElement('div');list.id='upload-list';document.body.appendChild(list);
-    filesToUpload=[];currentFilePath='/sdcard';handleFileSelect({target:{files:[new File(['x'],'same.tscfg')]}});
-    api.fileUpload=async()=>({status:'uploaded',config_pack:{valid:true}});await uploadFiles();list.querySelector('.upload-item').lastChild.click();
-    api.fileUpload=async()=>({status:'uploaded',config_pack:{valid:false}});await uploadFiles();
-    let calls=0;api.call=async()=>{calls++;return {code:0,data:{success:true}};};await applyConfigPackFromPath('/sdcard/same.tscfg');
-    return {calls};
-   });assert.equal(r.calls,0);
-  }finally{await context.close();}
- });
- test(`R4/R5: obsolete errors and finally cannot update newer attempts ${language}`,async()=>{
-  const {page,context}=await pageFor(language);try{
-   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
-   const r=await page.evaluate(async()=>{
-    closeLoginModal();let rejectOld,resolveNew;
-    showConfigPackApplyConfirm('/sdcard/same.tscfg',{valid:true});api.call=()=>new Promise((_,r)=>rejectOld=r);const old=applyConfigPackFromPath('/sdcard/same.tscfg');
-    closeConfigPackApplyConfirm();showConfigPackApplyConfirm('/sdcard/same.tscfg',{valid:true});api.call=()=>new Promise(r=>resolveNew=r);const newer=applyConfigPackFromPath('/sdcard/same.tscfg');
-    const message=document.getElementById('toast').textContent;rejectOld(new Error('older failure'));await old;
-    const preserved=message===document.getElementById('toast').textContent;
-    const disabled=document.getElementById('config-pack-apply-button').disabled;
-    resolveNew({code:0,data:{success:true}});await newer;
-    return {preserved,disabled,history:document.getElementById('config-pack-task-results')?.textContent,said:describeFailure({op:'pack.apply',error:new Error('older failure'),endpoint:'config.pack.apply',write:true}).message};
-   });assert(r.preserved&&r.disabled);assert(r.history.includes(r.said),r.history);
   }finally{await context.close();}
  });
  test(`R6: fixed upload destination and separate refresh failure ${language}`,async()=>{
@@ -390,27 +316,13 @@ test('R2: obsolete system loader cannot update new page; failed navigation retri
  }finally{await context.close();}
 });
 
-test('R4/R5: newest result wins over late success and late failure',async()=>{
- const {page,context}=await pageFor('en-US');try{
-  await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
-  for(const oldFails of [false,true]){
-   const r=await page.evaluate(async oldFails=>{
-    closeLoginModal();let finishOld;
-    showConfigPackApplyConfirm('/sdcard/retry.tscfg',{valid:true});api.call=()=>new Promise((resolve,reject)=>finishOld=()=>oldFails?reject(new Error('obsolete error')):resolve({code:0,data:{success:true}}));const old=applyConfigPackFromPath('/sdcard/retry.tscfg');
-    closeConfigPackApplyConfirm();showConfigPackApplyConfirm('/sdcard/retry.tscfg',{valid:true});api.call=async()=>oldFails?{code:0,data:{success:true}}:{code:7,error:'current error'};await applyConfigPackFromPath('/sdcard/retry.tscfg');
-    const before=document.getElementById('toast').textContent;const modal=document.getElementById('config-pack-apply-confirm');finishOld();await old;
-    return {before,after:document.getElementById('toast').textContent,sameModal:document.getElementById('config-pack-apply-confirm')===modal};
-   },oldFails);assert.equal(r.before,r.after);assert(r.sameModal);
-  }
- }finally{await context.close();}
-});
-test('R3: overlapping writes to one path cannot claim current verified content',async()=>{
+test('R3: late upload completion preserves the latest result and single remove button',async()=>{
  const {page,context}=await pageFor('en-US');try{
   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
   const r=await page.evaluate(async()=>{
-   closeLoginModal();const list=document.createElement('div');list.id='upload-list';document.body.appendChild(list);filesToUpload=[];currentFilePath='/sdcard';handleFileSelect({target:{files:[new File(['x'],'same.tscfg')]}});
-   let finishOld;api.fileUpload=()=>new Promise(r=>finishOld=r);const old=uploadFiles();api.fileUpload=async()=>({status:'uploaded',config_pack:{valid:true}});await uploadFiles();
-   const before=list.textContent;finishOld({status:'uploaded',config_pack:{valid:true}});await old;
+   closeLoginModal();const list=document.createElement('div');list.id='upload-list';document.body.appendChild(list);filesToUpload=[];currentFilePath='/sdcard';handleFileSelect({target:{files:[new File(['x'],'same.json')]}});
+   let finishOld;api.fileUpload=()=>new Promise(r=>finishOld=r);const old=uploadFiles();api.fileUpload=async()=>({status:'uploaded'});await uploadFiles();
+   const before=list.textContent;finishOld({status:'uploaded'});await old;
    return {buttons:list.querySelectorAll('button').length,before,after:list.textContent};
   });assert.equal(r.buttons,1);assert.equal(r.before,r.after);
  }finally{await context.close();}
@@ -578,8 +490,8 @@ for(const language of ['zh-CN','en-US']) {
     if(!['early','closed'].includes(mode))assert.equal(result.before,0);
     if(mode==='timeout'){assert.equal(result.deadlines,1);assert.equal(result.cleared,1);}
     if(!cancelled&&mode!=='http-error')assert(result.hasSession);
-    if(['auth-error','timeout','closed'].includes(mode))assert.match(result.text,language==='zh-CN'?/指令已提交，实时输出尚未连接/:/Command submitted; live output is not connected/);
-    if(mode==='http-error'){assert(!result.hasSession);assert.doesNotMatch(result.text,/实时输出尚未连接|live output is not connected/);}
+    if(['auth-error','timeout','closed'].includes(mode))assert.match(result.text,language==='zh-CN'?/指令已提交，实时输出尚未连接/:/Command submitted\. Live output is unavailable\./);
+    if(mode==='http-error'){assert(!result.hasSession);assert.doesNotMatch(result.text,/实时输出尚未连接|Live output is unavailable/);}
     if(mode==='auth-error')assert.equal(result.token,'admin-token');
     if(result.params)assert.equal(result.params.command,'printf ordinary');
     assert.deepEqual(errors,[]);
@@ -625,7 +537,7 @@ for(const language of ['zh-CN','en-US'])test(`A02: no-auth server ACK keeps real
   assert.equal(ack.sent[0].type,'auth');assert.equal(ack.sent[0].token,null);assert.equal(ack.sent[1].type,'subscribe');
   await page.locator('.page-commands .btn-exec').click();await page.waitForFunction(()=>currentExecSessionId===25);
   await page.evaluate(()=>ws.ws.message({type:'ssh_exec_output',session_id:25,data:'VALUE_FROM_SERVER\n'}));
-  const output=await page.locator('#exec-result').innerText();assert.match(output,/VALUE_FROM_SERVER/);assert.doesNotMatch(output,/实时输出尚未连接|live output is not connected/);
+  const output=await page.locator('#exec-result').innerText();assert.match(output,/VALUE_FROM_SERVER/);assert.doesNotMatch(output,/实时输出尚未连接|Live output is unavailable/);
   assert.equal(submissions.length,1);assert.equal(submissions[0].authorization,null);assert.deepEqual(errors,[]);
   if(process.env.TS_TEST_EVIDENCE_DIR)await page.screenshot({path:path.join(process.env.TS_TEST_EVIDENCE_DIR,`a02-noauth-${language}-output-connected.png`)});
  }finally{await context.close();}
@@ -660,7 +572,9 @@ for(const language of ['zh-CN','en-US']){
     if(count===2)await page.getByRole('checkbox',{name:'B folder',exact:true}).check();
     const before=await page.evaluate(()=>fileListReads);
     await page.locator('#batch-toolbar button[onclick="batchDelete()"]').click();
-    assert.match(await page.locator('.confirm-sheet').innerText(),new RegExp(String(count)));
+    assert.match(await page.locator('.confirm-sheet').innerText(), count === 1
+      ? (language==='zh-CN' ? /选中的 1 个/ : /Delete this item\?/)
+      : (language==='zh-CN' ? /选中的 2 个/ : /Delete 2 selected items\?/));
     await page.locator('.confirm-sheet button[data-r="1"]').click();
     await page.waitForFunction(()=>document.getElementById('operation-summary'));
     assert.deepEqual(await page.evaluate(()=>deleteCalls),['/sdcard/A 中文.txt','/sdcard/B folder'].slice(0,count));
@@ -858,108 +772,7 @@ for (const language of ['zh-CN', 'en-US']) {
  });
 }
 
-// Deferred-eight F62: full production page, only storage/API boundaries delayed.
-async function exportPage(language){
- const f=await pageFor(language),{page}=f;page.setDefaultTimeout(6000);
- await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
- await page.evaluate(async()=>{
-  api.token='fixture-token';api.username='root';closeLoginModal();window.exportReads=[];window.exportRequests=[];window.exportHolds=false;window.listHolds=false;window.exportLists=[];
-  const original=api.call.bind(api);
-  api.call=async(name,params,method)=>{
-   if(name==='config.pack.info')return {code:0,data:{can_export:true,device_type:'Developer'}};
-   if(name==='config.pack.export'){exportRequests.push(structuredClone(params));return {code:0,data:{tscfg:'fixture',size:7,filename:'fixture.tscfg'}};}
-   return original(name,params,method);
-  };
-  api.storageList=path=>{
-   const entries=path.endsWith('/sub')?[{name:'D.json',type:'file',size:4}]:[{name:'sub',type:'dir'},...['A','B','C'].map(n=>({name:n+'.json',type:'file',size:4}))];
-   if(listHolds)return new Promise(resolve=>exportLists.push({path,resolve}));
-   return Promise.resolve({code:0,data:{entries}});
-  };
-  api.storageRead=path=>{
-   const entry={path};exportReads.push(entry);
-   if(exportHolds)return new Promise((resolve,reject)=>Object.assign(entry,{resolve,reject}));
-   return Promise.resolve({code:0,data:{content:{file:path}}});
-  };
-  await loadSecurityPage();await refreshConfigPackStatus();
- });
- await page.locator('#sec-pki-pack > summary').click();
- await page.locator('#btn-pack-export').click();await page.getByRole('checkbox',{name:'A.json',exact:true}).waitFor();
- return f;
-}
-const exportButton=(page,fn)=>page.locator(`#pack-export-modal button[onclick="${fn}()"]`);
-async function flushExport(page,index,{error=false,version='old'}={}){
- await page.evaluate(({index,error,version})=>{
-  const r=exportReads[index];if(error)r.reject(new Error('old read failed'));else r.resolve({code:0,data:{content:{version,file:r.path}}});
- },{index,error,version});
- await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
-}
-async function generateExport(page){
- await page.locator('#pack-export-name').fill('fixture');await page.locator('#pack-export-recipient-cert').fill('fixture recipient certificate');
- await page.locator('#btn-pack-export-generate').click();await page.waitForFunction(()=>exportRequests.length>0);
- return page.evaluate(()=>exportRequests.at(-1));
-}
 for(const language of ['zh-CN','en-US']){
- test(language+': F62 ordinary single/multiple, deselect B, cross-directory accumulation and real export payload',async()=>{
-  const f=await exportPage(language);try{const {page}=f;
-   await page.getByRole('checkbox',{name:'A.json',exact:true}).check();await page.getByRole('checkbox',{name:'B.json',exact:true}).check();
-   await page.getByRole('checkbox',{name:'B.json',exact:true}).uncheck();
-   let request=await generateExport(page);assert.deepEqual(request.content,{file:'/sdcard/config/A.json'});
-   await page.locator('#pack-export-file-list [data-name="sub"]').click();await page.getByRole('checkbox',{name:'D.json',exact:true}).check();
-   request=await generateExport(page);assert.deepEqual(request.content,{_batch:true,_files:{A:{file:'/sdcard/config/A.json'},D:{file:'/sdcard/config/sub/D.json'}}});
-   await exportButton(page,'hideConfigPackExportModal').click();await page.locator('#btn-pack-export').click();
-   assert.equal(await page.getByRole('checkbox',{name:'A.json',exact:true}).isChecked(),false);assert.equal(await page.locator('#btn-pack-export-generate').isDisabled(),true);
-   await exportButton(page,'packExportSelectAll').click();await page.waitForFunction(()=>!document.getElementById('btn-pack-export-generate').disabled);
-   request=await generateExport(page);assert.deepEqual(Object.keys(request.content._files),['A','B','C']);assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}
- });
- for(const error of [false,true])test(language+': F62 cancelled single read ignores late '+(error?'error':'success'),async()=>{
-  const f=await exportPage(language);try{const {page}=f;await page.evaluate(()=>exportHolds=true);
-   await page.getByRole('checkbox',{name:'A.json',exact:true}).check();await page.waitForFunction(()=>exportReads.length===1);
-   await page.getByRole('checkbox',{name:'A.json',exact:true}).uncheck();await flushExport(page,0,{error});
-   assert.equal(await page.getByRole('checkbox',{name:'A.json',exact:true}).isChecked(),false);
-   assert.equal(await page.locator('#pack-export-selected').isVisible(),false);assert.equal(await page.locator('#btn-pack-export-generate').isDisabled(),true);assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}
- });
- test(language+': F62 same-path reselection accepts only the new read, including late failure',async()=>{
-  for(const error of [false,true]){const f=await exportPage(language);try{const {page}=f;await page.evaluate(()=>exportHolds=true);
-   const cb=page.getByRole('checkbox',{name:'A.json',exact:true});await cb.check();await cb.uncheck();await cb.check();await page.waitForFunction(()=>exportReads.length===2);
-   await flushExport(page,1,{version:'new'});await flushExport(page,0,{error});
-   assert.equal(await cb.isChecked(),true);const request=await generateExport(page);assert.equal(request.content.version,'new');assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}}
- });
- for(const operation of ['deselect','close','page'])test(language+': F62 select-all stops after '+operation+'; old read cannot affect reopened selection',async()=>{
-  const f=await exportPage(language);try{const {page}=f;await page.evaluate(()=>exportHolds=true);
-   await exportButton(page,'packExportSelectAll').click();await page.waitForFunction(()=>exportReads.length===1);
-   if(operation==='deselect')await exportButton(page,'packExportDeselectAll').click();
-   else {await exportButton(page,'hideConfigPackExportModal').click();if(operation==='page'){
-    await page.locator('a[href="#/files"]').click();await page.waitForFunction(()=>!document.getElementById('pack-export-modal'));
-    await page.locator('a[href="#/security"]').click();await page.waitForFunction(()=>document.getElementById('btn-pack-export')&&!document.getElementById('btn-pack-export').disabled);
-    await page.locator('#sec-pki-pack > summary').click();
-   }await page.locator('#btn-pack-export').click();}
-   await flushExport(page,0);assert.deepEqual(await page.evaluate(()=>exportReads.map(r=>r.path)),['/sdcard/config/A.json']);
-   assert.equal(await page.getByRole('checkbox',{name:'A.json',exact:true}).isChecked(),false);assert.equal(await page.locator('#btn-pack-export-generate').isDisabled(),true);
-   await page.evaluate(()=>exportHolds=false);await page.getByRole('checkbox',{name:'B.json',exact:true}).check();
-   const request=await generateExport(page);assert.deepEqual(request.content,{file:'/sdcard/config/B.json'});assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}
- });
- test(language+': F62 select-all snapshots paths while browsing, and stale directory success/error cannot replace current list',async()=>{
-  const f=await exportPage(language);try{const {page}=f;await page.evaluate(()=>exportHolds=true);
-   await exportButton(page,'packExportSelectAll').click();await page.waitForFunction(()=>exportReads.length===1);
-   await page.locator('#pack-export-file-list [data-name="sub"]').click();await page.getByRole('checkbox',{name:'D.json',exact:true}).waitFor();
-   for(let i=0;i<3;i++){await page.waitForFunction(n=>exportReads.length>n,i);await flushExport(page,i);}
-   assert.deepEqual(await page.evaluate(()=>exportReads.map(r=>r.path)),['/sdcard/config/A.json','/sdcard/config/B.json','/sdcard/config/C.json']);
-   const request=await generateExport(page);assert.deepEqual(Object.keys(request.content._files),['A','B','C']);
-   for(const error of [false,true]){
-    await page.evaluate(()=>listHolds=true);await exportButton(page,'packExportBrowseRefresh').click();
-    await page.waitForFunction(()=>exportLists.length>0);
-    await page.evaluate(()=>listHolds=false);await exportButton(page,'packExportBrowseUp').click();await page.getByRole('checkbox',{name:'A.json',exact:true}).waitFor();
-    await page.evaluate(error=>{const old=exportLists.shift();old.resolve(error?{code:7,error:'old list failure'}:{code:0,data:{entries:[{name:'STALE.json',type:'file'}]}});},error);
-    await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
-    assert.equal(await page.getByRole('checkbox',{name:'A.json',exact:true}).isVisible(),true);assert.equal(await page.getByText('STALE.json',{exact:true}).count(),0);
-   }
-   assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}
- });
  test(language+': F72 memory estimates, real HWM, absent versus numeric zero, sorting and reopening',async()=>{
   const f=await pageFor(language);try{const {page}=f;await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    await page.evaluate(async()=>{closeLoginModal();const original=api.call.bind(api);api.call=(name,...args)=>name==='ui.widgets.get'?Promise.resolve({code:0,data:{widgets:[],source:'sdcard',refresh_interval:5000}}):original(name,...args);window.memoryReads=0;api.getMemoryDetail=async()=>{++memoryReads;return {code:0,data:{stack_allocation_estimated:true,dram:{total:4096,free:1024,used:3072,used_percent:75},tasks:[{name:'missing',stack_hwm:333,priority:1,state:'Ready'},{name:'zero',stack_alloc:0,stack_used:0,stack_usage_pct:0,stack_hwm:600,priority:2,state:'Ready'},{name:'used',stack_alloc:2048,stack_used:1024,stack_usage_pct:50,stack_hwm:1024,priority:3,state:'Blocked'}],total_stack_allocated:2048,task_count:3}};};await loadSystemPage();});
@@ -967,39 +780,19 @@ for(const language of ['zh-CN','en-US']){
    const modal=page.locator('#memory-detail-modal');await page.locator('#task-memory-table').waitFor();
    for(const key of ['stack_alloc','stack_used','stack_usage_pct'])assert.match(await page.locator(`th[data-sort="${key}"]`).innerText(),language==='zh-CN'?/估算/:/est\./);
    assert.doesNotMatch(await page.locator('th[data-sort="stack_hwm"]').innerText(),/估算|est\./);
-   assert.match(await modal.innerText(),language==='zh-CN'?/测得的最低剩余量/:/measured minimum/);
-   assert.match(await modal.innerText(),language==='zh-CN'?/剩余栈 <256B 为危险区域，<512B 为警告区域/:/Remaining stack <256B is danger zone, <512B is warning zone/);
+   assert.match(await modal.innerText(),language==='zh-CN'?/测得的最低剩余量/:/Minimum free stack is the lowest amount recorded since each task started/);
+   assert.match(await modal.innerText(),language==='zh-CN'?/剩余栈 <256B 为危险区域，<512B 为警告区域/:/Warning: 256–511 B\. Critical: below 256 B/);
    const row=name=>page.locator('#task-table-body tr').filter({has:page.locator('td:first-child',{hasText:new RegExp('^'+name+'$')})});
    assert.deepEqual(await row('missing').locator('td').allTextContents().then(c=>c.slice(1,5)),['-','-','333 B','-']);
    assert.deepEqual(await row('zero').locator('td').allTextContents().then(c=>c.slice(1,5)),['0 B','0 B','600 B','0%']);
-   await page.locator('th[data-sort="stack_hwm"]').click();assert.match(await modal.innerText(),language==='zh-CN'?/测得的最低剩余量/:/measured minimum/);
+   await page.locator('th[data-sort="stack_hwm"]').click();assert.match(await modal.innerText(),language==='zh-CN'?/测得的最低剩余量/:/Minimum free stack is the lowest amount recorded since each task started/);
    await modal.locator('button[onclick="hideMemoryDetailModal()"]').click();await detail.click();await page.locator('#task-memory-table').waitFor();assert.equal(await page.evaluate(()=>memoryReads),2);
    assert.deepEqual(f.errors,[]);
    if(process.env.TS_TEST_EVIDENCE_DIR){
     const close=page.locator('#toast .toast-close');if(await close.isVisible())await close.click();
-    await modal.getByText(/测得的最低剩余量|measured minimum/).scrollIntoViewIfNeeded();
+    await modal.getByText(/测得的最低剩余量|Minimum free stack is the lowest amount recorded since each task started/).scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(process.env.TS_TEST_EVIDENCE_DIR,`F72-${language}.png`)});
    }
-  }finally{await f.context.close();}
- });
-}
-for(const language of ['zh-CN','en-US']){
- test(language+': F62 current read errors remain visible; all-failed blocks export and partial success exports only readable content',async()=>{
-  const f=await exportPage(language);try{const {page}=f;await page.evaluate(()=>exportHolds=true);
-   await page.getByRole('checkbox',{name:'A.json',exact:true}).check();await flushExport(page,0,{error:true});
-   assert.equal(await page.getByRole('checkbox',{name:'A.json',exact:true}).isChecked(),true);
-   assert.match(await page.locator('#pack-export-selected').getAttribute('class'),/error/);
-   assert.equal(await page.locator('#btn-pack-export-generate').isDisabled(),true);assert.equal(await page.evaluate(()=>exportRequests.length),0);
-   await page.getByRole('checkbox',{name:'B.json',exact:true}).check();await flushExport(page,1,{version:'readable'});
-   const request=await generateExport(page);assert.deepEqual(request.content,{version:'readable',file:'/sdcard/config/B.json'});assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}
- });
- test(language+': F62 cancelled select-directory operation never shows its late completion toast',async()=>{
-  const f=await exportPage(language);try{const {page}=f;await page.evaluate(()=>exportHolds=true);
-   await exportButton(page,'packExportSelectDir').click();await page.waitForFunction(()=>exportReads.length===1);
-   await exportButton(page,'packExportDeselectAll').click();await flushExport(page,0);
-   assert.equal(await page.evaluate(()=>exportReads.length),1);assert.equal(await page.locator('#btn-pack-export-generate').isDisabled(),true);
-   assert.equal(await page.evaluate(()=>(document.getElementById('toast')?.textContent||'').includes(t('toast.selectedJsonFiles'))),false);assert.deepEqual(f.errors,[]);
   }finally{await f.context.close();}
  });
 }

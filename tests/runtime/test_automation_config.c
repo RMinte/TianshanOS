@@ -6,11 +6,13 @@
 #include "test_automation_file.c"
 #undef main
 #include "../../components/ts_automation/src/ts_automation_config.c"
+static bool maintenance_locked;
+bool ts_maintenance_locked(void) { return maintenance_locked; }
+#include "ts_console.h"
 #include "ts_variable.h"
 #include "ts_action_manager.h"
 #include "ts_source_runtime.h"
 #include "ts_rule_engine.h"
-#include "ts_rule_pack.h"
 #include "ts_automation.h"
 #include "ts_crypto.h"
 #include "nvs.h"
@@ -39,7 +41,6 @@ bool ts_storage_sd_mounted(void){return sd_mounted;}
 bool ts_storage_auto_mounted(void){return internal_mounted;}
 esp_err_t ts_storage_sd_refresh(void)
 { ++sd_probes;if(sd_mounted!=sd_present){sd_mounted=sd_present;++sd_generation;}return sd_present?ESP_OK:ESP_ERR_NOT_FOUND; }
-esp_err_t ts_config_pack_init(void){return ESP_OK;}
 esp_err_t ts_auto_legacy_read(bool sd,cJSON **json,ts_auto_config_error_t *error)
 {
     (void)sd;(void)error;++legacy_reads;
@@ -125,7 +126,10 @@ static unsigned template_executions;
 static esp_err_t template_execution_ret=ESP_OK;
 static ts_action_result_t template_outcome={.status=TS_ACTION_STATUS_SUCCESS};
 esp_err_t ts_action_manager_execute(const ts_auto_action_t *action,ts_action_result_t *out)
-{ (void)action;++template_executions;if(out)*out=template_outcome;return template_execution_ret; }
+{
+    if(action->type==TS_AUTO_ACT_GPIO)return ts_action_exec_gpio(&action->gpio,out);
+    ++template_executions;if(out)*out=template_outcome;return template_execution_ret;
+}
 esp_err_t ts_action_queue(const ts_auto_action_t *action,ts_action_callback_t callback,void *context,uint8_t priority)
 { (void)action;(void)callback;(void)context;(void)priority;return ESP_OK; }
 
@@ -137,7 +141,7 @@ static bool block_action,action_reached,action_released;
 static unsigned rule_actions;
 bool ts_action_manager_accepting(void) { return !refuse_actions; }
 esp_err_t ts_action_manager_check_start(const ts_auto_action_t *a,ts_action_result_t *result,bool automatic) {(void)automatic;if(a->type==TS_AUTO_ACT_SSH_CMD_REF){++preflight_checks;if(refuse_service){result->reason=preflight_reason;return ESP_ERR_INVALID_STATE;}}return ESP_OK;}
-esp_err_t ts_ssh_service_check_start(const char *id,const ts_ssh_host_config_t *host,const char *exclude,int64_t deadline,const char **reason)
+esp_err_t ts_ssh_service_check_start(const char *id,const ts_ssh_host_config_t *host,const char *exclude,int64_t deadline,const char **reason,ts_ssh_origin_t source)
 {(void)id;(void)host;(void)exclude;(void)deadline;if(reason)*reason=NULL;return refuse_service?ESP_ERR_INVALID_STATE:ESP_OK;}
 esp_err_t ts_action_submit_background(const ts_auto_action_t *action,ts_action_result_t *result)
 {return ts_action_manager_execute(action,result);}
@@ -147,9 +151,10 @@ esp_err_t ts_ssh_service_import_legacy(const ts_ssh_command_config_t *command,co
 typedef void *QueueHandle_t;
 #include "action_identity.inc"
 static esp_err_t execute_auto_sequence(const ts_auto_action_t *,int,int *,int *,unsigned *,ts_action_result_t *);
+static bool exercise_actions;
 static esp_err_t execute_actions_with_stats(const ts_auto_action_t *actions,int count,int *ok,int *failed,unsigned *resume,ts_action_result_t *result)
 {
-    if(resume)return execute_auto_sequence(actions,count,ok,failed,resume,result);
+    if(resume || exercise_actions)return execute_auto_sequence(actions,count,ok,failed,resume,result);
     (void)actions;(void)result;pthread_mutex_lock(&execution_gate);
     if(block_action){action_reached=true;pthread_cond_broadcast(&execution_changed);while(!action_released)pthread_cond_wait(&execution_changed,&execution_gate);}
     pthread_mutex_unlock(&execution_gate);rule_actions+=count;if(resume)*resume=count;*ok=count;*failed=0;return ESP_OK;
@@ -182,51 +187,6 @@ void ts_rule_config_publish(ts_rule_config_view_t *view,bool enabled,const ts_au
 void ts_rule_config_pause(void) { ++pauses;engine_pause(); }
 
 
-/* Export is a controlled plaintext boundary here; real encryption is exercised
- * with these exact captured records by the existing crypto executable. */
-static bool export_allowed=true;static cJSON *export_records;
-bool ts_config_pack_can_export(void){return export_allowed;}
-esp_err_t ts_cert_get_certificate(char *out,size_t *length){const char *cert="fixture-self-cert";assert(*length>strlen(cert));strcpy(out,cert);*length=strlen(cert)+1;return ESP_OK;}
-ts_config_pack_result_t ts_config_pack_create(const char *name,const char *content,size_t length,const ts_config_pack_export_opts_t *opts,char **out,size_t *out_length)
-{
-    assert(length==strlen(content)&&opts&&opts->description);
-    assert(!strcmp(opts->recipient_cert_pem,"fixture-self-cert")||!strcmp(opts->recipient_cert_pem,"fixture-recipient-cert"));
-    if(!export_records)export_records=cJSON_CreateArray();assert(export_records);
-    cJSON *record=cJSON_CreateObject();assert(record);
-    cJSON_AddStringToObject(record,"name",name);cJSON_AddStringToObject(record,"description",opts->description);
-    cJSON_AddStringToObject(record,"recipient",!strcmp(opts->recipient_cert_pem,"fixture-self-cert")?"self":"specified");
-    cJSON_AddStringToObject(record,"content",content);cJSON_AddNumberToObject(record,"length",length);
-    unsigned char digest[32];char hex[65];assert(ts_crypto_hash(TS_HASH_SHA256,content,length,digest,32)==ESP_OK&&ts_crypto_hex_encode(digest,32,hex,65)==ESP_OK);
-    cJSON_AddStringToObject(record,"sha256",hex);assert(cJSON_AddItemToArray(export_records,record));
-    *out=strdup(content);*out_length=length;return *out?TS_CONFIG_PACK_OK:TS_CONFIG_PACK_ERR_NO_MEM;
-}
-const char *ts_config_pack_reason(ts_config_pack_result_t result){(void)result;return "fixture_pack_error";}
-const char *ts_config_pack_strerror(ts_config_pack_result_t result){(void)result;return "fixture pack error";}
-static bool reject_package;
-cJSON *ts_config_pack_parse_json(const char *text,size_t length)
-{ return cJSON_ParseWithLengthOpts(text,length+1,NULL,true); }
-ts_config_pack_result_t ts_config_pack_load_verified_mem(const char *text,size_t length,
-    const ts_config_pack_acceptance_t *accepted,ts_config_pack_t **out,ts_config_pack_acceptance_t *result,uint32_t *generation)
-{
-    assert(!accepted);
-    if(reject_package)return TS_CONFIG_PACK_ERR_SIGNATURE;
-    *out=calloc(1,sizeof(**out));assert(*out);(*out)->content=strndup(text,length);(*out)->content_len=length;
-    if(result){
-        memset(result,0,sizeof(*result));result->policy=1;result->accepted_at=1;
-        unsigned char hash[32];assert(ts_crypto_hash(TS_HASH_SHA256,text,length,hash,32)==ESP_OK);
-        assert(ts_crypto_hex_encode(hash,32,result->package_sha256,65)==ESP_OK);
-        memset(result->signer_sha256,'1',64);memset(result->root_sha256,'2',64);memset(result->recipient,'3',64);
-    }
-    if(generation)*generation=1;
-    return TS_CONFIG_PACK_OK;
-}
-ts_config_pack_result_t ts_config_pack_load_mem(const char *text,size_t length,ts_config_pack_t **out)
-{
-    return ts_config_pack_load_verified_mem(text,length,NULL,out,NULL,NULL);
-}
-void ts_config_pack_free(ts_config_pack_t *pack){if(pack){free(pack->content);free(pack);}}
-bool ts_cert_material_begin(uint32_t generation){return generation==1;}
-void ts_cert_material_end(void){}
 
 #define CONFIG_TS_AUTOMATION_TASK_STACK_SIZE 8192
 #define CONFIG_TS_AUTOMATION_TASK_PRIORITY 5
@@ -252,20 +212,53 @@ static void automation_task(void *arg);
 static const char *esp_err_to_name(esp_err_t error){(void)error;return "mock platform error";}
 static unsigned execution_io;
 static void (*execution_hook)(void);
-typedef struct {int code;char *message;void *data;size_t data_size;} ts_cmd_result_t;
-static esp_err_t ts_console_exec(const char *command,ts_cmd_result_t *result)
+static unsigned scheduled_calls;
+#include "argtable3/argtable3.h"
+size_t esp_console_split_argv(char *,char **,size_t);
+static void wipe_secret(void *data,size_t length){memset(data,0,length);}
+#define mbedtls_platform_zeroize wipe_secret
+esp_err_t ts_console_exec(const char *command,ts_cmd_result_t *result)
 {
-    (void)command;++execution_io;if(execution_hook)execution_hook();
-    result->code=0;result->message=strdup("completed");return ESP_OK;
+    ++execution_io;if(execution_hook)execution_hook();
+    result->code=maintenance_locked && !strncmp(command,"ssh ",4);
+    result->message=strdup("completed");return ESP_OK;
 }
+esp_err_t ts_keystore_load_private_key(const char *id,char **out,size_t *len)
+{assert(!strcmp(id,"fixture"));*out=strdup("dummy");*len=5;return ESP_OK;}
+esp_err_t ts_ssh_session_create(const ts_ssh_config_t *cfg,ts_ssh_session_t *out)
+{
+    assert(cfg->origin==TS_SSH_AUTOMATION && !strcmp(cfg->host,"host") && !strcmp(cfg->username,"user"));
+    assert(cfg->auth_method==TS_SSH_AUTH_PUBLICKEY && cfg->auth.key.private_key_len==5);
+    *out=(void*)1;return ESP_OK;
+}
+esp_err_t ts_ssh_connect(ts_ssh_session_t session)
+{assert(session);++scheduled_calls;return ESP_OK;}
+esp_err_t ts_ssh_exec(ts_ssh_session_t session,const char *cmd,ts_ssh_exec_result_t *result)
+{assert(session && !strcmp(cmd,"read status"));result->exit_code=0;return ESP_OK;}
+esp_err_t ts_ssh_session_destroy(ts_ssh_session_t session){assert(session);return ESP_OK;}
+void ts_ssh_exec_result_free(ts_ssh_exec_result_t *result){(void)result;}
 static esp_err_t executed(ts_action_result_t *result)
 {++execution_io;result->status=TS_ACTION_STATUS_SUCCESS;return ESP_OK;}
-static esp_err_t exec_ssh_bound(const ts_auto_action_ssh_t *ssh,const ts_action_ssh_host_t *host,ts_action_result_t *result)
+static esp_err_t exec_ssh_bound(const ts_auto_action_ssh_t *ssh,const ts_action_ssh_host_t *host,ts_action_result_t *result,ts_ssh_origin_t source)
 {(void)ssh;assert(host);return executed(result);}
 static esp_err_t execute_bound_ref(const ts_auto_action_t *action,ts_action_result_t *result)
 {assert(action->runtime_binding);return executed(result);}
 esp_err_t ts_action_exec_led(const ts_auto_action_led_t *action,ts_action_result_t *result){(void)action;return executed(result);}
-esp_err_t ts_action_exec_gpio(const ts_auto_action_gpio_t *action,ts_action_result_t *result){(void)action;return executed(result);}
+typedef struct {uint64_t pin_bit_mask;int mode,pull_up_en,pull_down_en,intr_type;} gpio_config_t;
+enum {GPIO_MODE_OUTPUT=1,GPIO_PULLUP_DISABLE=0,GPIO_PULLDOWN_DISABLE=0,GPIO_INTR_DISABLE=0};
+/* ESP32-S3 skips 22..25. Like IDF, the output mask requires a bounded shift. */
+typedef int gpio_num_t;
+enum { GPIO_NUM_MAX=49 };
+static bool valid_output_gpio(gpio_num_t pin)
+{
+    assert(pin>=0 && pin<GPIO_NUM_MAX);
+    const uint64_t valid=((1ULL<<GPIO_NUM_MAX)-1) & ~(0xfULL<<22);
+    return ((1ULL<<pin)&valid)!=0;
+}
+#define GPIO_IS_VALID_OUTPUT_GPIO(pin) valid_output_gpio(pin)
+static unsigned pin_configs,pin_writes;
+static esp_err_t gpio_config(const gpio_config_t *config){assert(config->pin_bit_mask);++pin_configs;return ESP_OK;}
+static esp_err_t gpio_set_level(int pin,int level){(void)pin;(void)level;++pin_writes;return ESP_OK;}
 esp_err_t ts_action_exec_log(const ts_auto_action_log_t *action,ts_action_result_t *result){(void)action;return executed(result);}
 esp_err_t ts_action_exec_device(const ts_auto_action_device_t *action,ts_action_result_t *result){(void)action;return executed(result);}
 static bool fail_webhook;
@@ -389,36 +382,6 @@ static void rule_config_cases(void)
     assert(ts_rule_unregister("eval")==ESP_OK);
     assert(ts_action_template_remove("svc_template")==ESP_OK);
     assert(ts_ssh_commands_config_remove("svc")==ESP_OK);
-    const char *package="{\"type\":\"automation_rule\",\"rule\":{\"id\":\"imported\",\"name\":\"Imported\",\"enabled\":true,\"actions\":[{\"type\":\"log\",\"message\":\"imported\"}]}}";
-    cJSON *preview=NULL,*applied=NULL;const char *reason=NULL;
-    assert(ts_rule_import_pack(package,strlen(package),true,false,0,0,0,NULL,NULL,&preview,&reason)==ESP_OK);
-    uint32_t rev=cJSON_GetObjectItem(preview,"expected_revision")->valuedouble;
-    uint32_t generation=cJSON_GetObjectItem(preview,"expected_generation")->valuedouble;
-    const char *digest=cJSON_GetObjectItem(preview,"package_digest")->valuestring;
-    const char *version=cJSON_GetObjectItem(preview,"active_version")->valuestring;
-    assert(ts_rule_import_pack(package,strlen(package),false,false,rev,generation,1,digest,version,&applied,&reason)==ESP_OK);
-    assert(cJSON_IsTrue(cJSON_GetObjectItem(applied,"runtime_applied")) && cJSON_IsFalse(cJSON_GetObjectItem(applied,"restart_required")));
-    assert(ts_rule_acquire("imported",&current)==ESP_OK && current.enabled);ts_rule_release(&current);
-    cJSON_Delete(applied);applied=NULL;
-    assert(ts_rule_import_pack(package,strlen(package),false,true,rev,generation,1,digest,version,&applied,&reason)!=ESP_OK && !strcmp(reason,"configuration_changed"));
-    cJSON *again=NULL;
-    assert(ts_rule_import_pack(package,strlen(package),true,false,0,0,0,NULL,NULL,&again,&reason)==ESP_OK);
-    ts_auto_config_status_t imported=status();
-    assert(cJSON_IsTrue(cJSON_GetObjectItem(again,"unchanged")));
-    assert(ts_rule_import_pack(package,strlen(package),false,false,
-        cJSON_GetObjectItem(again,"expected_revision")->valuedouble,cJSON_GetObjectItem(again,"expected_generation")->valuedouble,1,
-        cJSON_GetObjectItem(again,"package_digest")->valuestring,cJSON_GetObjectItem(again,"active_version")->valuestring,&applied,&reason)==ESP_OK);
-    assert(!strcmp(reason,"no_change") && !strcmp(status().active_version,imported.active_version));
-    cJSON_Delete(again);cJSON_Delete(applied);applied=NULL;
-    const ts_auto_config_view_t *view=ts_auto_config_acquire();const cJSON *rows=cJSON_GetObjectItem(ts_auto_config_json(view),"rules");
-    assert(cJSON_IsObject(cJSON_GetObjectItem(cJSON_GetArrayItem(rows,0),"_package")));ts_auto_config_release(view);
-    assert(ts_rule_disable("imported")==ESP_OK);
-    view=ts_auto_config_acquire();rows=cJSON_GetObjectItem(ts_auto_config_json(view),"rules");
-    assert(!cJSON_GetObjectItem(cJSON_GetArrayItem(rows,0),"_package"));ts_auto_config_release(view);
-    ts_auto_config_status_t before=status();reject_package=true;
-    assert(ts_rule_import_pack(package,strlen(package),true,false,0,0,0,NULL,NULL,&applied,&reason)!=ESP_OK && !strcmp(reason,"signature_invalid"));reject_package=false;
-    assert(!strcmp(status().active_version,before.active_version));
-    assert(ts_rule_unregister("imported")==ESP_OK);cJSON_Delete(preview);
 }
 
 static void source_cases(void)
@@ -634,7 +597,6 @@ static void source_cases(void)
 #define TS_STRDUP_PSRAM strdup
 #include "api_result.inc"
 #undef TS_STRDUP_PSRAM
-#include "../../components/ts_api/src/ts_api_pack.h"
 #include "config_api.inc"
 #include "test_automation_modes.inc"
 #include "test_action_lifecycle.inc"
@@ -692,6 +654,22 @@ static void automatic_start_cases(void)
     assert(ts_rule_evaluate("retry_rule",&fired)==ESP_OK&&fired);
     assert(write_object(TS_AUTO_CONFIG_COMMAND,"{\"id\":\"retry_cmd\",\"host_id\":\"host\",\"name\":\"Retry\",\"command\":\"true\",\"nohup\":true}",NULL,NULL)==ESP_OK);
     assert(ts_rule_evaluate("retry_rule",&fired)==ESP_OK&&!fired);
+    /* Only the owner of a confirmed stop takes over while the condition remains true. */
+    ts_auto_rule_t stopped;assert(ts_rule_acquire("retry_rule",&stopped)==ESP_OK);
+    ts_rule_confirm_service_stop(stopped.instance+1);
+    assert(!ts_rule_start_status("retry_rule",&start));
+    ts_auto_action_t pending={.runtime_rule_instance=stopped.instance,.runtime_deadline_ms=clock_us/1000+30000};
+    assert(ts_action_snapshot_current(&pending));
+    ts_rule_confirm_service_stop(stopped.instance);ts_rule_release(&stopped);
+    assert(!ts_action_snapshot_current(&pending));
+    pending.runtime_deadline_ms=0;assert(ts_action_snapshot_current(&pending));
+    assert(ts_rule_start_status("retry_rule",&start)&&!strcmp(start.state,"manual"));
+    clock_us+=120000000;checked=preflight_checks;
+    assert(ts_rule_evaluate("retry_rule",&fired)==ESP_OK&&!fired&&checked==preflight_checks);
+    assert(ts_variable_set_bool("test.ready",false)==ESP_OK);
+    assert(ts_rule_evaluate("retry_rule",&fired)==ESP_OK&&!fired);
+    assert(ts_variable_set_bool("test.ready",true)==ESP_OK);
+    assert(ts_rule_evaluate("retry_rule",&fired)==ESP_OK&&fired);
     /* A successful manual takeover also retains its cooldown after an edit. */
     assert(ts_rule_trigger_ex("retry_rule",&why)==ESP_OK);
     assert(ts_rule_start_status("retry_rule",&start)&&!strcmp(start.state,"manual"));
@@ -953,11 +931,10 @@ int main(void)
     assert(ts_auto_config_definitions(held)->host_count==1);
     ts_auto_config_release(held);
     action_lifecycle_cases();
+    maintenance_action_cases();
     config_api_cases();
     lifecycle_crud_api_cases();
     reference_origin_api_cases();
-    config_pack_api_cases();
-    export_roundtrip_cases();
     mode_cases();
     ts_ssh_commands_config_deinit();ts_ssh_hosts_config_deinit();
     for(int location=TS_AUTO_FILE_SD;location<=TS_AUTO_FILE_INTERNAL;++location)

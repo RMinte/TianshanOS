@@ -20,6 +20,7 @@
  * @date 2025-01-19
  */
 
+#include "ts_hal_gpio.h"
 #include "ts_cmd_all.h"
 #include "ts_console.h"
 #include "ts_api.h"
@@ -91,12 +92,10 @@ static const controllable_pin_t s_controllable_pins[] = {
     {1,  "AGX_RESET",         "推理计算机复位 (HIGH=复位, LOW=正常)",           0},
     {2,  "LPMU_RESET",        "应用计算机复位 (HIGH=复位, LOW=正常)",          0},
     {3,  "AGX_FORCE_SHUTDOWN", "推理计算机强制关机 (LOW=开机, HIGH=关机)",       0},
-    {8,  "USB_MUX_0",         "USB MUX 选择位0",                          0},
     {17, "RTL8367_RST",       "网络交换机复位 (HIGH=复位, LOW=正常)",     0},
     {39, "ETH_RST",           "W5500 以太网复位 (LOW=复位, HIGH=正常)",   1},
     {40, "AGX_RECOVERY",      "推理计算机恢复模式 (HIGH=恢复, LOW=正常)",       0},
     {46, "LPMU_POWER",        "应用计算机电源键 (HIGH=按下, LOW=释放)",        0},
-    {48, "USB_MUX_1",         "USB MUX 选择位1",                          0},
 };
 
 #define NUM_CONTROLLABLE_PINS (sizeof(s_controllable_pins) / sizeof(s_controllable_pins[0]))
@@ -123,24 +122,7 @@ static const controllable_pin_t* find_controllable_pin(int pin)
  */
 static esp_err_t gpio_set_output_level(int pin, int level)
 {
-    // 重要：先设置电平，再配置方向（避免毛刺）
-    gpio_set_level(pin, level);
-    
-    gpio_config_t io_conf = {
-        .pin_bit_mask = (1ULL << pin),
-        .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
-    };
-    
-    esp_err_t ret = gpio_config(&io_conf);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to configure GPIO%d as output: %s", pin, esp_err_to_name(ret));
-        return ret;
-    }
-    
-    return ESP_OK;
+    return ts_gpio_drive_output(pin, level, true);
 }
 
 /**
@@ -163,7 +145,8 @@ static esp_err_t gpio_output_pulse(int pin, int duration_ms, bool negative)
     }
     
     // 2. 切换到脉冲电平
-    gpio_set_level(pin, pulse_level);
+    ret = ts_gpio_drive_output(pin, pulse_level, false);
+    if (ret != ESP_OK) return ret;
     
     // 3. 保持指定时间
     if (duration_ms > 0) {
@@ -171,9 +154,7 @@ static esp_err_t gpio_output_pulse(int pin, int duration_ms, bool negative)
     }
     
     // 4. 恢复原电平
-    gpio_set_level(pin, restore_level);
-    
-    return ESP_OK;
+    return ts_gpio_drive_output(pin, restore_level, false);
 }
 
 /**
@@ -201,7 +182,7 @@ static esp_err_t gpio_hold_level(int pin, int level, int duration_ms, bool resto
         
         // 恢复原电平
         if (restore) {
-            gpio_set_level(pin, original_level);
+            return ts_gpio_drive_output(pin, original_level, false);
         }
     }
     

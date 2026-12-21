@@ -12,4 +12,3 @@ esp_err_t ts_api_auto_list(ts_auto_config_kind_t kind,const cJSON *params,const 
 esp_err_t ts_api_auto_get(ts_auto_config_kind_t kind,const cJSON *params,ts_api_result_t *result);
 esp_err_t ts_api_auto_enabled(ts_auto_config_kind_t kind,const cJSON *params,bool enabled,ts_api_result_t *result);
 esp_err_t ts_api_auto_mapping(const cJSON *params,bool remove,ts_api_result_t *result);
-esp_err_t ts_api_auto_pack_import(ts_auto_config_kind_t kind,const cJSON *params,ts_api_result_t *result);

@@ -12,7 +12,7 @@ for(const language of ['zh-CN','en-US'])for(const protocol of ['websocket','sock
    const box=protocol==='websocket'?'#ws-test-result':'#sio-test-result',shown=await page.locator(box+' .test-status').innerText();
    assert(shown.trim());assert(!/ws_message_too_large|ws_invalid_frame|undefined|NaN/.test(shown));
    if(reason==='ws_message_too_large')assert(shown.includes(language==='zh-CN'?'65536':'64 KiB'));
-   if(reason==='ws_invalid_frame')assert(language==='zh-CN'?shown.includes('分帧'):shown.includes('framing'));
+   if(reason==='ws_invalid_frame')assert(language==='zh-CN'?shown.includes('分帧'):shown.includes('the test message has an invalid format'));
    if(reason==='success')assert((await page.locator(protocol==='websocket'?'#ws-json-preview':'#sio-json-preview').innerText()).includes('23'));
    if(protocol==='socketio'&&reason!=='success')assert(!/ws_message_too_large|ws_invalid_frame/.test(await page.locator('#sio-json-preview').innerText()));
    const request=calls.find(call=>call.endpoint===endpoint);assert(request);assert.equal(request.method,'POST');

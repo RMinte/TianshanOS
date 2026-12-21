@@ -26,6 +26,14 @@ test('both languages have the same reasons, the same parts of each reason and th
     assert.deepEqual(flat(zh.details).map(([k]) => k).sort(), flat(en.details).map(([k]) => k).sort());
 });
 
+test('engine failures and unconfirmed results have distinct messages', () => {
+    const {engine} = failure('en-US').ops;
+    for (const [action, past] of [['stop', 'stopped'], ['pause', 'paused']]) {
+        assert.equal(engine[action].failed, 'Failed to ' + action + ' the automation engine');
+        assert.equal(engine[action].unknown, 'Could not confirm whether the automation engine ' + past);
+    }
+});
+
 test('every message follows the writing standard in both languages', () => {
     const problems = [];
     for (const lang of ['zh-CN', 'en-US']) {
@@ -183,7 +191,6 @@ test('every reason token the firmware can send has a message in both languages',
         ...returned(functionBody(automation, 'trigger_reject_token')),
         ...[...config.matchAll(/\b(?:fail|error_at|failed|invalid)\([^;]+?\);|(?:->|\.)(?:reason|error)\s*=[^;]+;/g)].flatMap(m => [...m[0].matchAll(/"([a-z][a-z0-9_]*)"/g)].map(value => value[1])),
         ...returned(functionBody(automation, 'engine_refusal_token')),
-        ...returned(functionBody(component('ts_config_pack/src/ts_config_pack.c'), 'ts_config_pack_reason')),
         ...returned(functionBody(component('ts_security/src/ts_ssh_client.c'), 'ts_ssh_connect_reason')),
         // rule save / enable / disable: the engine, the store and the API layer
         ...[component('ts_automation/src/ts_rule_engine.c'), component('ts_automation/src/ts_rule_config.c'), component('ts_automation/src/ts_automation_config.c'), component('ts_automation/src/ts_automation_document.c'), component('ts_automation/src/ts_automation_references.c'), component('ts_automation/src/ts_automation_migrate.c'), component('ts_automation/src/ts_automation_legacy.c'), automation]
@@ -209,7 +216,7 @@ test('every reason token the firmware can send has a message in both languages',
 
 test('the catalogue has no reason that nothing can produce (a sentence nobody can reach is a trap for the next edit)', () => {
     const sources = [component('ts_security/src/ts_ssh_service.c'), component('ts_automation/src/ts_action_manager.c'), component('ts_api/src/ts_api_auto_config.c'), component('ts_api/src/ts_api_automation.c'), component('ts_api/src/ts_api_fan.c'), component('ts_api/src/ts_api_led.c'), component('ts_api/src/ts_api_ssh.c'), component('ts_api/src/ts_api_key.c'), component('ts_automation/src/ts_rule_engine.c'),
-        component('ts_automation/src/ts_rule_config.c'), component('ts_automation/src/ts_automation_config.c'), component('ts_automation/src/ts_automation_document.c'), component('ts_automation/src/ts_automation_references.c'), component('ts_automation/src/ts_automation_migrate.c'), component('ts_automation/src/ts_automation_legacy.c'), component('ts_config_pack/src/ts_config_pack.c'), component('ts_security/src/ts_ssh_client.c'), component('ts_automation/src/ts_rule_pack.c'), component('ts_cert/src/ts_cert.c'), component('ts_webui/src/ts_webui_api.c'), component('ts_webui/src/ts_webui_ws.c'), component('ts_webui/src/ts_ws_operation.c'), read('js/app.js'), read('js/api.js')].join('\n');
+        component('ts_automation/src/ts_rule_config.c'), component('ts_automation/src/ts_automation_config.c'), component('ts_automation/src/ts_automation_document.c'), component('ts_automation/src/ts_automation_references.c'), component('ts_automation/src/ts_automation_migrate.c'), component('ts_automation/src/ts_automation_legacy.c'), component('ts_security/src/ts_ssh_client.c'), component('ts_webui/src/ts_webui_api.c'), component('ts_webui/src/ts_webui_ws.c'), component('ts_webui/src/ts_ws_operation.c'), read('js/app.js'), read('js/api.js')].join('\n');
     // reasons the page produces from the error class, from a transport state, or from the API envelope of other modules
     const GENERIC = new Set(['busy', 'no_memory', 'not_found', 'no_permission', 'timeout', 'invalid_request', 'invalid_argument', 'not_supported', 'hardware_failed',
         'target_unreachable', 'auth_required', 'network_lost', 'invalid_response', 'no_detail', 'result_unknown', 'storage_failed']);

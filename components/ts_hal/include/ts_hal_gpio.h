@@ -146,6 +146,9 @@ ts_gpio_handle_t ts_gpio_create(ts_pin_function_t function, const char *owner);
  */
 ts_gpio_handle_t ts_gpio_create_raw(int gpio_num, const char *owner);
 
+/** User-directed GPIO output, including delayed pulse restoration. */
+esp_err_t ts_gpio_drive_output(int pin, int level, bool configure);
+
 /**
  * @brief Configure a GPIO
  * 

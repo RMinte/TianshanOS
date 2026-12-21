@@ -27,6 +27,7 @@ typedef struct {
     char model[129], sn[193], manufactured[11], date[11];
     uint8_t claim_hash[32];
     uint8_t count, test;
+    char activated_on[11];
     feature_t features[MAX_FEATURES];
 } license_t;
 

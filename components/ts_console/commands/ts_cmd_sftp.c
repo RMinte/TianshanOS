@@ -13,6 +13,7 @@
  * @version 2.0.0
  */
 
+#include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_console.h"
 #include "ts_api.h"
@@ -537,6 +538,7 @@ static int do_sftp_stat(const char *host, int port, const char *user,
 
 static int sftp_cmd_handler(int argc, char **argv)
 {
+    if (ts_maintenance_locked()) { printf("Maintenance locked\n"); return 1; }
     /* 解析参数 */
     int nerrors = arg_parse(argc, argv, (void **)&s_sftp_args);
     

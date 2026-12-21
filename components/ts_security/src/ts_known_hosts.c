@@ -8,6 +8,7 @@
  */
 
 #include "ts_known_hosts.h"
+#include "ts_maintenance.h"
 #include "ts_ssh_client.h"
 #include "esp_log.h"
 #include "nvs.h"
@@ -398,6 +399,10 @@ esp_err_t ts_known_hosts_add_manual(const char *host, uint16_t port,
     
     /* 存储到 NVS */
     xSemaphoreTake(s_state.mutex, portMAX_DELAY);
+    if (ts_maintenance_locked()) {
+        xSemaphoreGive(s_state.mutex);
+        return ESP_ERR_NOT_ALLOWED;
+    }
     
     esp_err_t ret = nvs_set_blob(s_state.nvs, nvs_key, &stored, sizeof(stored));
     if (ret == ESP_OK) {
@@ -431,6 +436,10 @@ esp_err_t ts_known_hosts_remove(const char *host, uint16_t port)
     make_nvs_key(host, port, nvs_key, sizeof(nvs_key));
     
     xSemaphoreTake(s_state.mutex, portMAX_DELAY);
+    if (ts_maintenance_locked()) {
+        xSemaphoreGive(s_state.mutex);
+        return ESP_ERR_NOT_ALLOWED;
+    }
     
     esp_err_t ret = nvs_erase_key(s_state.nvs, nvs_key);
     if (ret == ESP_OK) {
@@ -557,6 +566,10 @@ esp_err_t ts_known_hosts_clear(void)
     }
     
     xSemaphoreTake(s_state.mutex, portMAX_DELAY);
+    if (ts_maintenance_locked()) {
+        xSemaphoreGive(s_state.mutex);
+        return ESP_ERR_NOT_ALLOWED;
+    }
     
     esp_err_t ret = nvs_erase_all(s_state.nvs);
     if (ret == ESP_OK) {

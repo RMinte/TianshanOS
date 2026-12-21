@@ -92,6 +92,11 @@ static void capture_log(const char *tag,const char *fmt,...){size_t n=strlen(cap
 #define ESP_LOGI capture_log
 #define ESP_LOGD capture_log
 #define ESP_LOGV capture_log
+static bool maintenance;
+static uint32_t lock_generation;
+bool ts_maintenance_locked(void){return maintenance;}
+uint32_t ts_maintenance_generation(void){return lock_generation;}
+#define ESP_ERR_NOT_ALLOWED 0x10d
 #include "../../components/ts_security/src/ts_ssh_client.c"
 static esp_err_t approved(ts_ssh_session_t s,void*x){trust=3;return ESP_OK;}
 static void reset(void){assert(!sockets&&!sessions&&!channels);connect_errno=so_error=handshake_rc=auth_rc=dns_fail=0;phase=trust=auth_calls=exec_calls=waits=read_index=cancel_after=write_calls=eof_calls=command_status=0;sent_len=0;memset(sent_input,0,sizeof(sent_input));memset(executed_command,0,sizeof(executed_command));now=0;}
@@ -105,6 +110,26 @@ static void failing_connect(ts_ssh_fail_t stage,esp_err_t expected){
  ts_ssh_session_destroy(s);
 }
 int main(void){
+ reset();ts_ssh_session_t interactive=create();
+ assert(ts_ssh_connect(interactive)==ESP_OK);
+ maintenance=true;++lock_generation;
+ ts_ssh_exec_result_t blocked={0};
+ assert(!ts_ssh_is_connected(interactive));
+ void *context=interactive;
+ assert(checked_send(0,"",0,0,&context)==-ENOTCONN);
+ assert(checked_recv(0,NULL,0,0,&context)==0);
+ assert(ts_ssh_exec(interactive,"status",&blocked)==ESP_ERR_NOT_ALLOWED && !exec_calls);
+ assert(ts_ssh_connect(interactive)==ESP_ERR_NOT_ALLOWED);
+ maintenance=false;
+ assert(!ts_ssh_is_connected(interactive));
+ ts_ssh_session_destroy(interactive);
+ reset();maintenance=true;
+ ts_ssh_session_t scheduled=create();scheduled->config.origin=TS_SSH_AUTOMATION;
+ assert(ts_ssh_connect(scheduled)==ESP_OK && ts_ssh_is_connected(scheduled));
+ ts_ssh_session_destroy(scheduled);
+ reset();interactive=create();
+ assert(ts_ssh_connect(interactive)==ESP_ERR_NOT_ALLOWED && !sockets && !auth_calls);
+ ts_ssh_session_destroy(interactive);maintenance=false;
  /* where each kind of connection failure stops (the return value of every case is what it was before) */
  reset();target="no-such-host.invalid";dns_fail=1;failing_connect(TS_SSH_FAIL_DNS,ESP_FAIL);assert(!sockets&&!auth_calls);target="192.0.2.1";
  reset();connect_errno=ECONNREFUSED;failing_connect(TS_SSH_FAIL_REFUSED,ESP_FAIL);

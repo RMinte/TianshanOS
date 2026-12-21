@@ -16,15 +16,13 @@
  * - automation.variables.list/get/set/delete - Variable management
  * - automation.rules.list/enable/disable/trigger - Rule management
  * - automation.sources.list - Data source listing
- * - automation.sources.export/import - Source config pack export/import
- * - automation.rules.export/import - Rule config pack export/import
- * - automation.actions.export/import - Action template config pack export/import
  *
  * @author TianShanOS Team
  * @version 1.0.0
  */
 
 #include "ts_api.h"
+#include "ts_maintenance.h"
 #include "ts_security.h"
 #include "ts_action_filter.h"
 #include "ts_api_service.h"
@@ -35,9 +33,6 @@
 #include "ts_source_manager.h"
 #include "ts_temp_source.h"
 #include "ts_action_manager.h"
-#include "ts_config_pack.h"
-#include "ts_api_pack.h"
-#include "ts_cert.h"
 #include "ts_log.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
@@ -168,8 +163,16 @@ static const char *engine_refusal_token(ts_automation_state_t state, bool pausin
 /**
  * @brief automation.start - Start the automation engine
  */
+static bool manual_engine_locked(ts_api_result_t *result)
+{
+    if (!ts_maintenance_locked()) return false;
+    ts_api_result_error(result,TS_API_ERR_NO_PERMISSION,"no_permission");
+    return true;
+}
+
 static esp_err_t api_automation_start(const cJSON *params, ts_api_result_t *result)
 {
+    if (manual_engine_locked(result)) return ESP_OK;
     esp_err_t ret = ts_automation_start();
 
     if (ret == ESP_OK) {
@@ -192,6 +195,7 @@ static esp_err_t api_automation_start(const cJSON *params, ts_api_result_t *resu
  */
 static esp_err_t api_automation_stop(const cJSON *params, ts_api_result_t *result)
 {
+    if (manual_engine_locked(result)) return ESP_OK;
     esp_err_t ret = ts_automation_stop();
 
     if (ret == ESP_OK) {
@@ -212,6 +216,7 @@ static esp_err_t api_automation_stop(const cJSON *params, ts_api_result_t *resul
  */
 static esp_err_t api_automation_pause(const cJSON *params, ts_api_result_t *result)
 {
+    if (manual_engine_locked(result)) return ESP_OK;
     esp_err_t ret = ts_automation_pause();
 
     if (ret == ESP_OK) {
@@ -232,6 +237,7 @@ static esp_err_t api_automation_pause(const cJSON *params, ts_api_result_t *resu
  */
 static esp_err_t api_automation_resume(const cJSON *params, ts_api_result_t *result)
 {
+    if (manual_engine_locked(result)) return ESP_OK;
     esp_err_t ret = ts_automation_resume();
 
     if (ret == ESP_OK) {
@@ -252,7 +258,12 @@ static esp_err_t api_automation_resume(const cJSON *params, ts_api_result_t *res
  * in place afterwards; a committed save is never followed by reply allocation. */
 static esp_err_t api_config_status(const cJSON *params,ts_api_result_t *result)
 {
-    (void)params;if(ts_api_auto_reply_prepare(result))ts_api_auto_reply_finish(result,ESP_OK,NULL);return ESP_OK;
+    (void)params;
+    if (ts_api_auto_reply_prepare(result)) {
+        ts_api_auto_reply_finish(result,ESP_OK,NULL);
+        cJSON_AddBoolToObject(result->data,"maintenance_locked",ts_maintenance_locked());
+    }
+    return ESP_OK;
 }
 static esp_err_t api_config_refresh(const cJSON *params,ts_api_result_t *result)
 {
@@ -508,6 +519,8 @@ static esp_err_t api_automation_rules_list(const cJSON *params, ts_api_result_t 
         for(int n=0;document&&n<document->rule_count;++n){
             const ts_auto_rule_t *rule=&document->rules[n];
             if(strcmp(rule->id,id->valuestring))continue;
+            if(!(rule->presentation_fields&1))cJSON_AddBoolToObject(item,"show_on_dashboard",rule->show_on_dashboard);
+            if(!(rule->presentation_fields&2))cJSON_AddBoolToObject(item,"allow_manual_trigger",rule->allow_manual_trigger);
             for(unsigned a=0;a<rule->action_count;++a){
                 const ts_auto_action_t *action=&rule->actions[a];
                 if(action->template_id[0])
@@ -573,6 +586,7 @@ static esp_err_t api_service_list(const cJSON *params,ts_api_result_t *result)
     (void)params;cJSON *data=cJSON_CreateObject(),*items=cJSON_CreateArray();
     if(!data||!items){cJSON_Delete(data);cJSON_Delete(items);return ESP_ERR_NO_MEM;}
     cJSON_AddItemToObject(data,"items",items);
+    cJSON_AddBoolToObject(data,"maintenance_locked",ts_maintenance_locked());
     const ts_auto_config_view_t *view=ts_auto_config_acquire();
     const ts_auto_document_t *document=ts_auto_config_definitions(view);
     for(unsigned i=0;i<TS_SSH_RUN_SLOTS;++i){
@@ -603,6 +617,7 @@ static esp_err_t api_service_list(const cJSON *params,ts_api_result_t *result)
             break;
         }
         cJSON_AddBoolToObject(item,"current",current);
+        cJSON_AddBoolToObject(item,"can_stop",ts_rule_service_owner(&record)!=0);
         cJSON_AddItemToArray(items,item);
     }
     ts_auto_config_release(view);
@@ -879,6 +894,10 @@ static esp_err_t api_automation_test_gpio(const cJSON *params, ts_api_result_t *
         }
     };
 
+    if (ts_rm01_usb_selector(action.gpio.pin)) {
+        ts_api_result_error(result, TS_API_ERR_NO_PERMISSION, "no_permission");
+        return ESP_ERR_NOT_ALLOWED;
+    }
     esp_err_t ret = ts_action_execute(&action);
 
     if (ret == ESP_OK) {
@@ -2389,414 +2408,6 @@ cleanup:
     return ESP_OK;
 }
 
-/*===========================================================================*/
-/*                    Source Export/Import APIs                               */
-/*===========================================================================*/
-
-/**
- * @brief Serialize source to JSON for export
- */
-static cJSON *source_to_export_json(const ts_auto_source_t *source)
-{
-    char *encoded = ts_source_config_encode(source);
-    cJSON *object = encoded ? cJSON_Parse(encoded) : NULL;
-    free(encoded);
-    return object;
-}
-
-/**
- * @brief automation.sources.export - Export data source as config pack
- */
-static esp_err_t api_automation_sources_export(const cJSON *params, ts_api_result_t *result)
-{
-    if (!params) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Missing parameters");
-        return ESP_OK;
-    }
-
-    const cJSON *id = cJSON_GetObjectItem(params, "id");
-    if (!id || !cJSON_IsString(id) || !id->valuestring[0]) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Missing 'id' parameter");
-        return ESP_OK;
-    }
-
-    if (!ts_config_pack_can_export()) {
-        ts_api_result_reason(result, TS_API_ERR_NO_PERMISSION, "pack_not_allowed", NULL);
-        return ESP_OK;
-    }
-
-    // Get source
-    ts_auto_source_t source_copy;
-    if (ts_source_get_copy(id->valuestring, &source_copy) != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Source not found");
-        return ESP_OK;
-    }
-
-    // Build export JSON
-    cJSON *source_json = source_to_export_json(&source_copy);
-    if (!source_json) {
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "Failed to serialize source");
-        return ESP_ERR_NO_MEM;
-    }
-    cJSON *export_json = cJSON_CreateObject();
-    cJSON_AddStringToObject(export_json, "type", "automation_source");
-    cJSON_AddItemToObject(export_json, "source", source_json);
-
-    char *json_str = cJSON_PrintUnformatted(export_json);
-    cJSON_Delete(export_json);
-    if (!json_str) {
-        ts_api_result_error(result, TS_API_ERR_NO_MEM, "no_memory");   /* the serialized text could not be built */
-        return ESP_OK;
-    }
-
-    // Get recipient certificate
-    const cJSON *recipient_cert = cJSON_GetObjectItem(params, "recipient_cert");
-    char *cert_pem = NULL;
-    size_t cert_len = 0;
-    bool free_cert = false;
-
-    if (recipient_cert && cJSON_IsString(recipient_cert) && recipient_cert->valuestring[0]) {
-        cert_pem = recipient_cert->valuestring;
-        cert_len = strlen(cert_pem);
-    } else {
-        cert_pem = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
-        if (!cert_pem) {
-            cJSON_free(json_str);
-            ts_api_result_error(result, TS_API_ERR_NO_MEM, "no_memory");
-            return ESP_OK;
-        }
-        cert_len = 4096;
-        esp_err_t ret = ts_cert_get_certificate(cert_pem, &cert_len);
-        if (ret != ESP_OK) {
-            free(cert_pem);
-            cJSON_free(json_str);
-            ts_api_result_reason(result, TS_API_ERR_INTERNAL, "device_cert_unavailable", esp_err_to_name(ret));
-            return ESP_OK;
-        }
-        free_cert = true;
-    }
-
-    // Create encrypted config pack
-    ts_config_pack_export_opts_t opts = {
-        .recipient_cert_pem = cert_pem,
-        .recipient_cert_len = cert_len,
-        .description = "Automation data source configuration"
-    };
-
-    char *tscfg_output = NULL;
-    size_t tscfg_len = 0;
-    ts_config_pack_result_t pack_result = ts_config_pack_create(
-        source_copy.id, json_str, strlen(json_str), &opts, &tscfg_output, &tscfg_len);
-
-    cJSON_free(json_str);
-    if (free_cert) free(cert_pem);
-
-    if (pack_result != TS_CONFIG_PACK_OK) {
-        pack_failure(result, pack_result);
-        return ESP_OK;
-    }
-
-    // Return result
-    cJSON *data = cJSON_CreateObject();
-    cJSON_AddStringToObject(data, "tscfg", tscfg_output);
-    char filename[80];
-    snprintf(filename, sizeof(filename), "source_%s.tscfg", source_copy.id);
-    cJSON_AddStringToObject(data, "filename", filename);
-
-    free(tscfg_output);
-    ts_api_result_ok(result, data);
-    return ESP_OK;
-}
-
-/**
- * @brief automation.sources.import - Import data source from config pack
- */
-static esp_err_t api_automation_sources_import(const cJSON *params,ts_api_result_t *result)
-{ return ts_api_auto_pack_import(TS_AUTO_CONFIG_SOURCE,params,result); }
-
-/*===========================================================================*/
-/*                    Rule Export/Import APIs                                 */
-/*===========================================================================*/
-
-/**
- * @brief Serialize rule to JSON for export
- */
-
-/**
- * @brief automation.rules.export - Export rule as config pack
- */
-static esp_err_t api_automation_rules_export(const cJSON *params, ts_api_result_t *result)
-{
-    if (!params) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Missing parameters");
-        return ESP_OK;
-    }
-
-    const cJSON *id = cJSON_GetObjectItem(params, "id");
-    if (!id || !cJSON_IsString(id) || !id->valuestring[0]) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Missing 'id' parameter");
-        return ESP_OK;
-    }
-
-    if (!ts_config_pack_can_export()) {
-        ts_api_result_reason(result, TS_API_ERR_NO_PERMISSION, "pack_not_allowed", NULL);
-        return ESP_OK;
-    }
-
-    ts_auto_rule_t snapshot;
-    if (ts_rule_definition_get(id->valuestring, &snapshot) != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Rule not found");
-        return ESP_OK;
-    }
-
-    char rule_id[TS_AUTO_NAME_MAX_LEN];
-    strcpy(rule_id, snapshot.id);
-    // Build export JSON
-    cJSON *export_json = cJSON_CreateObject();
-    cJSON_AddStringToObject(export_json, "type", "automation_rule");
-    cJSON *encoded = ts_rule_encode(&snapshot);
-    ts_rule_dispose(&snapshot);
-    if (!encoded || !export_json || !cJSON_AddItemToObject(export_json, "rule", encoded)) {
-        cJSON_Delete(encoded);
-        cJSON_Delete(export_json);
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "no_memory");
-        return ESP_OK;
-    }
-
-    char *json_str = cJSON_PrintUnformatted(export_json);
-    cJSON_Delete(export_json);
-    if (!json_str) {
-        ts_api_result_error(result, TS_API_ERR_NO_MEM, "no_memory");   /* the serialized text could not be built */
-        return ESP_OK;
-    }
-
-    // Get recipient certificate
-    const cJSON *recipient_cert = cJSON_GetObjectItem(params, "recipient_cert");
-    char *cert_pem = NULL;
-    size_t cert_len = 0;
-    bool free_cert = false;
-
-    if (recipient_cert && cJSON_IsString(recipient_cert) && recipient_cert->valuestring[0]) {
-        cert_pem = recipient_cert->valuestring;
-        cert_len = strlen(cert_pem);
-    } else {
-        cert_pem = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
-        if (!cert_pem) {
-            cJSON_free(json_str);
-            ts_api_result_error(result, TS_API_ERR_NO_MEM, "no_memory");
-            return ESP_OK;
-        }
-        cert_len = 4096;
-        esp_err_t ret = ts_cert_get_certificate(cert_pem, &cert_len);
-        if (ret != ESP_OK) {
-            free(cert_pem);
-            cJSON_free(json_str);
-            ts_api_result_reason(result, TS_API_ERR_INTERNAL, "device_cert_unavailable", esp_err_to_name(ret));
-            return ESP_OK;
-        }
-        free_cert = true;
-    }
-
-    // Create encrypted config pack
-    ts_config_pack_export_opts_t opts = {
-        .recipient_cert_pem = cert_pem,
-        .recipient_cert_len = cert_len,
-        .description = "Automation rule configuration"
-    };
-
-    char *tscfg_output = NULL;
-    size_t tscfg_len = 0;
-    ts_config_pack_result_t pack_result = ts_config_pack_create(rule_id, json_str, strlen(json_str),
-                                                                &opts, &tscfg_output, &tscfg_len);
-
-    cJSON_free(json_str);
-    if (free_cert) free(cert_pem);
-
-    if (pack_result != TS_CONFIG_PACK_OK) {
-        pack_failure(result, pack_result);
-        return ESP_OK;
-    }
-
-    // Return result
-    cJSON *data = cJSON_CreateObject();
-    cJSON_AddStringToObject(data, "tscfg", tscfg_output);
-    char filename[80];
-    snprintf(filename, sizeof(filename), "rule_%s.tscfg", rule_id);
-    cJSON_AddStringToObject(data, "filename", filename);
-
-    free(tscfg_output);
-    ts_api_result_ok(result, data);
-    return ESP_OK;
-}
-
-/**
- * @brief automation.rules.import - Import rule from config pack
- */
-static esp_err_t api_automation_rules_import(const cJSON *params, ts_api_result_t *result)
-{
-    const cJSON *bytes=cJSON_GetObjectItemCaseSensitive(params,"tscfg");
-    bool preview=cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(params,"preview"));
-    const cJSON *revision=cJSON_GetObjectItemCaseSensitive(params,"expected_revision"),
-                *generation=cJSON_GetObjectItemCaseSensitive(params,"expected_generation"),
-                *credential=cJSON_GetObjectItemCaseSensitive(params,"credential_generation"),
-                *digest=cJSON_GetObjectItemCaseSensitive(params,"package_digest");
-    if(!cJSON_IsString(bytes)||!bytes->valuestring[0]) {
-        ts_api_result_error(result,TS_API_ERR_INVALID_ARG,"invalid_pack");return ESP_OK;
-    }
-    if(!preview&&(!cJSON_IsNumber(revision)||!cJSON_IsNumber(generation)||!cJSON_IsNumber(credential)||
-        !cJSON_IsString(digest)||!isfinite(revision->valuedouble)||!isfinite(generation->valuedouble)||
-        !isfinite(credential->valuedouble)||credential->valuedouble<0||credential->valuedouble>UINT32_MAX||
-        credential->valuedouble!=(uint32_t)credential->valuedouble||
-        revision->valuedouble<0||revision->valuedouble>UINT32_MAX||
-        generation->valuedouble<0||generation->valuedouble>UINT32_MAX||
-        revision->valuedouble!=(uint32_t)revision->valuedouble||
-        generation->valuedouble!=(uint32_t)generation->valuedouble)) {
-        ts_api_result_error(result,TS_API_ERR_INVALID_ARG,"preview_required");return ESP_OK;
-    }
-    cJSON *data=NULL;const char *reason=NULL;
-    esp_err_t ret=ts_rule_import_pack(bytes->valuestring,strlen(bytes->valuestring),preview,
-        cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(params,"overwrite")),
-        preview?0:(uint32_t)revision->valuedouble,preview?0:(uint32_t)generation->valuedouble,
-        preview?0:(uint32_t)credential->valuedouble,preview?NULL:digest->valuestring,
-        cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(params,"active_version")),&data,&reason);
-    if(ret==ESP_OK)ts_api_result_ok(result,data);
-    else {
-        ts_api_result_error(result,ret==ESP_ERR_NO_MEM?TS_API_ERR_NO_MEM:TS_API_ERR_INVALID_ARG,
-                            reason?reason:"invalid_pack");
-        result->data=data;
-    }
-    return ESP_OK;
-}
-
-/*===========================================================================*/
-/*                    Action Template Export/Import APIs                      */
-/*===========================================================================*/
-
-/**
- * @brief Serialize action template to JSON for export
- */
-static cJSON *action_template_to_export_json(const ts_action_template_t *tpl)
-{
-    char *encoded = ts_action_template_encode(tpl);
-    cJSON *object = encoded ? cJSON_Parse(encoded) : NULL;
-    free(encoded);
-    return object;
-}
-
-/**
- * @brief automation.actions.export - Export action template as config pack
- */
-static esp_err_t api_automation_actions_export(const cJSON *params, ts_api_result_t *result)
-{
-    if (!params) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Missing parameters");
-        return ESP_OK;
-    }
-
-    const cJSON *id = cJSON_GetObjectItem(params, "id");
-    if (!id || !cJSON_IsString(id) || !id->valuestring[0]) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Missing 'id' parameter");
-        return ESP_OK;
-    }
-
-    if (!ts_config_pack_can_export()) {
-        ts_api_result_reason(result, TS_API_ERR_NO_PERMISSION, "pack_not_allowed", NULL);
-        return ESP_OK;
-    }
-
-    ts_action_template_t tpl;
-    esp_err_t ret = ts_action_template_get(id->valuestring, &tpl);
-    if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Action template not found");
-        return ESP_OK;
-    }
-
-    // Build export JSON
-    cJSON *template_json = action_template_to_export_json(&tpl);
-    if (!template_json) {
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "Failed to serialize action template");
-        return ESP_ERR_NO_MEM;
-    }
-    cJSON *export_json = cJSON_CreateObject();
-    cJSON_AddStringToObject(export_json, "type", "action_template");
-    cJSON_AddItemToObject(export_json, "template", template_json);
-
-    char *json_str = cJSON_PrintUnformatted(export_json);
-    cJSON_Delete(export_json);
-    if (!json_str) {
-        ts_api_result_error(result, TS_API_ERR_NO_MEM, "no_memory");   /* the serialized text could not be built */
-        return ESP_OK;
-    }
-
-    // Get recipient certificate
-    const cJSON *recipient_cert = cJSON_GetObjectItem(params, "recipient_cert");
-    char *cert_pem = NULL;
-    size_t cert_len = 0;
-    bool free_cert = false;
-
-    if (recipient_cert && cJSON_IsString(recipient_cert) && recipient_cert->valuestring[0]) {
-        cert_pem = recipient_cert->valuestring;
-        cert_len = strlen(cert_pem);
-    } else {
-        cert_pem = heap_caps_malloc(4096, MALLOC_CAP_SPIRAM);
-        if (!cert_pem) {
-            cJSON_free(json_str);
-            ts_api_result_error(result, TS_API_ERR_NO_MEM, "no_memory");
-            return ESP_OK;
-        }
-        cert_len = 4096;
-        ret = ts_cert_get_certificate(cert_pem, &cert_len);
-        if (ret != ESP_OK) {
-            free(cert_pem);
-            cJSON_free(json_str);
-            ts_api_result_reason(result, TS_API_ERR_INTERNAL, "device_cert_unavailable", esp_err_to_name(ret));
-            return ESP_OK;
-        }
-        free_cert = true;
-    }
-
-    // Create encrypted config pack
-    ts_config_pack_export_opts_t opts = {
-        .recipient_cert_pem = cert_pem,
-        .recipient_cert_len = cert_len,
-        .description = "Automation action template"
-    };
-
-    char *tscfg_output = NULL;
-    size_t tscfg_len = 0;
-    ts_config_pack_result_t pack_result = ts_config_pack_create(
-        tpl.id, json_str, strlen(json_str), &opts, &tscfg_output, &tscfg_len);
-
-    cJSON_free(json_str);
-    if (free_cert) free(cert_pem);
-
-    if (pack_result != TS_CONFIG_PACK_OK) {
-        pack_failure(result, pack_result);
-        return ESP_OK;
-    }
-
-    // Return result
-    cJSON *data = cJSON_CreateObject();
-    cJSON_AddStringToObject(data, "tscfg", tscfg_output);
-    char filename[80];
-    snprintf(filename, sizeof(filename), "action_%s.tscfg", tpl.id);
-    cJSON_AddStringToObject(data, "filename", filename);
-
-    free(tscfg_output);
-    ts_api_result_ok(result, data);
-    return ESP_OK;
-}
-
-/**
- * @brief automation.actions.import - Import action template from config pack
- */
-static esp_err_t api_automation_actions_import(const cJSON *params,ts_api_result_t *result)
-{ return ts_api_auto_pack_import(TS_AUTO_CONFIG_ACTION,params,result); }
-
-/*===========================================================================*/
-/*                           API Registration                                 */
-/*===========================================================================*/
-
 esp_err_t ts_api_automation_register(void)
 {
     TS_LOGI(TAG, "Registering automation APIs");
@@ -3205,63 +2816,6 @@ esp_err_t ts_api_automation_register(void)
         .requires_auth=true,
     };
     ts_api_register(&ep_proxy_sio);
-
-    // Export/Import APIs - Sources
-    ts_api_endpoint_t ep_sources_export = {
-        .name = "automation.sources.export", .external_access=TS_API_ACCESS_ROOT, .allowed_methods=TS_API_METHOD_POST,
-        .description = "Export data source as config pack (.tscfg)",
-        .category = TS_API_CAT_SYSTEM,
-        .handler = api_automation_sources_export,
-        .requires_auth=true,
-    };
-    ts_api_register(&ep_sources_export);
-
-    ts_api_endpoint_t ep_sources_import = {
-        .name = "automation.sources.import", .external_access=TS_API_ACCESS_ROOT, .allowed_methods=TS_API_METHOD_POST,
-        .description = "Import data source from config pack",
-        .category = TS_API_CAT_SYSTEM,
-        .handler = api_automation_sources_import,
-        .requires_auth=true,
-    };
-    ts_api_register(&ep_sources_import);
-
-    // Export/Import APIs - Rules
-    ts_api_endpoint_t ep_rules_export = {
-        .name = "automation.rules.export", .external_access=TS_API_ACCESS_ROOT, .allowed_methods=TS_API_METHOD_POST,
-        .description = "Export rule as config pack (.tscfg)",
-        .category = TS_API_CAT_SYSTEM,
-        .handler = api_automation_rules_export,
-        .requires_auth=true,
-    };
-    ts_api_register(&ep_rules_export);
-
-    ts_api_endpoint_t ep_rules_import = {
-        .name = "automation.rules.import", .external_access=TS_API_ACCESS_ROOT, .allowed_methods=TS_API_METHOD_POST,
-        .description = "Import rule from config pack",
-        .category = TS_API_CAT_SYSTEM,
-        .handler = api_automation_rules_import,
-        .requires_auth=true,
-    };
-    ts_api_register(&ep_rules_import);
-
-    // Export/Import APIs - Action Templates
-    ts_api_endpoint_t ep_actions_export = {
-        .name = "automation.actions.export", .external_access=TS_API_ACCESS_ROOT, .allowed_methods=TS_API_METHOD_POST,
-        .description = "Export action template as config pack (.tscfg)",
-        .category = TS_API_CAT_SYSTEM,
-        .handler = api_automation_actions_export,
-        .requires_auth=true,
-    };
-    ts_api_register(&ep_actions_export);
-
-    ts_api_endpoint_t ep_actions_import = {
-        .name = "automation.actions.import", .external_access=TS_API_ACCESS_ROOT, .allowed_methods=TS_API_METHOD_POST,
-        .description = "Import action template from config pack",
-        .category = TS_API_CAT_SYSTEM,
-        .handler = api_automation_actions_import,
-        .requires_auth=true,
-    };
-    ts_api_register(&ep_actions_import);
 
     TS_LOGI(TAG, "Automation APIs registered");
     return ESP_OK;

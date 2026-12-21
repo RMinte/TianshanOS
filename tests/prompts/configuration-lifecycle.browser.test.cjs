@@ -88,7 +88,7 @@ for(const language of ['zh-CN','en-US']) {
             await page.waitForFunction(()=>!document.getElementById('configuration-delete-modal'));
             assert.equal(await page.locator('#user-variables-modal').isVisible(),true);
             assert.doesNotMatch(await page.locator('#user-variables-body').innerText(),/saved_value/);
-            assert.match(await kit.toastText(page),language==='zh-CN'?/已停用 1 项规则/:/Disabled 1 related items: Rules/);
+            assert.match(await kit.toastText(page),language==='zh-CN'?/已停用 1 项规则/:/Related items disabled \(Rules\): 1/);
         });
     });
     test(`${language}: key deletion explains host and run impact, and reports storage failure`,async()=>{

@@ -104,7 +104,7 @@ for(const language of ['zh-CN','en-US']) {
    await page.waitForFunction(()=>document.getElementById('deploy-result').classList.contains('error'));
    assert.equal(copies.length,3);assert.equal(copies[2].params.accept_changed,false);
    assert.equal(await page.locator('.confirm-sheet').count(),0);
-   assert((await page.locator('#deploy-result').textContent()).includes(language==='zh-CN'?'指纹和之前登记的不一样':'differs from the one registered before'));
+   assert((await page.locator('#deploy-result').textContent()).includes(language==='zh-CN'?'指纹和之前登记的不一样':'the host fingerprint has changed'));
    assert((await page.locator('#ssh-hosts-table-body').textContent()).includes(host.id));
    assert.deepEqual(errors,[]);
   } finally {await context.close();}
@@ -159,26 +159,6 @@ test('terminal resource failure presents retry; a rejected cached promise is not
   assert.equal(attempts,2);assert.deepEqual(errors,[]);
  }finally{await context.close();}
 });
-for(const language of ['zh-CN','en-US']) {
- test(`${language}: package confirmation treats names as text and applies only on explicit verified action`,async()=>{
-  const {page,context,errors}=await pageFor(language);try{
-   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
-   const path="/sdcard/a');window.injected=true;//<img>.tscfg";
-   await page.evaluate(path=>{closeLoginModal();window.fixturePath=path;window.calls=[];api.call=async(name,args)=>{calls.push({name,args});return {code:0,data:{success:false,result_message:'<img src=x onerror=alert(1)>'}};};showConfigPackApplyConfirm(path,{valid:false});},path);
-   assert.equal(await page.locator('#config-pack-apply-confirm').count(),0);
-   await page.evaluate(()=>showConfigPackApplyConfirm(fixturePath,{valid:true,signature:{signer_cn:'<img src=x onerror="window.injected=true">'}}));
-   assert.equal(await page.locator('#config-pack-apply-confirm img').count(),0);
-   await page.locator('#config-pack-apply-button').click();
-   await page.waitForFunction(()=>calls.length===1&&!document.getElementById('config-pack-apply-button').disabled);
-   assert.equal(await page.evaluate(()=>calls[0].args.path),path);
-   assert.equal(await page.locator('#config-pack-apply-confirm').count(),1);
-   assert.equal(await page.locator('#toast img').count(),0);
-   await page.evaluate(()=>{toastDeadline=0;api.call=async()=>({code:0,data:{success:true,applied_modules:['fixture']}});});
-   await page.locator('#config-pack-apply-button').click();await page.waitForFunction(()=>!document.getElementById('config-pack-apply-confirm'));
-   assert.equal(await page.evaluate(()=>window.injected),undefined);assert.deepEqual(errors,[]);
-  }finally{await context.close();}
- });
-}
 test('initial delayed language keeps controls inert until the real package arrives',async()=>{
  let release;const gate=new Promise(r=>release=r);
  const {page,context,errors}=await pageFor('en-US',async(route,u)=>{if(u.pathname.endsWith('/en-US.js')){await gate;await route.continue();return true;}return false;});
