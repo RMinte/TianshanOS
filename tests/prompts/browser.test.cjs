@@ -19,7 +19,9 @@ for (const language of ['zh-CN', 'en-US']) {
   try {
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    await page.evaluate(()=>{
-    closeLoginModal();window.deleteCalls=0;
+    closeLoginModal();api.token='fixture';api.level='admin';sdMountState.mounted=true;sdMountState.epoch++;
+    sdViewState={path:'/sdcard',generation:++directoryGeneration,mountEpoch:sdMountState.epoch,state:'ready',entries:[{name:'fixture.txt',type:'file',size:1}],entryMap:new Map([['/sdcard/fixture.txt',{name:'fixture.txt',type:'file',size:1}]])};
+    window.deleteCalls=0;
     api.storageDelete=async()=>{deleteCalls++;return {code:0};};
     refreshFilesPage=async()=>{};
     window.pendingDelete=deleteFile('/sdcard/fixture.txt');
@@ -122,8 +124,11 @@ for(const language of ['zh-CN','en-US']){
     assert.equal(await page.locator('#toast img').count(),0);assert((await page.locator('#toast').textContent()).includes('<img'));
     assert.equal(await page.evaluate(()=>window.injected),undefined);
     assert.equal(await page.locator('#ws-status').getAttribute('title'),await page.evaluate(()=>t('network.disconnected')));
-    await page.evaluate(()=>{const list=document.createElement('div');list.id='upload-list';document.body.append(list);filesToUpload=[];handleFileSelect({target:{files:[{name:'<img src=x onerror="window.injected=true">',size:1}]}});});
+    const filename='<img src=x onerror="window.injected=true">';
+    await page.evaluate(name=>{const list=document.createElement('div');list.id='upload-list';document.body.append(list);handleFileSelect({target:{files:[{name,size:1}]}});},filename);
+    assert.equal(await page.locator('#upload-list .upload-item > :first-child').textContent(),filename);
     assert.equal(await page.locator('#upload-list img').count(),0);
+    assert.equal(await page.evaluate(()=>window.injected),undefined);
     assert.deepEqual(errors,[]);
     fs.mkdirSync('output/playwright',{recursive:true});await page.screenshot({path:`output/playwright/prompt-repair-${language}.png`});
    }finally{await context.close();}

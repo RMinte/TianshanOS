@@ -222,7 +222,7 @@ for(const language of ['zh-CN','en-US']) {
   const {page,context,errors}=await pageFor(language);try{
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    const result=await page.evaluate(async()=>{
-    closeLoginModal();let entries=[],listCalls=0;
+    closeLoginModal();api.token='fixture';api.level='admin';let entries=[],listCalls=0;
     api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});
     api.storageList=async()=>{listCalls++;return {code:0,data:{entries:[...entries]}};};
     await loadFilesPage();showUploadDialog();
@@ -261,28 +261,64 @@ for (const language of ['zh-CN','en-US']) {
   const {page,context}=await pageFor(language);try{
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    const r=await page.evaluate(async()=>{
-    closeLoginModal();api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});
-    await loadFilesPage();currentFilePath='/sdcard/a';showUploadDialog();handleFileSelect({target:{files:[new File(['a'],'a.txt'),new File(['b'],'b.txt')]}});
+    closeLoginModal();api.token='fixture';api.level='admin';api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});
+    await loadFilesPage();await loadDirectory('/sdcard/a');showUploadDialog();handleFileSelect({target:{files:[new File(['a'],'a.txt'),new File(['b'],'b.txt')]}});
     let resolve;const paths=[];api.fileUpload=async path=>{paths.push(path);if(paths.length===1)await new Promise(r=>resolve=r);return {status:'uploaded'};};
     const pending=uploadFiles();currentFilePath='/sdcard/b';resolve();await pending;
-    showUploadDialog();handleFileSelect({target:{files:[new File(['c'],'c.txt')]}});api.storageList=async()=>({code:7,error:'read failed'});const result=await uploadFiles();
+    await loadDirectory('/sdcard/b');showUploadDialog();handleFileSelect({target:{files:[new File(['c'],'c.txt')]}});api.storageList=async()=>({code:7,error:'read failed'});const result=await uploadFiles();
     return {paths,result,list:document.getElementById('file-list').textContent,summary:document.getElementById('operation-summary').textContent,said:describeFailure({op:'file.list',error:new ApiOperationError({code:7,error:'read failed'},'storage.list'),endpoint:'storage.list',write:false}).message,note:t('promptRepair.listRefreshFailed')};
    });assert.deepEqual(r.paths.slice(0,2),['/sdcard/a/a.txt','/sdcard/a/b.txt']);assert.equal(r.result.success,1);assert.equal(r.result.failures.length,0);assert(r.list.includes(r.said),r.list);assert(r.summary.includes(r.note),r.summary);
   }finally{await context.close();}
  });
  test(`R6: out-of-order directory success and error do not replace latest list ${language}`,async()=>{
-  const {page,context}=await pageFor(language);try{
+  const {page,context,errors}=await pageFor(language);try{
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    const r=await page.evaluate(async()=>{
-    closeLoginModal();api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});await loadFilesPage();
-    let release;api.storageList=()=>new Promise(r=>release=r);const old=loadDirectory('/spiffs/old');
-    api.storageList=async()=>({code:0,data:{entries:[{name:'latest.txt',type:'file',size:1}]}});await loadDirectory('/spiffs/new');
-    release({code:0,data:{entries:[{name:'obsolete.txt',type:'file',size:1}]}});await old;
+    closeLoginModal();api.token='fixture';api.level='admin';
+    api.storageStatus=async()=>({code:0,data:{sd:{mounted:true},spiffs:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});await loadFilesPage();
+    // 1) SD out-of-order success with explicit entered/release barrier
+    let enteredOld,releaseOld;const waitOld=new Promise(res=>{enteredOld=res;});const sdListCalls=[];
+    api.storageList=path=>{sdListCalls.push(path);if(path==='/sdcard/old'){enteredOld();return new Promise(res=>{releaseOld=res;});}return Promise.resolve({code:0,data:{entries:[{name:'latest.txt',type:'file',size:1}]}});};
+    const oldReq=loadDirectory('/sdcard/old');await waitOld;
+    await loadDirectory('/sdcard/new');
+    releaseOld({code:0,data:{entries:[{name:'obsolete.txt',type:'file',size:1}]}});await oldReq;
     const first=document.getElementById('file-list').textContent;
-    api.storageList=()=>new Promise(r=>release=r);const oldFailure=loadDirectory('/spiffs/new');
-    api.storageList=async()=>({code:0,data:{entries:[{name:'newest.txt',type:'file',size:1}]}});await loadDirectory('/spiffs/new');release({code:7,error:'old error'});await oldFailure;
-    return {first,last:document.getElementById('file-list').textContent,path:currentFilePath};
-   });assert(r.first.includes('latest.txt')&&!r.first.includes('obsolete.txt'));assert(r.last.includes('newest.txt')&&!r.last.includes('old error'));assert.equal(r.path,'/spiffs/new');
+    // 2) SD out-of-order error with explicit entered/release barrier
+    let enteredFail,releaseFail;const waitFail=new Promise(res=>{enteredFail=res;});let failCount=0;
+    api.storageList=path=>{sdListCalls.push(path);if(path==='/sdcard/new'&&++failCount===1){enteredFail();return new Promise(res=>{releaseFail=res;});}return Promise.resolve({code:0,data:{entries:[{name:'newest.txt',type:'file',size:1}]}});};
+    const oldFail=loadDirectory('/sdcard/new');await waitFail;
+    await loadDirectory('/sdcard/new');
+    releaseFail({code:7,error:'old error'});await oldFail;
+    const last=document.getElementById('file-list').textContent;
+    // 3) Stale storageStatus must not start obsolete storageList
+    let enteredStaleStatus,releaseStaleStatus;const waitStatus=new Promise(res=>{enteredStaleStatus=res;});const afterStaleList=[];
+    api.storageStatus=()=>{enteredStaleStatus();return new Promise(res=>{releaseStaleStatus=res;});};
+    api.storageList=async path=>{afterStaleList.push(path);return {code:0,data:{entries:[{name:'fresh.txt',type:'file',size:1}]}};};
+    const staleStatusReq=loadDirectory('/sdcard/stale-dir');await waitStatus;
+    api.storageStatus=async()=>({code:0,data:{sd:{mounted:true},spiffs:{mounted:true}}});
+    await loadDirectory('/sdcard/fresh-dir');
+    releaseStaleStatus({code:0,data:{sd:{mounted:true},spiffs:{mounted:true}}});await staleStatusReq;
+    // 4) SPIFFS out-of-order & cross-volume isolation
+    let enteredSpiffs,releaseSpiffs;const waitSpiffs=new Promise(res=>{enteredSpiffs=res;});
+    api.storageList=path=>{if(path==='/spiffs/old'){enteredSpiffs();return new Promise(res=>{releaseSpiffs=res;});}return Promise.resolve({code:0,data:{entries:[{name:'board.json',type:'file',size:12}]}});};
+    const oldSpiffs=loadSpiffsDirectory('/spiffs/old');await waitSpiffs;
+    await loadSpiffsDirectory('/spiffs/new');
+    releaseSpiffs({code:0,data:{entries:[{name:'stale.json',type:'file',size:12}]}});await oldSpiffs;
+    return {
+     first,last,
+     sdFresh:document.getElementById('file-list').textContent,
+     afterStaleList,
+     spiffs:document.getElementById('spiffs-file-list').textContent,
+     path:currentFilePath,spiffsPath:spiffsState.path,sdListCalls
+    };
+   });
+   assert(r.first.includes('latest.txt')&&!r.first.includes('obsolete.txt'));
+   assert(r.last.includes('newest.txt')&&!r.last.includes('old error'));
+   assert.deepEqual(r.afterStaleList,['/sdcard/fresh-dir']);
+   assert(r.sdFresh.includes('fresh.txt'));
+   assert(r.spiffs.includes('board.json')&&!r.spiffs.includes('stale.json'));
+   assert.equal(r.path,'/sdcard/fresh-dir');assert.equal(r.spiffsPath,'/spiffs/new');
+   assert.deepEqual(errors,[]);
   }finally{await context.close();}
  });
 }
@@ -364,11 +400,33 @@ test('R3: late upload completion preserves the latest result and single remove b
  const {page,context}=await pageFor('en-US');try{
   await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
   const r=await page.evaluate(async()=>{
-   closeLoginModal();const list=document.createElement('div');list.id='upload-list';document.body.appendChild(list);filesToUpload=[];currentFilePath='/sdcard';handleFileSelect({target:{files:[new File(['x'],'same.json')]}});
-   let finishOld;api.fileUpload=()=>new Promise(r=>finishOld=r);const old=uploadFiles();api.fileUpload=async()=>({status:'uploaded'});await uploadFiles();
-   const before=list.textContent;finishOld({status:'uploaded'});await old;
-   return {buttons:list.querySelectorAll('button').length,before,after:list.textContent};
-  });assert.equal(r.buttons,1);assert.equal(r.before,r.after);
+   closeLoginModal();api.token='fixture';api.level='admin';
+   api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});
+   await loadFilesPage();showUploadDialog();
+   handleFileSelect({target:{files:[new File(['x'],'old.json')]}});
+   let finishOld;const calls=[];
+   api.fileUpload=async p=>{calls.push(p);if(calls.length===1)return new Promise(r=>finishOld=r);return {status:'uploaded'};};
+   const old=uploadFiles();
+   // Duplicate submit while active in same dialog is blocked
+   await uploadFiles();
+   const dupBlocked=calls.length===1;
+   // Close dialog while first upload is in-flight, reopen with new file: old completion must not touch new dialog
+   closeUploadDialog();
+   showUploadDialog();
+   handleFileSelect({target:{files:[new File(['y'],'fresh.json')]}});
+   const list=document.getElementById('upload-list');
+   const before=list.textContent;
+   finishOld({status:'uploaded'});await old;
+   const afterOld=list.textContent;
+   const btnUnlocked=!document.getElementById('upload-btn').disabled;
+   await uploadFiles();
+   return {dupBlocked,buttons:list.querySelectorAll('button').length,before,afterOld,btnUnlocked,calls};
+  });
+  assert.equal(r.dupBlocked,true);
+  assert.equal(r.buttons,1);
+  assert.equal(r.before,r.afterOld);
+  assert.equal(r.btnUnlocked,true);
+  assert.deepEqual(r.calls,['/sdcard/old.json','/sdcard/fresh.json']);
  }finally{await context.close();}
 });
 test('R2: disposed page only removes its dashboard callback',async()=>{
@@ -592,6 +650,7 @@ async function batchFilesPage(language,{hold=false,failSecond=false}={}){
  await f.page.goto(base);await f.page.waitForFunction(()=>i18n.isReady());
  await f.page.evaluate(async({hold,failSecond})=>{
   closeLoginModal();
+  api.token='fixture';api.level='admin';
   window.batchEntries=[{name:'A 中文.txt',type:'file',size:3},{name:'B folder',type:'dir'},{name:'C.txt',type:'file',size:5}];
   window.deleteCalls=[];window.fileListReads=0;
   api.storageStatus=async()=>({code:0,data:{sd:{mounted:true},spiffs:{mounted:true}}});
@@ -698,7 +757,7 @@ for(const language of ['zh-CN','en-US']) {
    });
    await f.page.goto(base);await f.page.waitForFunction(()=>i18n.isReady());
    await f.page.evaluate(async directory=>{
-    closeLoginModal();currentFilePath=directory;
+    closeLoginModal();api.token='fixture';api.level='admin';currentFilePath=directory;
     api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});
     await loadFilesPage();showUploadDialog();
    },directory);
@@ -851,6 +910,7 @@ for (const language of ['zh-CN','en-US']) for (const [reason, uncertain] of [
   try {
    await page.route('**/api/v1/file/upload?*',async route=>{
     attempts++;assert.equal(route.request().method(),'POST');
+    assert.equal(new URL(route.request().url()).searchParams.get('path'),'/sdcard/replacement.bin');
     assert.equal(route.request().headers().authorization,'Bearer local-root');
     await route.fulfill(attempts===1?{status:409,json:{error:reason}}:{status:200,json:{status:'uploaded',path:'/sdcard/replacement.bin',size:3}});
    });
@@ -866,7 +926,9 @@ for (const language of ['zh-CN','en-US']) for (const [reason, uncertain] of [
      return value;
     };
     const result=await uploadFiles();
-    return {result,failure,text:document.getElementById('upload-list').textContent,selection:filesToUpload.map(f=>f.name),
+    const list=document.getElementById('upload-list');
+    const selection=Array.from(list.querySelectorAll('.upload-item'),row=>row.firstElementChild.textContent);
+    return {result,failure,text:list.textContent,selection,
      heading:t('failure.ops.file.upload.'+(uncertain?'unknown':'failed')),
      why:t('failure.reasons.'+reason+'.why'),hint:t('failure.reasons.'+reason+'.hint')};
    },{reason,uncertain});

@@ -634,6 +634,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // 语言切换时重新渲染当前页，使主内容使用新语言；下一帧恢复右上角登录态（避免 translateDOM 覆盖 #user-name）
     window.addEventListener('languageChanged', (event) => {
         if (event.detail?.initial) return;
+        if (typeof captureFilesLanguageReloadState === 'function') captureFilesLanguageReloadState();
         router.navigate();
         setTimeout(() => updateAuthUI(), 0);
     });
@@ -9902,135 +9903,1286 @@ async function saveNatConfig() {
 // =========================================================================
 
 let currentFilePath = '/sdcard';
+let filesViewMode = 'list';
+let filesSessionToken = 0;
+let filesSummarySeq = 0;
+let filesUploadBusyToken = 0;
+let filesBatchDeleteToken = 0;
+let sdInflightWriteCount = 0;
+let filesPreviewGeneration = 0;
+let filesPreviewObjectUrl = null;
+let filesPreviewPauseRelease = null;
+let filesThumbGeneration = 0;
+let filesThumbQueueEpoch = 0;
+let filesThumbPauseCount = 0;
+let filesThumbActive = 0;
+let filesThumbQueue = [];
+let filesThumbObserver = null;
+let filesPageCleanup = null;
+let filesLanguageReloadState = null;
+let filesUploadItemSeq = 0;
+let filesUploadSession = null;
+let filesMkdirSeq = 0;
+let filesMkdirSession = null;
+let filesRenameSeq = 0;
+let filesRenameSession = null;
+const filesDropState = {
+    depth: 0,
+    active: false,
+    invalidated: false,
+    path: null,
+    gen: 0,
+    mountEpoch: 0
+};
+const filesModalStack = [];
+let filesModalCapturedAppInert = null;
+let filesModalTrapAttached = false;
+const FILES_BODY_MODAL_IDS = ['upload-modal', 'newfolder-modal', 'rename-modal', 'file-preview-modal'];
+const filesThumbUrls = new Map();
+const filesThumbInflight = new Set();
+const filesPendingConfirms = new Set();
+const FILES_THUMB_MAX_AUTO_BYTES = 131072; // 128 KiB initial traffic budget
+const FILES_PREVIEW_TEXT_MAX_BYTES = 8192;  // storage.read backend hard limit
+const FILES_UPLOAD_MAX_BYTES = 16 * 1024 * 1024; // 16 MiB backend upload limit
+
+const sdMountState = {
+    mounted: null,   // true | false | null (unknown)
+    epoch: 0,
+    statusGen: 0,
+    busy: false
+};
+
+let directoryGeneration = 0;
+let sdViewState;
+setSdView('idle');
+
+let refreshCandidateSelection = null; // { path, sessionToken, mountEpoch, items: Map<path, type> }
+
+const spiffsState = {
+    path: '/spiffs',
+    generation: 0,
+    open: false,
+    loaded: false,
+    loading: false
+};
+
+const FILES_QUICK_DIRS = [
+    { path: '/sdcard/images', icon: 'ri-image-line', label: () => t('files.dirImages'), desc: () => t('filePage.dirImagesDesc') },
+    { path: '/sdcard/fonts', icon: 'ri-text', label: () => t('files.dirFonts'), desc: () => t('filePage.dirFontsDesc') },
+    { path: '/sdcard/config', icon: 'ri-settings-line', label: () => t('files.dirConfig'), desc: () => t('filePage.dirConfigDesc') },
+    { path: '/sdcard/logs', icon: 'ri-file-list-line', label: () => t('files.dirLogs'), desc: () => t('filePage.dirLogsDesc') },
+    { path: '/sdcard/recovery', icon: 'ri-box-3-line', label: () => t('files.dirRecovery'), desc: () => t('filePage.dirRecoveryDesc') }
+];
+
+function normalizeFilePath(path) {
+    if (!path || typeof path !== 'string') return '/sdcard';
+    let cleaned = path.replace(/\/+/g, '/');
+    if (cleaned.length > 1 && cleaned.endsWith('/')) cleaned = cleaned.slice(0, -1);
+    return cleaned || '/sdcard';
+}
+
+function isSpiffsPath(path) {
+    const p = normalizeFilePath(path);
+    return p === '/spiffs' || p.startsWith('/spiffs/');
+}
+
+function isManagedAutomationPath(path) {
+    const p = normalizeFilePath(path).toLowerCase();
+    return p === '/sdcard/config/automation' || p.startsWith('/sdcard/config/automation/');
+}
+
+function isProtectedDeleteOrRenamePath(path) {
+    const p = normalizeFilePath(path).toLowerCase();
+    if (p === '/' || p === '/sdcard' || p === '/spiffs' || p.startsWith('/spiffs/')) return true;
+    if (p === '/sdcard/config') return true;
+    return isManagedAutomationPath(p);
+}
+
+function isPrivateSdPath(path) {
+    const p = normalizeFilePath(path).toLowerCase();
+    return p === '/sdcard/config' || p.startsWith('/sdcard/config/')
+        || p === '/sdcard/pki' || p.startsWith('/sdcard/pki/')
+        || p === '/sdcard/ssh' || p.startsWith('/sdcard/ssh/');
+}
+
+function getFilesUserKey() {
+    return `${api?.username || ''}:${api?.level || ''}`;
+}
+
+function captureFilesLanguageReloadState() {
+    const hash = (typeof window !== 'undefined' && window.location && window.location.hash) ? window.location.hash.slice(1).split('?')[0] : '';
+    if (hash !== '/files' || !document.querySelector('.page-files') || !api?.isLoggedIn?.()) {
+        filesLanguageReloadState = null;
+        return;
+    }
+    filesLanguageReloadState = {
+        userKey: getFilesUserKey(),
+        path: normalizeFilePath(currentFilePath),
+        viewMode: filesViewMode === 'grid' ? 'grid' : 'list'
+    };
+}
+
+function canRenderSdWriteControls(path) {
+    const p = normalizeFilePath(path);
+    if (!api.isAdmin()) return false;
+    if (sdMountState.mounted !== true) return false;
+    if (isSpiffsPath(p) || isManagedAutomationPath(p)) return false;
+    return p === '/sdcard' || p.startsWith('/sdcard/');
+}
+
+function canWriteSdPath(path) {
+    return canRenderSdWriteControls(path) && !sdMountState.busy;
+}
+
+function canStartSdWriteUi(path) {
+    const p = normalizeFilePath(path);
+    if (!canWriteSdPath(p)) return false;
+    if (sdViewState.path !== p) return false;
+    return sdViewState.state === 'ready' || sdViewState.state === 'empty' || sdViewState.state === 'missing';
+}
+
+function canWriteSdUi(path) {
+    return canStartSdWriteUi(path);
+}
+
+function canIssueSdWrite(targetPath, expectedMountEpoch, { protectDeleteOrRename = false } = {}) {
+    const p = normalizeFilePath(targetPath);
+    if (!canWriteSdPath(p)) return false;
+    if (expectedMountEpoch !== null && expectedMountEpoch !== undefined && sdMountState.epoch !== expectedMountEpoch) {
+        return false;
+    }
+    if (protectDeleteOrRename && isProtectedDeleteOrRenamePath(p)) return false;
+    return true;
+}
+
+function syncFilesWriteControls() {
+    const listRoot = document.getElementById('file-list');
+    if (listRoot && typeof listRoot.querySelectorAll === 'function') {
+        const blockRowWrites = sdMountState.busy || sdMountState.mounted !== true || !api.isAdmin();
+        listRoot.querySelectorAll('.btn-rename, .btn-delete, .btn-create-missing, .btn-empty-upload').forEach(btn => {
+            btn.disabled = blockRowWrites;
+        });
+    }
+    const batchDel = document.getElementById('batch-delete-btn');
+    if (batchDel) {
+        batchDel.hidden = !canStartSdWriteUi(currentFilePath);
+        batchDel.disabled = !!sdMountState.busy;
+    }
+    if (filesUploadSession) {
+        updateUploadDestinationUI();
+    }
+}
+
+async function runSdWrite(fn) {
+    sdInflightWriteCount++;
+    syncFilesWriteControls();
+    try {
+        return await fn();
+    } finally {
+        sdInflightWriteCount = Math.max(0, sdInflightWriteCount - 1);
+        syncFilesWriteControls();
+    }
+}
+
+function getFilesModalFocusables(modal) {
+    if (!modal || typeof modal.querySelectorAll !== 'function') return [];
+    const sel = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.from(modal.querySelectorAll(sel)).filter(el => {
+        if (el.hidden || el.closest?.('.hidden, [hidden], [inert]')) return false;
+        if (typeof getComputedStyle === 'function') {
+            const st = getComputedStyle(el);
+            if (st.display === 'none' || st.visibility === 'hidden') return false;
+        }
+        return true;
+    });
+}
+
+function handleFilesModalTabTrap(e) {
+    if (e.key !== 'Tab' || filesModalStack.length === 0) return;
+    const top = filesModalStack[filesModalStack.length - 1];
+    if (!top || !top.modal || !top.modal.isConnected) return;
+    const focusables = getFilesModalFocusables(top.modal);
+    if (!focusables.length) {
+        e.preventDefault();
+        top.modal.focus?.();
+        return;
+    }
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (!top.modal.contains(active)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+        return;
+    }
+    if (e.shiftKey && active === first) {
+        e.preventDefault();
+        last.focus();
+    } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+    }
+}
+
+function syncFilesModalInert() {
+    const app = document.getElementById('app');
+    if (filesModalStack.length === 0) {
+        if (filesModalCapturedAppInert !== null && app) {
+            app.inert = filesModalCapturedAppInert;
+            filesModalCapturedAppInert = null;
+        }
+        if (filesModalTrapAttached && typeof document.removeEventListener === 'function') {
+            document.removeEventListener('keydown', handleFilesModalTabTrap, true);
+            filesModalTrapAttached = false;
+        }
+        return;
+    }
+    if (filesModalCapturedAppInert === null && app) {
+        filesModalCapturedAppInert = !!app.inert;
+    }
+    if (app) app.inert = true;
+    const top = filesModalStack[filesModalStack.length - 1];
+    filesModalStack.forEach(entry => {
+        if (entry.modal) entry.modal.inert = entry !== top;
+    });
+    if (!filesModalTrapAttached && typeof document.addEventListener === 'function') {
+        document.addEventListener('keydown', handleFilesModalTabTrap, true);
+        filesModalTrapAttached = true;
+    }
+}
+
+function openFilesModalLayer(modal, { initialFocus = null } = {}) {
+    if (!modal) return;
+    const returnFocus = document.activeElement && document.activeElement !== document.body && !modal.contains(document.activeElement)
+        ? document.activeElement
+        : null;
+    const existingIdx = filesModalStack.findIndex(entry => entry.modal === modal);
+    if (existingIdx >= 0) {
+        const [existing] = filesModalStack.splice(existingIdx, 1);
+        filesModalStack.push(existing);
+    } else {
+        filesModalStack.push({ modal, returnFocus });
+    }
+    syncFilesModalInert();
+    let target = null;
+    if (typeof initialFocus === 'string') {
+        target = modal.querySelector?.(initialFocus) || null;
+    } else if (initialFocus && typeof initialFocus.focus === 'function') {
+        target = initialFocus;
+    }
+    if (!target || target.disabled || target.closest?.('.hidden, [hidden]')) {
+        target = getFilesModalFocusables(modal)[0] || null;
+    }
+    if (target && typeof target.focus === 'function') {
+        target.focus();
+    } else if (typeof modal.focus === 'function') {
+        if (!modal.hasAttribute?.('tabindex')) modal.setAttribute?.('tabindex', '-1');
+        modal.focus();
+    }
+}
+
+function closeFilesModalLayer(modal, { restoreFocus = true } = {}) {
+    if (!modal) return;
+    const idx = filesModalStack.findIndex(entry => entry.modal === modal);
+    let returnFocus = null;
+    if (idx >= 0) {
+        returnFocus = filesModalStack[idx].returnFocus;
+        filesModalStack.splice(idx, 1);
+    }
+    modal.inert = false;
+    syncFilesModalInert();
+    if (restoreFocus && returnFocus && returnFocus.isConnected && !returnFocus.closest?.('[inert], .hidden, [hidden]')) {
+        try { returnFocus.focus(); } catch (_) {}
+    }
+}
+
+function releaseAllFilesModalLayers() {
+    while (filesModalStack.length > 0) {
+        const entry = filesModalStack.pop();
+        if (entry?.modal) entry.modal.inert = false;
+    }
+    syncFilesModalInert();
+}
+
+function removeFilesBodyModals() {
+    releaseAllFilesModalLayers();
+    FILES_BODY_MODAL_IDS.forEach(id => {
+        const el = document.getElementById(id);
+        if (el && el.dataset?.filesBodyModal === '1') {
+            el.remove();
+        }
+    });
+}
+
+function mountFilesBodyModals() {
+    removeFilesBodyModals();
+    const host = document.body;
+    if (!host || typeof document.createElement !== 'function') return;
+    const specs = [
+        {
+            id: 'upload-modal',
+            html: sheet(520, t('files.uploadTitle'), `
+                <div class="upload-dest-bar"><span>${escapeHtml(t('files.targetDir'))}</span><span class="upload-dest-right"><span class="mono" id="upload-dest-path"></span><button type="button" class="btn sm quiet hidden" id="upload-dest-restore" onclick="restoreUploadDestination()">${escapeHtml(t('files.restoreFolder'))}</button></span></div>
+                <div class="dz" id="upload-area" role="button" tabindex="0"><div><svg class="i"><use href="#ri-upload-line"/></svg><div class="t-label" style="margin-top:6px">${t('files.pickOrDrop')}</div></div><input type="file" id="file-input" multiple style="display:none" onchange="handleFileSelect(event)"></div>
+                <div id="upload-inflight-note" class="upload-inflight-note hidden" role="status">${escapeHtml(t('filePage.uploadWaitingInflight'))}</div>
+                <div id="upload-route-hint" class="upload-route-hint hidden"></div>
+                <div class="grp" id="upload-list" style="margin-top:12px"></div>`,
+                `<button type="button" class="btn lg" onclick="closeUploadDialog()">${t('common.cancel')}</button><button type="button" class="btn lg primary" id="upload-btn" onclick="submitUploadDialog()" disabled>${t('common.upload')}</button>`)
+        },
+        {
+            id: 'newfolder-modal',
+            html: sheet(460, t('files.newFolderTitle'),
+                grp(row(t('common.name'), inp('new-folder-name', 220, t('files.folderNamePlaceholder')))),
+                `<button type="button" class="btn lg" onclick="closeNewFolderDialog()">${t('common.cancel')}</button><button type="button" class="btn lg primary" id="newfolder-confirm-btn" onclick="createNewFolder()">${t('files.create')}</button>`)
+        },
+        {
+            id: 'rename-modal',
+            html: sheet(460, t('files.renameTitle'),
+                grp(row(t('files.newName'), inp('rename-input', 220, t('files.newNamePlaceholder')))),
+                `<button type="button" class="btn lg" onclick="closeRenameDialog()">${t('common.cancel')}</button><button type="button" class="btn lg primary" id="rename-confirm-btn" onclick="doRename()">${t('common.confirm')}</button>`)
+        },
+        {
+            id: 'file-preview-modal',
+            html: ''
+        }
+    ];
+    specs.forEach(spec => {
+        const el = document.createElement('div');
+        el.id = spec.id;
+        el.className = 'modal hidden';
+        el.dataset.filesBodyModal = '1';
+        el.innerHTML = spec.html;
+        host.appendChild(el);
+    });
+}
+
+function isImageFileName(name) {
+    return /\.(png|jpe?g|gif|bmp|webp|svg)$/i.test(name || '');
+}
+
+function isTextPreviewFileName(name) {
+    return /\.(json|txt|log|conf|ini|csv|md|pub|pem)$/i.test(name || '');
+}
+
+function findQuickDir(path) {
+    const p = normalizeFilePath(path);
+    return FILES_QUICK_DIRS.find(d => d.path === p) || null;
+}
+
+function matchQuickDirPrefix(path) {
+    const p = normalizeFilePath(path);
+    return FILES_QUICK_DIRS.find(d => p === d.path || p.startsWith(d.path + '/')) || null;
+}
+
+function abortAllFilesConfirms() {
+    filesPendingConfirms.forEach(ac => {
+        try { ac.abort(); } catch (_) {}
+    });
+    filesPendingConfirms.clear();
+}
+
+async function confirmFilesAction(message, opts = {}) {
+    if (typeof AbortController !== 'function') {
+        return confirmAction(message, { ...opts, trapFocus: true });
+    }
+    const ac = new AbortController();
+    filesPendingConfirms.add(ac);
+    try {
+        return await confirmAction(message, { ...opts, signal: ac.signal, trapFocus: true });
+    } finally {
+        filesPendingConfirms.delete(ac);
+    }
+}
+
+function classifyFileEntry(fullPath, entry) {
+    if (entry.type === 'dir') {
+        if (isManagedAutomationPath(fullPath)) {
+            return { icon: 'ri-lock-line', cls: 'managed', badge: t('files.badgeManaged'), badgeCls: 'managed' };
+        }
+        return { icon: 'ri-folder-line', cls: 'dir', badge: '' };
+    }
+    const lower = (entry.name || '').toLowerCase();
+    if (isImageFileName(lower)) return { icon: 'ri-image-line', cls: 'img', badge: '' };
+    if (lower.endsWith('.fnt')) return { icon: 'ri-text', cls: '', badge: t('files.badgeFont') };
+    if (lower.startsWith('fan_curve_config_') && lower.endsWith('.json')) {
+        return { icon: 'ri-tornado-line', cls: '', badge: t('files.badgeFanCurve') };
+    }
+    if (lower === 'led_color_correction.json') {
+        return { icon: 'ri-color-filter-line', cls: '', badge: t('files.badgeColorProfile') };
+    }
+    if (['net.json', 'dhcp.json', 'wifi.json', 'nat.json', 'led.json', 'fan.json', 'device.json', 'system.json'].includes(lower)) {
+        return { icon: 'ri-settings-line', cls: '', badge: t('files.badgeSystemConfig') };
+    }
+    if (lower === 'state.json' && isManagedAutomationPath(fullPath)) {
+        return { icon: 'ri-lock-line', cls: 'managed', badge: t('files.badgeAutoState'), badgeCls: 'managed' };
+    }
+    if (lower.endsWith('.bin')) return { icon: 'ri-cpu-line', cls: '', badge: t('files.badgeFirmware') };
+    if (lower.endsWith('.log')) return { icon: 'ri-file-list-line', cls: '', badge: '' };
+    if (lower.endsWith('.pem') || lower.endsWith('.pub') || lower === 'id_rsa') {
+        return { icon: 'ri-key-line', cls: '', badge: t('files.badgeKey') };
+    }
+    return { icon: 'ri-file-text-line', cls: '', badge: '' };
+}
+
+function classifyStorageListError(error, path, sdMountedState) {
+    const code = error && typeof error.code === 'number' ? error.code : null;
+    const httpStatus = error && typeof error.httpStatus === 'number' ? error.httpStatus : null;
+    const raw = String((error && (error.rawMessage || error.message)) || '');
+    if (path.startsWith('/sdcard') && (sdMountedState === false || /not mounted/i.test(raw))) {
+        return 'unmounted';
+    }
+    if (code === 3 || httpStatus === 403 || /administrator permission|permission denied/i.test(raw)) {
+        return 'forbidden';
+    }
+    if (code === 2 || /directory not found/i.test(raw)) {
+        return 'missing';
+    }
+    return 'error';
+}
+
+function pauseThumbQueue() {
+    const epoch = filesThumbQueueEpoch;
+    filesThumbPauseCount++;
+    let released = false;
+    return () => {
+        if (released || epoch !== filesThumbQueueEpoch) return;
+        released = true;
+        filesThumbPauseCount = Math.max(0, filesThumbPauseCount - 1);
+        if (filesThumbPauseCount === 0) drainThumbQueue();
+    };
+}
+
+function revokeAllFileThumbUrls() {
+    filesThumbGeneration++;
+    filesThumbQueueEpoch++;
+    filesThumbPauseCount = 0;
+    filesThumbQueue = [];
+    filesThumbInflight.clear();
+    if (filesThumbObserver) {
+        filesThumbObserver.disconnect();
+        filesThumbObserver = null;
+    }
+    filesThumbUrls.forEach(url => {
+        try { URL.revokeObjectURL(url); } catch (_) {}
+    });
+    filesThumbUrls.clear();
+}
+
+function revokePreviewObjectUrl() {
+    if (filesPreviewObjectUrl) {
+        try { URL.revokeObjectURL(filesPreviewObjectUrl); } catch (_) {}
+        filesPreviewObjectUrl = null;
+    }
+}
+
+function releasePreviewPause() {
+    if (filesPreviewPauseRelease) {
+        const fn = filesPreviewPauseRelease;
+        filesPreviewPauseRelease = null;
+        fn();
+    }
+}
+
+function invalidateDropSession() {
+    filesDropState.active = false;
+    filesDropState.invalidated = true;
+    filesDropState.path = null;
+    filesDropState.gen = 0;
+    filesDropState.mountEpoch = 0;
+    document.getElementById('files-drop-mask')?.classList.add('hidden');
+}
+
+function resetDropState() {
+    filesDropState.depth = 0;
+    filesDropState.active = false;
+    filesDropState.invalidated = false;
+    filesDropState.path = null;
+    filesDropState.gen = 0;
+    filesDropState.mountEpoch = 0;
+    document.getElementById('files-drop-mask')?.classList.add('hidden');
+}
+
+function hideDropMask() {
+    invalidateDropSession();
+}
+
+function resetFilesSessionState(clearViewDom = true) {
+    filesSessionToken++;
+    directoryGeneration++;
+    storageStatusGeneration++;
+    uploadGeneration++;
+    filesPreviewGeneration++;
+    filesBatchDeleteToken = 0;
+    filesUploadBusyToken = 0;
+    filesUploadSession = null;
+    filesMkdirSession = null;
+    filesRenameSession = null;
+    if (clearViewDom) filesLanguageReloadState = null;
+    sdMountState.statusGen++;
+    sdMountState.busy = false;
+    sdMountState.mounted = null;
+    sdMountState.epoch++;
+
+    abortAllFilesConfirms();
+    releaseAllFilesModalLayers();
+    releasePreviewPause();
+    revokeAllFileThumbUrls();
+    revokePreviewObjectUrl();
+    resetDropState();
+
+    selectedFiles.clear();
+    refreshCandidateSelection = null;
+    currentFilePath = '/sdcard';
+    filesViewMode = 'list';
+    setSdView('idle');
+
+    spiffsState.generation++;
+    spiffsState.path = '/spiffs';
+    spiffsState.open = false;
+    spiffsState.loaded = false;
+    spiffsState.loading = false;
+
+    if (clearViewDom) {
+        closeFileQuickLook({ restoreFocus: false });
+        closeUploadDialog({ restoreFocus: false });
+        closeNewFolderDialog({ restoreFocus: false });
+        closeRenameDialog({ restoreFocus: false });
+        const fileInput = document.getElementById('file-input');
+        if (fileInput) fileInput.value = '';
+        const uploadList = document.getElementById('upload-list');
+        if (uploadList) uploadList.replaceChildren();
+        const nfInput = document.getElementById('new-folder-name');
+        if (nfInput) nfInput.value = '';
+        const rnInput = document.getElementById('rename-input');
+        if (rnInput) rnInput.value = '';
+        const previewModal = document.getElementById('file-preview-modal');
+        if (previewModal) previewModal.replaceChildren();
+        const listEl = document.getElementById('file-list');
+        if (listEl) listEl.replaceChildren();
+        const spiffsListEl = document.getElementById('spiffs-file-list');
+        if (spiffsListEl) spiffsListEl.replaceChildren();
+        const opSummary = document.getElementById('operation-summary');
+        if (opSummary) opSummary.remove();
+        renderFilesSidebar();
+        updateBreadcrumb(currentFilePath);
+        updateFilesHeaderActions();
+        updateFilesContextStrip();
+        renderSpiffsFoldSection();
+        updateSelectionUI();
+    }
+}
+
+function disposeFilesPageResources(ownerCleanup) {
+    if (ownerCleanup && filesPageCleanup && filesPageCleanup !== ownerCleanup) {
+        return;
+    }
+    resetFilesSessionState(false);
+    removeFilesBodyModals();
+    if (filesPageCleanup) {
+        const cleanup = filesPageCleanup;
+        filesPageCleanup = null;
+        cleanup();
+    }
+}
+
+function renderThumbErrorOverlay(tileEl) {
+    if (!tileEl) return;
+    const stage = tileEl.querySelector('.img-stage');
+    if (!stage) return;
+    const old = stage.querySelector('.img-placeholder');
+    if (old) old.remove();
+    const box = document.createElement('div');
+    box.className = 'img-placeholder';
+    const note = document.createElement('span');
+    note.className = 't-note';
+    note.textContent = t('filePage.previewLoadFailed');
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'btn sm btn-retry-thumb';
+    retry.textContent = t('files.retry');
+    box.append(note, retry);
+    stage.appendChild(box);
+}
+
+function enqueueThumbLoad(path, imgEl, tileEl, priority = false) {
+    if (!path || !imgEl) return;
+    if (filesThumbUrls.has(path)) {
+        const cached = filesThumbUrls.get(path);
+        imgEl.src = cached;
+        tileEl?.classList.add('loaded');
+        return;
+    }
+    if (filesThumbInflight.has(path)) return;
+    if (filesThumbQueue.some(item => item.path === path)) return;
+    const item = { path, imgEl, tileEl, generation: filesThumbGeneration, sessionToken: filesSessionToken };
+    if (priority) filesThumbQueue.unshift(item);
+    else filesThumbQueue.push(item);
+    drainThumbQueue();
+}
+
+async function drainThumbQueue() {
+    if (filesThumbPauseCount > 0 || filesThumbActive >= 1 || !filesThumbQueue.length) return;
+    const item = filesThumbQueue.shift();
+    if (!item || item.generation !== filesThumbGeneration || item.sessionToken !== filesSessionToken) {
+        drainThumbQueue();
+        return;
+    }
+    if (!item.imgEl.isConnected) {
+        drainThumbQueue();
+        return;
+    }
+    filesThumbActive++;
+    filesThumbInflight.add(item.path);
+    let url = null;
+    try {
+        const blob = await api.fileDownload(item.path);
+        if (item.generation !== filesThumbGeneration || item.sessionToken !== filesSessionToken || !item.imgEl.isConnected) {
+            return;
+        }
+        url = URL.createObjectURL(blob);
+        const ownedUrl = url;
+        filesThumbUrls.set(item.path, ownedUrl);
+        item.imgEl.onload = () => {
+            if (item.generation !== filesThumbGeneration || item.sessionToken !== filesSessionToken || !item.imgEl.isConnected || filesThumbUrls.get(item.path) !== ownedUrl) {
+                return;
+            }
+            item.tileEl?.classList.add('loaded');
+        };
+        item.imgEl.onerror = () => {
+            if (filesThumbUrls.get(item.path) === ownedUrl) {
+                try { URL.revokeObjectURL(ownedUrl); } catch (_) {}
+                filesThumbUrls.delete(item.path);
+            }
+            if (item.generation !== filesThumbGeneration || item.sessionToken !== filesSessionToken || !item.tileEl?.isConnected) {
+                return;
+            }
+            item.tileEl.classList.remove('loaded');
+            renderThumbErrorOverlay(item.tileEl);
+        };
+        item.imgEl.src = ownedUrl;
+        url = null;
+    } catch (_) {
+        if (item.generation === filesThumbGeneration && item.sessionToken === filesSessionToken && item.tileEl?.isConnected) {
+            item.tileEl.classList.remove('loaded');
+            renderThumbErrorOverlay(item.tileEl);
+        }
+    } finally {
+        if (url) { try { URL.revokeObjectURL(url); } catch (_) {} }
+        filesThumbInflight.delete(item.path);
+        filesThumbActive--;
+        drainThumbQueue();
+    }
+}
+
+function setupGalleryThumbObserver(listContainer) {
+    if (!listContainer) return;
+    const tiles = listContainer.querySelectorAll('.img-tile[data-auto-thumb="1"]');
+    if (!tiles.length) return;
+    const obsGen = filesThumbGeneration;
+    const obsSession = filesSessionToken;
+    if (typeof IntersectionObserver === 'function') {
+        const observer = new IntersectionObserver((entries) => {
+            if (observer !== filesThumbObserver || obsGen !== filesThumbGeneration || obsSession !== filesSessionToken) {
+                observer.disconnect();
+                return;
+            }
+            entries.forEach(entry => {
+                if (!entry.isIntersecting) return;
+                const tile = entry.target;
+                observer.unobserve(tile);
+                if (!tile.isConnected) return;
+                const img = tile.querySelector('img.img-thumb');
+                if (img && tile.dataset.path) enqueueThumbLoad(tile.dataset.path, img, tile, false);
+            });
+        }, { rootMargin: '120px' });
+        filesThumbObserver = observer;
+        tiles.forEach(tile => observer.observe(tile));
+    } else {
+        tiles.forEach(tile => {
+            const img = tile.querySelector('img.img-thumb');
+            if (img && tile.dataset.path) enqueueThumbLoad(tile.dataset.path, img, tile, false);
+        });
+    }
+}
+
+function loadOrRetryThumb(btn, path) {
+    const tile = btn?.closest('.img-tile');
+    const img = tile?.querySelector('img.img-thumb');
+    if (!tile || !img || !path) return;
+    const oldUrl = filesThumbUrls.get(path);
+    if (oldUrl) {
+        try { URL.revokeObjectURL(oldUrl); } catch (_) {}
+        filesThumbUrls.delete(path);
+    }
+    tile.classList.remove('loaded');
+    const placeholder = tile.querySelector('.img-placeholder');
+    if (placeholder) placeholder.remove();
+    img.removeAttribute('src');
+    enqueueThumbLoad(path, img, tile, true);
+}
+
+function applySdMountState(mounted, { gen = null, force = false, updateListIfUnmounted = true } = {}) {
+    if (mounted !== true && mounted !== false && mounted !== null) return false;
+    if (!force && typeof gen === 'number' && gen < sdMountState.statusGen) return false;
+    if (typeof gen === 'number') sdMountState.statusGen = gen;
+
+    const prev = sdMountState.mounted;
+    if (prev !== mounted) {
+        sdMountState.epoch++;
+        sdMountState.mounted = mounted;
+    }
+
+    const sdDot = document.getElementById('files-sd-dot');
+    if (sdDot) {
+        sdDot.classList.toggle('ok', mounted === true);
+        sdDot.title = mounted === true
+            ? t('filePage.mounted')
+            : (mounted === false ? t('filePage.notMounted') : t('filePage.sdStatusUnknown'));
+    }
+
+    const controlsContainer = document.getElementById('storage-controls');
+    if (controlsContainer) {
+        if (!api.isAdmin()) {
+            controlsContainer.innerHTML = '';
+        } else if (mounted === true) {
+            const dis = sdMountState.busy ? ' disabled' : '';
+            controlsContainer.innerHTML = `<button type="button" class="btn sm icon reveal dg" onclick="unmountSdCard()" aria-label="${escapeHtml(t('filePage.unmountSdCard'))}"${dis}><svg class="i" aria-hidden="true"><use href="#ri-eject-line"/></svg>${revealLbl(t('filePage.unmountSdBtn'))}</button>`;
+        } else if (mounted === false) {
+            const dis = sdMountState.busy ? ' disabled' : '';
+            controlsContainer.innerHTML = `<button type="button" class="btn sm icon reveal" onclick="mountSdCard()" aria-label="${escapeHtml(t('filePage.mountSdCard'))}"${dis}><svg class="i" aria-hidden="true"><use href="#ri-plug-line"/></svg>${revealLbl(t('filePage.mountSdBtn'))}</button>`;
+        } else {
+            controlsContainer.innerHTML = `<button type="button" class="btn sm icon reveal" onclick="refreshFilesPage()" aria-label="${escapeHtml(t('files.retry'))}"><svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg>${revealLbl(t('files.retry'))}</button>`;
+        }
+    }
+
+    if (mounted === false && updateListIfUnmounted) {
+        directoryGeneration++;
+        setSdView('unmounted');
+        selectedFiles.clear();
+        refreshCandidateSelection = null;
+        revokeAllFileThumbUrls();
+        hideDropMask();
+        const listContainer = document.getElementById('file-list');
+        if (listContainer) renderSdUnmountedNotice(listContainer);
+    }
+
+    updateFilesHeaderActions();
+    updateSelectionUI();
+    syncFilesWriteControls();
+    return true;
+}
+
+function renderFilesSidebar() {
+    const nav = document.getElementById('files-nav-body');
+    if (!nav) return;
+    const activeQuick = matchQuickDirPrefix(currentFilePath);
+    const isSdRootActive = !activeQuick && (currentFilePath === '/sdcard' || currentFilePath.startsWith('/sdcard/'));
+    const isAdmin = api.isAdmin();
+
+    const dirItems = FILES_QUICK_DIRS.map(d => {
+        const isActive = activeQuick && activeQuick.path === d.path;
+        const locked = d.path === '/sdcard/config' && !isAdmin;
+        const label = escapeHtml(d.label());
+        return `<button type="button" class="files-nav-item${isActive ? ' on' : ''}" onclick="navigateToPath('${d.path}')">` +
+            `<svg class="i" aria-hidden="true"><use href="#${d.icon}"/></svg>` +
+            `<span class="files-nav-item-text">${label}</span>` +
+            `${locked ? '<svg class="i files-nav-lock" aria-hidden="true"><use href="#ri-lock-line"/></svg>' : ''}` +
+            `</button>`;
+    }).join('');
+
+    nav.innerHTML = `
+        <div class="files-nav-sec spaces">
+            <div class="files-nav-title">${escapeHtml(t('files.commonDirs'))}</div>
+            ${dirItems}
+        </div>
+        <div class="files-nav-divider"></div>
+        <div class="files-nav-sec">
+            <div class="files-nav-title">${escapeHtml(t('files.allFiles'))}</div>
+            <button type="button" class="files-nav-item${isSdRootActive ? ' on' : ''}" onclick="navigateToPath('/sdcard')">
+                <svg class="i" aria-hidden="true"><use href="#ri-hard-drive-line"/></svg>
+                <span class="files-nav-item-text">${escapeHtml(t('files.sdRoot'))}</span>
+            </button>
+        </div>
+    `;
+}
+
+function updateFilesHeaderActions() {
+    const acts = document.getElementById('files-head-acts');
+    if (!acts) return;
+    const writable = canWriteSdUi(currentFilePath);
+    const isImagesDir = normalizeFilePath(currentFilePath) === '/sdcard/images' && sdMountState.mounted === true;
+    const viewReady = sdViewState.state === 'ready' && sdViewState.path === currentFilePath && sdViewState.generation === directoryGeneration;
+    const viewDis = viewReady ? '' : ' disabled';
+
+    const viewGroup = isImagesDir ? `<span class="btn-group sm files-view-group" role="group" aria-label="${escapeHtml(t('files.galleryView'))}">` +
+        `<button type="button" class="btn icon sm reveal${filesViewMode === 'grid' ? ' on' : ''}" onclick="setFilesViewMode('grid')" aria-label="${escapeHtml(t('files.galleryView'))}"${viewDis}><svg class="i" aria-hidden="true"><use href="#ri-apps-line"/></svg>${revealLbl(t('files.galleryView'))}</button>` +
+        `<button type="button" class="btn icon sm reveal${filesViewMode === 'list' ? ' on' : ''}" onclick="setFilesViewMode('list')" aria-label="${escapeHtml(t('files.listView'))}"${viewDis}><svg class="i" aria-hidden="true"><use href="#ri-file-list-line"/></svg>${revealLbl(t('files.listView'))}</button>` +
+        `</span>` : '';
+    const writeGroup = writable ? `<span class="btn-group sm files-write-group">` +
+        `<button type="button" class="btn sm" onclick="showUploadDialog()"><svg class="i" aria-hidden="true"><use href="#ri-upload-line"/></svg>${escapeHtml(t('files.uploadFiles'))}</button>` +
+        `<button type="button" class="btn sm" onclick="showNewFolderDialog()"><svg class="i" aria-hidden="true"><use href="#ri-folder-add-line"/></svg>${escapeHtml(t('files.newFolder'))}</button>` +
+        `</span>` : '';
+    acts.innerHTML = viewGroup +
+        `<button type="button" class="btn icon sm reveal" onclick="refreshFilesPage()" aria-label="${escapeHtml(t('common.refresh'))}"><svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>` +
+        writeGroup;
+}
+
+function updateFilesContextStrip() {
+    const strip = document.getElementById('files-context-strip');
+    if (!strip) return;
+    const p = normalizeFilePath(currentFilePath);
+    if (isManagedAutomationPath(p)) {
+        const rightAction = api.isRoot()
+            ? `<button type="button" class="btn sm quiet" onclick="router.navigate('/automation')">${escapeHtml(t('quickActionNotice.goAutomation'))}</button>`
+            : `<span class="t-note">${escapeHtml(t('filePage.managedDirAdminHint'))}</span>`;
+        strip.className = 'files-ctx managed';
+        strip.innerHTML = `<div class="files-ctx-main"><svg class="i" aria-hidden="true"><use href="#ri-lock-line"/></svg><span>${escapeHtml(t('filePage.managedDirDesc'))}</span></div>${rightAction}`;
+        strip.hidden = false;
+        return;
+    }
+    const quick = findQuickDir(p);
+    if (quick) {
+        strip.className = 'files-ctx';
+        strip.innerHTML = `<div class="files-ctx-main"><svg class="i" aria-hidden="true"><use href="#ri-information-line"/></svg><span>${escapeHtml(quick.desc())}</span></div>`;
+        strip.hidden = false;
+        return;
+    }
+    strip.hidden = true;
+    strip.innerHTML = '';
+}
+
+function renderSpiffsFoldSection() {
+    const host = document.getElementById('files-spiffs-host');
+    if (!host) return;
+    if (!api.isAdmin()) {
+        host.innerHTML = '';
+        return;
+    }
+    host.innerHTML = `
+        <details class="card account-security files-spiffs-card" id="files-spiffs-fold"${spiffsState.open ? ' open' : ''}>
+            <summary class="account-security-summary">
+                <span class="account-security-label">
+                    <span class="t-section">${escapeHtml(t('files.systemStorage'))}</span>
+                    <span class="t-note">${escapeHtml(t('files.systemStorageDesc'))}</span>
+                </span>
+                <span class="sec-summary-right">
+                    <span class="tag">${escapeHtml(t('filePage.readOnly'))}</span>
+                    <span class="account-security-chevron" aria-hidden="true"></span>
+                </span>
+            </summary>
+            <div class="files-spiffs-body">
+                <div class="files-spiffs-inner">
+                    <div class="spiffs-bar">
+                        <span class="files-path-note" id="spiffs-path-label">${escapeHtml(spiffsState.path)}</span>
+                        <button type="button" class="btn sm icon reveal" onclick="loadSpiffsDirectory(spiffsState.path)" aria-label="${escapeHtml(t('common.refresh'))}"><svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
+                    </div>
+                    <div class="spiffs-table" id="spiffs-file-list"></div>
+                </div>
+            </div>
+        </details>
+    `;
+    const fold = document.getElementById('files-spiffs-fold');
+    if (fold) {
+        fold.addEventListener('toggle', () => {
+            spiffsState.open = fold.open;
+            if (fold.open && !spiffsState.loaded && !spiffsState.loading) {
+                loadSpiffsDirectory(spiffsState.path);
+            }
+        });
+    }
+}
+
+async function loadSpiffsDirectory(path = '/spiffs') {
+    const targetPath = normalizeFilePath(path);
+    if (!isSpiffsPath(targetPath)) return { stale: true };
+    const generation = ++spiffsState.generation;
+    const sessionToken = filesSessionToken;
+    spiffsState.path = targetPath;
+    spiffsState.loading = true;
+    const container = document.getElementById('spiffs-file-list');
+    const pathLabel = document.getElementById('spiffs-path-label');
+    if (pathLabel) pathLabel.textContent = targetPath;
+    if (!container) {
+        spiffsState.loading = false;
+        return { stale: true };
+    }
+
+    const isCurrent = () => generation === spiffsState.generation && spiffsState.path === targetPath && sessionToken === filesSessionToken && document.getElementById('spiffs-file-list') === container;
+    container.innerHTML = `<div class="spiffs-empty"><span class="t-note">${escapeHtml(t('common.loading'))}</span></div>`;
+
+    try {
+        const result = requireApiSuccess(await api.storageList(targetPath), 'storage.list');
+        if (!isCurrent()) return { stale: true };
+        spiffsState.loaded = true;
+        spiffsState.loading = false;
+        const entries = (result.data?.entries || []).slice().sort((a, b) => {
+            if (a.type === 'dir' && b.type !== 'dir') return -1;
+            if (a.type !== 'dir' && b.type === 'dir') return 1;
+            return a.name.localeCompare(b.name);
+        });
+        if (!entries.length) {
+            container.innerHTML = `<div class="spiffs-empty"><span class="t-note">${escapeHtml(t('filePage.emptyFolder'))}</span></div>`;
+            return { refreshed: true };
+        }
+        const cols = 'minmax(160px,1fr) minmax(max-content,96px) minmax(max-content,96px)';
+        container.innerHTML = gridTable(cols, `
+            <div class="tr th">
+                <div>${escapeHtml(t('files.name'))}</div>
+                <div>${escapeHtml(t('files.size'))}</div>
+                <div class="act">${escapeHtml(t('files.action'))}</div>
+            </div>
+            ${entries.map(entry => {
+                const fullPath = targetPath + '/' + entry.name;
+                const isDir = entry.type === 'dir';
+                const size = isDir ? '-' : formatFileSize(entry.size);
+                const meta = classifyFileEntry(fullPath, entry);
+                const previewable = !isDir && (isTextPreviewFileName(entry.name) || isImageFileName(entry.name));
+                const clickable = isDir || previewable;
+                const escapedPath = escapeHtml(fullPath);
+                const escapedName = escapeHtml(entry.name);
+                const nameInner = `<span class="fn"><span class="file-ico ${meta.cls}"><svg class="i" aria-hidden="true"><use href="#${meta.icon}"/></svg></span><span class="fn-label">${escapedName}</span></span>`;
+                const nameCtrl = clickable
+                    ? `<button type="button" class="file-name-btn">${nameInner}</button>`
+                    : nameInner;
+                return `<div class="tr file-row spiffs-row" data-path="${escapedPath}" data-type="${escapeHtml(entry.type)}" data-size="${entry.size ?? ''}">` +
+                    `<div class="file-name${clickable ? ' clickable' : ''}">${nameCtrl}</div>` +
+                    `<div class="file-size-col">${size}</div>` +
+                    `<div class="act"><span class="btn-group sm">` +
+                    `${previewable ? `<button type="button" class="btn icon sm btn-preview" title="${escapeHtml(t('files.quickLook'))}" aria-label="${escapeHtml(t('files.quickLook'))}"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg></button>` : ''}` +
+                    `${!isDir ? `<button type="button" class="btn icon sm btn-download" title="${escapeHtml(t('common.download'))}" aria-label="${escapeHtml(t('common.download'))}"><svg class="i" aria-hidden="true"><use href="#ri-download-line"/></svg></button>` : ''}` +
+                    `</span></div>` +
+                    `</div>`;
+            }).join('')}
+        `);
+        container.onclick = (e) => {
+            const row = e.target.closest('.spiffs-row');
+            if (!row) return;
+            const rowPath = row.dataset.path;
+            const rowType = row.dataset.type;
+            const rowSize = row.dataset.size !== '' ? Number(row.dataset.size) : undefined;
+            if (e.target.closest('.btn-download')) {
+                downloadFile(rowPath);
+                return;
+            }
+            if (e.target.closest('.btn-preview')) {
+                openFileQuickLook(rowPath, rowSize);
+                return;
+            }
+            if (e.target.closest('.file-name-btn') || e.target.closest('.file-name.clickable')) {
+                if (rowType === 'dir') loadSpiffsDirectory(rowPath);
+                else openFileQuickLook(rowPath, rowSize);
+            }
+        };
+        return { refreshed: true };
+    } catch (e) {
+        if (!isCurrent()) return { stale: true };
+        spiffsState.loading = false;
+        const kind = classifyStorageListError(e, targetPath, true);
+        const msg = kind === 'forbidden'
+            ? t('filePage.adminRequired')
+            : failureText({ op: 'file.list', error: e, endpoint: 'storage.list', write: false });
+        container.innerHTML = '';
+        const box = document.createElement('div');
+        box.className = 'spiffs-empty';
+        const span = document.createElement('span');
+        span.className = 't-note';
+        span.textContent = msg;
+        box.appendChild(span);
+        container.appendChild(box);
+        return { error: e };
+    }
+}
+
+function setFilesViewMode(mode) {
+    if (mode !== 'grid' && mode !== 'list') return;
+    if (filesViewMode === mode) return;
+    if (sdViewState.state !== 'ready' || sdViewState.path !== currentFilePath || sdViewState.generation !== directoryGeneration) {
+        return;
+    }
+    filesViewMode = mode;
+    revokeAllFileThumbUrls();
+    updateFilesHeaderActions();
+    const listContainer = document.getElementById('file-list');
+    if (listContainer && sdViewState.entries.length) {
+        renderSdEntries(listContainer, sdViewState.path, sdViewState.entries);
+    }
+}
+
+function setupPanelDragAndDrop(pageCurrent) {
+    const zone = document.getElementById('files-drop-zone');
+    const mask = document.getElementById('files-drop-mask');
+    const isFileDrag = (e) => {
+        const types = e.dataTransfer && e.dataTransfer.types;
+        return types && Array.from(types).includes('Files');
+    };
+
+    const onDocDragOver = (e) => {
+        if (!pageCurrent() || !isFileDrag(e)) return;
+        e.preventDefault();
+    };
+    const onDocDrop = (e) => {
+        if (!pageCurrent() || !isFileDrag(e)) return;
+        e.preventDefault();
+        resetDropState();
+        if (e.target && e.target.closest && e.target.closest('#upload-area')) return;
+        if (e.target && e.target.closest && e.target.closest('#files-drop-zone')) return;
+        showToast(t('filePage.dropNotAllowed'), 'warning');
+    };
+    const onWindowBlur = () => resetDropState();
+
+    document.addEventListener('dragover', onDocDragOver);
+    document.addEventListener('drop', onDocDrop);
+    window.addEventListener('blur', onWindowBlur);
+
+    if (zone && mask) {
+        zone.ondragenter = (e) => {
+            if (!isFileDrag(e)) return;
+            e.preventDefault();
+            const wasOutside = filesDropState.depth === 0;
+            filesDropState.depth++;
+            if (!wasOutside) return;
+            if (!canStartSdWriteUi(currentFilePath)) {
+                invalidateDropSession();
+                return;
+            }
+            filesDropState.active = true;
+            filesDropState.invalidated = false;
+            filesDropState.path = currentFilePath;
+            filesDropState.gen = directoryGeneration;
+            filesDropState.mountEpoch = sdMountState.epoch;
+            const lbl = document.getElementById('files-drop-mask-text');
+            if (lbl) lbl.textContent = t('filePage.dropRelease', { path: currentFilePath });
+            mask.classList.remove('hidden');
+        };
+        zone.ondragover = (e) => {
+            if (!isFileDrag(e)) return;
+            e.preventDefault();
+            if (filesDropState.active && (
+                !canStartSdWriteUi(currentFilePath)
+                || filesDropState.path !== currentFilePath
+                || filesDropState.gen !== directoryGeneration
+                || filesDropState.mountEpoch !== sdMountState.epoch
+            )) {
+                invalidateDropSession();
+            }
+        };
+        zone.ondragleave = (e) => {
+            if (!isFileDrag(e)) return;
+            filesDropState.depth = Math.max(0, filesDropState.depth - 1);
+            if (filesDropState.depth === 0) resetDropState();
+        };
+        zone.ondrop = (e) => {
+            if (!isFileDrag(e)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const isValid = filesDropState.active
+                && !filesDropState.invalidated
+                && filesDropState.path === currentFilePath
+                && filesDropState.gen === directoryGeneration
+                && filesDropState.mountEpoch === sdMountState.epoch
+                && canStartSdWriteUi(currentFilePath);
+            resetDropState();
+            if (!isValid) {
+                if (!canStartSdWriteUi(currentFilePath)) {
+                    showToast(t('filePage.dropNotAllowed'), 'warning');
+                }
+                return;
+            }
+            const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+            if (!files.length) return;
+            showUploadDialog();
+            handleFileSelect({ target: { files } });
+        };
+    }
+
+    return () => {
+        document.removeEventListener('dragover', onDocDragOver);
+        document.removeEventListener('drop', onDocDrop);
+        window.removeEventListener('blur', onWindowBlur);
+    };
+}
 
 async function loadFilesPage() {
     const pageCurrent = capturePageValidity();
+    const savedLangState = filesLanguageReloadState;
+    filesLanguageReloadState = null;
+    const preserveFromLang = !!(savedLangState && savedLangState.userKey === getFilesUserKey());
+    const startPath = preserveFromLang
+        ? (isSpiffsPath(savedLangState.path) ? '/sdcard' : normalizeFilePath(savedLangState.path))
+        : (isSpiffsPath(currentFilePath) ? '/sdcard' : normalizeFilePath(currentFilePath));
+    const initialViewMode = preserveFromLang
+        ? (startPath === '/sdcard/images' && savedLangState.viewMode === 'list' ? 'list' : (startPath === '/sdcard/images' ? 'grid' : 'list'))
+        : (startPath === '/sdcard/images' ? 'grid' : 'list');
     clearInterval(refreshInterval);
-    
-    // 取消系统页面的订阅
-    
+    disposeFilesPageResources();
+
+    currentFilePath = startPath;
+    filesViewMode = initialViewMode;
+
     const content = document.getElementById('page-content');
     content.innerHTML = `
         <div class="page page-files">
-            <div class="between">
-                <div class="acts" id="breadcrumb"></div>
-                <div class="acts">
-                    <button type="button" class="btn icon sm reveal files-refresh-btn" onclick="refreshFilesPage()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
-                    <span class="btn-group sm">
-                        <button class="btn sm" onclick="showUploadDialog()"><svg class="i"><use href="#ri-upload-line"/></svg>${t('files.uploadFiles')}</button>
-                        <button class="btn sm" onclick="showNewFolderDialog()"><svg class="i"><use href="#ri-folder-add-line"/></svg>${t('files.newFolder')}</button>
-                    </span>
+            <section class="card flush files-card" id="files-drop-zone" aria-label="${escapeHtml(t('files.sdcard'))}">
+                <aside class="files-nav" aria-label="${escapeHtml(t('files.commonDirs'))}">
+                    <div class="files-nav-head">
+                        <div class="files-sd-title">
+                            <span class="files-sd-dot" id="files-sd-dot" aria-hidden="true"></span>
+                            <span class="t-section">${escapeHtml(t('files.sdcard'))}</span>
+                        </div>
+                        <div id="storage-controls"></div>
+                    </div>
+                    <div class="files-nav-body" id="files-nav-body"></div>
+                </aside>
+                <div class="files-main">
+                    <div class="files-head">
+                        <div class="files-head-left" id="breadcrumb"></div>
+                        <div class="files-head-acts" id="files-head-acts"></div>
+                    </div>
+                    <div id="files-context-strip" hidden></div>
+                    <div class="file-list" id="file-list">
+                        <div class="loading"><span class="spin"></span><span>${t('common.loading')}</span></div>
+                    </div>
                 </div>
-            </div>
-
-            <div class="between">
-                <div class="seg storage-tabs">
-                    <button class="tab-btn on" onclick="navigateToPath('/sdcard')">${t('files.sdcard')}</button>
-                    <button class="tab-btn" onclick="navigateToPath('/spiffs')">${t('files.spiffs')}</button>
+                <div class="files-drop-mask hidden" id="files-drop-mask">
+                    <svg class="i" style="width:28px;height:28px;color:var(--accent-text)" aria-hidden="true"><use href="#ri-upload-line"/></svg>
+                    <div class="t-value" id="files-drop-mask-text" style="font-weight:600"></div>
                 </div>
-                <div id="storage-controls"></div>
-            </div>
-
-            <div class="card flush file-list" id="file-list" style="overflow:hidden">
-                <div class="loading"><span class="spin"></span><span>${t('common.loading')}</span></div>
-            </div>
+            </section>
 
             <!-- 批量操作工具栏 -->
             <div class="m-float batch-toolbar hidden" id="batch-toolbar">
                 <span class="t-value" id="selected-count">${t('files.selectedBrief', { n: 0 })}</span>
                 <span class="vdiv"></span>
-                <button class="btn sm" onclick="batchDownload()"><svg class="i"><use href="#ri-download-line"/></svg>${t('files.batchDownload')}</button>
-                <button class="btn sm dg" onclick="batchDelete()"><svg class="i"><use href="#ri-delete-bin-line"/></svg>${t('files.batchDelete')}</button>
-                <button class="btn sm quiet" onclick="clearSelection()">${t('files.clearSelection')}</button>
+                <button type="button" class="btn sm" onclick="batchDownload()"><svg class="i"><use href="#ri-download-line"/></svg>${t('files.batchDownload')}</button>
+                <button type="button" class="btn sm dg" id="batch-delete-btn" onclick="batchDelete()"><svg class="i"><use href="#ri-delete-bin-line"/></svg>${t('files.batchDelete')}</button>
+                <button type="button" class="btn sm quiet" onclick="clearSelection()">${t('files.clearSelection')}</button>
             </div>
 
-            <!-- 存储状态 -->
-            <div class="stor-st" id="storage-status"></div>
+            <div id="files-spiffs-host"></div>
         </div>
-        
-        <!-- 上传对话框 -->
-        <div id="upload-modal" class="modal hidden">${sheet(520, t('files.uploadTitle'), `
-            <div class="dz" id="upload-area"><div><svg class="i"><use href="#ri-upload-line"/></svg><div class="t-label" style="margin-top:6px">${t('files.pickOrDrop')}</div></div><input type="file" id="file-input" multiple style="display:none" onchange="handleFileSelect(event)"></div>
-            <div class="grp" id="upload-list" style="margin-top:12px"></div>`,
-            `<button class="btn lg" onclick="closeUploadDialog()">${t('common.cancel')}</button><button class="btn lg primary" id="upload-btn" onclick="uploadFiles()" disabled>${t('common.upload')}</button>`)}</div>
-
-        <!-- 新建文件夹对话框 -->
-        <div id="newfolder-modal" class="modal hidden">${sheet(460, t('files.newFolderTitle'),
-            grp(row(t('common.name'), inp('new-folder-name', 220, t('files.folderNamePlaceholder')))),
-            `<button class="btn lg" onclick="closeNewFolderDialog()">${t('common.cancel')}</button><button class="btn lg primary" onclick="createNewFolder()">${t('files.create')}</button>`)}</div>
-        
-        <!-- 重命名对话框 -->
-        <div id="rename-modal" class="modal hidden">${sheet(460, t('files.renameTitle'),
-            grp(row(t('files.newName'), inp('rename-input', 220, t('files.newNamePlaceholder')))) + '<input type="hidden" id="rename-original-path">',
-            `<button class="btn lg" onclick="closeRenameDialog()">${t('common.cancel')}</button><button class="btn lg primary" onclick="doRename()">${t('common.confirm')}</button>`)}</div>
     `;
-    
-    // 设置拖拽上传
+    mountFilesBodyModals();
+
+    const cleanupDocDrag = setupPanelDragAndDrop(pageCurrent);
+    const onAuthChange = () => {
+        if (!pageCurrent()) return;
+        resetFilesSessionState(true);
+    };
+    window.addEventListener('authChanged', onAuthChange);
+    window.addEventListener('authExpired', onAuthChange);
+
+    const instanceCleanup = () => {
+        window.removeEventListener('authChanged', onAuthChange);
+        window.removeEventListener('authExpired', onAuthChange);
+        cleanupDocDrag();
+    };
+    filesPageCleanup = instanceCleanup;
+    if (typeof router !== 'undefined' && router.navigation && typeof router.navigation.onDispose === 'function') {
+        router.navigation.onDispose(() => disposeFilesPageResources(instanceCleanup));
+    }
+
     setupDragAndDrop();
-    
-    // 初始化选择状态
     selectedFiles.clear();
-    
-    await refreshFilesPage();
+    renderFilesSidebar();
+    updateFilesHeaderActions();
+    updateFilesContextStrip();
+    renderSpiffsFoldSection();
+
+    await refreshFilesPage({ preserveViewMode: true });
     if (!pageCurrent()) return;
 }
 
-// 批量选择相关
+// 批量选择相关（严格仅作用于 SD 卡主列表）
 const selectedFiles = new Set();
 
 function updateSelectionUI() {
     const toolbar = document.getElementById('batch-toolbar');
     const countSpan = document.getElementById('selected-count');
-    
-    if (selectedFiles.size > 0) {
-        toolbar.classList.remove('hidden');
-        countSpan.textContent = t('files.selectedBrief', { n: selectedFiles.size });
-    } else {
-        toolbar.classList.add('hidden');
+    const deleteBtn = document.getElementById('batch-delete-btn');
+    const listRoot = document.getElementById('file-list') || document;
+
+    if (toolbar && countSpan) {
+        if (selectedFiles.size > 0) {
+            toolbar.classList.remove('hidden');
+            countSpan.textContent = t('files.selectedBrief', { n: selectedFiles.size });
+        } else {
+            toolbar.classList.add('hidden');
+        }
     }
-    
-    // 更新全选复选框状态
+    if (deleteBtn) {
+        deleteBtn.hidden = !canWriteSdUi(currentFilePath);
+    }
+
     const selectAllCb = document.getElementById('select-all-cb');
-    const allCheckboxes = document.querySelectorAll('.file-checkbox');
-    if (selectAllCb && allCheckboxes.length > 0) {
-        const checkedCount = document.querySelectorAll('.file-checkbox:checked').length;
-        selectAllCb.checked = checkedCount === allCheckboxes.length;
-        selectAllCb.indeterminate = checkedCount > 0 && checkedCount < allCheckboxes.length;
+    const allCheckboxes = listRoot.querySelectorAll('.file-checkbox:not(:disabled)');
+    if (selectAllCb) {
+        selectAllCb.disabled = allCheckboxes.length === 0;
+        if (allCheckboxes.length > 0) {
+            const checkedCount = listRoot.querySelectorAll('.file-checkbox:not(:disabled):checked').length;
+            selectAllCb.checked = checkedCount === allCheckboxes.length;
+            selectAllCb.indeterminate = checkedCount > 0 && checkedCount < allCheckboxes.length;
+        } else {
+            selectAllCb.checked = false;
+            selectAllCb.indeterminate = false;
+        }
     }
 }
 
 function toggleFileSelection(path, checkbox) {
+    if (sdViewState.state !== 'ready' || !sdViewState.entryMap.has(path) || isSpiffsPath(path) || isProtectedDeleteOrRenamePath(path)) {
+        if (checkbox) checkbox.checked = false;
+        return;
+    }
     if (checkbox.checked) {
         selectedFiles.add(path);
     } else {
         selectedFiles.delete(path);
     }
+    const tile = checkbox.closest?.('.img-tile');
+    if (tile) tile.classList.toggle('selected', !!checkbox.checked);
     updateSelectionUI();
 }
 
 function toggleSelectAll(selectAllCb) {
-    const checkboxes = document.querySelectorAll('.file-checkbox');
+    if (sdViewState.state !== 'ready') {
+        if (selectAllCb) selectAllCb.checked = false;
+        return;
+    }
+    const listRoot = document.getElementById('file-list') || document;
+    const checkboxes = listRoot.querySelectorAll('.file-checkbox:not(:disabled)');
     checkboxes.forEach(cb => {
-        cb.checked = selectAllCb.checked;
         const path = cb.dataset.path;
+        if (!sdViewState.entryMap.has(path) || isSpiffsPath(path) || isProtectedDeleteOrRenamePath(path)) return;
+        cb.checked = selectAllCb.checked;
         if (selectAllCb.checked) {
             selectedFiles.add(path);
         } else {
             selectedFiles.delete(path);
         }
+        const tile = cb.closest?.('.img-tile');
+        if (tile) tile.classList.toggle('selected', !!cb.checked);
     });
     updateSelectionUI();
 }
 
 function clearSelection() {
     selectedFiles.clear();
-    document.querySelectorAll('.file-checkbox').forEach(cb => cb.checked = false);
+    refreshCandidateSelection = null;
+    const listRoot = document.getElementById('file-list') || document;
+    listRoot.querySelectorAll('.file-checkbox').forEach(cb => {
+        cb.checked = false;
+        cb.closest?.('.img-tile')?.classList.remove('selected');
+    });
     const selectAllCb = document.getElementById('select-all-cb');
-    if (selectAllCb) selectAllCb.checked = false;
+    if (selectAllCb) {
+        selectAllCb.checked = false;
+        selectAllCb.indeterminate = false;
+    }
     updateSelectionUI();
 }
 
 function showOperationSummary(key, success, failures) {
+    const seq = ++filesSummarySeq;
     const message = t(key, {success, fail: failures.length});
     showToast(message, failures.length ? (success ? 'warning' : 'error') : 'success', 7000);
     let panel = document.getElementById('operation-summary');
@@ -10042,6 +11194,7 @@ function showOperationSummary(key, success, failures) {
         const host = document.getElementById('page-content') || document.querySelector('main');
         host.appendChild(panel);
     }
+    panel.dataset.summarySeq = String(seq);
     panel.replaceChildren();
     const text = document.createElement('div');
     text.className = 'op-summary-text';
@@ -10053,39 +11206,99 @@ function showOperationSummary(key, success, failures) {
     close.innerHTML = '<svg class="i"><use href="#ri-close-line"/></svg>';
     close.onclick = () => panel.remove();
     panel.append(text, close);
-    return {success, failures};
+    return {success, failures, summarySeq: seq};
 }
 
 async function batchDelete() {
+    if (filesBatchDeleteToken) return;
     if (selectedFiles.size === 0) {
         showToast((typeof t === 'function' ? t('toast.selectFileToDelete') : '请先选择要删除的文件'), 'warning');
         return;
     }
-    
-    const paths = Array.from(selectedFiles);
-    const count = paths.length;
-    if (!await confirmAction(count === 1 ? t('ui.deleteOneItem') : t('ui.confirmDeleteFiles', { count }), { primary: t('common.delete'), tone: 'danger' })) {
+    if (sdViewState.state !== 'ready') {
+        showToast(t('filePage.protectedActionBlocked'), 'warning');
         return;
     }
-    
-    showToast(typeof t === 'function' ? t('toast.deletingItems', { count }) : `正在删除 ${count} 个项目...`, 'info');
-    
-    let successCount = 0;
-    const failures = [];
-    
-    for (const path of paths) {
-        try {
-            requireApiSuccess(await api.storageDelete(path), 'storageDelete');
-            successCount++;
-        } catch (e) {
-            console.error('Delete failed:', path, e);
-            failures.push({path, message: failureText({ op: 'file.delete', error: e, endpoint: 'storage.delete', write: true })});
-        }
+
+    const isAdmin = api.isAdmin();
+    const rawPaths = Array.from(selectedFiles);
+    const paths = rawPaths.filter(p => {
+        if (isSpiffsPath(p) || isProtectedDeleteOrRenamePath(p)) return false;
+        if (isPrivateSdPath(p) && !isAdmin) return false;
+        return sdViewState.entryMap.has(p);
+    });
+    if (paths.length === 0) {
+        showToast(t('filePage.protectedActionBlocked'), 'warning');
+        return;
     }
-    
-    selectedFiles.clear();
-    await refreshFilesPage();
-    return showOperationSummary('promptRepair.deleteSummary', successCount, failures);
+
+    const pageCurrent = capturePageValidity();
+    const sessionToken = filesSessionToken;
+    const dirPath = sdViewState.path;
+    const dirGen = sdViewState.generation;
+    const mountEpoch = sdMountState.epoch;
+    const lockToken = ++filesSummarySeq;
+    filesBatchDeleteToken = lockToken;
+    let releaseThumbPause = null;
+
+    try {
+        const count = paths.length;
+        if (!await confirmFilesAction(count === 1 ? t('ui.deleteOneItem') : t('ui.confirmDeleteFiles', { count }), { primary: t('common.delete'), tone: 'danger' })) {
+            return;
+        }
+        if (sessionToken !== filesSessionToken || !pageCurrent() || sdMountState.epoch !== mountEpoch || sdViewState.generation !== dirGen || sdViewState.path !== dirPath) {
+            return;
+        }
+
+        releaseThumbPause = pauseThumbQueue();
+        showToast(typeof t === 'function' ? t('toast.deletingItems', { count }) : `正在删除 ${count} 个项目...`, 'info');
+
+        let successCount = 0;
+        const failures = [];
+        let abortedBySession = false;
+
+        for (let i = 0; i < paths.length; i++) {
+            const path = paths[i];
+            if (sessionToken !== filesSessionToken || !pageCurrent()) {
+                abortedBySession = true;
+                for (let j = i; j < paths.length; j++) {
+                    failures.push({ path: paths[j], message: t('filePage.batchAbortedAuth') });
+                }
+                break;
+            }
+            if (!canIssueSdWrite(path, mountEpoch, { protectDeleteOrRename: true })) {
+                for (let j = i; j < paths.length; j++) {
+                    failures.push({ path: paths[j], message: t('promptRepair.sdUnavailable') });
+                }
+                break;
+            }
+            try {
+                requireApiSuccess(await runSdWrite(() => api.storageDelete(path)), 'storageDelete');
+                successCount++;
+            } catch (e) {
+                console.error('Delete failed:', path, e);
+                failures.push({ path, message: failureText({ op: 'file.delete', error: e, endpoint: 'storage.delete', write: true }) });
+            }
+        }
+
+        if (abortedBySession || sessionToken !== filesSessionToken || !pageCurrent()) {
+            return { success: successCount, failures };
+        }
+
+        const stillSameView = sdViewState.generation === dirGen && sdViewState.path === dirPath && sdMountState.epoch === mountEpoch;
+        if (stillSameView) {
+            selectedFiles.clear();
+            refreshCandidateSelection = null;
+            await refreshFilesPage();
+            if (sessionToken !== filesSessionToken || !pageCurrent()) {
+                return { success: successCount, failures };
+            }
+        }
+        return showOperationSummary('promptRepair.deleteSummary', successCount, failures);
+    } finally {
+        if (releaseThumbPause) releaseThumbPause();
+        if (filesBatchDeleteToken === lockToken) filesBatchDeleteToken = 0;
+    }
 }
 
 async function batchDownload() {
@@ -10093,266 +11306,652 @@ async function batchDownload() {
         showToast((typeof t === 'function' ? t('toast.selectFileToDownload') : '请先选择要下载的文件'), 'warning');
         return;
     }
-    
-    // 过滤出文件（排除文件夹）
+
     const filesToDownload = [];
-    for (const path of selectedFiles) {
-        const row = document.querySelector(`.file-row[data-path="${CSS.escape(path)}"]`);
-        if (row && row.dataset.type !== 'dir') {
-            filesToDownload.push(path);
+    for (const path of Array.from(selectedFiles)) {
+        if (sdViewState.state === 'ready') {
+            const entry = sdViewState.entryMap.get(path);
+            if (entry && entry.type !== 'dir') filesToDownload.push(path);
+        } else {
+            const row = document.querySelector(`.file-row[data-path="${CSS.escape(path)}"]`);
+            if (row && row.dataset.type !== 'dir') {
+                filesToDownload.push(path);
+            } else {
+                const tile = document.querySelector(`.img-tile[data-path="${CSS.escape(path)}"]`);
+                if (tile) filesToDownload.push(path);
+            }
         }
     }
-    
+
     if (filesToDownload.length === 0) {
         showToast((typeof t === 'function' ? t('toast.noDownloadableFiles') : '选中的项目中没有可下载的文件（文件夹不支持下载）'), 'warning');
         return;
     }
-    
+
+    const pageCurrent = capturePageValidity();
+    const sessionToken = filesSessionToken;
     showToast(typeof t === 'function' ? t('toast.downloadingFiles', { count: filesToDownload.length }) : `正在下载 ${filesToDownload.length} 个文件...`, 'info');
-    
+
     let success = 0;
     const failures = [];
     for (const path of filesToDownload) {
+        if (sessionToken !== filesSessionToken || !pageCurrent()) break;
         const result = await downloadFile(path, true);
         if (result.started) success++;
-        else failures.push({path, message: failureText({ op: 'file.download', error: result.error, endpoint: 'storage.download', write: false })});
+        else failures.push({ path, message: failureText({ op: 'file.download', error: result.error, endpoint: 'storage.download', write: false }) });
+    }
+    if (sessionToken !== filesSessionToken || !pageCurrent()) {
+        return { success, failures };
     }
     return showOperationSummary('promptRepair.downloadSummary', success, failures);
 }
 
-// SD 卡挂载/卸载
+// SD 卡挂载/卸载（与批量写互斥；卸载保留 SD 未挂载态，不再强切 SPIFFS）
 async function mountSdCard() {
+    if (sdMountState.busy) return;
+    const pageCurrent = capturePageValidity();
+    const sessionToken = filesSessionToken;
+    const gen = ++sdMountState.statusGen;
+    sdMountState.busy = true;
+    applySdMountState(sdMountState.mounted, { force: true, updateListIfUnmounted: false });
     try {
         showToast(typeof t === 'function' ? t('filePage.mountingSd') : '正在挂载 SD 卡...', 'info');
         requireApiSuccess(await api.storageMount(), 'storageMount');
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
+        sdMountState.busy = false;
+        applySdMountState(true, { gen, force: true, updateListIfUnmounted: false });
         showToast(typeof t === 'function' ? t('filePage.mountSdSuccess') : 'SD 卡挂载成功', 'success');
         await refreshFilesPage();
     } catch (e) {
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
+        sdMountState.busy = false;
+        applySdMountState(sdMountState.mounted, { force: true, updateListIfUnmounted: false });
         reportFailure({ op: 'file.mountsd', error: e, write: true });
+    } finally {
+        if (sessionToken === filesSessionToken) sdMountState.busy = false;
     }
 }
 
 async function unmountSdCard() {
-    if (!await confirmAction(typeof t === 'function' ? t('filePage.confirmUnmountSd') : '确定要卸载 SD 卡吗？\n\n卸载后将无法访问 SD 卡上的文件。', { primary: t('ui.unmount'), tone: 'neutral' })) {
+    if (sdMountState.busy) return;
+    if (filesBatchDeleteToken || filesUploadBusyToken || sdInflightWriteCount > 0) {
+        showToast(t('filePage.unmountBlockedBusy'), 'warning');
         return;
     }
-    
+    const pageCurrent = capturePageValidity();
+    const sessionToken = filesSessionToken;
+    if (!await confirmFilesAction(typeof t === 'function' ? t('filePage.confirmUnmountSd') : '确定要卸载 SD 卡吗？\n\n卸载后将无法访问 SD 卡上的文件。', { primary: t('ui.unmount'), tone: 'neutral' })) {
+        return;
+    }
+    if (sessionToken !== filesSessionToken || !pageCurrent()) return;
+    if (filesBatchDeleteToken || filesUploadBusyToken || sdInflightWriteCount > 0) {
+        showToast(t('filePage.unmountBlockedBusy'), 'warning');
+        return;
+    }
+
+    const gen = ++sdMountState.statusGen;
+    sdMountState.busy = true;
+    const releasePause = pauseThumbQueue();
+    applySdMountState(sdMountState.mounted, { force: true, updateListIfUnmounted: false });
     try {
         showToast(typeof t === 'function' ? t('filePage.unmountingSd') : '正在卸载 SD 卡...', 'info');
         requireApiSuccess(await api.storageUnmount(), 'storageUnmount');
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
+        sdMountState.busy = false;
+        applySdMountState(false, { gen, force: true, updateListIfUnmounted: true });
         showToast(typeof t === 'function' ? t('filePage.unmountSdSuccess') : 'SD 卡已卸载', 'success');
-        if (currentFilePath.startsWith('/sdcard')) {
-            currentFilePath = '/spiffs';
-        }
-        await refreshFilesPage();
     } catch (e) {
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
+        sdMountState.busy = false;
+        applySdMountState(sdMountState.mounted, { force: true, updateListIfUnmounted: false });
         reportFailure({ op: 'file.unmountsd', error: e, write: true });
+    } finally {
+        releasePause();
+        if (sessionToken === filesSessionToken) {
+            sdMountState.busy = false;
+            syncFilesWriteControls();
+        }
     }
 }
 
-async function refreshFilesPage() {
+async function refreshFilesPage(opts = {}) {
     const pageCurrent = capturePageValidity();
-    const result = await loadDirectory(currentFilePath);
+    const result = await loadDirectory(currentFilePath, opts);
     if (!pageCurrent()) return;
     if (result?.stale) return result;
-    await loadStorageStatus();
+    if (!currentFilePath.startsWith('/sdcard')) {
+        await loadStorageStatus();
+    }
     if (!pageCurrent()) return;
     return result;
 }
 
-let directoryGeneration = 0;
-async function loadDirectory(path) {
+function renderSdEntries(listContainer, path, entries) {
+    const showWriteCtrls = canRenderSdWriteControls(path);
+    const writeDis = sdMountState.busy ? ' disabled' : '';
+    const isAdmin = api.isAdmin();
+
+    if (filesViewMode === 'grid' && normalizeFilePath(path) === '/sdcard/images') {
+        const imageEntries = entries.filter(e => e.type !== 'dir' && isImageFileName(e.name));
+        const otherEntries = entries.filter(e => e.type === 'dir' || !isImageFileName(e.name));
+        const tilesHtml = imageEntries.map(entry => {
+            const fullPath = path + '/' + entry.name;
+            const escapedPath = escapeHtml(fullPath);
+            const escapedName = escapeHtml(entry.name);
+            const isSelected = selectedFiles.has(fullPath);
+            const oversize = typeof entry.size !== 'number' || entry.size > FILES_THUMB_MAX_AUTO_BYTES;
+            const sizeText = formatFileSize(entry.size);
+            return `<div class="img-tile${isSelected ? ' selected' : ''}" data-path="${escapedPath}" data-type="file" data-name="${escapedName}" data-size="${entry.size ?? ''}" data-auto-thumb="${oversize ? '0' : '1'}">` +
+                `<div class="img-stage">` +
+                `<div class="img-tile-chk"><input type="checkbox" class="file-checkbox" data-path="${escapedPath}" ${isSelected ? 'checked' : ''} onchange="toggleFileSelection(this.dataset.path, this)" aria-label="${escapedName}"></div>` +
+                `<img class="img-thumb" alt="${escapedName}">` +
+                `${oversize ? `<div class="img-placeholder"><button type="button" class="btn sm btn-load-thumb">${escapeHtml(t('files.quickLook'))}</button><span class="t-note">${escapeHtml(t('filePage.previewLargeImage'))}</span></div>` : ''}` +
+                `</div>` +
+                `<div class="img-meta"><div class="img-name" title="${escapedName}">${escapedName}</div><div class="img-sub">${sizeText}</div></div>` +
+                `<div class="img-tile-acts"><span class="btn-group sm">` +
+                `<button type="button" class="btn icon sm btn-preview" title="${escapeHtml(t('files.quickLook'))}" aria-label="${escapeHtml(t('files.quickLook'))}"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg></button>` +
+                `<button type="button" class="btn icon sm btn-download" title="${escapeHtml(t('common.download'))}" aria-label="${escapeHtml(t('common.download'))}"><svg class="i" aria-hidden="true"><use href="#ri-download-line"/></svg></button>` +
+                `${showWriteCtrls ? `<button type="button" class="btn icon sm btn-rename" title="${escapeHtml(t('files.renameFile'))}" aria-label="${escapeHtml(t('files.renameFile'))}"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-edit-line"/></svg></button>` : ''}` +
+                `${showWriteCtrls ? `<button type="button" class="btn icon sm dg btn-delete" title="${escapeHtml(t('common.delete'))}" aria-label="${escapeHtml(t('common.delete'))}"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg></button>` : ''}` +
+                `</span></div>` +
+                `</div>`;
+        }).join('');
+
+        const galleryBar = `<div class="files-gallery-bar"><label class="files-gallery-select"><input type="checkbox" id="select-all-cb" onchange="toggleSelectAll(this)" title="${escapeHtml(t('files.selectAll'))}" aria-label="${escapeHtml(t('files.selectAll'))}"><span>${escapeHtml(t('files.selectAll'))}</span></label><span class="t-note">${entries.length}</span></div>`;
+        const otherHtml = otherEntries.length ? renderSdListMarkup(path, otherEntries, showWriteCtrls, isAdmin, { omitSelectAll: true, writeDisabled: sdMountState.busy }) : '';
+        listContainer.innerHTML = galleryBar + (tilesHtml ? `<div class="files-grid">${tilesHtml}</div>` : '') + otherHtml;
+        setupGalleryThumbObserver(listContainer);
+        updateSelectionUI();
+        return;
+    }
+
+    listContainer.innerHTML = renderSdListMarkup(path, entries, showWriteCtrls, isAdmin, { omitSelectAll: false, writeDisabled: sdMountState.busy });
+    updateSelectionUI();
+}
+
+function renderSdListMarkup(path, entries, writable, isAdmin, { omitSelectAll = false, writeDisabled = false } = {}) {
+    const writeDis = writeDisabled ? ' disabled' : '';
+    const cols = 'minmax(max-content,24px) minmax(max-content,1fr) minmax(max-content,100px) minmax(max-content,148px)';
+    const selectAllCell = omitSelectAll
+        ? '<div></div>'
+        : `<div><input type="checkbox" id="select-all-cb" onchange="toggleSelectAll(this)" title="${t('files.selectAll')}" aria-label="${t('files.selectAll')}"></div>`;
+    return gridTable(cols, `
+        <div class="tr th">
+            ${selectAllCell}
+            <div>${t('files.name')}</div>
+            <div>${t('files.size')}</div>
+            <div class="act">${t('files.action')}</div>
+        </div>
+        ${entries.map(entry => {
+            const fullPath = path + '/' + entry.name;
+            const isDir = entry.type === 'dir';
+            const size = isDir ? '-' : formatFileSize(entry.size);
+            const escapedPath = escapeHtml(fullPath);
+            const escapedName = escapeHtml(entry.name);
+            const isSelected = selectedFiles.has(fullPath);
+            const isProtected = isProtectedDeleteOrRenamePath(fullPath);
+            const isPrivateLocked = isPrivateSdPath(fullPath) && !isAdmin;
+            const meta = classifyFileEntry(fullPath, entry);
+            const previewable = !isDir && !isPrivateLocked && (isTextPreviewFileName(entry.name) || isImageFileName(entry.name));
+            const clickable = (isDir && !isPrivateLocked) || previewable;
+            const canMutate = writable && !isProtected;
+            const canSelect = !isProtected && !isPrivateLocked;
+            const badgeHtml = meta.badge
+                ? `<span class="file-tag${meta.badgeCls ? ' ' + meta.badgeCls : ''}">${meta.badgeCls === 'managed' ? '<svg class="i" aria-hidden="true"><use href="#ri-lock-line"/></svg>' : ''}${escapeHtml(meta.badge)}</span>`
+                : '';
+            const nameInner = `<span class="fn"><span class="file-ico ${meta.cls}"><svg class="i" aria-hidden="true"><use href="#${meta.icon}"/></svg></span><span class="fn-label">${escapedName}</span></span>`;
+            const nameCtrl = clickable
+                ? `<button type="button" class="file-name-btn">${nameInner}</button>`
+                : nameInner;
+
+            return `
+                <div class="tr file-row" data-path="${escapedPath}" data-type="${escapeHtml(entry.type)}" data-name="${escapedName}" data-size="${entry.size ?? ''}">
+                    <div><input type="checkbox" class="file-checkbox" data-path="${escapedPath}" ${isSelected ? 'checked' : ''} ${canSelect ? '' : 'disabled'} onchange="toggleFileSelection(this.dataset.path, this)" aria-label="${escapedName}"></div>
+                    <div class="file-name ${clickable ? 'clickable' : ''}">${nameCtrl}${badgeHtml}</div>
+                    <div class="file-size-col">${size}</div>
+                    <div class="act"><span class="btn-group sm">${previewable ? `<button type="button" class="btn icon sm btn-preview" title="${escapeHtml(t('files.quickLook'))}" aria-label="${escapeHtml(t('files.quickLook'))}"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg></button>` : ''}${(!isDir && !isPrivateLocked) ? `<button type="button" class="btn icon sm btn-download" title="${t('common.download')}" aria-label="${t('common.download')}"><svg class="i" aria-hidden="true"><use href="#ri-download-line"/></svg></button>` : ''}${canMutate ? `<button type="button" class="btn icon sm btn-rename" title="${t('files.renameFile')}" aria-label="${t('files.renameFile')}"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-edit-line"/></svg></button><button type="button" class="btn icon sm dg btn-delete" title="${t('common.delete')}" aria-label="${t('common.delete')}"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg></button>` : ''}</span></div>
+                </div>
+            `;
+        }).join('')}
+    `);
+}
+
+function renderSdUnmountedNotice(listContainer) {
+    const mountBtn = api.isAdmin()
+        ? `<button type="button" class="btn primary sm" style="margin-top:6px" onclick="mountSdCard()">${escapeHtml(t('filePage.mountSdCard'))}</button>`
+        : '';
+    listContainer.innerHTML = `
+        <div class="files-empty">
+            <div class="files-empty-ico"><svg class="i" aria-hidden="true"><use href="#ri-hard-drive-line"/></svg></div>
+            <div class="files-empty-title">${escapeHtml(t('filePage.sdCardNotMounted'))}</div>
+            <div class="files-empty-desc">${escapeHtml(t('filePage.sdUnmountedDesc'))}</div>
+            ${mountBtn}
+        </div>
+    `;
+}
+
+function renderSdEmptyOrMissing(listContainer, path, isMissing) {
+    const quick = findQuickDir(path);
+    const showWriteCtrls = canRenderSdWriteControls(path);
+    const writeDis = sdMountState.busy ? ' disabled' : '';
+    const icon = quick ? quick.icon : 'ri-folder-open-line';
+    const title = isMissing ? t('filePage.dirNotExist') : t('filePage.emptyFolder');
+    const desc = isMissing
+        ? t('filePage.dirNotCreated')
+        : (quick ? quick.desc() : t('filePage.emptyDropHint'));
+    const actions = [];
+    if (isMissing && showWriteCtrls) {
+        actions.push(`<button type="button" class="btn sm btn-create-missing" data-path="${escapeHtml(path)}" onclick="createMissingDirectory(this.dataset.path)"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-folder-add-line"/></svg>${escapeHtml(t('filePage.createDir'))}</button>`);
+    }
+    if (showWriteCtrls) {
+        actions.push(`<button type="button" class="btn sm btn-empty-upload" onclick="showUploadDialog()"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-upload-line"/></svg>${escapeHtml(t('files.uploadFiles'))}</button>`);
+    }
+    listContainer.innerHTML = `
+        <div class="files-empty">
+            <div class="files-empty-ico"><svg class="i" aria-hidden="true"><use href="#${icon}"/></svg></div>
+            <div class="files-empty-title">${escapeHtml(title)}</div>
+            <div class="files-empty-desc">${escapeHtml(desc)}</div>
+            ${actions.length ? `<div class="acts" style="margin-top:6px">${actions.join('')}</div>` : ''}
+        </div>
+    `;
+}
+
+async function createMissingDirectory(path) {
+    const target = normalizeFilePath(path);
+    if (!canStartSdWriteUi(target)) {
+        showToast(t(isSpiffsPath(target) ? 'filePage.spiffsReadOnlyBlocked' : 'filePage.protectedActionBlocked'), 'warning');
+        return;
+    }
+    const pageCurrent = capturePageValidity();
+    const sessionToken = filesSessionToken;
+    const mountEpoch = sdMountState.epoch;
+    if (!canIssueSdWrite(target, mountEpoch)) {
+        showToast(t('promptRepair.sdUnavailable'), 'warning');
+        return;
+    }
+    try {
+        requireApiSuccess(await runSdWrite(() => api.storageMkdir(target)), 'storageMkdir');
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
+        showToast(t('toast.folderCreated'), 'success');
+        await refreshFilesPage();
+    } catch (e) {
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
+        reportFailure({ op: 'file.createdir', error: e, write: true });
+    }
+}
+
+function setSdView(state, entries = []) {
+    const path = currentFilePath;
+    const mountEpoch = sdMountState.epoch;
+    const entryMap = new Map();
+    for (const entry of entries) entryMap.set(path + '/' + entry.name, entry);
+    sdViewState = { path, generation: directoryGeneration, mountEpoch, state, entries, entryMap };
+
+    // Once a draft loses its target, reusing that path cannot revive it.
+    const edit = filesRenameSession;
+    if (!edit || edit.targetLost) return;
+    if (path !== edit.dirPath || mountEpoch !== edit.mountEpoch) {
+        edit.targetLost = true;
+    } else if (state !== 'loading') {
+        const next = entryMap.get(edit.originalPath);
+        edit.targetLost = !next || next.type !== edit.originalType;
+    }
+}
+
+async function loadDirectory(path, { preserveViewMode = false } = {}) {
+    const targetPath = normalizeFilePath(path);
+    if (isSpiffsPath(targetPath) && document.getElementById('spiffs-file-list')) {
+        const fold = document.getElementById('files-spiffs-fold');
+        if (fold) fold.open = true;
+        spiffsState.open = true;
+        return loadSpiffsDirectory(targetPath);
+    }
+
     const generation = ++directoryGeneration;
-    currentFilePath = path;
-    const listContainer = document.getElementById('file-list');
-    
-    const current = () => generation === directoryGeneration && currentFilePath === path && document.getElementById('file-list') === listContainer;
-    if (!listContainer) return {stale: true};
-    // 移除旧的事件监听器
-    listContainer.removeEventListener('click', handleFileListClick);
-    
-    console.log('Loading directory:', path);
-    
-    // 如果是 SD 卡路径，先检查挂载状态，避免不必要的错误请求
-    if (path.startsWith('/sdcard')) {
-        try {
-            const status = requireApiSuccess(await api.storageStatus(), 'storage.status');
-            if (!current()) return {stale: true};
-            if (!status.data?.sd?.mounted) {
-                console.log('SD card not mounted, showing mount prompt');
-                listContainer.innerHTML = `
-                    <div class="empty unmounted-notice">
-                        <p class="t-body">${typeof t === 'function' ? t('filePage.sdCardNotMounted') : 'SD 卡未挂载'}</p>
-                        <button class="btn primary" onclick="mountSdCard()">${typeof t === 'function' ? t('filePage.mountSdCard') : '挂载 SD 卡'}</button>
-                    </div>
-                `;
-                updateBreadcrumb(path);
-                return;
-            }
-        } catch (e) {
-            if (!current()) return {stale: true};
-            console.warn('Failed to check storage status:', e.message);
-            // 继续尝试加载目录，让后续逻辑处理错误
+    const sessionToken = filesSessionToken;
+    const prevPath = currentFilePath;
+    const sameDirSameMount = prevPath === targetPath && sdViewState.path === targetPath && sdViewState.mountEpoch === sdMountState.epoch;
+    if (sameDirSameMount) {
+        if (selectedFiles.size > 0 && sdViewState.state === 'ready') {
+            const items = new Map();
+            selectedFiles.forEach(p => {
+                const entry = sdViewState.entryMap.get(p);
+                if (entry) items.set(p, entry.type);
+            });
+            refreshCandidateSelection = items.size
+                ? { path: targetPath, sessionToken, mountEpoch: sdMountState.epoch, items }
+                : null;
+        } else if (!refreshCandidateSelection || refreshCandidateSelection.path !== targetPath || refreshCandidateSelection.sessionToken !== sessionToken || refreshCandidateSelection.mountEpoch !== sdMountState.epoch) {
+            refreshCandidateSelection = null;
+        }
+    } else {
+        refreshCandidateSelection = null;
+        if (!preserveViewMode) {
+            filesViewMode = targetPath === '/sdcard/images' ? 'grid' : 'list';
         }
     }
-    
-    try {
-        const result = requireApiSuccess(await api.storageList(path), 'storage.list');
-        if (!current()) return {stale: true};
-        console.log('storageList result:', result);
-        const entries = result.data?.entries || [];
-        
-        // 更新面包屑
-        updateBreadcrumb(path);
-        
-        // 更新存储标签页
-        document.querySelectorAll('.storage-tabs .tab-btn').forEach(btn => {
-            btn.classList.toggle('on', (path.startsWith('/sdcard') && btn.textContent.includes('SD')) || (path.startsWith('/spiffs') && btn.textContent.includes('SPIFFS')));
-        });
-        
-        if (entries.length === 0) {
-            listContainer.innerHTML = '<div class="empty"><p class="t-note">' + (typeof t === 'function' ? t('filePage.emptyFolder') : '空文件夹') + '</p></div>';
-            // 仍然添加事件监听器（虽然没有文件）
-            listContainer.addEventListener('click', handleFileListClick);
-            return;
+
+    // Synchronous atomic reset BEFORE first await (kills F1 stale-row checkbox & view-switch bug)
+    currentFilePath = targetPath;
+    selectedFiles.clear();
+    invalidateDropSession();
+    revokeAllFileThumbUrls();
+    setSdView('loading');
+
+    const listContainer = document.getElementById('file-list');
+    const current = () => generation === directoryGeneration && currentFilePath === targetPath && sessionToken === filesSessionToken && document.getElementById('file-list') === listContainer;
+    if (!listContainer) return { stale: true };
+
+    listContainer.removeEventListener('click', handleFileListClick);
+    listContainer.innerHTML = `<div class="loading"><span class="spin"></span><span>${t('common.loading')}</span></div>`;
+    renderFilesSidebar();
+    updateBreadcrumb(targetPath);
+    updateFilesHeaderActions();
+    updateFilesContextStrip();
+    updateSelectionUI();
+
+    if (targetPath.startsWith('/sdcard')) {
+        const statusGen = ++sdMountState.statusGen;
+        try {
+            const status = requireApiSuccess(await api.storageStatus(), 'storage.status');
+            if (!current()) return { stale: true };
+            const sdVal = status.data?.sd?.mounted;
+            if (typeof sdVal === 'boolean') {
+                applySdMountState(sdVal, { gen: statusGen, updateListIfUnmounted: false });
+                if (!sdVal) {
+                    refreshCandidateSelection = null;
+                    setSdView('unmounted');
+                    renderSdUnmountedNotice(listContainer);
+                    updateFilesHeaderActions();
+                    updateSelectionUI();
+                    return;
+                }
+            } else {
+                applySdMountState(null, { gen: statusGen, updateListIfUnmounted: false });
+            }
+        } catch (e) {
+            if (!current()) return { stale: true };
+            applySdMountState(null, { gen: statusGen, updateListIfUnmounted: false });
         }
-        
-        // 排序：目录在前，文件在后，按名称排序
+    }
+
+    const mountEpochAtList = sdMountState.epoch;
+    try {
+        const result = requireApiSuccess(await api.storageList(targetPath), 'storage.list');
+        if (!current() || sdMountState.epoch !== mountEpochAtList) return { stale: true };
+        const entries = (result.data?.entries || []).slice();
         entries.sort((a, b) => {
             if (a.type === 'dir' && b.type !== 'dir') return -1;
             if (a.type !== 'dir' && b.type === 'dir') return 1;
             return a.name.localeCompare(b.name);
         });
-        
-        const cols = 'minmax(max-content,24px) minmax(max-content,1fr) minmax(max-content,120px) minmax(max-content,132px)';
-        listContainer.innerHTML = gridTable(cols, `
-            <div class="tr th">
-                <div><input type="checkbox" id="select-all-cb" onchange="toggleSelectAll(this)" title="${t('files.selectAll')}" aria-label="${t('files.selectAll')}"></div>
-                <div>${t('files.name')}</div>
-                <div>${t('files.size')}</div>
-                <div class="act">${t('files.action')}</div>
-            </div>
-            ${entries.map(entry => {
-                const fullPath = path + '/' + entry.name;
-                const isDir = entry.type === 'dir';
-                const size = isDir ? '-' : formatFileSize(entry.size);
-                const escapedPath = escapeHtml(fullPath);
-                const escapedName = escapeHtml(entry.name);
-                const isSelected = selectedFiles.has(fullPath);
-                return `
-                    <div class="tr file-row" data-path="${escapedPath}" data-type="${entry.type}" data-name="${escapedName}">
-                        <div><input type="checkbox" class="file-checkbox" data-path="${escapedPath}" ${isSelected ? 'checked' : ''} onchange="toggleFileSelection(this.dataset.path, this)" aria-label="${escapedName}"></div>
-                        <div class="file-name ${isDir ? 'clickable' : ''}"><span class="fn"><svg class="i"><use href="#${isDir ? 'ri-folder-line' : 'ri-file-text-line'}"/></svg>${escapeHtml(entry.name)}</span></div>
-                        <div>${size}</div>
-                        <div class="act"><span class="btn-group sm">${isDir ? '' : `<button class="btn icon sm btn-download" title="${t('common.download')}" aria-label="${t('common.download')}"><svg class="i"><use href="#ri-download-line"/></svg></button>`}<button class="btn icon sm btn-rename" title="${t('files.renameFile')}" aria-label="${t('files.renameFile')}"><svg class="i"><use href="#ri-edit-line"/></svg></button><button class="btn icon sm dg btn-delete" title="${t('common.delete')}" aria-label="${t('common.delete')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg></button></span></div>
-                    </div>
-                `;
-            }).join('')}
-        `);
-        
-        // 使用事件委托处理点击
+        setSdView(entries.length ? 'ready' : 'empty', entries);
+
+        // Restore candidate selection only if same dir, same session, same mount, still selectable, and exact same type
+        selectedFiles.clear();
+        if (entries.length > 0 && refreshCandidateSelection
+            && refreshCandidateSelection.path === targetPath
+            && refreshCandidateSelection.sessionToken === sessionToken
+            && refreshCandidateSelection.mountEpoch === sdMountState.epoch) {
+            const isAdmin = api.isAdmin();
+            refreshCandidateSelection.items.forEach((prevType, candPath) => {
+                const nextEntry = sdViewState.entryMap.get(candPath);
+                if (!nextEntry || nextEntry.type !== prevType) return;
+                if (isProtectedDeleteOrRenamePath(candPath) || (isPrivateSdPath(candPath) && !isAdmin)) return;
+                selectedFiles.add(candPath);
+            });
+        }
+        refreshCandidateSelection = null;
+
+        updateFilesHeaderActions();
+        if (entries.length === 0) {
+            renderSdEmptyOrMissing(listContainer, targetPath, false);
+            updateSelectionUI();
+            listContainer.addEventListener('click', handleFileListClick);
+            return;
+        }
+
+        renderSdEntries(listContainer, targetPath, entries);
         listContainer.addEventListener('click', handleFileListClick);
     } catch (e) {
-        if (!current()) return {stale: true};
-        console.error('loadDirectory error:', e);
-        
-        // 检查是否是 SD 卡未挂载（后端返回 'SD card not mounted' 或 'Directory not found'）
-        const isUnmounted = path.startsWith('/sdcard') && 
-            (e.message.includes('not mounted') || e.message.includes(t('filePage.notMounted')) || e.message.includes('Directory not found'));
-        
-        if (isUnmounted) {
-            listContainer.innerHTML = `
-                <div class="empty unmounted-notice">
-                    <p class="t-body">${typeof t === 'function' ? t('filePage.sdCardNotMounted') : 'SD 卡未挂载'}</p>
-                    <button class="btn primary" onclick="mountSdCard()">${typeof t === 'function' ? t('filePage.mountSdCard') : '挂载 SD 卡'}</button>
-                </div>
-            `;
+        if (!current() || sdMountState.epoch !== mountEpochAtList) return { stale: true };
+        selectedFiles.clear();
+        refreshCandidateSelection = null;
+        const kind = classifyStorageListError(e, targetPath, sdMountState.mounted);
+        setSdView(kind);
+        if (kind === 'unmounted') {
+            applySdMountState(false, { force: true, updateListIfUnmounted: false });
+            renderSdUnmountedNotice(listContainer);
+        } else if (kind === 'forbidden') {
+            listContainer.innerHTML = `<div class="files-empty"><div class="files-empty-ico"><svg class="i" aria-hidden="true"><use href="#ri-lock-line"/></svg></div><div class="files-empty-title">${escapeHtml(t('filePage.adminRequired'))}</div></div>`;
+        } else if (kind === 'missing') {
+            renderSdEmptyOrMissing(listContainer, targetPath, true);
         } else {
             listContainer.textContent = failureText({ op: 'file.list', error: e, endpoint: 'storage.list', write: false });
         }
-        return {error: e};
+        updateFilesHeaderActions();
+        updateSelectionUI();
+        return { error: e };
     }
-    return {refreshed: true};
+    return { refreshed: true };
 }
 
-// 事件委托处理文件列表点击
+// 事件委托处理文件列表与画廊点击
 function handleFileListClick(e) {
-    const row = e.target.closest('.file-row');
+    const row = e.target.closest('.file-row, .img-tile');
     if (!row) return;
-    
+
     const path = row.dataset.path;
     const type = row.dataset.type;
     const name = row.dataset.name;
-    
-    // 点击文件夹名称 - 进入目录
-    if (e.target.closest('.file-name.clickable')) {
-        navigateToPath(path);
+    const size = row.dataset.size !== '' && row.dataset.size !== undefined ? Number(row.dataset.size) : undefined;
+
+    if (e.target.closest('.btn-retry-thumb') || e.target.closest('.btn-load-thumb')) {
+        e.stopPropagation();
+        loadOrRetryThumb(e.target.closest('.btn-retry-thumb, .btn-load-thumb'), path);
         return;
     }
-    
-    // 点击下载按钮
+
+    if (e.target.closest('.btn-preview')) {
+        openFileQuickLook(path, size);
+        return;
+    }
+
     if (e.target.closest('.btn-download')) {
         downloadFile(path);
         return;
     }
-    
-    // 点击重命名按钮
+
     if (e.target.closest('.btn-rename')) {
         showRenameDialog(path, name);
         return;
     }
-    
-    // 点击删除按钮
+
     if (e.target.closest('.btn-delete')) {
         deleteFile(path);
         return;
+    }
+
+    if (e.target.closest('.img-tile-chk') || e.target.closest('input[type="checkbox"]')) {
+        return;
+    }
+
+    if (row.classList.contains('img-tile') && e.target.closest('.img-stage')) {
+        openFileQuickLook(path, size);
+        return;
+    }
+
+    if (e.target.closest('.file-name-btn') || e.target.closest('.file-name.clickable')) {
+        if (type === 'dir') {
+            navigateToPath(path);
+        } else {
+            openFileQuickLook(path, size);
+        }
+    }
+}
+
+async function openFileQuickLook(path, knownSize) {
+    const modal = document.getElementById('file-preview-modal');
+    if (!modal) return;
+    const generation = ++filesPreviewGeneration;
+    const sessionToken = filesSessionToken;
+    revokePreviewObjectUrl();
+    releasePreviewPause();
+    filesPreviewPauseRelease = pauseThumbQueue();
+
+    const name = path.split('/').pop() || path;
+    const sizeText = typeof knownSize === 'number' ? formatFileSize(knownSize) : '';
+    const escapedName = escapeHtml(name);
+    const bodyHtml = `<div class="ql-meta"><span class="mono" id="ql-meta-path"></span><span id="ql-meta-size">${escapeHtml(sizeText)}</span></div><div id="ql-content"><div class="loading"><span class="spin"></span><span>${t('common.loading')}</span></div></div>`;
+    const footHtml = `<button type="button" class="btn lg" onclick="closeFileQuickLook()">${t('common.close')}</button><button type="button" class="btn lg primary" id="ql-download-btn"><svg class="i" aria-hidden="true"><use href="#ri-download-line"/></svg>${t('common.download')}</button>`;
+    modal.innerHTML = sheet(620, escapedName, bodyHtml, footHtml, 'closeFileQuickLook()');
+    const pathEl = document.getElementById('ql-meta-path');
+    if (pathEl) pathEl.textContent = path;
+    const dlBtn = document.getElementById('ql-download-btn');
+    if (dlBtn) dlBtn.onclick = () => downloadFile(path);
+    modal.classList.remove('hidden');
+    openFilesModalLayer(modal, { initialFocus: '.sf button' });
+
+    const isCurrent = () => generation === filesPreviewGeneration && sessionToken === filesSessionToken && !modal.classList.contains('hidden');
+    const host = document.getElementById('ql-content');
+    if (!host) return;
+
+    if (isImageFileName(name)) {
+        try {
+            const blob = await api.fileDownload(path);
+            if (!isCurrent()) return;
+            const url = URL.createObjectURL(blob);
+            filesPreviewObjectUrl = url;
+            const wrap = document.createElement('div');
+            wrap.className = 'ql-img-wrap';
+            const img = document.createElement('img');
+            img.alt = name;
+            img.onerror = () => {
+                if (filesPreviewObjectUrl === url) revokePreviewObjectUrl();
+                if (!isCurrent()) return;
+                wrap.replaceChildren();
+                const p = document.createElement('p');
+                p.className = 't-note';
+                p.textContent = t('filePage.previewLoadFailed');
+                wrap.appendChild(p);
+            };
+            img.src = url;
+            wrap.appendChild(img);
+            host.replaceChildren(wrap);
+        } catch (error) {
+            if (!isCurrent()) return;
+            host.replaceChildren();
+            const p = document.createElement('p');
+            p.className = 't-note';
+            p.textContent = failureText({ op: 'file.preview', error, endpoint: 'storage.download', write: false });
+            host.appendChild(p);
+        }
+        return;
+    }
+
+    if (typeof knownSize === 'number' && knownSize > FILES_PREVIEW_TEXT_MAX_BYTES) {
+        host.innerHTML = `<div class="files-empty" style="padding:28px 12px"><div class="files-empty-desc">${escapeHtml(t('filePage.previewTooLarge'))}</div></div>`;
+        return;
+    }
+
+    try {
+        const res = requireApiSuccess(await api.call('storage.read', { path }, 'POST'), 'storage.read');
+        if (!isCurrent()) return;
+        const data = res.data || {};
+        const sizeEl = document.getElementById('ql-meta-size');
+        if (sizeEl && typeof data.size === 'number') sizeEl.textContent = formatFileSize(data.size);
+        const pre = document.createElement('pre');
+        pre.className = 'ql-code';
+        if (data.type === 'json') {
+            pre.textContent = JSON.stringify(data.content, null, 2);
+        } else {
+            pre.textContent = data.content === undefined || data.content === null ? '' : String(data.content);
+        }
+        host.replaceChildren(pre);
+    } catch (error) {
+        if (!isCurrent()) return;
+        const raw = String(error?.rawMessage || error?.message || '');
+        host.replaceChildren();
+        const p = document.createElement('p');
+        p.className = 't-note';
+        p.textContent = /too large/i.test(raw)
+            ? t('filePage.previewTooLarge')
+            : failureText({ op: 'file.preview', error, endpoint: 'storage.read', write: false });
+        host.appendChild(p);
+    }
+}
+
+function closeFileQuickLook({ restoreFocus = true } = {}) {
+    filesPreviewGeneration++;
+    revokePreviewObjectUrl();
+    releasePreviewPause();
+    const modal = document.getElementById('file-preview-modal');
+    if (modal) {
+        modal.classList.add('hidden');
+        closeFilesModalLayer(modal, { restoreFocus });
     }
 }
 
 let storageStatusGeneration = 0;
 async function loadStorageStatus() {
     const generation = ++storageStatusGeneration;
+    const statusGen = ++sdMountState.statusGen;
+    const sessionToken = filesSessionToken;
     const pageCurrent = capturePageValidity();
     try {
-        const status = await api.storageStatus();
-        if (!pageCurrent() || generation !== storageStatusGeneration) return;
-        const container = document.getElementById('storage-status');
-        const controlsContainer = document.getElementById('storage-controls');
-        
-        const sdMounted = status.data?.sd?.mounted;
-        const spiffsMounted = status.data?.spiffs?.mounted;
-        
-        const mountState = (data) => data?.mounted ? `<span class="state ok">${t('filePage.mounted')}</span>` : `<span class="state">${t('filePage.notMounted')}</span>`;
-        
-        container.innerHTML = `
-            <span class="t-label">SD ${mountState(status.data?.sd)}</span>
-            <span class="t-label">SPIFFS ${mountState(status.data?.spiffs)}</span>
-        `;
-        
-        if (controlsContainer) {
-            controlsContainer.innerHTML = sdMounted
-                ? `<button type="button" class="btn sm icon reveal dg" onclick="unmountSdCard()" aria-label="${escapeHtml(t('filePage.unmountSdCard'))}"><svg class="i"><use href="#ri-eject-line"/></svg>${revealLbl(t('filePage.unmountSdBtn'))}</button>`
-                : `<button class="btn sm" onclick="mountSdCard()" title="${t('filePage.mountSdCard')}">${t('filePage.mountSdBtn')}</button>`;
+        const status = requireApiSuccess(await api.storageStatus(), 'storage.status');
+        if (!pageCurrent() || generation !== storageStatusGeneration || sessionToken !== filesSessionToken) return;
+        const sdVal = status.data?.sd?.mounted;
+        if (typeof sdVal === 'boolean') {
+            applySdMountState(sdVal, { gen: statusGen, updateListIfUnmounted: true });
+        } else {
+            applySdMountState(null, { gen: statusGen, updateListIfUnmounted: false });
         }
     } catch (e) {
-        if (!pageCurrent() || generation !== storageStatusGeneration) return;
-        console.log('Storage status error:', e);
+        if (!pageCurrent() || generation !== storageStatusGeneration || sessionToken !== filesSessionToken) return;
+        applySdMountState(null, { gen: statusGen, updateListIfUnmounted: false });
     }
 }
 
 function updateBreadcrumb(path) {
     const container = document.getElementById('breadcrumb');
-    const parts = path.split('/').filter(p => p);
-    
-    let html = `<button type="button" class="breadcrumb-btn${parts.length === 0 ? ' current' : ''}" onclick="navigateToPath('/')"><svg class="i"><use href="#ri-home-line"/></svg><span>/</span></button>`;
-    let currentPath = '';
-    
-    parts.forEach((part, i) => {
-        currentPath += '/' + part;
-        html += `<span class="breadcrumb-sep">/</span><button type="button" class="breadcrumb-btn${i === parts.length - 1 ? ' current' : ''}" data-path="${escapeHtml(currentPath)}" onclick="navigateToPath(this.dataset.path)">${escapeHtml(part)}</button>`;
-    });
-    
-    container.innerHTML = html;
+    if (!container) return;
+    const norm = normalizeFilePath(path);
+    const matched = matchQuickDirPrefix(norm);
+    const parts = [];
+
+    if (matched) {
+        const rest = norm.slice(matched.path.length).split('/').filter(Boolean);
+        if (rest.length === 0) {
+            parts.push(`<button type="button" class="files-title-btn current" data-path="${escapeHtml(matched.path)}" onclick="navigateToPath(this.dataset.path)">${escapeHtml(matched.label())}</button>`);
+        } else {
+            parts.push(`<button type="button" class="files-parent-link" data-path="${escapeHtml(matched.path)}" onclick="navigateToPath(this.dataset.path)">${escapeHtml(matched.label())}</button>`);
+            let acc = matched.path;
+            rest.forEach((seg, idx) => {
+                acc += '/' + seg;
+                parts.push('<span class="files-crumb-sep">/</span>');
+                const cls = idx === rest.length - 1 ? 'files-title-btn current' : 'files-parent-link';
+                parts.push(`<button type="button" class="${cls}" data-path="${escapeHtml(acc)}" onclick="navigateToPath(this.dataset.path)">${escapeHtml(seg)}</button>`);
+            });
+        }
+    } else if (norm === '/sdcard') {
+        parts.push(`<button type="button" class="files-title-btn current" data-path="/sdcard" onclick="navigateToPath(this.dataset.path)">${escapeHtml(t('files.sdRoot'))}</button>`);
+    } else if (norm.startsWith('/sdcard/')) {
+        const rest = norm.slice('/sdcard'.length).split('/').filter(Boolean);
+        parts.push(`<button type="button" class="files-parent-link" data-path="/sdcard" onclick="navigateToPath(this.dataset.path)">${escapeHtml(t('files.sdRoot'))}</button>`);
+        let acc = '/sdcard';
+        rest.forEach((seg, idx) => {
+            acc += '/' + seg;
+            parts.push('<span class="files-crumb-sep">/</span>');
+            const cls = idx === rest.length - 1 ? 'files-title-btn current' : 'files-parent-link';
+            parts.push(`<button type="button" class="${cls}" data-path="${escapeHtml(acc)}" onclick="navigateToPath(this.dataset.path)">${escapeHtml(seg)}</button>`);
+        });
+    } else {
+        parts.push(`<button type="button" class="files-title-btn current" data-path="${escapeHtml(norm)}" onclick="navigateToPath(this.dataset.path)">${escapeHtml(norm)}</button>`);
+    }
+
+    parts.push(`<span class="files-path-note" title="${escapeHtml(norm)}">${escapeHtml(norm)}</span>`);
+    container.innerHTML = parts.join('');
 }
 
 function navigateToPath(path) {
@@ -10368,175 +11967,615 @@ function formatFileSize(bytes) {
 }
 
 // 上传相关
-let filesToUpload = [];
 let uploadGeneration = 0;
 
-function showUploadDialog() {
-    uploadGeneration++;
-    filesToUpload = [];
-    document.getElementById('upload-list').innerHTML = '';
-    const uploadBtn = document.getElementById('upload-btn');
-    if (uploadBtn) uploadBtn.disabled = true;
-    document.getElementById('upload-modal').classList.remove('hidden');
+function ensureUploadSession() {
+    if (!filesUploadSession) {
+        filesUploadSession = {
+            sessionToken: filesSessionToken,
+            mountEpoch: sdMountState.epoch,
+            originDir: normalizeFilePath(currentFilePath),
+            destDir: normalizeFilePath(currentFilePath),
+            customDest: false,
+            items: []
+        };
+    }
+    return filesUploadSession;
 }
 
-function closeUploadDialog() {
-    document.getElementById('upload-modal').classList.add('hidden');
+function suggestUploadDestination(files, destPath) {
+    if (normalizeFilePath(destPath) !== '/sdcard' || !files.length) return null;
+    const names = files.map(f => (f.name || '').toLowerCase());
+    if (names.every(n => /\.(png|jpe?g|gif|bmp)$/i.test(n))) {
+        return { path: '/sdcard/images', label: t('files.dirImages'), reason: t('filePage.suggestImages') };
+    }
+    if (names.every(n => n.endsWith('.fnt'))) {
+        return { path: '/sdcard/fonts', label: t('files.dirFonts'), reason: t('filePage.suggestFonts') };
+    }
+    if (names.every(n => (n.startsWith('fan_curve_config_') && n.endsWith('.json')) || n === 'led_color_correction.json')) {
+        return { path: '/sdcard/config', label: t('files.dirConfig'), reason: t('filePage.suggestConfig') };
+    }
+    return null;
+}
+
+function restoreUploadDestination() {
+    if (filesUploadBusyToken || !filesUploadSession) return;
+    filesUploadSession.destDir = filesUploadSession.originDir;
+    filesUploadSession.customDest = false;
+    renderUploadList();
+    updateUploadDestinationUI();
+}
+
+function updateUploadDestinationUI() {
+    const session = filesUploadSession;
+    const pendingFiles = session ? session.items.filter(it => it.status !== 'done').map(it => it.file) : [];
+    // If user accepted a suggested folder from /sdcard and then added non-matching pending files, revert cleanly
+    if (session && session.customDest && pendingFiles.length > 0) {
+        const check = suggestUploadDestination(pendingFiles, session.originDir);
+        if (!check || check.path !== session.destDir) {
+            session.destDir = session.originDir;
+            session.customDest = false;
+            showToast(t('filePage.uploadSuggestionReset'), 'info');
+        }
+    }
+
+    const destPath = session ? session.destDir : currentFilePath;
+    const originPath = session ? session.originDir : currentFilePath;
+    const isCustom = !!(session && session.customDest);
+
+    const destEl = document.getElementById('upload-dest-path');
+    if (destEl) destEl.textContent = destPath;
+
+    const restoreBtn = document.getElementById('upload-dest-restore');
+    if (restoreBtn) {
+        const showRestore = isCustom && destPath !== originPath && !filesUploadBusyToken;
+        restoreBtn.classList.toggle('hidden', !showRestore);
+    }
+
+    const inflightNote = document.getElementById('upload-inflight-note');
+    if (inflightNote) {
+        inflightNote.classList.toggle('hidden', !!filesUploadBusyToken || sdInflightWriteCount === 0);
+    }
+
+    const uploadBtn = document.getElementById('upload-btn');
+    if (uploadBtn) {
+        uploadBtn.disabled = !!filesUploadBusyToken || sdInflightWriteCount > 0 || pendingFiles.length === 0;
+    }
+
+    const hintEl = document.getElementById('upload-route-hint');
+    if (!hintEl) return;
+    const suggestion = (session && !filesUploadBusyToken && !isCustom)
+        ? suggestUploadDestination(pendingFiles, destPath)
+        : null;
+    if (!suggestion) {
+        hintEl.classList.add('hidden');
+        hintEl.replaceChildren();
+        return;
+    }
+    hintEl.replaceChildren();
+    const span = document.createElement('span');
+    span.textContent = suggestion.reason;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn sm';
+    btn.textContent = t('files.useFolder', { name: suggestion.label });
+    btn.onclick = () => {
+        if (filesUploadBusyToken || !filesUploadSession) return;
+        filesUploadSession.destDir = suggestion.path;
+        filesUploadSession.customDest = true;
+        renderUploadList();
+        updateUploadDestinationUI();
+    };
+    hintEl.append(span, btn);
+    hintEl.classList.remove('hidden');
+}
+
+function formatUploadItemState(item) {
+    if (item.status === 'uploading') return t('files.uploading');
+    if (item.status === 'done') {
+        return item.targetPath ? `${t('promptRepair.uploaded')} · ${item.targetPath}` : t('promptRepair.uploaded');
+    }
+    if (item.status === 'failed') return item.error || t('common.error');
+    return formatFileSize(item.file.size);
+}
+
+function renderUploadList() {
+    const listContainer = document.getElementById('upload-list');
+    if (!listContainer) return;
+    const session = filesUploadSession;
+    listContainer.replaceChildren();
+    if (!session) return;
+    session.items.forEach((item, index) => {
+        const row = document.createElement('div');
+        row.className = 'upload-item row';
+        row.dataset.itemId = String(item.id);
+        const name = document.createElement('span');
+        name.textContent = item.file.name;
+        const state = document.createElement('span');
+        state.className = 'upload-item-state';
+        state.textContent = formatUploadItemState(item);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn icon sm quiet';
+        remove.innerHTML = '<svg class="i"><use href="#ri-close-line"/></svg>';
+        remove.setAttribute('aria-label', t('common.delete'));
+        remove.disabled = !!filesUploadBusyToken;
+        remove.onclick = () => removeUploadFile(index);
+        row.append(name, state, remove);
+        listContainer.appendChild(row);
+    });
+}
+
+function showUploadDialog() {
+    if (isSpiffsPath(currentFilePath)) {
+        showToast(t('filePage.spiffsReadOnlyBlocked'), 'warning');
+        return;
+    }
+    if (isManagedAutomationPath(currentFilePath)) {
+        showToast(t('filePage.protectedActionBlocked'), 'warning');
+        return;
+    }
+    if (!canStartSdWriteUi(currentFilePath)) {
+        showToast(t('promptRepair.sdUnavailable'), 'warning');
+        return;
+    }
+    uploadGeneration++;
+    filesUploadBusyToken = 0;
+    const origin = normalizeFilePath(currentFilePath);
+    filesUploadSession = {
+        sessionToken: filesSessionToken,
+        mountEpoch: sdMountState.epoch,
+        originDir: origin,
+        destDir: origin,
+        customDest: false,
+        items: []
+    };
+    const listEl = document.getElementById('upload-list');
+    if (listEl) listEl.replaceChildren();
+    const fileInput = document.getElementById('file-input');
+    if (fileInput) fileInput.value = '';
+    updateUploadDestinationUI();
+    const modal = document.getElementById('upload-modal');
+    if (modal) {
+        modal.classList.remove('hidden');
+        openFilesModalLayer(modal, { initialFocus: '#upload-area' });
+    }
+}
+
+function closeUploadDialog({ restoreFocus = true } = {}) {
+    uploadGeneration++;
+    filesUploadBusyToken = 0;
+    filesUploadSession = null;
+    const modal = document.getElementById('upload-modal');
+    if (modal) {
+        modal.classList.add('hidden');
+        closeFilesModalLayer(modal, { restoreFocus });
+    }
 }
 
 function setupDragAndDrop() {
     const uploadArea = document.getElementById('upload-area');
     if (!uploadArea) return;
-    
-    uploadArea.onclick = () => document.getElementById('file-input').click();
-    
+
+    uploadArea.onclick = () => {
+        if (filesUploadBusyToken) return;
+        document.getElementById('file-input')?.click();
+    };
+    uploadArea.onkeydown = (e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && !filesUploadBusyToken) {
+            e.preventDefault();
+            document.getElementById('file-input')?.click();
+        }
+    };
+
     uploadArea.ondragover = (e) => {
         e.preventDefault();
-        uploadArea.classList.add('drag-over');
+        e.stopPropagation();
+        if (!filesUploadBusyToken) uploadArea.classList.add('drag-over');
     };
-    
-    uploadArea.ondragleave = () => {
+
+    uploadArea.ondragleave = (e) => {
+        e.stopPropagation();
         uploadArea.classList.remove('drag-over');
     };
-    
+
     uploadArea.ondrop = (e) => {
         e.preventDefault();
+        e.stopPropagation();
         uploadArea.classList.remove('drag-over');
+        if (filesUploadBusyToken) return;
         handleFileSelect({ target: { files: e.dataTransfer.files } });
     };
 }
 
 function handleFileSelect(event) {
-    const files = Array.from(event.target.files);
-    filesToUpload = filesToUpload.concat(files);
-    const uploadBtn = document.getElementById('upload-btn');
-    if (uploadBtn) uploadBtn.disabled = !filesToUpload.length;
-    
-    const listContainer = document.getElementById('upload-list');
-    listContainer.replaceChildren();
-    filesToUpload.forEach((file, index) => {
-        const row = document.createElement('div'); row.className = 'upload-item row';
-        const name = document.createElement('span'); name.textContent = file.name;
-        const state = document.createElement('span'); state.textContent = formatFileSize(file.size);
-        const remove = document.createElement('button'); remove.className = 'btn icon sm quiet';
-        remove.innerHTML = '<svg class="i"><use href="#ri-close-line"/></svg>'; remove.setAttribute('aria-label', t('common.delete'));
-        remove.onclick = () => removeUploadFile(index);
-        row.append(name, state, remove); listContainer.appendChild(row);
+    if (filesUploadBusyToken) return;
+    const session = ensureUploadSession();
+    const files = Array.from((event && event.target && event.target.files) || []);
+    files.forEach(file => {
+        session.items.push({
+            id: ++filesUploadItemSeq,
+            file,
+            status: 'pending',
+            targetPath: null,
+            error: ''
+        });
     });
+    renderUploadList();
+    updateUploadDestinationUI();
 }
 
 function removeUploadFile(index) {
-    filesToUpload.splice(index, 1);
-    handleFileSelect({ target: { files: [] } });
+    if (filesUploadBusyToken || !filesUploadSession) return;
+    filesUploadSession.items.splice(index, 1);
+    renderUploadList();
+    updateUploadDestinationUI();
+}
+
+async function submitUploadDialog() {
+    return uploadFiles();
 }
 
 async function uploadFiles() {
-    if (!filesToUpload.length) { showToast(t('toast.selectFileToUpload'), 'warning'); return; }
+    if (filesUploadBusyToken) return;
+    if (sdInflightWriteCount > 0) {
+        showToast(t('filePage.uploadWaitingInflight'), 'warning');
+        return { success: 0, failures: [] };
+    }
+    const session = filesUploadSession;
+    if (!session || !session.items.length) {
+        showToast(t('toast.selectFileToUpload'), 'warning');
+        return;
+    }
+    const destination = normalizeFilePath(session.destDir);
+    if (isSpiffsPath(destination)) {
+        showToast(t('filePage.spiffsReadOnlyBlocked'), 'warning');
+        return { success: 0, failures: [] };
+    }
+    if (isManagedAutomationPath(destination)) {
+        showToast(t('filePage.protectedActionBlocked'), 'warning');
+        return { success: 0, failures: [] };
+    }
+    if (!canIssueSdWrite(destination, session.mountEpoch)) {
+        showToast(t('promptRepair.sdUnavailable'), 'warning');
+        return { success: 0, failures: [] };
+    }
+    const pendingItems = session.items.filter(it => it.status !== 'done');
+    if (!pendingItems.length) {
+        return { success: 0, failures: [] };
+    }
+    if (pendingItems.some(it => typeof it.file.size === 'number' && it.file.size === 0)) {
+        showToast(t('filePage.uploadEmptyFile'), 'warning');
+        return { success: 0, failures: [] };
+    }
+    if (pendingItems.some(it => typeof it.file.size === 'number' && it.file.size > FILES_UPLOAD_MAX_BYTES)) {
+        showToast(t('filePage.uploadTooLarge'), 'warning');
+        return { success: 0, failures: [] };
+    }
+
+    const plan = pendingItems.map(item => ({ item, path: destination + '/' + item.file.name }));
+    const lockToken = ++filesSummarySeq;
+    filesUploadBusyToken = lockToken;
     const generation = ++uploadGeneration;
-    const destination = currentFilePath;
+    const sessionToken = session.sessionToken;
+    const mountEpoch = session.mountEpoch;
     const pageCurrent = capturePageValidity();
     const list = document.getElementById('upload-list');
     const page = document.getElementById('page-content');
-    const files = [...filesToUpload];
-    const items = [...list.querySelectorAll('.upload-item')];
     const failures = [];
     let success = 0;
-    for (const [index, file] of files.entries()) {
-        const path = destination + '/' + file.name;
-        const row = items[index];
-        const current = () => generation === uploadGeneration &&
-            document.getElementById('upload-list') === list && [...list.children].includes(row);
-        const state = row?.children[1];
-        if (current() && state) state.textContent = t('files.uploading');
-        try {
-            await api.fileUpload(path, file);
-            success++;
-            if (current() && state) state.textContent = t('promptRepair.uploaded');
-        } catch (error) {
-            const message = failureText({ op: 'file.upload', error, endpoint: 'storage.upload', write: true });
-            failures.push({path, message});
-            if (current() && state) state.textContent = message;
+    const releasePause = pauseThumbQueue();
+
+    renderUploadList();
+    updateUploadDestinationUI();
+
+    const isCurrentModal = () => filesUploadSession === session
+        && generation === uploadGeneration
+        && sessionToken === filesSessionToken
+        && pageCurrent();
+
+    const findRowStateEl = (item) => {
+        if (!isCurrentModal()) return null;
+        const curList = document.getElementById('upload-list');
+        if (!curList || curList !== list) return null;
+        const row = [...curList.children].find(el => el.dataset?.itemId === String(item.id));
+        return row?.children?.[1] || null;
+    };
+
+    try {
+        for (let i = 0; i < plan.length; i++) {
+            const { item, path } = plan[i];
+            if (!isCurrentModal()) {
+                for (let j = i; j < plan.length; j++) {
+                    failures.push({ path: plan[j].path, message: t('filePage.batchAbortedAuth') });
+                }
+                break;
+            }
+            if (!canIssueSdWrite(destination, mountEpoch)) {
+                const msg = t('promptRepair.sdUnavailable');
+                for (let j = i; j < plan.length; j++) {
+                    plan[j].item.status = 'failed';
+                    plan[j].item.error = msg;
+                    failures.push({ path: plan[j].path, message: msg });
+                }
+                if (isCurrentModal()) renderUploadList();
+                break;
+            }
+
+            item.status = 'uploading';
+            item.error = '';
+            const stateEl = findRowStateEl(item);
+            if (stateEl) stateEl.textContent = formatUploadItemState(item);
+
+            try {
+                await runSdWrite(() => api.fileUpload(path, item.file));
+                item.status = 'done';
+                item.targetPath = path;
+                item.error = '';
+                success++;
+                const doneEl = findRowStateEl(item);
+                if (doneEl) {
+                    doneEl.textContent = formatUploadItemState(item);
+                } else if (sessionToken === filesSessionToken && pageCurrent()) {
+                    showToast(t('filePage.uploadBackgroundDone', { name: item.file.name }), 'success');
+                    if (document.getElementById('page-content') === page && currentFilePath === destination && document.getElementById('file-list')) {
+                        refreshFilesPage();
+                    }
+                }
+            } catch (error) {
+                const message = failureText({ op: 'file.upload', error, endpoint: 'storage.upload', write: true });
+                item.status = 'failed';
+                item.error = message;
+                failures.push({ path, message });
+                const errEl = findRowStateEl(item);
+                if (errEl) {
+                    errEl.textContent = formatUploadItemState(item);
+                } else if (sessionToken === filesSessionToken && pageCurrent()) {
+                    showToast(t('filePage.uploadBackgroundFailed', { name: item.file.name, reason: message }), 'error');
+                }
+            }
+        }
+    } finally {
+        releasePause();
+        if (filesUploadBusyToken === lockToken) {
+            filesUploadBusyToken = 0;
+        }
+        if (isCurrentModal()) {
+            renderUploadList();
+            updateUploadDestinationUI();
+        } else {
+            syncFilesWriteControls();
         }
     }
-    if (generation !== uploadGeneration) return {success, failures};
+
+    if (!isCurrentModal()) {
+        return { success, failures };
+    }
     const summary = showOperationSummary('promptRepair.uploadSummary', success, failures);
-    // Refresh is a separate read: its failure must never change confirmed upload results.
-    if (success && pageCurrent() && document.getElementById('page-content') === page && currentFilePath === destination && document.getElementById('file-list')) {
+    if (success && pageCurrent() && sessionToken === filesSessionToken && document.getElementById('page-content') === page && currentFilePath === destination && document.getElementById('file-list')) {
         const refreshed = await refreshFilesPage();
-        if (refreshed?.error) document.getElementById('operation-summary')?.append('\n' + t('promptRepair.listRefreshFailed'));
+        if (refreshed?.error && pageCurrent() && sessionToken === filesSessionToken) {
+            const panel = document.getElementById('operation-summary');
+            if (panel && panel.dataset.summarySeq === String(summary.summarySeq)) {
+                panel.append('\n' + t('promptRepair.listRefreshFailed'));
+            }
+        }
     }
     return summary;
 }
 
 // 新建文件夹
 function showNewFolderDialog() {
-    document.getElementById('new-folder-name').value = '';
-    document.getElementById('newfolder-modal').classList.remove('hidden');
+    if (isSpiffsPath(currentFilePath)) {
+        showToast(t('filePage.spiffsReadOnlyBlocked'), 'warning');
+        return;
+    }
+    if (isManagedAutomationPath(currentFilePath)) {
+        showToast(t('filePage.protectedActionBlocked'), 'warning');
+        return;
+    }
+    if (!canStartSdWriteUi(currentFilePath)) {
+        showToast(t('promptRepair.sdUnavailable'), 'warning');
+        return;
+    }
+    filesMkdirSession = {
+        id: ++filesMkdirSeq,
+        sessionToken: filesSessionToken,
+        mountEpoch: sdMountState.epoch,
+        parentDir: normalizeFilePath(currentFilePath),
+        submitting: false
+    };
+    const input = document.getElementById('new-folder-name');
+    if (input) input.value = '';
+    const confirmBtn = document.getElementById('newfolder-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = false;
+    const modal = document.getElementById('newfolder-modal');
+    if (modal) {
+        modal.classList.remove('hidden');
+        openFilesModalLayer(modal, { initialFocus: '#new-folder-name' });
+    }
 }
 
-function closeNewFolderDialog() {
-    document.getElementById('newfolder-modal').classList.add('hidden');
+function closeNewFolderDialog({ restoreFocus = true } = {}) {
+    filesMkdirSession = null;
+    const confirmBtn = document.getElementById('newfolder-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = false;
+    const modal = document.getElementById('newfolder-modal');
+    if (modal) {
+        modal.classList.add('hidden');
+        closeFilesModalLayer(modal, { restoreFocus });
+    }
 }
 
 async function createNewFolder() {
-    const name = document.getElementById('new-folder-name').value.trim();
+    const input = document.getElementById('new-folder-name');
+    const name = input ? input.value.trim() : '';
     if (!name) {
         showToast((typeof t === 'function' ? t('toast.enterFolderName') : '请输入文件夹名称'), 'warning');
         return;
     }
-    
-    const path = currentFilePath + '/' + name;
+
+    const session = filesMkdirSession;
+    if (!session || session.sessionToken !== filesSessionToken) {
+        showToast(t('promptRepair.sdUnavailable'), 'warning');
+        return;
+    }
+    if (session.submitting) return;
+    const path = normalizeFilePath(session.parentDir + '/' + name);
+    if (isSpiffsPath(path) || isManagedAutomationPath(path)) {
+        showToast(t('filePage.protectedActionBlocked'), 'warning');
+        return;
+    }
+    if (!canIssueSdWrite(path, session.mountEpoch)) {
+        showToast(t('promptRepair.sdUnavailable'), 'warning');
+        return;
+    }
+    const pageCurrent = capturePageValidity();
+    const sessionToken = session.sessionToken;
+    session.submitting = true;
+    const confirmBtn = document.getElementById('newfolder-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = true;
     try {
-        requireApiSuccess(await api.storageMkdir(path), 'storageMkdir');
+        requireApiSuccess(await runSdWrite(() => api.storageMkdir(path)), 'storageMkdir');
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         showToast((typeof t === 'function' ? t('toast.folderCreated') : '文件夹创建成功'), 'success');
-        closeNewFolderDialog();
-        refreshFilesPage();
+        if (filesMkdirSession && filesMkdirSession.id === session.id) {
+            closeNewFolderDialog();
+        }
+        if (currentFilePath === session.parentDir) {
+            refreshFilesPage();
+        }
     } catch (e) {
+        if (filesMkdirSession && filesMkdirSession.id === session.id) {
+            session.submitting = false;
+            const btn = document.getElementById('newfolder-confirm-btn');
+            if (btn) btn.disabled = false;
+        }
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         reportFailure({ op: 'file.createdir', error: e, write: true });
     }
 }
 
 // 重命名
 function showRenameDialog(path, currentName) {
-    document.getElementById('rename-input').value = currentName;
-    document.getElementById('rename-original-path').value = path;
-    document.getElementById('rename-modal').classList.remove('hidden');
+    if (isProtectedDeleteOrRenamePath(path)) {
+        showToast(t('filePage.protectedActionBlocked'), 'warning');
+        return;
+    }
+    if (!canWriteSdPath(path) || sdViewState.state !== 'ready') {
+        showToast(t('promptRepair.sdUnavailable'), 'warning');
+        return;
+    }
+    const normPath = normalizeFilePath(path);
+    const entry = sdViewState.entryMap.get(normPath);
+    if (!entry) {
+        showToast(t('promptRepair.fileMissing'), 'warning');
+        return;
+    }
+    filesRenameSession = {
+        id: ++filesRenameSeq,
+        sessionToken: filesSessionToken,
+        mountEpoch: sdMountState.epoch,
+        dirPath: sdViewState.path,
+        originalPath: normPath,
+        originalType: entry.type,
+        targetLost: false,
+        submitting: false
+    };
+    const input = document.getElementById('rename-input');
+    if (input) input.value = currentName;
+    const confirmBtn = document.getElementById('rename-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = false;
+    const modal = document.getElementById('rename-modal');
+    if (modal) {
+        modal.classList.remove('hidden');
+        openFilesModalLayer(modal, { initialFocus: '#rename-input' });
+    }
 }
 
-function closeRenameDialog() {
-    document.getElementById('rename-modal').classList.add('hidden');
+function closeRenameDialog({ restoreFocus = true } = {}) {
+    filesRenameSession = null;
+    const confirmBtn = document.getElementById('rename-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = false;
+    const modal = document.getElementById('rename-modal');
+    if (modal) {
+        modal.classList.add('hidden');
+        closeFilesModalLayer(modal, { restoreFocus });
+    }
 }
 
 async function doRename() {
-    const newName = document.getElementById('rename-input').value.trim();
-    const originalPath = document.getElementById('rename-original-path').value;
-    
+    const input = document.getElementById('rename-input');
+    const newName = input ? input.value.trim() : '';
     if (!newName) {
         showToast((typeof t === 'function' ? t('toast.enterNewName') : '请输入新名称'), 'warning');
         return;
     }
-    
-    // 构建新路径
+
+    const session = filesRenameSession;
+    if (!session || session.sessionToken !== filesSessionToken) {
+        showToast(t('promptRepair.sdUnavailable'), 'warning');
+        return;
+    }
+    if (session.submitting) return;
+    const originalPath = session.originalPath;
     const pathParts = originalPath.split('/');
     pathParts.pop();
-    const newPath = pathParts.join('/') + '/' + newName;
-    
+    const newPath = normalizeFilePath(pathParts.join('/') + '/' + newName);
+    if (isProtectedDeleteOrRenamePath(originalPath) || isProtectedDeleteOrRenamePath(newPath)) {
+        showToast(t('filePage.protectedActionBlocked'), 'warning');
+        return;
+    }
+    if (!canIssueSdWrite(originalPath, session.mountEpoch, { protectDeleteOrRename: true })
+        || !canIssueSdWrite(newPath, session.mountEpoch, { protectDeleteOrRename: true })) {
+        showToast(t('promptRepair.sdUnavailable'), 'warning');
+        return;
+    }
+    if (session.targetLost) {
+        showToast(t('promptRepair.fileMissing'), 'warning');
+        return;
+    }
+    if (sdViewState.state === 'loading') {
+        showToast(t('common.loading'), 'info');
+        return;
+    }
+
+    const pageCurrent = capturePageValidity();
+    const sessionToken = session.sessionToken;
+    session.submitting = true;
+    const confirmBtn = document.getElementById('rename-confirm-btn');
+    if (confirmBtn) confirmBtn.disabled = true;
     try {
-        requireApiSuccess(await api.storageRename(originalPath, newPath), 'storageRename');
+        requireApiSuccess(await runSdWrite(() => api.storageRename(originalPath, newPath)), 'storageRename');
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         showToast((typeof t === 'function' ? t('toast.renameSuccess') : '重命名成功'), 'success');
-        closeRenameDialog();
-        refreshFilesPage();
+        if (filesRenameSession && filesRenameSession.id === session.id) {
+            closeRenameDialog();
+        }
+        if (currentFilePath === session.dirPath) {
+            refreshFilesPage();
+        }
     } catch (e) {
+        if (filesRenameSession && filesRenameSession.id === session.id) {
+            session.submitting = false;
+            const btn = document.getElementById('rename-confirm-btn');
+            if (btn) btn.disabled = false;
+        }
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         reportFailure({ op: 'file.rename', error: e, write: true });
     }
 }
 
 // 下载文件
 async function downloadFile(path, silent = false) {
+    const sessionToken = filesSessionToken;
     let url;
     let anchor;
     try {
         const blob = await api.fileDownload(path);
+        if (sessionToken !== filesSessionToken) {
+            return { started: false, error: new Error('session_changed') };
+        }
         url = URL.createObjectURL(blob);
         anchor = document.createElement('a');
         anchor.href = url;
@@ -10544,10 +12583,10 @@ async function downloadFile(path, silent = false) {
         document.body.appendChild(anchor);
         anchor.click();
         if (!silent) showToast(t('promptRepair.downloadStarted'), 'success');
-        return {started: true};
+        return { started: true };
     } catch (error) {
-        if (!silent) reportFailure({ op: 'file.download', error: error, write: false });
-        return {started: false, error};
+        if (!silent && sessionToken === filesSessionToken) reportFailure({ op: 'file.download', error: error, write: false });
+        return { started: false, error };
     } finally {
         if (anchor) anchor.remove();
         if (url) setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -10556,16 +12595,39 @@ async function downloadFile(path, silent = false) {
 
 // 删除文件
 async function deleteFile(path) {
-    const name = path.split('/').pop();
-    if (!await confirmAction(typeof t === 'function' ? t('common.confirmDeleteItem', { name }) : `确定要删除 "${name}" 吗？`, { primary: t('common.delete'), tone: 'danger' })) {
+    const normPath = normalizeFilePath(path);
+    if (isProtectedDeleteOrRenamePath(normPath)) {
+        showToast(t('filePage.protectedActionBlocked'), 'warning');
         return;
     }
-    
+    if (!canWriteSdPath(normPath) || sdViewState.state !== 'ready') {
+        showToast(t('promptRepair.sdUnavailable'), 'warning');
+        return;
+    }
+    const pageCurrent = capturePageValidity();
+    const sessionToken = filesSessionToken;
+    const mountEpoch = sdMountState.epoch;
+    // Deletion confirms this exact listing, just like batch deletion.
+    const view = sdViewState;
+    const name = normPath.split('/').pop();
+    if (!await confirmFilesAction(typeof t === 'function' ? t('common.confirmDeleteItem', { name }) : `确定要删除 "${name}" 吗？`, { primary: t('common.delete'), tone: 'danger' })) {
+        return;
+    }
+    if (sessionToken !== filesSessionToken || !pageCurrent()
+        || sdViewState !== view || !view.entryMap.has(normPath)
+        || !canIssueSdWrite(normPath, mountEpoch, { protectDeleteOrRename: true })) {
+        return;
+    }
+
     try {
-        requireApiSuccess(await api.storageDelete(path), 'storageDelete');
+        requireApiSuccess(await runSdWrite(() => api.storageDelete(normPath)), 'storageDelete');
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         showToast((typeof t === 'function' ? t('toast.deleteSuccess') : '删除成功'), 'success');
-        refreshFilesPage();
+        if (currentFilePath === view.path) {
+            refreshFilesPage();
+        }
     } catch (e) {
+        if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         reportFailure({ op: 'file.delete', error: e, write: true });
     }
 }
@@ -14409,7 +16471,7 @@ function bindSlideToConfirm(track, onConfirm) {
 
 // 确认弹窗（替代原生 confirm）：返回 Promise。tone='danger' 时主按钮为红色且不响应 Enter；third 为中间的第二选项（返回 'alt'）；slide 提供完整文案时启用高危滑动确认条
 let confirmSheetSeq = 0;
-function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutral', secondary, third, width = 420, slide = '', signal } = {}) {
+function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutral', secondary, third, width = 420, slide = '', signal, trapFocus = false } = {}) {
     return new Promise(resolve => {
         const modal = document.createElement('div');
         modal.className = 'modal confirm-sheet';
@@ -14424,6 +16486,9 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
             if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
                 window.removeEventListener('hashchange', onAbort);
                 window.removeEventListener('authExpired', onAbort);
+            }
+            if (trapFocus && typeof closeFilesModalLayer === 'function') {
+                closeFilesModalLayer(modal);
             }
             modal.remove();
             resolve(v);
@@ -14453,9 +16518,11 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
             window.addEventListener('hashchange', onAbort);
             window.addEventListener('authExpired', onAbort);
         }
-        // 非滑动确认弹窗保留默认焦点（破坏性确认默认聚焦"取消"）；滑动确认不自动画蓝环
-        if (!slide) {
-            modal.querySelector(tone === 'danger' ? 'button[data-r="0"]' : 'button[data-r="1"]')?.focus();
+        const initialFocusSel = slide ? null : (tone === 'danger' ? 'button[data-r="0"]' : 'button[data-r="1"]');
+        if (trapFocus && typeof openFilesModalLayer === 'function') {
+            openFilesModalLayer(modal, { initialFocus: initialFocusSel });
+        } else if (initialFocusSel) {
+            modal.querySelector(initialFocusSel)?.focus();
         }
     });
 }
@@ -14465,7 +16532,7 @@ async function confirmAction(message, opts = {}) {
         showToast(i18n.unavailable(), 'error');
         return false;
     }
-    return confirmSheet({ title: opts.title || t('common.confirm'), body: message, primary: opts.primary, tone: opts.tone, secondary: opts.secondary, slide: opts.slide, signal: opts.signal });
+    return confirmSheet({ title: opts.title || t('common.confirm'), body: message, primary: opts.primary, tone: opts.tone, secondary: opts.secondary, slide: opts.slide, signal: opts.signal, trapFocus: !!opts.trapFocus });
 }
 
 let toastTimer = null;
@@ -15303,6 +17370,13 @@ window.terminalClear = terminalClear;
 window.terminalDisconnect = terminalDisconnect;
 // 文件管理
 window.navigateToPath = navigateToPath;
+window.setFilesViewMode = setFilesViewMode;
+window.openFileQuickLook = openFileQuickLook;
+window.closeFileQuickLook = closeFileQuickLook;
+window.loadSpiffsDirectory = loadSpiffsDirectory;
+window.createMissingDirectory = createMissingDirectory;
+window.mountSdCard = mountSdCard;
+window.unmountSdCard = unmountSdCard;
 window.showUploadDialog = showUploadDialog;
 window.closeUploadDialog = closeUploadDialog;
 window.showNewFolderDialog = showNewFolderDialog;
@@ -15314,6 +17388,8 @@ window.doRename = doRename;
 window.downloadFile = downloadFile;
 window.deleteFile = deleteFile;
 window.uploadFiles = uploadFiles;
+window.submitUploadDialog = submitUploadDialog;
+window.restoreUploadDestination = restoreUploadDestination;
 window.handleFileSelect = handleFileSelect;
 window.removeUploadFile = removeUploadFile;
 window.refreshFilesPage = refreshFilesPage;

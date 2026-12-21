@@ -202,6 +202,15 @@ int main(void){
  /* Private downloads return the named file, not a different compressed sibling. */
  reset();make("./index.html",40000);char different[4]={'b','a','d','!'};FILE *neighbor=fopen("./index.html.gz","wb");assert(neighbor&&fwrite(different,1,4,neighbor)==4&&!fclose(neighbor));accept_gzip=true;
  assert(private_request("./index.html")==ESP_OK&&received==40000&&!memcmp(wire,payload,received)&&!encoding[0]);accept_gzip=false;
+ const char *svg_names[]={"logo.svg","LOGO.SVG","mixed.SvG"};
+ for(unsigned i=0;i<sizeof(svg_names)/sizeof(*svg_names);i++){
+  const char *name=svg_names[i];
+  reset();make(name,12);
+  assert(private_request(name)==ESP_OK&&!strcmp(mime,"image/svg+xml")&&strstr(disposition,name));
+  reset();assert(request(name)==ESP_OK&&!strcmp(mime,"image/svg+xml"));
+ }
+ reset();make("logo.svg.txt",12);
+ assert(private_request("logo.svg.txt")==ESP_OK&&!strcmp(mime,"application/octet-stream"));
  const char *names[]={"quote\"\r\n例.html","plus+name.svg","space name.txt"};
  for(unsigned i=0;i<3;i++){reset();make(names[i],12);assert(private_request(names[i])==ESP_OK&&received==12&&!strchr(disposition,'\r')&&!strchr(disposition,'\n'));assert(strstr(disposition,"filename*=UTF-8''"));if(i==0)assert(strstr(disposition,"%22%0D%0A%E4%BE%8B.html"));if(i==1)assert(strstr(disposition,"plus%2Bname.svg"));if(i==2)assert(strstr(disposition,"space%20name.txt"));}
  for(unsigned fail=1;fail<=4;fail++){reset();fail_header=fail;assert(private_request("file+v1.bin")==ESP_FAIL&&!received&&!opened&&!json_errors);}

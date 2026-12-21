@@ -81,19 +81,19 @@ for(const lang of ['zh-CN','en-US']) {
     await h.advance(9499);assert(toast.classList.contains('show'));await h.advance(1);assert(!toast.classList.contains('show'));
  });
  test(`${lang}: actual mutations do not report success or close dialogs on business failures`,async()=>{
-    const h=await setup(lang);h.run("window.mutationCalls=0;api.storageMkdir=api.storageRename=api.storageDelete=api.storageMount=api.storageUnmount=api.keyGenerate=api.fanSet=api.serviceRestart=async()=>{mutationCalls++;return {code:3,error:'denied'};}; api.call=async()=>{mutationCalls++;return {code:3,error:'denied'};}; refreshFilesPage=async()=>{};");
-    for(const id of ['keygen-modal','newfolder-modal','rename-modal','new-folder-name','rename-original-path','rename-input','keygen-id','keygen-type','keygen-comment','keygen-alias','keygen-exportable','keygen-hidden'])h.el(id).value='fixture';
-    // function uses rename-original, not a duplicate of production logic
-    h.el('rename-original').value='/sdcard/old';h.el('rename-name').value='new';
+    const h=await setup(lang);h.run("api.token='fixture';api.level='admin';sdMountState.mounted=true;sdMountState.epoch++;sdViewState={path:'/sdcard',generation:++directoryGeneration,mountEpoch:sdMountState.epoch,state:'ready',entries:[{name:'old',type:'file',size:1},{name:'a',type:'file',size:1}],entryMap:new Map([['/sdcard/old',{name:'old',type:'file',size:1}],['/sdcard/a',{name:'a',type:'file',size:1}]])};window.mutationCalls=0;api.storageMkdir=api.storageRename=api.storageDelete=api.storageMount=api.storageUnmount=api.keyGenerate=api.fanSet=api.serviceRestart=async()=>{mutationCalls++;return {code:3,error:'denied'};}; api.call=async()=>{mutationCalls++;return {code:3,error:'denied'};}; refreshFilesPage=async()=>{};");
+    for(const id of ['keygen-modal','newfolder-modal','rename-modal','new-folder-name','rename-input','keygen-id','keygen-type','keygen-comment','keygen-alias','keygen-exportable','keygen-hidden'])h.el(id).value='fixture';
+    h.run("showNewFolderDialog();document.getElementById('new-folder-name').value='fixture';showRenameDialog('/sdcard/old','old');document.getElementById('rename-input').value='new';");
     for(const code of ["createNewFolder()","doRename()","deleteFile('/sdcard/a')","mountSdCard()","unmountSdCard()","generateKey()","setFanMode(0,'auto')","serviceAction('fixture','restart')","saveLedConfig('matrix')"]){
         const before=h.ctx.mutationCalls;await h.run(code);assert(h.ctx.mutationCalls>before,code+' reached production API');assert(!h.el('toast').classList.contains('toast-success'),code);
     }
     for(const id of ['keygen-modal','newfolder-modal','rename-modal'])assert(!h.el(id).classList.contains('hidden'));
  });
  test(`${lang}: batch deletion all / partial / no success with business errors`,async()=>{
-    const h=await setup(lang);h.run('refreshFilesPage=async()=>{};');
+    const h=await setup(lang);h.run("api.token='fixture';api.level='admin';refreshFilesPage=async()=>{};");
     for(const outcomes of [[0,0],[0,3],[3,3]]){
-        h.ctx.outcomes=[...outcomes];h.run("selectedFiles.clear();selectedFiles.add('/a');selectedFiles.add('/b');api.storageDelete=async()=>({code:outcomes.shift(),error:'denied'});");
+        h.ctx.outcomes=[...outcomes];
+        h.run("sdMountState.mounted=true;sdMountState.epoch++;sdViewState={path:'/sdcard',generation:++directoryGeneration,mountEpoch:sdMountState.epoch,state:'ready',entries:[{name:'a.txt',type:'file',size:1},{name:'b.txt',type:'file',size:1}],entryMap:new Map([['/sdcard/a.txt',{name:'a.txt',type:'file',size:1}],['/sdcard/b.txt',{name:'b.txt',type:'file',size:1}]])};selectedFiles.clear();selectedFiles.add('/sdcard/a.txt');selectedFiles.add('/sdcard/b.txt');api.storageDelete=async()=>({code:outcomes.shift(),error:'denied'});");
         const result=await h.run('batchDelete()');assert.equal(result.success,outcomes.filter(x=>x===0).length);assert.equal(result.failures.length,outcomes.filter(x=>x!==0).length);
     }
  });
@@ -108,13 +108,33 @@ for(const lang of ['zh-CN','en-US']) {
     assert.equal((await h.run("downloadFile('/ok',true)")).started,false);
  });
  test(`${lang}: file names are text and legacy extensions get ordinary upload results`,async()=>{
-    const h=await setup(lang);h.el('upload-list');h.run("currentFilePath='/sdcard'; filesToUpload=[];api.fileUpload=async(path)=>{if(path.includes('bad'))throw new Error('upload failed');return {status:'uploaded',config_pack:{valid:false,result_message:'invalid signature'}};};");
+    const h=await setup(lang);h.el('upload-list');h.el('upload-modal');h.run("api.token='fixture';api.level='admin';sdMountState.mounted=true;sdMountState.epoch++;currentFilePath='/sdcard';sdViewState={path:'/sdcard',generation:++directoryGeneration,mountEpoch:sdMountState.epoch,state:'ready',entries:[],entryMap:new Map()};showUploadDialog();api.fileUpload=async(path)=>{if(path.includes('bad'))throw new Error('upload failed');return {status:'uploaded',config_pack:{valid:false,result_message:'invalid signature'}};};");
     const filename='<img src=x onerror=alert(1)>.tscfg';h.ctx.handleFileSelect({target:{files:[{name:filename,size:12},{name:'bad',size:1}]}});
     assert.equal(h.el('upload-list').children[0].children[0].textContent,filename);
     let result=await h.run('uploadFiles()');assert.equal(result.success,1);assert.equal(result.failures.length,1);
     assert.equal(h.el('operation-summary').children[0].textContent.split('\n')[0],
         lang==='zh-CN'?'上传结果：1 项已上传，1 项失败或未确认。':'Uploaded: 1 · Failed or unconfirmed: 1');
     assert(!h.el('upload-modal').classList.contains('hidden'));assert.equal(h.el('upload-list').children[0].children.length,3);
+ });
+ test(`${lang}: files v3 volume isolation, path protection, error classification and upload suggestions`,async()=>{
+    const h=await setup(lang);
+    assert.equal(h.run("isManagedAutomationPath('/sdcard/config/automation')"),true);
+    assert.equal(h.run("isManagedAutomationPath('/sdcard/config/automation/state.json')"),true);
+    assert.equal(h.run("isManagedAutomationPath('/sdcard/config/automation-other')"),false);
+    assert.equal(h.run("isProtectedDeleteOrRenamePath('/sdcard/config')"),true);
+    assert.equal(h.run("isProtectedDeleteOrRenamePath('/sdcard/config/net.json')"),false);
+    assert.equal(h.run("isProtectedDeleteOrRenamePath('/spiffs/board.json')"),true);
+    assert.equal(h.run("classifyStorageListError({code:2,rawMessage:'Directory not found'},'/sdcard/images',true)"),'missing');
+    assert.equal(h.run("classifyStorageListError({code:2,rawMessage:'SD card not mounted'},'/sdcard',false)"),'unmounted');
+    assert.equal(h.run("classifyStorageListError({code:3,rawMessage:'Administrator permission required'},'/sdcard/config',true)"),'forbidden');
+    assert.equal(h.run("suggestUploadDestination([{name:'logo.png',size:10}],'/sdcard')?.path"),'/sdcard/images');
+    assert.equal(h.run("suggestUploadDestination([{name:'pixel9x9.fnt',size:10}],'/sdcard')?.path"),'/sdcard/fonts');
+    assert.equal(h.run("suggestUploadDestination([{name:'fan_curve_config_0.json',size:10}],'/sdcard')?.path"),'/sdcard/config');
+    assert.equal(h.run("suggestUploadDestination([{name:'custom.tscfg',size:10}],'/sdcard')"),null);
+    assert.equal(h.run("suggestUploadDestination([{name:'logo.png',size:10}],'/sdcard/images')"),null);
+    h.run("currentFilePath='/sdcard/images';api.storageUnmount=async()=>({code:0,data:{status:'unmounted'}});refreshFilesPage=async()=>{};");
+    await h.run('unmountSdCard()');
+    assert.equal(h.run('currentFilePath'),'/sdcard/images');
  });
  test(`${lang}: SSH actual event handler honors terminal states and diagnoses conflicts`,async()=>{
     const h=await setup(lang);for(const id of ['exec-result','cancel-exec-btn','match-result-panel','match-status-badge','match-final-status'])h.el(id);
@@ -173,10 +193,10 @@ for(const lang of ['zh-CN','en-US']) {
  test(`${lang}: upload and download aggregates cover all success and all failure`,async()=>{
   const h=await setup(lang);h.el('upload-list');h.el('upload-modal');
   for(const code of [0,7]) {
-   h.ctx.outcome=code;h.run("currentFilePath='/sdcard'; filesToUpload=[];api.fileUpload=async()=>{if(outcome)throw new Error('failed');return {status:'uploaded'};};");
+   h.ctx.outcome=code;h.run("api.token='fixture';api.level='admin';sdMountState.mounted=true;sdMountState.epoch++;currentFilePath='/sdcard';sdViewState={path:'/sdcard',generation:++directoryGeneration,mountEpoch:sdMountState.epoch,state:'ready',entries:[],entryMap:new Map()};showUploadDialog();api.fileUpload=async()=>{if(outcome)throw new Error('failed');return {status:'uploaded'};};");
    h.ctx.handleFileSelect({target:{files:[{name:'a',size:1},{name:'b',size:1}]}});
    const result=await h.run('uploadFiles()');assert.equal(result.success,code?0:2);assert.equal(result.failures.length,code?2:0);
-   h.run("selectedFiles.clear();selectedFiles.add('/a');selectedFiles.add('/b');api.fileDownload=async()=>{if(outcome)throw new Error('failed');return new Blob(['ok']);};");
+   h.run("sdViewState={path:'/sdcard',generation:++directoryGeneration,mountEpoch:sdMountState.epoch,state:'ready',entries:[{name:'a',type:'file',size:1},{name:'b',type:'file',size:1}],entryMap:new Map([['/sdcard/a',{name:'a',type:'file',size:1}],['/sdcard/b',{name:'b',type:'file',size:1}]])};selectedFiles.clear();selectedFiles.add('/sdcard/a');selectedFiles.add('/sdcard/b');api.fileDownload=async()=>{if(outcome)throw new Error('failed');return new Blob(['ok']);};");
    h.doc.querySelector=s=>s==='main'?h.doc.main:{dataset:{type:'file'}};
    const d=await h.run('batchDownload()');assert.equal(d.success,code?0:2);assert.equal(d.failures.length,code?2:0);
   }
