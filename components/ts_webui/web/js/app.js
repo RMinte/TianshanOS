@@ -12617,14 +12617,16 @@ async function changeTransport(v, body, resume='') {
         const url=new URL(location.href);
         url.protocol=target_scheme+':';
         url.port=String(target_port);
-        url.hash='/security?'+new URLSearchParams({
-            ...(url.origin !== location.origin ? {reauth:'1'} : {}),
-            ...(resume ? {resume} : {})
-        });
-        // Only the UI destination crosses origins. Never transfer the token or
-        // trigger a potentially irreversible operation from a URL.
-        if (url.origin !== location.origin) api.clearAuth();
-        setTimeout(()=>{ if (url.href===location.href) location.reload(); else location.replace(url.href); },1200);
+        const sameOrigin=url.origin===location.origin;
+        if (!sameOrigin) {
+            url.hash='/security?'+new URLSearchParams({reauth:'1',...(resume ? {resume} : {})});
+            api.clearAuth();
+        }
+        setTimeout(()=>{
+            if (!sameOrigin) return location.replace(url.href);
+            history.replaceState(null,'','#/security');
+            location.reload();
+        },1200);
     } catch (error) {
         v.switching=false;
         const action=body==='off'?'turnOff':body==='self'?'turnOn':body==='renew'?'renewAction':'uploadAction';

@@ -716,6 +716,44 @@ test('A one-time result belongs to the initiating session and computer, not a ca
     });
 });
 
+for (const [source, suffix] of [['renew',''],['custom','?reauth=1&resume=custom']]) {
+    test('Same-origin HTTPS '+source+' reloads the document once without replaying login or upload',async t=>{
+        const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+        t.after(()=>fx.stop());
+        const browser=await chromium.launch({channel:'chrome'});
+        t.after(()=>browser.close());
+        const page=await browser.newPage({reducedMotion:'reduce'});
+        page.setDefaultTimeout(6000);
+        let documents=0, writes=0;
+        await page.route('**/*',async route=>{
+            const req=route.request(), url=new URL(req.url());
+            if(req.resourceType()==='document') documents++;
+            if(url.pathname==='/api/v1/security/https'){
+                if(req.method()==='POST') {
+                    writes++;
+                    return route.fulfill({json:{code:0,data:{switching:true,target_scheme:'https',target_port:443}}});
+                }
+                return route.fulfill({json:{code:0,data:{enabled:true,source:'self'}}});
+            }
+            return route.fulfill({response:await route.fetch({url:fx.origin+url.pathname+url.search})});
+        });
+        await page.goto(pageUrl('https://controller.invalid','/security'));
+        await page.locator('#sec-https summary').click();
+        if(source==='custom'){
+            await page.click('[data-src="custom"]');
+            for(const id of ['crt','key'])await page.setInputFiles('#file-'+id,{name:'sample.'+id,mimeType:'text/plain',buffer:Buffer.from('fixture')});
+        }
+        await page.evaluate(s=>history.replaceState(null,'','#/security'+s),suffix);
+        await Promise.all([page.waitForEvent('domcontentloaded'),page.click(source==='renew'?'#btn-regen-https':'#apply-cert')]);
+        await page.locator('#sw-https[aria-checked=true]').waitFor({state:'attached'});
+        assert.equal(new URL(page.url()).hash,'#/security');
+        assert.equal(documents,2);
+        assert.equal(writes,1);
+        assert.equal(await page.evaluate(()=>performance.getEntriesByType('navigation')[0].type),'reload');
+        await closeInterceptedPage(page);
+    });
+}
+
 test('HTTPS switch uses the device port, preserves the hostname and never guesses a legacy port',async t=>{
     const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
     t.after(()=>fx.stop());
