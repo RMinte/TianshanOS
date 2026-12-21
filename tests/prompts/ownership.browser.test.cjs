@@ -800,26 +800,39 @@ for(const language of ['zh-CN','en-US']){
  });
 }
 
-// Binary upload replies use the actual API client and upload list, not a copied formatter.
-for (const language of ['zh-CN','en-US']) {
- test(`R06: uncertain file replacement retains selection and explains recovery ${language}`,async()=>{
+// ts_http_send_error returns only {error} for both upload conflicts.
+for (const language of ['zh-CN','en-US']) for (const [reason, uncertain] of [
+ ['automation_configuration_managed', false],
+ ['file_replace_uncertain', true]
+]) {
+ test(`R06: file upload 409 preserves ${reason} without retry ${language}`,async()=>{
   const {page,context,errors}=await pageFor(language);let attempts=0;
   try {
    await page.route('**/api/v1/file/upload?*',async route=>{
     attempts++;assert.equal(route.request().method(),'POST');
     assert.equal(route.request().headers().authorization,'Bearer local-root');
-    await route.fulfill(attempts===1?{status:409,json:{code:409,error:'file_replace_uncertain'}}:{status:200,json:{status:'uploaded',path:'/sdcard/replacement.bin',size:3}});
+    await route.fulfill(attempts===1?{status:409,json:{error:reason}}:{status:200,json:{status:'uploaded',path:'/sdcard/replacement.bin',size:3}});
    });
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
-   const first=await page.evaluate(async()=>{
+   const first=await page.evaluate(async({reason,uncertain})=>{
     closeLoginModal();api.token='local-root';api.level='root';api.username='root';
     api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});
     await loadFilesPage();currentFilePath='/sdcard';showUploadDialog();handleFileSelect({target:{files:[new File([new Uint8Array([1,0,3])],'replacement.bin')]}});
+    const describe=describeFailure;let failure;
+    describeFailure=spec=>{
+     const value=describe(spec);
+     if(spec.op==='file.upload') failure=value;
+     return value;
+    };
     const result=await uploadFiles();
-    return {result,text:document.getElementById('upload-list').textContent,selection:filesToUpload.map(f=>f.name),heading:t('failure.ops.file.upload.unknown'),hint:t('failure.reasons.file_replace_uncertain.hint')};
-   });
+    return {result,failure,text:document.getElementById('upload-list').textContent,selection:filesToUpload.map(f=>f.name),
+     heading:t('failure.ops.file.upload.'+(uncertain?'unknown':'failed')),
+     why:t('failure.reasons.'+reason+'.why'),hint:t('failure.reasons.'+reason+'.hint')};
+   },{reason,uncertain});
    assert.equal(first.result.success,0);assert.equal(first.result.failures.length,1);
-   assert.deepEqual(first.selection,['replacement.bin']);assert(first.text.includes(first.heading));assert(first.text.includes(first.hint));assert(!first.text.includes('file_replace_uncertain'));assert.equal(attempts,1);
+   assert.equal(first.failure.token,reason);assert.equal(first.failure.uncertain,uncertain);
+   assert.deepEqual(first.selection,['replacement.bin']);assert(first.text.includes(first.heading));assert(first.text.includes(first.hint));assert(!first.text.includes(reason));assert.equal(attempts,1);
+   if(!uncertain) assert(first.text.includes(first.why));
    const second=await page.evaluate(()=>uploadFiles());assert.equal(second.success,1);assert.equal(second.failures.length,0);assert.equal(attempts,2);assert.deepEqual(errors,[]);
   } finally {await context.close();}
  });

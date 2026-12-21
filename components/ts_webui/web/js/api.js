@@ -651,7 +651,12 @@ class TianShanAPI {
         });
         const json = await response.json();
         if (!response.ok || json.status !== 'uploaded' || (json.code !== undefined && json.code !== 0)) {
-            throw new ApiOperationError(json, 'file.upload', {httpStatus: response.status});
+            const metadata = {httpStatus: response.status};
+            if (response.status === 409 && json?.code === undefined &&
+                (json?.error === 'automation_configuration_managed' || json?.error === 'file_replace_uncertain')) {
+                metadata.failureToken = json.error;
+            }
+            throw new ApiOperationError(json, 'file.upload', metadata);
         }
         return json;
     }
