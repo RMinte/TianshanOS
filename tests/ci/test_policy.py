@@ -194,6 +194,40 @@ class ArtifactTests(unittest.TestCase):
             packed.write_bytes(correct);js=root/'js/app.js';js.write_text('const = ;');Path(str(js)+'.gz').write_bytes(gzip.compress(js.read_bytes()))
             with self.assertRaises(subprocess.CalledProcessError):web.check_web(root)
 
+    def test_spiffs_contains_only_selected_files_and_checks_inflated_js(self):
+        with tempfile.TemporaryDirectory() as folder:
+            optimized = Path(folder) / 'web_optimized'
+            staged = Path(folder) / 'web_spiffs'
+            for name in web.ESSENTIAL:
+                for root in (optimized, staged):
+                    p = root / name
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    Path(str(p) + '.gz').write_bytes(gzip.compress(b'const valid = 1;', mtime=0))
+                (optimized / name).write_bytes(b'const valid = 1;')
+            for root in (optimized, staged):
+                (root / 'favicon.ico').write_bytes(b'icon')
+            web.check_web(staged)
+            web.check_staging(optimized, staged)
+            raw = staged / 'js/app.js'
+            raw.write_bytes(b'const valid = 1;')
+            with self.assertRaisesRegex(ValueError, 'Duplicate'):
+                web.check_web(staged)
+            with self.assertRaisesRegex(ValueError, 'file set'):
+                web.check_staging(optimized, staged)
+            raw.unlink()
+            (staged / 'favicon.ico').unlink()
+            with self.assertRaisesRegex(ValueError, 'file set'):
+                web.check_staging(optimized, staged)
+            (staged / 'favicon.ico').write_bytes(b'different')
+            with self.assertRaisesRegex(ValueError, 'content'):
+                web.check_staging(optimized, staged)
+            (staged / 'js/app.js.gz').write_bytes(gzip.compress(b'const = ;'))
+            with self.assertRaises(subprocess.CalledProcessError):
+                web.check_web(staged)
+            (staged / 'js/app.js.gz').unlink()
+            with self.assertRaisesRegex(ValueError, 'Missing required gzip'):
+                web.check_web(staged)
+
     def test_www_must_exist_and_be_mapped_in_same_build(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);(root/'flasher_args.json').write_text(json.dumps({'flash_files':{'0x6a0000':'www.bin'}}))

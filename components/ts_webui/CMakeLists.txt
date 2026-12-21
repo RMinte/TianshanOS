@@ -30,52 +30,30 @@ idf_component_register(
         ts_drivers
 )
 
-# ===========================================================================
-# Web 资源构建时优化：minify + gzip 预压缩
-#
-# 流程：源文件 -> 复制到 build/web -> minify(JS/CSS) -> gzip -> SPIFFS 打包
-# 原始源文件不会被修改，所有处理在构建目录中进行
-# ===========================================================================
+# Keep both forms for local tools and browser tests. Only web_spiffs is flashed.
 set(WEB_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/web")
 set(WEB_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/web_optimized")
+set(WEB_IMAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/web_spiffs")
 set(MINIFY_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/minify_web.py")
 
-if(EXISTS "${WEB_SRC_DIR}")
-
-    # 收集所有源文件（用于依赖追踪）
-    file(GLOB_RECURSE WEB_ALL_FILES "${WEB_SRC_DIR}/*")
-
-    # 步骤 1：复制 web 目录到构建目录
+if(EXISTS "${WEB_SRC_DIR}" AND NOT CMAKE_SCRIPT_MODE_FILE)
+    file(GLOB_RECURSE WEB_ALL_FILES CONFIGURE_DEPENDS "${WEB_SRC_DIR}/*")
+    # A removed source must invalidate the stamp even when no remaining file changed.
+    set(WEB_LIST "${CMAKE_CURRENT_BINARY_DIR}/web-files.txt")
+    file(GENERATE OUTPUT "${WEB_LIST}" CONTENT "${WEB_ALL_FILES}")
+    set(WEB_STAMP "${CMAKE_CURRENT_BINARY_DIR}/web.stamp")
     add_custom_command(
-        OUTPUT "${WEB_BUILD_DIR}/.stamp_copy"
+        OUTPUT "${WEB_STAMP}"
         COMMAND ${CMAKE_COMMAND} -E remove_directory "${WEB_BUILD_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${WEB_IMAGE_DIR}"
         COMMAND ${CMAKE_COMMAND} -E copy_directory "${WEB_SRC_DIR}" "${WEB_BUILD_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E touch "${WEB_BUILD_DIR}/.stamp_copy"
-        DEPENDS ${WEB_ALL_FILES}
-        COMMENT "Copying web assets to build directory"
+        COMMAND ${PYTHON} "${MINIFY_SCRIPT}" "${WEB_BUILD_DIR}" --gzip --stamp-assets
+                --spiffs-dir "${WEB_IMAGE_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${WEB_STAMP}"
+        DEPENDS "${WEB_LIST}" ${WEB_ALL_FILES} "${MINIFY_SCRIPT}"
+        COMMENT "Minifying web assets and staging one representation per SPIFFS file"
         VERBATIM
     )
-
-    # 步骤 2+3：Minify JS/CSS + Gzip 预压缩（纯 Python，无外部依赖）
-    find_program(PYTHON3 python3)
-    if(PYTHON3 AND EXISTS "${MINIFY_SCRIPT}")
-        add_custom_command(
-            OUTPUT "${WEB_BUILD_DIR}/.stamp_optimize"
-            COMMAND ${PYTHON3} "${MINIFY_SCRIPT}" "${WEB_BUILD_DIR}" --gzip --stamp-assets
-            COMMAND ${CMAKE_COMMAND} -E touch "${WEB_BUILD_DIR}/.stamp_optimize"
-            DEPENDS "${WEB_BUILD_DIR}/.stamp_copy" "${MINIFY_SCRIPT}"
-            COMMENT "Minifying + gzipping web resources"
-            VERBATIM
-        )
-        set(FINAL_STAMP "${WEB_BUILD_DIR}/.stamp_optimize")
-        message(STATUS "Web optimization enabled (minify + gzip)")
-    else()
-        message(FATAL_ERROR "Web assets require python3 and tools/minify_web.py")
-    endif()
-
-    add_custom_target(optimize_web ALL DEPENDS ${FINAL_STAMP})
-
-    # 从优化后的构建目录创建 SPIFFS 镜像
-    spiffs_create_partition_image(www ${WEB_BUILD_DIR} FLASH_IN_PROJECT DEPENDS optimize_web)
-
+    add_custom_target(optimize_web ALL DEPENDS "${WEB_STAMP}")
+    spiffs_create_partition_image(www ${WEB_IMAGE_DIR} FLASH_IN_PROJECT DEPENDS optimize_web)
 endif()

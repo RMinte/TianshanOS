@@ -6,13 +6,15 @@ TianshanOS Web 资源优化脚本
 纯 Python 实现，不依赖 Node.js / terser / csso。
 
 用法:
-    python3 tools/minify_web.py <web_dir> [--gzip] [--stamp-assets]
+    python3 tools/minify_web.py <build_dir> [--gzip] [--stamp-assets] [--spiffs-dir DIR]
     
 例如:
-    python3 tools/minify_web.py components/ts_webui/web --gzip
+    python3 tools/minify_web.py build/web_optimized --gzip --stamp-assets --spiffs-dir build/web_spiffs
 """
 
+import argparse
 import os
+import shutil
 import re
 import sys
 import glob
@@ -259,22 +261,37 @@ def gzip_directory(web_dir: str) -> None:
         print(f"\n  Gzipped {count} files: {total_original:,} -> {total_compressed:,} ({overall_pct:.1f}% overall)")
 
 
-if __name__ == '__main__':
-    if len(sys.argv) < 2:
-        print(f"Usage: {sys.argv[0]} <web_dir> [--gzip] [--stamp-assets]")
-        sys.exit(1)
-    
-    web_dir = sys.argv[1]
-    do_gzip = '--gzip' in sys.argv
-    
-    print(f"Minifying web resources in {web_dir}...")
-    process_directory(web_dir)
-    
-    if '--stamp-assets' in sys.argv:
-        stamp_assets(web_dir)
+def stage_spiffs(root: Path, destination: Path) -> None:
+    """Stage a fresh image tree without touching the optimized originals."""
+    if root.resolve() in destination.resolve().parents:
+        raise ValueError('SPIFFS staging must be outside the optimized directory')
+    destination.mkdir(parents=True)
+    for path in root.rglob('*'):
+        if not path.is_file() or Path(str(path) + '.gz').is_file():
+            continue
+        if path.suffix == '.gz':
+            original = path.with_suffix('')
+            if original.exists() and gzip_module.decompress(path.read_bytes()) != original.read_bytes():
+                raise ValueError(f'Gzip differs from built resource: {original.relative_to(root)}')
+        target = destination / path.relative_to(root)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, target)
 
-    if do_gzip:
-        print(f"\nGzipping web resources in {web_dir}...")
-        gzip_directory(web_dir)
-    
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Optimize a build copy of the WebUI.')
+    parser.add_argument('web_dir')
+    parser.add_argument('--gzip', action='store_true')
+    parser.add_argument('--stamp-assets', action='store_true')
+    parser.add_argument('--spiffs-dir', type=Path, help='New directory to package into www.bin')
+    args = parser.parse_args()
+
+    print(f"Minifying web resources in {args.web_dir}...")
+    process_directory(args.web_dir)
+    if args.stamp_assets:
+        stamp_assets(args.web_dir)
+    if args.gzip:
+        gzip_directory(args.web_dir)
+    if args.spiffs_dir:
+        stage_spiffs(Path(args.web_dir), args.spiffs_dir)
     print("Done.")
