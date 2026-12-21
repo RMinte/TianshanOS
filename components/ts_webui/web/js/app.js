@@ -9903,12 +9903,9 @@ async function saveNatConfig() {
 
 let currentFilePath = '/sdcard';
 let filesViewMode = 'list';
-let sdCardMounted = null;
 let filesSessionToken = 0;
 let filesSummarySeq = 0;
-let filesUploadOriginDest = '/sdcard';
 let filesUploadDestination = '/sdcard';
-let filesUploadDestinationCustom = false;
 let filesUploadBusyToken = 0;
 let filesBatchDeleteToken = 0;
 let sdInflightWriteCount = 0;
@@ -9923,7 +9920,6 @@ let filesThumbQueue = [];
 let filesThumbObserver = null;
 let filesPageCleanup = null;
 let filesLanguageReloadState = null;
-let filesUploadSeq = 0;
 let filesUploadItemSeq = 0;
 let filesUploadSession = null;
 let filesMkdirSeq = 0;
@@ -9967,16 +9963,15 @@ const spiffsState = {
     generation: 0,
     open: false,
     loaded: false,
-    loading: false,
-    entries: []
+    loading: false
 };
 
 const FILES_QUICK_DIRS = [
-    { path: '/sdcard/images', icon: 'ri-image-line', defaultView: 'grid', label: () => t('files.dirImages'), desc: () => t('filePage.dirImagesDesc') },
-    { path: '/sdcard/fonts', icon: 'ri-text', defaultView: 'list', label: () => t('files.dirFonts'), desc: () => t('filePage.dirFontsDesc') },
-    { path: '/sdcard/config', icon: 'ri-settings-line', defaultView: 'list', label: () => t('files.dirConfig'), desc: () => t('filePage.dirConfigDesc') },
-    { path: '/sdcard/logs', icon: 'ri-file-list-line', defaultView: 'list', label: () => t('files.dirLogs'), desc: () => t('filePage.dirLogsDesc') },
-    { path: '/sdcard/recovery', icon: 'ri-box-3-line', defaultView: 'list', label: () => t('files.dirRecovery'), desc: () => t('filePage.dirRecoveryDesc') }
+    { path: '/sdcard/images', icon: 'ri-image-line', label: () => t('files.dirImages'), desc: () => t('filePage.dirImagesDesc') },
+    { path: '/sdcard/fonts', icon: 'ri-text', label: () => t('files.dirFonts'), desc: () => t('filePage.dirFontsDesc') },
+    { path: '/sdcard/config', icon: 'ri-settings-line', label: () => t('files.dirConfig'), desc: () => t('filePage.dirConfigDesc') },
+    { path: '/sdcard/logs', icon: 'ri-file-list-line', label: () => t('files.dirLogs'), desc: () => t('filePage.dirLogsDesc') },
+    { path: '/sdcard/recovery', icon: 'ri-box-3-line', label: () => t('files.dirRecovery'), desc: () => t('filePage.dirRecoveryDesc') }
 ];
 
 function normalizeFilePath(path) {
@@ -10427,7 +10422,6 @@ function resetFilesSessionState(clearViewDom = true) {
     sdMountState.busy = false;
     sdMountState.mounted = null;
     sdMountState.epoch++;
-    sdCardMounted = null;
 
     abortAllFilesConfirms();
     releaseAllFilesModalLayers();
@@ -10447,12 +10441,9 @@ function resetFilesSessionState(clearViewDom = true) {
     spiffsState.open = false;
     spiffsState.loaded = false;
     spiffsState.loading = false;
-    spiffsState.entries = [];
 
     filesToUpload = [];
-    filesUploadOriginDest = '/sdcard';
     filesUploadDestination = '/sdcard';
-    filesUploadDestinationCustom = false;
 
     if (clearViewDom) {
         closeFileQuickLook({ restoreFocus: false });
@@ -10499,21 +10490,20 @@ function disposeFilesPageResources(ownerCleanup) {
     }
 }
 
-function renderThumbErrorOverlay(tileEl, path) {
+function renderThumbErrorOverlay(tileEl) {
     if (!tileEl) return;
     const stage = tileEl.querySelector('.img-stage');
     if (!stage) return;
     const old = stage.querySelector('.img-placeholder');
     if (old) old.remove();
     const box = document.createElement('div');
-    box.className = 'img-placeholder img-error-box';
+    box.className = 'img-placeholder';
     const note = document.createElement('span');
     note.className = 't-note';
     note.textContent = t('filePage.previewLoadFailed');
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.className = 'btn sm btn-retry-thumb';
-    retry.dataset.path = path;
     retry.textContent = t('files.retry');
     box.append(note, retry);
     stage.appendChild(box);
@@ -10524,7 +10514,6 @@ function enqueueThumbLoad(path, imgEl, tileEl, priority = false) {
     if (filesThumbUrls.has(path)) {
         const cached = filesThumbUrls.get(path);
         imgEl.src = cached;
-        tileEl?.classList.remove('error');
         tileEl?.classList.add('loaded');
         return;
     }
@@ -10562,7 +10551,6 @@ async function drainThumbQueue() {
             if (item.generation !== filesThumbGeneration || item.sessionToken !== filesSessionToken || !item.imgEl.isConnected || filesThumbUrls.get(item.path) !== ownedUrl) {
                 return;
             }
-            item.tileEl?.classList.remove('error');
             item.tileEl?.classList.add('loaded');
         };
         item.imgEl.onerror = () => {
@@ -10574,16 +10562,14 @@ async function drainThumbQueue() {
                 return;
             }
             item.tileEl.classList.remove('loaded');
-            item.tileEl.classList.add('error');
-            renderThumbErrorOverlay(item.tileEl, item.path);
+            renderThumbErrorOverlay(item.tileEl);
         };
         item.imgEl.src = ownedUrl;
         url = null;
     } catch (_) {
         if (item.generation === filesThumbGeneration && item.sessionToken === filesSessionToken && item.tileEl?.isConnected) {
             item.tileEl.classList.remove('loaded');
-            item.tileEl.classList.add('error');
-            renderThumbErrorOverlay(item.tileEl, item.path);
+            renderThumbErrorOverlay(item.tileEl);
         }
     } finally {
         if (url) { try { URL.revokeObjectURL(url); } catch (_) {} }
@@ -10633,7 +10619,7 @@ function loadOrRetryThumb(btn, path) {
         try { URL.revokeObjectURL(oldUrl); } catch (_) {}
         filesThumbUrls.delete(path);
     }
-    tile.classList.remove('oversize', 'error', 'loaded');
+    tile.classList.remove('loaded');
     const placeholder = tile.querySelector('.img-placeholder');
     if (placeholder) placeholder.remove();
     img.removeAttribute('src');
@@ -10649,7 +10635,6 @@ function applySdMountState(mounted, { gen = null, force = false, updateListIfUnm
     if (prev !== mounted) {
         sdMountState.epoch++;
         sdMountState.mounted = mounted;
-        sdCardMounted = mounted;
     }
 
     const sdDot = document.getElementById('files-sd-dot');
@@ -10673,14 +10658,6 @@ function applySdMountState(mounted, { gen = null, force = false, updateListIfUnm
         } else {
             controlsContainer.innerHTML = `<button type="button" class="btn sm icon reveal" onclick="refreshFilesPage()" aria-label="${escapeHtml(t('files.retry'))}"><svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg>${revealLbl(t('files.retry'))}</button>`;
         }
-    }
-
-    const statusContainer = document.getElementById('storage-status');
-    if (statusContainer) {
-        const sdLabel = mounted === true
-            ? `<span class="state ok">${escapeHtml(t('filePage.mounted'))}</span>`
-            : `<span class="state">${escapeHtml(mounted === false ? t('filePage.notMounted') : t('filePage.sdStatusUnknown'))}</span>`;
-        statusContainer.innerHTML = `<span class="t-label">SD ${sdLabel}</span>`;
     }
 
     if (mounted === false && updateListIfUnmounted) {
@@ -10711,7 +10688,7 @@ function renderFilesSidebar() {
         const isActive = activeQuick && activeQuick.path === d.path;
         const locked = d.path === '/sdcard/config' && !isAdmin;
         const label = escapeHtml(d.label());
-        return `<button type="button" class="files-nav-item${isActive ? ' on' : ''}" data-nav-path="${d.path}" onclick="navigateToPath('${d.path}')">` +
+        return `<button type="button" class="files-nav-item${isActive ? ' on' : ''}" onclick="navigateToPath('${d.path}')">` +
             `<svg class="i" aria-hidden="true"><use href="#${d.icon}"/></svg>` +
             `<span class="files-nav-item-text">${label}</span>` +
             `${locked ? '<svg class="i files-nav-lock" aria-hidden="true"><use href="#ri-lock-line"/></svg>' : ''}` +
@@ -10726,7 +10703,7 @@ function renderFilesSidebar() {
         <div class="files-nav-divider"></div>
         <div class="files-nav-sec">
             <div class="files-nav-title">${escapeHtml(t('files.allFiles'))}</div>
-            <button type="button" class="files-nav-item${isSdRootActive ? ' on' : ''}" data-nav-path="/sdcard" onclick="navigateToPath('/sdcard')">
+            <button type="button" class="files-nav-item${isSdRootActive ? ' on' : ''}" onclick="navigateToPath('/sdcard')">
                 <svg class="i" aria-hidden="true"><use href="#ri-hard-drive-line"/></svg>
                 <span class="files-nav-item-text">${escapeHtml(t('files.sdRoot'))}</span>
             </button>
@@ -10751,7 +10728,7 @@ function updateFilesHeaderActions() {
         `<button type="button" class="btn sm" onclick="showNewFolderDialog()"><svg class="i" aria-hidden="true"><use href="#ri-folder-add-line"/></svg>${escapeHtml(t('files.newFolder'))}</button>` +
         `</span>` : '';
     acts.innerHTML = viewGroup +
-        `<button type="button" class="btn icon sm reveal files-refresh-btn" onclick="refreshFilesPage()" aria-label="${escapeHtml(t('common.refresh'))}"><svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>` +
+        `<button type="button" class="btn icon sm reveal" onclick="refreshFilesPage()" aria-label="${escapeHtml(t('common.refresh'))}"><svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>` +
         writeGroup;
 }
 
@@ -10848,7 +10825,6 @@ async function loadSpiffsDirectory(path = '/spiffs') {
             if (a.type !== 'dir' && b.type === 'dir') return 1;
             return a.name.localeCompare(b.name);
         });
-        spiffsState.entries = entries;
         if (!entries.length) {
             container.innerHTML = `<div class="spiffs-empty"><span class="t-note">${escapeHtml(t('filePage.emptyFolder'))}</span></div>`;
             return { refreshed: true };
@@ -10873,7 +10849,7 @@ async function loadSpiffsDirectory(path = '/spiffs') {
                 const nameCtrl = clickable
                     ? `<button type="button" class="file-name-btn">${nameInner}</button>`
                     : nameInner;
-                return `<div class="tr file-row spiffs-row" data-path="${escapedPath}" data-type="${escapeHtml(entry.type)}" data-name="${escapedName}" data-size="${entry.size ?? ''}">` +
+                return `<div class="tr file-row spiffs-row" data-path="${escapedPath}" data-type="${escapeHtml(entry.type)}" data-size="${entry.size ?? ''}">` +
                     `<div class="file-name${clickable ? ' clickable' : ''}">${nameCtrl}</div>` +
                     `<div class="file-size-col">${size}</div>` +
                     `<div class="act"><span class="btn-group sm">` +
@@ -11088,7 +11064,6 @@ async function loadFilesPage() {
             </div>
 
             <div id="files-spiffs-host"></div>
-            <div class="stor-st hidden" id="storage-status"></div>
         </div>
     `;
     mountFilesBodyModals();
@@ -11471,7 +11446,7 @@ function renderSdEntries(listContainer, path, entries) {
             const isSelected = selectedFiles.has(fullPath);
             const oversize = typeof entry.size !== 'number' || entry.size > FILES_THUMB_MAX_AUTO_BYTES;
             const sizeText = formatFileSize(entry.size);
-            return `<div class="img-tile${isSelected ? ' selected' : ''}${oversize ? ' oversize' : ''}" data-path="${escapedPath}" data-type="file" data-name="${escapedName}" data-size="${entry.size ?? ''}" data-auto-thumb="${oversize ? '0' : '1'}">` +
+            return `<div class="img-tile${isSelected ? ' selected' : ''}" data-path="${escapedPath}" data-type="file" data-name="${escapedName}" data-size="${entry.size ?? ''}" data-auto-thumb="${oversize ? '0' : '1'}">` +
                 `<div class="img-stage">` +
                 `<div class="img-tile-chk"><input type="checkbox" class="file-checkbox" data-path="${escapedPath}" ${isSelected ? 'checked' : ''} onchange="toggleFileSelection(this.dataset.path, this)" aria-label="${escapedName}"></div>` +
                 `<img class="img-thumb" alt="${escapedName}">` +
@@ -11551,7 +11526,7 @@ function renderSdUnmountedNotice(listContainer) {
         ? `<button type="button" class="btn primary sm" style="margin-top:6px" onclick="mountSdCard()">${escapeHtml(t('filePage.mountSdCard'))}</button>`
         : '';
     listContainer.innerHTML = `
-        <div class="files-empty unmounted-notice">
+        <div class="files-empty">
             <div class="files-empty-ico"><svg class="i" aria-hidden="true"><use href="#ri-hard-drive-line"/></svg></div>
             <div class="files-empty-title">${escapeHtml(t('filePage.sdCardNotMounted'))}</div>
             <div class="files-empty-desc">${escapeHtml(t('filePage.sdUnmountedDesc'))}</div>
@@ -12003,21 +11978,16 @@ let uploadGeneration = 0;
 function syncUploadSessionMirror() {
     if (!filesUploadSession) {
         filesToUpload = [];
-        filesUploadOriginDest = currentFilePath;
         filesUploadDestination = currentFilePath;
-        filesUploadDestinationCustom = false;
         return;
     }
     filesToUpload = filesUploadSession.items.map(it => it.file);
-    filesUploadOriginDest = filesUploadSession.originDir;
     filesUploadDestination = filesUploadSession.destDir;
-    filesUploadDestinationCustom = filesUploadSession.customDest;
 }
 
 function ensureUploadSession() {
     if (!filesUploadSession) {
         filesUploadSession = {
-            id: ++filesUploadSeq,
             sessionToken: filesSessionToken,
             mountEpoch: sdMountState.epoch,
             originDir: normalizeFilePath(currentFilePath),
@@ -12173,7 +12143,6 @@ function showUploadDialog() {
     filesUploadBusyToken = 0;
     const origin = normalizeFilePath(currentFilePath);
     filesUploadSession = {
-        id: ++filesUploadSeq,
         sessionToken: filesSessionToken,
         mountEpoch: sdMountState.epoch,
         originDir: origin,
