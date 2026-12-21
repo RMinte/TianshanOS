@@ -114,22 +114,38 @@ for name in ['verify_before_auth','connect_verified','api_ssh_exec','api_ssh_tes
 code += r'''
 esp_err_t ts_api_call(const char *name,const cJSON *params,ts_api_result_t *r) {++api_calls;char *json=cJSON_PrintUnformatted(params);assert(strlen(json)<sizeof(last_api)&&!strstr(json,"SYNTHETIC PRIVATE BYTES"));strcpy(last_api,json);free(json);if(!strcmp(name,"ssh.exec"))return api_ssh_exec(params,r);assert(!strcmp(name,"ssh.test"));return api_ssh_test(params,r);}
 '''
+code += r"""
+#define TS_CONSOLE_MAX_ARGS 16
+#define TS_CONSOLE_MAX_LINE_LENGTH 256
+static bool uart;
+static int ts_console_read_secret(const char *prompt,char *out,size_t n,uint32_t ms){
+    if (!uart) return ESP_ERR_INVALID_STATE;
+    snprintf(out,n,"synthetic-password");return ESP_OK;
+}
+size_t esp_console_split_argv(char *line, char **argv, size_t size);
+"""
+code += source('components/ts_console/commands/ts_cmd_remote.h').replace('#pragma once','')
 clitext=source(CLI)
 start=clitext.index('static struct {')
 code += clitext[start:clitext.index('} s_ssh_args;',start)+len('} s_ssh_args;')]
 start=clitext.index('typedef struct {')
 code += clitext[start:clitext.index('} ssh_auth_info_t;',start)+len('} ssh_auth_info_t;')]
-for name in ['config_ssh_auth','verify_host_key','cli_verify_before_auth','do_ssh_exec','do_ssh_test','do_ssh_revoke']:
+for name in ['parse_local_forward','config_ssh_auth','verify_host_key','cli_verify_before_auth','do_ssh_exec','do_ssh_test','do_ssh_revoke']:
     code += function(CLI,name)
 # The unchanged shell/forward transports are unused boundaries; exercise their
 # existing auth configurator without creating a real session or socket.
 code += r'''
 static int do_ssh_shell(const char *host,int port,const char *user,const ssh_auth_info_t *auth,int timeout,bool verbose) {(void)host;(void)port;(void)user;(void)timeout;(void)verbose;ts_ssh_config_t cfg={0};config_ssh_auth(&cfg,auth);assert(cfg.auth_method==TS_SSH_AUTH_PUBLICKEY&&cfg.auth.key.private_key==auth->key_data);return 0;}
-static int do_ssh_forward(const char *host,int port,const char *user,const ssh_auth_info_t *auth,const char *spec,int timeout,bool verbose) {(void)spec;return do_ssh_shell(host,port,user,auth,timeout,verbose);}
-static int do_ssh_keygen(const char *type,const char *path,const char *comment) {(void)type;(void)path;(void)comment;assert(false);return 1;}
-static int do_ssh_copy_id(const char *host,int port,const char *user,const char *password,const char *key,const char *id,int timeout) {(void)host;(void)port;(void)user;(void)password;(void)key;(void)id;(void)timeout;assert(false);return 1;}
+static int do_ssh_forward(const char *host,int port,const char *user,const ssh_auth_info_t *auth,const char *spec,int timeout,bool verbose) {
+    char target[128];int local,destination;
+    if(!parse_local_forward(spec,&local,target,&destination))return 1;
+    assert(local==123&&!strcmp(target,"fixture")&&destination==22);
+    return do_ssh_shell(host,port,user,auth,timeout,verbose);
+}
+static int do_ssh_keygen(const char *type,const char *path,const char *comment) {assert(!strcmp(type,"ec256")&&!strcmp(path,"/fixture/k")&&!strcmp(comment,"two words"));return 0;}
+static int do_ssh_copy_id(const char *host,int port,const char *user,const char *password,const char *key,const char *id,int timeout) {assert(port==2222&&!strcmp(host,"fixture.invalid")&&!strcmp(user,"fixture")&&!strcmp(password,"synthetic-password")&&((key&&!strcmp(key,"/fixture/id"))||(!key&&(!strcmp(id,"synthetic-key")||!strcmp(id,"default")))));return 0;}
 '''
-for name in ['ssh_cmd_handler','ts_cmd_ssh_register']:
+for name in ['normalize_ssh','ssh_run','ssh_cmd_handler','ts_cmd_ssh_register']:
     code += function(CLI,name)
 # Dedicated in-memory NVS namespace, with actual production key generation,
 # add/list/count and clear. No host machine NVS or real fingerprints are read.
@@ -215,7 +231,7 @@ static void check_revoke(bool cli) {
     remote_reset("ssh-ed25519 OTHER retained\n");ts_api_result_t r={0};if(cli)assert(do_ssh_revoke("fixture.invalid",22,"fixture","synthetic-password",NULL,"synthetic-key",10)==0);else {cJSON *p=cJSON_Parse("{\"host\":\"fixture.invalid\",\"user\":\"fixture\",\"password\":\"synthetic-password\",\"keyid\":\"synthetic-key\"}");assert(api_ssh_revoke(p,&r)==ESP_OK&&!cJSON_IsTrue(cJSON_GetObjectItem(r.data,"found")));cJSON_Delete(p);ts_api_result_free(&r);}assert(remote_calls==1&&!sessions);
     printf("PASS %s actual revoke: single/duplicate empty, mixed retention, absent and open/read/move/chmod/transport failures\n",cli?"CLI":"API");
 }
-static int command(int (*handler)(int,char**),const char *tail) {char buffer[512];snprintf(buffer,sizeof(buffer),"%s",tail);char *argv[32];int argc=0;char *p=strtok(buffer," ");while(p){assert(argc<32);argv[argc++]=p;p=strtok(NULL," ");}console_output[0]=0;return handler(argc,argv);}
+static int command(int (*handler)(int,char**),const char *tail) {char buffer[512];snprintf(buffer,sizeof(buffer),"%s",tail);char *argv[16];int argc=esp_console_split_argv(buffer,argv,16);console_output[0]=0;return handler(argc,argv);}
 static void check_known(void) {ts_api_result_t r={0};
     assert(api_hosts_list(NULL,&r)==ESP_OK&&cJSON_GetArraySize(cJSON_GetObjectItem(r.data,"hosts"))==0);ts_api_result_free(&r);
     assert(ts_known_hosts_init()==ESP_OK);uint8_t unrelated=9;assert(nvs_set_blob(s_state.nvs,"other_blob",&unrelated,1)==ESP_OK);assert(ts_known_hosts_add_manual("fixture.invalid",22,"synthetic-fingerprint",TS_HOST_KEY_ED25519)==ESP_OK);assert(command(registered_hosts,"hosts --list")==0);ts_known_host_t rows[2];size_t count=0;assert(ts_known_hosts_list(rows,2,&count)==ESP_OK&&count==1&&!strcmp(rows[0].host,"fixture.invalid"));assert(ts_known_hosts_count()==1);
@@ -235,6 +251,8 @@ static void check_auth(void) {
     int initial=api_calls;
     assert(command(registered_ssh,test)==1&&command(registered_ssh,run)==1&&api_calls==initial);
     expected_auth=1;
+    assert(command(registered_ssh,"ssh-copy-id -i synthetic-key fixture@fixture.invalid")==1);
+    assert(command(registered_ssh,"ssh-keygen -t ec256 -f /fixture/k")==1);
     assert(command(registered_ssh,"ssh --host fixture.invalid --user fixture --keyid synthetic-key --shell --test")==1);
     assert(command(registered_ssh,"ssh --host fixture.invalid --user fixture --keyid synthetic-key --forward L123:fixture:22 --exec normal")==1);
     assert(command(registered_ssh,"ssh --keygen --test")==1);
@@ -242,6 +260,27 @@ static void check_auth(void) {
     assert(command(registered_ssh,"ssh --revoke --test")==1);
     assert(api_calls==initial && !sessions && keys_loaded==keys_freed);
     locked=false;
+    assert(command(registered_ssh,"ssh -p 22 -i synthetic-key fixture@fixture.invalid \"printf normal\"")==0);
+    assert(command(registered_ssh,"ssh -i synthetic-key -l fixture fixture.invalid printf normal")==0);
+    assert(command(registered_ssh,"ssh -i synthetic-key fixture@fixture.invalid")==0);
+    assert(command(registered_ssh,"ssh --user fixture --host fixture.invalid --keyid synthetic-key")==0);
+    assert(command(registered_ssh,"ssh --shell --host fixture.invalid --user fixture --keyid synthetic-key")==0);
+    assert(command(registered_ssh,"ssh -p 4294967318 -i synthetic-key fixture@fixture.invalid")==1);
+    assert(command(registered_ssh,"ssh -L 123:fixture:22 -i synthetic-key fixture@fixture.invalid")==0);
+    assert(command(registered_ssh,"ssh -L 0:fixture:22 -i synthetic-key fixture@fixture.invalid")==1);
+    assert(command(registered_ssh,"ssh -L 123:fixture:65536 -i synthetic-key fixture@fixture.invalid")==1);
+    assert(command(registered_ssh,"ssh -L 123:fixture:22extra -i synthetic-key fixture@fixture.invalid")==1);
+    assert(command(registered_ssh,"ssh -p 65536 -i synthetic-key fixture@fixture.invalid")==1);
+    assert(command(registered_ssh,"ssh-keygen -t ec256 -f /fixture/k -C \"two words\"")==0);
+    assert(command(registered_ssh,"ssh-copy-id -i synthetic-key -p 2222 fixture@fixture.invalid")==1);
+    uart=true;
+    assert(command(registered_ssh,"ssh-copy-id -p 2222 -i /fixture/id.pub fixture@fixture.invalid")==0);
+    assert(command(registered_ssh,"ssh-copy-id -p 2222 fixture@fixture.invalid")==0);
+    assert(command(registered_ssh,"ssh-copy-id -i synthetic-key -p 2222 fixture@fixture.invalid")==0);
+    uart=false;
+    expected_auth=2;
+    assert(command(registered_ssh,"ssh -i /fixture/key.pem fixture@fixture.invalid normal")==0);
+    puts("PASS Linux commands through SDK split_argv and SSH argtable");
     const char *modes[]={"--exec normal","--test"};
     for(int i=0;i<2;i++)for(int kind=0;kind<3;kind++){expected_auth=kind;char cmd[256];snprintf(cmd,sizeof(cmd),"ssh --host fixture.invalid --user fixture %s %s",kind==0?"--password synthetic-password":kind==1?"--keyid synthetic-key":"--key /fixture/key.pem",modes[i]);assert(command(registered_ssh,cmd)==0);cJSON *p=cJSON_Parse(last_api);assert(p);assert(cJSON_HasObjectItem(p,kind==0?"password":kind==1?"keyid":"keypath"));cJSON_Delete(p);assert(!sessions&&keys_loaded==keys_freed);}
     ssh_auth_info_t auth={.password="synthetic-password",.key_path="/fixture/key.pem"};expected_auth=0;assert(do_ssh_exec("fixture.invalid",22,"fixture",&auth,"printf normal",10,false)==0&&strstr(last_api,"password")&&!strstr(last_api,"keypath"));assert(do_ssh_test("fixture.invalid",22,"fixture",&auth,10)==0&&strstr(last_api,"password")&&!strstr(last_api,"keypath"));auth.password=NULL;expected_auth=2;assert(do_ssh_test("fixture.invalid",22,"fixture",&auth,10)==0&&strstr(last_api,"keypath"));
@@ -261,4 +300,4 @@ for directory in ['components/ts_security/include','components/ts_automation/inc
     headers.update({p.name:p.read_text() for p in Path(directory).glob('*.h')})
 argtable=IDF/'components/console/argtable3'
 headers['argtable3/argtable3.h']=(argtable/'argtable3.h').read_text()
-run_native(code,[IDF/'components/json/cJSON/cJSON.c',*sorted(argtable.glob('*.c'))],headers)
+run_native(code,[IDF/'components/console/split_argv.c',IDF/'components/json/cJSON/cJSON.c',*sorted(argtable.glob('*.c'))],headers)

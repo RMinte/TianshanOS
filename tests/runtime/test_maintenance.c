@@ -3,12 +3,16 @@
 #include <stdio.h>
 #include "cJSON.h"
 #include "ts_maintenance.h"
+#include "../../components/ts_automation/src/ts_maintenance_policy.inc"
 
 static bool locked;
 bool ts_maintenance_locked(void){return locked;}
 
 int main(void)
 {
+    assert(op_ssh_action("ssh-keygen") && op_ssh_action("ssh-copy-id"));
+    assert(op_ssh_action("ssh") && op_ssh_action("scp") && op_ssh_action("sftp"));
+    assert(!op_ssh_action("ssh-copy-id-extra") && !op_ssh_action("ps"));
     const char *deny[]={"service.start","service.stop","service.restart","config.module.reset",
         "ota.start_url","ota.upgrade_url","ota.start_file","ota.upgrade_file","ota.rollback",
         "ota.abort","ota.upload_abort","ota.www.abort","ota.www.start","ota.www.start_sdcard","ota.upload_begin","ota.upload_end","ota.validate",

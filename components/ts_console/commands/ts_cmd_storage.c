@@ -449,3 +449,17 @@ esp_err_t ts_cmd_storage_register(void)
     
     return ret;
 }
+
+static int cmd_df(int argc, char **argv)
+{
+    if (argc == 1) return do_storage_space(false);
+    ts_console_printf("df   Show available space on mounted SPIFFS and SD volumes.\n");
+    return argc == 2 && !strcmp(argv[1], "--help") ? 0 : 1;
+}
+
+esp_err_t ts_cmd_storage_alias_register(void)
+{
+    const ts_console_cmd_t cmd = {.command="df", .help="Show disk space",
+        .category=TS_CMD_CAT_SYSTEM, .func=cmd_df};
+    return ts_console_register_cmd(&cmd);
+}

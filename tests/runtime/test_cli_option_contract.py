@@ -63,6 +63,7 @@ static int run(const char *command){
  char text[1024];strcpy(text,command);char *argv[64];int argc=0;
  /* Split these literal argv fixtures only; actual option parsing is SDK arg_parse. */
  char *save,*word=strtok_r(text," ",&save);while(word){argv[argc++]=word;word=strtok_r(NULL," ",&save);}argv[argc]=NULL;
+ if(!strcmp(argv[0],"ip")||!strcmp(argv[0],"ifconfig"))return cmd_address(argc,argv);
  return !strcmp(argv[0],"net")?net_handler(argc,argv):temp_handler(argc,argv);
 }
 static void readonly(const char *cmd){int before=writes;assert(run(cmd)==0&&writes==before);}
@@ -72,6 +73,8 @@ int main(void){
  assert(ts_cmd_temp_register()==ESP_OK&&ts_cmd_net_register()==ESP_OK);
  if(getenv("TS_CLI_CONTRACT_TEMP_FIRST"))assert(run("temp --mode --value auto")==0&&!strcmp(api_name,"temp.select"));
  for(int round=0;round<3;round++){
+  readonly("ip addr show dev eth");readonly("ifconfig wifi");
+  invalid("ip --set --ip 1.2.3.4");invalid("ifconfig eth down");invalid("ip bad");
   readonly("net --ip");readonly("net --ip --iface eth --json");readonly("net --iface wifi --ip -j");
   int before=writes;assert(run("net --set --iface eth --ip 10.10.99.98")==0&&writes==before+1);assert(!strcmp(config.static_ip.ip,"10.10.99.98")&&last_iface==TS_NET_IF_ETH);
   readonly("net --ip");

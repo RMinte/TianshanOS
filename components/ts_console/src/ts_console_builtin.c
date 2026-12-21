@@ -31,27 +31,104 @@
 /*                          Command: help                                     */
 /*===========================================================================*/
 
+/* The SDK also owns commands without a ts_console category. Keep their
+ * display order independent of registration order. NULL names start a group.
+ * Only dispatch handlers with an actual help branch (never execute reboot). */
+static const struct {
+    const char *name, *en, *zh;
+    bool has_help;
+} console_help[] = {
+    {NULL, "Remote access and transfers", "远程与传输", false},
+    {"ssh", "Open a shell, run a command or forward a port", "登录远端、执行命令或转发端口", true},
+    {"scp", "Upload or download one file", "上传或下载单个文件", true},
+    {"sftp", "List, transfer and manage remote files", "列出、传输和管理远端文件", true},
+    {"ssh-keygen", "Generate a key pair", "生成密钥对", true},
+    {"ssh-copy-id", "Install a public key on a host", "将公钥部署到远端主机", true},
+    {"key", "Manage stored keys", "管理已存储的密钥", true},
+    {"hosts", "Inspect host fingerprints and deployments", "查看主机指纹与部署记录", true},
+
+    {NULL, "Files and utilities", "文件与常用", false},
+    {"ls", "List files", "列出文件", true},
+    {"cat", "Print a file", "显示文件内容", true},
+    {"cd", "Change directory (cd path)", "切换目录（cd 路径）", false},
+    {"pwd", "Show current directory", "显示当前目录", false},
+    {"mkdir", "Create a directory", "创建目录", true},
+    {"rm", "Remove files or directories", "删除文件或目录", true},
+    {"cp", "Copy a file", "复制文件", true},
+    {"mv", "Move or rename a file", "移动文件或改名", true},
+    {"hexdump", "Show file bytes in hex", "以十六进制查看文件", true},
+    {"ps", "List FreeRTOS tasks", "查看 FreeRTOS 任务", true},
+    {"tasks", "List running tasks and stack space", "查看任务与栈空间", false},
+    {"df", "Show disk space", "查看磁盘空间", true},
+    {"storage", "Inspect and manage storage", "查看和管理存储设备", true},
+    {"free", "Show available memory", "查看可用内存", false},
+    {"ip", "Show addresses (ip addr show)", "查看网络地址（ip addr show）", true},
+    {"ifconfig", "Show interface status", "查看网络接口状态", true},
+    {"uptime", "Show time since boot", "查看启动后运行时长", true},
+    {"uname", "Show firmware and chip information", "查看固件和芯片信息", true},
+    {"clear", "Clear the terminal", "清屏", false},
+    {"echo", "Print text (echo text)", "输出文字（echo 内容）", false},
+    {"help", "Show commands or help <command>", "列出命令或输入 help <命令>", false},
+
+    {NULL, "System and network", "系统与网络", false},
+    {"system", "System controls (reboot / sysinfo / version)", "系统管理（reboot / sysinfo / version）", true},
+    {"reboot", "Restart the device immediately", "立即重启设备", false},
+    {"sysinfo", "Show chip and memory details", "查看芯片与内存信息", false},
+    {"version", "Show firmware and SDK versions", "查看固件与 SDK 版本", false},
+    {"service", "Manage services", "管理服务", true},
+    {"config", "Manage configuration", "管理配置", true},
+    {"net", "View or change network settings", "查看或修改网络配置", true},
+    {"wifi", "Manage Wi-Fi", "管理 Wi-Fi", true},
+    {"dhcp", "Manage the DHCP server", "管理 DHCP 服务", true},
+    {"nat", "Manage the NAT gateway", "管理 NAT 网关", true},
+    {"ota", "Update or roll back firmware", "更新或回滚固件", true},
+    {"log", "Set log level (log -l level [-t tag])", "设置日志级别（log -l 级别 [-t 标签]）", false},
+    {"lang", "Select console language (lang en or lang zh-cn)", "选择控制台语言（lang en 或 lang zh-cn）", false},
+
+    {NULL, "Hardware and devices", "硬件与设备", false},
+    {"fan", "Monitor and control fans", "监控和控制风扇", true},
+    {"temp", "Configure temperature sources", "配置温度源", true},
+    {"led", "Control lights and matrix display", "控制灯光与点阵显示", true},
+    {"power", "Inspect power and voltage", "查看功耗和电压", true},
+    {"voltprot", "Configure voltage protection", "配置电压保护", true},
+    {"gpio", "Inspect or control GPIO pins", "查看或控制 GPIO 引脚", true},
+    {"device", "Manage attached devices", "管理连接的设备", true},
+    {"monitor", "Monitor compute devices", "监控算力设备", true},
+    {"auto", "Manage automation rules", "管理自动化规则", true}
+};
+
 static int cmd_help(int argc, char **argv)
 {
-    ts_console_printf("\nTianShanOS Console Commands\n");
-    ts_console_printf("============================\n\n");
-    
-    /* Print commands by category */
-    for (int cat = 0; cat < TS_CMD_CAT_MAX; cat++) {
-        const char *cmds[32];
-        size_t count = ts_console_get_cmds_by_category(cat, cmds, 32);
-        
-        if (count > 0) {
-            ts_console_printf("[%s]\n", ts_console_category_name(cat));
-            for (size_t i = 0; i < count && i < 32; i++) {
-                ts_console_printf("  %s\n", cmds[i]);
-            }
-            ts_console_printf("\n");
-        }
+    bool zh = ts_i18n_get_language() == TS_LANG_ZH_CN;
+    if (argc > 2) {
+        ts_console_printf("%s\n", TS_STR(TS_STR_HELP_USE_CMD));
+        return 1;
     }
-    
-    ts_console_printf("%s\n\n", TS_STR(TS_STR_HELP_USE_CMD));
-    
+    const char *query = argc == 2 ? argv[1] : NULL;
+    if (query && (!strcmp(query,"--help") || !strcmp(query,"-h"))) query = "help";
+    for (size_t i = 0; i < sizeof(console_help)/sizeof(console_help[0]); ++i) {
+        const char *name = console_help[i].name;
+        const char *text = zh ? console_help[i].zh : console_help[i].en;
+        if (!name) {
+            if (!query) ts_console_printf("\n[%s]\n", text);
+            continue;
+        }
+        if (query && strcmp(query, name)) continue;
+        if (query && console_help[i].has_help) {
+            char line[TS_CONSOLE_MAX_CMD_NAME + 8];
+            snprintf(line, sizeof(line), "%s --help", name);
+            ts_cmd_result_t result = {0};
+            return ts_console_exec(line, &result) == ESP_OK ? result.code : 1;
+        }
+        ts_console_printf("  %-13s %s\n", name, text);
+        if (query) return 0;
+    }
+    if (query) {
+        ts_console_printf(zh ? "未知命令 %s，请输入 help 查看列表。\n" :
+                              "Unknown command %s. Type help to list commands.\n", query);
+        return 1;
+    }
+    ts_console_printf("\n%s\n", TS_STR(TS_STR_HELP_USE_CMD));
     return 0;
 }
 
@@ -467,4 +544,18 @@ esp_err_t ts_console_register_builtin_cmds(void)
     
     return ts_console_register_cmds(builtin_cmds, 
                                      sizeof(builtin_cmds) / sizeof(builtin_cmds[0]));
+}
+
+static int cmd_ps(int argc, char **argv)
+{
+    if (argc == 1) return cmd_tasks(argc, argv);
+    ts_console_printf("ps   List FreeRTOS tasks.\n");
+    return argc == 2 && !strcmp(argv[1],"--help") ? 0 : 1;
+}
+
+esp_err_t ts_cmd_task_alias_register(void)
+{
+    const ts_console_cmd_t cmd = {.command="ps", .help="List tasks",
+        .category=TS_CMD_CAT_DEBUG, .func=cmd_ps};
+    return ts_console_register_cmd(&cmd);
 }

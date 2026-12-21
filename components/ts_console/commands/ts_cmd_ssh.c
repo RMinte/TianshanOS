@@ -18,6 +18,8 @@
 #include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_console.h"
+#include "ts_cmd_remote.h"
+#include <stdlib.h>
 #include "ts_i18n.h"
 #include "ts_api.h"
 #include "ts_log.h"
@@ -168,8 +170,7 @@ static bool host_verify_prompt(const ts_known_host_t *host,
                                void *user_data)
 {
     (void)user_data;
-    const ts_console_exec_context_t *owner = ts_console_current_context();
-    if (owner && owner->remote) {
+    if (!ts_console_is_local_uart()) {
         ts_console_printf("Host key requires verification. Confirm the fingerprint in Security before retrying.\n");
         return false; /* A web command must never consume a serial user's input. */
     }
@@ -440,6 +441,10 @@ static int do_ssh_shell(const char *host, int port, const char *user,
                         int timeout_sec, bool verbose)
 {
     ts_ssh_session_t session = NULL;
+    if (!ts_console_is_local_uart()) {
+        ts_console_printf("Interactive SSH requires local UART or a Web terminal SSH session.\n");
+        return 1;
+    }
     ts_ssh_shell_t shell = NULL;
     esp_err_t ret;
     
@@ -525,6 +530,17 @@ static int do_ssh_shell(const char *host, int port, const char *user,
 /*                          Command: ssh --forward                            */
 /*===========================================================================*/
 
+static bool parse_local_forward(const char *spec, int *listen_port, char host[128], int *target_port)
+{
+    if (*spec == 'L' || *spec == 'l') ++spec;
+    char local[6], destination[6], extra;
+    if (sscanf(spec, "%5[0-9]:%127[^:]:%5[0-9]%c", local, host, destination, &extra) != 3)
+        return false;
+    *listen_port = remote_port(local);
+    *target_port = remote_port(destination);
+    return *listen_port && *target_port && !strpbrk(host, " \t\r\n");
+}
+
 static int do_ssh_forward(const char *host, int port, const char *user,
                           const ssh_auth_info_t *auth,
                           const char *forward_spec,
@@ -534,32 +550,13 @@ static int do_ssh_forward(const char *host, int port, const char *user,
     ts_port_forward_t forward = NULL;
     esp_err_t ret;
     
-    (void)verbose;  /* 暂未使用 */
-    
-    /* 解析端口转发规格: L<local_port>:<remote_host>:<remote_port> */
-    if (forward_spec[0] != 'L' && forward_spec[0] != 'l') {
-        ts_console_printf("Error: Forward spec must start with 'L' (local forward)\n");
-        ts_console_printf("Format: L<local_port>:<remote_host>:<remote_port>\n");
-        ts_console_printf("Example: L8080:localhost:80\n");
+    char remote_host[128];
+    int local_port, destination_port;
+    if (!parse_local_forward(forward_spec, &local_port, remote_host, &destination_port)) {
+        ts_console_printf("Use -L local_port:remote_host:remote_port with ports from 1 to 65535.\n");
         return 1;
     }
-    
-    int local_port = 0;
-    char remote_host[128] = {0};
-    int remote_port = 0;
-    
-    if (sscanf(forward_spec + 1, "%d:%127[^:]:%d", &local_port, remote_host, &remote_port) != 3) {
-        ts_console_printf("Error: Invalid forward spec format\n");
-        ts_console_printf("Format: L<local_port>:<remote_host>:<remote_port>\n");
-        ts_console_printf("Example: L8080:localhost:80\n");
-        return 1;
-    }
-    
-    if (local_port <= 0 || local_port > 65535 || remote_port <= 0 || remote_port > 65535) {
-        ts_console_printf("Error: Invalid port number\n");
-        return 1;
-    }
-    
+
     /* 配置 SSH 连接 */
     ts_ssh_config_t config = TS_SSH_DEFAULT_CONFIG();
     config.host = host;
@@ -608,7 +605,7 @@ static int do_ssh_forward(const char *host, int port, const char *user,
     fwd_config.local_host = "0.0.0.0";  /* 允许所有接口访问 */
     fwd_config.local_port = local_port;
     fwd_config.remote_host = remote_host;
-    fwd_config.remote_port = remote_port;
+    fwd_config.remote_port = destination_port;
     
     ret = ts_port_forward_create(session, &fwd_config, &forward);
     if (ret != ESP_OK) {
@@ -633,7 +630,7 @@ static int do_ssh_forward(const char *host, int port, const char *user,
     ts_console_printf("║         SSH Port Forwarding Active         ║\n");
     ts_console_printf("╠════════════════════════════════════════════╣\n");
     ts_console_printf("║  Local:   0.0.0.0:%-5d                    ║\n", local_port);
-    ts_console_printf("║  Remote:  %s:%-5d", remote_host, remote_port);
+    ts_console_printf("║  Remote:  %s:%-5d", remote_host, destination_port);
     /* 填充空格 */
     int len = strlen(remote_host) + 6;
     for (int i = len; i < 25; i++) ts_console_printf(" ");
@@ -648,7 +645,7 @@ static int do_ssh_forward(const char *host, int port, const char *user,
         /* 检查 UART 输入 */
         uint8_t ch;
         int len = 0;
-        if (owner && owner->remote) vTaskDelay(pdMS_TO_TICKS(50));
+        if (!ts_console_is_local_uart()) vTaskDelay(pdMS_TO_TICKS(50));
         else len = uart_read_bytes(CONFIG_ESP_CONSOLE_UART_NUM, &ch, 1, pdMS_TO_TICKS(500));
         if (len > 0 && (ch == 0x03 || ch == 0x1C)) {
             ts_console_printf("\n^C\n");
@@ -788,7 +785,8 @@ static esp_err_t load_public_key(const char *path, char **pubkey_data)
 
     /* 构建公钥文件路径 (.pub) */
     char pub_path[256];
-    snprintf(pub_path, sizeof(pub_path), "%s.pub", path);
+    if (snprintf(pub_path, sizeof(pub_path), "%s.pub", path) >= (int)sizeof(pub_path))
+        return ESP_ERR_INVALID_SIZE;
 
     FILE *fp = fopen(pub_path, "r");
     if (!fp) {
@@ -1550,18 +1548,120 @@ static int do_ssh_keygen(const char *type_str, const char *output_path, const ch
 /*                          Command Handler                                   */
 /*===========================================================================*/
 
-static int ssh_cmd_handler(int argc, char **argv)
+/* Translate only SSH syntax. Keep each value in a separate argv slot so
+ * the SDK never has to split a password, path or remote command twice. */
+static int normalize_ssh(int argc, char **argv, char **out, char *command)
+{
+    bool keygen = !strcmp(argv[0], "ssh-keygen");
+    bool copy = !strcmp(argv[0], "ssh-copy-id");
+    bool target = false, action = copy || keygen, type = false, login = false, identity = false;
+    int n = 0;
+    out[n++] = "ssh";
+    if (copy) out[n++] = "--copyid";
+    if (keygen) out[n++] = "--keygen";
+    for (int i = 1; i < argc; ++i) {
+        char *arg = argv[i];
+        if (!strcmp(arg,"--help") || !strcmp(arg,"-h")) {
+            out[n++] = "--help";
+            continue;
+        }
+        if (*arg != '-') {
+            if (keygen) return 0;
+            if (!target) {
+                char *user, *host;
+                if (strchr(arg,'@')) {
+                    if (!remote_target(arg, &user, &host)) return 0;
+                    out[n++] = "--user";
+                    out[n++] = user;
+                } else {
+                    if (!login) return 0;
+                    host = arg;
+                }
+                out[n++] = "--host";
+                out[n++] = host;
+                target = true;
+                continue;
+            }
+            if (action) return 0;
+            size_t used = 0;
+            for (; i < argc; ++i) {
+                int written = snprintf(command + used, TS_CONSOLE_MAX_LINE_LENGTH - used,
+                                       "%s%s", used ? " " : "", argv[i]);
+                if (written < 0 || (size_t)written >= TS_CONSOLE_MAX_LINE_LENGTH - used) return 0;
+                used += written;
+            }
+            if (!used) return 0;
+            out[n++] = "--exec";
+            out[n++] = command;
+            action = true;
+            break;
+        }
+        if (!strcmp(arg,"-v") || !strcmp(arg,"--verbose")) {
+            out[n++] = arg;
+            continue;
+        }
+        if (keygen) {
+            if (!strcmp(arg,"-t")) arg = "--type";
+            else if (!strcmp(arg,"-f")) arg = "--output";
+            else if (!strcmp(arg,"-C")) arg = "--comment";
+            else return 0;
+        } else if (!strcmp(arg,"-i")) {
+            if (i + 1 >= argc || !argv[i+1][0]) return 0;
+            arg = argv[i+1][0] == '/' ? "--key" : "--keyid";
+        } else if (!strcmp(arg,"-p")) arg = "--port";
+        else if (!strcmp(arg,"-l")) arg = "--user";
+        else if (!strcmp(arg,"-L")) arg = "--forward";
+        if (copy && strcmp(arg,"--key") && strcmp(arg,"--keyid") && strcmp(arg,"--port") &&
+            strcmp(arg,"--password") && strcmp(arg,"--user") && strcmp(arg,"--host")) return 0;
+        out[n++] = arg;
+        if (!strcmp(arg,"--test") || !strcmp(arg,"--shell") || !strcmp(arg,"--copyid") ||
+            !strcmp(arg,"--keygen") || !strcmp(arg,"--revoke")) {
+            action = true;
+            continue;
+        }
+        size_t len = strcspn(arg, "=");
+        if (len == 6 && !strncmp(arg,"--type",len)) type = true;
+        if (len == 6 && !strncmp(arg,"--host",len)) target = true;
+        if (len == 6 && !strncmp(arg,"--user",len)) login = true;
+        if (!strcmp(arg,"--key") || !strcmp(arg,"--keyid")) identity = true;
+        if (len == 6 && !strncmp(arg,"--port",len)) {
+            const char *number = arg[len] ? arg + len + 1 : i+1 < argc ? argv[i+1] : "";
+            if (!remote_port(number)) {
+                ts_console_printf("SSH port must be between 1 and 65535.\n");
+                return 0;
+            }
+        }
+        if ((len == 6 && !strncmp(arg,"--exec",len)) ||
+            (len == 9 && !strncmp(arg,"--forward",len))) action = true;
+        if (!arg[len]) {
+            if (++i >= argc) return 0;
+            if (copy && !strcmp(arg,"--key")) {
+                /* do_ssh_copy_id loads <path>.pub and verifies with <path>. */
+                size_t size = strlen(argv[i]);
+                if (size > 4 && !strcmp(argv[i] + size - 4, ".pub")) argv[i][size-4] = '\0';
+            }
+            out[n++] = argv[i];
+        }
+    }
+    if (copy && !identity) { out[n++] = "--keyid"; out[n++] = "default"; }
+    if (keygen && !type) { out[n++] = "--type"; out[n++] = "rsa2048"; }
+    if (target && !action) out[n++] = "--shell";
+    out[n] = NULL;
+    return n;
+}
+
+static int ssh_run(int argc, char **argv, char *secret)
 {
     /* 解析参数 */
     int nerrors = arg_parse(argc, argv, (void **)&s_ssh_args);
     if (ts_maintenance_locked()) {
-        printf("Maintenance locked\n");
+        ts_console_printf("Maintenance locked\n");
         return 1;
     }
 
     /* 显示帮助 */
     if (s_ssh_args.help->count > 0) {
-        ts_console_printf("\n%s\n\n", TS_STR(TS_STR_SSH_HELP_USAGE));
+        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_USAGE));
         ts_console_printf("%s\n\n", TS_STR(TS_STR_SSH_HELP_DESC));
         ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_CONN_OPTS));
         ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_HOST));
@@ -1614,6 +1714,10 @@ static int ssh_cmd_handler(int argc, char **argv)
         return 1;
     }
     
+    if (s_ssh_args.port->count && (s_ssh_args.port->ival[0] < 1 || s_ssh_args.port->ival[0] > 65535)) {
+        ts_console_printf("SSH port must be between 1 and 65535.\n");
+        return 1;
+    }
     /* 检查是否是密钥生成模式 */
     if (s_ssh_args.keygen->count > 0) {
         /* --keygen 模式：必须指定 --type 和 --output */
@@ -1643,10 +1747,6 @@ static int ssh_cmd_handler(int argc, char **argv)
             ts_console_printf("Error: --user is required for --copyid\n");
             return 1;
         }
-        if (s_ssh_args.password->count == 0) {
-            ts_console_printf("Error: --password is required for --copyid (initial auth)\n");
-            return 1;
-        }
         if (s_ssh_args.key->count == 0 && s_ssh_args.keyid->count == 0) {
             ts_console_printf("Error: --key or --keyid is required for --copyid\n");
             ts_console_printf("  --key <path>   Use key file (public key at <path>.pub)\n");
@@ -1659,8 +1759,10 @@ static int ssh_cmd_handler(int argc, char **argv)
         const char *key_path = (s_ssh_args.key->count > 0) ? s_ssh_args.key->sval[0] : NULL;
         const char *keyid = (s_ssh_args.keyid->count > 0) ? s_ssh_args.keyid->sval[0] : NULL;
         
-        return do_ssh_copy_id(s_ssh_args.host->sval[0], port, 
-                              s_ssh_args.user->sval[0], s_ssh_args.password->sval[0],
+        if (!s_ssh_args.password->count && !remote_password(secret, TS_CONSOLE_MAX_LINE_LENGTH)) return 1;
+        const char *password = s_ssh_args.password->count ? s_ssh_args.password->sval[0] : secret;
+        return do_ssh_copy_id(s_ssh_args.host->sval[0], port,
+                              s_ssh_args.user->sval[0], password,
                               key_path, keyid, timeout);
     }
     
@@ -1699,7 +1801,7 @@ static int ssh_cmd_handler(int argc, char **argv)
     /* 连接模式：必需参数检查 */
     if (s_ssh_args.host->count == 0) {
         ts_console_printf("Error: --host is required\n");
-        return 1;;
+        return 1;
     }
     
     if (s_ssh_args.user->count == 0) {
@@ -1707,17 +1809,14 @@ static int ssh_cmd_handler(int argc, char **argv)
         return 1;
     }
     
-    /* 认证方式检查：必须提供 password、key 或 keyid 之一 */
-    if (s_ssh_args.password->count == 0 && s_ssh_args.key->count == 0 && s_ssh_args.keyid->count == 0) {
-        ts_console_printf("Error: --password, --key, or --keyid is required\n");
-        return 1;
-    }
-    
-    /* 获取参数值 */
+    if (!s_ssh_args.host->sval[0][0] || !s_ssh_args.user->sval[0][0]) return 1;
+    if (!s_ssh_args.password->count && !s_ssh_args.key->count && !s_ssh_args.keyid->count &&
+        !remote_password(secret, TS_CONSOLE_MAX_LINE_LENGTH)) return 1;
+
     const char *host = s_ssh_args.host->sval[0];
     int port = (s_ssh_args.port->count > 0) ? s_ssh_args.port->ival[0] : 22;
     const char *user = s_ssh_args.user->sval[0];
-    const char *password = (s_ssh_args.password->count > 0) ? s_ssh_args.password->sval[0] : NULL;
+    const char *password = (s_ssh_args.password->count > 0) ? s_ssh_args.password->sval[0] : secret;
     const char *key_path = (s_ssh_args.key->count > 0) ? s_ssh_args.key->sval[0] : NULL;
     const char *keyid = (s_ssh_args.keyid->count > 0) ? s_ssh_args.keyid->sval[0] : NULL;
     int timeout = (s_ssh_args.timeout->count > 0) ? s_ssh_args.timeout->ival[0] : 10;
@@ -1803,6 +1902,46 @@ static int ssh_cmd_handler(int argc, char **argv)
 /*===========================================================================*/
 /*                          Command Registration                              */
 /*===========================================================================*/
+
+static int ssh_cmd_handler(int argc, char **argv)
+{
+    if (argc < 1 || argc >= TS_CONSOLE_MAX_ARGS) return 1;
+    const bool tool = strcmp(argv[0], "ssh") != 0;
+    if (tool && (argc == 1 || !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help"))) {
+        ts_console_printf("%s\n", !strcmp(argv[0], "ssh-keygen")
+            ? "ssh-keygen [-t rsa|rsa2048|rsa4096|ecdsa|ec256|ec384] -f path [-C comment]"
+            : "ssh-copy-id [-i keyid|/path] [-p port] [--password password] user@host\n"
+              "  Without -i, use the stored public key named default.");
+        return 0;
+    }
+    if (ts_maintenance_locked()) {
+        ts_console_printf("Maintenance locked\n");
+        return 1;
+    }
+    /* Keep expanded argv and secret off the small UART task stack. */
+    struct ssh_invocation {
+        char *args[TS_CONSOLE_MAX_ARGS + 8];
+        char command[TS_CONSOLE_MAX_LINE_LENGTH];
+        char secret[TS_CONSOLE_MAX_LINE_LENGTH];
+    } *call = calloc(1, sizeof(*call));
+    if (!call) return 1;
+    int count = normalize_ssh(argc, argv, call->args, call->command);
+    int rc = 1;
+    if (count) rc = ssh_run(count, call->args, call->secret);
+    else ts_console_printf("Invalid arguments. Use %s --help\n", argv[0]);
+    memset(call, 0, sizeof(*call));
+    free(call);
+    return rc;
+}
+
+esp_err_t ts_cmd_ssh_tools_register(void)
+{
+    const ts_console_cmd_t tools[] = {
+        {.command="ssh-keygen", .help="Generate SSH keys", .category=TS_CMD_CAT_NETWORK, .func=ssh_cmd_handler},
+        {.command="ssh-copy-id", .help="Deploy a public key", .category=TS_CMD_CAT_NETWORK, .func=ssh_cmd_handler}
+    };
+    return ts_console_register_cmds(tools, sizeof(tools)/sizeof(tools[0]));
+}
 
 esp_err_t ts_cmd_ssh_register(void)
 {

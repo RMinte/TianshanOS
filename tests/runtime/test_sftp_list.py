@@ -31,7 +31,11 @@ esp_err_t ts_api_call(const char *name,const cJSON *p,ts_api_result_t *r){assert
 static char output[8192];
 static int ts_console_printf(const char *fmt,...){va_list ap;va_start(ap,fmt);int n=vsnprintf(output+strlen(output),sizeof(output)-strlen(output),fmt,ap);va_end(ap);return n;}
 '''
-code+=body('components/ts_console/commands/ts_cmd_sftp.c','do_sftp_ls')
+cli='components/ts_console/commands/ts_cmd_sftp.c'
+src=Path(cli).read_text()
+end=src.index('} transfer_auth_t;')+len('} transfer_auth_t;')
+code+=src[src.rindex('typedef struct {',0,end):end]+'\n'
+code+=body(cli,'transfer_credentials')+body(cli,'do_sftp_ls_auth')+body(cli,'do_sftp_ls')
 code+=r'''
 int main(void){
  cJSON_Hooks hooks={json_alloc,json_free};cJSON_InitHooks(&hooks);

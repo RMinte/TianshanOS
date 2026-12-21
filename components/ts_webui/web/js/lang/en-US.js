@@ -2432,7 +2432,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
 
     // Terminal Page
     terminal: {
-        terminalHintBrief: '<code>help</code> Show commands · <code>Ctrl+C</code> Interrupt · <code>Ctrl+L</code> Clear screen · <code>↑↓</code> History',
+        terminalHintBrief: '<code>help</code> Show commands · <code>Tab</code> Complete · <code>Ctrl+C</code> Interrupt · <code>Ctrl+L</code> Clear screen · <code>↑↓</code> History',
         sshCapacity: "SSH could not start because the output channel is busy. Try again shortly.",
         sshCreateFailed: "The SSH session could not be created. Try again shortly.",
         sshOpenFailed: "The remote shell could not be opened. Check whether the server permits interactive sessions.",
@@ -2466,7 +2466,14 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         reconnecting: 'Reconnecting…',
         connectionError: 'Connection error',
         notConnected: 'Not connected to the device',
-        sshShellRequiresParams: 'Enter both --host and --user to open an SSH session.',
+        sshShellRequiresParams: "Specify user@host or both --host and --user.",
+        sshInvalidPort: "Enter an SSH port from 1 to 65535.",
+        sshHostUnknown: "Unknown host. Verify and trust its fingerprint in Security before retrying. Use hosts to review saved keys.",
+        sshHostChanged: "Host key changed. Connection stopped. Review saved keys with hosts and verify the new fingerprint in Security before trusting it.",
+        sshAuthFailed: "SSH authentication failed. Check the username, password or key.",
+        sshTimeout: "SSH connection timed out. Check the host, port and network, then retry.",
+        sshConnectFailed: "Could not establish SSH. Check the host and port, then retry.",
+        sshKeyUnavailable: "Could not load the SSH private key. Check its ID in Security.",
         sshSessionInProgress: 'An SSH session is already active.',
         sshConnectingTo: 'Connecting to {user}@{host}:{port}…',
         exitSshHint: 'Press Ctrl+\\ to exit the SSH session.',

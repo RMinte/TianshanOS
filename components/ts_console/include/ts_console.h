@@ -248,6 +248,9 @@ typedef struct {
 esp_err_t ts_console_exec_with_context(const char *cmdline, ts_cmd_result_t *result,
                                      const ts_console_exec_context_t *context);
 const ts_console_exec_context_t *ts_console_current_context(void);
+/** Only the active physical UART command may consume subsequent keyboard input. */
+bool ts_console_is_local_uart(void);
+esp_err_t ts_console_read_secret(const char *prompt, char *buf, size_t buf_size, uint32_t timeout_ms);
 bool ts_console_local_secret(char *out, size_t capacity);
 
 /**

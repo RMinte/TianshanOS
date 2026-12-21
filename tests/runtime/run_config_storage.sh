@@ -155,7 +155,7 @@ Path(sys.argv[1],'action_identity.inc').write_text('\n'.join(parts))
 match=re.search(r'^static esp_err_t execute_entry\([^;]+?\)\s*\{',action,re.M)
 gpio=Path('components/ts_hal/src/ts_gpio.c').read_text()
 start=gpio.index('esp_err_t ts_gpio_drive_output(')
-parts=[gpio[start:gpio.index('\n}',start)+2]]
+parts=['#include "ts_maintenance_policy.inc"',gpio[start:gpio.index('\n}',start)+2]]
 for name in ['ssh_origin','exec_saved_cli','exec_cli_bound','ts_action_exec_gpio','ts_action_exec_set_var','execute_action_internal','execute_entry']:
     match=re.search(r'^(?:static )?[^\n;]+\b'+name+r'\([^;]+?\)\s*\{',action,re.M)
     assert match,name

@@ -84,9 +84,20 @@ static const char *s_strings_en[TS_STR_MAX] = {
     [TS_STR_REBOOT_IN]         = "Rebooting in %d seconds",
     
     /* Help messages */
-    [TS_STR_HELP_USE_CMD]      = "Use '<command> --help' for command details",
+    [TS_STR_HELP_USE_CMD]      = "Use help <command> for details.",
     [TS_STR_SSH_HELP_USE]      = "Use 'ssh --help' for usage information",
-    [TS_STR_SSH_HELP_USAGE]    = "Usage: ssh [options]",
+    [TS_STR_SSH_HELP_USAGE]    =
+        "Usage\n"
+        "  ssh [-p port] [-i keyid|/path] [-l user] [-v] user@host [command...]\n"
+        "  ssh -i agx nvidia@192.168.1.100\n"
+        "  ssh -p 22 -i /sdcard/id_rsa nvidia@host \"uname -a\"\n"
+        "  ssh -L 8080:localhost:80 -i agx nvidia@host\n"
+        "  ssh-keygen -t rsa2048 -f /sdcard/id_rsa\n"
+        "  ssh-copy-id -i agx nvidia@host\n"
+        "\n"
+        "Legacy options\n"
+        "  ssh --host host --user name --keyid id --exec command\n"
+        "  ssh --host host --user name --keyid id --shell",
     [TS_STR_SSH_HELP_DESC]     = "SSH client for remote operations",
     [TS_STR_SSH_HELP_CONN_OPTS]= "Connection Options:",
     [TS_STR_SSH_HELP_HOST]     = "  --host <ip>       Remote host address",
@@ -195,9 +206,20 @@ static const char *s_strings_zh_cn[TS_STR_MAX] = {
     [TS_STR_REBOOT_IN]         = "%d 秒后重启",
     
     /* Help messages */
-    [TS_STR_HELP_USE_CMD]      = "使用 '<命令> --help' 查看命令详情",
+    [TS_STR_HELP_USE_CMD]      = "输入 help <命令> 查看详细用法。",
     [TS_STR_SSH_HELP_USE]      = "使用 'ssh --help' 查看用法",
-    [TS_STR_SSH_HELP_USAGE]    = "用法: ssh [选项]",
+    [TS_STR_SSH_HELP_USAGE]    =
+        "用法\n"
+        "  ssh [-p port] [-i keyid|/path] [-l user] [-v] user@host [command...]\n"
+        "  ssh -i agx nvidia@192.168.1.100\n"
+        "  ssh -p 22 -i /sdcard/id_rsa nvidia@host \"uname -a\"\n"
+        "  ssh -L 8080:localhost:80 -i agx nvidia@host\n"
+        "  ssh-keygen -t rsa2048 -f /sdcard/id_rsa\n"
+        "  ssh-copy-id -i agx nvidia@host\n"
+        "\n"
+        "兼容旧写法\n"
+        "  ssh --host host --user name --keyid id --exec command\n"
+        "  ssh --host host --user name --keyid id --shell",
     [TS_STR_SSH_HELP_DESC]     = "SSH 远程操作客户端",
     [TS_STR_SSH_HELP_CONN_OPTS]= "连接选项:",
     [TS_STR_SSH_HELP_HOST]     = "  --host <ip>       远程主机地址",

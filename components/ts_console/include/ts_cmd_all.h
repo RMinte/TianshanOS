@@ -95,6 +95,12 @@ esp_err_t ts_cmd_key_register(void);
  * ssh --host/--user/--password/--exec/--test
  */
 esp_err_t ts_cmd_ssh_register(void);
+esp_err_t ts_cmd_ssh_tools_register(void);
+esp_err_t ts_cmd_scp_register(void);
+esp_err_t ts_cmd_task_alias_register(void);
+esp_err_t ts_cmd_storage_alias_register(void);
+esp_err_t ts_cmd_net_aliases_register(void);
+esp_err_t ts_cmd_system_aliases_register(void);
 
 /**
  * @brief 注册 SFTP/SCP 命令

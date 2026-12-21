@@ -245,14 +245,19 @@ static void shell_destroy(void *data)
     assert(!ctx->session && !ctx->shell);
     vSemaphoreDelete(ctx->io);free(ctx);
 }
-static void ssh_close(ts_ws_operation_t *op,const char *status,const char *message)
+static void ssh_close_reason(ts_ws_operation_t *op,const char *status,const char *message,const char *reason)
 {
     if(!ts_ws_op_close_begin(op))return;
     cJSON *msg=cJSON_CreateObject();
     bool ok=msg && cJSON_AddStringToObject(msg,"type","ssh_status") &&
         cJSON_AddStringToObject(msg,"status",status) && cJSON_AddStringToObject(msg,"message",message);
+    if (ok && reason) ok = cJSON_AddStringToObject(msg, "reason", reason) != NULL;
     char *json=ok?cJSON_PrintUnformatted(msg):NULL;cJSON_Delete(msg);
     ts_ws_op_close_finish(op,json);free(json);
+}
+static void ssh_close(ts_ws_operation_t *op,const char *status,const char *message)
+{
+    ssh_close_reason(op,status,message,NULL);
 }
 static void ssh_send_output(ssh_shell_context_t *ctx,const char *data,size_t len)
 {
@@ -329,7 +334,16 @@ static void handle_ssh_connect(httpd_req_t *req,cJSON *params)
 
     cJSON *host=cJSON_GetObjectItem(params,"host"),*user=cJSON_GetObjectItem(params,"user");
     cJSON *port=cJSON_GetObjectItem(params,"port"),*password=cJSON_GetObjectItem(params,"password");
-    if(!cJSON_IsString(host) || !cJSON_IsString(user)){ssh_request_error(req,"Missing host or user");return;}
+    const cJSON *keyid=cJSON_GetObjectItem(params,"keyid"), *path=cJSON_GetObjectItem(params,"keypath");
+    if (!cJSON_IsString(host) || !host->valuestring[0] || !cJSON_IsString(user) || !user->valuestring[0]) {
+        ssh_request_error(req,"Missing host or user");
+        return;
+    }
+    if (port && (!cJSON_IsNumber(port) || port->valuedouble != port->valueint ||
+                 port->valueint < 1 || port->valueint > UINT16_MAX)) {
+        ssh_request_error(req,"Invalid SSH port");
+        return;
+    }
     ts_ws_peer_t peer=*(ts_ws_peer_t*)req->sess_ctx;
     esp_err_t admission;
     ts_ws_operation_t *op=ts_ws_op_create(TS_WS_OP_SHELL,peer,&admission);
@@ -341,17 +355,54 @@ static void handle_ssh_connect(httpd_req_t *req,cJSON *params)
     ctx->op=op;ts_ws_op_bind(op,ctx,shell_destroy);
     set_client_role(peer,WS_CLIENT_TYPE_SSH_SHELL,TS_LOG_NONE);
     const char *error="SSH connection status delivery failed";bool poller=false;
+    char *key = NULL;
+    size_t key_len = 0;
+    const char *reason = "connect_failed";
     if(ssh_start_status(ctx,"connecting","Connecting to SSH server...")!=ESP_OK)goto failed;
     ts_ssh_config_t config=TS_SSH_DEFAULT_CONFIG();
     config.host=host->valuestring;config.username=user->valuestring;
     config.port=cJSON_IsNumber(port)?port->valueint:22;
-    config.auth_method=TS_SSH_AUTH_PASSWORD;config.auth.password=cJSON_IsString(password)?password->valuestring:"";config.timeout_ms=10000;
+    config.timeout_ms = 10000;
+    if (cJSON_IsString(keyid) && keyid->valuestring[0]) {
+        if (ts_keystore_load_private_key(keyid->valuestring, &key, &key_len) != ESP_OK || !key || !key_len) {
+            reason = "key_unavailable";
+            error = "Failed to load SSH key";
+            goto failed;
+        }
+        config.auth_method = TS_SSH_AUTH_PUBLICKEY;
+        config.auth.key.private_key = (const uint8_t *)key;
+        config.auth.key.private_key_len = key_len;
+    } else if (cJSON_IsString(path) && path->valuestring[0]) {
+        config.auth_method = TS_SSH_AUTH_PUBLICKEY;
+        config.auth.key.private_key_path = path->valuestring;
+    } else {
+        config.auth_method = TS_SSH_AUTH_PASSWORD;
+        config.auth.password = cJSON_IsString(password) ? password->valuestring : "";
+    }
     error="Failed to create SSH session";
     if(ts_ssh_session_create(&config,&ctx->session)!=ESP_OK)goto failed;
-    if(ts_ssh_connect(ctx->session)!=ESP_OK){error=ts_ssh_get_error(ctx->session);goto failed;}
+    esp_err_t ret = ts_ssh_connect(ctx->session);
+    if (key) {
+        memset(key, 0, key_len);
+        free(key);
+        key = NULL;
+    }
+    if (ret != ESP_OK) {
+        ts_ssh_fail_t stage = ts_ssh_get_fail_stage(ctx->session);
+        if (ret == TS_SSH_ERR_HOST_UNKNOWN) reason = "host_unknown";
+        else if (ret == TS_SSH_ERR_HOST_CHANGED) reason = "host_changed";
+        else if (ret == ESP_ERR_TIMEOUT || stage == TS_SSH_FAIL_TIMEOUT) reason = "timeout";
+        else if (stage == TS_SSH_FAIL_AUTH) reason = "auth_failed";
+        error = ts_ssh_get_error(ctx->session);
+        goto failed;
+    }
     ts_shell_config_t shell_config=TS_SHELL_DEFAULT_CONFIG();shell_config.term_width=80;shell_config.term_height=24;shell_config.read_timeout_ms=50;
     error="Failed to open shell";
-    if(ts_ssh_shell_open(ctx->session,&shell_config,&ctx->shell)!=ESP_OK)goto failed;
+    ret = ts_ssh_shell_open(ctx->session,&shell_config,&ctx->shell);
+    if (ret != ESP_OK) {
+        if (ret == ESP_ERR_TIMEOUT) reason = "timeout";
+        goto failed;
+    }
     ts_ws_op_executor_take(op);
     if(xTaskCreateWithCaps(ssh_poll_task,"ssh_poll",SSH_POLL_STACK_SIZE,ctx,5,NULL,MALLOC_CAP_SPIRAM)!=pdPASS){ts_ws_op_executor_done(op);error="Failed to create SSH session";goto failed;}
     poller=true;error="SSH shell closed during startup";
@@ -360,7 +411,11 @@ static void handle_ssh_connect(httpd_req_t *req,cJSON *params)
     if(ssh_start_status(ctx,"connected","SSH shell ready")!=ESP_OK)goto failed;
     ts_ws_op_open(op);ts_ws_op_executor_done(op);return;
 failed:
-    ssh_close(op,"error",error?error:"SSH connection failed");
+    if (key) {
+        memset(key, 0, key_len);
+        free(key);
+    }
+    ssh_close_reason(op,"error",error?error:"SSH connection failed",reason);
     if(!poller)shell_resources_close(ctx);
     set_client_role(peer,WS_CLIENT_TYPE_TERMINAL,TS_LOG_NONE);
     ts_ws_op_executor_done(op);

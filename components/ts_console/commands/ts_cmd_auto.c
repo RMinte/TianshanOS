@@ -301,27 +301,27 @@ static int cmd_auto_handler(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_auto_args);
     
     if (s_auto_args.help->count > 0) {
-        printf("Usage: auto [options]\n");
-        printf("Automation rule management and monitoring\n\n");
-        printf("Options:\n");
-        printf("  --config <action>   status, check, backup, preview, apply, enable, disable\n");
-        printf("  --operation <name>  use_sd, save_to_sd, restore_internal\n");
-        printf("  --version <value>   active_version from status or preview\n");
-        printf("  --target <value>    target_version from preview (required for apply)\n");
-        printf("  --history     Show recent execution history\n");
-        printf("  --stats       Show engine statistics\n");
-        printf("  --list        List all registered rules\n");
-        printf("  --trigger     Trigger a rule manually\n");
-        printf("  --clear       Clear execution history\n");
-        printf("  -r <id>       Rule ID (for trigger)\n");
-        printf("  -n <count>    Number of records (for history, default 10)\n");
-        printf("  --json        JSON output format\n");
-        printf("\nExamples:\n");
-        printf("  auto --history             # Show last 10 executions\n");
-        printf("  auto --history -n 5        # Show last 5 executions\n");
-        printf("  auto --stats               # Show statistics\n");
-        printf("  auto --list                # List all rules\n");
-        printf("  auto --trigger -r my_rule  # Trigger rule 'my_rule'\n");
+        ts_console_printf("Usage: auto [options]\n");
+        ts_console_printf("Automation rule management and monitoring\n\n");
+        ts_console_printf("Options:\n");
+        ts_console_printf("  --config <action>   status, check, backup, preview, apply, enable, disable\n");
+        ts_console_printf("  --operation <name>  use_sd, save_to_sd, restore_internal\n");
+        ts_console_printf("  --version <value>   active_version from status or preview\n");
+        ts_console_printf("  --target <value>    target_version from preview (required for apply)\n");
+        ts_console_printf("  --history     Show recent execution history\n");
+        ts_console_printf("  --stats       Show engine statistics\n");
+        ts_console_printf("  --list        List all registered rules\n");
+        ts_console_printf("  --trigger     Trigger a rule manually\n");
+        ts_console_printf("  --clear       Clear execution history\n");
+        ts_console_printf("  -r <id>       Rule ID (for trigger)\n");
+        ts_console_printf("  -n <count>    Number of records (for history, default 10)\n");
+        ts_console_printf("  --json        JSON output format\n");
+        ts_console_printf("\nExamples:\n");
+        ts_console_printf("  auto --history             # Show last 10 executions\n");
+        ts_console_printf("  auto --history -n 5        # Show last 5 executions\n");
+        ts_console_printf("  auto --stats               # Show statistics\n");
+        ts_console_printf("  auto --list                # List all rules\n");
+        ts_console_printf("  auto --trigger -r my_rule  # Trigger rule 'my_rule'\n");
         return 0;
     }
     

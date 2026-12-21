@@ -54,6 +54,8 @@ class WebTerminal {
         this.cursorPosition = 0;
         
         // SSH Shell 模式
+        this.pendingSshParams = null;
+        this.secretBuffer = '';
         this.sshMode = false;
         this.sshConnecting = false;
         this.sshDisconnecting = false;
@@ -61,6 +63,7 @@ class WebTerminal {
         this.restoreTimer = null;
         this.destroyed = false;
         this.authChanged = () => {
+            this.clearSecret();
             if (!this.destroyed && this.ws) { this.disconnect(); this.connect(); }
         };
         window.addEventListener('authChanged', this.authChanged);
@@ -127,10 +130,21 @@ class WebTerminal {
         // 监听窗口大小变化
         window.addEventListener('resize', () => this.fit());
 
-        // 显示欢迎信息
-        this.writeln('\x1b[1;36m╔══════════════════════════════════════════╗\x1b[0m');
-        this.writeln('\x1b[1;36m║\x1b[0m     \x1b[1;33mTianshanOS Web Terminal\x1b[0m              \x1b[1;36m║\x1b[0m');
-        this.writeln('\x1b[1;36m╚══════════════════════════════════════════╝\x1b[0m');
+        // Keep the original 44-column frame on desktop. A wrapped border
+        // would occupy two terminal rows on narrow screens.
+        const title = 'TianshanOS Web Terminal';
+        const inside = Math.min(42, (this.terminal.cols || 80) - 2);
+        const label = '\x1b[1;33m' + title + '\x1b[0m';
+        if (inside >= title.length + 2) {
+            const left = Math.min(5, Math.floor((inside - title.length) / 2));
+            const edge = '═'.repeat(inside);
+            const side = '\x1b[1;36m║\x1b[0m';
+            this.writeln('\x1b[1;36m╔' + edge + '╗\x1b[0m');
+            this.writeln(side + ' '.repeat(left) + label + ' '.repeat(inside - title.length - left) + side);
+            this.writeln('\x1b[1;36m╚' + edge + '╝\x1b[0m');
+        } else {
+            this.writeln(label);
+        }
         this.writeln('');
         this.writeln(typeof t === 'function' ? t('terminal.connecting') : '正在连接到设备...');
 
@@ -141,8 +155,12 @@ class WebTerminal {
      * 设置输入处理
      */
     setupInputHandler() {
+        this.terminal.attachCustomKeyEventHandler?.(e => {
+            if (e.type === 'keydown' && e.key === 'Tab') e.preventDefault();
+            return true;
+        });
         this.terminal.onData(data => {
-            if (!this.connected || this.sshConnecting || this.sshDisconnecting) return;
+            if (!this.connected || this.restoring || this.sshConnecting || this.sshDisconnecting) return;
             
             // SSH Shell 模式
             if (this.sshMode) {
@@ -162,8 +180,37 @@ class WebTerminal {
                 const char = data[i];
                 const code = char.charCodeAt(0);
 
-                if (code === 13) { // Enter
+                // One paste can change modes twice. Never interpret its tail as a new command.
+                if (this.sshConnecting || this.sshDisconnecting) return;
+                if (this.pendingSshParams) {
+                    if (code === 3 || code === 13 || code === 10) {
+                        const params = this.pendingSshParams;
+                        const password = this.secretBuffer;
+                        this.clearSecret();
+                        this.write(code === 3 ? '^C\r\n' : '\r\n');
+                        if (code === 3) this.writePrompt();
+                        else this.startSshShell({ ...params, password });
+                        return;
+                    }
+                    if (code === 8 || code === 127) {
+                        const chars = Array.from(this.secretBuffer);
+                        chars.pop();
+                        this.secretBuffer = chars.join('');
+                    } else if (code === 12) {
+                        this.terminal.clear();
+                        this.writePrompt();
+                    } else if (code === 27) {
+                        const seq = data.slice(i).match(/^\x1b(?:\[[0-?]*[ -/]*[@-~]|O.)?/);
+                        i += seq[0].length - 1;
+                    } else if (code >= 32) this.secretBuffer += char;
+                    continue;
+                }
+                if (code === 9) {
+                    this.completeCommand();
+                } else if (code === 13 || code === 10) { // Enter
                     this.handleEnter();
+                    if (code === 13 && data[i + 1] === '\n') ++i;
+                    if (!this.pendingSshParams) return;
                 } else if (code === 127 || code === 8) { // Backspace
                     this.handleBackspace();
                 } else if (code === 3) { // Ctrl+C
@@ -201,7 +248,7 @@ class WebTerminal {
         
         if (cmd) {
             // 添加到历史记录
-            this.history.push(cmd);
+            if (!/--password(?:\s|=)/.test(cmd)) this.history.push(cmd);
             if (this.history.length > 100) {
                 this.history.shift();
             }
@@ -215,6 +262,56 @@ class WebTerminal {
         
         this.inputBuffer = '';
         this.cursorPosition = 0;
+    }
+
+    clearSecret() {
+        this.secretBuffer = '';
+        this.pendingSshParams = null;
+        if (this.secretBox) {
+            const composition = this.secretBox.querySelector?.('.composition-view');
+            if (composition) composition.textContent = '';
+            this.secretBox.classList.remove('is-secret-input');
+        }
+        this.secretBox = null;
+    }
+
+    completeCommand() {
+        if (this.pendingSshParams || this.commandRunning || this.sshMode || this.restoring) return;
+        const commands = ('auto cat cd clear config cp device df dhcp echo fan free gpio help hexdump hosts ' +
+            'ifconfig ip key lang led log ls mkdir monitor mv nat net ota power ps pwd reboot rm scp service ' +
+            'sftp ssh ssh-copy-id ssh-keygen storage sysinfo system tasks temp uname uptime version voltprot wifi').split(' ');
+        const options = {
+            ssh: '-p -i -l -L -v -h --help --host --user --password --key --keyid --port --shell --exec --test --forward --timeout --keygen --copyid --revoke --verbose',
+            scp: '-P -i -v --password --key --keyid --help',
+            sftp: '-p -i -v --ls --get --put --stat --rm --mkdir --scp --host --user --password --key --keyid --port --remote --local --timeout --progress --help',
+            ls: '-a -l -h --all --long --human --help',
+            fan: '--status --set --mode --curve --hysteresis --limits --enable --disable --save --id --speed --value --json --help',
+            service: '--list --status --start --stop --restart --name --deps --json --unlock --recover-https --help',
+            net: '--status --config --ip --iface --json --help',
+            system: '--info --version --uptime --memory --memory-detail --cpu --tasks --reboot --save --json --help'
+        };
+        const before = this.inputBuffer.slice(0, this.cursorPosition);
+        const after = this.inputBuffer.slice(this.cursorPosition);
+        const parts = before.trimStart().split(/\s+/);
+        if (parts.length > 2 || (after && !/^\s/.test(after))) return;
+        const prefix = parts.pop();
+        const candidates = !parts.length || parts[0] === 'help'
+            ? commands : options[parts[0]]?.split?.(' ') || [];
+        const matches = candidates.filter(word => word.startsWith(prefix));
+        if (!matches.length) return;
+        let common = matches[0];
+        while (!matches.every(word => word.startsWith(common))) common = common.slice(0, -1);
+        if (matches.length === 1 || common.length > prefix.length) {
+            this.handlePrintable(common.slice(prefix.length) + (matches.length === 1 && !after ? ' ' : ''));
+        } else {
+            const width = Math.max(...matches.map(word => word.length)) + 2;
+            const columns = Math.max(1, Math.floor((this.terminal.cols || 80) / width));
+            this.write('\r\n');
+            for (let i = 0; i < matches.length; i += columns) {
+                this.writeln(matches.slice(i, i + columns).map(word => word.padEnd(width)).join('').trimEnd());
+            }
+            this.refreshLine();
+        }
     }
 
     handleBackspace() {
@@ -280,7 +377,7 @@ class WebTerminal {
             this.inputBuffer.slice(0, this.cursorPosition) + 
             char + 
             this.inputBuffer.slice(this.cursorPosition);
-        this.cursorPosition++;
+        this.cursorPosition += char.length;
         this.refreshLine();
     }
 
@@ -331,6 +428,7 @@ class WebTerminal {
             try {
                 const msg = JSON.parse(event.data);
                 if (msg.type === 'auth_error' && msg.reason === 'session_expired') {
+                    this.clearSecret();
                     if (token && api.token === token) {
                         api.clearAuth();
                         window.dispatchEvent(new CustomEvent('authExpired'));
@@ -352,6 +450,7 @@ class WebTerminal {
         
         ws.onclose = (event) => {
             if (!current()) return;
+            this.clearSecret();
             console.log('Terminal WebSocket disconnected, code:', event.code);
             this.connected = false;
             this.sshMode = this.sshConnecting = this.sshDisconnecting = false;
@@ -400,6 +499,7 @@ class WebTerminal {
         if (this.destroyed) return;
         switch (msg.type) {
             case 'connected':
+                this.clearSecret();
                 if (this.sshMode || this.sshConnecting || this.sshDisconnecting) return;
                 if (this.restoring) this.finishRestore(true);
                 this.connected = true;
@@ -432,6 +532,7 @@ class WebTerminal {
                 break;
                 
             case 'error': {
+                this.clearSecret();
                 this.commandRunning = false;
                 const errMsg = msg.message || (typeof t === 'function' ? t('terminal.unknownError') : '未知错误');
                 if (this.sshMode || this.sshConnecting || this.sshDisconnecting) {
@@ -476,6 +577,7 @@ class WebTerminal {
                 break;
             
             case 'session_closed':
+                this.clearSecret();
                 this.connected = false;
                 this.sshMode = this.sshConnecting = this.sshDisconnecting = false;
                 this.writeln('\x1b[33m' + (typeof t === 'function' ? t('terminal.sessionClosed') : '会话已关闭，请重新连接') + '\x1b[0m');
@@ -562,6 +664,12 @@ class WebTerminal {
                 this.writeln(`\r\n${color}${notification}\x1b[0m`);
                 return;
             }
+            if (this.pendingSshParams) {
+                this.write('\r\x1b[K');
+                this.writeln(color + notification + '\x1b[0m');
+                this.writePrompt();
+                return;
+            }
             // 保存当前输入状态
             const savedBuffer = this.inputBuffer;
             const savedPosition = this.cursorPosition;
@@ -605,35 +713,82 @@ class WebTerminal {
      * 返回 true 如果是 SSH 命令
      */
     parseSshCommand(command) {
-        // 匹配 ssh --host xxx --user xxx [--password xxx] --shell
-        const sshMatch = command.match(/^ssh\s+(.*)--shell/i);
-        if (!sshMatch) return false;
-        
-        const argsStr = sshMatch[1];
-        
-        // 解析参数
-        const hostMatch = argsStr.match(/--host\s+(\S+)/i);
-        const userMatch = argsStr.match(/--user\s+(\S+)/i);
-        const passwordMatch = argsStr.match(/--password\s+(\S+)/i);
-        const portMatch = argsStr.match(/--port\s+(\d+)/i);
-        
-        if (!hostMatch || !userMatch) {
-            this.writeln('\x1b[1;31m' + (typeof t === 'function' ? t('terminal.sshShellRequiresParams') : '错误: SSH shell 需要 --host 和 --user 参数') + '\x1b[0m');
+        // Match the SDK's double-quoted words without interpreting remote command text.
+        const words = [];
+        let word = '', quoted = false, started = false;
+        for (let i = 0; i < command.length; i++) {
+            const c = command[i];
+            if (c === '\\') {
+                if (++i === command.length) return false;
+                word += command[i];
+            } else if (c === '"') quoted = !quoted;
+            else if (!quoted && /\s/.test(c)) {
+                if (started) words.push(word);
+                word = '';
+                started = false;
+                continue;
+            } else word += c;
+            started = true;
+        }
+        if (quoted) return false;
+        if (started) words.push(word);
+        if (words.shift() !== 'ssh') return false;
+
+        const fields = new Map([
+            ['-p', 'port'], ['--port', 'port'], ['-l', 'user'], ['--user', 'user'],
+            ['--host', 'host'], ['--key', 'keypath'], ['--keyid', 'keyid'],
+            ['--password', 'password'], ['-i', 'identity'], ['--timeout', 'timeout']
+        ]);
+        const params = {};
+        let target = '', shell = false;
+        for (let i = 0; i < words.length; i++) {
+            const arg = words[i];
+            if (arg === '--shell') { shell = true; continue; }
+            if (arg === '-v' || arg === '--verbose') continue;
+            if (!arg.startsWith('-')) {
+                if (target || params.host || !arg) return false;
+                target = arg;
+                continue;
+            }
+            const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
+            let field = fields.get(eq < 0 ? arg : arg.slice(0, eq));
+            // Includes all operations (--exec, -L, --test, etc.) and unknown options.
+            if (!field) return false;
+            const value = eq < 0 ? words[++i] : arg.slice(eq + 1);
+            if (value === undefined || (!value && field !== 'password')) return false;
+            if (field === 'identity') field = value.startsWith('/') ? 'keypath' : 'keyid';
+            if (Object.prototype.hasOwnProperty.call(params, field)) return false;
+            params[field] = value;
+        }
+        if (target) {
+            if (params.host) return false;
+            const parts = target.split('@');
+            if (parts.length > 2 || (parts.length === 2 && params.user)) return false;
+            params.host = parts.pop();
+            if (parts.length) params.user = parts[0];
+        }
+        if (!params.host || !params.user || /[\s@]/.test(params.host + params.user)) {
+            if (!shell) return false;
+            this.writeln(t('terminal.sshShellRequiresParams'));
             this.writePrompt();
             return true;
         }
-        
-        const sshParams = {
-            host: hostMatch[1],
-            user: userMatch[1],
-            password: passwordMatch ? passwordMatch[1] : '',
-            port: portMatch ? parseInt(portMatch[1]) : 22
-        };
-        
-        this.startSshShell(sshParams);
+        if (params.port !== undefined && (!/^\d+$/.test(params.port) || +params.port < 1 || +params.port > 65535)) {
+            this.writeln(t('terminal.sshInvalidPort'));
+            this.writePrompt();
+            return true;
+        }
+        params.port = Number(params.port || 22);
+        if (!params.keyid && !params.keypath && params.password === undefined) {
+            this.pendingSshParams = params;
+            this.secretBuffer = '';
+            this.secretBox = this.terminal?.element?.closest('.terminal-box');
+            this.secretBox?.classList.add('is-secret-input');
+            this.writePrompt();
+        } else this.startSshShell(params);
         return true;
     }
-    
+
     /**
      * 启动 SSH Shell
      */
@@ -654,7 +809,8 @@ class WebTerminal {
                 host: params.host,
                 port: params.port,
                 user: params.user,
-                password: params.password
+                ...(params.keyid ? { keyid: params.keyid } :
+                    params.keypath ? { keypath: params.keypath } : { password: params.password })
             }));
         }
     }
@@ -682,6 +838,7 @@ class WebTerminal {
      */
     sshMessageText(message) {
         const keys = {
+            "Invalid SSH port": "sshInvalidPort",
             "Missing host or user": "sshShellRequiresParams",
             "SSH result delivery capacity unavailable": "sshCapacity",
             "Failed to create SSH session": "sshCreateFailed",
@@ -709,7 +866,13 @@ class WebTerminal {
 
     handleSshStatus(msg) {
         const status = msg.status;
-        const message = this.sshMessageText(msg.message || '');
+        const reasons = {
+            host_unknown: 'sshHostUnknown', host_changed: 'sshHostChanged',
+            auth_failed: 'sshAuthFailed', timeout: 'sshTimeout',
+            connect_failed: 'sshConnectFailed', key_unavailable: 'sshKeyUnavailable'
+        };
+        const message = reasons[msg.reason] && typeof t === 'function'
+            ? t('terminal.' + reasons[msg.reason]) : this.sshMessageText(msg.message || '');
         
         switch (status) {
             case 'connecting':
@@ -764,7 +927,8 @@ class WebTerminal {
      */
     writePrompt() {
         if (this.terminal) {
-            this.terminal.write(this.prompt);
+            const pending = this.pendingSshParams;
+            this.terminal.write(pending ? pending.user + '@' + pending.host + "'s password: " : this.prompt);
         }
     }
 
@@ -816,6 +980,7 @@ class WebTerminal {
     }
 
     closeTransport(sendStop = true) {
+        this.clearSecret();
         this.retry.cancel();
         clearTimeout(this.restoreTimer); this.restoring = false;
         clearTimeout(this.probeTimer); this.probeTimer = null;
@@ -853,14 +1018,23 @@ class WebTerminal {
 
     getTheme() {
         const dark = document.documentElement.dataset.theme === 'dark';
-        const bg = dark ? '#0c0e0e' : '#1e1f2b';
+        if (!dark) return {
+            background: '#fafcfd', foreground: '#1d1d1f', cursor: '#1d1d1f',
+            cursorAccent: '#fafcfd', selectionBackground: 'rgba(0,122,255,0.18)',
+            black: '#1d1d1f', red: '#ad1b21', green: '#187030', yellow: '#944b00',
+            blue: '#0064d2', magenta: '#8231b5', cyan: '#0b6e78', white: '#5d6672',
+            brightBlack: '#7a838e', brightRed: '#c92027', brightGreen: '#1a7f37',
+            brightYellow: '#9a6700', brightBlue: '#0969da', brightMagenta: '#8957e5',
+            brightCyan: '#0e7490', brightWhite: '#4f5761'
+        };
+        const bg = '#0c0e0e';
         return {
             background: bg,
-            foreground: dark ? '#f2f4f3' : '#e6e6ef',
-            cursor: dark ? '#f2f4f3' : '#e6e6ef',
+            foreground: '#f2f4f3',
+            cursor: '#f2f4f3',
             cursorAccent: bg,
-            selectionBackground: dark ? 'rgba(77,163,255,0.34)' : '#4a4d63',
-            black: dark ? '#2d3131' : '#45475a',
+            selectionBackground: 'rgba(77,163,255,0.34)',
+            black: '#2d3131',
             red: '#f38ba8',
             green: '#8ee59a',
             yellow: '#ffd98a',
@@ -868,14 +1042,14 @@ class WebTerminal {
             magenta: '#f5c2e7',
             cyan: '#57c7c0',
             white: '#bac2de',
-            brightBlack: dark ? '#6e7573' : '#585b70',
+            brightBlack: '#6e7573',
             brightRed: '#f38ba8',
             brightGreen: '#8ee59a',
             brightYellow: '#ffd98a',
             brightBlue: '#89b4fa',
             brightMagenta: '#f5c2e7',
             brightCyan: '#57c7c0',
-            brightWhite: dark ? '#f2f4f3' : '#e6e6ef'
+            brightWhite: '#f2f4f3'
         };
     }
 

@@ -19,6 +19,11 @@
 #include "ts_api.h"
 #include "ts_log.h"
 #include "ts_ssh_client.h"
+#include "ts_cmd_remote.h"
+#include "ts_keystore.h"
+#include "ts_ssh_probe.h"
+#include "ts_i18n.h"
+#include <stdlib.h>
 #include "ts_sftp.h"
 #include "ts_scp.h"
 #include "argtable3/argtable3.h"
@@ -42,6 +47,9 @@ static struct {
     struct arg_int *port;       /**< SSH 端口 (默认 22) */
     struct arg_str *user;       /**< 用户名 */
     struct arg_str *password;   /**< 密码 */
+    struct arg_str *key;
+    struct arg_str *keyid;
+    struct arg_str *identity;
     struct arg_int *timeout;    /**< 超时时间（秒） */
     
     /* 操作类型 */
@@ -113,29 +121,55 @@ static void progress_callback(uint64_t transferred, uint64_t total, void *user_d
 /*                          SSH 连接辅助函数                                  */
 /*===========================================================================*/
 
+typedef struct {
+    const char *keyid;
+    const char *keypath;
+    const char *password;
+} transfer_auth_t;
+
+static bool transfer_credentials(cJSON *params, const transfer_auth_t *auth)
+{
+    if (auth->keyid) return cJSON_AddStringToObject(params, "keyid", auth->keyid) != NULL;
+    if (auth->keypath) return cJSON_AddStringToObject(params, "keypath", auth->keypath) != NULL;
+    return cJSON_AddStringToObject(params, "password", auth->password) != NULL;
+}
+
 static esp_err_t connect_ssh(const char *host, int port, const char *user,
-                             const char *password, int timeout_sec,
+                             const transfer_auth_t *auth, int timeout_sec,
                              ts_ssh_session_t *session_out)
 {
     ts_ssh_config_t config = TS_SSH_DEFAULT_CONFIG();
     config.host = host;
     config.port = port;
     config.username = user;
-    config.auth_method = TS_SSH_AUTH_PASSWORD;
-    config.auth.password = password;
     config.timeout_ms = timeout_sec * 1000;
-    
-    esp_err_t ret = ts_ssh_session_create(&config, session_out);
-    if (ret != ESP_OK) {
-        return ret;
+    char *key = NULL;
+    size_t len = 0;
+    esp_err_t ret = ESP_OK;
+    *session_out = NULL;
+    if (auth->keyid) {
+        ret = ts_keystore_load_private_key(auth->keyid, &key, &len);
+        if (ret == ESP_OK && (!key || !len)) ret = ESP_ERR_INVALID_STATE;
+        config.auth_method = TS_SSH_AUTH_PUBLICKEY;
+        config.auth.key.private_key = (const uint8_t *)key;
+        config.auth.key.private_key_len = len;
+    } else if (auth->keypath) {
+        config.auth_method = TS_SSH_AUTH_PUBLICKEY;
+        config.auth.key.private_key_path = auth->keypath;
+    } else {
+        config.auth_method = TS_SSH_AUTH_PASSWORD;
+        config.auth.password = auth->password;
     }
-    
-    ret = ts_ssh_connect(*session_out);
-    if (ret != ESP_OK) {
+    if (ret == ESP_OK) ret = ts_ssh_session_create(&config, session_out);
+    if (ret == ESP_OK) ret = ts_ssh_connect(*session_out);
+    if (key) {
+        memset(key, 0, len);
+        free(key);
+    }
+    if (ret != ESP_OK && *session_out) {
         ts_ssh_session_destroy(*session_out);
         *session_out = NULL;
     }
-    
     return ret;
 }
 
@@ -148,8 +182,8 @@ static esp_err_t connect_ssh(const char *host, int port, const char *user,
  * 
  * 使用 ts_api_call("sftp.ls") 实现业务逻辑分离
  */
-static int do_sftp_ls(const char *host, int port, const char *user,
-                      const char *password, const char *path, int timeout_sec)
+static int do_sftp_ls_auth(const char *host, int port, const char *user,
+                      const transfer_auth_t *auth, const char *path, int timeout_sec)
 {
     ts_console_printf("Connecting to %s@%s...\n", user, host);
     
@@ -163,7 +197,7 @@ static int do_sftp_ls(const char *host, int port, const char *user,
     cJSON_AddStringToObject(params, "host", host);
     cJSON_AddNumberToObject(params, "port", port);
     cJSON_AddStringToObject(params, "user", user);
-    cJSON_AddStringToObject(params, "password", password);
+    if (!transfer_credentials(params, auth)) { cJSON_Delete(params); return 1; }
     cJSON_AddNumberToObject(params, "timeout", timeout_sec);
     cJSON_AddStringToObject(params, "path", path);
     
@@ -248,6 +282,47 @@ static int do_sftp_ls(const char *host, int port, const char *user,
     return 0;
 }
 
+static int do_sftp_ls(const char *host, int port, const char *user,
+                      const char *password, const char *path, int timeout_sec)
+{
+    const transfer_auth_t auth = {.password=password};
+    return do_sftp_ls_auth(host, port, user, &auth, path, timeout_sec);
+}
+
+static bool single_file_paths(const char *local, const char *remote)
+{
+    struct stat st;
+    if (!*local || !*remote || local[strlen(local)-1] == '/' || remote[strlen(remote)-1] == '/' ||
+        (stat(local, &st) == 0 && S_ISDIR(st.st_mode))) {
+        ts_console_printf("Specify a single file on each side. Directory transfers are not supported.\n");
+        return false;
+    }
+    return true;
+}
+
+/* SCP can silently place an upload inside an existing directory. Check the
+ * exact quoted path on the authenticated connection before sending any data. */
+static bool scp_file_target(ts_ssh_session_t ssh, const char *path)
+{
+    const char prefix[] = "test -d ";
+    size_t capacity = 4 * strlen(path) + 4;
+    char *cmd = malloc(sizeof(prefix) + capacity);
+    if (!cmd) return false;
+    memcpy(cmd, prefix, sizeof(prefix)-1);
+    ts_ssh_exec_result_t result = {0};
+    esp_err_t ret = ESP_ERR_INVALID_ARG;
+    if (ts_ssh_shell_quote(path, cmd + sizeof(prefix)-1, capacity))
+        ret = ts_ssh_exec(ssh, cmd, &result);
+    free(cmd);
+    int code = result.exit_code;
+    ts_ssh_exec_result_free(&result);
+    if (ret == ESP_OK && code == 1) return true;
+    if (ret == ESP_OK && code == 0)
+        ts_console_printf("Remote path is a directory. Specify a single file.\n");
+    else ts_console_printf("Cannot verify the remote file path. Check access and retry.\n");
+    return false;
+}
+
 /**
  * @brief 下载文件 (SFTP 或 SCP)
  * 
@@ -255,7 +330,7 @@ static int do_sftp_ls(const char *host, int port, const char *user,
  * 原因：需要进度回调实时更新 UI，API 的请求-响应模式不适合
  */
 static int do_file_get(const char *host, int port, const char *user,
-                       const char *password, const char *remote_path,
+                       const transfer_auth_t *auth, const char *remote_path,
                        const char *local_path, int timeout_sec, bool use_scp, bool verbose)
 {
     esp_err_t ret = ts_storage_check_write_path(local_path, false);
@@ -271,7 +346,8 @@ static int do_file_get(const char *host, int port, const char *user,
         ts_console_printf("Connecting to %s@%s...\n", user, host);
     }
     
-    ret = connect_ssh(host, port, user, password, timeout_sec, &ssh);
+    if (use_scp && !single_file_paths(local_path, remote_path)) return 1;
+    ret = connect_ssh(host, port, user, auth, timeout_sec, &ssh);
     if (ret != ESP_OK) {
         ts_console_printf("Error: SSH connection failed\n");
         return 1;
@@ -288,6 +364,10 @@ static int do_file_get(const char *host, int port, const char *user,
         ts_console_printf("Protocol: %s\n\n", use_scp ? "SCP" : "SFTP");
     }
     
+    if (use_scp && !scp_file_target(ssh, remote_path)) {
+        ts_ssh_session_destroy(ssh);
+        return 1;
+    }
     if (use_scp) {
         /* 使用 SCP */
         ret = ts_scp_recv(ssh, remote_path, local_path,
@@ -327,7 +407,7 @@ static int do_file_get(const char *host, int port, const char *user,
  * 原因：需要进度回调实时更新 UI，API 的请求-响应模式不适合
  */
 static int do_file_put(const char *host, int port, const char *user,
-                       const char *password, const char *local_path,
+                       const transfer_auth_t *auth, const char *local_path,
                        const char *remote_path, int timeout_sec, bool use_scp, bool verbose)
 {
     ts_ssh_session_t ssh = NULL;
@@ -337,7 +417,8 @@ static int do_file_put(const char *host, int port, const char *user,
         ts_console_printf("Connecting to %s@%s...\n", user, host);
     }
     
-    ret = connect_ssh(host, port, user, password, timeout_sec, &ssh);
+    if (use_scp && !single_file_paths(local_path, remote_path)) return 1;
+    ret = connect_ssh(host, port, user, auth, timeout_sec, &ssh);
     if (ret != ESP_OK) {
         ts_console_printf("Error: SSH connection failed\n");
         return 1;
@@ -354,6 +435,10 @@ static int do_file_put(const char *host, int port, const char *user,
         ts_console_printf("Protocol: %s\n\n", use_scp ? "SCP" : "SFTP");
     }
     
+    if (use_scp && !scp_file_target(ssh, remote_path)) {
+        ts_ssh_session_destroy(ssh);
+        return 1;
+    }
     if (use_scp) {
         /* 使用 SCP */
         ret = ts_scp_send(ssh, local_path, remote_path, 0644,
@@ -391,7 +476,7 @@ static int do_file_put(const char *host, int port, const char *user,
  * 使用 ts_api_call("sftp.rm") 实现业务逻辑分离
  */
 static int do_sftp_rm(const char *host, int port, const char *user,
-                      const char *password, const char *path, int timeout_sec)
+                      const transfer_auth_t *auth, const char *path, int timeout_sec)
 {
     /* 构建 API 参数 */
     cJSON *params = cJSON_CreateObject();
@@ -403,7 +488,7 @@ static int do_sftp_rm(const char *host, int port, const char *user,
     cJSON_AddStringToObject(params, "host", host);
     cJSON_AddNumberToObject(params, "port", port);
     cJSON_AddStringToObject(params, "user", user);
-    cJSON_AddStringToObject(params, "password", password);
+    if (!transfer_credentials(params, auth)) { cJSON_Delete(params); return 1; }
     cJSON_AddNumberToObject(params, "timeout", timeout_sec);
     cJSON_AddStringToObject(params, "path", path);
     
@@ -431,7 +516,7 @@ static int do_sftp_rm(const char *host, int port, const char *user,
  * 使用 ts_api_call("sftp.mkdir") 实现业务逻辑分离
  */
 static int do_sftp_mkdir(const char *host, int port, const char *user,
-                         const char *password, const char *path, int timeout_sec)
+                         const transfer_auth_t *auth, const char *path, int timeout_sec)
 {
     /* 构建 API 参数 */
     cJSON *params = cJSON_CreateObject();
@@ -443,7 +528,7 @@ static int do_sftp_mkdir(const char *host, int port, const char *user,
     cJSON_AddStringToObject(params, "host", host);
     cJSON_AddNumberToObject(params, "port", port);
     cJSON_AddStringToObject(params, "user", user);
-    cJSON_AddStringToObject(params, "password", password);
+    if (!transfer_credentials(params, auth)) { cJSON_Delete(params); return 1; }
     cJSON_AddNumberToObject(params, "timeout", timeout_sec);
     cJSON_AddStringToObject(params, "path", path);
     
@@ -471,7 +556,7 @@ static int do_sftp_mkdir(const char *host, int port, const char *user,
  * 使用 ts_api_call("sftp.stat") 实现业务逻辑分离
  */
 static int do_sftp_stat(const char *host, int port, const char *user,
-                        const char *password, const char *path, int timeout_sec)
+                        const transfer_auth_t *auth, const char *path, int timeout_sec)
 {
     /* 构建 API 参数 */
     cJSON *params = cJSON_CreateObject();
@@ -483,7 +568,7 @@ static int do_sftp_stat(const char *host, int port, const char *user,
     cJSON_AddStringToObject(params, "host", host);
     cJSON_AddNumberToObject(params, "port", port);
     cJSON_AddStringToObject(params, "user", user);
-    cJSON_AddStringToObject(params, "password", password);
+    if (!transfer_credentials(params, auth)) { cJSON_Delete(params); return 1; }
     cJSON_AddNumberToObject(params, "timeout", timeout_sec);
     cJSON_AddStringToObject(params, "path", path);
     
@@ -536,9 +621,9 @@ static int do_sftp_stat(const char *host, int port, const char *user,
 /*                          Command Handler                                   */
 /*===========================================================================*/
 
-static int sftp_cmd_handler(int argc, char **argv)
+static int sftp_run(int argc, char **argv, char *secret)
 {
-    if (ts_maintenance_locked()) { printf("Maintenance locked\n"); return 1; }
+    if (ts_maintenance_locked()) { ts_console_printf("Maintenance locked\n"); return 1; }
     /* 解析参数 */
     int nerrors = arg_parse(argc, argv, (void **)&s_sftp_args);
     
@@ -550,7 +635,7 @@ static int sftp_cmd_handler(int argc, char **argv)
         ts_console_printf("  --host <ip>       Remote host address (required)\n");
         ts_console_printf("  --port <num>      SSH port (default: 22)\n");
         ts_console_printf("  --user <name>     Username (required)\n");
-        ts_console_printf("  --password <pwd>  Password (required)\n");
+        ts_console_printf("  -i <id|/path>     Key ID or private key path (--keyid / --key)\n  --password <pwd>  Password (UART can prompt)\n");
         ts_console_printf("  --timeout <sec>   Connection timeout (default: 10)\n");
         ts_console_printf("\nOperations (choose one):\n");
         ts_console_printf("  --ls              List remote directory\n");
@@ -588,16 +673,35 @@ static int sftp_cmd_handler(int argc, char **argv)
         ts_console_printf("Error: --user is required\n");
         return 1;
     }
-    if (s_sftp_args.password->count == 0) {
-        ts_console_printf("Error: --password is required\n");
-        return 1;
+    transfer_auth_t auth = {
+        .keyid = s_sftp_args.keyid->count ? s_sftp_args.keyid->sval[0] : NULL,
+        .keypath = s_sftp_args.key->count ? s_sftp_args.key->sval[0] : NULL,
+        .password = s_sftp_args.password->count ? s_sftp_args.password->sval[0] : NULL
+    };
+    if (s_sftp_args.identity->count) {
+        const char *key = s_sftp_args.identity->sval[0];
+        if (*key == '/') auth.keypath = key;
+        else auth.keyid = key;
     }
-    
+
     /* 获取连接参数 */
     const char *host = s_sftp_args.host->sval[0];
     int port = (s_sftp_args.port->count > 0) ? s_sftp_args.port->ival[0] : 22;
     const char *user = s_sftp_args.user->sval[0];
-    const char *password = s_sftp_args.password->sval[0];
+    if (!*host || !*user || port < 1 || port > 65535 ||
+        (auth.keyid && !*auth.keyid) || (auth.keypath && !*auth.keypath)) {
+        ts_console_printf("Invalid SFTP connection parameters.\n");
+        return 1;
+    }
+    if (!s_sftp_args.ls->count && !s_sftp_args.get->count && !s_sftp_args.put->count &&
+        !s_sftp_args.rm->count && !s_sftp_args.mkdir->count && !s_sftp_args.stat->count) {
+        ts_console_printf("Specify --ls, --get, --put, --rm, --mkdir or --stat.\n");
+        return 1;
+    }
+    if (!auth.keyid && !auth.keypath && !auth.password) {
+        if (!remote_password(secret, TS_CONSOLE_MAX_LINE_LENGTH)) return 1;
+        auth.password = secret;
+    }
     int timeout = (s_sftp_args.timeout->count > 0) ? s_sftp_args.timeout->ival[0] : 10;
     bool verbose = (s_sftp_args.verbose->count > 0) || (s_sftp_args.progress->count > 0);
     bool use_scp = (s_sftp_args.scp->count > 0);
@@ -605,7 +709,8 @@ static int sftp_cmd_handler(int argc, char **argv)
     /* 执行操作 */
     if (s_sftp_args.ls->count > 0) {
         const char *path = (s_sftp_args.remote->count > 0) ? s_sftp_args.remote->sval[0] : "/";
-        return do_sftp_ls(host, port, user, password, path, timeout);
+        if (auth.keyid || auth.keypath) return do_sftp_ls_auth(host, port, user, &auth, path, timeout);
+        return do_sftp_ls(host, port, user, auth.password, path, timeout);
     } 
     else if (s_sftp_args.get->count > 0) {
         if (s_sftp_args.remote->count == 0) {
@@ -616,7 +721,7 @@ static int sftp_cmd_handler(int argc, char **argv)
             ts_console_printf("Error: --local is required for --get\n");
             return 1;
         }
-        return do_file_get(host, port, user, password, 
+        return do_file_get(host, port, user, &auth,
                            s_sftp_args.remote->sval[0], s_sftp_args.local->sval[0],
                            timeout, use_scp, verbose);
     }
@@ -629,7 +734,7 @@ static int sftp_cmd_handler(int argc, char **argv)
             ts_console_printf("Error: --remote is required for --put\n");
             return 1;
         }
-        return do_file_put(host, port, user, password,
+        return do_file_put(host, port, user, &auth,
                            s_sftp_args.local->sval[0], s_sftp_args.remote->sval[0],
                            timeout, use_scp, verbose);
     }
@@ -638,21 +743,21 @@ static int sftp_cmd_handler(int argc, char **argv)
             ts_console_printf("Error: --remote is required for --rm\n");
             return 1;
         }
-        return do_sftp_rm(host, port, user, password, s_sftp_args.remote->sval[0], timeout);
+        return do_sftp_rm(host, port, user, &auth, s_sftp_args.remote->sval[0], timeout);
     }
     else if (s_sftp_args.mkdir->count > 0) {
         if (s_sftp_args.remote->count == 0) {
             ts_console_printf("Error: --remote is required for --mkdir\n");
             return 1;
         }
-        return do_sftp_mkdir(host, port, user, password, s_sftp_args.remote->sval[0], timeout);
+        return do_sftp_mkdir(host, port, user, &auth, s_sftp_args.remote->sval[0], timeout);
     }
     else if (s_sftp_args.stat->count > 0) {
         if (s_sftp_args.remote->count == 0) {
             ts_console_printf("Error: --remote is required for --stat\n");
             return 1;
         }
-        return do_sftp_stat(host, port, user, password, s_sftp_args.remote->sval[0], timeout);
+        return do_sftp_stat(host, port, user, &auth, s_sftp_args.remote->sval[0], timeout);
     }
     else {
         ts_console_printf("Error: Operation required (--ls, --get, --put, --rm, --mkdir, --stat)\n");
@@ -665,6 +770,86 @@ static int sftp_cmd_handler(int argc, char **argv)
 /*                          Command Registration                              */
 /*===========================================================================*/
 
+static int sftp_cmd_handler(int argc, char **argv)
+{
+    char secret[TS_CONSOLE_MAX_LINE_LENGTH] = {0};
+    int rc = sftp_run(argc, argv, secret);
+    memset(secret, 0, sizeof(secret));
+    return rc;
+}
+
+static int scp_cmd_handler(int argc, char **argv)
+{
+    transfer_auth_t auth = {0};
+    int port = 22, count = 0;
+    char *paths[2] = {0};
+    bool verbose = false;
+    for (int i = 1; i < argc; ++i) {
+        const char *flag = argv[i];
+        if (!strcmp(flag,"--help") || !strcmp(flag,"-h")) {
+            ts_console_printf("scp [-P port] [-i keyid|/path] [-v] src dst\n"
+                              "  scp -i agx /sdcard/a.txt user@host:/tmp/a.txt\n"
+                              "  scp -P 22 user@host:/tmp/a.txt /sdcard/a.txt\n");
+            ts_console_printf("%s\n", ts_i18n_get_language() == TS_LANG_ZH_CN
+                ? "仅限单文件。兼容参数 --password、--key、--keyid、--port 和 sftp --scp"
+                : "Single files only. Legacy: --password, --key, --keyid, --port or sftp --scp");
+            return 0;
+        }
+        if (!strcmp(flag,"-v")) { verbose = true; continue; }
+        if (!strcmp(flag,"-r")) {
+            ts_console_printf("Directory transfers are not supported. Specify a single file.\n");
+            return 1;
+        }
+        if (*flag != '-') {
+            if (count == 2) goto usage;
+            paths[count++] = argv[i];
+            continue;
+        }
+        if (++i >= argc || !argv[i][0]) goto usage;
+        char *value = argv[i];
+        if (!strcmp(flag,"-P") || !strcmp(flag,"--port")) port = remote_port(value);
+        else if (!strcmp(flag,"--password")) auth.password = value;
+        else if (!strcmp(flag,"--key") || (!strcmp(flag,"-i") && *value == '/')) auth.keypath = value;
+        else if (!strcmp(flag,"--keyid") || !strcmp(flag,"-i")) auth.keyid = value;
+        else goto usage;
+    }
+    if (ts_maintenance_locked()) { ts_console_printf("Maintenance locked\n"); return 1; }
+    if (!port || count != 2) goto usage;
+    char *host = NULL, *user = NULL, *remote = NULL, *local = NULL;
+    bool download = false;
+    for (int i = 0; i < 2; ++i) {
+        char *colon = strchr(paths[i], ':');
+        if (!colon || memchr(paths[i], '/', colon - paths[i])) continue;
+        if (remote) goto usage;
+        *colon = '\0';
+        if (!remote_target(paths[i], &user, &host)) goto usage;
+        remote = colon + 1;
+        local = paths[1-i];
+        download = i == 0;
+    }
+    if (!remote || remote[0] == '-') goto usage;
+    if (!single_file_paths(local, remote)) return 1;
+    char secret[TS_CONSOLE_MAX_LINE_LENGTH] = {0};
+    if (!auth.keyid && !auth.keypath && !auth.password) {
+        if (!remote_password(secret, sizeof(secret))) return 1;
+        auth.password = secret;
+    }
+    int result = download ? do_file_get(host, port, user, &auth, remote, local, 10, true, verbose)
+                          : do_file_put(host, port, user, &auth, local, remote, 10, true, verbose);
+    memset(secret, 0, sizeof(secret));
+    return result;
+usage:
+    ts_console_printf("Use scp [-P 1..65535] [-i keyid|/path] src dst with one user@host:path\n");
+    return 1;
+}
+
+esp_err_t ts_cmd_scp_register(void)
+{
+    const ts_console_cmd_t cmd = {.command="scp", .help="Copy a single file over SSH",
+        .category=TS_CMD_CAT_NETWORK, .func=scp_cmd_handler};
+    return ts_console_register_cmd(&cmd);
+}
+
 esp_err_t ts_cmd_sftp_register(void)
 {
     /* 连接参数 */
@@ -672,6 +857,9 @@ esp_err_t ts_cmd_sftp_register(void)
     s_sftp_args.port = arg_int0(NULL, "port", "<num>", "SSH port (default: 22)");
     s_sftp_args.user = arg_str0(NULL, "user", "<name>", "Username");
     s_sftp_args.password = arg_str0(NULL, "password", "<pwd>", "Password");
+    s_sftp_args.key = arg_str0(NULL,"key","<path>","Private key path");
+    s_sftp_args.keyid = arg_str0(NULL,"keyid","<id>","Stored key ID");
+    s_sftp_args.identity = arg_str0("i",NULL,"<id|/path>","Identity");
     s_sftp_args.timeout = arg_int0(NULL, "timeout", "<sec>", "Timeout in seconds");
     
     /* 操作类型 */

@@ -2442,7 +2442,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
 
     // 终端页面
     terminal: {
-        terminalHintBrief: '提示：输入 <code>help</code> 查看命令 · <code>Ctrl+C</code> 中断 · <code>Ctrl+L</code> 清屏 · <code>↑↓</code> 历史',
+        terminalHintBrief: '提示：输入 <code>help</code> 查看命令 · <code>Tab</code> 补全 · <code>Ctrl+C</code> 中断 · <code>Ctrl+L</code> 清屏 · <code>↑↓</code> 历史',
         sshCapacity: "结果通知通道暂时繁忙，本次 SSH 连接未启动，请稍后重试。",
         sshCreateFailed: "未能创建 SSH 会话，请稍后重试。",
         sshOpenFailed: "未能启动远端交互式终端，请检查远端是否允许此类连接。",
@@ -2476,7 +2476,14 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         reconnecting: '正在重新连接...',
         connectionError: '连接错误',
         notConnected: '未连接到设备',
-        sshShellRequiresParams: '错误: SSH shell 需要 --host 和 --user 参数',
+        sshShellRequiresParams: "请指定 user@host，或使用 --host 和 --user。",
+        sshInvalidPort: "SSH 端口必须是 1 到 65535 之间的整数。",
+        sshHostUnknown: "尚未信任这台主机。请在「安全」页核对并信任指纹后重试，可用 hosts 命令查看记录。",
+        sshHostChanged: "主机指纹已变更，连接已停止。请先用 hosts 查看记录，在「安全」页核实新指纹后再信任。",
+        sshAuthFailed: "SSH 认证失败，请检查用户名、密码或密钥。",
+        sshTimeout: "SSH 连接超时，请检查主机地址、端口和网络后重试。",
+        sshConnectFailed: "无法建立 SSH 连接，请检查主机和端口后重试。",
+        sshKeyUnavailable: "无法读取 SSH 私钥，请在「安全」页检查密钥 ID。",
         sshSessionInProgress: 'SSH 会话已在进行中',
         sshConnectingTo: '正在连接到 {user}@{host}:{port}...',
         exitSshHint: '(按 Ctrl+\\ 退出 SSH shell)',

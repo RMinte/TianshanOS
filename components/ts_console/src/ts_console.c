@@ -9,6 +9,8 @@
 
 #include "ts_console.h"
 #include "ts_i18n.h"
+#include "ts_maintenance.h"
+#include "esp_timer.h"
 #include "ts_log.h"
 #include "esp_console.h"
 #include "esp_vfs_dev.h"
@@ -79,6 +81,7 @@ static struct {
     SemaphoreHandle_t exit_done;
     TaskHandle_t control_owner;
     bool command_active;
+    bool discard_secret_tail;
     bool after_cr;  /* Owned by the UART input task, shared across input modes. */
     cmd_entry_t *cmd_list;
     size_t cmd_count;
@@ -160,6 +163,10 @@ static int console_read_byte(unsigned char *out, TickType_t timeout)
         bool continuation = s_console.after_cr && c == '\n';
         s_console.after_cr = c == '\r';
         if (continuation) continue;
+        if (s_console.discard_secret_tail) {
+            if (c == '\r' || c == '\n' || c == 3) s_console.discard_secret_tail = false;
+            continue;
+        }
         *out = s_console.after_cr ? '\n' : c;
         return 1;
     }
@@ -216,7 +223,7 @@ static void console_task(void *arg)
         /* Only process non-empty lines */
         if (strlen(line) > 0) {
             /* Add to history */
-            linenoiseHistoryAdd(line);
+            if (!strstr(line, "--password")) linenoiseHistoryAdd(line);
             
             ts_cmd_result_t result;
             esp_err_t err = ts_console_exec(line, &result);
@@ -373,6 +380,7 @@ esp_err_t ts_console_init(const ts_console_config_t *config)
         };
         /* Install UART driver with RX buffer only */
         s_console.after_cr = false;
+        s_console.discard_secret_tail = false;
         ESP_ERROR_CHECK(uart_driver_install(uart_num, 256, 0, 0, NULL, 0));
         ESP_ERROR_CHECK(uart_param_config(uart_num, &uart_config));
         
@@ -759,7 +767,7 @@ int ts_console_success(const char *fmt, ...)
     va_start(args, fmt);
 #ifdef CONFIG_TS_CONSOLE_ENABLE_COLORS
     int ret = do_printf("\033[32m", fmt, args);
-    printf("\033[0m");
+    console_emit("\033[0m", sizeof("\033[0m") - 1);
 #else
     int ret = do_printf(NULL, fmt, args);
 #endif
@@ -863,26 +871,72 @@ const char *ts_console_category_name(ts_cmd_category_t category)
     return s_category_names[category];
 }
 
+bool ts_console_is_local_uart(void)
+{
+    return s_console.running && s_console.task_handle &&
+           s_console.task_handle == xTaskGetCurrentTaskHandle() && s_console.command_active &&
+           s_console.config.output == TS_CONSOLE_OUTPUT_UART && !ts_console_current_context();
+}
+
+static esp_err_t read_uart_secret(const char *prompt, char *buf, size_t capacity,
+                                  uint32_t timeout_ms, bool unlock_prompt)
+{
+    if (!buf || !capacity) return ESP_ERR_INVALID_ARG;
+    memset(buf, 0, capacity);
+    if (!prompt || capacity < 2 || !timeout_ms) return ESP_ERR_INVALID_ARG;
+    if (!ts_console_is_local_uart()) return ESP_ERR_INVALID_STATE;
+    const uint32_t generation = ts_maintenance_generation();
+    if (!unlock_prompt && ts_maintenance_locked()) return ESP_ERR_INVALID_STATE;
+    const int64_t until = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    size_t used = 0;
+    bool overflow = false;
+    esp_err_t result = ESP_ERR_INVALID_STATE;
+    ts_console_printf("%s", prompt);
+    while (s_console.running) {
+        int64_t left = until - esp_timer_get_time();
+        if (left <= 0) { result = ESP_ERR_TIMEOUT; break; }
+        unsigned char c;
+        TickType_t ticks = pdMS_TO_TICKS(left > 50000 ? 50 : (left + 999) / 1000);
+        int n = console_read_byte(&c, ticks ? ticks : 1);
+        if (n < 0) break;
+        if (generation != ts_maintenance_generation() || (!unlock_prompt && ts_maintenance_locked())) {
+            // A lock change can interrupt a paste. The rest is still secret.
+            s_console.discard_secret_tail = n ? c != '\n' && c != 3 : used != 0;
+            break;
+        }
+        if (!n) continue;
+        if (c == 3) { result = ESP_FAIL; break; }
+        if (c == '\n') {
+            result = overflow ? ESP_ERR_INVALID_SIZE : used ? ESP_OK : ESP_ERR_INVALID_ARG;
+            break;
+        }
+        if (overflow) continue;  /* drain through end of line, never execute the tail */
+        if (c == 127 || c == 8) {
+            if (used) {
+                size_t end = used;
+                do { --used; } while (used && (buf[used] & 0xc0) == 0x80);
+                memset(buf + used, 0, end - used);
+            }
+        } else if (c >= 32) {
+            if (used == capacity - 1) overflow = true;
+            else buf[used++] = (char)c;
+        }
+    }
+    if (result == ESP_ERR_TIMEOUT && used) s_console.discard_secret_tail = true;
+    if (result != ESP_OK) memset(buf, 0, capacity);
+    ts_console_printf("\n");
+    return result;
+}
+
+esp_err_t ts_console_read_secret(const char *prompt, char *buf, size_t buf_size, uint32_t timeout_ms)
+{
+    return read_uart_secret(prompt, buf, buf_size, timeout_ms, false);
+}
+
 bool ts_console_local_secret(char *out, size_t capacity)
 {
-    if (s_console.task_handle != xTaskGetCurrentTaskHandle() ||
-        s_console.config.output != TS_CONSOLE_OUTPUT_UART || ts_console_current_context()) return false;
-    /* No command line, echo, persistent history or WebSocket output. */
-    size_t used=0;
-    ts_console_printf("Password: ");
-    while (s_console.running) {
-        unsigned char c;
-        if (console_read_byte(&c,pdMS_TO_TICKS(15000))!=1 || c==3) break;
-        if (c=='\n') {
-            ts_console_printf("\n");
-            if (used>=capacity) return false;
-            out[used]=0;
-            return used!=0;
-        }
-        if (c==127 || c==8) { if (used) --used; }
-        else if (used<capacity) out[used++]=(char)c;
-    }
-    return false;
+    /* Service unlock must also work while maintenance is locked. */
+    return read_uart_secret("Password: ", out, capacity, 15000, true) == ESP_OK;
 }
 
 const char *ts_console_get_raw_cmdline(void)
