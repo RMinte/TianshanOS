@@ -116,6 +116,26 @@ for(const lang of ['zh-CN','en-US']) {
         lang==='zh-CN'?'上传结果：1 项已上传，1 项失败或未确认。':'Uploaded: 1 · Failed or unconfirmed: 1');
     assert(!h.el('upload-modal').classList.contains('hidden'));assert.equal(h.el('upload-list').children[0].children.length,3);
  });
+ test(`${lang}: files v3 volume isolation, path protection, error classification and upload suggestions`,async()=>{
+    const h=await setup(lang);
+    assert.equal(h.run("isManagedAutomationPath('/sdcard/config/automation')"),true);
+    assert.equal(h.run("isManagedAutomationPath('/sdcard/config/automation/state.json')"),true);
+    assert.equal(h.run("isManagedAutomationPath('/sdcard/config/automation-other')"),false);
+    assert.equal(h.run("isProtectedDeleteOrRenamePath('/sdcard/config')"),true);
+    assert.equal(h.run("isProtectedDeleteOrRenamePath('/sdcard/config/net.json')"),false);
+    assert.equal(h.run("isProtectedDeleteOrRenamePath('/spiffs/board.json')"),true);
+    assert.equal(h.run("classifyStorageListError({code:2,rawMessage:'Directory not found'},'/sdcard/images',true)"),'missing');
+    assert.equal(h.run("classifyStorageListError({code:2,rawMessage:'SD card not mounted'},'/sdcard',false)"),'unmounted');
+    assert.equal(h.run("classifyStorageListError({code:3,rawMessage:'Administrator permission required'},'/sdcard/config',true)"),'forbidden');
+    assert.equal(h.run("suggestUploadDestination([{name:'logo.png',size:10}],'/sdcard')?.path"),'/sdcard/images');
+    assert.equal(h.run("suggestUploadDestination([{name:'pixel9x9.fnt',size:10}],'/sdcard')?.path"),'/sdcard/fonts');
+    assert.equal(h.run("suggestUploadDestination([{name:'fan_curve_config_0.json',size:10}],'/sdcard')?.path"),'/sdcard/config');
+    assert.equal(h.run("suggestUploadDestination([{name:'custom.tscfg',size:10}],'/sdcard')"),null);
+    assert.equal(h.run("suggestUploadDestination([{name:'logo.png',size:10}],'/sdcard/images')"),null);
+    h.run("currentFilePath='/sdcard/images';api.storageUnmount=async()=>({code:0,data:{status:'unmounted'}});refreshFilesPage=async()=>{};");
+    await h.run('unmountSdCard()');
+    assert.equal(h.run('currentFilePath'),'/sdcard/images');
+ });
  test(`${lang}: SSH actual event handler honors terminal states and diagnoses conflicts`,async()=>{
     const h=await setup(lang);for(const id of ['exec-result','cancel-exec-btn','match-result-panel','match-status-badge','match-final-status'])h.el(id);
     const cases=[['match_failed',0,false,'sshExpectedMissing'],['match_failed',0,true,'sshFailureOutput'],['timeout',0,false,'sshTimeout'],['cancelled',0,false,'sshCancelled'],['unknown',0,false,'sshUnknown'],['success',7,false,'sshUnknown'],['match_success',7,false,'sshSuccess'],['success',0,false,'sshSuccess']];

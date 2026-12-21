@@ -274,15 +274,19 @@ for (const language of ['zh-CN','en-US']) {
   const {page,context}=await pageFor(language);try{
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    const r=await page.evaluate(async()=>{
-    closeLoginModal();api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});await loadFilesPage();
-    let release;api.storageList=()=>new Promise(r=>release=r);const old=loadDirectory('/spiffs/old');
-    api.storageList=async()=>({code:0,data:{entries:[{name:'latest.txt',type:'file',size:1}]}});await loadDirectory('/spiffs/new');
+    closeLoginModal();api.token='fixture';api.level='admin';
+    api.storageStatus=async()=>({code:0,data:{sd:{mounted:true},spiffs:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});await loadFilesPage();
+    let release;api.storageList=()=>new Promise(r=>release=r);const old=loadDirectory('/sdcard/old');
+    api.storageList=async()=>({code:0,data:{entries:[{name:'latest.txt',type:'file',size:1}]}});await loadDirectory('/sdcard/new');
     release({code:0,data:{entries:[{name:'obsolete.txt',type:'file',size:1}]}});await old;
     const first=document.getElementById('file-list').textContent;
-    api.storageList=()=>new Promise(r=>release=r);const oldFailure=loadDirectory('/spiffs/new');
-    api.storageList=async()=>({code:0,data:{entries:[{name:'newest.txt',type:'file',size:1}]}});await loadDirectory('/spiffs/new');release({code:7,error:'old error'});await oldFailure;
-    return {first,last:document.getElementById('file-list').textContent,path:currentFilePath};
-   });assert(r.first.includes('latest.txt')&&!r.first.includes('obsolete.txt'));assert(r.last.includes('newest.txt')&&!r.last.includes('old error'));assert.equal(r.path,'/spiffs/new');
+    api.storageList=()=>new Promise(r=>release=r);const oldFailure=loadDirectory('/sdcard/new');
+    api.storageList=async()=>({code:0,data:{entries:[{name:'newest.txt',type:'file',size:1}]}});await loadDirectory('/sdcard/new');release({code:7,error:'old error'});await oldFailure;
+    let releaseSpiffs;api.storageList=()=>new Promise(r=>releaseSpiffs=r);const oldSpiffs=loadSpiffsDirectory('/spiffs/old');
+    api.storageList=async()=>({code:0,data:{entries:[{name:'board.json',type:'file',size:12}]}});await loadSpiffsDirectory('/spiffs/new');
+    releaseSpiffs({code:0,data:{entries:[{name:'stale.json',type:'file',size:12}]}});await oldSpiffs;
+    return {first,last:document.getElementById('file-list').textContent,spiffs:document.getElementById('spiffs-file-list').textContent,path:currentFilePath,spiffsPath:spiffsState.path};
+   });assert(r.first.includes('latest.txt')&&!r.first.includes('obsolete.txt'));assert(r.last.includes('newest.txt')&&!r.last.includes('old error'));assert(r.spiffs.includes('board.json')&&!r.spiffs.includes('stale.json'));assert.equal(r.path,'/sdcard/new');assert.equal(r.spiffsPath,'/spiffs/new');
   }finally{await context.close();}
  });
 }
@@ -548,6 +552,7 @@ async function batchFilesPage(language,{hold=false,failSecond=false}={}){
  await f.page.goto(base);await f.page.waitForFunction(()=>i18n.isReady());
  await f.page.evaluate(async({hold,failSecond})=>{
   closeLoginModal();
+  api.token='fixture';api.level='admin';
   window.batchEntries=[{name:'A 中文.txt',type:'file',size:3},{name:'B folder',type:'dir'},{name:'C.txt',type:'file',size:5}];
   window.deleteCalls=[];window.fileListReads=0;
   api.storageStatus=async()=>({code:0,data:{sd:{mounted:true},spiffs:{mounted:true}}});
