@@ -16,6 +16,7 @@
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include <string.h>
+#include <strings.h>
 #include <errno.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -327,7 +328,8 @@ esp_err_t ts_http_send_response(ts_http_request_t *req, int status,
     const char *reason = status == 200 ? "OK" : status == 201 ? "Created" :
         status == 400 ? "Bad Request" : status == 401 ? "Unauthorized" :
         status == 403 ? "Forbidden" : status == 404 ? "Not Found" :
-        status == 405 ? "Method Not Allowed" : status == 408 ? "Request Timeout" :
+        status == 405 ? "Method Not Allowed" : status == 406 ? "Not Acceptable" :
+        status == 408 ? "Request Timeout" :
         status == 409 ? "Conflict" : status == 413 ? "Content Too Large" :
         status == 429 ? "Too Many Requests" : status == 500 ? "Internal Server Error" :
         status == 503 ? "Service Unavailable" : "Response";
@@ -350,26 +352,49 @@ esp_err_t ts_http_send_json(ts_http_request_t *req, int status, const char *json
     return ts_http_send_response(req, status, "application/json", json);
 }
 
-/**
- * @brief 检查客户端是否支持 gzip 编码
- */
-static bool client_accepts_gzip(httpd_req_t *req)
+/* Only the distinction between q=0 and a positive weight matters here. */
+static bool accepts_coding_weight(const char *params)
 {
-    char buf[128];
-    if (httpd_req_get_hdr_value_str(req, "Accept-Encoding", buf, sizeof(buf)) == ESP_OK) {
-        return (strstr(buf, "gzip") != NULL);
+    params += strspn(params, " \t");
+    if (!*params) return true;
+    if (*params++ != ';') return false;
+    params += strspn(params, " \t");
+    if (strncasecmp(params, "q=", 2) != 0) return false;
+
+    const char *q = params + 2;
+    bool positive = *q == '1';
+    if (!positive && *q != '0') return false;
+    q++;
+    if (*q == '.') {
+        q++;
+        size_t digits = strspn(q, positive ? "0" : "0123456789");
+        if (digits > 3) return false;
+        positive = positive || strspn(q, "0") < digits;
+        q += digits;
     }
-    return false;
+    return positive && !q[strspn(q, " \t")];
 }
 
-/**
- * @brief 判断文件是否为可 gzip 压缩的文本资源
- */
-static bool is_compressible(const char *ext)
+/* Match complete coding tokens. An explicit gzip;q=0 overrides a wildcard. */
+static bool client_accepts_gzip(httpd_req_t *req)
 {
-    if (!ext) return false;
-    return (strcmp(ext, ".js") == 0 || strcmp(ext, ".css") == 0 ||
-            strcmp(ext, ".html") == 0 || strcmp(ext, ".json") == 0);
+    char buf[CONFIG_HTTPD_MAX_REQ_HDR_LEN + 1];
+    if (httpd_req_get_hdr_value_str(req, "Accept-Encoding", buf, sizeof(buf)) != ESP_OK)
+        return false;
+
+    bool wildcard = false;
+    char *next = NULL;
+    for (char *item = strtok_r(buf, ",", &next); item; item = strtok_r(NULL, ",", &next)) {
+        item += strspn(item, " \t");
+        size_t len = strcspn(item, " \t;");
+        bool gzip = len == 4 && strncasecmp(item, "gzip", len) == 0;
+        if (!gzip && !(len == 1 && *item == '*')) continue;
+
+        bool allowed = accepts_coding_weight(item + len);
+        if (gzip) return allowed;
+        wildcard = allowed;
+    }
+    return wildcard;
 }
 
 static esp_err_t send_file(ts_http_request_t *req, const char *filepath, bool private_response)
@@ -423,31 +448,33 @@ static esp_err_t send_file(ts_http_request_t *req, const char *filepath, bool pr
     bool use_gzip = false;
     ssize_t size = -1;
 
-    if (!private_response && is_compressible(ext) && client_accepts_gzip(req->req)) {
-        snprintf(gz_path, sizeof(gz_path), "%s.gz", filepath);
-        size = ts_storage_size(gz_path);
-        if (size >= 0) {
-            actual_filepath = gz_path;
+    if (!private_response) {
+        int n = snprintf(gz_path, sizeof(gz_path), "%s.gz", filepath);
+        if (n > 0 && (size_t)n < sizeof(gz_path)) size = ts_storage_size(gz_path);
+    }
+    if (size >= 0) {
+        if (httpd_resp_set_hdr(req->req, "Vary", "Accept-Encoding") != ESP_OK) return ESP_FAIL;
+        if (client_accepts_gzip(req->req)) {
             use_gzip = true;
+            actual_filepath = gz_path;
+        } else {
+            /* Older images also contain the uncompressed file. */
+            size = ts_storage_size(filepath);
+            if (size < 0) return ts_http_send_error(req, 406, "This asset requires Accept-Encoding: gzip");
+        }
+    } else {
+        size = ts_storage_size(filepath);
+        if (size < 0) {
+            /* Private headers borrow disposition until the error is sent. */
+            if (private_response) return ts_http_send_error(req, 404, "File not found");
+            return ESP_ERR_NOT_FOUND;
         }
     }
 
-    if (size < 0) {
-        size = ts_storage_size(filepath);
-        if (size < 0) {
-            return ts_http_send_error(req, 404, "File not found");
-        }
-    }
-    
-    /* ===== 设置响应头 ===== */
-    esp_err_t type_result = httpd_resp_set_type(req->req, content_type);
-    if (private_response && type_result != ESP_OK) return type_result;
-    
-    if (use_gzip) {
-        httpd_resp_set_hdr(req->req, "Content-Encoding", "gzip");
-        httpd_resp_set_hdr(req->req, "Vary", "Accept-Encoding");
-    }
-    
+    if (httpd_resp_set_type(req->req, content_type) != ESP_OK) return ESP_FAIL;
+    if (use_gzip && httpd_resp_set_hdr(req->req, "Content-Encoding", "gzip") != ESP_OK)
+        return ESP_FAIL;
+
     /* index.html 不缓存（确保 OTA 后拿到新版本），其他静态资源长期缓存。
      * JS/CSS/字体等通过 index.html 中的 ?v= 版本参数实现缓存失效。
      */
@@ -517,9 +544,15 @@ static esp_err_t send_file(ts_http_request_t *req, const char *filepath, bool pr
     return ret;
 }
 
-esp_err_t ts_http_send_file(ts_http_request_t *req, const char *filepath)
+esp_err_t ts_http_try_send_file(ts_http_request_t *req, const char *filepath)
 {
     return send_file(req, filepath, false);
+}
+
+esp_err_t ts_http_send_file(ts_http_request_t *req, const char *filepath)
+{
+    esp_err_t ret = ts_http_try_send_file(req, filepath);
+    return ret == ESP_ERR_NOT_FOUND ? ts_http_send_error(req, 404, "File not found") : ret;
 }
 
 esp_err_t ts_http_send_private_file(ts_http_request_t *req, const char *filepath)

@@ -7,9 +7,9 @@
 #include "ts_web_security.h"
 #include "ts_maintenance.h"
 #include "ts_http_server.h"
-#include "ts_storage.h"
 #include "ts_log.h"
 #include "ts_security.h"
+#include <stdio.h>
 #include <string.h>
 
 #define TAG "ts_webui"
@@ -22,49 +22,34 @@ static bool s_running = false;
 
 static esp_err_t static_file_handler(ts_http_request_t *req, void *user_data)
 {
-    char uri_buf[96];
-    const char *query = strchr(req->uri, '?');
-    size_t uri_len = query ? (size_t)(query - req->uri) : strlen(req->uri);
-    if (uri_len >= sizeof(uri_buf)) {
-        uri_len = sizeof(uri_buf) - 1;
-    }
-    memcpy(uri_buf, req->uri, uri_len);
-    uri_buf[uri_len] = '\0';
-
-    const char *uri = uri_buf;
+    const char *uri = req->uri;
+    size_t len = strcspn(uri, "?");
     char filepath[128];
-    
 #ifdef CONFIG_TS_WEBUI_STATIC_PATH
     const char *static_path = CONFIG_TS_WEBUI_STATIC_PATH;
 #else
     const char *static_path = "/www";
 #endif
-    
-    // Default to index.html
-    if (strcmp(uri, "/") == 0) {
-        uri = "/index.html";
+
+    if (strlen(static_path) + len + sizeof(".html") > sizeof(filepath))
+        return ts_http_send_error(req, 404, "Not Found");
+
+    if (len > 1) {
+        snprintf(filepath, sizeof(filepath), "%s%.*s", static_path, (int)len, uri);
+        esp_err_t ret = ts_http_try_send_file(req, filepath);
+        if (ret != ESP_ERR_NOT_FOUND) return ret;
+
+        /* Missing assets must not silently load the SPA HTML as JS or CSS. */
+        const char *name = strrchr(filepath, '/');
+        if (name && strchr(name, '.')) return ts_http_send_error(req, 404, "Not Found");
+
+        strcat(filepath, ".html");
+        ret = ts_http_try_send_file(req, filepath);
+        if (ret != ESP_ERR_NOT_FOUND) return ret;
     }
-    
-    snprintf(filepath, sizeof(filepath), "%s%s", static_path, uri);
-    
-    // Check if file exists
-    if (ts_storage_exists(filepath)) {
-        return ts_http_send_file(req, filepath);
-    }
-    
-    // Try with .html extension
-    snprintf(filepath, sizeof(filepath), "%s%s.html", static_path, uri);
-    if (ts_storage_exists(filepath)) {
-        return ts_http_send_file(req, filepath);
-    }
-    
-    // SPA fallback: serve index.html for all non-file routes
+
     snprintf(filepath, sizeof(filepath), "%s/index.html", static_path);
-    if (ts_storage_exists(filepath)) {
-        return ts_http_send_file(req, filepath);
-    }
-    
-    return ts_http_send_error(req, 404, "Not Found");
+    return ts_http_send_file(req, filepath);
 }
 
 esp_err_t ts_webui_init(void)
