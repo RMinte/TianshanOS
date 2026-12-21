@@ -23563,8 +23563,7 @@ window.triggerQuickAction = triggerQuickAction;
             tmEl.innerHTML = '<span class="q">RMinte</span> and the <span class="q">RMinte</span> logo are trademarks or registered trademarks of <span class="q">RMinte</span> and/or its affiliates.';
         }
         document.getElementById('login-foot-copy').innerHTML = copyEl.innerHTML;
-        document.getElementById('login-foot-tm').innerHTML = lang.startsWith('zh') ? tmEl.innerHTML :
-            '<span class="q">RMinte</span> and related marks are trademarks or registered trademarks of RMinte AI and its affiliates.';
+        document.getElementById('login-foot-tm').innerHTML = tmEl.innerHTML;
     }
 
     initSvgRefraction();
