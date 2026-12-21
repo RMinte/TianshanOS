@@ -32,6 +32,15 @@ static void maintenance_action_cases(void)
         assert(!pin_configs && !pin_writes);
         ts_api_result_free(&api);cJSON_Delete(params);
     }
+    const int invalid[]={-1,22,23,24,25,GPIO_NUM_MAX,63,64,255};
+    for (unsigned n=0;n<sizeof(invalid)/sizeof(invalid[0]);++n) {
+        assert(ts_gpio_drive_output(invalid[n],1,true)==ESP_ERR_INVALID_ARG);
+        assert(ts_gpio_drive_output(invalid[n],0,false)==ESP_ERR_INVALID_ARG);
+    }
+    ts_auto_action_gpio_t legacy={.pin=255,.pulse_ms=10};
+    ts_action_result_t rejected={0};
+    assert(ts_action_exec_gpio(&legacy,&rejected)==ESP_ERR_INVALID_ARG);
+    assert(rejected.status==TS_ACTION_STATUS_FAILED && !pin_configs && !pin_writes);
     assert(ts_gpio_drive_output(8,0,false)==ESP_ERR_NOT_ALLOWED);
     assert(ts_gpio_drive_output(48,1,true)==ESP_ERR_NOT_ALLOWED);
     assert(!pin_configs && !pin_writes);

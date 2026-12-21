@@ -246,6 +246,16 @@ static esp_err_t execute_bound_ref(const ts_auto_action_t *action,ts_action_resu
 esp_err_t ts_action_exec_led(const ts_auto_action_led_t *action,ts_action_result_t *result){(void)action;return executed(result);}
 typedef struct {uint64_t pin_bit_mask;int mode,pull_up_en,pull_down_en,intr_type;} gpio_config_t;
 enum {GPIO_MODE_OUTPUT=1,GPIO_PULLUP_DISABLE=0,GPIO_PULLDOWN_DISABLE=0,GPIO_INTR_DISABLE=0};
+/* ESP32-S3 skips 22..25. Like IDF, the output mask requires a bounded shift. */
+typedef int gpio_num_t;
+enum { GPIO_NUM_MAX=49 };
+static bool valid_output_gpio(gpio_num_t pin)
+{
+    assert(pin>=0 && pin<GPIO_NUM_MAX);
+    const uint64_t valid=((1ULL<<GPIO_NUM_MAX)-1) & ~(0xfULL<<22);
+    return ((1ULL<<pin)&valid)!=0;
+}
+#define GPIO_IS_VALID_OUTPUT_GPIO(pin) valid_output_gpio(pin)
 static unsigned pin_configs,pin_writes;
 static esp_err_t gpio_config(const gpio_config_t *config){assert(config->pin_bit_mask);++pin_configs;return ESP_OK;}
 static esp_err_t gpio_set_level(int pin,int level){(void)pin;(void)level;++pin_writes;return ESP_OK;}

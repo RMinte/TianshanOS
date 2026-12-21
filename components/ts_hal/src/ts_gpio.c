@@ -295,6 +295,9 @@ ts_gpio_handle_t ts_gpio_create_raw(int gpio_num, const char *owner)
  * the USB mux) operate via ts_gpio_set_level after checking the target. */
 esp_err_t ts_gpio_drive_output(int pin, int level, bool configure)
 {
+    // The IDF output mask itself shifts by pin, so check both bounds first.
+    if (pin < 0 || pin >= GPIO_NUM_MAX || !GPIO_IS_VALID_OUTPUT_GPIO((gpio_num_t)pin))
+        return ESP_ERR_INVALID_ARG;
     if (ts_rm01_usb_selector(pin)) return ESP_ERR_NOT_ALLOWED;
     esp_err_t ret = gpio_set_level(pin, level);
     if (ret != ESP_OK || !configure) return ret;
