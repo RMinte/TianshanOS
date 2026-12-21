@@ -1,5 +1,5 @@
 /**
- * TianShanOS WebUI - English Language Pack
+ * TianshanOS WebUI - English Language Pack
  */
 if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
     activation: {

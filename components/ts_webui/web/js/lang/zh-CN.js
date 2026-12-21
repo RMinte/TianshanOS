@@ -1,5 +1,5 @@
 /**
- * TianShanOS WebUI - 简体中文语言包
+ * TianshanOS WebUI - 简体中文语言包
  */
 if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     activation: {

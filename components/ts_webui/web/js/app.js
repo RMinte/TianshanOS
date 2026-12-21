@@ -980,7 +980,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function setupWebSocket() {
-    ws = new TianShanWS(
+    ws = new TianshanWS(
         (msg) => handleEvent(msg),
         () => { renderWsStatus(true); subscriptionManager?.restore(); },
         () => { resetCpuSmoother(); renderWsStatus(false); }
