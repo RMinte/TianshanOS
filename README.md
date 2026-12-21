@@ -2,7 +2,7 @@
 
 # TianshanOS · 天山OS
 
-**RM-01 的开源带外管理系统**
+**RM-01 的源码公开带外管理系统**
 
 推理计算机无响应，SSH 也连不上？只要 RM-01 的管理控制器仍有供电、管理网络仍可达，你就能打开浏览器查看电源状态，必要时从控制台或 API 执行硬件复位。平时，同一套系统也让你查看温度和功耗、管理风扇，并按自己的规则自动执行操作。
 
@@ -61,4 +61,6 @@ idf.py -B build/local build
 
 ## 许可证
 
-TianshanOS 采用 [GPL-3.0 许可证](LICENSE)。
+TianshanOS 采用 [PolyForm Noncommercial License 1.0.0](LICENSE) 许可证，并附带 [RMinte 硬件与安全审计补充授权](NOTICE)。
+
+源码公开仅用于安全审计与非商业用途。合法拥有或运营正版 RMinte 硬件（含 RM-01）的个人或企业客户，可在该正版硬件上（含商业与生产环境）进行审计、编译、修改与运行。未经 [RMinte](https://www.rminte.com/) 另行书面商业授权，禁止在非 RMinte 硬件上用于任何商业使用、分发或集成。

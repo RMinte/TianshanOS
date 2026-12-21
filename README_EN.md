@@ -2,7 +2,7 @@
 
 # TianshanOS
 
-**Open-source out-of-band management for RM-01**
+**Source-available out-of-band management for RM-01**
 
 If the Inference Computer freezes and SSH stops responding, you can still check its power status in your browser as long as the RM-01 management controller has power and is reachable. If you need a hardware reset, use the serial console or the API. Day to day, the same system lets you monitor temperature and power draw, manage cooling, and automate routine tasks.
 
@@ -63,4 +63,6 @@ idf.py -B build/local build
 
 ## License
 
-TianshanOS is licensed under [GPL-3.0](LICENSE).
+TianshanOS is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE), supplemented by the [RMinte Hardware & Security Audit Additional Grant](NOTICE).
+
+Source code is published for security auditing and noncommercial use. Individuals and organizations (including commercial entities) that legitimately own or operate genuine RMinte hardware (including RM-01) may audit, build, modify, and run TianshanOS on that hardware, including in commercial or production environments. Commercial use, distribution, or integration outside genuine RMinte hardware requires a separate written commercial license from [RMinte](https://www.rminte.com/).
