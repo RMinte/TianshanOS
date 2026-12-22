@@ -47,8 +47,13 @@ class Router {
         return { allowed: true };
     }
     
+    canNavigate() {
+        return this.appReady && window.i18n?.isReady() &&
+            document.documentElement.dataset.auth === 'authenticated';
+    }
+
     start() {
-        if (this.startupStarted || !this.appReady || !window.i18n?.isReady()) return;
+        if (this.startupStarted || !this.canNavigate()) return;
         this.startupStarted = true;
         const pending = this.navigate();
         const navigation = this.navigation;
@@ -57,14 +62,8 @@ class Router {
         });
     }
 
-    async navigate(path = null) {
-        if (path && (window.location.hash.slice(1) || '/') !== path) {
-            window.location.hash = path;
-            return false;
-        }
-        if (!this.appReady || !window.i18n?.isReady()) return false;
-        const hash = window.location.hash.slice(1) || '/';
-        const routePath = hash.split('?')[0] || '/';
+    // The empty shell owns resources too, even before a page is selected.
+    beginNavigation() {
         // Dispose synchronously before the next loader starts. A late loader never
         // runs global cleanup and cannot dispose resources belonging to its successor.
         this.navigation?.dispose();
@@ -88,12 +87,23 @@ class Router {
             if (typeof stopNetworkLpmuAccessPolling === 'function') stopNetworkLpmuAccessPolling();
             if (typeof destroyWebTerminal === 'function') destroyWebTerminal();
         });
+        return navigation;
+    }
+
+    async navigate(path = null) {
+        if (path && (window.location.hash.slice(1) || '/') !== path) {
+            window.location.hash = path;
+            return false;
+        }
+        if (!this.canNavigate()) return false;
+        const hash = window.location.hash.slice(1) || '/';
+        const routePath = hash.split('?')[0] || '/';
+        const navigation = this.beginNavigation();
         // 检查访问权限
         const access = this.checkAccess(routePath);
         if (!access.allowed) {
             if (access.reason === 'not_logged_in') {
-                // 未登录，显示登录框
-                showLoginModal();
+                showLoginModal({expired: true});
                 return;
             }
             if (access.reason === 'root_required') {

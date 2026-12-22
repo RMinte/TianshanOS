@@ -69,8 +69,7 @@ async function sessionPage(language) {
 }
 async function formLogin(page,username) {
  await page.evaluate(()=>showLoginModal());
- await page.waitForTimeout(150); // showLoginModal focuses the username after 100ms.
- assert.equal(await page.locator('#username').evaluate(input=>document.activeElement===input),true);
+ assert.equal(await page.evaluate(()=>document.activeElement.id),'password');
  await page.locator('#username').fill(username);await page.locator('#password').fill('local-test-password');
  await page.locator('#login-form button[type="submit"]').click();
  try {await page.waitForFunction(username=>api.username===username&&document.getElementById('login-modal').classList.contains('hidden'),username);}
@@ -504,6 +503,8 @@ for(const language of ['zh-CN','en-US']) {
    const result=await page.evaluate(async()=>{
     closeLoginModal();
     api.call=async(name,params)=>name==='auth.login'?{code:0,data:{token:params.username+'-token',username:params.username,level:params.username,expires_in:3600}}:{code:0,data:{}};
+    const initiallyOffline=!ws.ws&&!ws.shouldReconnect&&__sockets.length===0;
+    await api.login('root','fixture');
     const old=ws.ws,events=[];window.addEventListener('authChanged',()=>events.push(api.token));
     const set=window.setTimeout,clear=window.clearTimeout;let staleReconnect,clearedReconnect=false;
     window.setTimeout=(fn,delay,...args)=>{if(delay===1000){staleReconnect=fn;return 271828;}return set(fn,delay,...args);};
@@ -525,13 +526,12 @@ for(const language of ['zh-CN','en-US']) {
     root.message({type:'auth_ok'});const prepared=await ws.prepareOutputIdentity();
     root.message({type:'auth_error',reason:'session_expired'});
     const expired=api.token===null&&ws.ws!==root;
-    const anonymous=ws.ws;anonymous.open();anonymous.message({type:'auth_error',message:'Unauthorized'});
-    const publicOnly=anonymous.sent[0].type==='auth'&&anonymous.sent[0].token===null&&anonymous.sent[1].type==='subscribe'&&!ws.authenticated&&api.token===null;
-    term.destroy();const count=__sockets.length;api.clearAuth();const destroyedListenerRemoved=__sockets.length===count+1;
-    return {order,restored,oldIgnored,firstTerminal,ssh,terminalIgnored,prepared,expired,publicOnly,destroyedListenerRemoved,events};
+    const offline=ws.ws===null&&!ws.authenticated&&!ws.shouldReconnect&&root.readyState===WebSocket.CLOSED;
+    term.destroy();const count=__sockets.length;api.clearAuth();const destroyedListenerRemoved=__sockets.length===count;
+    return {order,restored,oldIgnored,firstTerminal,ssh,terminalIgnored,prepared,expired,initiallyOffline,offline,destroyedListenerRemoved,events};
    });
    assert.equal(result.order[0],'auth');assert.equal(result.order[1],'subscribe');assert.deepEqual(result.restored.params,{interval:2345});
-   assert(result.oldIgnored&&result.terminalIgnored&&result.prepared&&result.expired&&result.publicOnly&&result.destroyedListenerRemoved);
+   assert(result.oldIgnored&&result.terminalIgnored&&result.prepared&&result.expired&&result.initiallyOffline&&result.offline&&result.destroyedListenerRemoved);
    assert.equal(result.firstTerminal.token,'admin-token');assert.equal(result.ssh.token,'root-token');assert.deepEqual(errors,[]);
   }finally{await context.close();}
  });
@@ -603,7 +603,7 @@ for(const language of ['zh-CN','en-US']) {
  }
 }
 
-for(const language of ['zh-CN','en-US'])test(`A02: no-auth server ACK keeps real logged-out UI output connected ${language}`,async()=>{
+for(const language of ['zh-CN','en-US'])test(`A02: logout disposes commands and ignores late socket events ${language}`,async()=>{
  const {page,context,errors}=await pageFor(language);const submissions=[];try{
   const version='00000000000000000000000000000001';
   await page.route('**/api/**',async route=>{
@@ -626,22 +626,19 @@ for(const language of ['zh-CN','en-US'])test(`A02: no-auth server ACK keeps real
    form.requestSubmit();
   });
   await page.waitForFunction(()=>api.token==='root-token'&&document.getElementById('login-modal').classList.contains('hidden'));
-  await page.evaluate(()=>{ws.ws.open();ws.ws.message({type:'auth_ok'});location.hash='/commands';});
+  await page.evaluate(()=>{window.oldTransport=ws.ws;ws.ws.open();ws.ws.message({type:'auth_ok'});location.hash='/commands';});
   await page.locator('.page-commands .host-card').click();await page.locator('.page-commands .btn-exec').waitFor({state:'visible'});
   await page.locator('#login-btn').click();await page.waitForFunction(()=>api.token===null&&!document.getElementById('login-modal').classList.contains('hidden'));
-  await page.locator('#login-form button[type="button"]').click();
-  const ack=await page.evaluate(()=>{
-   ws.ws.open();const before=ws.authenticated,sent=ws.ws.sent;
-   ws.ws.message({type:'auth_ok'});
-   return {before,after:ws.authenticated,sent,token:api.token,retainedCommands:!!document.querySelector('.page-commands'),routeDenied:!router.checkAccess('/commands').allowed};
+  await page.locator('#toggle-pw').click();
+  const state=await page.evaluate(()=>{
+   oldTransport.message({type:'auth_ok'});
+   document.dispatchEvent(new Event('visibilitychange'));
+   return {online:!!ws.ws || ws.authenticated || ws.shouldReconnect, closed:oldTransport.readyState===WebSocket.CLOSED,
+    commands:!!document.querySelector('.page-commands'),allowed:router.checkAccess('/commands').allowed,
+    route:location.hash,gate:document.documentElement.dataset.auth,visible:!!document.querySelector('#app').offsetWidth};
   });
-  assert(!ack.before&&ack.after&&ack.retainedCommands&&ack.routeDenied);assert.equal(ack.token,null);
-  assert.equal(ack.sent[0].type,'auth');assert.equal(ack.sent[0].token,null);assert.equal(ack.sent[1].type,'subscribe');
-  await page.locator('.page-commands .btn-exec').click();await page.waitForFunction(()=>currentExecSessionId===25);
-  await page.evaluate(()=>ws.ws.message({type:'ssh_exec_output',session_id:25,data:'VALUE_FROM_SERVER\n'}));
-  const output=await page.locator('#exec-result').innerText();assert.match(output,/VALUE_FROM_SERVER/);assert.doesNotMatch(output,/实时输出尚未连接|Live output is unavailable/);
-  assert.equal(submissions.length,1);assert.equal(submissions[0].authorization,null);assert.deepEqual(errors,[]);
-  if(process.env.TS_TEST_EVIDENCE_DIR)await page.screenshot({path:path.join(process.env.TS_TEST_EVIDENCE_DIR,`a02-noauth-${language}-output-connected.png`)});
+  assert.deepEqual(state,{online:false,closed:true,commands:false,allowed:false,route:'#/',gate:'locked',visible:false});
+  assert.deepEqual(submissions,[]);assert.deepEqual(errors,[]);
  }finally{await context.close();}
 });
 
