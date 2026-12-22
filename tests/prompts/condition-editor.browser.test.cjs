@@ -113,6 +113,22 @@ for(const kind of ['trigger','action'])test(`${kind}: missing variable cannot si
   assert.equal(await f.page.locator('#add-rule-modal').count(),1);
  }finally{await f.context.close();}
 });
+test('editing the operator or step delay preserves omitted condition values and other options',async()=>{
+ const original=rule();
+ original.conditions=[{variable:'ready',operator:'eq'}];
+ original.actions=[{type:'cli',command:'help',delay_ms:1,repeat_count:0,condition:{variable:'ready'}}];
+ const f=await fixture(original);
+ try{
+  for(const selector of ['.cond-value','.action-condition-value'])
+   assert.equal(await f.page.locator(selector).inputValue(),'null');
+  await f.page.selectOption('.cond-operator','ne');
+  await f.page.fill('.action-delay','7');
+  await f.page.evaluate(()=>submitAddRule('fixture-rule'));
+  assert.deepEqual(f.writes[0].conditions,[{variable:'ready',operator:'ne'}]);
+  assert.deepEqual(f.writes[0].actions,[{...original.actions[0],delay_ms:7}]);
+ }finally{await f.context.close();}
+});
+
 test('manual-only preserves dormant trigger conditions',async()=>{
  const r=rule('0',4);r.manual_trigger=true;r.allow_manual_trigger=true;const f=await fixture(r);
  try{

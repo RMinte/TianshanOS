@@ -22541,18 +22541,25 @@ function fillConditionEditor(row, kind, condition = null) {
     fields.operator.value = operator;
     fields.variable.value = condition?.variable ?? '';
     fields.variableButton.textContent = fields.variable.value || t('automation.selectVariable');
-    fields.value.value = condition ? JSON.stringify(condition.value) : '';
+    fields.value.defaultValue = condition ? JSON.stringify(condition.value ?? null) : '';
     for (const key of ['variableButton', 'operator', 'value']) fields[key].id = row.id + '-' + key;
 }
 function readConditionEditor(row, kind) {
     const fields = conditionEditorFields(row, kind);
     const fail = (field, key, params) => { fieldError(fields[field].id, t('conditionEditor.' + key, params)); return null; };
+    const original = row._originalCondition;
+    const condition = structuredClone(original ?? {});
     const variable = fields.variable.value;
-    if (!variable.trim()) return fail('variableButton', 'variableRequired');
-    if (variable.includes('\0') || new TextEncoder().encode(variable).length >= 64)
-        return fail('variableButton', 'variableInvalid');
+    if (variable !== original?.variable) {
+        if (!variable.trim()) return fail('variableButton', 'variableRequired');
+        if (variable.includes('\0') || new TextEncoder().encode(variable).length >= 64)
+            return fail('variableButton', 'variableInvalid');
+        condition.variable = variable;
+    }
     const operator = fields.operator.value;
     if (!CONDITION_OPERATORS.includes(operator)) return fail('operator', 'unsupportedOperator', {operator});
+    if (!original || operator !== (original.operator ?? 'eq')) condition.operator = operator;
+    if (original && fields.value.value === fields.value.defaultValue) return condition;
     const raw = fields.value.value.trim();
     let value;
     try { value = JSON.parse(raw); } catch (_) { value = raw; }
@@ -22567,13 +22574,12 @@ function readConditionEditor(row, kind) {
         if (new TextEncoder().encode(value).length >= 64) return fail('value', 'stringTooLong');
         valueType = 4;
     } else return fail('value', 'scalarRequired');
-    const original = row._originalCondition;
     if (original && Object.is(value, original.value) && original.value_type !== undefined) {
         if (original.value_type !== valueType && !(original.value_type === 3 && typeof value === 'number'))
             return fail('value', 'typeInvalid');
         valueType = original.value_type;
     }
-    return {variable, operator, value, value_type: valueType};
+    return {...condition, value, value_type:valueType};
 }
 
 /** 添加条件行；接收完整条件 {variable, operator, value, value_type}。 */
@@ -22667,10 +22673,10 @@ const ledEffects = {
     touch: ['pulse','color_cycle','heartbeat']
 };
 const stepLabel = shortcutText;
+const webhookMethods = ['POST','GET','PUT'];
 function stepField(key, value, options = {}) {
     const {label = stepLabel(key), choices, min, max, required, kind, bytes, placeholder} = options;
     const attr = `class="field sm" data-step="${key}" aria-label="${escapeHtml(label)}"${required ? ' required' : ''}${bytes ? ' data-bytes="'+bytes+'"' : ''}`;
-    const text = escapeHtml(String(value ?? ''));
     let control;
     if (choices) {
         control = `<select ${attr}>${choices.map(choice => {
@@ -22680,9 +22686,9 @@ function stepField(key, value, options = {}) {
     } else if (kind === 'check') {
         control = `<input type="checkbox" class="switch" role="switch" data-step="${key}" ${value ? 'checked' : ''}>`;
     } else if (kind === 'area') {
-        control = `<textarea ${attr} rows="3">${text}</textarea>`;
+        control = `<textarea ${attr} rows="3"></textarea>`;
     } else {
-        control = `<input ${attr} type="${min !== undefined ? 'number' : kind || 'text'}" value="${text}"
+        control = `<input ${attr} type="${min !== undefined ? 'number' : kind || 'text'}" value="${escapeHtml(String(value ?? ''))}"
             ${min !== undefined ? `min="${min}" max="${max}"` : ''} placeholder="${escapeHtml(placeholder || '')}">`;
     }
     return `<label class="sc-field${kind === 'area' ? ' sc-wide' : ''}">${escapeHtml(label)}${control}</label>`;
@@ -22860,7 +22866,7 @@ function stepFields(a) {
         const presets = [['powerOn','device --power on --target agx --agx'],['reset','device --reset --target agx --agx'],['fan','fan --set --id 0 --speed 80']];
         return f('command',a.command,{required:true,kind:'area',bytes:95}) +
             `<div class="acts wrap sc-wide">${presets.map(([k,cmd])=>`<button type="button" class="btn sm" data-preset="${cmd}">${stepLabel(k)}</button>`).join('')}</div>` +
-            f('var_name',a.var_name,{bytes:53}) + f('timeout_ms',a.timeout_ms ?? 5000,{min:0,max:4294967295}) +
+            f('var_name',a.var_name,{bytes:53}) + f('timeout_ms',a.timeout_ms,{min:0,max:4294967295}) +
             `<small class="t-note sc-wide">${stepLabel('cliHint')}</small>`;
     }
     if (a.type === 'ssh_cmd_ref' || a.type === 'set_var') {
@@ -22869,24 +22875,23 @@ function stepFields(a) {
             (ssh ? '' : f('value',typeof a.value === 'string' ? a.value : JSON.stringify(a.value),{required:true})) +
             '<div class="sc-preview t-note sc-wide"></div>';
     }
-    if (a.type === 'log') return f('level',a.level ?? 3,{choices:[[1,'ERROR'],[2,'WARN'],[3,'INFO'],[4,'DEBUG']]}) +
+    if (a.type === 'log') return f('level',[1,2,3,4].includes(a.level) ? a.level : 3,{choices:[[1,'ERROR'],[2,'WARN'],[3,'INFO'],[4,'DEBUG']]}) +
         f('message',a.message,{kind:'area',bytes:47,required:true});
     return f('url',a.url,{required:true,bytes:95,kind:'url'}) +
-        f('method',a.method || 'POST',{choices:['POST','GET','PUT']}) + f('body_template',a.body_template,{kind:'area',bytes:63});
+        f('method',a.method.toUpperCase(),{choices:webhookMethods}) + f('body_template',a.body_template,{kind:'area',bytes:63});
 }
 
 function wireStepFields(row, a) {
     const panel = row.querySelector('.sc-fields');
     panel.innerHTML = stepFields(a);
+    for (const el of panel.querySelectorAll('textarea[data-step]')) el.value = a[el.dataset.step] ?? '';
     if (['ssh_cmd_ref','set_var'].includes(a.type)) loadStepChoices(row,a);
     panel.querySelectorAll('[data-preset]').forEach(button => button.onclick = () => {
-        panel.querySelector('[data-step="command"]').value = button.dataset.preset;
-        row._edited = true;
+        const command = panel.querySelector('[data-step="command"]');
+        command.value = button.dataset.preset;
+        command.dispatchEvent(new Event('input', {bubbles:true}));
     });
-    if (a.type !== 'led') {
-        panel.oninput = panel.onchange = () => row._edited = true;
-        return;
-    }
+    if (a.type !== 'led') return;
 
     const control = key => panel.querySelector(`[data-step="${key}"]`);
     const device = control('device'), mode = control('ctrl_type'), effect = control('effect');
@@ -22920,41 +22925,63 @@ function wireStepFields(row, a) {
         }
         effect.replaceChildren(...options);
         effect.setCustomValidity(supported ? '' : t('failure.reasons.led_effect_not_found.hint'));
+        effect.dataset.dirty = 'true';
         effect.dispatchEvent(new Event('change'));
     }
     updateControls();
-    panel.oninput = () => { row._edited = true; updateControls(); };
+    panel.oninput = updateControls;
     panel.onchange = event => {
-        row._edited = true;
         const key = event.target.dataset.step;
         if (key === 'device' && !matrixOnly) { changeDevice(); return; }
         if (key === 'effect') effect.setCustomValidity('');
+        if (key === 'qr_color_set') control('color').dataset.dirty = 'true';
         if (!['device','ctrl_type','filter'].includes(key)) { updateControls(); return; }
         const next = key === 'filter'
             ? {type:'led',device:device.value,ctrl_type:7,filter:event.target.value}
             : defaultLedForMode(device.value, key === 'device' ? 0 : Number(mode.value));
+        if (key === 'ctrl_type') row._newMode = true;
         wireStepFields(row, next);
         const target = control(key);
+        target.dataset.dirty = 'true';
         requestAnimationFrame(() => {
             if (document.activeElement === document.body) (target.__lgSelect?.btn || target).focus();
         });
     };
 }
 
-function readStepFields(row, action) {
-    const original = row._originalAction;
-    const inputs = row.querySelectorAll('[data-step]');
-    for (const el of inputs) {
-        const key = el.dataset.step;
+function readStepFields(row, action, newMode) {
+    const fields = !row._originalAction || newMode ? '[data-step]' : '[data-step][data-dirty]';
+    const options = row._originalAction ? '[data-option][data-dirty]' : '[data-option]';
+    for (const el of row.querySelectorAll(fields + ',' + options)) {
         if (el.disabled) continue;
+        const key = el.dataset.step || el.dataset.option;
+        if (el.dataset.option && el.type === 'number' && (!el.value || !el.validity.valid)) {
+            fieldError(el,configText('intervalInvalid')); return false;
+        }
         if (!el.validity.valid || (el.required && !el.value.trim())) {
             fieldError(el, el.validationMessage || configText('requiredField')); return false;
         }
         if (el.dataset.bytes && !validBytes(el, Number(el.dataset.bytes))) return false;
-        if (key.startsWith('param-')) {
-            if (el.value !== '') (action.filter_params ||= {})[key.slice(6)] = Number(el.value);
-        } else if (key === 'color') {
+        if (key === 'cmd_id' && !row._selection) {
+            fieldError(el,runtimeText('referenceUnresolved')); return false;
+        }
+        if (key === 'url' && !/^https?:\/\//i.test(el.value)) {
+            fieldError(el,stepLabel('urlHint')); return false;
+        }
+        // A changed LED field owns its aliases. Unrelated fields keep their original representation.
+        if (key === 'filter') delete action.filter_params;
+        if (key === 'image_path') delete action.qr_bg_image;
+        if (key === 'qr_color_set' && !el.checked) {
+            for (const k of ['qr_fg','color','r','g','b']) delete action[k];
+        }
+        if (key === 'color') {
+            delete action.color;
+            delete action.qr_fg;
+            if (action.ctrl_type === 6) action.qr_color_set = true;
             ['r','g','b'].forEach((k,i) => action[k] = parseInt(el.value.slice(i*2+1,i*2+3),16));
+        } else if (key.startsWith('param-')) {
+            if (el.value !== '') (action.filter_params ||= {})[key.slice(6)] = Number(el.value);
+            else delete action.filter_params?.[key.slice(6)];
         } else if (key === 'value') {
             const type = row._selection?.type;
             let value = el.value;
@@ -22975,12 +23002,6 @@ function readStepFields(row, action) {
                 el.type === 'number' || ['ctrl_type','level','qr_ecc'].includes(key) ? Number(el.value) : el.value;
         }
     }
-    if (action.type === 'ssh_cmd_ref' && !row._selection && action.cmd_id !== original?.cmd_id) {
-        fieldError(row.querySelector('[data-step="cmd_id"]'),runtimeText('referenceUnresolved')); return false;
-    }
-    if (action.type === 'webhook' && !/^https?:\/\//i.test(action.url)) {
-        fieldError(row.querySelector('[data-step="url"]'),stepLabel('urlHint')); return false;
-    }
     return true;
 }
 
@@ -22993,16 +23014,28 @@ function numberSteps() {
     });
 }
 
+function newInlineStep(type) {
+    if (type === 'led') return defaultLedForMode('matrix',5);
+    if (type === 'cli') return {type,timeout_ms:5000};
+    if (type === 'log') return {type,level:3};
+    if (type === 'webhook') return {type,method:'POST'};
+    return {type};
+}
+
 function addInlineStep(type, original = null, options = {}) {
     const modal = document.getElementById('add-rule-modal');
-    const a = original || {...(type === 'led' ? defaultLedForMode('matrix',5) : {type}), ...options};
+    const a = original || {...newInlineStep(type), ...options};
     const template = a.template_id && modal._actionTemplates?.find(item => item.id === a.template_id);
     const fields = type === 'led' && original && !a.template_id ? normalizeInlineLedAction(a) : a;
-    const legacy = !!a.template_id || !inlineKinds.includes(type) || !fields;
+    const legacy = !!a.template_id || !inlineKinds.includes(type) || !fields ||
+        (type === 'webhook' && !webhookMethods.includes(a.method?.toUpperCase()));
     const row = document.createElement('section');
     const rowId = actionRowCount++;
     row.className = 'action-row step-block';
     row._originalAction = original;
+    row.oninput = row.onchange = ({target}) => {
+        if (target.dataset.step || target.dataset.option) target.dataset.dirty = 'true';
+    };
     row.dataset.kind = type || '';
     row.dataset.inline = String(!a.template_id);
     row.id = 'action-row-' + rowId;
@@ -23029,13 +23062,13 @@ function addInlineStep(type, original = null, options = {}) {
             </div></div>` : '<div class="sc-fields"></div>'}
         <details class="step-options" ${hasCondition || delayMs || repeatMode !== 'once' ? 'open' : ''}>
         <summary>${stepLabel('options')}</summary>
-        ${legacy || type === 'ssh_cmd_ref' ? '' : `<label class="t-note"><input class="switch step-async" role="switch" type="checkbox" ${a.async ? 'checked' : ''}> ${t('automation.asyncAction')}</label>`}
+        ${legacy || type === 'ssh_cmd_ref' ? '' : `<label class="t-note"><input class="switch step-async" data-option="async" role="switch" type="checkbox" ${a.async ? 'checked' : ''}> ${t('automation.asyncAction')}</label>`}
                 <div class="t-note" style="flex-basis:100%;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
             <label style="display:flex;align-items:center;gap:6px">${t('automation.delay')}
-                <input type="number" class="field sm num action-delay" placeholder="0" value="${delayMs}" min="0" max="65535" style="width:70px">ms
+                <input type="number" class="field sm num action-delay" data-option="delay_ms" placeholder="0" value="${delayMs}" min="0" max="65535" style="width:70px">ms
             </label>
             <label style="display:flex;align-items:center;gap:6px">${t('automationPage.execute')}
-                <select class="field sm action-repeat-mode" onchange="toggleRepeatOptions(${rowId})">
+                <select class="field sm action-repeat-mode" data-option="repeat_mode" onchange="toggleRepeatOptions(${rowId})">
                     <option value="once" ${repeatMode === 'once' ? 'selected' : ''}>${t('automationPage.repeatOnce')}</option>
                     <option value="while_true" ${repeatMode === 'while_true' ? 'selected' : ''}>${t('automationPage.repeatWhileTrue')}</option>
                     <option value="count" ${repeatMode === 'count' ? 'selected' : ''}>${t('automationPage.repeatCount')}</option>
@@ -23043,16 +23076,16 @@ function addInlineStep(type, original = null, options = {}) {
             </label>
             <span class="repeat-options" id="repeat-options-${rowId}" style="display:${showRepeatOptions ? 'flex' : 'none'};gap:12px;align-items:center">
                 <label class="repeat-count-label" style="display:${repeatMode === 'count' ? 'flex' : 'none'};align-items:center;gap:6px">${t('automationPage.repeatTimes')}
-                    <input type="number" class="field sm num action-repeat-count" value="${repeatCount}" min="1" max="255" style="width:60px">
+                    <input type="number" class="field sm num action-repeat-count" data-option="repeat_count" value="${repeatCount}" min="1" max="255" style="width:60px">
                 </label>
                 <label style="display:flex;align-items:center;gap:6px">${t('automationPage.interval')}
-                    <input type="number" class="field sm num action-repeat-interval" value="${repeatIntervalMs}" min="0" max="65535" style="width:80px">ms
+                    <input type="number" class="field sm num action-repeat-interval" data-option="repeat_interval_ms" value="${repeatIntervalMs}" min="0" max="65535" style="width:80px">ms
                 </label>
             </span>
         </div>
         <div class="t-note" style="flex-basis:100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <label style="display:flex;align-items:center;gap:6px">
-                <input type="checkbox" class="switch action-has-condition" role="switch" onchange="toggleActionCondition(${rowId})" ${hasCondition ? 'checked' : ''}>
+                <input type="checkbox" class="switch action-has-condition" role="switch" onchange="toggleActionCondition(${rowId},true)" ${hasCondition ? 'checked' : ''}>
                 ${t('automationPage.execCondition')}
             </label>
             <span class="action-condition-fields" id="action-condition-${rowId}" style="display:${hasCondition ? 'flex' : 'none'};gap:6px;align-items:center">
@@ -23094,8 +23127,6 @@ function addInlineStep(type, original = null, options = {}) {
             replacement.querySelector('.sc-fields input, .sc-fields select, .sc-fields textarea')?.focus();
         });
     }
-    const checks = row.querySelector('.step-options');
-    checks.oninput = checks.onchange = () => row._optionsEdited = true;
     row.querySelector('[data-remove]').onclick = () => {row.remove(); numberSteps();};
     row.querySelectorAll('[data-move]').forEach(b => b.onclick = () => {
         if (b.dataset.move === '-1') row.previousElementSibling?.before(row);
@@ -23116,36 +23147,20 @@ function stepTiming(action) {
 
 function readRuleStep(row) {
     const original = row._originalAction;
-    const editable = !!row.querySelector('.sc-fields');
-    const writeFields = editable && (!original || row._edited);
+    const newMode = original && row._newMode;
+    const a = newMode ? {type:'led', ...stepTiming(original)} :
+        structuredClone(original ?? {type:row.dataset.kind});
+    if (newMode && Object.hasOwn(original,'async')) a.async = original.async;
     const ref = row.querySelector('.action-template-id');
-    // Edited LED parameters come entirely from the visible mode. Other steps keep their saved payload.
-    let a;
-    if (!original) a = {type:row.dataset.kind};
-    else if (writeFields && original.type === 'led') {
-        a = {type:'led', ...stepTiming(original)};
-        if (Object.hasOwn(original,'async')) a.async = original.async;
-    } else a = structuredClone(original);
     if (ref && !ref.disabled && ref.value !== a.template_id) a.template_id = ref.value;
-    if (writeFields && !readStepFields(row,a)) return null;
-    const mode = row.querySelector('.action-repeat-mode');
-    const hasCondition = row.querySelector('.action-has-condition').checked;
-    const condition = hasCondition && readConditionEditor(row,'action');
-    if (hasCondition && !condition) return null;
-    if (mode.value === 'while_true' && !hasCondition) {
-        fieldError(mode,stepLabel('loopHint')); return null;
-    }
-    for (const input of row.querySelectorAll('.step-options input[type=number]')) {
-        if (!input.value || !input.validity.valid) {fieldError(input,configText('intervalInvalid'));return null;}
-    }
-    if (!original || row._optionsEdited) {
-        a.delay_ms = Number(row.querySelector('.action-delay').value);
-        a.repeat_mode = mode.value;
-        a.repeat_count = Number(row.querySelector('.action-repeat-count').value);
-        a.repeat_interval_ms = Number(row.querySelector('.action-repeat-interval').value);
-        if (editable) a.async = a.type === 'ssh_cmd_ref' || row.querySelector('.step-async').checked;
-        if (condition) a.condition = condition;
-        else delete a.condition;
+    if (!readStepFields(row,a,newMode)) return null;
+    if (!original && a.type === 'ssh_cmd_ref') a.async = true;
+    if (row.querySelector('.action-has-condition').checked) {
+        a.condition = readConditionEditor(row,'action');
+        if (!a.condition) return null;
+    } else if (original?.condition) delete a.condition;
+    if (a.repeat_mode === 'while_true' && !a.condition) {
+        fieldError(row.querySelector('.action-repeat-mode'),stepLabel('loopHint')); return null;
     }
     return a;
 }
@@ -23199,7 +23214,7 @@ function toggleRepeatOptions(rowId) {
 /**
  * 切换动作条件配置的显示
  */
-function toggleActionCondition(rowId) {
+function toggleActionCondition(rowId, changed = false) {
     const row = document.getElementById(`action-row-${rowId}`);
     if (!row) return;
     
@@ -23210,8 +23225,9 @@ function toggleActionCondition(rowId) {
     
     const mode = row.querySelector('.action-repeat-mode');
     mode.querySelector('[value="while_true"]').disabled = !checkbox.checked || !row.querySelector('.action-condition-variable').value;
-    if (!checkbox.checked && mode.value === 'while_true' && row._optionsEdited) {
+    if (changed && !checkbox.checked && mode.value === 'while_true') {
         mode.value = 'once';
+        mode.dataset.dirty = 'true';
         toggleRepeatOptions(rowId);
     }
     conditionFields.style.display = checkbox.checked ? 'flex' : 'none';
@@ -23256,7 +23272,6 @@ function handleActionConditionVarSelect(varName) {
     
     if (varBtn) varBtn.textContent = varName;
     if (varInput) varInput.value = varName;
-    row._optionsEdited = true;
     toggleActionCondition(currentConditionRowId);
     
     // 关闭模态框
