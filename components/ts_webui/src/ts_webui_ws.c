@@ -9,6 +9,7 @@
 #include "ts_log.h"
 #include "ts_event.h"
 #include "ts_console.h"
+#include "mbedtls/platform_util.h"
 #ifdef CONFIG_TS_WEBUI_AUTH_REQUIRED
 #include "ts_security.h"
 #endif
@@ -344,6 +345,12 @@ static void handle_ssh_connect(httpd_req_t *req,cJSON *params)
         ssh_request_error(req,"Invalid SSH port");
         return;
     }
+    const cJSON *timeout = cJSON_GetObjectItem(params, "timeout_ms");
+    if (timeout && (!cJSON_IsNumber(timeout) || timeout->valuedouble != timeout->valueint ||
+                    timeout->valueint < 1 || timeout->valueint > 300000)) {
+        ssh_request_error(req, "Invalid SSH timeout");
+        return;
+    }
     ts_ws_peer_t peer=*(ts_ws_peer_t*)req->sess_ctx;
     esp_err_t admission;
     ts_ws_operation_t *op=ts_ws_op_create(TS_WS_OP_SHELL,peer,&admission);
@@ -357,12 +364,12 @@ static void handle_ssh_connect(httpd_req_t *req,cJSON *params)
     const char *error="SSH connection status delivery failed";bool poller=false;
     char *key = NULL;
     size_t key_len = 0;
-    const char *reason = "connect_failed";
+    const char *reason = NULL;  /* Preserve stage-specific startup messages. */
     if(ssh_start_status(ctx,"connecting","Connecting to SSH server...")!=ESP_OK)goto failed;
     ts_ssh_config_t config=TS_SSH_DEFAULT_CONFIG();
     config.host=host->valuestring;config.username=user->valuestring;
     config.port=cJSON_IsNumber(port)?port->valueint:22;
-    config.timeout_ms = 10000;
+    config.timeout_ms = timeout ? timeout->valueint : 10000;
     if (cJSON_IsString(keyid) && keyid->valuestring[0]) {
         if (ts_keystore_load_private_key(keyid->valuestring, &key, &key_len) != ESP_OK || !key || !key_len) {
             reason = "key_unavailable";
@@ -383,7 +390,7 @@ static void handle_ssh_connect(httpd_req_t *req,cJSON *params)
     if(ts_ssh_session_create(&config,&ctx->session)!=ESP_OK)goto failed;
     esp_err_t ret = ts_ssh_connect(ctx->session);
     if (key) {
-        memset(key, 0, key_len);
+        mbedtls_platform_zeroize(key, key_len);
         free(key);
         key = NULL;
     }
@@ -393,6 +400,7 @@ static void handle_ssh_connect(httpd_req_t *req,cJSON *params)
         else if (ret == TS_SSH_ERR_HOST_CHANGED) reason = "host_changed";
         else if (ret == ESP_ERR_TIMEOUT || stage == TS_SSH_FAIL_TIMEOUT) reason = "timeout";
         else if (stage == TS_SSH_FAIL_AUTH) reason = "auth_failed";
+        else reason = "connect_failed";
         error = ts_ssh_get_error(ctx->session);
         goto failed;
     }
@@ -412,7 +420,7 @@ static void handle_ssh_connect(httpd_req_t *req,cJSON *params)
     ts_ws_op_open(op);ts_ws_op_executor_done(op);return;
 failed:
     if (key) {
-        memset(key, 0, key_len);
+        mbedtls_platform_zeroize(key, key_len);
         free(key);
     }
     ssh_close_reason(op,"error",error?error:"SSH connection failed",reason);
@@ -566,7 +574,7 @@ static void terminal_job_task(void *data)
     esp_err_t ret = ts_console_exec_with_context(job->command,&result,&context);
     if (ret == ESP_ERR_INVALID_STATE) { const char busy[]="Console is busy. Retry after the current command ends.\n";terminal_output_cb(busy,sizeof(busy)-1,job); }
     job->code = ret == ESP_OK ? result.code : -1;
-    memset(job->command,0,strlen(job->command));free(job->command);job->command=NULL;
+    mbedtls_platform_zeroize(job->command, strlen(job->command));free(job->command);job->command=NULL;
     ts_ws_op_executor_done(job->op);
     job->finished = true; /* release: all producer access precedes retirement */
     ts_ws_subscriptions_wake();
@@ -799,6 +807,18 @@ static esp_err_t reject_input_frame(httpd_req_t *req, ts_ws_peer_t peer, uint16_
     return ESP_FAIL;
 }
 
+static void delete_input_message(cJSON *msg)
+{
+    /* The parsed strings are independent of the receive buffer. "data"
+     * can be either a local command line or input to an active shell. */
+    const char *fields[] = {"password", "token", "data"};
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
+        char *text = cJSON_GetStringValue(cJSON_GetObjectItem(msg, fields[i]));
+        if (text) mbedtls_platform_zeroize(text, strlen(text));
+    }
+    cJSON_Delete(msg);
+}
+
 static esp_err_t ws_handler(httpd_req_t *req)
 {
     if (req->method == HTTP_GET) {
@@ -860,11 +880,13 @@ static esp_err_t ws_handler(httpd_req_t *req)
     if (!buf) {
         return ESP_ERR_NO_MEM;
     }
+    const size_t input_size = ws_pkt.len;
     ws_pkt.payload = buf;
     
     ret = httpd_ws_recv_frame(req, &ws_pkt, ws_pkt.len);
     if (ret != ESP_OK) {
         cleanup_disconnected_client(peer);
+        mbedtls_platform_zeroize(buf, input_size);
         free(buf);
         return ret;
     }
@@ -872,6 +894,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
     
     // Parse message
     cJSON *msg = ts_api_params_parse_object((char *)buf, ws_pkt.len);
+    mbedtls_platform_zeroize(buf, input_size);
     free(buf);
     if (!msg) {
         const char *error = "{\"type\":\"error\",\"message\":\"Invalid JSON message\"}";
@@ -889,7 +912,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
                 const char *error="{\"type\":\"error\",\"message\":\"Service is stopping\"}";
                 httpd_ws_frame_t frame={.type=HTTPD_WS_TYPE_TEXT,.payload=(uint8_t*)error,.len=strlen(error)};
                 esp_err_t result=httpd_ws_send_frame(req,&frame);
-                cJSON_Delete(msg);
+                delete_input_message(msg);
                 return result;
             }
 
@@ -902,7 +925,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
                 const char *error = "{\"type\":\"auth_error\",\"message\":\"Permission denied\"}";
                 httpd_ws_frame_t frame = {.type=HTTPD_WS_TYPE_TEXT, .payload=(uint8_t *)error, .len=strlen(error)};
                 esp_err_t sent = httpd_ws_send_frame(req, &frame);
-                cJSON_Delete(msg);
+                delete_input_message(msg);
                 return sent;
             }
 
@@ -1166,7 +1189,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
                 }
             }
         }
-        cJSON_Delete(msg);
+        delete_input_message(msg);
     }
     
     return ret;
@@ -1912,7 +1935,7 @@ static void exec_destroy(void *data)
     assert(!params->session && (!params->timer_phase || params->timer_phase==5));
     free((void*)params->config.host);free((void*)params->config.username);
     free(params->command);
-    if(params->password_owned){memset(params->password_owned,0,strlen(params->password_owned));free(params->password_owned);}
+    if(params->password_owned){mbedtls_platform_zeroize(params->password_owned, strlen(params->password_owned));free(params->password_owned);}
     free(params->expect_pattern);free(params->fail_pattern);free(params->extract_pattern);
     free(params->output_buffer);free(params->extracted_value);
     free(params->matching.data);
@@ -2247,7 +2270,7 @@ execution_finished:
 
     /* 清理密钥缓冲区 */
     if (key_buf) {
-        memset(key_buf, 0, key_len);
+        mbedtls_platform_zeroize(key_buf, key_len);
         free(key_buf);
     }
     

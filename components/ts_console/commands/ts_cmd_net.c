@@ -618,10 +618,16 @@ static int cmd_address(int argc, char **argv)
     if (i < argc && !strcmp(argv[i], "show")) ++i;
     if (i == argc) return do_net_status(false);
     if (i + 2 == argc && !strcmp(argv[i], "dev")) ++i;
-    if (i + 1 == argc && (!strcmp(argv[i], "eth") || !strcmp(argv[i], "ethernet") ||
-                         !strcmp(argv[i], "wifi") || !strcmp(argv[i], "wlan") || !strcmp(argv[i], "ap")))
-        return do_net_ip(argv[i], false);
-    ts_console_printf("ip [addr [show]] [dev] [eth|wifi|ap]\nifconfig [eth|wifi|ap]\n");
+    if (i + 1 == argc) {
+        const char *iface = argv[i];
+        if (!strcmp(iface, "eth0")) iface = "eth";
+        if (!strcmp(iface, "wlan0")) iface = "wifi";
+        if (!strcmp(iface, "eth") || !strcmp(iface, "ethernet") ||
+            !strcmp(iface, "wifi") || !strcmp(iface, "wlan") || !strcmp(iface, "ap"))
+            return do_net_ip(iface, false);
+    }
+    ts_console_printf("ip [addr [show]] [dev] [eth|eth0|wifi|wlan0|ap]\n"
+                      "ifconfig [eth|eth0|wifi|wlan0|ap]\n");
     return argc == 2 && !strcmp(argv[1], "--help") ? 0 : 1;
 }
 

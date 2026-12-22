@@ -2467,6 +2467,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         connectionError: 'Connection error',
         notConnected: 'Not connected to the device',
         sshShellRequiresParams: "Specify user@host or both --host and --user.",
+        sshInvalidTimeout: "Enter an SSH connection timeout of 1 to 300 whole seconds.",
         sshInvalidPort: "Enter an SSH port from 1 to 65535.",
         sshHostUnknown: "Unknown host. Verify and trust its fingerprint in Security before retrying. Use hosts to review saved keys.",
         sshHostChanged: "Host key changed. Connection stopped. Review saved keys with hosts and verify the new fingerprint in Security before trusting it.",

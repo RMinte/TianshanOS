@@ -93,6 +93,19 @@ async function checkTerminal(page,frame,language) {
  await focus();await page.keyboard.type('ssh-k');await page.keyboard.press('Tab');
  assert(await page.evaluate(()=>webTerminal.inputBuffer==='ssh-keygen '&&document.activeElement.classList.contains('xterm-helper-textarea')));
  await page.keyboard.press('Control+c');
+ await focus();await page.keyboard.type('fan --set --id 0 --sp');await page.keyboard.press('Tab');
+ assert.equal(await page.evaluate(()=>webTerminal.inputBuffer),'fan --set --id 0 --speed ');
+ await page.keyboard.press('Control+c');
+ for(const extra of ['uname -a','uname -a\n']){
+  await focus();
+  assert(await page.evaluate(extra=>{
+    const clipboardData=new DataTransfer();
+    clipboardData.setData('text/plain','ssh u@h\n'+extra);
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+    return !!webTerminal.pendingSshParams&&!webTerminal.secretBuffer&&!sent.some(m=>m.type==='ssh_connect');
+  },extra));
+  await page.keyboard.press('Control+c');
+ }
  for(const cancel of [true,false]){
   await focus();await page.keyboard.type('ssh u@h');await page.keyboard.press('Enter');
   await page.keyboard.type('test-SECRET');
@@ -117,4 +130,21 @@ async function checkTerminal(page,frame,language) {
   }
   assert(await page.evaluate(()=>!webTerminal.pendingSshParams&&!webTerminal.secretBuffer&&!document.querySelector('.is-secret-input')));
  }
+ // Exercise the SDK-style login order and an independent password paste.
+ await focus();await page.keyboard.type('ssh h -l u --timeout 25');await page.keyboard.press('Enter');
+ assert(await page.evaluate(()=>{
+  const clipboardData=new DataTransfer();
+  clipboardData.setData('text/plain',' spaced \nignored\n');
+  document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+  const frames=sent.filter(m=>m.type==='ssh_connect'),req=frames[0];
+  return frames.length===1&&req.user==='u'&&req.host==='h'&&req.timeout_ms===25000&&req.password===' spaced '&&
+    !webTerminal.pendingSshParams&&!webTerminal.secretBuffer&&!webTerminal.history.join('').includes('spaced');
+ }));
+ await frame({type:'ssh_status',status:'error',message:'Failed to open shell'});
+ await page.evaluate(()=>new Promise(r=>webTerminal.terminal.write('',r)));
+ assert(await page.evaluate(()=>{
+  const b=webTerminal.terminal.buffer.active;
+  const text=Array.from({length:b.length},(_,i)=>b.getLine(i).translateToString(true)).join('');
+  return text.includes(t('terminal.sshOpenFailed'))&&!text.includes('spaced')&&!text.includes('ignored');
+ }));
 }

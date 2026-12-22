@@ -19,6 +19,7 @@
 #include "ts_storage.h"
 #include "ts_console.h"
 #include "ts_cmd_remote.h"
+#include "mbedtls/platform_util.h"
 #include <stdlib.h>
 #include "ts_i18n.h"
 #include "ts_api.h"
@@ -327,7 +328,10 @@ static int do_ssh_exec(const char *host, int port, const char *user,
     
     /* 配置认证方式 */
     if (auth->password) {
-        cJSON_AddStringToObject(params, "password", auth->password);
+        if (!remote_add_password(params, auth->password)) {
+            cJSON_Delete(params);
+            return 1;
+        }
     } else if (auth->key_path) {
         cJSON_AddStringToObject(params, "keypath", auth->key_path);
     } else if (auth->key_id) {
@@ -707,11 +711,15 @@ static int do_ssh_test(const char *host, int port, const char *user,
     cJSON *params = cJSON_CreateObject();
     cJSON_AddStringToObject(params, "host", host);
     cJSON_AddNumberToObject(params, "port", port);
+    cJSON_AddNumberToObject(params, "timeout_ms", timeout_sec * 1000.0);
     cJSON_AddStringToObject(params, "user", user);
     
     /* 配置认证方式 */
     if (auth->password) {
-        cJSON_AddStringToObject(params, "password", auth->password);
+        if (!remote_add_password(params, auth->password)) {
+            cJSON_Delete(params);
+            return 1;
+        }
     } else if (auth->key_path) {
         cJSON_AddStringToObject(params, "keypath", auth->key_path);
     } else if (auth->key_id) {
@@ -1010,7 +1018,7 @@ static int do_ssh_copy_id(const char *host, int port, const char *user,
         ts_console_printf("FAILED (session)\n");
         free(pubkey_data);
         if (privkey_data) {
-            memset(privkey_data, 0, privkey_len);  /* 安全清零 */
+            mbedtls_platform_zeroize(privkey_data, privkey_len);  /* 安全清零 */
             free(privkey_data);
         }
         return 1;
@@ -1030,7 +1038,7 @@ static int do_ssh_copy_id(const char *host, int port, const char *user,
             ts_ssh_session_destroy(session);
             free(pubkey_data);
             if (privkey_data) {
-                memset(privkey_data, 0, privkey_len);
+                mbedtls_platform_zeroize(privkey_data, privkey_len);
                 free(privkey_data);
             }
             ts_console_printf("\n✓ Public key deployed successfully!\n");
@@ -1051,7 +1059,7 @@ static int do_ssh_copy_id(const char *host, int port, const char *user,
             ts_console_printf("  Note: ECDSA keys may not be fully supported by libssh2 mbedTLS backend\n");
             ts_ssh_session_destroy(session);
             free(pubkey_data);
-            memset(privkey_data, 0, privkey_len);
+            mbedtls_platform_zeroize(privkey_data, privkey_len);
             free(privkey_data);
             ts_console_printf("\n✓ Public key deployed successfully!\n");
             ts_console_printf("\nYou can now connect. If authentication fails, try using RSA keys:\n");
@@ -1064,7 +1072,7 @@ static int do_ssh_copy_id(const char *host, int port, const char *user,
         ts_ssh_session_destroy(session);
         free(pubkey_data);
         if (privkey_data) {
-            memset(privkey_data, 0, privkey_len);
+            mbedtls_platform_zeroize(privkey_data, privkey_len);
             free(privkey_data);
         }
         ts_console_printf("\n⚠ Key deployed but verification failed\n");
@@ -1076,7 +1084,7 @@ static int do_ssh_copy_id(const char *host, int port, const char *user,
     ts_ssh_session_destroy(session);
     free(pubkey_data);
     if (privkey_data) {
-        memset(privkey_data, 0, privkey_len);
+        mbedtls_platform_zeroize(privkey_data, privkey_len);
         free(privkey_data);
     }
     
@@ -1554,6 +1562,7 @@ static int normalize_ssh(int argc, char **argv, char **out, char *command)
 {
     bool keygen = !strcmp(argv[0], "ssh-keygen");
     bool copy = !strcmp(argv[0], "ssh-copy-id");
+    bool bare_host = false;
     bool target = false, action = copy || keygen, type = false, login = false, identity = false;
     int n = 0;
     out[n++] = "ssh";
@@ -1574,7 +1583,8 @@ static int normalize_ssh(int argc, char **argv, char **out, char *command)
                     out[n++] = "--user";
                     out[n++] = user;
                 } else {
-                    if (!login) return 0;
+                    /* -l/--user may follow the host, up to the remote command. */
+                    bare_host = true;
                     host = arg;
                 }
                 out[n++] = "--host";
@@ -1643,6 +1653,7 @@ static int normalize_ssh(int argc, char **argv, char **out, char *command)
             out[n++] = argv[i];
         }
     }
+    if (bare_host && !login) return 0;
     if (copy && !identity) { out[n++] = "--keyid"; out[n++] = "default"; }
     if (keygen && !type) { out[n++] = "--type"; out[n++] = "rsa2048"; }
     if (target && !action) out[n++] = "--shell";
@@ -1654,7 +1665,7 @@ static int ssh_run(int argc, char **argv, char *secret)
 {
     /* 解析参数 */
     int nerrors = arg_parse(argc, argv, (void **)&s_ssh_args);
-    if (ts_maintenance_locked()) {
+    if (ts_maintenance_locked() && !remote_help_only(argc, argv)) {
         ts_console_printf("Maintenance locked\n");
         return 1;
     }
@@ -1892,7 +1903,7 @@ static int ssh_run(int argc, char **argv, char *secret)
     /* 清理内存中的密钥数据 */
     if (loaded_key_data) {
         /* 安全清零内存 */
-        memset(loaded_key_data, 0, loaded_key_len);
+        mbedtls_platform_zeroize(loaded_key_data, loaded_key_len);
         free(loaded_key_data);
     }
     
@@ -1907,14 +1918,14 @@ static int ssh_cmd_handler(int argc, char **argv)
 {
     if (argc < 1 || argc >= TS_CONSOLE_MAX_ARGS) return 1;
     const bool tool = strcmp(argv[0], "ssh") != 0;
-    if (tool && (argc == 1 || !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help"))) {
+    if (tool && (argc == 1 || remote_help_only(argc, argv))) {
         ts_console_printf("%s\n", !strcmp(argv[0], "ssh-keygen")
             ? "ssh-keygen [-t rsa|rsa2048|rsa4096|ecdsa|ec256|ec384] -f path [-C comment]"
             : "ssh-copy-id [-i keyid|/path] [-p port] [--password password] user@host\n"
               "  Without -i, use the stored public key named default.");
         return 0;
     }
-    if (ts_maintenance_locked()) {
+    if (ts_maintenance_locked() && !remote_help_only(argc, argv)) {
         ts_console_printf("Maintenance locked\n");
         return 1;
     }
@@ -1929,7 +1940,7 @@ static int ssh_cmd_handler(int argc, char **argv)
     int rc = 1;
     if (count) rc = ssh_run(count, call->args, call->secret);
     else ts_console_printf("Invalid arguments. Use %s --help\n", argv[0]);
-    memset(call, 0, sizeof(*call));
+    mbedtls_platform_zeroize(call, sizeof(*call));
     free(call);
     return rc;
 }

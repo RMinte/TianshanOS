@@ -115,13 +115,19 @@ typedef void (*ts_console_output_cb_t)(const char *data, size_t len, void *user_
 /*                         Default Configuration                              */
 /*===========================================================================*/
 
+#ifdef CONFIG_TS_CONSOLE_TASK_STACK_SIZE
+#define TS_CONSOLE_DEFAULT_STACK_SIZE CONFIG_TS_CONSOLE_TASK_STACK_SIZE
+#else
+#define TS_CONSOLE_DEFAULT_STACK_SIZE 6144  /* Standalone builds without sdkconfig. */
+#endif
+
 #define TS_CONSOLE_DEFAULT_CONFIG() { \
     .prompt = "tianshan> ", \
     .max_history = TS_CONSOLE_MAX_HISTORY, \
     .output = TS_CONSOLE_OUTPUT_UART, \
     .echo_enabled = true, \
     .task_priority = 5, \
-    .task_stack_size = 4096 \
+    .task_stack_size = TS_CONSOLE_DEFAULT_STACK_SIZE \
 }
 
 /*===========================================================================*/

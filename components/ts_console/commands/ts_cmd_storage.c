@@ -452,8 +452,8 @@ esp_err_t ts_cmd_storage_register(void)
 
 static int cmd_df(int argc, char **argv)
 {
-    if (argc == 1) return do_storage_space(false);
-    ts_console_printf("df   Show available space on mounted SPIFFS and SD volumes.\n");
+    if (argc == 1 || (argc == 2 && !strcmp(argv[1], "-h"))) return do_storage_space(false);
+    ts_console_printf("df [-h]   Show available space on mounted SPIFFS and SD volumes.\n");
     return argc == 2 && !strcmp(argv[1], "--help") ? 0 : 1;
 }
 

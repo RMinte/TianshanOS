@@ -60,10 +60,12 @@ static void traced_free(void *p) {for(int i=0;i<32;i++)if(p&&p==keys[i].pointer)
 esp_err_t ts_keystore_load_private_key(const char *id,char **data,size_t *len) {assert(!strcmp(id,"synthetic-key"));if(fail_private_load)return ESP_ERR_NOT_FOUND;*data=strdup("SYNTHETIC PRIVATE BYTES");*len=strlen(*data);int i=0;while(i<32&&keys[i].pointer)i++;assert(i<32);keys[i].pointer=*data;keys[i].size=*len;++keys_loaded;return ESP_OK;}
 esp_err_t ts_keystore_load_public_key(const char *id,char **data,size_t *len) {assert(!strcmp(id,"synthetic-key"));*data=strdup("ssh-ed25519 SYNTHETIC fixture");*len=strlen(*data);return ESP_OK;}
 struct ts_ssh_session_s {ts_ssh_config_t config;};
+static uint32_t observed_timeout;
 static int sessions,auths,expected_auth,verifications,revoke_mode,remote_calls,api_calls;
 static ts_host_verify_result_t trust_status=TS_HOST_VERIFY_OK;
 static char last_api[2048],last_remote[1024];
 esp_err_t ts_ssh_session_create(const ts_ssh_config_t *cfg,ts_ssh_session_t *out) {
+    observed_timeout=cfg->timeout_ms;
     assert(!strcmp(cfg->host,"fixture.invalid")&&cfg->port==22&&!strcmp(cfg->username,"fixture"));
     if(expected_auth==0)assert(cfg->auth_method==TS_SSH_AUTH_PASSWORD&&!strcmp(cfg->auth.password,"synthetic-password"));
     else if(expected_auth==1)assert(cfg->auth_method==TS_SSH_AUTH_PUBLICKEY&&cfg->auth.key.private_key&&!strcmp((const char*)cfg->auth.key.private_key,"SYNTHETIC PRIVATE BYTES")&&!cfg->auth.key.private_key_path);
@@ -115,6 +117,7 @@ code += r'''
 esp_err_t ts_api_call(const char *name,const cJSON *params,ts_api_result_t *r) {++api_calls;char *json=cJSON_PrintUnformatted(params);assert(strlen(json)<sizeof(last_api)&&!strstr(json,"SYNTHETIC PRIVATE BYTES"));strcpy(last_api,json);free(json);if(!strcmp(name,"ssh.exec"))return api_ssh_exec(params,r);assert(!strcmp(name,"ssh.test"));return api_ssh_test(params,r);}
 '''
 code += r"""
+#define mbedtls_platform_zeroize(p,n) memset(p,0,n)
 #define TS_CONSOLE_MAX_ARGS 16
 #define TS_CONSOLE_MAX_LINE_LENGTH 256
 static bool uart;
@@ -251,6 +254,11 @@ static void check_auth(void) {
     int initial=api_calls;
     assert(command(registered_ssh,test)==1&&command(registered_ssh,run)==1&&api_calls==initial);
     expected_auth=1;
+    assert(command(registered_ssh,"ssh -h")==0&&strstr(console_output,"fixture help"));
+    assert(command(registered_ssh,"ssh --help")==0&&strstr(console_output,"fixture help"));
+    assert(command(registered_ssh,"ssh --help --test")==1&&strstr(console_output,"Maintenance locked"));
+    assert(command(registered_ssh,"ssh --test -h")==1&&strstr(console_output,"Maintenance locked"));
+    assert(command(registered_ssh,"ssh --help=1")==1&&strstr(console_output,"Maintenance locked"));
     assert(command(registered_ssh,"ssh-copy-id -i synthetic-key fixture@fixture.invalid")==1);
     assert(command(registered_ssh,"ssh-keygen -t ec256 -f /fixture/k")==1);
     assert(command(registered_ssh,"ssh --host fixture.invalid --user fixture --keyid synthetic-key --shell --test")==1);
@@ -262,9 +270,15 @@ static void check_auth(void) {
     locked=false;
     assert(command(registered_ssh,"ssh -p 22 -i synthetic-key fixture@fixture.invalid \"printf normal\"")==0);
     assert(command(registered_ssh,"ssh -i synthetic-key -l fixture fixture.invalid printf normal")==0);
+    assert(command(registered_ssh,"ssh fixture.invalid -l fixture -i synthetic-key printf normal")==0);
+    assert(command(registered_ssh,"ssh fixture.invalid -i synthetic-key -l fixture")==0);
+    assert(command(registered_ssh,"ssh fixture.invalid -i synthetic-key")==1);
+    assert(command(registered_ssh,"ssh fixture.invalid -i synthetic-key printf -l fixture")==1);
     assert(command(registered_ssh,"ssh -i synthetic-key fixture@fixture.invalid")==0);
     assert(command(registered_ssh,"ssh --user fixture --host fixture.invalid --keyid synthetic-key")==0);
     assert(command(registered_ssh,"ssh --shell --host fixture.invalid --user fixture --keyid synthetic-key")==0);
+    assert(command(registered_ssh,"ssh fixture.invalid -l fixture -i synthetic-key --test --timeout 25")==0);
+    assert(observed_timeout==25000);
     assert(command(registered_ssh,"ssh -p 4294967318 -i synthetic-key fixture@fixture.invalid")==1);
     assert(command(registered_ssh,"ssh -L 123:fixture:22 -i synthetic-key fixture@fixture.invalid")==0);
     assert(command(registered_ssh,"ssh -L 0:fixture:22 -i synthetic-key fixture@fixture.invalid")==1);

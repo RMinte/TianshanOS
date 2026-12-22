@@ -148,11 +148,13 @@ static void timer_pump(void){while(timer_queued){typeof(timer_queue[0]) q=timer_
 #ifndef PROJECT_REAL_DRIVER
 esp_err_t ts_ssh_session_create(const ts_ssh_config_t*c,ts_ssh_session_t *out){stage("create");if(remote_failure==1)return ESP_FAIL;*out=host_calloc(1,sizeof(**out));if(*out)(*out)->config=*c;return *out?ESP_OK:ESP_ERR_NO_MEM;}
 static int check_shell_key;
+static uint32_t expected_shell_timeout;
 static esp_err_t shell_error;
 static ts_ssh_fail_t shell_stage;
 ts_ssh_fail_t ts_ssh_get_fail_stage(ts_ssh_session_t s){(void)s;return shell_stage;}
 esp_err_t ts_ssh_connect(ts_ssh_session_t s){
  if(check_shell_key) {
+    assert(s->config.timeout_ms==expected_shell_timeout);
     assert(s->config.port==2222 && s->config.auth_method==TS_SSH_AUTH_PUBLICKEY);
     if(check_shell_key==1)assert(!s->config.auth.key.private_key_path && s->config.auth.key.private_key_len==9 &&
         !memcmp(s->config.auth.key.private_key,"fake-key",9));
@@ -165,7 +167,7 @@ const char *ts_ssh_connect_reason(ts_ssh_session_t s,const char **stage){(void)s
 esp_err_t ts_ssh_disconnect(ts_ssh_session_t s){(void)s;return ESP_OK;}
 esp_err_t ts_ssh_session_destroy(ts_ssh_session_t s){session_destroys++;tracked_free(s);return ESP_OK;}
 void ts_ssh_abort(ts_ssh_session_t s){s->aborted=true;aborts++;}
-esp_err_t ts_ssh_shell_open(ts_ssh_session_t s,const ts_shell_config_t*c,ts_ssh_shell_t *out){(void)s;(void)c;if(remote_failure==3)return ESP_FAIL;*out=host_calloc(1,sizeof(**out));(*out)->active=true;return 0;}
+esp_err_t ts_ssh_shell_open(ts_ssh_session_t s,const ts_shell_config_t*c,ts_ssh_shell_t *out){(void)s;(void)c;if(remote_failure==3)return ESP_FAIL;if(remote_failure==5)return ESP_ERR_TIMEOUT;*out=host_calloc(1,sizeof(**out));(*out)->active=true;return 0;}
 bool ts_ssh_shell_is_active(ts_ssh_shell_t s){return s&&s->active;}
 ts_shell_state_t ts_ssh_shell_get_state(ts_ssh_shell_t s){return s&&s->active?TS_SHELL_STATE_RUNNING:TS_SHELL_STATE_CLOSED;}
 esp_err_t ts_ssh_shell_close(ts_ssh_shell_t s){tracked_free(s);return 0;}
@@ -553,6 +555,8 @@ static void check_shell_protocol(void)
     track_shell_key=true;
     cJSON *j=cJSON_Parse("{\"host\":\"host\",\"user\":\"u\",\"port\":2222,\"keypath\":\"/key\",\"password\":\"ignored\"}");
     if(check_shell_key==1)cJSON_AddStringToObject(j,"keyid","id");
+    expected_shell_timeout=i==6?25000:10000;
+    if(i==6)cJSON_AddNumberToObject(j,"timeout_ms",expected_shell_timeout);
     shell_task.fn=NULL;
     current=(void*)3;handle_ssh_connect(&reqs[1],j);current=(void*)1;
     cJSON_Delete(j);
@@ -564,13 +568,23 @@ static void check_shell_protocol(void)
     finish_all();
  }
  shell_error=0;shell_stage=TS_SSH_FAIL_NONE;check_shell_key=0;
- for(int fault=1;fault<=4;fault+=3) {
+ for(int fault=1;fault<=5;++fault) {
     setup();remote_failure=fault;shell_task.fn=NULL;
     cJSON *j=cJSON_Parse("{\"host\":\"host\",\"user\":\"u\",\"keyid\":\"id\"}");
     current=(void*)3;handle_ssh_connect(&reqs[1],j);current=(void*)1;
     cJSON_Delete(j);drive_all();
     assert(!shell_key_to_wipe&&!shell_task.fn);
-    assert(strstr(payloads[1],fault==4?"key_unavailable":"connect_failed"));
+    cJSON *frame=cJSON_Parse(payloads[1]);assert(frame);
+    cJSON *reason=cJSON_GetObjectItem(frame,"reason");
+    const char *message=cJSON_GetStringValue(cJSON_GetObjectItem(frame,"message"));
+    assert(message && !strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(frame,"status")),"error"));
+    if (fault==1 || fault==3) {
+        assert(!reason && !strcmp(message,fault==1?"Failed to create SSH session":"Failed to open shell"));
+    } else {
+        const char *expected=fault==4?"key_unavailable":fault==5?"timeout":"connect_failed";
+        assert(cJSON_IsString(reason)&&!strcmp(reason->valuestring,expected));
+    }
+    cJSON_Delete(frame);
     remote_failure=0;finish_all();
  }
  track_shell_key=false;
@@ -586,8 +600,15 @@ static void check_shell_protocol(void)
     cJSON *j=cJSON_Parse(json);current=(void*)3;handle_ssh_connect(&reqs[1],j);current=(void*)1;cJSON_Delete(j);
     assert(!ts_ws_op_busy() && strstr(payloads[1],"Invalid SSH port"));
  }
+ const char *bad_timeout[]={"0","-1","1.5","300001","\"25000\"","null"};
+ for(size_t i=0;i<sizeof(bad_timeout)/sizeof(*bad_timeout);i++){
+    char json[128];snprintf(json,sizeof(json),"{\"host\":\"host\",\"user\":\"u\",\"timeout_ms\":%s}",bad_timeout[i]);
+    cJSON *j=cJSON_Parse(json);current=(void*)3;handle_ssh_connect(&reqs[1],j);current=(void*)1;cJSON_Delete(j);
+    assert(!ts_ws_op_busy() && strstr(payloads[1],"Invalid SSH timeout"));
+ }
  finish_all();
  terminal_frames=connected_frames=0;
+ puts("PASS SSH timeout default, override, validation and startup stage errors");
  puts("PASS SSH Shell keyid, keypath, invalid ports and five structured errors");
 }
 

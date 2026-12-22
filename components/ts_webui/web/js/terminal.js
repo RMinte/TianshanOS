@@ -180,7 +180,7 @@ class WebTerminal {
                 const char = data[i];
                 const code = char.charCodeAt(0);
 
-                // One paste can change modes twice. Never interpret its tail as a new command.
+                // A paste must never cross the command/password boundary.
                 if (this.sshConnecting || this.sshDisconnecting) return;
                 if (this.pendingSshParams) {
                     if (code === 3 || code === 13 || code === 10) {
@@ -209,8 +209,7 @@ class WebTerminal {
                     this.completeCommand();
                 } else if (code === 13 || code === 10) { // Enter
                     this.handleEnter();
-                    if (code === 13 && data[i + 1] === '\n') ++i;
-                    if (!this.pendingSshParams) return;
+                    return; // Wait for a separate input event after the password prompt.
                 } else if (code === 127 || code === 8) { // Backspace
                     this.handleBackspace();
                 } else if (code === 3) { // Ctrl+C
@@ -275,6 +274,55 @@ class WebTerminal {
         this.secretBox = null;
     }
 
+    // Both routing and completion need the same quote and escape boundaries.
+    commandWords(command) {
+        const words = [];
+        let word = '', quoted = false, started = false;
+        for (let i = 0; i < command.length; i++) {
+            const c = command[i];
+            if (c === '\\') {
+                if (++i === command.length) return null;
+                word += command[i];
+            } else if (c === '"') quoted = !quoted;
+            else if (!quoted && /\s/.test(c)) {
+                if (started) words.push(word);
+                word = '';
+                started = false;
+                continue;
+            } else word += c;
+            started = true;
+        }
+        if (quoted) return null;
+        if (started) words.push(word);
+        return words;
+    }
+
+    canCompleteOption(cmd, args) {
+        const values = {
+            ssh: '-p -i -l -L --host --user --password --key --keyid --port --forward --timeout --type --output --comment',
+            scp: '-P -i --port --password --key --keyid',
+            sftp: '-i --host --user --password --key --keyid --port --remote --local --timeout',
+            fan: '-i -S --id --speed --value --points --hyst --interval --min --max',
+            service: '-n --name',
+            net: '--iface --ip --netmask --gateway --dns --mode --hostname',
+            system: '--delay'
+        };
+        const takesValue = (values[cmd] || '').split(' ');
+        let target = false;
+        for (let i = 0; i < args.length; i++) {
+            const arg = args[i], flag = arg.split('=', 1)[0];
+            if (flag === '--' || flag === '--exec') return false;
+            if (takesValue.includes(flag)) {
+                if (flag === '--host') target = true;
+                if (!arg.includes('=') && ++i >= args.length) return false;
+            } else if (cmd === 'ssh' && !arg.startsWith('-')) {
+                if (target) return false; // Remote command and its arguments.
+                target = true;
+            }
+        }
+        return true;
+    }
+
     completeCommand() {
         if (this.pendingSshParams || this.commandRunning || this.sshMode || this.restoring) return;
         const commands = ('auto cat cd clear config cp device df dhcp echo fan free gpio help hexdump hosts ' +
@@ -282,8 +330,9 @@ class WebTerminal {
             'sftp ssh ssh-copy-id ssh-keygen storage sysinfo system tasks temp uname uptime version voltprot wifi').split(' ');
         const options = {
             ssh: '-p -i -l -L -v -h --help --host --user --password --key --keyid --port --shell --exec --test --forward --timeout --keygen --copyid --revoke --verbose',
-            scp: '-P -i -v --password --key --keyid --help',
-            sftp: '-p -i -v --ls --get --put --stat --rm --mkdir --scp --host --user --password --key --keyid --port --remote --local --timeout --progress --help',
+            scp: '-P -i -v --port --password --key --keyid --help',
+            sftp: '-i -v --ls --get --put --stat --rm --mkdir --scp --host --user --password --key --keyid --port --remote --local --timeout --progress --help',
+            df: '-h --help',
             ls: '-a -l -h --all --long --human --help',
             fan: '--status --set --mode --curve --hysteresis --limits --enable --disable --save --id --speed --value --json --help',
             service: '--list --status --start --stop --restart --name --deps --json --unlock --recover-https --help',
@@ -292,11 +341,20 @@ class WebTerminal {
         };
         const before = this.inputBuffer.slice(0, this.cursorPosition);
         const after = this.inputBuffer.slice(this.cursorPosition);
-        const parts = before.trimStart().split(/\s+/);
-        if (parts.length > 2 || (after && !/^\s/.test(after))) return;
-        const prefix = parts.pop();
-        const candidates = !parts.length || parts[0] === 'help'
-            ? commands : options[parts[0]]?.split?.(' ') || [];
+        if (after && !/^\s/.test(after)) return;
+        const prefix = before.match(/\S*$/)[0];
+        const parts = this.commandWords(before.slice(0, before.length - prefix.length));
+        if (!parts) return;
+        const cmd = parts.shift();
+        let candidates = commands;
+        if (cmd === 'help') {
+            if (parts.length) return;
+        } else if (cmd !== undefined) {
+            if (!Object.prototype.hasOwnProperty.call(options, cmd)) return;
+            if ((parts.length || prefix) && !prefix.startsWith('-')) return;
+            if (!this.canCompleteOption(cmd, parts)) return;
+            candidates = options[cmd].split(' ');
+        }
         const matches = candidates.filter(word => word.startsWith(prefix));
         if (!matches.length) return;
         let common = matches[0];
@@ -713,26 +771,8 @@ class WebTerminal {
      * 返回 true 如果是 SSH 命令
      */
     parseSshCommand(command) {
-        // Match the SDK's double-quoted words without interpreting remote command text.
-        const words = [];
-        let word = '', quoted = false, started = false;
-        for (let i = 0; i < command.length; i++) {
-            const c = command[i];
-            if (c === '\\') {
-                if (++i === command.length) return false;
-                word += command[i];
-            } else if (c === '"') quoted = !quoted;
-            else if (!quoted && /\s/.test(c)) {
-                if (started) words.push(word);
-                word = '';
-                started = false;
-                continue;
-            } else word += c;
-            started = true;
-        }
-        if (quoted) return false;
-        if (started) words.push(word);
-        if (words.shift() !== 'ssh') return false;
+        const words = this.commandWords(command);
+        if (!words || words.shift() !== 'ssh') return false;
 
         const fields = new Map([
             ['-p', 'port'], ['--port', 'port'], ['-l', 'user'], ['--user', 'user'],
@@ -778,6 +818,12 @@ class WebTerminal {
             this.writePrompt();
             return true;
         }
+        if (params.timeout !== undefined && (!/^\d+$/.test(params.timeout) ||
+            +params.timeout < 1 || +params.timeout > 300)) {
+            this.writeln(t('terminal.sshInvalidTimeout'));
+            this.writePrompt();
+            return true;
+        }
         params.port = Number(params.port || 22);
         if (!params.keyid && !params.keypath && params.password === undefined) {
             this.pendingSshParams = params;
@@ -809,6 +855,7 @@ class WebTerminal {
                 host: params.host,
                 port: params.port,
                 user: params.user,
+                ...(params.timeout !== undefined ? { timeout_ms: Number(params.timeout) * 1000 } : {}),
                 ...(params.keyid ? { keyid: params.keyid } :
                     params.keypath ? { keypath: params.keypath } : { password: params.password })
             }));
@@ -838,6 +885,7 @@ class WebTerminal {
      */
     sshMessageText(message) {
         const keys = {
+            "Invalid SSH timeout": "sshInvalidTimeout",
             "Invalid SSH port": "sshInvalidPort",
             "Missing host or user": "sshShellRequiresParams",
             "SSH result delivery capacity unavailable": "sshCapacity",

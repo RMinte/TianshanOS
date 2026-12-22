@@ -35,6 +35,7 @@ cli='components/ts_console/commands/ts_cmd_sftp.c'
 src=Path(cli).read_text()
 end=src.index('} transfer_auth_t;')+len('} transfer_auth_t;')
 code+=src[src.rindex('typedef struct {',0,end):end]+'\n'
+code+=body('components/ts_console/commands/ts_cmd_remote.h','remote_add_password')
 code+=body(cli,'transfer_credentials')+body(cli,'do_sftp_ls_auth')+body(cli,'do_sftp_ls')
 code+=r'''
 int main(void){
@@ -99,6 +100,7 @@ esp_err_t ts_ssh_connect(ts_ssh_session_t session){
 esp_err_t ts_sftp_open(ts_ssh_session_t ssh,ts_sftp_session_t *sftp){if(failure==4)return ESP_FAIL;*sftp=malloc(sizeof(**sftp));return ESP_OK;}
 esp_err_t ts_sftp_close(ts_sftp_session_t sftp){closed++;free(sftp);return ESP_OK;}
 static void free_key(void *p){assert(p==owned);for(unsigned i=0;i<key_len;i++)assert(!owned[i]);freed++;free(p);owned=NULL;}
+#define mbedtls_platform_zeroize(p,n) memset(p,0,n)
 #define free free_key
 '''
 keys += ''.join(body('components/ts_api/src/ts_api_sftp.c', n) for n in

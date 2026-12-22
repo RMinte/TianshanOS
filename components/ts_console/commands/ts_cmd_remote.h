@@ -1,8 +1,26 @@
 #pragma once
 
+#include "cJSON.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+
+/* Check the original argv before parsing any operation or its values. */
+static inline bool remote_help_only(int argc, char **argv)
+{
+    return argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"));
+}
+
+/* These API calls are synchronous. Borrow the caller's password until
+ * cJSON_Delete instead of leaving a second plaintext allocation to free. */
+static inline bool remote_add_password(cJSON *params, const char *password)
+{
+    cJSON *value = cJSON_CreateStringReference(password);
+    if (!value) return false;
+    if (cJSON_AddItemToObject(params, "password", value)) return true;
+    cJSON_Delete(value);
+    return false;
+}
 
 /* Split only the target token in the command's private argv. */
 static inline bool remote_target(char *word, char **user, char **host)

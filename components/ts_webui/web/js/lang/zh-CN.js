@@ -2477,6 +2477,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         connectionError: '连接错误',
         notConnected: '未连接到设备',
         sshShellRequiresParams: "请指定 user@host，或使用 --host 和 --user。",
+        sshInvalidTimeout: "SSH 连接超时请填写 1 到 300 之间的整数，单位为秒。",
         sshInvalidPort: "SSH 端口必须是 1 到 65535 之间的整数。",
         sshHostUnknown: "尚未信任这台主机。请在「安全」页核对并信任指纹后重试，可用 hosts 命令查看记录。",
         sshHostChanged: "主机指纹已变更，连接已停止。请先用 hosts 查看记录，在「安全」页核实新指纹后再信任。",

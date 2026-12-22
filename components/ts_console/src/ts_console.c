@@ -10,6 +10,7 @@
 #include "ts_console.h"
 #include "ts_i18n.h"
 #include "ts_maintenance.h"
+#include "mbedtls/platform_util.h"
 #include "esp_timer.h"
 #include "ts_log.h"
 #include "esp_console.h"
@@ -81,7 +82,7 @@ static struct {
     SemaphoreHandle_t exit_done;
     TaskHandle_t control_owner;
     bool command_active;
-    bool discard_secret_tail;
+    bool secret_recovery;
     bool after_cr;  /* Owned by the UART input task, shared across input modes. */
     cmd_entry_t *cmd_list;
     size_t cmd_count;
@@ -163,10 +164,6 @@ static int console_read_byte(unsigned char *out, TickType_t timeout)
         bool continuation = s_console.after_cr && c == '\n';
         s_console.after_cr = c == '\r';
         if (continuation) continue;
-        if (s_console.discard_secret_tail) {
-            if (c == '\r' || c == '\n' || c == 3) s_console.discard_secret_tail = false;
-            continue;
-        }
         *out = s_console.after_cr ? '\n' : c;
         return 1;
     }
@@ -200,6 +197,22 @@ static void console_task(void *arg)
 #endif
     
     while (s_console.running) {
+        /* A partial secret can still have bytes in flight. Wait outside the
+         * command so a service stop can join this reader without a keypress. */
+        if (s_console.secret_recovery) {
+            ts_console_printf("Press Enter or Ctrl+C to return to the console.\n");
+            while (s_console.running) {
+                unsigned char c;
+                int n = console_read_byte(&c, pdMS_TO_TICKS(50));
+                if (n < 0) break;
+                if (n == 1 && (c == '\n' || c == 3)) {
+                    s_console.secret_recovery = false;
+                    break;
+                }
+            }
+            if (!s_console.running) break;
+            if (s_console.secret_recovery) continue;
+        }
         /* Get a line of input - linenoise blocks waiting for input in dumb mode */
         char *line = linenoise(s_console.prompt);
         
@@ -380,7 +393,7 @@ esp_err_t ts_console_init(const ts_console_config_t *config)
         };
         /* Install UART driver with RX buffer only */
         s_console.after_cr = false;
-        s_console.discard_secret_tail = false;
+        s_console.secret_recovery = false;
         ESP_ERROR_CHECK(uart_driver_install(uart_num, 256, 0, 0, NULL, 0));
         ESP_ERROR_CHECK(uart_param_config(uart_num, &uart_config));
         
@@ -890,6 +903,7 @@ static esp_err_t read_uart_secret(const char *prompt, char *buf, size_t capacity
     const int64_t until = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     size_t used = 0;
     bool overflow = false;
+    enum { NORMAL, ESCAPE, SEQUENCE } escape = NORMAL;
     esp_err_t result = ESP_ERR_INVALID_STATE;
     ts_console_printf("%s", prompt);
     while (s_console.running) {
@@ -901,7 +915,7 @@ static esp_err_t read_uart_secret(const char *prompt, char *buf, size_t capacity
         if (n < 0) break;
         if (generation != ts_maintenance_generation() || (!unlock_prompt && ts_maintenance_locked())) {
             // A lock change can interrupt a paste. The rest is still secret.
-            s_console.discard_secret_tail = n ? c != '\n' && c != 3 : used != 0;
+            s_console.secret_recovery = n ? c != '\n' && c != 3 : used != 0;
             break;
         }
         if (!n) continue;
@@ -911,19 +925,29 @@ static esp_err_t read_uart_secret(const char *prompt, char *buf, size_t capacity
             break;
         }
         if (overflow) continue;  /* drain through end of line, never execute the tail */
+        /* Eat CSI and SS3 sequences, including modifier bytes, without
+         * ever suppressing Enter or Ctrl+C above. */
+        if (c == 0x1b) { escape = ESCAPE; continue; }
+        if (escape == ESCAPE) {
+            escape = NORMAL;
+            if (c == '[' || c == 'O') { escape = SEQUENCE; continue; }
+        } else if (escape == SEQUENCE) {
+            if (c < 0x20 || c > 0x3f) escape = NORMAL;
+            continue;
+        }
         if (c == 127 || c == 8) {
             if (used) {
                 size_t end = used;
                 do { --used; } while (used && (buf[used] & 0xc0) == 0x80);
-                memset(buf + used, 0, end - used);
+                mbedtls_platform_zeroize(buf + used, end - used);
             }
         } else if (c >= 32) {
             if (used == capacity - 1) overflow = true;
             else buf[used++] = (char)c;
         }
     }
-    if (result == ESP_ERR_TIMEOUT && used) s_console.discard_secret_tail = true;
-    if (result != ESP_OK) memset(buf, 0, capacity);
+    if (result == ESP_ERR_TIMEOUT && used) s_console.secret_recovery = true;
+    if (result != ESP_OK) mbedtls_platform_zeroize(buf, capacity);
     ts_console_printf("\n");
     return result;
 }

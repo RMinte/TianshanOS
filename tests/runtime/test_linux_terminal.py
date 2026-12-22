@@ -39,8 +39,13 @@ code = r'''
 #define ESP_ERR_NOT_ALLOWED 0x10d
 #endif
 typedef struct {const char *command,*help,*hint;int (*func)(int,char**);void *argtable;} esp_console_cmd_t;
-static int (*sftp_handler)(int,char**);
-static int esp_console_cmd_register(const esp_console_cmd_t *c){assert(!strcmp(c->command,"sftp"));sftp_handler=c->func;return 0;}
+static int (*sftp_handler)(int,char**),(*key_handler)(int,char**);
+static int esp_console_cmd_register(const esp_console_cmd_t *c){
+    if(!strcmp(c->command,"sftp"))sftp_handler=c->func;
+    else {assert(!strcmp(c->command,"key"));key_handler=c->func;}
+    return 0;
+}
+#define mbedtls_platform_zeroize(p,n) memset(p,0,n)
 #define TS_CONSOLE_MAX_LINE_LENGTH 256
 #define TS_CONSOLE_MAX_CMD_NAME 32
 #define TS_LANG_ZH_CN 1
@@ -139,9 +144,28 @@ static void progress_callback(uint64_t n,uint64_t total,void *arg){}
 start=transfer.index('static struct {')
 code+=transfer[start:transfer.index('} s_sftp_args;',start)+len('} s_sftp_args;')]+'\n'
 for name in ['do_sftp_ls_auth','do_sftp_ls','do_file_get','do_file_put','do_sftp_rm','do_sftp_mkdir',
-             'do_sftp_stat','sftp_run','sftp_cmd_handler','ts_cmd_sftp_register']:
+             'do_sftp_stat','transfer_free_password','transfer_read_password','sftp_run','sftp_cmd_handler','ts_cmd_sftp_register']:
     code+=body(cli,name)
 code += body(cli,'scp_cmd_handler')
+keystore = Path('components/ts_security/include/ts_keystore.h').read_text()
+code += re.search(r'^#define TS_KEYSTORE_MAX_KEYS .*$',keystore,re.M).group()+'\n'
+key = console / 'commands/ts_cmd_key.c'
+keytext = key.read_text()
+code += keytext[keytext.index('static struct {'):keytext.index('} s_key_args;')+len('} s_key_args;')]+'\n'
+code += r"""
+#define do_key_list(...) (abort(),1)
+#define do_key_info(...) (abort(),1)
+#define do_key_import(...) (abort(),1)
+#define do_key_generate(...) (abort(),1)
+#define do_key_delete(...) (abort(),1)
+#define do_key_export_private(...) (abort(),1)
+#define do_key_export(...) (abort(),1)
+static int space_calls;
+static int do_storage_space(bool json){assert(!json);++space_calls;return 0;}
+"""
+for name in ['show_help','key_cmd_handler','ts_cmd_key_register']:
+    code += body(key,name)
+code += body(console / 'commands/ts_cmd_storage.c','cmd_df')
 code += r'''
 int main(void){
     for(zh=0;zh<=1;++zh) {
@@ -160,6 +184,8 @@ int main(void){
     assert(!run("help scp",cmd_help)&&calls==2&&!strcmp(nested,"scp --help"));
     assert(!run("help ssh-copy-id",cmd_help)&&calls==3&&!strcmp(nested,"ssh-copy-id --help"));
     puts("PASS bilingual help: all 50 registrations, four groups, 80 columns and safe dispatch");
+    assert(!run("df",cmd_df)&&!run("df -h",cmd_df)&&space_calls==2);
+    assert(run("df -x",cmd_df)==1&&space_calls==2);
     mode=1;port=2222;
     assert(!run("scp -P 2222 -i unit-key /sd/a \"user@device:/dir/a b\"",scp_cmd_handler));
     mode=2;port=22;
@@ -187,6 +213,21 @@ int main(void){
     assert(checks==before+1&&connects==6);
     protected_path=false;
     assert(ts_cmd_sftp_register()==ESP_OK && sftp_handler);
+    assert(ts_cmd_key_register()==ESP_OK && key_handler);
+    locked=true;
+    assert(!run("key --help",key_handler)&&strstr(output,"Key Management"));
+    assert(!run("key -h",key_handler)&&strstr(output,"Key Management"));
+    assert(run("key -h --generate",key_handler)==1&&strstr(output,"Maintenance locked"));
+    assert(run("key --delete --help",key_handler)==1&&strstr(output,"Maintenance locked"));
+    assert(run("key",key_handler)==1&&strstr(output,"Maintenance locked"));
+    assert(!run("sftp --help",sftp_handler)&&strstr(output,"--get"));
+    assert(!run("sftp -h",sftp_handler)&&strstr(output,"--get"));
+    assert(run("sftp --help --put",sftp_handler)==1&&strstr(output,"Maintenance locked"));
+    assert(run("sftp --get -h",sftp_handler)==1&&strstr(output,"Maintenance locked"));
+    assert(run("sftp --help=x",sftp_handler)==1&&strstr(output,"Maintenance locked"));
+    locked=false;
+    arg_freetable((void**)&s_key_args,sizeof(s_key_args)/sizeof(void*));
+    puts("PASS key/sftp: locked help only, mixed input blocked, messages use console output");
     mode=1;
     assert(!run("sftp --get --host device --user user --keyid unit-key --remote /f --local /sd/a",sftp_handler));
     mode=2;

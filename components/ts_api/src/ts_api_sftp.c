@@ -19,6 +19,7 @@
 #include "ts_ssh_client.h"
 #include "ts_sftp.h"
 #include "ts_keystore.h"
+#include "mbedtls/platform_util.h"
 #include "ts_log.h"
 #include <string.h>
 #include <stdlib.h>
@@ -113,7 +114,7 @@ static esp_err_t connect_sftp(const cJSON *params, ts_ssh_session_t *ssh_out, ts
 
 out:
     if (config.auth_method == TS_SSH_AUTH_PUBLICKEY && config.auth.key.private_key) {
-        memset((void *)config.auth.key.private_key, 0, config.auth.key.private_key_len);
+        mbedtls_platform_zeroize((void *)config.auth.key.private_key, config.auth.key.private_key_len);
         free((void *)config.auth.key.private_key);
     }
     return ret;

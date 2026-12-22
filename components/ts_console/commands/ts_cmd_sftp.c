@@ -20,6 +20,7 @@
 #include "ts_log.h"
 #include "ts_ssh_client.h"
 #include "ts_cmd_remote.h"
+#include "mbedtls/platform_util.h"
 #include "ts_keystore.h"
 #include "ts_ssh_probe.h"
 #include "ts_i18n.h"
@@ -131,7 +132,7 @@ static bool transfer_credentials(cJSON *params, const transfer_auth_t *auth)
 {
     if (auth->keyid) return cJSON_AddStringToObject(params, "keyid", auth->keyid) != NULL;
     if (auth->keypath) return cJSON_AddStringToObject(params, "keypath", auth->keypath) != NULL;
-    return cJSON_AddStringToObject(params, "password", auth->password) != NULL;
+    return remote_add_password(params, auth->password);
 }
 
 static esp_err_t connect_ssh(const char *host, int port, const char *user,
@@ -163,7 +164,7 @@ static esp_err_t connect_ssh(const char *host, int port, const char *user,
     if (ret == ESP_OK) ret = ts_ssh_session_create(&config, session_out);
     if (ret == ESP_OK) ret = ts_ssh_connect(*session_out);
     if (key) {
-        memset(key, 0, len);
+        mbedtls_platform_zeroize(key, len);
         free(key);
     }
     if (ret != ESP_OK && *session_out) {
@@ -621,9 +622,33 @@ static int do_sftp_stat(const char *host, int port, const char *user,
 /*                          Command Handler                                   */
 /*===========================================================================*/
 
-static int sftp_run(int argc, char **argv, char *secret)
+/* Only an interactive password needs scratch space. Keep it off the UART
+ * stack during the SSH handshake, and release it on every return path. */
+static void transfer_free_password(char *secret)
 {
-    if (ts_maintenance_locked()) { ts_console_printf("Maintenance locked\n"); return 1; }
+    if (!secret) return;
+    mbedtls_platform_zeroize(secret, TS_CONSOLE_MAX_LINE_LENGTH);
+    free(secret);
+}
+
+static char *transfer_read_password(void)
+{
+    char *secret = calloc(1, TS_CONSOLE_MAX_LINE_LENGTH);
+    if (!secret) {
+        ts_console_printf("Not enough memory for password input.\n");
+        return NULL;
+    }
+    if (remote_password(secret, TS_CONSOLE_MAX_LINE_LENGTH)) return secret;
+    transfer_free_password(secret);
+    return NULL;
+}
+
+static int sftp_run(int argc, char **argv, char **secret)
+{
+    if (ts_maintenance_locked() && !remote_help_only(argc, argv)) {
+        ts_console_printf("Maintenance locked\n");
+        return 1;
+    }
     /* 解析参数 */
     int nerrors = arg_parse(argc, argv, (void **)&s_sftp_args);
     
@@ -648,6 +673,7 @@ static int sftp_run(int argc, char **argv, char *secret)
         ts_console_printf("  --remote <path>   Remote file/directory path\n");
         ts_console_printf("  --local <path>    Local file path (SD card)\n");
         ts_console_printf("  --scp             Use SCP protocol (faster for single files)\n");
+        ts_console_printf("  --progress, -p    Show progress (--port sets the SSH port)\n");
         ts_console_printf("  --verbose, -v     Show progress and details\n");
         ts_console_printf("\nExamples:\n");
         ts_console_printf("  sftp --ls --host 192.168.1.100 --user root --password root --remote /home\n");
@@ -699,8 +725,9 @@ static int sftp_run(int argc, char **argv, char *secret)
         return 1;
     }
     if (!auth.keyid && !auth.keypath && !auth.password) {
-        if (!remote_password(secret, TS_CONSOLE_MAX_LINE_LENGTH)) return 1;
-        auth.password = secret;
+        *secret = transfer_read_password();
+        if (!*secret) return 1;
+        auth.password = *secret;
     }
     int timeout = (s_sftp_args.timeout->count > 0) ? s_sftp_args.timeout->ival[0] : 10;
     bool verbose = (s_sftp_args.verbose->count > 0) || (s_sftp_args.progress->count > 0);
@@ -772,9 +799,9 @@ static int sftp_run(int argc, char **argv, char *secret)
 
 static int sftp_cmd_handler(int argc, char **argv)
 {
-    char secret[TS_CONSOLE_MAX_LINE_LENGTH] = {0};
-    int rc = sftp_run(argc, argv, secret);
-    memset(secret, 0, sizeof(secret));
+    char *secret = NULL;
+    int rc = sftp_run(argc, argv, &secret);
+    transfer_free_password(secret);
     return rc;
 }
 
@@ -829,14 +856,15 @@ static int scp_cmd_handler(int argc, char **argv)
     }
     if (!remote || remote[0] == '-') goto usage;
     if (!single_file_paths(local, remote)) return 1;
-    char secret[TS_CONSOLE_MAX_LINE_LENGTH] = {0};
+    char *secret = NULL;
     if (!auth.keyid && !auth.keypath && !auth.password) {
-        if (!remote_password(secret, sizeof(secret))) return 1;
+        secret = transfer_read_password();
+        if (!secret) return 1;
         auth.password = secret;
     }
     int result = download ? do_file_get(host, port, user, &auth, remote, local, 10, true, verbose)
                           : do_file_put(host, port, user, &auth, local, remote, 10, true, verbose);
-    memset(secret, 0, sizeof(secret));
+    transfer_free_password(secret);
     return result;
 usage:
     ts_console_printf("Use scp [-P 1..65535] [-i keyid|/path] src dst with one user@host:path\n");

@@ -31,7 +31,9 @@ for (const [variant,code] of [['source',src],['minified',min]]) {
             ['ssh --host h --user u --exec "echo --shell"'], ['ssh --host h --user u --shellish'],
             ['ssh --host h --user u --password "a b" --port 2222 --shell',{password:'a b',port:2222}],
             ['ssh -l u -i /k h',{keypath:'/k'}],['ssh -p 65535 -i id u@h',{keyid:'id',port:65535}],
-            ['ssh -l u h',{}], ['ssh u@h uptime'], ['scp a u@h:b'], ['ssh u@h --test'],
+            ['ssh -l u h',{}], ['ssh h -l u',{}], ['ssh h -l u uptime'],
+            ['ssh h -l u --timeout 25 -i id',{keyid:'id',timeout_ms:25000}],
+            ['ssh --timeout=1 u@h',{timeout_ms:1000}], ['ssh u@h --timeout 300',{timeout_ms:300000}], ['ssh u@h uptime'], ['scp a u@h:b'], ['ssh u@h --test'],
             ['ssh --keygen'], ['ssh --copyid'], ['ssh --revoke'], ['ssh -h'], ['ssh --help'], ['ssh --forward L1:x:2 u@h'],
             ['ssh u@h --password "a\\"b"',{password:'a"b'}]
         ];
@@ -48,14 +50,35 @@ for (const [variant,code] of [['source',src],['minified',min]]) {
                 if(line.includes('--password'))assert.equal(term.history.length,0);
             }
         }
+        for(const timeout of ['0','-1','1.5','301','x']) {
+            const {term,calls,output}=fixture(code);term.input('ssh --timeout '+timeout+' u@h\r');
+            assert(!calls.length&&!term.pendingSshParams&&output.some(v=>v.includes('sshInvalidTimeout')));
+        }
         for(const port of ['0','65536','2.5','x']) {
             const {term,calls,output}=fixture(code);term.input('ssh -p '+port+' u@h\r');
             assert(!calls.length&&!term.pendingSshParams&&output.some(v=>v.includes('sshInvalidPort')));
         }
     });
+    test(variant+' never takes password from the same paste as the command',()=>{
+        for(const eol of ['\n','\r','\r\n']) for(const tail of ['uname -a','uname -a'+eol+'more']) {
+            const {term,output,calls}=fixture(code);
+            term.input('ssh u@h'+eol+tail);
+            assert(term.pendingSshParams&&!term.sshConnecting&&!term.secretBuffer&&!calls.length);
+            assert(!output.join('').includes('uname'));
+            term.input(' first '+eol+'next'+eol);
+            assert.equal(calls.length,1);assert.equal(calls[0].password,' first ');
+            assert.deepEqual([...term.history],['ssh u@h']);
+        }
+        for(const [message,key] of [['Failed to open shell','sshOpenFailed'],['Failed to create SSH session','sshCreateFailed']]){
+            const {term,output}=fixture(code);
+            term.sshConnecting=true;term.handleMessage({type:'ssh_status',status:'error',message});
+            assert(output.at(-2).includes('terminal.'+key));
+        }
+    });
     test(variant+' secret input isolation, cancel, lifecycle, notifications, failure reasons',()=>{
         const {term,output,calls,classes}=fixture(code);
-        term.input('ssh u@h\r\n  秘密x\x7f\x1b[A\x1b[D\t\x0c');
+        term.input('ssh u@h\r\n');
+        term.input('  秘密x\x7f\x1b[A\x1b[D\t\x0c');
         term.handlePowerEvent({event:'low_voltage',voltage:10});
         assert.equal(term.secretBuffer,'  秘密');assert(classes.has('is-secret-input'));
         assert.equal(term.inputBuffer,'');assert(!output.join('').includes('秘密'));
@@ -70,7 +93,7 @@ for (const [variant,code] of [['source',src],['minified',min]]) {
         }
         for(const action of ['cancel','session_closed','suspend','disconnect','destroy','authChanged']) {
             const {term,events,calls,output,classes}=fixture(code);
-            term.input('ssh u@h\rsecret');output.length=0;
+            term.input('ssh u@h\r');term.input('secret');output.length=0;
             if(action==='cancel')term.input('\x03');
             else if(action==='session_closed')term.handleMessage({type:'session_closed'});
             else if(action==='authChanged'){term.connect=()=>{};events.authChanged();}
@@ -83,6 +106,21 @@ for (const [variant,code] of [['source',src],['minified',min]]) {
     test(variant+' Tab completes the full catalog, options and remote input',()=>{
         for(const [input,result] of [['ssh-k','ssh-keygen '],['help ifc','help ifconfig '],['ssh --ke','ssh --key'],['scp -P','scp -P '],['sftp --ge','sftp --get '],['ls --lo','ls --long '],['fan --sp','fan --speed '],['service --lis','service --list '],['net --if','net --iface '],['system --up','system --uptime ']]){
             const {term}=fixture(code);term.input(input+'\t');assert.equal(term.inputBuffer,result);
+        }
+        for(const [input,result] of [
+            ['ssh -p 22 -i','ssh -p 22 -i '],['ssh u@h --te','ssh u@h --test '],
+            ['fan --set --id 0 --sp','fan --set --id 0 --speed '],
+            ['service --restart --na','service --restart --name '],
+            ['sftp --host device --re','sftp --host device --remote '],
+            ['sftp --host "a b" --lo','sftp --host "a b" --local '],
+            ['sftp --po','sftp --port '],['sftp --pr','sftp --progress ']
+        ]){
+            const {term}=fixture(code);term.input(input+'\t');assert.equal(term.inputBuffer,result);
+        }
+        for(const input of ['ssh u@h echo --te','ssh --host h --user u uname --te','ssh u@h --exec --te',
+            'ssh --password --te','ssh u@h "cmd --te','sftp -p','sftp --remote --lo','help ssh --te',
+            'fan --set --id 0 ','service --name --re','scp -i --he']){
+            const {term}=fixture(code);term.input(input+'\t');assert.equal(term.inputBuffer,input);
         }
         const {term,calls,output}=fixture(code);term.input('\t');
         const words=output.slice(1,-2).join(' ').trim().split(/\s+/);

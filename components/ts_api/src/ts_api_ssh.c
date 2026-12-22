@@ -686,6 +686,10 @@ static esp_err_t api_ssh_test(const cJSON *params, ts_api_result_t *result)
         return ret;
     }
     
+    const cJSON *timeout = cJSON_GetObjectItem(params, "timeout_ms");
+    if (cJSON_IsNumber(timeout) && timeout->valueint > 0 && timeout->valuedouble == timeout->valueint)
+        config.timeout_ms = timeout->valueint;
+
     /* 创建会话 */
     ts_ssh_session_t session = NULL;
     ret = ts_ssh_session_create(&config, &session);
