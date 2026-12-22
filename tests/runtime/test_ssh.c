@@ -97,7 +97,17 @@ static uint32_t lock_generation;
 bool ts_maintenance_locked(void){return maintenance;}
 uint32_t ts_maintenance_generation(void){return lock_generation;}
 #define ESP_ERR_NOT_ALLOWED 0x10d
+static char *tracked_password;
+static void check_password_free(void *ptr) {
+    if (ptr && ptr == tracked_password) {
+        for (size_t i=0;i<strlen("synthetic-secret");++i) assert(!tracked_password[i]);
+        tracked_password=NULL;
+    }
+    free(ptr);
+}
+#define free check_password_free
 #include "../../components/ts_security/src/ts_ssh_client.c"
+#undef free
 static esp_err_t approved(ts_ssh_session_t s,void*x){trust=3;return ESP_OK;}
 static void reset(void){assert(!sockets&&!sessions&&!channels);connect_errno=so_error=handshake_rc=auth_rc=dns_fail=0;phase=trust=auth_calls=exec_calls=waits=read_index=cancel_after=write_calls=eof_calls=command_status=0;sent_len=0;memset(sent_input,0,sizeof(sent_input));memset(executed_command,0,sizeof(executed_command));now=0;}
 static const char *target="192.0.2.1";
@@ -111,6 +121,8 @@ static void failing_connect(ts_ssh_fail_t stage,esp_err_t expected){
 }
 int main(void){
  reset();ts_ssh_session_t interactive=create();
+ tracked_password=interactive->password_copy;
+ assert(tracked_password && !strcmp(tracked_password,"synthetic-secret"));
  assert(ts_ssh_connect(interactive)==ESP_OK);
  maintenance=true;++lock_generation;
  ts_ssh_exec_result_t blocked={0};
@@ -122,7 +134,7 @@ int main(void){
  assert(ts_ssh_connect(interactive)==ESP_ERR_NOT_ALLOWED);
  maintenance=false;
  assert(!ts_ssh_is_connected(interactive));
- ts_ssh_session_destroy(interactive);
+ ts_ssh_session_destroy(interactive);assert(!tracked_password);
  reset();maintenance=true;
  ts_ssh_session_t scheduled=create();scheduled->config.origin=TS_SSH_AUTOMATION;
  assert(ts_ssh_connect(scheduled)==ESP_OK && ts_ssh_is_connected(scheduled));

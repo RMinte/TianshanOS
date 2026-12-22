@@ -524,7 +524,7 @@ static int cmd_power_main(int argc, char **argv)
     else if (strcmp(subcmd, "test") == 0) {
         return cmd_power_test();
     }
-    else if (strcmp(subcmd, "help") == 0) {
+    else if (!strcmp(subcmd, "help") || !strcmp(subcmd, "--help")) {
         cmd_power_help();
         return 0;
     }

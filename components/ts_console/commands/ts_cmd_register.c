@@ -114,6 +114,15 @@ esp_err_t ts_cmd_register_all(void)
     ts_cmd_auto_register();
     success_count++;
 
+    esp_err_t (*const extra[])(void) = {
+        ts_cmd_ssh_tools_register, ts_cmd_scp_register, ts_cmd_task_alias_register,
+        ts_cmd_storage_alias_register, ts_cmd_net_aliases_register, ts_cmd_system_aliases_register
+    };
+    for (size_t i = 0; i < sizeof(extra) / sizeof(extra[0]); ++i) {
+        if (extra[i]() == ESP_OK) success_count++;
+        else fail_count++;
+    }
+
     TS_LOGI(TAG, "Command registration complete: %d succeeded, %d failed",
         success_count, fail_count);
     

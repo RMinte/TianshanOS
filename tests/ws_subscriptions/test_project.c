@@ -9,9 +9,13 @@ static void close_during_error(void){ssh_shell_context_t *ctx=shell_task.arg;ssh
 static void fail_error_encoding(void){fail_allocation=allocations+1;}
 int main(void){
  cJSON_Hooks h={tracked_malloc,tracked_free};cJSON_InitHooks(&h);sent_hook=emit;setup();
+ // setup() starts the transport only. Local terminal jobs also need their output sink.
+ s_output_mutex=xSemaphoreCreateMutex();
+ s_terminal_output_buf=tracked_malloc(TERMINAL_OUTPUT_BUF_SIZE);
+ assert(s_terminal_output_buf && s_output_mutex);
  char line[4096];while(fgets(line,sizeof(line),stdin)){
   cJSON *j=cJSON_Parse(line);assert(j);const char *cmd=cJSON_GetStringValue(cJSON_GetObjectItem(j,"cmd"));
-  if(cmd && !strcmp(cmd,"finish")){ssh_cleanup();if(shell_task.fn){shell_task.fn(shell_task.arg);shell_task.fn=NULL;}drive_all();cJSON_Delete(j);finish_all();assert(!driver_channels&&!driver_sessions&&!driver_sockets);puts("{\"finished\":true}");return 0;}
+  if(cmd && !strcmp(cmd,"finish")){ssh_cleanup();if(shell_task.fn){shell_task.fn(shell_task.arg);shell_task.fn=NULL;}drive_all();cJSON_Delete(j);tracked_free(s_terminal_output_buf);vSemaphoreDelete(s_output_mutex);finish_all();assert(!driver_channels&&!driver_sessions&&!driver_sockets);puts("{\"finished\":true}");return 0;}
   if(cmd && !strcmp(cmd,"eof")){driver_eof=true;shell_task.fn(shell_task.arg);shell_task.fn=NULL;drive_all();}
   else if(cmd && !strcmp(cmd,"power")){
    ts_power_policy_status_t status={.state=TS_POWER_POLICY_STATE_LOW_VOLTAGE,.current_voltage=10.5f,.countdown_remaining_sec=30};
@@ -35,7 +39,9 @@ int main(void){
   else if(cmd && !strcmp(cmd,"drain"))drive_all();
   else {
    int fd=1;cJSON *f=cJSON_GetObjectItem(j,"fd");if(f)fd=f->valueint;
-   cJSON *msg=cJSON_GetObjectItem(j,"message");char *raw=cJSON_PrintUnformatted(msg);incoming=raw;reqs[fd].method=1;current=(void*)3;int ret=ws_handler(&reqs[fd]);current=(void*)1;incoming=NULL;cJSON_free(raw);assert(ret==0);drive_all();
+   cJSON *msg=cJSON_GetObjectItem(j,"message");char *raw=cJSON_PrintUnformatted(msg);incoming=raw;reqs[fd].method=1;current=(void*)3;int ret=ws_handler(&reqs[fd]);current=(void*)1;incoming=NULL;cJSON_free(raw);assert(ret==0);
+   if(exec_task.fn==terminal_job_task){exec_task.fn(exec_task.arg);exec_task.fn=NULL;}
+   drive_all();
   }
   if(shell_task.fn && (((ssh_shell_context_t*)shell_task.arg)->disconnect_requested || !ts_ws_op_is_open(((ssh_shell_context_t*)shell_task.arg)->op))){shell_task.fn(shell_task.arg);shell_task.fn=NULL;drive_all();}
   ts_ws_op_stats_t st;ts_ws_op_stats(TS_WS_OP_SHELL,&st);

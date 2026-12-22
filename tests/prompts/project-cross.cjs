@@ -74,7 +74,7 @@ async function main(){
  await e.run(`input('help\\r')`);const local=await e.run('sent.shift()');assert.equal(local.type,'terminal_input');await step({message:local});
  await step({message:{type:'terminal_stop'}});await e.run(`input('help\\r')`);await sendNext();assert((await state()).restoring);
  const restore=await e.run('sent.shift()');assert.equal(restore.type,'terminal_start');await step({message:restore});assert((await state()).connected && !(await state()).restoring);
- await start();assert((await state()).mode);await step({cmd:'write_fail'});await e.run(`input('x')`);await sendNext();assert(!(await state()).mode);assert(!(await state()).restoring);assert((await state()).lines.some(x=>/unconfirmed|尚未确认/.test(x)));
+ await start();assert((await state()).mode);await step({cmd:'write_fail'});await e.run(`input('x')`);await sendNext();assert(!(await state()).mode);assert(!(await state()).restoring);const channelMessage=await e.run("t('terminal.sshChannelUnknown')");assert(channelMessage && (await state()).lines.some(x=>x.includes(channelMessage)));
  await step({cmd:'reset_driver'});await start();assert((await state()).mode);await step({cmd:'eof'});assert(!(await state()).mode);
  await step({cmd:'reset_driver'});await step({cmd:'setup_fail'});await start();assert(!(await state()).mode && !(await state()).connecting);await step({cmd:'reset_driver'});await start();assert((await state()).mode);
  // Failed notification encoding does not change active request ownership.

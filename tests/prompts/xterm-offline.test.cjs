@@ -31,6 +31,8 @@ for(const language of ['en-US','zh-CN'])test(`${language}: cold offline real xte
   await frame({type:'connected'});
   await page.locator('.xterm-helper-textarea').focus();await page.keyboard.type('help');await page.keyboard.press('Enter');
   assert(await page.evaluate(()=>sent.some(m=>m.type==='terminal_input'&&m.data==='help')));
+  await frame({type:'done'});
+  await checkTerminal(page,frame,language);
   await page.evaluate(()=>webTerminal.startSshShell({host:'192.0.2.1',user:'fixture',password:'fake'}));
   await frame({type:'ssh_status',status:'connected'});
   await page.evaluate(()=>{window.writes=[];const t=webTerminal.terminal;for(const name of ['write','writeln']){const original=t[name].bind(t);t[name]=(...a)=>{writes.push(a[0]);return original(...a);};}});
@@ -40,6 +42,7 @@ for(const language of ['en-US','zh-CN'])test(`${language}: cold offline real xte
   assert(await page.evaluate(()=>sent.at(-1).type==='ssh_input'&&sent.at(-1).data==='z'));
   await page.setViewportSize({width:1100,height:800});await page.evaluate(()=>webTerminal.fit());
   assert(await page.evaluate(()=>webTerminal.terminal.cols>0));
+  await page.keyboard.press('Tab');assert(await page.evaluate(()=>sent.at(-1).type==='ssh_input'&&sent.at(-1).data==='\t'));
   await page.keyboard.press('Control+c');assert(await page.evaluate(()=>sent.at(-1).type==='ssh_input'&&sent.at(-1).data==='\x03'));
   await page.keyboard.press('Control+Backslash');assert(await page.evaluate(()=>sent.at(-1).type==='ssh_disconnect'&&webTerminal.sshMode));
   await frame({type:'ssh_status',status:'closed'});assert(await page.evaluate(()=>!webTerminal.sshMode&&writes.join('').includes('tianshan>')));
@@ -53,3 +56,100 @@ for(const language of ['en-US','zh-CN'])test(`${language}: cold offline real xte
   fs.writeFileSync(path.join(out,`requests-${language}.json`),JSON.stringify({requests,errors,resourceFailures,realXterm:true,externalRequests:0},null,2));
  }finally{await context.close();await browser.close();}
 });
+
+async function checkTerminal(page,frame,language) {
+ const focus=()=>page.locator('.xterm-helper-textarea').focus();
+ await page.evaluate(()=>{
+  window.initialSocket=webTerminal.ws;
+  const probe=document.createElement('div');
+  probe.id='color-probe';probe.hidden=true;
+  probe.innerHTML='<div class="term"></div><div class="dw-log-container"></div><div class="dw-log-error"></div><div class="terminal-error"></div>'+
+   ['info','warn','error','debug','verbose'].map(x=>'<div class="log-entry level-'+x+'"></div>').join('');
+  document.body.append(probe);
+ });
+ for(const dark of [false,true,false]){
+  const theme=dark?'dark':'light';
+  await page.evaluate(theme=>{
+   if(document.documentElement.dataset.theme!==theme)window.toggleTheme();
+  },theme);
+  // The view transition applies the theme asynchronously unless motion is reduced.
+  await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme,{timeout:5000});
+  const colors=await page.evaluate(()=>{
+   const get=(selector,prop='color')=>getComputedStyle(document.querySelector(selector))[prop];
+   const c=webTerminal.terminal.options.theme;
+   return {socket:webTerminal.ws===initialSocket,bg:['.terminal-box','.terminal-box .xterm-viewport','.terminal-box .composition-view'].map(x=>get(x,'backgroundColor')),
+      ansi:[c.background,c.foreground,c.red,c.brightGreen,c.brightWhite],ime:get('.terminal-box .composition-view'),
+      levels:['info','warn','error','debug','verbose'].map(x=>get('#color-probe .level-'+x)),
+      widget:get('#color-probe .dw-log-error'),error:get('#color-probe .terminal-error'),
+      same:get('#color-probe .term','backgroundColor')===get('#color-probe .dw-log-container','backgroundColor')};
+  });
+  const rgb=hex=>'rgb('+hex.match(/../g).map(v=>parseInt(v,16)).join(', ')+')';
+  assert(colors.socket&&colors.same);
+  assert.deepEqual(colors.bg,Array(3).fill(rgb(dark?'0c0e0e':'fafcfd')));
+  assert.deepEqual(colors.ansi,dark?['#0c0e0e','#f2f4f3','#f38ba8','#8ee59a','#f2f4f3']:['#fafcfd','#1d1d1f','#ad1b21','#1a7f37','#4f5761']);
+  assert.equal(colors.ime,rgb(dark?'f2f4f3':'1d1d1f'));
+  assert.deepEqual(colors.levels,(dark?['8ee59a','ffd98a','ff9f9a','57c7c0','9a9fb0']:['187030','944b00','ad1b21','0b6e78','656d78']).map(rgb));
+  assert.equal(colors.widget,colors.levels[2]);
+  assert.equal(colors.error,rgb(dark?'e6e6ef':'4f5761'));
+  if(process.env.TERM_SCREENSHOTS)await page.waitForTimeout(450);
+  if(process.env.TERM_SCREENSHOTS)await page.screenshot({path:path.join(process.env.TERM_SCREENSHOTS,language+(dark?'-dark':'-light')+'.png')});
+ }
+ await page.evaluate(()=>document.querySelector('#color-probe').remove());
+ await focus();await page.keyboard.type('ssh-k');await page.keyboard.press('Tab');
+ assert(await page.evaluate(()=>webTerminal.inputBuffer==='ssh-keygen '&&document.activeElement.classList.contains('xterm-helper-textarea')));
+ await page.keyboard.press('Control+c');
+ await focus();await page.keyboard.type('fan --set --id 0 --sp');await page.keyboard.press('Tab');
+ assert.equal(await page.evaluate(()=>webTerminal.inputBuffer),'fan --set --id 0 --speed ');
+ await page.keyboard.press('Control+c');
+ for(const extra of ['uname -a','uname -a\n']){
+  await focus();
+  assert(await page.evaluate(extra=>{
+    const clipboardData=new DataTransfer();
+    clipboardData.setData('text/plain','ssh u@h\n'+extra);
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+    return !!webTerminal.pendingSshParams&&!webTerminal.secretBuffer&&!sent.some(m=>m.type==='ssh_connect');
+  },extra));
+  await page.keyboard.press('Control+c');
+ }
+ for(const cancel of [true,false]){
+  await focus();await page.keyboard.type('ssh u@h');await page.keyboard.press('Enter');
+  await page.keyboard.type('test-SECRET');
+  assert.equal(await page.locator('.terminal-box .composition-view').evaluate(e=>getComputedStyle(e).opacity),'0');
+  await frame({type:'power_event',event:'low_voltage',voltage:10.5});
+  await page.evaluate(()=>terminalClear());await page.keyboard.press('Control+l');
+  await page.evaluate(()=>new Promise(r=>webTerminal.terminal.write('',r)));
+  assert(await page.evaluate(()=>{
+   const t=webTerminal,b=t.terminal.buffer.active;
+   const visible=Array.from({length:b.length},(_,i)=>b.getLine(i).translateToString()).join('');
+   return t.secretBuffer==='test-SECRET'&&!t.inputBuffer&&!t.history.join('').includes('SECRET')&&!visible.includes('SECRET')&&visible.includes("u@h's password:");
+  }));
+  const sentBefore=await page.evaluate(()=>sent.length);
+  if(cancel){
+   await page.keyboard.press('Control+c');
+   assert.equal(await page.evaluate(()=>sent.length),sentBefore);
+  }else{
+   await page.evaluate(()=>{webTerminal.ws.onclose({code:1000});webTerminal.connect();});
+   await page.waitForFunction(()=>webTerminal.ws.readyState===1);
+   await frame({type:'connected'});
+   assert(await page.evaluate(()=>!sent.some(x=>x.type==='ssh_connect')));
+  }
+  assert(await page.evaluate(()=>!webTerminal.pendingSshParams&&!webTerminal.secretBuffer&&!document.querySelector('.is-secret-input')));
+ }
+ // Exercise the SDK-style login order and an independent password paste.
+ await focus();await page.keyboard.type('ssh h -l u --timeout 25');await page.keyboard.press('Enter');
+ assert(await page.evaluate(()=>{
+  const clipboardData=new DataTransfer();
+  clipboardData.setData('text/plain',' spaced \nignored\n');
+  document.activeElement.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}));
+  const frames=sent.filter(m=>m.type==='ssh_connect'),req=frames[0];
+  return frames.length===1&&req.user==='u'&&req.host==='h'&&req.timeout_ms===25000&&req.password===' spaced '&&
+    !webTerminal.pendingSshParams&&!webTerminal.secretBuffer&&!webTerminal.history.join('').includes('spaced');
+ }));
+ await frame({type:'ssh_status',status:'error',message:'Failed to open shell'});
+ await page.evaluate(()=>new Promise(r=>webTerminal.terminal.write('',r)));
+ assert(await page.evaluate(()=>{
+  const b=webTerminal.terminal.buffer.active;
+  const text=Array.from({length:b.length},(_,i)=>b.getLine(i).translateToString(true)).join('');
+  return text.includes(t('terminal.sshOpenFailed'))&&!text.includes('spaced')&&!text.includes('ignored');
+ }));
+}

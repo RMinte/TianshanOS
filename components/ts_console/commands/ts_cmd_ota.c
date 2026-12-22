@@ -91,32 +91,32 @@ static int cmd_ota_handler(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_ota_args);
 
     if (s_ota_args.help->count > 0) {
-        printf("用法: ota [选项]\n\n");
-        printf("选项:\n");
-        printf("  --status         显示 OTA 状态\n");
-        printf("  --progress       显示升级进度\n");
-        printf("  --version        显示固件版本\n");
-        printf("  --partitions     显示分区信息\n");
-        printf("  --server [url]   获取/设置 OTA 服务器地址\n");
-        printf("  --url <url>      从 HTTPS URL 升级\n");
-        printf("  --file <path>    从 SD 卡文件升级\n");
-        printf("  --validate       标记当前固件有效（取消回滚）\n");
-        printf("  --rollback       回滚到上一版本\n");
-        printf("  --abort          中止当前升级\n");
-        printf("  --no-reboot      升级后不自动重启\n");
-        printf("  --allow-downgrade 允许降级\n");
-        printf("  --skip-verify    跳过证书验证（仅调试）\n");
-        printf("  --save           持久化配置到 NVS（与 --server 配合使用）\n");
-        printf("  --json           JSON 格式输出\n");
-        printf("\n示例:\n");
-        printf("  ota --status\n");
-        printf("  ota --server                                # 查看当前服务器\n");
-        printf("  ota --server http://192.168.1.100:57807     # 设置服务器\n");
-        printf("  ota --server http://192.168.1.100:57807 --save  # 设置并保存\n");
-        printf("  ota --url https://example.com/firmware.bin\n");
-        printf("  ota --file /sdcard/firmware.bin\n");
-        printf("  ota --validate\n");
-        printf("  ota --rollback\n");
+        ts_console_printf("用法: ota [选项]\n\n");
+        ts_console_printf("选项:\n");
+        ts_console_printf("  --status         显示 OTA 状态\n");
+        ts_console_printf("  --progress       显示升级进度\n");
+        ts_console_printf("  --version        显示固件版本\n");
+        ts_console_printf("  --partitions     显示分区信息\n");
+        ts_console_printf("  --server [url]   获取/设置 OTA 服务器地址\n");
+        ts_console_printf("  --url <url>      从 HTTPS URL 升级\n");
+        ts_console_printf("  --file <path>    从 SD 卡文件升级\n");
+        ts_console_printf("  --validate       标记当前固件有效（取消回滚）\n");
+        ts_console_printf("  --rollback       回滚到上一版本\n");
+        ts_console_printf("  --abort          中止当前升级\n");
+        ts_console_printf("  --no-reboot      升级后不自动重启\n");
+        ts_console_printf("  --allow-downgrade 允许降级\n");
+        ts_console_printf("  --skip-verify    跳过证书验证（仅调试）\n");
+        ts_console_printf("  --save           持久化配置到 NVS（与 --server 配合使用）\n");
+        ts_console_printf("  --json           JSON 格式输出\n");
+        ts_console_printf("\n示例:\n");
+        ts_console_printf("  ota --status\n");
+        ts_console_printf("  ota --server                                # 查看当前服务器\n");
+        ts_console_printf("  ota --server http://192.168.1.100:57807     # 设置服务器\n");
+        ts_console_printf("  ota --server http://192.168.1.100:57807 --save  # 设置并保存\n");
+        ts_console_printf("  ota --url https://example.com/firmware.bin\n");
+        ts_console_printf("  ota --file /sdcard/firmware.bin\n");
+        ts_console_printf("  ota --validate\n");
+        ts_console_printf("  ota --rollback\n");
         return 0;
     }
 

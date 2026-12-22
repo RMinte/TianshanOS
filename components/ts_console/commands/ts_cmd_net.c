@@ -608,3 +608,35 @@ esp_err_t ts_cmd_net_register(void)
     
     return ret;
 }
+
+/* Query aliases deliberately bypass cmd_net and its configuration options. */
+static int cmd_address(int argc, char **argv)
+{
+    int i = 1;
+    if (!strcmp(argv[0], "ip") && i < argc &&
+        (!strcmp(argv[i], "addr") || !strcmp(argv[i], "address") || !strcmp(argv[i], "a"))) ++i;
+    if (i < argc && !strcmp(argv[i], "show")) ++i;
+    if (i == argc) return do_net_status(false);
+    if (i + 2 == argc && !strcmp(argv[i], "dev")) ++i;
+    if (i + 1 == argc) {
+        const char *iface = argv[i];
+        if (!strcmp(iface, "eth0")) iface = "eth";
+        if (!strcmp(iface, "wlan0")) iface = "wifi";
+        if (!strcmp(iface, "eth") || !strcmp(iface, "ethernet") ||
+            !strcmp(iface, "wifi") || !strcmp(iface, "wlan") || !strcmp(iface, "ap"))
+            return do_net_ip(iface, false);
+    }
+    ts_console_printf("ip [addr [show]] [dev] [eth|eth0|wifi|wlan0|ap]\n"
+                      "ifconfig [eth|eth0|wifi|wlan0|ap]\n");
+    return argc == 2 && !strcmp(argv[1], "--help") ? 0 : 1;
+}
+
+esp_err_t ts_cmd_net_aliases_register(void)
+{
+    const ts_console_cmd_t ip = {.command="ip", .help="Show network addresses",
+        .category=TS_CMD_CAT_NETWORK, .func=cmd_address};
+    const ts_console_cmd_t ifconfig = {.command="ifconfig", .help="Show network interfaces",
+        .category=TS_CMD_CAT_NETWORK, .func=cmd_address};
+    esp_err_t ret = ts_console_register_cmd(&ip);
+    return ret == ESP_OK ? ts_console_register_cmd(&ifconfig) : ret;
+}

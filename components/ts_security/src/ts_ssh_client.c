@@ -10,6 +10,7 @@
 
 #include "ts_ssh_transport.h"
 #include "ts_maintenance.h"
+#include "mbedtls/platform_util.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -183,6 +184,12 @@ esp_err_t ts_ssh_client_deinit(void) {
     return ESP_OK;
 }
 
+static void free_password_copy(char *password) {
+    if (!password) return;
+    mbedtls_platform_zeroize(password, strlen(password));
+    free(password);
+}
+
 esp_err_t ts_ssh_session_create(const ts_ssh_config_t *config, ts_ssh_session_t *session_out) {
     if (!config || !session_out) {
         return ESP_ERR_INVALID_ARG;
@@ -230,7 +237,7 @@ esp_err_t ts_ssh_session_create(const ts_ssh_config_t *config, ts_ssh_session_t 
          !session->password_copy)) {
         free(session->host_copy);
         free(session->username_copy);
-        free(session->password_copy);
+        free_password_copy(session->password_copy);
         free(session);
         return ESP_ERR_NO_MEM;
     }
@@ -258,7 +265,7 @@ esp_err_t ts_ssh_session_destroy(ts_ssh_session_t session) {
     /* 释放字符串副本 */
     free(session->host_copy);
     free(session->username_copy);
-    free(session->password_copy);
+    free_password_copy(session->password_copy);
 
     /* 释放会话结构 */
     free(session);

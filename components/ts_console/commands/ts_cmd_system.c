@@ -703,3 +703,30 @@ esp_err_t ts_cmd_system_register(void)
     
     return ret;
 }
+
+static int cmd_uptime(int argc, char **argv)
+{
+    if (argc == 1) return do_system_uptime(false);
+    ts_console_printf("uptime   Show time since boot.\n");
+    return argc == 2 && !strcmp(argv[1], "--help") ? 0 : 1;
+}
+
+static int cmd_uname(int argc, char **argv)
+{
+    if (argc == 1) return do_system_version(false);
+    if (argc == 2 && !strcmp(argv[1], "-a")) {
+        ts_console_printf("Target: %s\n", CONFIG_IDF_TARGET);
+        return do_system_info(false);
+    }
+    ts_console_printf("uname [-a]   Show firmware version or full system information.\n");
+    return argc == 2 && !strcmp(argv[1], "--help") ? 0 : 1;
+}
+
+esp_err_t ts_cmd_system_aliases_register(void)
+{
+    const ts_console_cmd_t cmds[] = {
+        {.command="uptime", .help="Show uptime", .category=TS_CMD_CAT_SYSTEM, .func=cmd_uptime},
+        {.command="uname", .help="Show firmware version", .category=TS_CMD_CAT_SYSTEM, .func=cmd_uname}
+    };
+    return ts_console_register_cmds(cmds, sizeof(cmds)/sizeof(cmds[0]));
+}

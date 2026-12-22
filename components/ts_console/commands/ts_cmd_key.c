@@ -18,6 +18,7 @@
 #include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_console.h"
+#include "ts_cmd_remote.h"
 #include "ts_api.h"
 #include "ts_log.h"
 #include "ts_keystore.h"
@@ -630,7 +631,10 @@ static void show_help(void)
 
 static int key_cmd_handler(int argc, char **argv)
 {
-    if (ts_maintenance_locked()) { printf("Maintenance locked\n"); return 1; }
+    if (ts_maintenance_locked() && !remote_help_only(argc, argv)) {
+        ts_console_printf("Maintenance locked\n");
+        return 1;
+    }
     int nerrors = arg_parse(argc, argv, (void **)&s_key_args);
     
     /* 显示帮助 */

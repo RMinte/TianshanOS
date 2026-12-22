@@ -154,6 +154,8 @@ def run_native(code, extra_sources=(), extra_headers=None, extra_include_dirs=()
 
 def main():
     prelude = RTOS + r'''
+#define CONFIG_TS_CONSOLE_TASK_STACK_SIZE 7168
+#define mbedtls_platform_zeroize(p,n) memset(p,0,n)
 #include "ts_console.h"
 #include "ts_service.h"
 #include "linenoise.h"
@@ -171,6 +173,10 @@ static pthread_mutex_t input_lock=PTHREAD_MUTEX_INITIALIZER;
 static char input[2048],last_command[128];static size_t input_read,input_write;
 static SemaphoreHandle_t command_entered,command_release,line_entered,line_release;
 static atomic_bool hold_line;
+static bool locked;
+static unsigned generation;
+static bool ts_maintenance_locked(void) {return locked;}
+static uint32_t ts_maintenance_generation(void) {return generation;}
 static int ts_i18n_init(void) {return ESP_OK;}
 static int uart_driver_install(int n,int rx,int tx,int q,void *queue,int flags) {(void)n;(void)rx;(void)tx;(void)q;(void)queue;(void)flags;++driver_installs;return ESP_OK;}
 static int uart_param_config(int n,const uart_config_t *c) {(void)n;(void)c;return ESP_OK;}
@@ -183,12 +189,17 @@ static int uart_read_bytes(int n,void *out,size_t length,unsigned timeout) {
     (void)n;(void)length;++uart_reads;pthread_mutex_lock(&input_lock);
     if(input_read==input_write){pthread_mutex_unlock(&input_lock);vTaskDelay(timeout);return 0;}
     char c=input[input_read++];pthread_mutex_unlock(&input_lock);*(char *)out=c;++consumed;
+    if (c=='\035') ++generation; // maintenance transition while waiting for a secret
     if(c=='\n'&&atomic_exchange(&hold_line,false)){xSemaphoreGive(line_entered);assert(xSemaphoreTake(line_release,portMAX_DELAY));}
     return 1;
 }
 static void feed(const char *text) {pthread_mutex_lock(&input_lock);size_t n=strlen(text);assert(input_write+n<sizeof(input));memcpy(input+input_write,text,n);input_write+=n;pthread_mutex_unlock(&input_lock);}
 static void clear_input(void) {pthread_mutex_lock(&input_lock);input_read=input_write=0;pthread_mutex_unlock(&input_lock);}
-int ts_console_printf(const char *format,...) {(void)format;return 0;}
+static atomic_int recovery_prompts;
+int ts_console_printf(const char *format,...) {
+    if(strstr(format,"Press Enter or Ctrl+C"))++recovery_prompts;
+    return 0;
+}
 int ts_console_error(const char *format,...) {(void)format;return 0;}
 static int console_sdk_initializations,registrations;
 static int esp_console_init(const esp_console_config_t *c) {(void)c;++console_sdk_initializations;return ESP_OK;}
@@ -199,7 +210,8 @@ static int esp_console_run(const char *line,int *result);
     console = Path('components/ts_console/src/ts_console.c').read_text()
     console = console[:console.index('esp_err_t ts_console_exec(')] + body('components/ts_console/src/ts_console.c', 'ts_console_exec')
     code = prelude + re.sub(r'^#include[^\n]*\n', '', console, flags=re.M)
-    code += '\n' + body('components/ts_console/src/ts_console.c','ts_console_local_secret')
+    for name in ['ts_console_is_local_uart','read_uart_secret','ts_console_read_secret','ts_console_local_secret']:
+        code += '\n' + body('components/ts_console/src/ts_console.c',name)
     code += '\n#undef TAG\n#include "ts_service.h"\n' + service_source()
     code += r'''
 static ts_service_handle_t console_service;
@@ -210,6 +222,19 @@ static int ts_cmd_register_all(void) {return register_one("service");}
 static int esp_console_run(const char *line,int *result) {
     assert(!!ts_console_current_context()==!strcmp(line,"fixture-remote"));
     snprintf(last_command,sizeof(last_command),"%s",line);*result=0;++commands;
+    if (!strncmp(line,"blind",5)) {
+        char buf[8];
+        esp_err_t ret=ts_console_read_secret("password",buf,sizeof(buf),100);
+        if(!strcmp(line,"blind-change"))assert(ret==ESP_ERR_INVALID_STATE);
+        if(!strcmp(line,"blind-arrow"))assert(ret==ESP_OK && !strcmp(buf,"ab"));
+        else if(!strcmp(line,"blind-ok")) assert(ret==ESP_OK && !strcmp(buf," hi "));
+        else {
+            assert(!memcmp(buf,(char[8]){0},8));
+            if(!strcmp(line,"blind-long"))assert(ret==ESP_ERR_INVALID_SIZE);
+            if(!strcmp(line,"blind-timeout"))assert(ret==ESP_ERR_TIMEOUT);
+            if(!strcmp(line,"blind-cancel"))assert(ret==ESP_FAIL);
+        }
+    }
     if(!strcmp(line,"prompt") || !strcmp(line,"empty")) {
         char secret[65];
         bool entered=ts_console_local_secret(secret,sizeof(secret));
@@ -266,6 +291,7 @@ int main(void) {
     assert(ts_console_exec_with_context("fixture-remote",NULL,&remote)==ESP_OK);
     assert(ts_console_exec("fixture-local",NULL)==ESP_OK);
     char buf[65];assert(!ts_console_local_secret(buf,sizeof(buf)));
+    assert(s_console.config.task_stack_size==CONFIG_TS_CONSOLE_TASK_STACK_SIZE);
     // A single logical line ending must survive the change of input mode.
     FILE *capture=tmpfile();assert(capture);
     fflush(stdout);int saved_out=dup(STDOUT_FILENO);assert(saved_out>=0);
@@ -281,9 +307,29 @@ int main(void) {
         command("help\n");assert(!strcmp(last_command,"help"));
     }
     assert(commands==initial+9);
+    command("blind-ok\r\n hiX\x7f \r\n");
+    command("blind-long\r123456789ignored\r\n");
+    command("blind-cancel\nPRIVATE\003");
+    command("blind-arrow\na\033[D\033OA\033[1;5C\033[3~b\n");
+    command("blind-timeout\n");  // No input, no extra recovery step.
+    assert(!recovery_prompts);
+    command("blind-timeout\nPART");
+    WAIT_UNTIL(recovery_prompts==1);
+    int at_timeout=commands;
+    feed("HIDDEN-TAIL\r\nhelp\n");
+    WAIT_UNTIL(commands>at_timeout && command_finished());
+    assert(commands==at_timeout+1&&!strcmp(last_command,"help"));
+    command("blind-timeout\nPART");
+    WAIT_UNTIL(recovery_prompts==2);
+    command("\003version\n");assert(!strcmp(last_command,"version"));
+    command("blind-change\nabc\035HIDDEN-TAIL\n");
+    memset(buf,1,sizeof(buf));assert(ts_console_read_secret("password",buf,sizeof(buf),50)==ESP_ERR_INVALID_STATE);
+    assert(!memcmp(buf,(char[65]){0},65));
+    command("help\n");assert(!strcmp(last_command,"help"));
     fflush(stdout);assert(dup2(saved_out,STDOUT_FILENO)>=0);close(saved_out);
     rewind(capture);char echoed[512]={0};
     assert(fread(echoed,1,sizeof(echoed)-1,capture)>0);fclose(capture);
+    assert(!strstr(echoed,"PRIVATE")&&!strstr(echoed,"ignored")&&!strstr(echoed," hiX")&&!strstr(echoed,"HIDDEN-TAIL"));
     assert(strstr(echoed,"prompt") && !strstr(echoed,"fixture-input"));
     puts("PASS local command and hidden input: CRLF/CR/LF, empty line, no echo or extra command");
     for(int i=0;i<3;i++){assert(ts_service_restart(console_service)==ESP_OK);command("version\n");}
@@ -293,6 +339,13 @@ int main(void) {
     used=consumed;feed("versioX");WAIT_UNTIL(consumed>=used+7);reads=uart_reads;WAIT_UNTIL(uart_reads>=reads+2);command("\b n\b\bn\r\n");assert(!strcmp(last_command,"version"));
     assert(linenoiseHistorySave("history.txt")==0);FILE *history=fopen("history.txt","r");assert(history);char data[2048]={0};fread(data,1,sizeof(data)-1,history);fclose(history);assert(strstr(data,"help")&&strstr(data,"version")&&!strstr(data,"fixture-input"));
     command("self-restart\n");command("help\n");assert(ts_console_is_running());
+    int previous_prompts=recovery_prompts;
+    command("blind-timeout\nPART");
+    WAIT_UNTIL(recovery_prompts>previous_prompts);
+    assert(ts_service_stop(console_service)==ESP_OK && !ts_console_is_running());
+    join_tasks();assert(ts_service_start(console_service)==ESP_OK);
+    command("\r\nhelp\n");assert(!strcmp(last_command,"help"));
+    puts("PASS UART: configured stack, arrows, timeout recovery via Enter/Ctrl+C, external stop while waiting");
     command("self-stop\n");WAIT_UNTIL(!ts_console_is_running());assert(ts_service_get_state(console_service)==TS_SERVICE_STATE_STOPPED);
     /* Join the self-stopping reader before starting another test round. */
     join_tasks();assert(ts_service_start(console_service)==ESP_OK);command("help\n");
@@ -363,6 +416,8 @@ static void output_free(void *p){frees++;free(p);}
     code += source[source.index('#define TS_CONSOLE_MAX_OUTPUT'):source.index('int ts_console_printf(')]
     code += body('components/ts_console/src/ts_console.c', 'ts_console_printf')
     code += body('components/ts_console/src/ts_console.c', 'ts_console_error')
+    code += '\n#define CONFIG_TS_CONSOLE_ENABLE_COLORS 1\n'
+    code += body('components/ts_console/src/ts_console.c', 'ts_console_success')
     code += r'''
 #undef malloc
 #undef free
@@ -384,6 +439,8 @@ int main(void){
         else assert(captured_len==length+prefix);
         assert(!fseek(sink,before,SEEK_SET));assert(fread(wire,1,captured_len,sink)==captured_len&&!memcmp(wire,captured,captured_len));assert(!fseek(sink,0,SEEK_END));
     }
+    captured_len=0;current=&context;route=2;
+    ts_console_success("OK");assert(!strcmp(captured,"\033[32mOK\033[0m"));
     fflush(stdout);assert(dup2(original,fileno(stdout))>=0);close(original);fclose(sink);
     puts("PASS F44 real formatter/emitter: stack, exact cap, UTF8 truncation, heap fallback/OOM, prefix, context/global callback equals stdout");
 }

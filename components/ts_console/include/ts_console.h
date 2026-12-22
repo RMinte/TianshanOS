@@ -115,13 +115,19 @@ typedef void (*ts_console_output_cb_t)(const char *data, size_t len, void *user_
 /*                         Default Configuration                              */
 /*===========================================================================*/
 
+#ifdef CONFIG_TS_CONSOLE_TASK_STACK_SIZE
+#define TS_CONSOLE_DEFAULT_STACK_SIZE CONFIG_TS_CONSOLE_TASK_STACK_SIZE
+#else
+#define TS_CONSOLE_DEFAULT_STACK_SIZE 6144  /* Standalone builds without sdkconfig. */
+#endif
+
 #define TS_CONSOLE_DEFAULT_CONFIG() { \
     .prompt = "tianshan> ", \
     .max_history = TS_CONSOLE_MAX_HISTORY, \
     .output = TS_CONSOLE_OUTPUT_UART, \
     .echo_enabled = true, \
     .task_priority = 5, \
-    .task_stack_size = 4096 \
+    .task_stack_size = TS_CONSOLE_DEFAULT_STACK_SIZE \
 }
 
 /*===========================================================================*/
@@ -248,6 +254,9 @@ typedef struct {
 esp_err_t ts_console_exec_with_context(const char *cmdline, ts_cmd_result_t *result,
                                      const ts_console_exec_context_t *context);
 const ts_console_exec_context_t *ts_console_current_context(void);
+/** Only the active physical UART command may consume subsequent keyboard input. */
+bool ts_console_is_local_uart(void);
+esp_err_t ts_console_read_secret(const char *prompt, char *buf, size_t buf_size, uint32_t timeout_ms);
 bool ts_console_local_secret(char *out, size_t capacity);
 
 /**

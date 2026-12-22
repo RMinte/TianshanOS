@@ -1866,6 +1866,8 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
     return ret;
 }
 
+#include "ts_maintenance_policy.inc"
+
 /* Legacy saved SSH actions use the SDK's CLI grammar, but never enter the
  * interactive console or grant its dispatcher a privileged execution mode. */
 static esp_err_t exec_saved_cli(const char *command, ts_cmd_result_t *result)
@@ -1874,7 +1876,13 @@ static esp_err_t exec_saved_cli(const char *command, ts_cmd_result_t *result)
     snprintf(line,sizeof(line),"%s",command);
     size_t argc=esp_console_split_argv(line,argv,24);
     if (!argc || strcmp(argv[0],"ssh")) {
+        /* hosts has its own read-only list/info policy during maintenance. */
+        bool denied = argc && op_ssh_action(argv[0]) && strcmp(argv[0],"hosts") && ts_maintenance_locked();
         mbedtls_platform_zeroize(line,sizeof(line));
+        if (denied) {
+            result->code = 1;
+            return ESP_ERR_NOT_ALLOWED;
+        }
         return ts_console_exec(command,result);
     }
     struct arg_str *host=arg_str1(NULL,"host",NULL,NULL), *user=arg_str1(NULL,"user",NULL,NULL);
