@@ -636,7 +636,6 @@ esp_err_t ts_cmd_fs_register(void)
         .command = "ls",
         .help = "List directory contents",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_ls,
         .argtable = &s_ls_args
     };
@@ -653,7 +652,6 @@ esp_err_t ts_cmd_fs_register(void)
         .command = "cat",
         .help = "Display file contents",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_cat,
         .argtable = &s_cat_args
     };
@@ -668,7 +666,6 @@ esp_err_t ts_cmd_fs_register(void)
         .command = "cd",
         .help = "Change directory",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_cd,
         .argtable = &s_cd_args
     };
@@ -680,7 +677,6 @@ esp_err_t ts_cmd_fs_register(void)
         .command = "pwd",
         .help = "Print working directory",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_pwd,
         .argtable = NULL
     };
@@ -697,7 +693,6 @@ esp_err_t ts_cmd_fs_register(void)
         .command = "mkdir",
         .help = "Create directory",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_mkdir,
         .argtable = &s_mkdir_args
     };
@@ -715,7 +710,6 @@ esp_err_t ts_cmd_fs_register(void)
         .command = "rm",
         .help = "Remove files or directories",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_rm,
         .argtable = &s_rm_args
     };
@@ -732,7 +726,6 @@ esp_err_t ts_cmd_fs_register(void)
         .command = "cp",
         .help = "Copy files",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_cp,
         .argtable = &s_cp_args
     };
@@ -749,7 +742,6 @@ esp_err_t ts_cmd_fs_register(void)
         .command = "mv",
         .help = "Move or rename files",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_mv,
         .argtable = &s_mv_args
     };
@@ -766,7 +758,6 @@ esp_err_t ts_cmd_fs_register(void)
         .command = "hexdump",
         .help = "Hex dump file contents",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_hexdump,
         .argtable = &s_hexdump_args
     };

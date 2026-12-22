@@ -49,7 +49,6 @@ code = r'''
 #define MALLOC_CAP_SPIRAM 1
 #define MALLOC_CAP_8BIT 2
 #define pdMS_TO_TICKS(n) (n)
-#define TS_CMD_CAT_SYSTEM 0
 static void *heap_caps_calloc(size_t n,size_t size,unsigned caps){(void)caps;return calloc(n,size);}
 static char output[2048], request_json[256];
 static unsigned tasks, sleeps[4], sleep_count, restarts, task_deletes;
@@ -63,7 +62,7 @@ static int xTaskCreate(void (*fn)(void *),const char *name,unsigned stack,void *
  assert(!strcmp(name,"reboot")&&stack==2048&&priority==1&&!handle);
  ++tasks;scheduled=(int)(intptr_t)arg;recorded_task=fn;recorded_arg=arg;return 1;
 }
-typedef struct {const char *command,*help,*hint;int category;int (*func)(int,char **);void *argtable;} ts_console_cmd_t;
+typedef struct {const char *command,*help,*hint;int (*func)(int,char **);void *argtable;} ts_console_cmd_t;
 static int (*registered_command)(int,char **);
 static esp_err_t ts_console_register_cmd(const ts_console_cmd_t *cmd){assert(!strcmp(cmd->command,"system"));registered_command=cmd->func;return ESP_OK;}
 '''

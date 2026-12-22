@@ -703,7 +703,6 @@ esp_err_t ts_cmd_config_register(void)
         .command = "config",
         .help = "Configuration management (config --help for details)",
         .hint = NULL,
-        .category = TS_CMD_CAT_CONFIG,
         .func = cmd_config,
         .argtable = &s_config_args
     };

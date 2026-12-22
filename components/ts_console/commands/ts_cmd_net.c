@@ -596,7 +596,6 @@ esp_err_t ts_cmd_net_register(void)
         .command = "net",
         .help = "Network management (status, config, start/stop)",
         .hint = NULL,
-        .category = TS_CMD_CAT_NETWORK,
         .func = cmd_net,
         .argtable = &s_net_args
     };
@@ -634,9 +633,9 @@ static int cmd_address(int argc, char **argv)
 esp_err_t ts_cmd_net_aliases_register(void)
 {
     const ts_console_cmd_t ip = {.command="ip", .help="Show network addresses",
-        .category=TS_CMD_CAT_NETWORK, .func=cmd_address};
+        .func=cmd_address};
     const ts_console_cmd_t ifconfig = {.command="ifconfig", .help="Show network interfaces",
-        .category=TS_CMD_CAT_NETWORK, .func=cmd_address};
+        .func=cmd_address};
     esp_err_t ret = ts_console_register_cmd(&ip);
     return ret == ESP_OK ? ts_console_register_cmd(&ifconfig) : ret;
 }

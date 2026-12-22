@@ -691,7 +691,6 @@ esp_err_t ts_cmd_system_register(void)
         .command = "system",
         .help = "System information and control (via API)",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_system,
         .argtable = &s_system_args
     };
@@ -725,8 +724,8 @@ static int cmd_uname(int argc, char **argv)
 esp_err_t ts_cmd_system_aliases_register(void)
 {
     const ts_console_cmd_t cmds[] = {
-        {.command="uptime", .help="Show uptime", .category=TS_CMD_CAT_SYSTEM, .func=cmd_uptime},
-        {.command="uname", .help="Show firmware version", .category=TS_CMD_CAT_SYSTEM, .func=cmd_uname}
+        {.command="uptime", .help="Show uptime", .func=cmd_uptime},
+        {.command="uname", .help="Show firmware version", .func=cmd_uname}
     };
     return ts_console_register_cmds(cmds, sizeof(cmds)/sizeof(cmds[0]));
 }

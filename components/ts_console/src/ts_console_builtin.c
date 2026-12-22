@@ -25,14 +25,12 @@
 /* PSRAM 优先分配宏 */
 #define TS_BUILTIN_MALLOC(size) ({ void *p = heap_caps_malloc((size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); p ? p : malloc(size); })
 
-#define TAG "console_builtin"
-
 /*===========================================================================*/
 /*                          Command: help                                     */
 /*===========================================================================*/
 
-/* The SDK also owns commands without a ts_console category. Keep their
- * display order independent of registration order. NULL names start a group.
+/* Keep the bilingual display order independent of SDK registration order.
+ * NULL names start a group.
  * Only dispatch handlers with an actual help branch (never execute reboot). */
 static const struct {
     const char *name, *en, *zh;
@@ -464,7 +462,6 @@ esp_err_t ts_console_register_builtin_cmds(void)
             .command = "help",
             .help = "Show available commands",
             .hint = NULL,
-            .category = TS_CMD_CAT_SYSTEM,
             .func = cmd_help,
             .argtable = NULL
         },
@@ -472,7 +469,6 @@ esp_err_t ts_console_register_builtin_cmds(void)
             .command = "version",
             .help = "Show version information",
             .hint = NULL,
-            .category = TS_CMD_CAT_SYSTEM,
             .func = cmd_version,
             .argtable = NULL
         },
@@ -480,7 +476,6 @@ esp_err_t ts_console_register_builtin_cmds(void)
             .command = "sysinfo",
             .help = "Show system information",
             .hint = NULL,
-            .category = TS_CMD_CAT_SYSTEM,
             .func = cmd_sysinfo,
             .argtable = NULL
         },
@@ -488,7 +483,6 @@ esp_err_t ts_console_register_builtin_cmds(void)
             .command = "tasks",
             .help = "List running tasks",
             .hint = NULL,
-            .category = TS_CMD_CAT_DEBUG,
             .func = cmd_tasks,
             .argtable = NULL
         },
@@ -496,7 +490,6 @@ esp_err_t ts_console_register_builtin_cmds(void)
             .command = "free",
             .help = "Show memory usage",
             .hint = NULL,
-            .category = TS_CMD_CAT_DEBUG,
             .func = cmd_free,
             .argtable = NULL
         },
@@ -504,7 +497,6 @@ esp_err_t ts_console_register_builtin_cmds(void)
             .command = "reboot",
             .help = "Reboot the system",
             .hint = NULL,
-            .category = TS_CMD_CAT_SYSTEM,
             .func = cmd_reboot,
             .argtable = NULL
         },
@@ -512,7 +504,6 @@ esp_err_t ts_console_register_builtin_cmds(void)
             .command = "clear",
             .help = "Clear the screen",
             .hint = NULL,
-            .category = TS_CMD_CAT_SYSTEM,
             .func = cmd_clear,
             .argtable = NULL
         },
@@ -520,7 +511,6 @@ esp_err_t ts_console_register_builtin_cmds(void)
             .command = "echo",
             .help = "Echo text",
             .hint = "<text>",
-            .category = TS_CMD_CAT_SYSTEM,
             .func = cmd_echo,
             .argtable = NULL
         },
@@ -528,7 +518,6 @@ esp_err_t ts_console_register_builtin_cmds(void)
             .command = "lang",
             .help = "Get/set display language",
             .hint = NULL,
-            .category = TS_CMD_CAT_SYSTEM,
             .func = cmd_lang,
             .argtable = &s_lang_args
         },
@@ -536,7 +525,6 @@ esp_err_t ts_console_register_builtin_cmds(void)
             .command = "log",
             .help = "Get/set log level",
             .hint = NULL,
-            .category = TS_CMD_CAT_DEBUG,
             .func = cmd_log,
             .argtable = &s_log_args
         }
@@ -556,6 +544,6 @@ static int cmd_ps(int argc, char **argv)
 esp_err_t ts_cmd_task_alias_register(void)
 {
     const ts_console_cmd_t cmd = {.command="ps", .help="List tasks",
-        .category=TS_CMD_CAT_DEBUG, .func=cmd_ps};
+        .func=cmd_ps};
     return ts_console_register_cmd(&cmd);
 }

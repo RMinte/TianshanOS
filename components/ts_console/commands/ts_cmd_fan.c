@@ -560,7 +560,6 @@ esp_err_t ts_cmd_fan_register(void)
         .command = "fan",
         .help = "Fan control and monitoring (via API)",
         .hint = NULL,
-        .category = TS_CMD_CAT_FAN,
         .func = cmd_fan,
         .argtable = &s_fan_args
     };

@@ -143,7 +143,7 @@ static esp_err_t connect_ssh(const char *host, int port, const char *user,
     config.host = host;
     config.port = port;
     config.username = user;
-    config.timeout_ms = timeout_sec * 1000;
+    config.timeout_ms = (uint32_t)timeout_sec * 1000U;
     char *key = NULL;
     size_t len = 0;
     esp_err_t ret = ESP_OK;
@@ -724,12 +724,17 @@ static int sftp_run(int argc, char **argv, char **secret)
         ts_console_printf("Specify --ls, --get, --put, --rm, --mkdir or --stat.\n");
         return 1;
     }
+    int timeout = s_sftp_args.timeout->count ? s_sftp_args.timeout->ival[0] : 10;
+    if (timeout <= 0 || (uint32_t)timeout > UINT32_MAX / 1000U) {
+        ts_console_printf("SFTP timeout must be between 1 and %u seconds.\n",
+                          (unsigned)(UINT32_MAX / 1000U));
+        return 1;
+    }
     if (!auth.keyid && !auth.keypath && !auth.password) {
         *secret = transfer_read_password();
         if (!*secret) return 1;
         auth.password = *secret;
     }
-    int timeout = (s_sftp_args.timeout->count > 0) ? s_sftp_args.timeout->ival[0] : 10;
     bool verbose = (s_sftp_args.verbose->count > 0) || (s_sftp_args.progress->count > 0);
     bool use_scp = (s_sftp_args.scp->count > 0);
     
@@ -779,18 +784,13 @@ static int sftp_run(int argc, char **argv, char **secret)
         }
         return do_sftp_mkdir(host, port, user, &auth, s_sftp_args.remote->sval[0], timeout);
     }
-    else if (s_sftp_args.stat->count > 0) {
-        if (s_sftp_args.remote->count == 0) {
-            ts_console_printf("Error: --remote is required for --stat\n");
-            return 1;
-        }
-        return do_sftp_stat(host, port, user, &auth, s_sftp_args.remote->sval[0], timeout);
-    }
-    else {
-        ts_console_printf("Error: Operation required (--ls, --get, --put, --rm, --mkdir, --stat)\n");
-        ts_console_printf("Use 'sftp --help' for usage information\n");
+
+    /* --stat is the only remaining operation after the check above. */
+    if (s_sftp_args.remote->count == 0) {
+        ts_console_printf("Error: --remote is required for --stat\n");
         return 1;
     }
+    return do_sftp_stat(host, port, user, &auth, s_sftp_args.remote->sval[0], timeout);
 }
 
 /*===========================================================================*/
@@ -874,7 +874,7 @@ usage:
 esp_err_t ts_cmd_scp_register(void)
 {
     const ts_console_cmd_t cmd = {.command="scp", .help="Copy a single file over SSH",
-        .category=TS_CMD_CAT_NETWORK, .func=scp_cmd_handler};
+        .func=scp_cmd_handler};
     return ts_console_register_cmd(&cmd);
 }
 

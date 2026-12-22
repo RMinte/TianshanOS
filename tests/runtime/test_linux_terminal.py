@@ -52,6 +52,7 @@ static int esp_console_cmd_register(const esp_console_cmd_t *c){
 #define TS_STR(id) "help <command>"
 static bool locked, uart, directory, protected_path;
 static int zh, calls, checks, connects, created, destroyed, mode, port, uploads, downloads;
+static uint32_t expected_timeout_ms=10000;
 static const char *expected;
 static unsigned metadata;
 static char output[8192], nested[64];
@@ -83,6 +84,7 @@ static int ts_keystore_load_private_key(const char *id,char **key,size_t *size) 
 static ts_ssh_config_t cfg;
 esp_err_t ts_ssh_session_create(const ts_ssh_config_t *c,ts_ssh_session_t *ssh) {
     ++created;cfg=*c;*ssh=(void*)1;
+    assert(cfg.timeout_ms==expected_timeout_ms);
     assert(!strcmp(cfg.host,"device")&&!strcmp(cfg.username,"user")&&cfg.port==port);
     return ESP_OK;
 }
@@ -132,6 +134,7 @@ void ts_api_result_init(ts_api_result_t *r){memset(r,0,sizeof(*r));}
 void ts_api_result_free(ts_api_result_t *r){cJSON_Delete(r->data);}
 esp_err_t ts_api_call(const char *name,const cJSON *p,ts_api_result_t *r){
     assert(expected&&!strcmp(name,expected));++metadata;
+    assert(cJSON_GetNumberValue(cJSON_GetObjectItem(p,"timeout"))==25);
     const char *field=mode==0?"password":mode==1?"keyid":"keypath";
     const char *value=mode==0?"fake-password":mode==1?"unit-key":"/sd/key";
     assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(p,field)),value));
@@ -229,7 +232,17 @@ int main(void){
     arg_freetable((void**)&s_key_args,sizeof(s_key_args)/sizeof(void*));
     puts("PASS key/sftp: locked help only, mixed input blocked, messages use console output");
     mode=1;
-    assert(!run("sftp --get --host device --user user --keyid unit-key --remote /f --local /sd/a",sftp_handler));
+    assert(run("sftp --host device --user user",sftp_handler)==1 && strstr(output,"Specify --ls"));
+    const char *bad_timeout[]={"0","-1","1.5","4294968","999999999999999999999"};
+    for(size_t i=0;i<sizeof(bad_timeout)/sizeof(*bad_timeout);i++){
+        char line[160];
+        snprintf(line,sizeof(line),"sftp --ls --host device --user user --keyid unit-key --timeout %s",bad_timeout[i]);
+        assert(run(line,sftp_handler)==1);
+    }
+    assert(!metadata);
+    expected_timeout_ms=25000;
+    assert(!run("sftp --get --host device --user user --keyid unit-key --remote /f --local /sd/a --timeout 25",sftp_handler));
+    expected_timeout_ms=10000;
     mode=2;
     assert(!run("sftp --put --host device --user user --key /sd/key --remote /f --local /sd/a",sftp_handler));
     assert(downloads==2&&uploads==4&&created==destroyed);
@@ -237,7 +250,7 @@ int main(void){
     const char *credentials[]={"--password fake-password","-i unit-key","-i /sd/key"};
     for(unsigned i=0;i<4;i++) for(mode=0;mode<3;++mode){
         char cmd[200];expected=actions[i];
-        snprintf(cmd,sizeof(cmd),"sftp --%s --host device --user user %s --remote /f",expected+5,credentials[mode]);
+        snprintf(cmd,sizeof(cmd),"sftp --%s --host device --user user %s --remote /f --timeout 25",expected+5,credentials[mode]);
         assert(!run(cmd,sftp_handler));
     }
     assert(metadata==12);

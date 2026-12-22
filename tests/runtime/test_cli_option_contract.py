@@ -10,9 +10,8 @@ code=RTOS+r'''
 #include "ts_temp_source.h"
 #include "ts_net_manager.h"
 #include "argtable3/argtable3.h"
-typedef struct {const char *command,*help,*hint;int (*func)(int,char**);void *argtable;int category;} ts_console_cmd_t;
+typedef struct {const char *command,*help,*hint;int (*func)(int,char**);void *argtable;} ts_console_cmd_t;
 typedef ts_console_cmd_t esp_console_cmd_t;
-#define TS_CMD_CAT_NETWORK 1
 #define TS_CONFIG_MODULE_NET 1
 static int (*net_handler)(int,char**),(*temp_handler)(int,char**);
 static int ts_console_register_cmd(const ts_console_cmd_t *c){net_handler=c->func;return ESP_OK;}

@@ -118,46 +118,6 @@ static void config_ssh_auth(ts_ssh_config_t *config, const ssh_auth_info_t *auth
 }
 
 /*===========================================================================*/
-/*                          流式输出回调                                      */
-/*===========================================================================*/
-
-/** 用于传递给回调的上下文 */
-typedef struct {
-    ts_ssh_session_t session;
-    bool verbose;
-} stream_context_t;
-
-/**
- * @brief Stream output callback for SSH
- * @note Reserved for real-time streaming output feature
- */
-__attribute__((unused))
-static void stream_output_callback(const char *data, size_t len, bool is_stderr, void *user_data)
-{
-    stream_context_t *ctx = (stream_context_t *)user_data;
-    
-    /* 检查中断请求 */
-    if (ts_console_interrupted()) {
-        ts_ssh_abort(ctx->session);
-        return;
-    }
-    
-    /* 打印输出 */
-    if (is_stderr && ctx->verbose) {
-        ts_console_printf("\033[31m");  /* 红色表示 stderr */
-    }
-    
-    /* 直接输出数据 */
-    for (size_t i = 0; i < len; i++) {
-        ts_console_printf("%c", data[i]);
-    }
-    
-    if (is_stderr && ctx->verbose) {
-        ts_console_printf("\033[0m");   /* 重置颜色 */
-    }
-}
-
-/*===========================================================================*/
 /*                          主机密钥验证                                      */
 /*===========================================================================*/
 
@@ -267,47 +227,6 @@ static esp_err_t verify_host_key(ts_ssh_session_t session, bool verbose)
 static esp_err_t cli_verify_before_auth(ts_ssh_session_t session, void *unused)
 {
     return verify_host_key(session, false);
-}
-
-
-/*===========================================================================*/
-/*                          Ctrl+C 检测任务                                   */
-/*===========================================================================*/
-
-typedef struct {
-    ts_ssh_session_t session;
-    volatile bool running;
-} interrupt_monitor_t;
-
-/**
- * @brief Task to monitor Ctrl+C interrupts during SSH sessions
- * @note Reserved for async interrupt handling feature
- */
-__attribute__((unused))
-static void interrupt_monitor_task(void *arg)
-{
-    interrupt_monitor_t *mon = (interrupt_monitor_t *)arg;
-    
-    while (mon->running) {
-        /* 非阻塞检查 UART 输入 */
-        uint8_t ch;
-        int len = uart_read_bytes(CONFIG_ESP_CONSOLE_UART_NUM, &ch, 1, pdMS_TO_TICKS(50));
-        if (len > 0) {
-            if (ch == 0x03) {  /* Ctrl+C = ASCII 0x03 */
-                ts_console_printf("\n^C\n");
-                ts_console_request_interrupt();
-                ts_ssh_abort(mon->session);
-                break;
-            } else if (ch == 0x1C) {  /* Ctrl+\ = ASCII 0x1C (SIGQUIT) */
-                ts_console_printf("\n^\\\n");
-                ts_console_request_interrupt();
-                ts_ssh_abort(mon->session);
-                break;
-            }
-        }
-    }
-    
-    vTaskDelete(NULL);
 }
 
 /*===========================================================================*/
@@ -1948,8 +1867,8 @@ static int ssh_cmd_handler(int argc, char **argv)
 esp_err_t ts_cmd_ssh_tools_register(void)
 {
     const ts_console_cmd_t tools[] = {
-        {.command="ssh-keygen", .help="Generate SSH keys", .category=TS_CMD_CAT_NETWORK, .func=ssh_cmd_handler},
-        {.command="ssh-copy-id", .help="Deploy a public key", .category=TS_CMD_CAT_NETWORK, .func=ssh_cmd_handler}
+        {.command="ssh-keygen", .help="Generate SSH keys", .func=ssh_cmd_handler},
+        {.command="ssh-copy-id", .help="Deploy a public key", .func=ssh_cmd_handler}
     };
     return ts_console_register_cmds(tools, sizeof(tools)/sizeof(tools[0]));
 }

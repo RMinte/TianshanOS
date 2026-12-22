@@ -181,7 +181,6 @@ class WebTerminal {
                 const code = char.charCodeAt(0);
 
                 // A paste must never cross the command/password boundary.
-                if (this.sshConnecting || this.sshDisconnecting) return;
                 if (this.pendingSshParams) {
                     if (code === 3 || code === 13 || code === 10) {
                         const params = this.pendingSshParams;
@@ -843,13 +842,14 @@ class WebTerminal {
             this.writeln('\x1b[1;31m' + (typeof t === 'function' ? t('terminal.sshSessionInProgress') : 'SSH 会话已在进行中') + '\x1b[0m');
             return;
         }
-        if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+        const socket = this.ws;
+        if (!this.connected || !socket || socket.readyState !== WebSocket.OPEN) return;
         this.sshConnecting = true;
         const connMsg = typeof t === 'function' ? t('terminal.sshConnectingTo', { user: params.user, host: params.host, port: params.port }) : `正在连接到 ${params.user}@${params.host}:${params.port}...`;
         this.writeln(`\x1b[36m${connMsg}\x1b[0m`);
         
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-            this.ws.send(JSON.stringify({
+        try {
+            socket.send(JSON.stringify({
                 type: 'ssh_connect',
                 token: api.token,
                 host: params.host,
@@ -859,6 +859,9 @@ class WebTerminal {
                 ...(params.keyid ? { keyid: params.keyid } :
                     params.keypath ? { keypath: params.keypath } : { password: params.password })
             }));
+        } catch {
+            // Sending credentials is never retried, even after a reconnect.
+            if (this.ws === socket) this.handleSshStatus({status:'error', reason:'connect_failed'});
         }
     }
     

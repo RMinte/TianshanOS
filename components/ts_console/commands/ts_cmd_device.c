@@ -494,7 +494,6 @@ esp_err_t ts_cmd_device_register(void)
         .command = "device",
         .help = "Device control (Inference Computer, Application Computer, USB-MUX)",
         .hint = NULL,
-        .category = TS_CMD_CAT_DEVICE,
         .func = cmd_device,
         .argtable = &s_device_args
     };

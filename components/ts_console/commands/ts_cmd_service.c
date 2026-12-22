@@ -490,7 +490,6 @@ esp_err_t ts_cmd_service_register(void)
         .command = "service",
         .help = "Service management (list, start, stop, restart)",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_service,
         .argtable = &s_service_args
     };

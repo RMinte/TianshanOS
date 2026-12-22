@@ -51,6 +51,16 @@ static esp_err_t configure_ssh_from_params(const cJSON *params, ts_ssh_config_t 
     config->username = user->valuestring;
     config->port = cJSON_IsNumber(port) ? port->valueint : 22;
 
+    /* CLI and SFTP API use whole seconds. Validate before loading a key. */
+    const cJSON *timeout = cJSON_GetObjectItem(params, "timeout");
+    if (timeout) {
+        if (!cJSON_IsNumber(timeout) || timeout->valuedouble != timeout->valueint ||
+            timeout->valueint <= 0 || (uint32_t)timeout->valueint > UINT32_MAX / 1000U) {
+            return ESP_ERR_INVALID_ARG;
+        }
+        config->timeout_ms = (uint32_t)timeout->valueint * 1000U;
+    }
+
     const cJSON *password = cJSON_GetObjectItem(params, "password");
     const cJSON *keyid = cJSON_GetObjectItem(params, "keyid");
     const cJSON *keypath = cJSON_GetObjectItem(params, "keypath");
@@ -120,6 +130,15 @@ out:
     return ret;
 }
 
+static esp_err_t sftp_connect_error(ts_api_result_t *result, esp_err_t err)
+{
+    if (err == ESP_ERR_INVALID_ARG)
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid SFTP connection parameters");
+    else
+        ts_api_result_error(result, TS_API_ERR_CONNECTION, "Failed to connect");
+    return err;
+}
+
 /**
  * @brief 关闭 SFTP 连接
  */
@@ -165,8 +184,7 @@ static esp_err_t api_sftp_ls(const cJSON *params, ts_api_result_t *result)
     ts_sftp_session_t sftp = NULL;
     esp_err_t ret = connect_sftp(params, &ssh, &sftp);
     if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_CONNECTION, "Failed to connect");
-        return ret;
+        return sftp_connect_error(result, ret);
     }
     
     ts_sftp_dir_t dir = NULL;
@@ -242,8 +260,7 @@ static esp_err_t api_sftp_get(const cJSON *params, ts_api_result_t *result)
     ts_sftp_session_t sftp = NULL;
     ret = connect_sftp(params, &ssh, &sftp);
     if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_CONNECTION, "Failed to connect");
-        return ret;
+        return sftp_connect_error(result, ret);
     }
     
     ret = ts_sftp_get(sftp, remote->valuestring, local->valuestring, NULL, NULL);
@@ -295,8 +312,7 @@ static esp_err_t api_sftp_put(const cJSON *params, ts_api_result_t *result)
     ts_sftp_session_t sftp = NULL;
     esp_err_t ret = connect_sftp(params, &ssh, &sftp);
     if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_CONNECTION, "Failed to connect");
-        return ret;
+        return sftp_connect_error(result, ret);
     }
     
     ret = ts_sftp_put(sftp, local->valuestring, remote->valuestring, NULL, NULL);
@@ -344,8 +360,7 @@ static esp_err_t api_sftp_rm(const cJSON *params, ts_api_result_t *result)
     ts_sftp_session_t sftp = NULL;
     esp_err_t ret = connect_sftp(params, &ssh, &sftp);
     if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_CONNECTION, "Failed to connect");
-        return ret;
+        return sftp_connect_error(result, ret);
     }
     
     ret = ts_sftp_unlink(sftp, path->valuestring);
@@ -396,8 +411,7 @@ static esp_err_t api_sftp_mkdir(const cJSON *params, ts_api_result_t *result)
     ts_sftp_session_t sftp = NULL;
     esp_err_t ret = connect_sftp(params, &ssh, &sftp);
     if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_CONNECTION, "Failed to connect");
-        return ret;
+        return sftp_connect_error(result, ret);
     }
     
     ret = ts_sftp_mkdir(sftp, path->valuestring, mode);
@@ -444,8 +458,7 @@ static esp_err_t api_sftp_stat(const cJSON *params, ts_api_result_t *result)
     ts_sftp_session_t sftp = NULL;
     esp_err_t ret = connect_sftp(params, &ssh, &sftp);
     if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_CONNECTION, "Failed to connect");
-        return ret;
+        return sftp_connect_error(result, ret);
     }
     
     ts_sftp_attr_t attrs;

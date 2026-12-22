@@ -50,7 +50,7 @@ code+=r"""
 """
 code+='esp_err_t ts_storage_sd_resolve_name(const char *p,char *n,size_t z){const char *name=!strcmp(p,"/sdcard/config/AUTOMA~1")?"automation":strrchr(p,\'/\')+1;snprintf(n,z,"%s",name);return ESP_OK;}\n'
 code+=source('components/ts_storage/src/ts_storage_paths.c')+'\n'
-for path,names in [('components/ts_api/src/ts_api_storage.c',['storage_mutation_failure','api_storage_delete','api_storage_mkdir','api_storage_rename']),('components/ts_api/src/ts_api_sftp.c',['api_sftp_get']),('components/ts_api/src/ts_api_led.c',['api_led_cc_export'])]:
+for path,names in [('components/ts_api/src/ts_api_storage.c',['storage_mutation_failure','api_storage_delete','api_storage_mkdir','api_storage_rename']),('components/ts_api/src/ts_api_sftp.c',['sftp_connect_error','api_sftp_get']),('components/ts_api/src/ts_api_led.c',['api_led_cc_export'])]:
     for name in names:code+=body(path,name)
 code+=r"""
 static void call_writer(unsigned which,const char *path,bool allowed){

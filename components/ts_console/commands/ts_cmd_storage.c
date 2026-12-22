@@ -437,7 +437,6 @@ esp_err_t ts_cmd_storage_register(void)
         .command = "storage",
         .help = "Storage management (SD card, SPIFFS)",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_storage,
         .argtable = &s_storage_args
     };
@@ -460,6 +459,6 @@ static int cmd_df(int argc, char **argv)
 esp_err_t ts_cmd_storage_alias_register(void)
 {
     const ts_console_cmd_t cmd = {.command="df", .help="Show disk space",
-        .category=TS_CMD_CAT_SYSTEM, .func=cmd_df};
+        .func=cmd_df};
     return ts_console_register_cmd(&cmd);
 }

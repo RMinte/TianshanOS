@@ -541,7 +541,6 @@ esp_err_t ts_cmd_wifi_register(void)
         .command = "wifi",
         .help = "WiFi management (AP/STA mode, scan, connect)",
         .hint = NULL,
-        .category = TS_CMD_CAT_NETWORK,
         .func = cmd_wifi,
         .argtable = &s_wifi_args
     };

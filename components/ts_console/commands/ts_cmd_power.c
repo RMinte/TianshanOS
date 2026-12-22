@@ -67,17 +67,6 @@ static bool get_json_bool(const cJSON *obj, const char *key, bool def)
     return cJSON_IsBool(item) ? cJSON_IsTrue(item) : def;
 }
 
-/**
- * @brief 从 cJSON 获取 string 值
- * @note Reserved for future string parameter extraction
- */
-__attribute__((unused))
-static const char *get_json_string(const cJSON *obj, const char *key, const char *def)
-{
-    const cJSON *item = cJSON_GetObjectItem(obj, key);
-    return (cJSON_IsString(item) && item->valuestring) ? item->valuestring : def;
-}
-
 /*===========================================================================*/
 /*                          Command Handlers                                  */
 /*===========================================================================*/

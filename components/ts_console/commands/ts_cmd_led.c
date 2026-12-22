@@ -2388,7 +2388,6 @@ esp_err_t ts_cmd_led_register(void)
         .command = "led",
         .help = "LED control and effects",
         .hint = NULL,
-        .category = TS_CMD_CAT_LED,
         .func = cmd_led,
         .argtable = &s_led_args
     };
