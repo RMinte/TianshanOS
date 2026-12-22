@@ -1348,6 +1348,25 @@ test('set_var retargeting uses the final target type and preserves same-type str
     },assignmentVariables);
 });
 
+test('renaming a rule preserves missing and read-only set_var targets even while choices load', async () => {
+    const actions = ['missing','system'].map(variable=>({type:'set_var',variable,value:1,value_type:2}));
+    await editInlineRule(actions, async (field,save,page,calls) => {
+        await field(0,'variable').locator('option[value=missing]').waitFor({state:'attached'});
+        await page.fill('#rule-name','Renamed');
+        const pending = Promise.withResolvers();
+        await page.route('**/api/v1/automation/variables/list*', route=>pending.resolve(route), {times:1});
+        assert.deepEqual(await save(),actions);
+
+        const request = await pending.promise;
+        assert.equal(await field(0,'variable').inputValue(),'');
+        await page.fill('#rule-name','Still loading');
+        assert.deepEqual(await save(),actions);
+        await request.continue();
+        assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/update').map(c=>c.params.name),
+            ['Renamed','Still loading']);
+    },assignmentVariables);
+});
+
 test('set_var validates the final pair in both edit orders and rejects unavailable targets', async () => {
     const action={type:'set_var',variable:'label',value:'abc',value_type:4};
     await editInlineRule([action,action], async (field,save,page,calls) => {
@@ -1370,8 +1389,10 @@ test('set_var validates the final pair in both edit orders and rejects unavailab
         await editInlineRule([{...action,variable}],async(field,save,page,calls)=>{
             await field(0,'variable').selectOption('label');
             await field(0,'variable').selectOption(variable);
+            assert.deepEqual(await save(),[{...action,variable}]);
+            await field(0,'value').fill('changed');
             await page.click('#add-rule-modal .sf .primary');
-            assert(!calls.some(c=>c.endpoint==='automation/rules/update'));
+            assert.equal(calls.filter(c=>c.endpoint==='automation/rules/update').length,1);
             assert.equal(await field(0,'variable').getAttribute('aria-invalid'),'true');
         },assignmentVariables);
     }

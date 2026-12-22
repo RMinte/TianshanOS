@@ -22957,18 +22957,19 @@ function assignmentValueType(value) {
 }
 
 function readAssignment(row, action, variable) {
-    const target = row._selection;
-    if (!target) { fieldError(variable,stepLabel('valueHint')); return false; }
-
     const input = row.querySelector('[data-step="value"]');
     const original = row._originalAction;
     const edited = !original || (input.dataset.dirty && input.value !== input.defaultValue);
+    if (!edited && (!variable.dataset.dirty || variable.value === original.variable)) return true;
+
+    const target = row._selection;
+    if (!target) { fieldError(variable,stepLabel('valueHint')); return false; }
     const type = {bool:1,int:2,float:3,string:4}[target.type];
     action.variable = target.name;
     // Retarget from the saved value so an untouched single-line input cannot strip line breaks.
     if (!edited) {
         const originalType = original.value_type ?? assignmentValueType(original.value);
-        if (target.name === original.variable || originalType === type) return true;
+        if (originalType === type) return true;
     }
 
     const text = edited ? input.value : String(original.value ?? '');
