@@ -22949,10 +22949,50 @@ function wireStepFields(row, a) {
     };
 }
 
+function assignmentValueType(value) {
+    if (typeof value === 'string') return 4;
+    if (typeof value === 'boolean') return 1;
+    if (!Number.isFinite(value)) return 0;
+    return Number.isInteger(value) && value >= -2147483648 && value <= 2147483647 ? 2 : 3;
+}
+
+function readAssignment(row, action, variable) {
+    const target = row._selection;
+    if (!target) { fieldError(variable,stepLabel('valueHint')); return false; }
+
+    const input = row.querySelector('[data-step="value"]');
+    const original = row._originalAction;
+    const edited = !original || (input.dataset.dirty && input.value !== input.defaultValue);
+    const type = {bool:1,int:2,float:3,string:4}[target.type];
+    action.variable = target.name;
+    // Retarget from the saved value so an untouched single-line input cannot strip line breaks.
+    if (!edited) {
+        const originalType = original.value_type ?? assignmentValueType(original.value);
+        if (target.name === original.variable || originalType === type) return true;
+    }
+
+    const text = edited ? input.value : String(original.value ?? '');
+    if (!text.trim()) { fieldError(input,configText('requiredField')); return false; }
+    let value = text;
+    if (type !== 4) {
+        try { value = JSON.parse(text); } catch { /* Keep literal text for an untyped target. */ }
+    }
+    const inferred = assignmentValueType(value);
+    if (!inferred || (type && type !== inferred && !(type === 3 && inferred === 2)) ||
+        (inferred === 4 && (value.includes('\0') || new TextEncoder().encode(value).length > 63))) {
+        fieldError(input,stepLabel('valueHint')); return false;
+    }
+    action.value = value;
+    action.value_type = type ?? inferred;
+    return true;
+}
+
 function readStepFields(row, action, newMode) {
+    const variable = row.querySelector('[data-step="variable"]');
+    if (variable && !readAssignment(row, action, variable)) return false;
     const fields = !row._originalAction || newMode ? '[data-step]' : '[data-step][data-dirty]';
     const options = row._originalAction ? '[data-option][data-dirty]' : '[data-option]';
-    for (const el of row.querySelectorAll(fields + ',' + options)) {
+    for (const el of row.querySelectorAll(variable ? options : fields + ',' + options)) {
         if (el.disabled) continue;
         const key = el.dataset.step || el.dataset.option;
         if (el.dataset.option && el.type === 'number' && (!el.value || !el.validity.valid)) {
@@ -22982,21 +23022,6 @@ function readStepFields(row, action, newMode) {
         } else if (key.startsWith('param-')) {
             if (el.value !== '') (action.filter_params ||= {})[key.slice(6)] = Number(el.value);
             else delete action.filter_params?.[key.slice(6)];
-        } else if (key === 'value') {
-            const type = row._selection?.type;
-            let value = el.value;
-            if (type !== 'string') {
-                try { value = JSON.parse(el.value); } catch { /* Type validation below handles non-JSON input. */ }
-            }
-            if (typeof value === 'string' && (new TextEncoder().encode(value).length > 63 || value.includes('\0'))) {fieldError(el,stepLabel('valueHint'));return false;}
-            const inferred = typeof value === 'string' ? 4 : typeof value === 'boolean' ? 1 :
-                typeof value === 'number' && Number.isFinite(value) ? (Number.isInteger(value) && value >= -2147483648 && value <= 2147483647 ? 2 : 3) : 0;
-            const target = {bool:1,int:2,float:3,string:4}[type] || inferred;
-            if (!inferred || !row._selection || (target !== inferred && !(target === 3 && inferred === 2))) {
-                fieldError(el, stepLabel('valueHint')); return false;
-            }
-            action.value = value;
-            action.value_type = target;
         } else {
             action[key] = el.type === 'checkbox' ? el.checked :
                 el.type === 'number' || ['ctrl_type','level','qr_ecc'].includes(key) ? Number(el.value) : el.value;
@@ -23042,7 +23067,6 @@ function addInlineStep(type, original = null, options = {}) {
     const condition = a.condition;
     const hasCondition = !!condition;
     const repeatMode = a.repeat_mode || 'once';
-    const showRepeatOptions = repeatMode !== 'once';
     const repeatCount = a.repeat_count || 1;
     const repeatIntervalMs = a.repeat_interval_ms ?? 1000;
     const delayMs = a.delay_ms || 0;
@@ -23074,8 +23098,8 @@ function addInlineStep(type, original = null, options = {}) {
                     <option value="count" ${repeatMode === 'count' ? 'selected' : ''}>${t('automationPage.repeatCount')}</option>
                 </select>
             </label>
-            <span class="repeat-options" id="repeat-options-${rowId}" style="display:${showRepeatOptions ? 'flex' : 'none'};gap:12px;align-items:center">
-                <label class="repeat-count-label" style="display:${repeatMode === 'count' ? 'flex' : 'none'};align-items:center;gap:6px">${t('automationPage.repeatTimes')}
+            <span class="repeat-options" id="repeat-options-${rowId}" style="gap:12px;align-items:center">
+                <label class="repeat-count-label" style="align-items:center;gap:6px">${t('automationPage.repeatTimes')}
                     <input type="number" class="field sm num action-repeat-count" data-option="repeat_count" value="${repeatCount}" min="1" max="255" style="width:60px">
                 </label>
                 <label style="display:flex;align-items:center;gap:6px">${t('automationPage.interval')}
@@ -23133,6 +23157,7 @@ function addInlineStep(type, original = null, options = {}) {
         else row.nextElementSibling?.after(row);
         numberSteps();
     });
+    toggleRepeatOptions(rowId);
     toggleActionCondition(rowId);
     numberSteps();
     return row;
@@ -23193,22 +23218,12 @@ function toggleRepeatOptions(rowId) {
     const row = document.getElementById(`action-row-${rowId}`);
     if (!row) return;
     
-    const modeSelect = row.querySelector('.action-repeat-mode');
-    const repeatOptions = document.getElementById(`repeat-options-${rowId}`);
-    const countLabel = repeatOptions?.querySelector('.repeat-count-label');
-    
-    if (!modeSelect || !repeatOptions) return;
-    
-    const mode = modeSelect.value;
-    
-    if (mode === 'once') {
-        repeatOptions.style.display = 'none';
-    } else {
-        repeatOptions.style.display = 'flex';
-        if (countLabel) {
-            countLabel.style.display = mode === 'count' ? 'flex' : 'none';
-        }
-    }
+    const mode = row.querySelector('.action-repeat-mode').value;
+    const options = row.querySelector('.repeat-options');
+    options.style.display = mode === 'once' ? 'none' : 'flex';
+    options.querySelector('.repeat-count-label').style.display = mode === 'count' ? 'flex' : 'none';
+    options.querySelector('.action-repeat-count').disabled = mode !== 'count';
+    options.querySelector('.action-repeat-interval').disabled = mode === 'once';
 }
 
 /**

@@ -717,6 +717,47 @@ static void automatic_start_cases(void)
     puts("PASS automatic start: 30-second cadence, 360-second deadline, permanent errors, manual single attempt, resumed actions, unrelated saves and conditional-step reevaluation");
 }
 
+/* Chrome asserts the exact actions below against its outgoing update. */
+static void assignment_cases(void)
+{
+    FILE *file=fopen("tests/prompts/set-var.json","rb");
+    assert(file);
+    char json[4096];
+    size_t size=fread(json,1,sizeof(json),file);
+    assert(feof(file));
+    fclose(file);
+    cJSON *fixture=cJSON_ParseWithLength(json,size);
+    ts_auto_rule_t rule;
+    assert(fixture && ts_rule_decode(fixture,&rule)==ESP_OK && rule.action_count);
+    const cJSON *variables=cJSON_GetObjectItem(fixture,"variables"), *item;
+    cJSON_ArrayForEach(item,variables) {
+        ts_auto_variable_t var={.source_id="assignment_test"};
+        const char *name=cJSON_GetStringValue(cJSON_GetObjectItem(item,"name"));
+        assert(name && strlen(name)<sizeof(var.name) && ts_auto_value_decode(item,&var.value));
+        strcpy(var.name,name);
+        if(cJSON_IsTrue(cJSON_GetObjectItem(item,"readonly")))var.flags=TS_AUTO_VAR_READONLY;
+        assert(ts_variable_register(&var)==ESP_OK);
+    }
+    for(unsigned i=0;i<rule.action_count;i++){
+        assert(rule.actions[i].type==TS_AUTO_ACT_SET_VAR);
+        const ts_auto_action_set_var_t *step=&rule.actions[i].set_var;
+        ts_auto_value_t before,after;
+        ts_action_result_t result={0};
+        assert(ts_variable_get(step->variable,&before)==ESP_OK);
+        assert(ts_action_exec_set_var(step,&result)==ESP_OK);
+        assert(ts_variable_get(step->variable,&after)==ESP_OK && after.type==before.type);
+        ts_auto_condition_t condition={.op=TS_AUTO_OP_EQ,.value=step->value};
+        strcpy(condition.variable,step->variable);
+        assert(ts_rule_eval_condition(&condition));
+        condition.op=TS_AUTO_OP_NE;
+        assert(!ts_rule_eval_condition(&condition));
+    }
+    assert(ts_variable_unregister_by_source("assignment_test")==cJSON_GetArraySize(variables));
+    ts_rule_dispose(&rule);
+    cJSON_Delete(fixture);
+    puts("PASS WebUI assignments: registered targets, exact runtime types and downstream conditions");
+}
+
 int main(void)
 {
     s_ctx->accepting=true;
@@ -724,6 +765,7 @@ int main(void)
     assert(test_mkdir("/sdcard",0775)==0);
     ts_auto_config_error_t error={0};
     assert(ts_variable_init()==ESP_OK && ts_rule_engine_init()==ESP_OK);
+    assignment_cases();
     rule_publication_cases();
     assert(ts_source_runtime_init()==ESP_OK);
     ts_source_runtime.running=true;s_sio_ctx.mutex=xSemaphoreCreateMutex();assert(s_sio_ctx.mutex);

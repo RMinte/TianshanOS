@@ -1293,11 +1293,12 @@ test('inline rules use typed flat steps, reload in order and trigger the display
     });
 });
 
-async function editInlineRule(actions, check) {
+async function editInlineRule(actions, check, variables) {
     const d = fixture();
     let rule = {id:'lights',name:'Lights',enabled:true,manual_trigger:true,revision:1,actions};
     const ok = data => ({code:0,data:d.status(data)});
     await kit.withPage('zh-CN', call => {
+        if (variables && call.endpoint === 'automation/variables/list') return ok({variables});
         if (call.endpoint === 'automation/rules/list') return ok({rules:[rule]});
         if (call.endpoint === 'automation/rules/get') return ok(rule);
         if (call.endpoint === 'automation/rules/update') {
@@ -1322,6 +1323,90 @@ async function editInlineRule(actions, check) {
         }, page, calls);
     });
 }
+
+// The host execution test registers these same variables and executes the expected actions.
+const assignments = require('./set-var.json');
+const assignmentVariables = assignments.variables.map(({name,value_type,readonly}) =>
+    ({name,type:['null','bool','int','float','string'][value_type],readonly:!!readonly}));
+
+test('set_var retargeting uses the final target type and preserves same-type strings', async () => {
+    const steps = [
+        ['flag',true,1], ['label','82',4], ['label','true',4],
+        ['counter',1,3], ['counter',1,2], ['status_text','line1\nline2',4]
+    ].map(([variable,value,value_type])=>({type:'set_var',variable,value,value_type}));
+    await editInlineRule(steps, async (field,save,page) => {
+        for (const [i,a] of assignments.actions.entries()) await field(i,'variable').selectOption(a.variable);
+        assert.deepEqual(await save(),assignments.actions);
+        await field(5,'variable').selectOption('flag');
+        await field(5,'variable').selectOption('label');
+        const last=page.locator('#actions-container .action-row').last();
+        await last.locator('.step-options summary').click();
+        await last.locator('.action-delay').fill('5');
+        const expected=structuredClone(assignments.actions);
+        expected[5].delay_ms=5;
+        assert.deepEqual(await save(),expected);
+    },assignmentVariables);
+});
+
+test('set_var validates the final pair in both edit orders and rejects unavailable targets', async () => {
+    const action={type:'set_var',variable:'label',value:'abc',value_type:4};
+    await editInlineRule([action,action], async (field,save,page,calls) => {
+        const submit = () => page.click('#add-rule-modal .sf .primary');
+        await field(0,'variable').selectOption('counter');
+        await submit();
+        assert.equal(await field(0,'value').getAttribute('aria-invalid'),'true');
+        await field(0,'value').fill('82');
+        await field(1,'value').fill('bad');
+        await field(1,'variable').selectOption('counter');
+        await submit();
+        assert.equal(await field(1,'value').getAttribute('aria-invalid'),'true');
+        await field(1,'variable').selectOption('label');
+        await field(1,'value').fill('82');
+        await field(1,'variable').selectOption('counter');
+        assert(!calls.some(c=>c.endpoint==='automation/rules/update'));
+        assert.deepEqual(await save(),[assignments.actions[1],assignments.actions[1]]);
+    },assignmentVariables);
+    for (const variable of ['system','missing']) {
+        await editInlineRule([{...action,variable}],async(field,save,page,calls)=>{
+            await field(0,'variable').selectOption('label');
+            await field(0,'variable').selectOption(variable);
+            await page.click('#add-rule-modal .sf .primary');
+            assert(!calls.some(c=>c.endpoint==='automation/rules/update'));
+            assert.equal(await field(0,'variable').getAttribute('aria-invalid'),'true');
+        },assignmentVariables);
+    }
+});
+
+test('only active repeat controls validate and replace saved timing', async () => {
+    const action={type:'log',level:3,message:'ready',repeat_mode:'count',repeat_count:2,repeat_interval_ms:250,
+        condition:{variable:'flag',operator:'eq',value:true,value_type:1}};
+    await editInlineRule([action], async (field,save,page) => {
+        const mode=page.locator('.action-repeat-mode'), count=page.locator('.action-repeat-count');
+        const interval=page.locator('.action-repeat-interval');
+        await count.fill('256');
+        await page.click('#add-rule-modal .sf .primary');
+        assert.equal(await count.getAttribute('aria-invalid'),'true');
+        await mode.selectOption('while_true');
+        assert(await count.isDisabled());
+        assert(await interval.isEnabled());
+        await interval.fill('65536');
+        await page.click('#add-rule-modal .sf .primary');
+        assert.equal(await interval.getAttribute('aria-invalid'),'true');
+        await mode.selectOption('once');
+        assert(await interval.isDisabled());
+        assert.deepEqual(await save(),[{...action,repeat_mode:'once'}]);
+        assert(await count.isDisabled() && await interval.isDisabled());
+        await mode.selectOption('count');
+        await count.fill('256');
+        await mode.selectOption('while_true');
+        await interval.fill('65535');
+        assert.deepEqual(await save(),[{...action,repeat_mode:'while_true',repeat_interval_ms:65535}]);
+        await page.uncheck('.action-has-condition');
+        assert.equal(await mode.inputValue(),'once');
+        assert(await count.isDisabled() && await interval.isDisabled());
+        assert(!Object.hasOwn((await save())[0],'condition'));
+    });
+});
 
 test('editing a saved webhook keeps its HTTP method and leaves unsupported methods read-only', async () => {
     const actions = ['get','PuT','PATCH',''].map(method =>
