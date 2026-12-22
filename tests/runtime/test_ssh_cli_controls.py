@@ -54,6 +54,10 @@ static int (*registered_ssh)(int,char**),(*registered_hosts)(int,char**);
 static int esp_console_cmd_register(const esp_console_cmd_t *cmd) {if(!strcmp(cmd->command,"ssh"))registered_ssh=cmd->func;else {assert(!strcmp(cmd->command,"hosts"));registered_hosts=cmd->func;}return ESP_OK;}
 static char console_output[8192];
 static int ts_console_printf(const char *format,...) {va_list ap;va_start(ap,format);size_t used=strlen(console_output);int n=vsnprintf(console_output+used,sizeof(console_output)-used,format,ap);va_end(ap);return n;}
+static int ts_console_print_help(const char *name) {
+    ts_console_printf("fixture help %s",name);
+    return 0;
+}
 static struct {void *pointer;size_t size;} keys[32];static int keys_loaded,keys_freed;static bool fail_private_load;
 static void traced_free(void *p) {for(int i=0;i<32;i++)if(p&&p==keys[i].pointer){for(size_t j=0;j<keys[i].size;j++)assert(!((uint8_t*)p)[j]);keys[i].pointer=NULL;++keys_freed;}free(p);}
 #define free traced_free
@@ -211,7 +215,6 @@ static int do_deployed_list(bool json) {(void)json;ts_ssh_host_config_t rows[16]
 static int do_hosts_info(const char *host,int port,bool json) {(void)host;(void)port;(void)json;assert(false);return 1;}
 static int do_hosts_remove(const char *host,int port) {(void)host;(void)port;assert(false);return 1;}
 static int do_deployed_remove(const char *id) {(void)id;assert(false);return 1;}
-static void show_help(void) {assert(false);}
 '''
 for name in ['do_hosts_clear','do_deployed_clear','hosts_cmd_handler','ts_cmd_hosts_register']:
     code += function(HOSTS,name)
@@ -254,8 +257,8 @@ static void check_auth(void) {
     int initial=api_calls;
     assert(command(registered_ssh,test)==1&&command(registered_ssh,run)==1&&api_calls==initial);
     expected_auth=1;
-    assert(command(registered_ssh,"ssh -h")==0&&strstr(console_output,"fixture help"));
-    assert(command(registered_ssh,"ssh --help")==0&&strstr(console_output,"fixture help"));
+    assert(command(registered_ssh,"ssh -h")==0&&strstr(console_output,"fixture help ssh"));
+    assert(command(registered_ssh,"ssh --help")==0&&strstr(console_output,"fixture help ssh"));
     assert(command(registered_ssh,"ssh --help --test")==1&&strstr(console_output,"Maintenance locked"));
     assert(command(registered_ssh,"ssh --test -h")==1&&strstr(console_output,"Maintenance locked"));
     assert(command(registered_ssh,"ssh --help=1")==1&&strstr(console_output,"Maintenance locked"));

@@ -201,10 +201,28 @@ int ts_console_printf(const char *format,...) {
     return 0;
 }
 int ts_console_error(const char *format,...) {(void)format;return 0;}
-static int console_sdk_initializations,registrations;
-static int esp_console_init(const esp_console_config_t *c) {(void)c;++console_sdk_initializations;return ESP_OK;}
-static int esp_console_deinit(void) {return ESP_OK;}
-static int esp_console_cmd_register(const esp_console_cmd_t *c) {(void)c;++registrations;return ESP_OK;}
+/* Count registrations at the SDK boundary. Re-registering a name replaces
+ * the handler, so track both attempts and the set of live commands. */
+static int console_sdk_initializations,registrations,live_commands;
+static esp_console_cmd_t sdk_commands[3];
+static int esp_console_init(const esp_console_config_t *c) {
+    assert(c->max_cmdline_args==16 && c->max_cmdline_length==256);
+    ++console_sdk_initializations;return ESP_OK;
+}
+static int esp_console_deinit(void) {
+    memset(sdk_commands,0,sizeof(sdk_commands));live_commands=0;return ESP_OK;
+}
+static int esp_console_cmd_register(const esp_console_cmd_t *c) {
+    assert(c && c->command && c->func);
+    ++registrations;
+    if(!strcmp(c->command,"full"))return ESP_ERR_NO_MEM;
+    int i=0;
+    while(i<live_commands && strcmp(c->command,sdk_commands[i].command))++i;
+    assert(i<3);
+    if(i==live_commands)++live_commands;
+    sdk_commands[i]=*c;
+    return ESP_OK;
+}
 static int esp_console_run(const char *line,int *result);
 '''
     console = Path('components/ts_console/src/ts_console.c').read_text()
@@ -216,6 +234,38 @@ static int esp_console_run(const char *line,int *result);
     code += r'''
 static ts_service_handle_t console_service;
 static int dummy_command(int argc,char **argv) {(void)argc;(void)argv;return 0;}
+static void check_sdk_commands(void) {
+    const char *names[]={"help","version","service"};
+    assert(live_commands==3 && registrations==3);
+    for(int i=0;i<3;i++) {
+        assert(!strcmp(sdk_commands[i].command,names[i]));
+        assert(sdk_commands[i].func==dummy_command);
+    }
+}
+static void check_registration_errors(void) {
+    int table;
+    ts_console_cmd_t batch[]={
+        {.command="probe",.help="usage",.hint="hint",.func=dummy_command,.argtable=&table},
+        {.command="full",.func=dummy_command},
+        {.command="must-not-run",.func=dummy_command},
+    };
+    int before=registrations;
+    assert(ts_console_register_cmd(NULL)==ESP_ERR_INVALID_ARG);
+    assert(ts_console_register_cmd(&(ts_console_cmd_t){.command="bad"})==ESP_ERR_INVALID_ARG);
+    assert(ts_console_register_cmd(&(ts_console_cmd_t){.func=dummy_command})==ESP_ERR_INVALID_ARG);
+    assert(ts_console_register_cmds(NULL,1)==ESP_ERR_INVALID_ARG);
+    assert(ts_console_register_cmds(batch,0)==ESP_ERR_INVALID_ARG);
+    assert(registrations==before && live_commands==0);
+    assert(ts_console_register_cmds(batch,3)==ESP_ERR_NO_MEM);
+    assert(registrations==before+2 && live_commands==1);
+    assert(!strcmp(sdk_commands[0].command,"probe") && sdk_commands[0].func==dummy_command);
+    assert(!strcmp(sdk_commands[0].help,"usage") && !strcmp(sdk_commands[0].hint,"hint"));
+    assert(sdk_commands[0].argtable==&table);
+    batch[0].help="updated";
+    assert(ts_console_register_cmd(&batch[0])==ESP_OK && live_commands==1);
+    assert(!strcmp(sdk_commands[0].help,"updated"));
+    puts("PASS SDK registration: descriptor forwarding, invalid input, replacement, batch error propagation");
+}
 static int register_one(const char *name) {ts_console_cmd_t c={.command=name,.func=dummy_command};return ts_console_register_cmd(&c);}
 int ts_console_register_builtin_cmds(void) {assert(register_one("help")==ESP_OK);return register_one("version");}
 static int ts_cmd_register_all(void) {return register_one("service");}
@@ -286,7 +336,7 @@ int main(void) {
     }
     ts_service_def_t definition={.name="console",.capabilities=TS_SERVICE_CAP_RESTARTABLE,.init=console_service_init,.start=console_service_start,.stop=console_service_stop};
     assert(ts_service_register(&definition,&console_service)==ESP_OK);assert(ts_service_start(console_service)==ESP_OK);
-    command("help\r");assert(!strcmp(last_command,"help"));int count=ts_console_get_cmd_count();assert(count==3);
+    command("help\r");assert(!strcmp(last_command,"help"));check_sdk_commands();
     ts_console_exec_context_t remote={.remote=true};
     assert(ts_console_exec_with_context("fixture-remote",NULL,&remote)==ESP_OK);
     assert(ts_console_exec("fixture-local",NULL)==ESP_OK);
@@ -333,7 +383,8 @@ int main(void) {
     assert(strstr(echoed,"prompt") && !strstr(echoed,"fixture-input"));
     puts("PASS local command and hidden input: CRLF/CR/LF, empty line, no echo or extra command");
     for(int i=0;i<3;i++){assert(ts_service_restart(console_service)==ESP_OK);command("version\n");}
-    assert(console_sdk_initializations==1&&registrations==3&&driver_installs==1&&ts_console_get_cmd_count()==count);
+    assert(console_sdk_initializations==1 && driver_installs==1);
+    check_sdk_commands();
     int used=consumed;feed("he");WAIT_UNTIL(consumed>=used+2);int reads=uart_reads;WAIT_UNTIL(uart_reads>=reads+2);
     assert(ts_service_restart(console_service)==ESP_OK);command("help\n");assert(!strcmp(last_command,"help"));
     used=consumed;feed("versioX");WAIT_UNTIL(consumed>=used+7);reads=uart_reads;WAIT_UNTIL(uart_reads>=reads+2);command("\b n\b\bn\r\n");assert(!strcmp(last_command,"version"));
@@ -372,7 +423,9 @@ int main(void) {
     assert(xSemaphoreTake(tail_entered,portMAX_DELAY));assert(!operation_done);xSemaphoreGive(tail_release);
     assert(!pthread_join(stop,NULL));assert(operation_result==ESP_OK);
     assert(!ts_console_is_initialized()&&driver_deletes==1);join_tasks();
-    assert(ts_console_init(NULL)==ESP_OK);assert(ts_console_deinit()==ESP_OK);
+    assert(!live_commands && ts_console_init(NULL)==ESP_OK);
+    check_registration_errors();
+    assert(ts_console_deinit()==ESP_OK && !live_commands);
     vSemaphoreDelete(command_entered);vSemaphoreDelete(command_release);vSemaphoreDelete(line_entered);vSemaphoreDelete(line_release);
     vSemaphoreDelete(tail_entered);vSemaphoreDelete(tail_release);
     assert(ts_service_deinit()==ESP_OK);

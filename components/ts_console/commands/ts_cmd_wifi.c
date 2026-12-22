@@ -17,6 +17,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_net_manager.h"
 #include "ts_wifi.h"
 #include "ts_api.h"
@@ -438,32 +439,7 @@ static int cmd_wifi(int argc, char **argv)
     
     /* 显示帮助 */
     if (s_wifi_args.help->count > 0) {
-        ts_console_printf("Usage: wifi [options]\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  --status            Show WiFi status\n");
-        ts_console_printf("  --scan              Scan for WiFi networks\n");
-        ts_console_printf("  --ap                Configure/show AP mode\n");
-        ts_console_printf("  --connect           Connect to a WiFi network (STA)\n");
-        ts_console_printf("  --disconnect        Disconnect from WiFi (STA)\n");
-        ts_console_printf("  --start             Start WiFi interface\n");
-        ts_console_printf("  --stop              Stop WiFi interface\n");
-        ts_console_printf("  --save              Save configuration to NVS\n");
-        ts_console_printf("\n");
-        ts_console_printf("Parameters:\n");
-        ts_console_printf("  --ssid <name>       WiFi network name\n");
-        ts_console_printf("  --pass <password>   WiFi password\n");
-        ts_console_printf("  --iface <if>        Interface: ap or sta (default: ap)\n");
-        ts_console_printf("  --channel <1-13>    WiFi channel (AP mode)\n");
-        ts_console_printf("  --json              Output in JSON format\n");
-        ts_console_printf("\n");
-        ts_console_printf("Examples:\n");
-        ts_console_printf("  wifi --status                     Show WiFi status\n");
-        ts_console_printf("  wifi --scan                       Scan for networks\n");
-        ts_console_printf("  wifi --ap --ssid MyAP --pass 12345678\n");
-        ts_console_printf("  wifi --start --iface ap           Start AP\n");
-        ts_console_printf("  wifi --connect --ssid Home --pass secret\n");
-        ts_console_printf("  wifi --save                       Save config\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors > 0 && argc > 1) {
@@ -518,6 +494,27 @@ static int cmd_wifi(int argc, char **argv)
 /*                          Registration                                      */
 /*===========================================================================*/
 
+void ts_cmd_wifi_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "wifi [options]");
+    ts_help_line(lang, "-s, --status", "Show Wi-Fi status", "查看无线网络状态");
+    ts_help_line(lang, "--scan", "Scan for available networks", "扫描可用网络");
+    ts_help_line(lang, "--ap", "Inspect or configure the access point", "查看或配置接入点");
+    ts_help_line(lang, "--connect / --disconnect", "Connect or disconnect in station mode", "连接或断开无线网络（STA）");
+    ts_help_line(lang, "--ssid name", "Network name", "网络名称");
+    ts_help_line(lang, "--pass password", "Wi-Fi password", "无线网络密码");
+    ts_help_line(lang, "--channel 1..13", "Access point channel", "接入点信道");
+    ts_help_line(lang, "--iface ap|sta", "Select the interface (default ap)", "选择接口（默认 ap）");
+    ts_help_line(lang, "--start / --stop", "Start or stop the selected interface", "启动或停止指定接口");
+    ts_help_line(lang, "--save", "Save Wi-Fi configuration", "保存无线网络配置");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  wifi --status\n"
+        "  wifi --scan\n"
+        "  wifi --start --iface ap");
+}
+
 esp_err_t ts_cmd_wifi_register(void)
 {
     /* 初始化参数表 */
@@ -541,7 +538,6 @@ esp_err_t ts_cmd_wifi_register(void)
         .command = "wifi",
         .help = "WiFi management (AP/STA mode, scan, connect)",
         .hint = NULL,
-        .category = TS_CMD_CAT_NETWORK,
         .func = cmd_wifi,
         .argtable = &s_wifi_args
     };

@@ -17,6 +17,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_dhcp_server.h"
 #include "ts_config_module.h"
 #include "ts_api.h"
@@ -871,46 +872,7 @@ static int do_cmd_dhcp(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_dhcp_args);
     
     if (s_dhcp_args.help->count > 0) {
-        ts_console_printf("Usage: dhcp [OPTIONS]\n\n");
-        ts_console_printf("DHCP Server Management\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  --status                 Show DHCP server status\n");
-        ts_console_printf("  --list                   List all interfaces status (same as --status without --iface)\n");
-        ts_console_printf("  --clients                List connected DHCP clients\n");
-        ts_console_printf("  --start                  Start DHCP server\n");
-        ts_console_printf("  --stop                   Stop DHCP server\n");
-        ts_console_printf("  --restart                Restart DHCP server\n");
-        ts_console_printf("  --pool                   Show/configure address pool\n");
-        ts_console_printf("  --bind                   Add static binding (requires --mac, --ip)\n");
-        ts_console_printf("  --unbind                 Remove static binding (requires --mac)\n");
-        ts_console_printf("  --bindings               List static bindings\n");
-        ts_console_printf("  --clear-bindings         Clear bindings; requires --iface ap|eth; not saved\n");
-        ts_console_printf("  --save                   Save configuration to NVS\n");
-        ts_console_printf("  --reset                  Reset to default configuration\n");
-        ts_console_printf("  --iface <ap|eth|all>     Select interface (default: all)\n");
-        ts_console_printf("                           ap/wifi    - WiFi AP interface\n");
-        ts_console_printf("                           eth        - Ethernet interface\n");
-        ts_console_printf("                           all        - All interfaces\n");
-        ts_console_printf("  --start-ip <ip>          Pool start IP\n");
-        ts_console_printf("  --end-ip <ip>            Pool end IP\n");
-        ts_console_printf("  --gateway <ip>           Gateway IP\n");
-        ts_console_printf("  --netmask <mask>         Subnet mask\n");
-        ts_console_printf("  --dns <ip>               DNS server IP (empty string: SDK default)\n");
-        ts_console_printf("  --lease <min>            Lease time in minutes\n");
-        ts_console_printf("  --mac <addr>             MAC address for binding\n");
-        ts_console_printf("  --ip <addr>              IP address for binding\n");
-        ts_console_printf("  --hostname <name>        Hostname for binding\n");
-        ts_console_printf("  --json                   Output in JSON format\n");
-        ts_console_printf("\nExamples:\n");
-        ts_console_printf("  dhcp --status                        Show all interfaces status\n");
-        ts_console_printf("  dhcp --status --iface ap             Show WiFi AP DHCP status\n");
-        ts_console_printf("  dhcp --status --iface eth            Show Ethernet DHCP status\n");
-        ts_console_printf("  dhcp --clients --iface ap            List WiFi AP clients\n");
-        ts_console_printf("  dhcp --start --iface eth             Start Ethernet DHCP server\n");
-        ts_console_printf("  dhcp --pool --iface ap --start-ip 192.168.4.10 --end-ip 192.168.4.20\n");
-        ts_console_printf("  dhcp --bind --iface ap --mac aa:bb:cc:dd:ee:ff --ip 192.168.4.50\n");
-        ts_console_printf("  dhcp --unbind --iface ap --mac aa:bb:cc:dd:ee:ff\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors > 0) {
@@ -1007,6 +969,30 @@ static int do_cmd_dhcp(int argc, char **argv)
 /*===========================================================================*/
 /*                          Registration                                      */
 /*===========================================================================*/
+
+void ts_cmd_dhcp_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "dhcp [options]");
+    ts_help_line(lang, "--status / --list", "Show server status", "查看服务器状态");
+    ts_help_line(lang, "--iface ap|eth|all", "Select the interface (default all)", "选择接口（默认 all）");
+    ts_help_line(lang, "--clients", "List connected clients", "列出已连接的客户端");
+    ts_help_line(lang, "--start / --stop", "Start or stop DHCP", "启动或停止 DHCP 服务");
+    ts_help_line(lang, "--restart", "Restart DHCP", "重启 DHCP 服务");
+    ts_help_line(lang, "--pool", "Inspect or configure the address pool", "查看或配置地址池");
+    ts_help_line(lang, "--start-ip ip / --end-ip ip", "First and last addresses in the pool", "地址池的起始和结束地址");
+    ts_help_line(lang, "--gateway ip / --netmask mask", "Gateway address and subnet mask", "网关地址和子网掩码");
+    ts_help_line(lang, "--dns ip / --lease min", "DNS server and lease time in minutes", "DNS 服务器和租期（分钟）");
+    ts_help_line(lang, "--bindings", "List static bindings", "列出静态绑定");
+    ts_help_line(lang, "--bind", "Bind --mac to --ip with optional --hostname", "用 --mac 和 --ip 绑定，可指定 --hostname");
+    ts_help_line(lang, "--unbind", "Remove a binding by --mac", "按 --mac 解除绑定");
+    ts_help_line(lang, "--clear-bindings", "Clear only --iface ap or eth without saving", "仅清空指定 ap 或 eth 接口的绑定，不保存");
+    ts_help_line(lang, "--save / --reset", "Save settings or restore defaults", "保存配置或恢复默认设置");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  dhcp --clients --iface ap\n"
+        "  dhcp --bind --iface ap --mac 02:00:00:00:00:01 --ip 192.168.4.50");
+}
 
 esp_err_t ts_cmd_dhcp_register(void)
 {

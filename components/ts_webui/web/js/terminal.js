@@ -91,8 +91,8 @@ class WebTerminal {
             console.error(error);
             container.replaceChildren();
             const box = document.createElement('div'); box.className = 'terminal-error';
-            const message = document.createElement('p'); message.className = 't-body'; message.textContent = t('promptRepair.terminalLoadFailed');
-            const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.textContent = t('promptRepair.retry');
+            const message = document.createElement('p'); message.className = 't-body'; message.dataset.i18n = 'promptRepair.terminalLoadFailed'; message.textContent = t('promptRepair.terminalLoadFailed');
+            const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.dataset.i18n = 'promptRepair.retry'; retry.textContent = t('promptRepair.retry');
             retry.onclick = () => loadTerminalPage();
             box.append(message, retry);
             container.append(box);
@@ -181,7 +181,6 @@ class WebTerminal {
                 const code = char.charCodeAt(0);
 
                 // A paste must never cross the command/password boundary.
-                if (this.sshConnecting || this.sshDisconnecting) return;
                 if (this.pendingSshParams) {
                     if (code === 3 || code === 13 || code === 10) {
                         const params = this.pendingSshParams;
@@ -756,9 +755,11 @@ class WebTerminal {
             }
             
             this.commandRunning = true;
+            const lang = window.i18n?.getLanguage();
             this.ws.send(JSON.stringify({
                 type: 'terminal_input',
-                data: command
+                data: command,
+                lang: lang === 'zh-CN' || lang === 'en-US' ? lang : undefined
             }));
         } else {
             this.writeln('\x1b[1;31m' + (typeof t === 'function' ? t('terminal.notConnected') : '未连接到设备') + '\x1b[0m');
@@ -843,13 +844,14 @@ class WebTerminal {
             this.writeln('\x1b[1;31m' + (typeof t === 'function' ? t('terminal.sshSessionInProgress') : 'SSH 会话已在进行中') + '\x1b[0m');
             return;
         }
-        if (!this.connected || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+        const socket = this.ws;
+        if (!this.connected || !socket || socket.readyState !== WebSocket.OPEN) return;
         this.sshConnecting = true;
         const connMsg = typeof t === 'function' ? t('terminal.sshConnectingTo', { user: params.user, host: params.host, port: params.port }) : `正在连接到 ${params.user}@${params.host}:${params.port}...`;
         this.writeln(`\x1b[36m${connMsg}\x1b[0m`);
         
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-            this.ws.send(JSON.stringify({
+        try {
+            socket.send(JSON.stringify({
                 type: 'ssh_connect',
                 token: api.token,
                 host: params.host,
@@ -859,6 +861,9 @@ class WebTerminal {
                 ...(params.keyid ? { keyid: params.keyid } :
                     params.keypath ? { keypath: params.keypath } : { password: params.password })
             }));
+        } catch {
+            // Sending credentials is never retried, even after a reconnect.
+            if (this.ws === socket) this.handleSshStatus({status:'error', reason:'connect_failed'});
         }
     }
     

@@ -478,6 +478,7 @@ typedef struct {
     ts_ws_operation_t *op;
     ts_ws_peer_t peer;
     char *command;
+    ts_console_lang_t lang;
     atomic_bool cancel, detached, finished, truncated;
     int code;
     int64_t retry_deadline;
@@ -569,7 +570,7 @@ static void terminal_job_task(void *data)
 {
     terminal_job_t *job = data;
     ts_console_exec_context_t context = {.remote=true,.cancelled=terminal_cancelled,
-        .output=terminal_output_cb,.user_data=job};
+        .output=terminal_output_cb,.user_data=job,.lang=job->lang};
     ts_cmd_result_t result = {.code=-1};
     esp_err_t ret = ts_console_exec_with_context(job->command,&result,&context);
     if (ret == ESP_ERR_INVALID_STATE) { const char busy[]="Console is busy. Retry after the current command ends.\n";terminal_output_cb(busy,sizeof(busy)-1,job); }
@@ -612,7 +613,15 @@ static esp_err_t add_client(httpd_req_t *req, ws_client_type_t type)
 }
 
 /* 处理终端命令执行 */
-static void handle_terminal_command(httpd_req_t *req, const char *command)
+static ts_console_lang_t terminal_language(const cJSON *msg)
+{
+    const char *lang = cJSON_GetStringValue(cJSON_GetObjectItem(msg, "lang"));
+    if (lang && !strcmp(lang, "zh-CN")) return TS_CONSOLE_LANG_ZH_CN;
+    if (lang && !strcmp(lang, "en-US")) return TS_CONSOLE_LANG_EN;
+    return TS_CONSOLE_LANG_DEFAULT;
+}
+
+static void handle_terminal_command(httpd_req_t *req, const char *command, ts_console_lang_t lang)
 {
     int fd = httpd_req_to_sockfd(req);
     
@@ -647,6 +656,7 @@ static void handle_terminal_command(httpd_req_t *req, const char *command)
         free(job);ts_ws_op_discard(op);ts_ws_op_executor_done(op);ssh_request_error(req,"No memory for terminal command");return;
     }
     job->op=op;job->peer=peer;
+    job->lang = lang;
     ts_ws_op_bind(op,job,terminal_job_destroy);
     ts_ws_op_set_maintenance(op,terminal_job_maintain);
     xSemaphoreTake(s_output_mutex,portMAX_DELAY);s_terminal_output_len=0;s_terminal_output_buf[0]=0;xSemaphoreGive(s_output_mutex);
@@ -1016,7 +1026,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
                 {
                 cJSON *data = cJSON_GetObjectItem(msg, "data");
                 if (data && cJSON_IsString(data)) {
-                    handle_terminal_command(req, data->valuestring);
+                    handle_terminal_command(req, data->valuestring, terminal_language(msg));
                 }
                 }
             }

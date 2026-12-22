@@ -17,6 +17,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_net_manager.h"
 #include "ts_config_module.h"
 #include "ts_api.h"
@@ -454,38 +455,7 @@ static int cmd_net(int argc, char **argv)
     
     /* 显示帮助 */
     if (s_net_args.help->count > 0) {
-        ts_console_printf("Usage: net [options]\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  --status            Show network status\n");
-        ts_console_printf("  --config            Show interface configuration\n");
-        ts_console_printf("  --set               Set network parameters\n");
-        ts_console_printf("  --start             Start network interface\n");
-        ts_console_printf("  --stop              Stop network interface\n");
-        ts_console_printf("  --restart           Restart network interface\n");
-        ts_console_printf("  --save              Save configuration to NVS\n");
-        ts_console_printf("  --load              Load configuration from NVS\n");
-        ts_console_printf("  --reset             Reset to default configuration\n");
-        ts_console_printf("  --ip                Show IP; use --set --ip <addr> to set it\n");
-        ts_console_printf("\n");
-        ts_console_printf("Parameters:\n");
-        ts_console_printf("  --iface <if>        Interface: eth, wifi (default: eth)\n");
-        ts_console_printf("  --netmask <mask>    Netmask (e.g., 255.255.255.0)\n");
-        ts_console_printf("  --gateway <addr>    Gateway address\n");
-        ts_console_printf("  --dns <addr>        DNS server address\n");
-        ts_console_printf("  --mode <mode>       IP mode: dhcp, static\n");
-        ts_console_printf("  --hostname <name>   Set hostname\n");
-        ts_console_printf("  --json              Output in JSON format\n");
-        ts_console_printf("\n");
-        ts_console_printf("Examples:\n");
-        ts_console_printf("  net --status                          Show current status\n");
-        ts_console_printf("  net --ip                              Quick IP check\n");
-        ts_console_printf("  net --ip --iface wifi                 Quick WiFi IP check\n");
-        ts_console_printf("  net --config --iface eth              Show ethernet config\n");
-        ts_console_printf("  net --set --mode static --ip 10.0.0.100\n");
-        ts_console_printf("  net --set --mode dhcp\n");
-        ts_console_printf("  net --save                            Persist configuration\n");
-        ts_console_printf("  net --restart                         Apply changes\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors > 0 && argc > 1) {
@@ -567,6 +537,51 @@ static int cmd_net(int argc, char **argv)
 /*                          Registration                                      */
 /*===========================================================================*/
 
+void ts_cmd_ip_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "ip [addr|address|a] [show] [dev] [interface]");
+    ts_help_line(lang, NULL, "Show addresses only. Omit the interface for network status.", "仅查询网络地址，省略接口时显示网络状态。");
+    ts_help_line(lang, "interface", "Choose eth, eth0, ethernet, wifi, wlan, wlan0 or ap", "可选 eth、eth0、ethernet、wifi、wlan、wlan0 或 ap");
+    ts_help_examples(lang,
+        "  ip addr show\n"
+        "  ip addr show dev eth0");
+}
+
+void ts_cmd_ifconfig_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "ifconfig [interface]");
+    ts_help_line(lang, NULL, "Show interface status or addresses. This command is read-only.", "显示接口状态或地址，仅支持查询。");
+    ts_help_line(lang, "interface", "Choose eth, eth0, ethernet, wifi, wlan, wlan0 or ap", "可选 eth、eth0、ethernet、wifi、wlan、wlan0 或 ap");
+    ts_help_examples(lang,
+        "  ifconfig wlan0");
+}
+
+void ts_cmd_net_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "net [options]");
+    ts_help_line(lang, "-s, --status", "Show network status", "查看网络状态");
+    ts_help_line(lang, "-c, --config", "Inspect interface settings", "查看接口配置");
+    ts_help_line(lang, "--iface name", "Select the interface, for example eth or wifi", "选择接口，例如 eth 或 wifi");
+    ts_help_line(lang, "--ip", "Show the current IP address", "查询当前 IP 地址");
+    ts_help_line(lang, "--set", "Apply the supplied network settings", "设置网络参数");
+    ts_help_line(lang, "--mode dhcp|static", "Choose address assignment mode", "指定地址分配模式");
+    ts_help_line(lang, "--ip addr", "Set an address with --set only", "仅配合 --set 设置地址");
+    ts_help_line(lang, "--netmask mask", "Subnet mask", "子网掩码");
+    ts_help_line(lang, "--gateway addr", "Gateway address", "网关地址");
+    ts_help_line(lang, "--dns addr", "DNS server address", "DNS 服务器地址");
+    ts_help_line(lang, "--hostname name", "Host name", "主机名");
+    ts_help_line(lang, "--start / --stop", "Start or stop the interface", "启动或停止接口");
+    ts_help_line(lang, "--restart", "Restart the interface", "重启接口");
+    ts_help_line(lang, "--save / --load", "Save or load network settings", "保存或加载网络配置");
+    ts_help_line(lang, "--reset", "Restore network defaults", "恢复默认网络配置");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  net --ip --iface wifi\n"
+        "  net --config --iface eth\n"
+        "  net --set --iface eth --ip 192.0.2.10");
+}
+
 esp_err_t ts_cmd_net_register(void)
 {
     /* 初始化参数表 */
@@ -596,7 +611,6 @@ esp_err_t ts_cmd_net_register(void)
         .command = "net",
         .help = "Network management (status, config, start/stop)",
         .hint = NULL,
-        .category = TS_CMD_CAT_NETWORK,
         .func = cmd_net,
         .argtable = &s_net_args
     };
@@ -626,17 +640,16 @@ static int cmd_address(int argc, char **argv)
             !strcmp(iface, "wifi") || !strcmp(iface, "wlan") || !strcmp(iface, "ap"))
             return do_net_ip(iface, false);
     }
-    ts_console_printf("ip [addr [show]] [dev] [eth|eth0|wifi|wlan0|ap]\n"
-                      "ifconfig [eth|eth0|wifi|wlan0|ap]\n");
-    return argc == 2 && !strcmp(argv[1], "--help") ? 0 : 1;
+    int result = ts_console_print_help(argv[0]);
+    return argc == 2 && !strcmp(argv[1], "--help") ? result : 1;
 }
 
 esp_err_t ts_cmd_net_aliases_register(void)
 {
     const ts_console_cmd_t ip = {.command="ip", .help="Show network addresses",
-        .category=TS_CMD_CAT_NETWORK, .func=cmd_address};
+        .func=cmd_address};
     const ts_console_cmd_t ifconfig = {.command="ifconfig", .help="Show network interfaces",
-        .category=TS_CMD_CAT_NETWORK, .func=cmd_address};
+        .func=cmd_address};
     esp_err_t ret = ts_console_register_cmd(&ip);
     return ret == ESP_OK ? ts_console_register_cmd(&ifconfig) : ret;
 }

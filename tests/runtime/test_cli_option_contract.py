@@ -3,16 +3,17 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from test_console_lifecycle import RTOS, IDF, run_native
+from test_console_lifecycle import RTOS, IDF, body, run_native
 
 code=RTOS+r'''
 #include "ts_api.h"
+#include "ts_i18n.h"
+static int ts_console_print_help(const char *name){return 0;}
 #include "ts_temp_source.h"
 #include "ts_net_manager.h"
 #include "argtable3/argtable3.h"
-typedef struct {const char *command,*help,*hint;int (*func)(int,char**);void *argtable;int category;} ts_console_cmd_t;
+typedef struct {const char *command,*help,*hint;int (*func)(int,char**);void *argtable;} ts_console_cmd_t;
 typedef ts_console_cmd_t esp_console_cmd_t;
-#define TS_CMD_CAT_NETWORK 1
 #define TS_CONFIG_MODULE_NET 1
 static int (*net_handler)(int,char**),(*temp_handler)(int,char**);
 static int ts_console_register_cmd(const ts_console_cmd_t *c){net_handler=c->func;return ESP_OK;}
@@ -58,6 +59,8 @@ static int ts_config_module_persist(int module){assert(module==TS_CONFIG_MODULE_
 esp_err_t ts_net_manager_load_config(void){++writes;++loads;return ESP_OK;}
 esp_err_t ts_net_manager_reset_config(void){++writes;return ESP_OK;}
 '''
+for printer in ['ts_help_usage','ts_help_line','ts_help_examples']:
+    code+=body('components/ts_console/src/ts_console_builtin.c',printer)
 for file in ['ts_cmd_temp.c','ts_cmd_net.c']:
     source=Path('components/ts_console/commands',file).read_text()
     code+='\n#undef TAG\n'+re.sub(r'^#include[^\n]*\n','',source,flags=re.M)

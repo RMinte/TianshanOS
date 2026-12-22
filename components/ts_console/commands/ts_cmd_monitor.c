@@ -14,6 +14,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_compute_monitor.h"
 #include "ts_api.h"
 #include "ts_log.h"
@@ -314,23 +315,7 @@ static int monitor_cmd_handler(int argc, char **argv)
     bool json = s_monitor_args.json->count > 0;
     
     if (s_monitor_args.help->count > 0) {
-        ts_console_printf("Usage: monitor [OPTIONS]\n");
-        ts_console_printf("\nOptions:\n");
-        ts_console_printf("  --status        Show monitor monitor status\n");
-        ts_console_printf("  --data          Show latest monitor data\n");
-        ts_console_printf("  --start         Start monitor monitoring\n");
-        ts_console_printf("  --stop          Stop monitor monitoring\n");
-        ts_console_printf("  --config        Show/set configuration\n");
-        ts_console_printf("  --server <ip>   Set server IP\n");
-        ts_console_printf("  --port <n>      Set server port\n");
-        ts_console_printf("  --json,-j       Output in JSON format\n");
-        ts_console_printf("  --help,-h       Show this help\n");
-        ts_console_printf("\nExamples:\n");
-        ts_console_printf("  monitor --status              # Show connection status\n");
-        ts_console_printf("  monitor --data --json         # Get Monitor data in JSON\n");
-        ts_console_printf("  monitor --start               # Start monitoring\n");
-        ts_console_printf("  monitor --config --server 10.10.99.98 --port 58090\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors > 0) {
@@ -369,6 +354,20 @@ static int monitor_cmd_handler(int argc, char **argv)
 /*===========================================================================*/
 /*                          Registration                                      */
 /*===========================================================================*/
+
+void ts_cmd_monitor_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "monitor [options]");
+    ts_help_line(lang, "--status / --data", "Show connection status or the latest data", "显示连接状态或最新数据");
+    ts_help_line(lang, "--start / --stop", "Start or stop monitoring", "启动或停止监测");
+    ts_help_line(lang, "--config", "View or change the monitor settings", "查看或修改监测配置");
+    ts_help_line(lang, "--server ip / --port n", "Set the server address and port", "设置服务器地址和端口");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  monitor --data --json\n"
+        "  monitor --config");
+}
 
 esp_err_t ts_cmd_monitor_register(void)
 {

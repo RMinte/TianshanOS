@@ -13,6 +13,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_api.h"
 #include "ts_log.h"
 #include "ts_device_ctrl.h"
@@ -363,24 +364,7 @@ static int cmd_device(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_device_args);
     
     if (s_device_args.help->count > 0) {
-        ts_console_printf("Usage: device [options]\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("      --agx           Inference Computer control\n");
-        ts_console_printf("      --lpmu          Application Computer control\n");
-        ts_console_printf("      --usb-mux       USB MUX control\n");
-        ts_console_printf("      --power <op>    Power: on, off, restart\n");
-        ts_console_printf("      --target <dev>  Target: esp32, agx, lpmu\n");
-        ts_console_printf("  -s, --status        Show status\n");
-        ts_console_printf("      --reset         Reset device\n");
-        ts_console_printf("      --save          Save configuration to NVS and SD\n");
-        ts_console_printf("  -j, --json          JSON output\n");
-        ts_console_printf("  -h, --help          Show this help\n\n");
-        ts_console_printf("Examples:\n");
-        ts_console_printf("  device --agx --status\n");
-        ts_console_printf("  device --agx --power on\n");
-        ts_console_printf("  device --lpmu --reset\n");
-        ts_console_printf("  device --usb-mux --target agx\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0) {
@@ -476,6 +460,23 @@ static int cmd_device(int argc, char **argv)
 /*                          Registration                                      */
 /*===========================================================================*/
 
+void ts_cmd_device_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "device [options]");
+    ts_help_line(lang, "--agx / --lpmu", "Select the inference or application computer", "选择推理计算机或应用计算机");
+    ts_help_line(lang, "-s, --status", "Show device status", "查看设备状态");
+    ts_help_line(lang, "--power on|off|restart", "Control power on the selected computer", "控制所选计算机电源");
+    ts_help_line(lang, "--reset", "Reset the selected computer", "复位指定计算机");
+    ts_help_line(lang, "--usb-mux", "Inspect or switch USB routing", "查看或切换 USB 连接");
+    ts_help_line(lang, "--target esp32|agx|lpmu", "Select the USB target", "选择 USB 目标");
+    ts_help_line(lang, "--save", "Save device settings", "保存设备配置");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  device --agx --status\n"
+        "  device --usb-mux --status");
+}
+
 esp_err_t ts_cmd_device_register(void)
 {
     s_device_args.agx     = arg_lit0(NULL, "agx", "Inference Computer control");
@@ -494,7 +495,6 @@ esp_err_t ts_cmd_device_register(void)
         .command = "device",
         .help = "Device control (Inference Computer, Application Computer, USB-MUX)",
         .hint = NULL,
-        .category = TS_CMD_CAT_DEVICE,
         .func = cmd_device,
         .argtable = &s_device_args
     };

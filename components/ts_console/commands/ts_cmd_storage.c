@@ -16,6 +16,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_storage.h"
 #include "ts_api.h"
 #include "ts_log.h"
@@ -351,26 +352,7 @@ static int cmd_storage(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_storage_args);
     
     if (s_storage_args.help->count > 0) {
-        ts_console_printf("Usage: storage [options]\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  -s, --status        Show storage status\n");
-        ts_console_printf("      --mount         Mount SD card\n");
-        ts_console_printf("      --unmount       Unmount SD card\n");
-        ts_console_printf("  -l, --list          List directory contents\n");
-        ts_console_printf("  -r, --read          Read file contents\n");
-        ts_console_printf("      --space         Show disk space\n");
-        ts_console_printf("  -p, --path <path>   Directory path\n");
-        ts_console_printf("  -f, --file <file>   File path\n");
-        ts_console_printf("      --recursive     Recursive listing\n");
-        ts_console_printf("  -j, --json          JSON output\n");
-        ts_console_printf("  -h, --help          Show this help\n\n");
-        ts_console_printf("Examples:\n");
-        ts_console_printf("  storage --status\n");
-        ts_console_printf("  storage --mount\n");
-        ts_console_printf("  storage --list --path /sdcard\n");
-        ts_console_printf("  storage --read --file /sdcard/config.json\n");
-        ts_console_printf("  storage --space\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0) {
@@ -417,6 +399,31 @@ static int cmd_storage(int argc, char **argv)
 /*                          Registration                                      */
 /*===========================================================================*/
 
+void ts_cmd_df_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "df [-h]");
+    ts_help_line(lang, NULL, "Show total, used and free space on mounted volumes.", "显示已挂载存储卷的总空间、已用和可用空间。");
+    ts_help_line(lang, "-h", "Show sizes in readable units (the default)", "以易读单位显示容量（默认）");
+}
+
+void ts_cmd_storage_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "storage [options]");
+    ts_help_line(lang, "-s, --status", "Show storage status", "查看存储状态");
+    ts_help_line(lang, "--mount / --unmount", "Mount or unmount the SD card", "挂载或卸载 SD 卡");
+    ts_help_line(lang, "-l, --list", "List a directory", "列出目录内容");
+    ts_help_line(lang, "-p, --path path", "Directory to list", "指定目录路径");
+    ts_help_line(lang, "--recursive", "Include subdirectories", "递归列出子目录");
+    ts_help_line(lang, "-r, --read", "Read the file specified by --file", "读取 --file 指定的文件");
+    ts_help_line(lang, "-f, --file path", "File to read", "指定文件路径");
+    ts_help_line(lang, "--space", "Show disk usage", "显示存储空间");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  storage --list --path /sdcard\n"
+        "  storage --space");
+}
+
 esp_err_t ts_cmd_storage_register(void)
 {
     s_storage_args.status    = arg_lit0("s", "status", "Show status");
@@ -437,7 +444,6 @@ esp_err_t ts_cmd_storage_register(void)
         .command = "storage",
         .help = "Storage management (SD card, SPIFFS)",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_storage,
         .argtable = &s_storage_args
     };
@@ -453,13 +459,13 @@ esp_err_t ts_cmd_storage_register(void)
 static int cmd_df(int argc, char **argv)
 {
     if (argc == 1 || (argc == 2 && !strcmp(argv[1], "-h"))) return do_storage_space(false);
-    ts_console_printf("df [-h]   Show available space on mounted SPIFFS and SD volumes.\n");
-    return argc == 2 && !strcmp(argv[1], "--help") ? 0 : 1;
+    int result = ts_console_print_help(argv[0]);
+    return argc == 2 && !strcmp(argv[1], "--help") ? result : 1;
 }
 
 esp_err_t ts_cmd_storage_alias_register(void)
 {
     const ts_console_cmd_t cmd = {.command="df", .help="Show disk space",
-        .category=TS_CMD_CAT_SYSTEM, .func=cmd_df};
+        .func=cmd_df};
     return ts_console_register_cmd(&cmd);
 }

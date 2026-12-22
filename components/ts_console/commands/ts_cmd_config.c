@@ -27,6 +27,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_config.h"
 #include "ts_maintenance.h"
 #include "ts_api.h"
@@ -549,31 +550,7 @@ static int cmd_config(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_config_args);
     
     if (s_config_args.help->count > 0) {
-        ts_console_printf("Usage: config [options]\n\n");
-        ts_console_printf("Basic Operations:\n");
-        ts_console_printf("  -g, --get           Get configuration value\n");
-        ts_console_printf("  -s, --set           Set configuration value\n");
-        ts_console_printf("  -l, --list          List all modules\n");
-        ts_console_printf("      --reset         Reset to default\n");
-        ts_console_printf("\nModule Operations:\n");
-        ts_console_printf("      --show          Show module configuration\n");
-        ts_console_printf("      --allsave       Save ALL modules to NVS and SD card\n");
-        ts_console_printf("      --export        Export module to SD card (plain)\n");
-        ts_console_printf("      --meta          Show meta configuration info\n");
-        ts_console_printf("\nParameters:\n");
-        ts_console_printf("      --module <name> Module: net,dhcp,wifi,led,fan,device,system,all\n");
-        ts_console_printf("  -k, --key <key>     Configuration key\n");
-        ts_console_printf("  -v, --value <val>   Configuration value\n");
-        ts_console_printf("  -p, --persist       Persist to NVS\n");
-        ts_console_printf("  -j, --json          JSON output\n");
-        ts_console_printf("  -h, --help          Show this help\n\n");
-        ts_console_printf("Examples:\n");
-        ts_console_printf("  config --list                           # List all modules\n");
-        ts_console_printf("  config --show --module net              # Show net module config\n");
-        ts_console_printf("  config --get --module net -k eth.ip     # Get module key\n");
-        ts_console_printf("  config --set --module net -k eth.ip -v 192.168.1.100\n");
-        ts_console_printf("  config --allsave                        # Save all modules\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0) {
@@ -677,6 +654,30 @@ static int cmd_config(int argc, char **argv)
 /*                          Registration                                      */
 /*===========================================================================*/
 
+void ts_cmd_config_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "config [options]");
+    ts_help_line(lang, "-l, --list", "List modules", "列出配置模块");
+    ts_help_line(lang, "-g, --get", "Read a key with --key", "读取 --key 指定的配置项");
+    ts_help_line(lang, "-s, --set", "Write a key with --key and --value", "使用 --key 和 --value 写入配置项");
+    ts_help_line(lang, "-k, --key key", "Select a configuration key", "指定配置键");
+    ts_help_line(lang, "-v, --value value", "Supply a new value", "指定新值");
+    ts_help_line(lang, "-p, --persist", "Request a save for a non-module key", "请求保存普通配置项");
+    ts_help_line(lang, "--reset", "Restore defaults", "恢复默认配置");
+    ts_help_line(lang, "--module name", "Select a module or all for --show and --export", "指定模块，查看和导出时可用 all");
+    ts_help_line(lang, "--show", "Show module settings", "查看模块配置");
+    ts_help_line(lang, "--allsave", "Save all modules to NVS and SD", "将所有模块保存到 NVS 和 SD 卡");
+    ts_help_line(lang, "--export", "Export plain settings to SD", "将配置明文导出到 SD 卡");
+    ts_help_line(lang, "--meta", "Show configuration metadata", "查看配置元数据");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, NULL, "Use lang to select the device console language.", "请用 lang 设置设备控制台语言。");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  config --list\n"
+        "  config --show --module net\n"
+        "  config --get --module net -k eth.ip");
+}
+
 esp_err_t ts_cmd_config_register(void)
 {
     /* 基础操作 */
@@ -703,7 +704,6 @@ esp_err_t ts_cmd_config_register(void)
         .command = "config",
         .help = "Configuration management (config --help for details)",
         .hint = NULL,
-        .category = TS_CMD_CAT_CONFIG,
         .func = cmd_config,
         .argtable = &s_config_args
     };

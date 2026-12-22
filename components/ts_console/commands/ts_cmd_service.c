@@ -15,6 +15,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_service.h"
 #include "ts_https_server.h"
 #include "ts_maintenance.h"
@@ -389,23 +390,7 @@ static int cmd_service(int argc, char **argv)
     
     // 显示帮助
     if (s_service_args.help->count > 0) {
-        ts_console_printf("Usage: service [options]\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  -l, --list          List all services\n");
-        ts_console_printf("  -s, --status        Show service status\n");
-        ts_console_printf("      --start         Start a service\n");
-        ts_console_printf("      --stop          Stop a service\n");
-        ts_console_printf("      --restart       Restart a service\n");
-        ts_console_printf("      --unlock        Unlock maintenance with root or factory credentials (physical UART only)\n");
-        ts_console_printf("      --recover-https Switch an enterprise certificate to self-signed (local root)\n");
-        ts_console_printf("  -n, --name <name>   Service name\n");
-        ts_console_printf("  -j, --json          Output in JSON format\n");
-        ts_console_printf("  -h, --help          Show this help\n\n");
-        ts_console_printf("Examples:\n");
-        ts_console_printf("  service --list\n");
-        ts_console_printf("  service --status --name storage\n");
-        ts_console_printf("  service --start --name console\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0) {
@@ -470,6 +455,23 @@ static int cmd_service(int argc, char **argv)
 /*                          Registration                                      */
 /*===========================================================================*/
 
+void ts_cmd_service_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "service [options]");
+    ts_help_line(lang, "-l, --list", "List all services (default)", "列出所有服务（默认）");
+    ts_help_line(lang, "-s, --status", "Show the named service", "查看指定服务状态");
+    ts_help_line(lang, "-n, --name name", "Select a service for status or control", "指定要查询或控制的服务");
+    ts_help_line(lang, "--start / --stop", "Start or stop the named service", "启动或停止指定服务");
+    ts_help_line(lang, "--restart", "Restart the named service", "重启指定服务");
+    ts_help_line(lang, "--unlock", "Unlock maintenance on the physical UART", "通过物理串口解除维护锁");
+    ts_help_line(lang, "--recover-https", "Restore a self-signed certificate via local root", "通过本地 root 恢复自签名证书");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  service --list\n"
+        "  service --status --name storage");
+}
+
 esp_err_t ts_cmd_service_register(void)
 {
     // 初始化参数表
@@ -490,7 +492,6 @@ esp_err_t ts_cmd_service_register(void)
         .command = "service",
         .help = "Service management (list, start, stop, restart)",
         .hint = NULL,
-        .category = TS_CMD_CAT_SYSTEM,
         .func = cmd_service,
         .argtable = &s_service_args
     };

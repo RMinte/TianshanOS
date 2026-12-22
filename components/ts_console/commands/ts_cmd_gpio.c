@@ -20,29 +20,20 @@
  * @date 2025-01-19
  */
 
+#include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_hal_gpio.h"
 #include "ts_cmd_all.h"
-#include "ts_console.h"
 #include "ts_api.h"
-#include "ts_console.h"
 #include "argtable3/argtable3.h"
-#include "ts_console.h"
 #include "driver/gpio.h"
-#include "ts_console.h"
 #include "esp_console.h"
-#include "ts_console.h"
 #include "esp_log.h"
-#include "ts_console.h"
 #include "freertos/FreeRTOS.h"
-#include "ts_console.h"
 #include "freertos/task.h"
-#include "ts_console.h"
 #include <stdio.h>
-#include "ts_console.h"
 #include <stdlib.h>
-#include "ts_console.h"
 #include <string.h>
-#include "ts_console.h"
 
 static const char *TAG = "cmd_gpio";
 
@@ -67,7 +58,6 @@ static struct {
  * 私有函数声明
  * ============================================================================ */
 
-static void print_gpio_usage(void);
 static int cmd_gpio_handler(int argc, char **argv);
 static esp_err_t gpio_set_output_level(int pin, int level);
 static esp_err_t gpio_output_pulse(int pin, int duration_ms, bool negative);
@@ -291,44 +281,6 @@ static void print_configured_pins(bool json)
     ts_console_printf("  * 表示当前电平与默认值不同\n");
 }
 
-/**
- * @brief 打印帮助信息
- */
-static void print_gpio_usage(void)
-{
-    ts_console_printf("GPIO 直接控制命令（高优先级）\n\n");
-    ts_console_printf("用法:\n");
-    ts_console_printf("  gpio <pin|name> high [ms]   - 设置高电平（可选保持时间后恢复）\n");
-    ts_console_printf("  gpio <pin|name> low [ms]    - 设置低电平（可选保持时间后恢复）\n");
-    ts_console_printf("  gpio <pin|name> pulse <ms>  - 输出正脉冲 (HIGH 持续 ms 后恢复 LOW)\n");
-    ts_console_printf("  gpio <pin|name> pulse <ms> -n - 输出负脉冲 (LOW 持续 ms 后恢复 HIGH)\n");
-    ts_console_printf("  gpio <pin|name> toggle      - 切换当前电平\n");
-    ts_console_printf("  gpio <pin|name> input       - 读取当前电平（不改变模式）\n");
-    ts_console_printf("  gpio <pin|name> reset       - 重置引脚到默认电平\n");
-    ts_console_printf("  gpio --list                 - 列出所有可控引脚\n");
-    ts_console_printf("  gpio --info <pin>           - 显示引脚详情\n");
-    ts_console_printf("\n");
-    ts_console_printf("可控引脚:\n");
-    ts_console_printf("  GPIO  名称\n");
-    for (int i = 0; i < NUM_CONTROLLABLE_PINS; i++) {
-        ts_console_printf("   %2d   %s\n", s_controllable_pins[i].pin, s_controllable_pins[i].name);
-    }
-    ts_console_printf("\n");
-    ts_console_printf("选项:\n");
-    ts_console_printf("  -n, --negative              - 负脉冲模式（与 pulse 配合使用）\n");
-    ts_console_printf("  --no-restore                - 不恢复原电平（与 high/low 配合使用）\n");
-    ts_console_printf("  -j, --json                  - JSON 格式输出\n");
-    ts_console_printf("\n");
-    ts_console_printf("示例:\n");
-    ts_console_printf("  gpio 1 pulse 1000           # AGX_RESET: 1秒正脉冲（复位推理计算机）\n");
-    ts_console_printf("  gpio AGX_RESET pulse 1000   # 同上，使用名称\n");
-    ts_console_printf("  gpio 3 high 8000            # 推理计算机强制关机 8 秒\n");
-    ts_console_printf("  gpio 46 high 300            # 应用计算机电源键脉冲 300ms\n");
-    ts_console_printf("  gpio --list                 # 查看所有引脚状态\n");
-    ts_console_printf("\n");
-    ts_console_printf("⚠️  警告: 此命令直接操作硬件，优先级高于其他驱动！\n");
-}
-
 /* ============================================================================
  * 命令处理函数
  * ============================================================================ */
@@ -339,8 +291,7 @@ static int cmd_gpio_handler(int argc, char **argv)
     
     // 显示帮助
     if (s_gpio_args.help->count > 0) {
-        print_gpio_usage();
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     bool json = (s_gpio_args.json->count > 0);
@@ -366,7 +317,7 @@ static int cmd_gpio_handler(int argc, char **argv)
         if (nerrors > 0) {
             arg_print_errors(stderr, s_gpio_args.end, "gpio");
         }
-        print_gpio_usage();
+        ts_console_print_help(argv[0]);
         return 1;
     }
     
@@ -501,6 +452,31 @@ static int cmd_gpio_handler(int argc, char **argv)
 /* ============================================================================
  * 命令注册
  * ============================================================================ */
+
+/**
+ * @brief 打印帮助信息
+ */
+void ts_cmd_gpio_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "gpio pin action [ms] [options]");
+    ts_help_line(lang, NULL, "Warning: Direct GPIO writes override drivers and can reset hardware.", "警告：直接操作 GPIO 会覆盖驱动的控制，可能导致硬件复位。");
+    ts_help_line(lang, "-l, --list", "List controllable pins", "列出可控引脚");
+    ts_help_line(lang, "-i, --info pin", "Inspect a pin", "查看引脚详情");
+    ts_help_line(lang, "high / low [ms]", "Drive high or low, optionally for a duration", "设置高或低电平，可指定持续毫秒数");
+    ts_help_line(lang, "pulse ms", "Send a positive pulse for the given duration", "按指定毫秒数输出正脉冲");
+    ts_help_line(lang, "-n, --negative", "Use a negative pulse", "改为输出负脉冲");
+    ts_help_line(lang, "--no-restore", "Do not restore the prior level after high or low", "设置高低电平后不恢复原电平");
+    ts_help_line(lang, "toggle / input / reset", "Toggle, read or reset the pin", "翻转、读取或复位引脚");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  gpio --list\n"
+        "  gpio --info 1");
+    ts_help_line(lang, NULL, "Controllable pins", "可控引脚");
+    for (int i = 0; i < NUM_CONTROLLABLE_PINS; ++i) {
+        ts_console_printf("  %2d  %s\n", s_controllable_pins[i].pin, s_controllable_pins[i].name);
+    }
+}
 
 esp_err_t ts_cmd_gpio_register(void)
 {

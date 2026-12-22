@@ -41,34 +41,6 @@ const ts_console_exec_context_t *ts_console_current_context(void)
     return atomic_load(&s_exec_owner) == xTaskGetCurrentTaskHandle() ? s_exec_context : NULL;
 }
 
-
-/*===========================================================================*/
-/*                          Category Names                                    */
-/*===========================================================================*/
-
-static const char *s_category_names[] = {
-    [TS_CMD_CAT_SYSTEM]  = "System",
-    [TS_CMD_CAT_CONFIG]  = "Configuration",
-    [TS_CMD_CAT_HAL]     = "Hardware",
-    [TS_CMD_CAT_LED]     = "LED",
-    [TS_CMD_CAT_FAN]     = "Fan",
-    [TS_CMD_CAT_POWER]   = "Power",
-    [TS_CMD_CAT_NETWORK] = "Network",
-    [TS_CMD_CAT_DEVICE]  = "Device",
-    [TS_CMD_CAT_DEBUG]   = "Debug",
-    [TS_CMD_CAT_USER]    = "User"
-};
-
-/*===========================================================================*/
-/*                          Command Registry                                  */
-/*===========================================================================*/
-
-typedef struct cmd_entry {
-    char name[TS_CONSOLE_MAX_CMD_NAME];
-    ts_cmd_category_t category;
-    struct cmd_entry *next;
-} cmd_entry_t;
-
 /*===========================================================================*/
 /*                          Private Data                                      */
 /*===========================================================================*/
@@ -84,14 +56,11 @@ static struct {
     bool command_active;
     bool secret_recovery;
     bool after_cr;  /* Owned by the UART input task, shared across input modes. */
-    cmd_entry_t *cmd_list;
-    size_t cmd_count;
     ts_console_output_cb_t output_cb;
     void *output_user_data;
     char prompt[TS_CONSOLE_MAX_PROMPT_LENGTH];
     /* 中断处理相关 */
     volatile bool interrupt_requested;
-    volatile bool interruptible_mode;
 } s_console = {0};
 
 /*===========================================================================*/
@@ -112,40 +81,6 @@ void ts_console_clear_interrupt(void)
 void ts_console_request_interrupt(void)
 {
     s_console.interrupt_requested = true;
-}
-
-void ts_console_begin_interruptible(void)
-{
-    ts_console_clear_interrupt();
-    s_console.interruptible_mode = true;
-}
-
-void ts_console_end_interruptible(void)
-{
-    s_console.interruptible_mode = false;
-    ts_console_clear_interrupt();
-}
-
-/**
- * @brief 检查是否有 Ctrl+C 输入（非阻塞）
- * 
- * 在命令执行期间调用，检测用户是否按下 Ctrl+C
- * @note Reserved for interruptible command feature
- */
-__attribute__((unused))
-static void check_for_interrupt(void)
-{
-    if (!s_console.interruptible_mode) {
-        return;
-    }
-    
-    /* 非阻塞检查 UART 输入 */
-    uint8_t ch;
-    int len = uart_read_bytes(CONFIG_ESP_CONSOLE_UART_NUM, &ch, 1, 0);
-    if (len > 0 && ch == 0x03) {  /* Ctrl+C = ASCII 0x03 */
-        s_console.interrupt_requested = true;
-        ts_console_printf("\n^C\n");
-    }
 }
 
 /*===========================================================================*/
@@ -272,50 +207,6 @@ static void console_task(void *arg)
     if (s_console.control_owner == xTaskGetCurrentTaskHandle()) s_console.control_owner = NULL;
     xSemaphoreGive(s_console.mutex);
     vTaskDelete(NULL);
-}
-
-static void add_cmd_to_registry(const char *name, ts_cmd_category_t category)
-{
-    /* PSRAM first for reduced DRAM fragmentation */
-    cmd_entry_t *entry = heap_caps_malloc(sizeof(cmd_entry_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!entry) entry = malloc(sizeof(cmd_entry_t));
-    if (entry == NULL) {
-        return;
-    }
-    
-    strncpy(entry->name, name, TS_CONSOLE_MAX_CMD_NAME - 1);
-    entry->name[TS_CONSOLE_MAX_CMD_NAME - 1] = '\0';
-    entry->category = category;
-    entry->next = s_console.cmd_list;
-    s_console.cmd_list = entry;
-    s_console.cmd_count++;
-}
-
-static void remove_cmd_from_registry(const char *name)
-{
-    cmd_entry_t **pp = &s_console.cmd_list;
-    while (*pp) {
-        if (strcmp((*pp)->name, name) == 0) {
-            cmd_entry_t *entry = *pp;
-            *pp = entry->next;
-            free(entry);
-            s_console.cmd_count--;
-            return;
-        }
-        pp = &(*pp)->next;
-    }
-}
-
-static void free_cmd_registry(void)
-{
-    cmd_entry_t *entry = s_console.cmd_list;
-    while (entry) {
-        cmd_entry_t *next = entry->next;
-        free(entry);
-        entry = next;
-    }
-    s_console.cmd_list = NULL;
-    s_console.cmd_count = 0;
 }
 
 /*===========================================================================*/
@@ -445,7 +336,6 @@ esp_err_t ts_console_deinit(void)
     if (atomic_load(&s_exec_owner)) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = stop_console(true);
     if (ret != ESP_OK) return ret;
-    free_cmd_registry();
     esp_console_deinit();
     if (s_console.config.output == TS_CONSOLE_OUTPUT_UART) {
         linenoiseSetReadFunction(read);
@@ -524,29 +414,14 @@ esp_err_t ts_console_register_cmd(const ts_console_cmd_t *cmd)
         return ESP_ERR_INVALID_ARG;
     }
     
-    /* Register with esp_console */
-    esp_console_cmd_t esp_cmd = {
+    const esp_console_cmd_t esp_cmd = {
         .command = cmd->command,
         .help = cmd->help,
         .hint = cmd->hint,
         .func = cmd->func,
         .argtable = cmd->argtable
     };
-    
-    esp_err_t ret = esp_console_cmd_register(&esp_cmd);
-    if (ret != ESP_OK) {
-        return ret;
-    }
-    
-    /* Add to our registry for category tracking */
-    xSemaphoreTake(s_console.mutex, portMAX_DELAY);
-    add_cmd_to_registry(cmd->command, cmd->category);
-    xSemaphoreGive(s_console.mutex);
-    
-    TS_LOGD(TAG, "Registered command: %s (category: %s)", 
-            cmd->command, s_category_names[cmd->category]);
-    
-    return ESP_OK;
+    return esp_console_cmd_register(&esp_cmd);
 }
 
 esp_err_t ts_console_register_cmds(const ts_console_cmd_t *cmds, size_t count)
@@ -564,46 +439,6 @@ esp_err_t ts_console_register_cmds(const ts_console_cmd_t *cmds, size_t count)
     }
     
     return ESP_OK;
-}
-
-esp_err_t ts_console_unregister_cmd(const char *cmd_name)
-{
-    if (cmd_name == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    xSemaphoreTake(s_console.mutex, portMAX_DELAY);
-    remove_cmd_from_registry(cmd_name);
-    xSemaphoreGive(s_console.mutex);
-    
-    /* Note: esp_console doesn't provide unregister API */
-    return ESP_OK;
-}
-
-size_t ts_console_get_cmd_count(void)
-{
-    return s_console.cmd_count;
-}
-
-size_t ts_console_get_cmds_by_category(ts_cmd_category_t category,
-                                        const char **cmds, size_t max_cmds)
-{
-    size_t count = 0;
-    
-    xSemaphoreTake(s_console.mutex, portMAX_DELAY);
-    
-    for (cmd_entry_t *entry = s_console.cmd_list; entry; entry = entry->next) {
-        if (entry->category == category) {
-            if (cmds && count < max_cmds) {
-                cmds[count] = entry->name;
-            }
-            count++;
-        }
-    }
-    
-    xSemaphoreGive(s_console.mutex);
-    
-    return count;
 }
 
 /*===========================================================================*/
@@ -875,14 +710,6 @@ esp_err_t ts_console_history_load(const char *path)
 /*===========================================================================*/
 /*                          Utility                                           */
 /*===========================================================================*/
-
-const char *ts_console_category_name(ts_cmd_category_t category)
-{
-    if (category >= TS_CMD_CAT_MAX) {
-        return "Unknown";
-    }
-    return s_category_names[category];
-}
 
 bool ts_console_is_local_uart(void)
 {

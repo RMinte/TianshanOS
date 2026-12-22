@@ -2468,7 +2468,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         outputIncomplete: 'Some terminal output is missing. Check the command result before running it again.',
         connectionBusy: 'All terminal connections are in use. Existing sessions are still active. Retrying shortly…',
         reconnectWait: 'Reconnecting in {seconds} s…',
-        reconnectIn: 'Reconnecting in 5 s…',
         reconnecting: 'Reconnecting…',
         connectionError: 'Connection error',
         notConnected: 'Not connected to the device',
@@ -2495,21 +2494,16 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         voltageNormal: '[Power] Voltage normal ({voltage} V)',
         stateChanged: '[Power] State changed to {state} · Voltage {voltage} V',
         powerEvent: '[Power] {event} · {state} · Voltage {voltage} V',
-        pageTitle: 'Web terminal',
         errorLabel: 'Error',
         unknownError: 'Unknown error',
         sessionClosed: 'Session closed. Reconnect to continue.',
-        sessionRestored: 'Session restored. Check the previous result before trying again.',
-        terminalHint: '<code>help</code> Show commands · <code>Ctrl+C</code> Interrupt · <code>Ctrl+L</code> Clear screen · <code>↑↓</code> History',
         systemLogTitle: 'System logs',
         systemLogsButton: 'System logs',
-        levelLabel: 'Level',
         levelAll: 'All',
         clearScreen: 'Clear',
         disconnect: 'Disconnect',
         autoScroll: 'Auto-scroll',
-        waitingLogs: 'Waiting for logs…',
-        noLogs: 'No logs'
+        waitingLogs: 'Waiting for logs…'
     },
 
     // Memory Page

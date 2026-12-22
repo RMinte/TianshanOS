@@ -21,6 +21,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_api.h"
 #include "ts_log.h"
 #include "ts_known_hosts.h"
@@ -454,47 +455,6 @@ static int do_deployed_clear(bool confirmed)
     return 0;
 }
 
-/**
- * @brief 显示帮助
- */
-static void show_help(void)
-{
-    ts_console_printf("\n");
-    ts_console_printf("SSH Hosts Management\n");
-    ts_console_printf("════════════════════════════════════════════════════════════════\n");
-    ts_console_printf("\n");
-    ts_console_printf("Known Hosts Fingerprints (MITM Protection):\n");
-    ts_console_printf("  hosts --list                              List all known host fingerprints\n");
-    ts_console_printf("  hosts --info --host <ip> [--port <n>]     Show fingerprint details\n");
-    ts_console_printf("  hosts --remove --host <ip> [--port <n>]   Remove a fingerprint\n");
-    ts_console_printf("  hosts --clear --yes                       Clear all fingerprints\n");
-    ts_console_printf("\n");
-    ts_console_printf("Deployed Hosts (Public Key Deployment Records):\n");
-    ts_console_printf("  hosts --deployed                          List all deployed hosts\n");
-    ts_console_printf("  hosts --deployed --remove --id <id>       Remove a deployment record\n");
-    ts_console_printf("  hosts --deployed --clear --yes            Clear all deployment records\n");
-    ts_console_printf("\n");
-    ts_console_printf("Options:\n");
-    ts_console_printf("  --host <ip>       Hostname or IP address\n");
-    ts_console_printf("  --port <num>      Port number (default: 22)\n");
-    ts_console_printf("  --id <id>         Deployed host ID\n");
-    ts_console_printf("  --deployed        Operate on deployed hosts (not fingerprints)\n");
-    ts_console_printf("  --yes             Confirm dangerous operations\n");
-    ts_console_printf("  --json            Output in JSON format\n");
-    ts_console_printf("\n");
-    ts_console_printf("Security Notes:\n");
-    ts_console_printf("  Known Hosts:\n");
-    ts_console_printf("    - Stores SSH server fingerprints to prevent MITM attacks\n");
-    ts_console_printf("    - Hosts are added automatically on first SSH connection\n");
-    ts_console_printf("    - Remove only if server was legitimately reinstalled\n");
-    ts_console_printf("\n");
-    ts_console_printf("  Deployed Hosts:\n");
-    ts_console_printf("    - Records which hosts have our public key deployed\n");
-    ts_console_printf("    - Removing record does NOT revoke the key from remote host\n");
-    ts_console_printf("    - Use 'ssh --revoke' to remove key from remote host first\n");
-    ts_console_printf("════════════════════════════════════════════════════════════════\n\n");
-}
-
 /*===========================================================================*/
 /*                          Command Handler                                   */
 /*===========================================================================*/
@@ -505,8 +465,7 @@ static int hosts_cmd_handler(int argc, char **argv)
     
     /* 显示帮助 */
     if (s_hosts_args.help->count > 0) {
-        show_help();
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     /* 检查解析错误 */
@@ -563,6 +522,31 @@ static int hosts_cmd_handler(int argc, char **argv)
 /*===========================================================================*/
 /*                          Command Registration                              */
 /*===========================================================================*/
+
+/**
+ * @brief 显示帮助
+ */
+void ts_cmd_hosts_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "hosts [options]");
+    ts_help_line(lang, "-l, --list", "List trusted SSH host fingerprints", "列出已信任的 SSH 主机指纹");
+    ts_help_line(lang, "-i, --info", "Show the fingerprint for --host", "查看 --host 指定主机的指纹");
+    ts_help_line(lang, "-H, --host host", "Host name or address", "主机名或地址");
+    ts_help_line(lang, "-p, --port n", "SSH port (default 22)", "SSH 端口（默认 22）");
+    ts_help_line(lang, "-d, --deployed", "Select public key deployment records", "切换到公钥部署记录");
+    ts_help_line(lang, "--id id", "Deployment record ID", "部署记录 ID");
+    ts_help_line(lang, "-r, --remove", "Remove one fingerprint or deployment record", "移除一条指纹或部署记录");
+    ts_help_line(lang, "--clear", "Clear the selected list with --yes", "配合 --yes 清空当前列表");
+    ts_help_line(lang, "-y, --yes", "Confirm clearing the list", "确认清空列表");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, NULL, "Verify new fingerprints on the Security page.", "请在安全页核对新指纹。");
+    ts_help_line(lang, NULL, "Deleting a record leaves the remote key in place. Revoke it with ssh --revoke.",
+                 "删除部署记录不会撤销远端公钥，撤销请用 ssh --revoke。");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  hosts --info --host host --port 22\n"
+        "  hosts --deployed");
+}
 
 esp_err_t ts_cmd_hosts_register(void)
 {

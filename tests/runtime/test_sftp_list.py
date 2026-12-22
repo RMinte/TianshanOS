@@ -23,6 +23,7 @@ static void ts_sftp_dir_close(ts_sftp_dir_t d){assert(d==(void*)3&&dirs==1);--di
 void ts_api_result_ok(ts_api_result_t *r,cJSON *d){r->code=TS_API_OK;r->data=d;}
 void ts_api_result_error(ts_api_result_t *r,ts_api_result_code_t c,const char *m){r->code=c;r->message=(char*)m;}
 '''
+code+=body('components/ts_api/src/ts_api_sftp.c','sftp_connect_error')
 code+=body('components/ts_api/src/ts_api_sftp.c','api_sftp_ls')
 code+=r'''
 void ts_api_result_init(ts_api_result_t *r){memset(r,0,sizeof(*r));}
@@ -40,6 +41,9 @@ code+=body(cli,'transfer_credentials')+body(cli,'do_sftp_ls_auth')+body(cli,'do_
 code+=r'''
 int main(void){
  cJSON_Hooks hooks={json_alloc,json_free};cJSON_InitHooks(&hooks);
+ ts_api_result_t err={0};
+ assert(sftp_connect_error(&err,ESP_ERR_INVALID_ARG)==ESP_ERR_INVALID_ARG && err.code==TS_API_ERR_INVALID_ARG);
+ assert(sftp_connect_error(&err,ESP_FAIL)==ESP_FAIL && err.code==TS_API_ERR_CONNECTION);
  int counts[]={0,3,0,2,3};int errors[]={ESP_ERR_NOT_FOUND,ESP_ERR_NOT_FOUND,ESP_FAIL,ESP_FAIL,ESP_ERR_NOT_FOUND};
  for(unsigned i=0;i<5;i++){
   entries=counts[i];stop_error=errors[i];cJSON *params=cJSON_Parse("{\"path\":\"/fixture\"}");ts_api_result_t r={0};
@@ -72,6 +76,7 @@ struct ts_ssh_session_s {ts_ssh_config_t config;};
 struct ts_sftp_session_s {int unused;};
 static _Thread_local unsigned failure,request_id,key_len,freed,created,destroyed,disconnected,closed;
 static _Thread_local char *owned;
+static _Thread_local unsigned timeout_sec;
 static _Thread_local bool concurrent;
 static pthread_mutex_t gate=PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed=PTHREAD_COND_INITIALIZER;
@@ -82,6 +87,7 @@ esp_err_t ts_keystore_load_private_key(const char *id,char **data,size_t *len){
     *data=owned=strdup(id);*len=key_len=strlen(id)+1;return ESP_OK;
 }
 esp_err_t ts_ssh_session_create(const ts_ssh_config_t *config,ts_ssh_session_t *session){
+    assert(config->timeout_ms==(timeout_sec ? timeout_sec*1000U : 10000U));
     if(failure==2)return ESP_FAIL;
     *session=malloc(sizeof(**session));(*session)->config=*config;created++;return ESP_OK;
 }
@@ -112,6 +118,7 @@ static void run_request(unsigned auth){
     freed=created=destroyed=disconnected=closed=0;assert(!owned);
     cJSON *p=cJSON_CreateObject();cJSON_AddStringToObject(p,"host",request_id?"host-b":"host-a");cJSON_AddStringToObject(p,"user","user");
     cJSON_AddStringToObject(p,auth==0?"keyid":auth==1?"password":"keypath",auth==0?key_name():auth==1?"password":"/key.pem");
+    if(timeout_sec)cJSON_AddNumberToObject(p,"timeout",timeout_sec);
     ts_ssh_session_t ssh=NULL;ts_sftp_session_t sftp=NULL;esp_err_t ret=connect_sftp(p,&ssh,&sftp);
     assert(ret==(failure?ESP_FAIL:ESP_OK));assert(!owned&&freed==(auth==0&&failure!=1));
     if(!failure)close_sftp(ssh,sftp);
@@ -123,6 +130,20 @@ static void *worker(void *arg){request_id=(unsigned)(uintptr_t)arg;concurrent=tr
 int main(void){
     for(failure=0;failure<=4;failure++)run_request(0);
     failure=0;run_request(1);run_request(2);
+    unsigned seconds[]={1,25,4294967};
+    for(size_t i=0;i<sizeof(seconds)/sizeof(*seconds);++i){
+        timeout_sec=seconds[i];run_request(0);run_request(1);run_request(2);
+    }
+    timeout_sec=0;
+    const char *bad[]={"-1","0","0.5","4294968","1e30","true","null","\"25\""};
+    for(size_t i=0;i<sizeof(bad)/sizeof(*bad);++i){
+        cJSON *p=cJSON_Parse("{\"host\":\"host-a\",\"user\":\"user\",\"keyid\":\"first-key\"}");
+        assert(cJSON_AddItemToObject(p,"timeout",cJSON_Parse(bad[i])));
+        ts_ssh_session_t ssh=NULL;ts_sftp_session_t ftp=NULL;created=freed=0;
+        assert(connect_sftp(p,&ssh,&ftp)==ESP_ERR_INVALID_ARG);
+        assert(!ssh&&!ftp&&!created&&!freed&&!owned);cJSON_Delete(p);
+    }
+    puts("PASS SFTP timeout: default, seconds to ms, credential variants and invalid inputs before key load");
     pthread_t first,second;assert(!pthread_create(&first,NULL,worker,(void*)0));
     pthread_mutex_lock(&gate);while(!first_authenticating)pthread_cond_wait(&changed,&gate);pthread_mutex_unlock(&gate);
     assert(!pthread_create(&second,NULL,worker,(void*)1));assert(!pthread_join(first,NULL)&&!pthread_join(second,NULL));

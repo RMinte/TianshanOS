@@ -12,6 +12,7 @@
 
 #include "ts_cmd_all.h"
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_nat.h"
 #include "ts_net_manager.h"
 #include "ts_api.h"
@@ -198,23 +199,7 @@ static int cmd_nat_handler(int argc, char **argv)
     
     /* 帮助 */
     if (s_args.help->count > 0) {
-        ts_console_printf("Usage: nat [options]\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  --status        Show NAT gateway status\n");
-        ts_console_printf("  --enable        Enable NAT gateway (WiFi -> ETH)\n");
-        ts_console_printf("  --disable       Disable NAT gateway\n");
-        ts_console_printf("  --save          Save configuration to NVS\n");
-        ts_console_printf("  --json, -j      JSON output format\n");
-        ts_console_printf("  --help, -h      Show this help\n");
-        ts_console_printf("\n");
-        ts_console_printf("NAT gateway allows ETH devices (e.g. Jetson AGX) to access\n");
-        ts_console_printf("the internet through ESP32's WiFi connection.\n");
-        ts_console_printf("\n");
-        ts_console_printf("Example:\n");
-        ts_console_printf("  1. Connect WiFi: wifi --connect --ssid MyWiFi --pass secret\n");
-        ts_console_printf("  2. Enable NAT:   nat --enable\n");
-        ts_console_printf("  3. On Jetson:    Set gateway to ESP32's ETH IP (10.10.99.97)\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors > 0) {
@@ -244,6 +229,20 @@ static int cmd_nat_handler(int argc, char **argv)
 /* ============================================================================
  * 命令注册
  * ========================================================================== */
+
+void ts_cmd_nat_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "nat [options]");
+    ts_help_line(lang, NULL, "Share the Wi-Fi connection with Ethernet clients.", "让以太网设备共享无线网络连接。");
+    ts_help_line(lang, "-s, --status", "Show gateway status", "查看网关状态");
+    ts_help_line(lang, "--enable / --disable", "Enable or disable the NAT gateway", "启用或停用 NAT 网关");
+    ts_help_line(lang, "--save", "Save gateway settings", "保存网关配置");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  nat --status\n"
+        "  nat --enable");
+}
 
 void ts_cmd_nat_register(void)
 {

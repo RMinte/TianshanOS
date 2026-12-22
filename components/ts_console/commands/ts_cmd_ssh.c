@@ -18,6 +18,7 @@
 #include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_cmd_remote.h"
 #include "mbedtls/platform_util.h"
 #include <stdlib.h>
@@ -114,46 +115,6 @@ static void config_ssh_auth(ts_ssh_config_t *config, const ssh_auth_info_t *auth
         /* 密码认证 */
         config->auth_method = TS_SSH_AUTH_PASSWORD;
         config->auth.password = auth->password;
-    }
-}
-
-/*===========================================================================*/
-/*                          流式输出回调                                      */
-/*===========================================================================*/
-
-/** 用于传递给回调的上下文 */
-typedef struct {
-    ts_ssh_session_t session;
-    bool verbose;
-} stream_context_t;
-
-/**
- * @brief Stream output callback for SSH
- * @note Reserved for real-time streaming output feature
- */
-__attribute__((unused))
-static void stream_output_callback(const char *data, size_t len, bool is_stderr, void *user_data)
-{
-    stream_context_t *ctx = (stream_context_t *)user_data;
-    
-    /* 检查中断请求 */
-    if (ts_console_interrupted()) {
-        ts_ssh_abort(ctx->session);
-        return;
-    }
-    
-    /* 打印输出 */
-    if (is_stderr && ctx->verbose) {
-        ts_console_printf("\033[31m");  /* 红色表示 stderr */
-    }
-    
-    /* 直接输出数据 */
-    for (size_t i = 0; i < len; i++) {
-        ts_console_printf("%c", data[i]);
-    }
-    
-    if (is_stderr && ctx->verbose) {
-        ts_console_printf("\033[0m");   /* 重置颜色 */
     }
 }
 
@@ -267,47 +228,6 @@ static esp_err_t verify_host_key(ts_ssh_session_t session, bool verbose)
 static esp_err_t cli_verify_before_auth(ts_ssh_session_t session, void *unused)
 {
     return verify_host_key(session, false);
-}
-
-
-/*===========================================================================*/
-/*                          Ctrl+C 检测任务                                   */
-/*===========================================================================*/
-
-typedef struct {
-    ts_ssh_session_t session;
-    volatile bool running;
-} interrupt_monitor_t;
-
-/**
- * @brief Task to monitor Ctrl+C interrupts during SSH sessions
- * @note Reserved for async interrupt handling feature
- */
-__attribute__((unused))
-static void interrupt_monitor_task(void *arg)
-{
-    interrupt_monitor_t *mon = (interrupt_monitor_t *)arg;
-    
-    while (mon->running) {
-        /* 非阻塞检查 UART 输入 */
-        uint8_t ch;
-        int len = uart_read_bytes(CONFIG_ESP_CONSOLE_UART_NUM, &ch, 1, pdMS_TO_TICKS(50));
-        if (len > 0) {
-            if (ch == 0x03) {  /* Ctrl+C = ASCII 0x03 */
-                ts_console_printf("\n^C\n");
-                ts_console_request_interrupt();
-                ts_ssh_abort(mon->session);
-                break;
-            } else if (ch == 0x1C) {  /* Ctrl+\ = ASCII 0x1C (SIGQUIT) */
-                ts_console_printf("\n^\\\n");
-                ts_console_request_interrupt();
-                ts_ssh_abort(mon->session);
-                break;
-            }
-        }
-    }
-    
-    vTaskDelete(NULL);
 }
 
 /*===========================================================================*/
@@ -1672,50 +1592,7 @@ static int ssh_run(int argc, char **argv, char *secret)
 
     /* 显示帮助 */
     if (s_ssh_args.help->count > 0) {
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_USAGE));
-        ts_console_printf("%s\n\n", TS_STR(TS_STR_SSH_HELP_DESC));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_CONN_OPTS));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_HOST));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_PORT));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_USER));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_PASSWORD));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_KEY));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_KEYID));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EXEC));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_SHELL));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_FORWARD));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_TEST));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_TIMEOUT));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_VERBOSE));
-        ts_console_printf("\n%s\n", TS_STR(TS_STR_SSH_HELP_KEY_MGMT));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_KEYGEN));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_COPYID));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_REVOKE));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_TYPE));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_OUTPUT));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_COMMENT));
-        ts_console_printf("\n%s\n", TS_STR(TS_STR_SSH_HELP_GENERAL));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_HELP_OPT));
-        ts_console_printf("\n%s\n", TS_STR(TS_STR_SSH_HELP_EXAMPLES));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_KEYGEN));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_KEYGEN_CMD));
-        ts_console_printf("  \n");
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_STORED));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_KEY_LIST));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_KEY_GEN));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_SSH));
-        ts_console_printf("  \n");
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_COPYID));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_COPYID_CMD));
-        ts_console_printf("  \n");
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_REVOKE));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_REVOKE_CMD));
-        ts_console_printf("  \n");
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_FILE));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_EX_FILE_CMD));
-        ts_console_printf("\n%s\n", TS_STR(TS_STR_SSH_HELP_NOTE));
-        ts_console_printf("%s\n", TS_STR(TS_STR_SSH_HELP_NOTE_HOSTS));
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     /* 参数错误检查 */
@@ -1919,11 +1796,7 @@ static int ssh_cmd_handler(int argc, char **argv)
     if (argc < 1 || argc >= TS_CONSOLE_MAX_ARGS) return 1;
     const bool tool = strcmp(argv[0], "ssh") != 0;
     if (tool && (argc == 1 || remote_help_only(argc, argv))) {
-        ts_console_printf("%s\n", !strcmp(argv[0], "ssh-keygen")
-            ? "ssh-keygen [-t rsa|rsa2048|rsa4096|ecdsa|ec256|ec384] -f path [-C comment]"
-            : "ssh-copy-id [-i keyid|/path] [-p port] [--password password] user@host\n"
-              "  Without -i, use the stored public key named default.");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     if (ts_maintenance_locked() && !remote_help_only(argc, argv)) {
         ts_console_printf("Maintenance locked\n");
@@ -1945,11 +1818,68 @@ static int ssh_cmd_handler(int argc, char **argv)
     return rc;
 }
 
+void ts_cmd_ssh_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "ssh [-p port] [-i keyid|/path] [-l user] [-v] [user@]host [command...]");
+    ts_help_line(lang, NULL, "Open a shell or run a command. Verify the host fingerprint first.", "打开交互终端或执行命令。请先核对主机指纹。");
+    ts_help_line(lang, NULL, "Supply the login with user@host or -l user. Use hosts to inspect fingerprints.",
+                 "用 user@host 或 -l user 指定用户名，用 hosts 查看指纹。");
+    ts_help_line(lang, "-p port", "SSH port (1–65535, default 22)", "SSH 端口（1–65535，默认 22）");
+    ts_help_line(lang, "-i keyid|/path", "Stored key ID or absolute private key path", "密钥库 ID 或私钥绝对路径");
+    ts_help_line(lang, "-l user", "Login name when the target is just a host", "只指定主机时使用的登录名");
+    ts_help_line(lang, "-L local:host:port", "Forward a local port to the remote endpoint", "将本地端口转发到远端地址");
+    ts_help_line(lang, "-v, --verbose", "Show connection details", "显示连接详情");
+    ts_help_line(lang, "--timeout sec", "Connection timeout in seconds (default 10)", "连接超时秒数（默认 10）");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  ssh -i agx user@host\n"
+        "  ssh -p 22 -i /sdcard/id_rsa user@host \"uname -a\"\n"
+        "  ssh -L 8080:localhost:80 -i agx user@host");
+    ts_help_line(lang, NULL, "Legacy options", "兼容旧写法");
+    ts_help_line(lang, "--host host --user name", "Remote host and login name", "远端主机和登录名");
+    ts_help_line(lang, "--port n / --password pwd", "Port or password for authentication", "端口或认证密码");
+    ts_help_line(lang, "--key path / --keyid id", "Private key file or stored key", "私钥文件或密钥库 ID");
+    ts_help_line(lang, "--shell / --exec cmd", "Open a shell or execute a command", "打开终端或执行命令");
+    ts_help_line(lang, "--forward Llocal:host:port", "Forward a local port", "转发本地端口");
+    ts_help_line(lang, "--test", "Test the connection", "测试连接");
+    ts_help_line(lang, "--keygen", "Generate a key pair (see ssh-keygen)", "生成密钥对，参见 ssh-keygen");
+    ts_help_line(lang, "--type type --output path", "Key type and private key file", "密钥类型及私钥文件");
+    ts_help_line(lang, "--comment text", "Public key comment", "公钥注释");
+    ts_help_line(lang, "--copyid / --revoke", "Install or remove the public key", "部署或撤销公钥");
+    ts_help_examples(lang,
+        "  ssh --host host --user user --keyid agx --shell\n"
+        "  ssh --host host --user user --keyid agx --exec uptime");
+}
+
+void ts_cmd_ssh_keygen_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "ssh-keygen [-t type] -f path [-C comment]");
+    ts_help_line(lang, "-f path", "Write the private key here and the public key to path.pub", "私钥写入此路径，公钥写入同名 .pub 文件");
+    ts_help_line(lang, "-t type", "Key type (default rsa2048)", "密钥类型（默认 rsa2048）");
+    ts_help_line(lang, NULL, "Types: rsa, rsa2048, rsa4096, ecdsa, ec256, ec384", "可选类型为 rsa、rsa2048、rsa4096、ecdsa、ec256、ec384");
+    ts_help_line(lang, "-C comment", "Public key comment", "公钥注释");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  ssh-keygen -t ec256 -f /sdcard/id_ec -C \"device key\"");
+}
+
+void ts_cmd_ssh_copy_id_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "ssh-copy-id [-i keyid|/path] [-p port] [--password pwd] user@host");
+    ts_help_line(lang, NULL, "Install your public key on a remote account.", "将公钥部署到远端账户。");
+    ts_help_line(lang, "-i keyid|/path", "Stored key ID or key file. Defaults to the key named default.", "密钥库 ID 或密钥文件，省略时使用名为 default 的密钥");
+    ts_help_line(lang, "-p port", "SSH port (default 22)", "SSH 端口（默认 22）");
+    ts_help_line(lang, "--password pwd", "Account password. UART can prompt without echo.", "账户密码。串口可在提示后盲打。");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  ssh-copy-id -i agx user@host");
+}
+
 esp_err_t ts_cmd_ssh_tools_register(void)
 {
     const ts_console_cmd_t tools[] = {
-        {.command="ssh-keygen", .help="Generate SSH keys", .category=TS_CMD_CAT_NETWORK, .func=ssh_cmd_handler},
-        {.command="ssh-copy-id", .help="Deploy a public key", .category=TS_CMD_CAT_NETWORK, .func=ssh_cmd_handler}
+        {.command="ssh-keygen", .help="Generate SSH keys", .func=ssh_cmd_handler},
+        {.command="ssh-copy-id", .help="Deploy a public key", .func=ssh_cmd_handler}
     };
     return ts_console_register_cmds(tools, sizeof(tools)/sizeof(tools[0]));
 }

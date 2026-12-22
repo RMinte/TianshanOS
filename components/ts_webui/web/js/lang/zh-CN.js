@@ -2478,7 +2478,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         outputIncomplete: '部分终端输出未能显示完整；执行结果与日志完整性分别确认。',
         connectionBusy: '设备连接已满，现有会话将保持。正在等待空位后重试。',
         reconnectWait: '{seconds} 秒后尝试重新连接…',
-        reconnectIn: '5秒后尝试重新连接...',
         reconnecting: '正在重新连接...',
         connectionError: '连接错误',
         notConnected: '未连接到设备',
@@ -2505,21 +2504,16 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         voltageNormal: '✓ 电压状态正常: {voltage}V',
         stateChanged: '状态变更: {state} | 电压: {voltage}V',
         powerEvent: '[电源] {event}: 状态={state}, 电压={voltage}V',
-        pageTitle: 'Web 终端',
         errorLabel: '错误',
         unknownError: '未知错误',
         sessionClosed: '会话已关闭，请重新连接',
-        sessionRestored: '会话已恢复，请重试',
-        terminalHint: '提示: 输入 <code>help</code> 查看命令 | <code>Ctrl+C</code> 中断 | <code>Ctrl+L</code> 清屏 | <code>↑↓</code> 历史',
         systemLogTitle: '系统日志',
         systemLogsButton: '系统日志',
-        levelLabel: '级别',
         levelAll: '全部',
         clearScreen: '清屏',
         disconnect: '断开',
         autoScroll: '自动滚动',
-        waitingLogs: '等待日志...',
-        noLogs: '暂无日志'
+        waitingLogs: '等待日志...'
     },
 
     // 内存页面

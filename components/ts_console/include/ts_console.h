@@ -39,7 +39,6 @@ extern "C" {
 #define TS_CONSOLE_MAX_ARGS             16
 #define TS_CONSOLE_MAX_PROMPT_LENGTH    32
 #define TS_CONSOLE_MAX_CMD_NAME         32
-#define TS_CONSOLE_MAX_HELP_TEXT        256
 
 /*===========================================================================*/
 /*                              Types                                         */
@@ -54,23 +53,6 @@ typedef enum {
     TS_CONSOLE_OUTPUT_TELNET,       /**< Telnet output */
     TS_CONSOLE_OUTPUT_MAX
 } ts_console_output_t;
-
-/**
- * @brief Command category for grouping
- */
-typedef enum {
-    TS_CMD_CAT_SYSTEM = 0,          /**< System commands */
-    TS_CMD_CAT_CONFIG,              /**< Configuration commands */
-    TS_CMD_CAT_HAL,                 /**< Hardware commands */
-    TS_CMD_CAT_LED,                 /**< LED commands */
-    TS_CMD_CAT_FAN,                 /**< Fan commands */
-    TS_CMD_CAT_POWER,               /**< Power commands */
-    TS_CMD_CAT_NETWORK,             /**< Network commands */
-    TS_CMD_CAT_DEVICE,              /**< Device control commands */
-    TS_CMD_CAT_DEBUG,               /**< Debug commands */
-    TS_CMD_CAT_USER,                /**< User-defined commands */
-    TS_CMD_CAT_MAX
-} ts_cmd_category_t;
 
 /**
  * @brief Command execution result
@@ -95,13 +77,12 @@ typedef struct {
 } ts_console_config_t;
 
 /**
- * @brief Extended command registration structure
+ * @brief Command descriptor forwarded to ESP-IDF
  */
 typedef struct {
     const char *command;             /**< Command name */
     const char *help;                /**< Help text */
     const char *hint;                /**< Hint for argument completion */
-    ts_cmd_category_t category;      /**< Command category */
     esp_console_cmd_func_t func;     /**< Command function */
     void *argtable;                  /**< Argument table (optional) */
 } ts_console_cmd_t;
@@ -178,7 +159,7 @@ bool ts_console_is_initialized(void);
 /*===========================================================================*/
 
 /**
- * @brief Register a command with extended information
+ * @brief Register a command with the ESP-IDF console
  * 
  * @param cmd Command registration structure
  * @return ESP_OK on success
@@ -195,21 +176,6 @@ esp_err_t ts_console_register_cmd(const ts_console_cmd_t *cmd);
 esp_err_t ts_console_register_cmds(const ts_console_cmd_t *cmds, size_t count);
 
 /**
- * @brief Unregister a command
- * 
- * @param cmd_name Command name
- * @return ESP_OK on success
- */
-esp_err_t ts_console_unregister_cmd(const char *cmd_name);
-
-/**
- * @brief Get command count
- * 
- * @return Number of registered commands
- */
-size_t ts_console_get_cmd_count(void);
-
-/**
  * @brief Get raw command line string
  * 
  * Returns the original command line before parsing.
@@ -218,17 +184,6 @@ size_t ts_console_get_cmd_count(void);
  * @return Pointer to raw command line (valid only during command execution)
  */
 const char *ts_console_get_raw_cmdline(void);
-
-/**
- * @brief Get commands by category
- * 
- * @param category Command category
- * @param cmds Array to store command names (can be NULL for count only)
- * @param max_cmds Maximum commands to retrieve
- * @return Number of commands in category
- */
-size_t ts_console_get_cmds_by_category(ts_cmd_category_t category, 
-                                        const char **cmds, size_t max_cmds);
 
 /*===========================================================================*/
 /*                           Command Execution                                */
@@ -243,6 +198,12 @@ size_t ts_console_get_cmds_by_category(ts_cmd_category_t category,
  */
 esp_err_t ts_console_exec(const char *cmdline, ts_cmd_result_t *result);
 
+typedef enum {
+    TS_CONSOLE_LANG_DEFAULT = 0,  // UART and clients without an explicit preference
+    TS_CONSOLE_LANG_EN,
+    TS_CONSOLE_LANG_ZH_CN,
+} ts_console_lang_t;
+
 /* Borrowed only for the duration of exec_with_context; callbacks belong to the
  * executing task, never to an unrelated UART/API producer. */
 typedef struct {
@@ -250,6 +211,7 @@ typedef struct {
     bool (*cancelled)(void *);
     ts_console_output_cb_t output;
     void *user_data;
+    ts_console_lang_t lang;
 } ts_console_exec_context_t;
 esp_err_t ts_console_exec_with_context(const char *cmdline, ts_cmd_result_t *result,
                                      const ts_console_exec_context_t *context);
@@ -409,21 +371,6 @@ void ts_console_clear_interrupt(void);
  */
 void ts_console_request_interrupt(void);
 
-/**
- * @brief Start monitoring for Ctrl+C during command execution
- * 
- * This starts a background check for Ctrl+C input.
- * Call before executing long-running commands.
- */
-void ts_console_begin_interruptible(void);
-
-/**
- * @brief Stop monitoring for Ctrl+C
- * 
- * Call after command execution completes.
- */
-void ts_console_end_interruptible(void);
-
 /*===========================================================================*/
 /*                          Built-in Commands                                 */
 /*===========================================================================*/
@@ -434,14 +381,6 @@ void ts_console_end_interruptible(void);
  * @return ESP_OK on success
  */
 esp_err_t ts_console_register_builtin_cmds(void);
-
-/**
- * @brief Get category name
- * 
- * @param category Category enum
- * @return Category name string
- */
-const char *ts_console_category_name(ts_cmd_category_t category);
 
 /*===========================================================================*/
 /*                          Command Modules                                   */

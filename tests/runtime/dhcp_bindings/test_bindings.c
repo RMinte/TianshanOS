@@ -355,6 +355,7 @@ struct arg_end {int count;};
 static int arg_parse(int argc,char **argv,void *table){return 0;}
 static void arg_print_errors(FILE *f,struct arg_end *end,const char *command){}
 #include "console_args.inc"
+static int ts_console_print_help(const char *name) { assert(0 && "unexpected help"); return 1; }
 #include "console_command.inc"
 static void cli_defaults(void) {
     static struct arg_lit flags[19];memset(flags,0,sizeof(flags));
