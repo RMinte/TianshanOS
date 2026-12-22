@@ -77,7 +77,7 @@ static void config_api_cases(void)
     template_execution_ret=ESP_OK;template_outcome=(ts_action_result_t){.status=TS_ACTION_STATUS_SUCCESS};
     cJSON_Delete(template_params);
     filter_api_roundtrip();
-    cJSON *params=api_params("{\"id\":\"cmd\",\"host_id\":\"host\",\"name\":\"Edited\",\"command\":\"run\",\"serviceMode\":true,\"nohup\":true,\"readyPattern\":\"ready\",\"readyInterval\":7000,\"varName\":\"reply\"}");
+    cJSON *params=api_params("{\"id\":\"cmd\",\"host_id\":\"host\",\"name\":\"Edited\",\"command\":\"run\",\"serviceMode\":true,\"nohup\":true,\"readyPattern\":\"ready\",\"readyTimeout\":65,\"readyInterval\":1500,\"timeout\":80,\"varName\":\"reply\"}");
     char stale[33];strcpy(stale,status().active_version);
     assert(api_ssh_commands_update(params,&result)==ESP_OK&&result.code==TS_API_OK&&cJSON_IsTrue(cJSON_GetObjectItem(result.data,"saved")));
     free_api(&result);
@@ -85,7 +85,7 @@ static void config_api_cases(void)
     assert(cJSON_IsFalse(cJSON_GetObjectItem(result.data,"saved")));free_api(&result);cJSON_Delete(params);
     params=api_params("{\"id\":\"cmd\"}");
     assert(api_ssh_commands_get(params,&result)==ESP_OK&&result.code==TS_API_OK);
-    assert(cJSON_IsTrue(cJSON_GetObjectItem(result.data,"serviceMode"))&&cJSON_GetObjectItem(result.data,"readyInterval")->valueint==7000);
+    assert(cJSON_IsTrue(cJSON_GetObjectItem(result.data,"serviceMode"))&&cJSON_GetObjectItem(result.data,"readyInterval")->valueint==1500);
     assert(!strcmp(cJSON_GetObjectItem(result.data,"varName")->valuestring,"reply"));free_api(&result);cJSON_Delete(params);
 
     /* The old service rule has neither UI flag in storage. Both are resolved by the document reader. */
@@ -108,6 +108,9 @@ static void config_api_cases(void)
     mode_reboot();
     assert(ts_auto_config_open(TS_AUTO_CONFIG_SD,NULL)==ESP_OK);
     assert(strcmp(status().active_version,model.config_version) && ts_rule_service_owner(&model));
+    ts_ssh_command_config_t saved;
+    assert(ts_ssh_commands_config_get("cmd",&saved)==ESP_OK);
+    assert(saved.timeout_sec==80 && saved.ready_timeout_sec==65 && saved.ready_check_interval_ms==1500);
     strcpy(model.rule,"manual");assert(!ts_rule_service_owner(&model));
     strcpy(model.rule,"auto");model.command_object_id[0]=0;assert(!ts_rule_service_owner(&model));
     params=api_params("{\"id\":\"auto\"}");

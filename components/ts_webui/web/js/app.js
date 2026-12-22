@@ -7,7 +7,10 @@ async function ruleWriteWithRevision(method, id) {
     const view = configurationList('rules');
     const rule = view?.items.find(item => item.id === id);
     if (!rule) throw pageFailure('configuration_version_required');
-    return api.call(method, {id, expected_revision: rule.revision ?? 0, active_version: view.version});
+    const params = {id, active_version: view.version};
+    // Unlike update, enable/disable rejects any expected revision on an unversioned row.
+    if (typeof rule.revision === 'number') params.expected_revision = rule.revision;
+    return api.call(method, params);
 }
 /**
  * TianshanOS Web App - Main Application
@@ -7468,19 +7471,20 @@ async function refreshQuickActions(initial = false) {
             if (manualRules.length > 0) {
                 const cardsHtml = [];
                 for (const rule of manualRules) {
+                    const enabled = rule.enabled !== false;
                     const cardOnClick = configurationHandler('triggerQuickAction', rule.id);
                     const cleanName = (rule.name || rule.id).replace(/^[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1F1E0}-\u{1F1FF}\u200D]+\s*/gu, '').trim();
                     cardsHtml.push(`
                         <div class="quick-action-card"
                              id="quick-action-${escapeHtml(rule.id)}"
                              data-rule-id="${escapeHtml(rule.id)}"
-                             data-allowed="${rule.enabled && rule.allow_manual_trigger && !rule.reference_unresolved && rule.runtime_active !== false}"
-                             data-block="${!rule.enabled ? 'rule_disabled' : !rule.allow_manual_trigger ? 'manual_not_allowed' : rule.reference_unresolved ? 'reference_unresolved' : rule.runtime_active === false ? 'rule_not_active' : ''}"
+                             data-allowed="${enabled && rule.allow_manual_trigger && !rule.reference_unresolved && rule.runtime_active !== false}"
+                             data-block="${!enabled ? 'rule_disabled' : !rule.allow_manual_trigger ? 'manual_not_allowed' : rule.reference_unresolved ? 'reference_unresolved' : rule.runtime_active === false ? 'rule_not_active' : ''}"
                              aria-disabled="${rule.runtime_active === false}"
                              onclick="${cardOnClick}" 
                              title="${escapeHtml(cleanName)}">
                             <div class="quick-action-head">${ruleBadge(rule)}<div class="quick-action-name">${escapeHtml(cleanName)}</div>${rule.ssh_commands?.length ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify(rule.ssh_commands))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : ''}</div>
-                            <div class="quick-action-foot"><small>${runtimeText(!rule.enabled ? 'disabled' : rule.manual_trigger ? 'manual' : 'automatic')}${rule.reference_unresolved ? ' · ' + runtimeText('referenceUnresolved') : ''}</small></div>
+                            <div class="quick-action-foot"><small>${runtimeText(!enabled ? 'disabled' : rule.manual_trigger ? 'manual' : 'automatic')}${rule.reference_unresolved ? ' · ' + runtimeText('referenceUnresolved') : ''}</small></div>
                             <p class="t-note" data-rule-start-status="${escapeHtml(rule.id)}" aria-live="polite" style="margin:12px 0;line-height:1.5" ${rule.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(rule.automatic_start))}</p>
                             <div class="acts quick-action-controls" onclick="event.stopPropagation()">
                                 ${rule.ssh_commands?.length ? `<span class="btn-group sm" title="">
@@ -13042,7 +13046,7 @@ async function loadSshCommands() {
                 const group = cmd.orphan ? '__orphan__' : cmd.host_id;
                 (sshCommands[group] ||= []).push({
                     ...cmd, originalHostId:cmd.host_id, runtimeInstance:cmd.runtime_instance || '',
-                    enabled:cmd.enabled !== false, icon:cmd.icon || 'ri-rocket-line',
+                    enabled:cmd.enabled !== false,
                     expectPattern:cmd.expect_pattern ?? cmd.expectPattern,
                     failPattern:cmd.fail_pattern ?? cmd.failPattern,
                     extractPattern:cmd.extract_pattern ?? cmd.extractPattern,
@@ -13051,8 +13055,8 @@ async function loadSshCommands() {
                     serviceMode:cmd.service_mode ?? cmd.serviceMode,
                     readyPattern:cmd.ready_pattern ?? cmd.readyPattern,
                     serviceFailPattern:cmd.service_fail_pattern ?? cmd.serviceFailPattern,
-                    readyTimeout:cmd.ready_timeout_sec ?? cmd.readyTimeout ?? 120,
-                    readyInterval:cmd.ready_check_interval_ms ?? cmd.readyInterval ?? 5000
+                    readyTimeout:cmd.ready_timeout_sec ?? cmd.readyTimeout,
+                    readyInterval:cmd.ready_check_interval_ms ?? cmd.readyInterval
                 });
             }
         } else throw new ApiOperationError(result, 'ssh.commands.list');
@@ -13062,40 +13066,6 @@ async function loadSshCommands() {
         automationLists.delete('commands');
         reportFailure({error:e,endpoint:'ssh.commands.list',write:false});
     }
-}
-
-async function saveSshCommandToBackend(hostId, cmdData, cmdId) {
-    // IDs belong to the draft, including retries.
-    const params = {
-        id: cmdId,
-        host_id: hostId,
-        name: cmdData.name,
-        command: cmdData.command,
-        ...(cmdData.desc && { desc: cmdData.desc }),
-        ...(cmdData.icon && { icon: cmdData.icon }),
-        enabled: cmdData.enabled,
-        nohup: !!cmdData.nohup,  // 始终发送，确保能取消勾选
-        ...(cmdData.expectPattern && { expectPattern: cmdData.expectPattern }),
-        ...(cmdData.failPattern && { failPattern: cmdData.failPattern }),
-        ...(cmdData.extractPattern && { extractPattern: cmdData.extractPattern }),
-        ...(cmdData.varName && { varName: cmdData.varName }),
-        ...(cmdData.timeout && { timeout: cmdData.timeout }),
-        ...(cmdData.stopOnMatch !== undefined && { stopOnMatch: cmdData.stopOnMatch }),
-        // 服务模式字段（仅在 nohup 时有效）
-        serviceMode: !!cmdData.serviceMode,
-        ...(cmdData.readyPattern && { readyPattern: cmdData.readyPattern }),
-        ...(cmdData.serviceFailPattern && { serviceFailPattern: cmdData.serviceFailPattern }),
-        ...(cmdData.readyTimeout && { ready_timeout_sec: cmdData.readyTimeout }),
-        ...(cmdData.readyInterval && { ready_check_interval_ms: cmdData.readyInterval })
-    };
-    
-    const endpoint = document.getElementById('command-modal')._configuration.editing ? 'ssh.commands.update' : 'ssh.commands.add';
-    const result = await configurationEditorSave('command-modal', endpoint, params);
-    if (!result) return null;
-    if (result && result.code === 0 && result.data && result.data.id) {
-        return result.data.id;
-    }
-    throw new ApiOperationError(result, endpoint);
 }
 
 function renderQuickActionNotice(container, state, reason) {
@@ -13230,8 +13200,8 @@ async function loadCommandsPage() {
                     ${grp(
                         row(t('ssh.readyMatch'), inp('cmd-ready-pattern', 200, t('ssh.readyMatchPh'), 'mono'), '', t('ssh.readyPatternHint')) +
                         row(t('sshPage.failMatch'), inp('cmd-service-fail-pattern', 200, t('ssh.failMatchPh'), 'mono'), '', t('ssh.serviceFailPatternHint')) +
-                        row(t('ssh.readyTimeoutSec'), inp('cmd-ready-timeout', 80, '', '', 'type="number" value="120" min="10" max="600" step="10"'), '', t('ssh.readyTimeoutHint')) +
-                        row(t('ssh.pollIntervalMs'), inp('cmd-ready-interval', 80, '', '', 'type="number" value="5000" min="1000" max="30000" step="1000"'), '', t('ssh.readyIntervalHint')))}
+                        row(t('ssh.readyTimeoutSec'), inp('cmd-ready-timeout', 80, '', '', 'type="number" value="120" min="0" max="65535"'), '', t('ssh.readyTimeoutHint')) +
+                        row(t('ssh.pollIntervalMs'), inp('cmd-ready-interval', 80, '', '', 'type="number" value="5000" min="0" max="65535"'), '', t('ssh.readyIntervalHint')))}
                 </div>
                 <details class="sc-extra advanced-options"><summary>${t('ssh.outputMatchTitle')}</summary>
                 ${grp(
@@ -13242,7 +13212,7 @@ async function loadCommandsPage() {
                         row(t('ssh.extractRegex'), inp('cmd-extract-pattern', 200, t('ssh.cmdExtractPatternPlaceholder'), 'mono'), '', t('ssh.extractPatternHint')) +
                         row(t('ssh.stopOnHit'), swc('cmd-stop-on-match', false, 'onchange="updateTimeoutState()"'), '', t('ssh.stopOnMatchHint')) +
                     `</div>` +
-                    `<div class="row" id="cmd-timeout-group"><div class="rl">${t('ssh.timeoutSec')}</div><div class="rc">${inp('cmd-timeout', 80, '', '', 'type="number" value="30" min="5" max="300" step="5"')}</div></div>`)}
+                    `<div class="row" id="cmd-timeout-group"><div class="rl">${t('ssh.timeoutSec')}</div><div class="rc">${inp('cmd-timeout', 80, '', '', 'type="number" value="30" min="0" max="65535"')}</div></div>`)}
                 <div class="t-note" id="cmd-var-name-hint" style="margin:6px 4px 0">${t('ssh.varNameHint')}</div>
                 <small id="cmd-timeout-hint" class="t-note"></small>
                 </details></section></div>
@@ -13565,7 +13535,7 @@ function showAddCommandModal() {
     document.querySelector('.icon-btn')?.classList.add('selected');
     
     document.getElementById('command-modal').classList.remove('hidden');
-    bindConfigurationEditor(document.getElementById('command-modal'), 'commands').editing = false;
+    bindConfigurationEditor(document.getElementById('command-modal'), 'commands');
     fillCommandHost(selectedHostId);
     document.getElementById('cmd-enabled').checked = true;
     document.getElementById('cmd-name').focus({preventScroll:true});
@@ -13675,27 +13645,14 @@ function updateNohupState() {
     }
     
     document.getElementById('cmd-timeout-hint').hidden = nohup || !isEnglish();
-    // 如果启用 nohup，清空模式匹配选项
-    if (nohup) {
-        const fields = ['cmd-expect-pattern', 'cmd-fail-pattern', 'cmd-extract-pattern'];
-        fields.forEach(id => {
-            const el = document.getElementById(id);
-            if (el) el.value = '';
-        });
-        const stopMatch = document.getElementById('cmd-stop-on-match');
-        if (stopMatch) stopMatch.checked = false;
-    } else {
-        // 禁用 nohup 时，重置服务模式
-        const serviceMode = document.getElementById('cmd-service-mode');
-        if (serviceMode) serviceMode.checked = false;
-    }
     document.getElementById('cmd-timeout-group').hidden = nohup;
     updateServiceModeState();
 }
 
 /* 更新服务模式选项的状态（显示/隐藏配置字段） */
 function updateServiceModeState() {
-    const serviceMode = document.getElementById('cmd-service-mode')?.checked;
+    const background = document.getElementById('cmd-nohup').checked;
+    const serviceMode = background && document.getElementById('cmd-service-mode').checked;
     const serviceModeFields = document.getElementById('cmd-service-mode-fields');
     const varNameInput = document.getElementById('cmd-var-name');
     
@@ -13704,7 +13661,6 @@ function updateServiceModeState() {
     }
     
     const hint = document.getElementById('cmd-var-name-hint');
-    const background = document.getElementById('cmd-nohup').checked;
     hint.hidden = false;
     hint.innerHTML = t(background ? 'ssh.serviceModeVarHint' : 'ssh.varNameHint');
     if (serviceMode) hint.closest('details').open = true;
@@ -13787,113 +13743,99 @@ function selectCmdIcon(icon) {
 }
 
 async function saveCommand() {
-    const hostId = document.getElementById('cmd-host-id').value;
-    const enabled = document.getElementById('cmd-enabled').checked;
-    if (enabled && !hostId) {fieldError('cmd-host-id', t('ui.alertSelectSshHost'));return;}
-    const cmdId = document.getElementById('cmd-edit-id').value;
-    const name = document.getElementById('cmd-name').value.trim();
-    let command = document.getElementById('cmd-command').value.trim();
-    const desc = document.getElementById('cmd-desc').value.trim();
-    const icon = document.getElementById('cmd-icon').value;
-    const nohup = document.getElementById('cmd-nohup')?.checked || false;
-    const expectPattern = document.getElementById('cmd-expect-pattern').value.trim();
-    const failPattern = document.getElementById('cmd-fail-pattern').value.trim();
-    const extractPattern = document.getElementById('cmd-extract-pattern').value.trim();
-    const varName = document.getElementById('cmd-var-name').value.trim();
-    const timeout = parseInt(document.getElementById('cmd-timeout').value) || 30;
-    const stopOnMatch = document.getElementById('cmd-stop-on-match').checked;
-    
-    // 服务模式字段
-    const serviceMode = document.getElementById('cmd-service-mode')?.checked || false;
-    const readyPattern = document.getElementById('cmd-ready-pattern')?.value?.trim() || '';
-    const serviceFailPattern = document.getElementById('cmd-service-fail-pattern')?.value?.trim() || '';
-    const readyTimeout = parseInt(document.getElementById('cmd-ready-timeout')?.value) || 120;
-    const readyInterval = parseInt(document.getElementById('cmd-ready-interval')?.value) || 5000;
-    
+    const modal = document.getElementById('command-modal');
+    const {command: original, initial} = modal._configuration;
+    const field = key => document.getElementById('cmd-' + key);
+    const changed = key => !original || field(key).value !== initial['cmd-' + key];
+    const enabled = field('enabled').checked;
+    const nohup = field('nohup').checked;
+    const service = nohup && field('service-mode').checked;
+    const startingService = service && !(original?.nohup && original.serviceMode);
+    const host = field('host-id').value;
+    if (enabled && !host) {fieldError('cmd-host-id', t('ui.alertSelectSshHost'));return;}
+
+    // commands.update replaces the definition. Project only writable fields, including dormant ones.
+    const data = {
+        id: field('edit-id').value,
+        host_id: changed('host-id') ? host : original.host_id,
+        enabled, nohup,
+        service_mode: nohup || original?.nohup ? service : original?.serviceMode,
+        name: original?.name, command: original?.command, desc: original?.desc,
+        icon: original?.icon ?? '', // Omitting an empty icon would install the API default.
+        var_name: original?.varName, timeout_sec: original?.timeout,
+        expect_pattern: original?.expectPattern, fail_pattern: original?.failPattern,
+        extract_pattern: original?.extractPattern,
+        stop_on_match: nohup ? original?.stopOnMatch : field('stop-on-match').checked,
+        ready_pattern: original?.readyPattern, service_fail_pattern: original?.serviceFailPattern,
+        ready_timeout_sec: original?.readyTimeout, ready_check_interval_ms: original?.readyInterval
+    };
     const limits = {name:63,command:1023,desc:127,icon:63,'var-name':31};
-    const patterns = nohup ? (serviceMode ? ['ready-pattern','service-fail-pattern'] : []) :
-        ['expect-pattern','fail-pattern','extract-pattern'];
-    for (const key of patterns) limits[key] = 127;
+    if (service) Object.assign(limits, {'ready-pattern':127,'service-fail-pattern':127});
+    if (!nohup) Object.assign(limits, {'expect-pattern':127,'fail-pattern':127,'extract-pattern':127});
     for (const [key,max] of Object.entries(limits)) {
-        if (!validBytes(document.getElementById('cmd-'+key),max)) return;
+        if (!changed(key)) continue;
+        const input = field(key);
+        if (!validBytes(input,max)) return;
+        data[key.replaceAll('-', '_')] = key.endsWith('-pattern') ? input.value : input.value.trim();
     }
-    for (const key of nohup ? (serviceMode ? ['ready-timeout','ready-interval'] : []) : ['timeout']) {
-        const input = document.getElementById('cmd-'+key);
-        if (!input.disabled && (!input.value || !input.validity.valid)) {fieldError(input,configText('intervalInvalid'));return;}
+    const times = service ? {'ready-timeout':'ready_timeout_sec','ready-interval':'ready_check_interval_ms'} :
+        nohup ? {} : {timeout:'timeout_sec'};
+    for (const [key,name] of Object.entries(times)) {
+        const input = field(key);
+        if (input.disabled || (!startingService && !changed(key))) continue;
+        if (!input.value || !input.validity.valid) {fieldError(input,configText('intervalInvalid'));return;}
+        data[name] = input.valueAsNumber;
     }
-    if (!name || !command) {
-        if (!name) fieldError('cmd-name', t('toast.fillCommandName'));
-        else fieldError('cmd-command', t('toast.fillCommandText'));
+    if (!data.name && (enabled || changed('name'))) {
+        fieldError('cmd-name', t('toast.fillCommandName'));
         return;
     }
-    
+    if (!data.command && (enabled || changed('command'))) {
+        fieldError('cmd-command', t('toast.fillCommandText'));
+        return;
+    }
+
     /* nohup 模式下自动检测并剥离用户多余的 nohup 包装。
      * 后端会在 nohup=true 时自动添加 nohup/重定向/PID 追踪，
      * 如果用户的命令里已经包含这些，会导致双重包装，日志只能读到 PID。 */
-    if (nohup && command) {
-        let cleaned = command;
+    if (nohup && changed('command')) {
+        let cleaned = data.command;
         // 去掉开头的 nohup（后端会自己加）
         cleaned = cleaned.replace(/^\s*nohup\s+/, '');
         // 去掉尾部的 > /tmp/... 2>&1 & echo $! > /tmp/... 等 nohup 尾巴
         cleaned = cleaned.replace(/\s*>\s*\/tmp\/ts_nohup_\S+\.log\s+2>&1\s*&\s*echo\s+\$!\s*>\s*\/tmp\/ts_nohup_\S+\.pid\s*$/, '');
         // 更宽泛：去掉尾部的 > 任意路径.log 2>&1 & echo $! > 任意路径.pid
         cleaned = cleaned.replace(/\s*>\s*\S+\.log\s+2>&1\s*&\s*echo\s+\$!\s*>\s*\S+\.pid\s*$/, '');
-        if (cleaned !== command) {
-            document.getElementById('cmd-command').value = cleaned;
-            command = cleaned;
+        if (cleaned !== data.command) {
+            field('command').value = data.command = cleaned;
             showToast((typeof t === 'function' ? t('toast.nohupStripped') : '已自动去除命令中多余的 nohup 包装（后端会自动添加）'), 'info');
         }
     }
     
-    if (!cmdId || new TextEncoder().encode(cmdId).length > 31) {
+    if (!data.id || new TextEncoder().encode(data.id).length > 31) {
         showToast(t('toast.commandIdInvalid'),'error');
         return;
     }
 
-    // 服务模式验证
-    if (nohup && serviceMode && !readyPattern) {
+    if (service && (startingService || changed('ready-pattern')) && !data.ready_pattern?.trim()) {
         fieldError('cmd-ready-pattern', t('toast.serviceModeRequiresPattern'));
         return;
     }
-    if (nohup && serviceMode && !varName) {
+    if (service && (startingService || changed('var-name')) && !data.var_name) {
         fieldError('cmd-var-name', t('toast.serviceModeRequiresVar'));
         return;
     }
-    
-    if (!sshCommands[hostId]) {
-        sshCommands[hostId] = [];
-    }
-    
-    const cmdData = { 
-        name, command, desc, icon, enabled,
-        // nohup 后台执行（优先于模式匹配）
-        ...(nohup && { nohup: true }),
-        // 高级选项（仅在有值时保存，nohup 时忽略）
-        ...(!nohup && expectPattern && { expectPattern }),
-        ...(!nohup && failPattern && { failPattern }),
-        ...(!nohup && extractPattern && { extractPattern }),
-        ...(varName && { varName }),  // varName 现在在 nohup 模式下也保留（用于服务模式）
-        ...(!nohup && timeout !== 30 && { timeout }),
-        ...(!nohup && stopOnMatch && { stopOnMatch }),
-        // 服务模式字段（仅 nohup 时有效）
-        ...(nohup && serviceMode && { serviceMode: true }),
-        ...(nohup && serviceMode && readyPattern && { readyPattern }),
-        ...(nohup && serviceMode && serviceFailPattern && { serviceFailPattern }),
-        ...(nohup && serviceMode && { readyTimeout }),
-        ...(nohup && serviceMode && { readyInterval })
-    };
-    
-    const params = { name };
+
+    const endpoint = original ? 'ssh.commands.update' : 'ssh.commands.add';
+    const params = {name:data.name};
     try {
-        // The editor explicitly chooses create or update; a duplicate ID never overwrites a new command.
-        if (!await saveSshCommandToBackend(hostId, cmdData, cmdId)) return;
+        const result = await configurationEditorSave(modal.id, endpoint, data);
+        if (!result) return;
+        if (result.code !== 0 || !result.data?.id) throw new ApiOperationError(result, endpoint);
         showToast(t('failure.ops.command.save.done', params), 'success');
         closeCommandModal();
-
-        
-    } catch (e) {
-        console.error('Failed to save command:', e);
-        reportFailure({ op: 'command.save', params, error: e, endpoint: document.getElementById('command-modal')._configuration.editing ? 'ssh.commands.update' : 'ssh.commands.add', write: true });
+    } catch (error) {
+        reportFailure({op:'command.save', params, error, endpoint, write:true});
     }
 }
 
@@ -13908,8 +13850,8 @@ function editCommand(idx) {
     document.getElementById('cmd-id-group').innerHTML = technicalId(cmd.id);
     document.querySelectorAll('#command-modal details').forEach(d=>d.open=false);
     
-    document.getElementById('cmd-name').value = cmd.name;
-    document.getElementById('cmd-command').value = cmd.command;
+    document.getElementById('cmd-name').value = cmd.name ?? '';
+    document.getElementById('cmd-command').value = cmd.command ?? '';
     document.getElementById('cmd-desc').value = cmd.desc || '';
     
     // 处理图标：判断是 RemixIcon/Emoji 还是图片路径
@@ -13941,7 +13883,7 @@ function editCommand(idx) {
     document.getElementById('cmd-fail-pattern').value = cmd.failPattern || '';
     document.getElementById('cmd-extract-pattern').value = cmd.extractPattern || '';
     document.getElementById('cmd-var-name').value = cmd.varName || '';
-    document.getElementById('cmd-timeout').value = cmd.timeout || 30;
+    document.getElementById('cmd-timeout').value = cmd.timeout;
     document.getElementById('cmd-stop-on-match').checked = cmd.stopOnMatch || false;
     
     // 服务模式选项
@@ -13951,8 +13893,9 @@ function editCommand(idx) {
     }
     document.getElementById('cmd-ready-pattern').value = cmd.readyPattern || '';
     document.getElementById('cmd-service-fail-pattern').value = cmd.serviceFailPattern || '';
-    document.getElementById('cmd-ready-timeout').value = cmd.readyTimeout || 120;
-    document.getElementById('cmd-ready-interval').value = cmd.readyInterval || 5000;
+    const monitoring = cmd.nohup && cmd.serviceMode;
+    document.getElementById('cmd-ready-timeout').value = cmd.readyTimeout ?? (monitoring ? 60 : 120);
+    document.getElementById('cmd-ready-interval').value = cmd.readyInterval ?? (monitoring ? 3000 : 5000);
     
     // 如果有高级选项，展开面板
     const advDetails = document.querySelector('#command-modal .advanced-options');
@@ -13967,9 +13910,14 @@ function editCommand(idx) {
     });
     
     document.getElementById('command-modal').classList.remove('hidden');
-    bindConfigurationEditor(document.getElementById('command-modal'), 'commands').editing = true;
+    const modal = document.getElementById('command-modal');
+    const context = bindConfigurationEditor(modal, 'commands');
+    context.command = cmd;
     fillCommandHost(cmd.orphan ? '' : selectedHostId);
     document.getElementById('cmd-enabled').checked = cmd.enabled !== false;
+    // Compare against what the controls actually displayed (e.g. normalized line endings).
+    context.initial = Object.fromEntries([...modal.querySelectorAll('input[id],textarea[id],select[id]')]
+        .map(input => [input.id, input.value]));
     
     // 更新超时输入框状态
     updateTimeoutState();
@@ -16208,8 +16156,8 @@ function editSource(id) {
     const input = field => `<input class="field ${field.type === 'number' ? 'num' : ''}" id="source-edit-${field.key}" type="${field.type || 'text'}" value="${escapeHtml(String(field.scale ? (source[field.key] ?? 0) / field.scale : source[field.key] ?? ''))}" style="width:240px" ${field.type === 'number' ? 'min="0" step="0.001"' : ''}>`;
     modal.innerHTML = sheet(660, configText('editSource'), grp(
         fields.map(field => row(field.label, input(field))).join('') +
-        row(t('common.enable'), swc('source-edit-enabled', source.enabled !== false)) +
-        (source.type === 'variable' ? '' : row(configText('discoverFields'), swc('source-edit-auto', !!source.auto_discover)))) +
+        row(t('common.enable'), swc('source-edit-enabled', !!source.enabled)) +
+        (source.type === 'variable' ? '' : row(configText('discoverFields'), swc('source-edit-auto', source.auto_discover !== false)))) +
         (source.type === 'variable' && source.ssh_host_id ? grp(row(t('automation.sshHostReq'),escapeHtml(automationHostName(source.ssh_host_id))) +
             row(configText('watchPrefix'),escapeHtml(source.var_prefix || ''))) : '') +
         technicalId(id) +
@@ -16219,7 +16167,7 @@ function editSource(id) {
         const method = document.createElement('div');
         method.innerHTML = row(t('sshPage.method'), '<select class="field" id="source-edit-method"><option>GET</option><option>POST</option></select>');
         modal.querySelector('.grp').append(method.firstElementChild);
-        modal.querySelector('#source-edit-method').value = source.rest_method || 'GET';
+        modal.querySelector('#source-edit-method').value = source.rest_method === 'POST' ? 'POST' : 'GET';
     }
     if (source.type !== 'variable') mountMappings(modal.querySelector('.sb'),source.mappings || []);
     document.body.appendChild(modal);modal._source = source;modal._fields = fields;bindConfigurationEditor(modal, 'sources', view.version);
@@ -16227,22 +16175,34 @@ function editSource(id) {
 async function saveSourceEdit() {
     const modal = document.getElementById('source-edit-modal'), source = modal?._source;
     if (!source) return;
-    const params = {id: source.id, enabled: modal.querySelector('#source-edit-enabled').checked};
+    const params = {id: source.id};
+    // source_defaults runs after merging. Preserve zero/false when the saved row omitted them.
+    const enabled = modal.querySelector('#source-edit-enabled').checked;
+    if (enabled !== source.enabled) params.enabled = enabled;
+    const interval = ['websocket','socketio'].includes(source.type) ? 'reconnect_ms' : 'poll_interval_ms';
+    if (!Object.hasOwn(source, interval)) params[interval] = 0;
     for (const field of modal._fields) {
         const input = modal.querySelector('#source-edit-' + field.key);
-        const value = field.type === 'number' ? Math.round(Number(input.value) * (field.scale || 1)) : input.value.trim();
+        if (input.value === input.defaultValue) continue;
+        const value = field.type === 'number' ? Math.round(input.valueAsNumber * field.scale) : input.value.trim();
         if (field.type === 'number' && (!input.value || !input.validity.valid || !Number.isInteger(value) || value < 0)) {fieldError(input.id, configText('intervalInvalid'));return;}
         if (field.type !== 'number' && !validBytes(input,['rest_auth','label'].includes(field.key) ? 47 : ['sio_event','var_name','var_prefix'].includes(field.key) ? 63 : 95)) return;
         if (field.type === 'number' && value > (field.key === 'reconnect_ms' ? 65535 : 4294967295)) {fieldError(input,configText('intervalInvalid'));return;}
         if (['rest_url','ws_uri','sio_url','sio_event'].includes(field.key) && !value) {fieldError(input.id, configText('requiredField'));return;}
         params[field.key] = value;
     }
-    if (source.type === 'rest') params.rest_method = modal.querySelector('#source-edit-method').value;
+    if (source.type === 'rest') {
+        const method = modal.querySelector('#source-edit-method').value;
+        if (method !== (source.rest_method === 'POST' ? 'POST' : 'GET')) params.rest_method = method;
+    }
     if (modal.querySelector('.sc-mappings')?.dataset.dirty) {
         params.mappings = readSourceMappings(modal);
         if (!params.mappings) return;
     }
-    if (source.type !== 'variable') params.auto_discover = modal.querySelector('#source-edit-auto').checked;
+    if (source.type !== 'variable') {
+        const discover = modal.querySelector('#source-edit-auto').checked;
+        if (discover !== (source.auto_discover !== false)) params.auto_discover = discover;
+    }
     try {
         const result = await configurationEditorSave(modal.id, 'automation.sources.update', params);
         if (!result) return;
@@ -19544,7 +19504,7 @@ function updateAutomationLock() {
 
 function ruleBadge(rule) {
     const icon = getRuleIconRi(rule.icon);
-    const tone = !rule.enabled ? 'off' : /temp|fire|alert|fan/.test(icon) ? 'amber' :
+    const tone = rule.enabled === false ? 'off' : /temp|fire|alert|fan/.test(icon) ? 'amber' :
         /stop/.test(icon) ? 'slate' : /emoti|cpu|global/.test(icon) ? 'teal' : /play|check|light/.test(icon) ? 'green' : 'blue';
     const image = rule.icon?.startsWith('/sdcard/');
     return `<span class="sc-badge sc-${tone}" aria-hidden="true">${image ?
@@ -19560,19 +19520,20 @@ function loadRuleBadges(container) {
 function renderRuleTile(rule, paused) {
     const handler = (fn, ...args) => configurationHandler(fn, rule.id, ...args);
     const locked = maintenanceLocked ? 'disabled' : '';
-    const blocked = paused || rule.runtime_active === false || !rule.enabled || !rule.allow_manual_trigger || rule.reference_unresolved;
+    const enabled = rule.enabled !== false;
+    const blocked = paused || rule.runtime_active === false || !enabled || !rule.allow_manual_trigger || rule.reference_unresolved;
     const conditions = rule.conditions?.items ?? rule.conditions ?? [];
     const first = conditions[0];
     const symbols = {eq:'==',ne:'!=',lt:'<',le:'<=',gt:'>',ge:'>=',contains:t('automation.operatorContains')};
     const summary = rule.manual_trigger ? (rule.show_on_dashboard ? stepLabel('quick') : t('common.manual')) : first ?
         `${first.variable} ${symbols[first.operator] || '=='} ${first.value}${conditions.length > 1 ? ' …' : ''}` : shortcutText('noConditions');
     const name = escapeHtml(rule.name || rule.id);
-    const status = !rule.enabled ? shortcutText('off') : rule.show_on_dashboard ? shortcutText('dashboard') : shortcutText('background');
+    const status = !enabled ? shortcutText('off') : rule.show_on_dashboard ? shortcutText('dashboard') : shortcutText('background');
     return `<article class="sc-tile">
         <div class="sc-top">${ruleBadge(rule)}
             <button type="button" class="sc-play" aria-label="${t('common.run')} ${name}" onclick="${handler('triggerRule')}" ${blocked ? 'disabled' : ''}><svg class="i"><use href="#ri-play-line"/></svg></button>
-            <button type="button" role="switch" class="switch ${rule.enabled ? 'on' : ''}" aria-checked="${!!rule.enabled}" ${locked}
-                aria-label="${escapeHtml(t('automation.ruleSwitch',{name:rule.name || rule.id}))}" title="${t(rule.enabled ? 'automation.disableRule' : 'automation.enableRule')}" onclick="${handler('toggleRule', !rule.enabled)}"></button>
+            <button type="button" role="switch" class="switch ${enabled ? 'on' : ''}" aria-checked="${enabled}" ${locked}
+                aria-label="${escapeHtml(t('automation.ruleSwitch',{name:rule.name || rule.id}))}" title="${t(enabled ? 'automation.disableRule' : 'automation.enableRule')}" onclick="${handler('toggleRule', !enabled)}"></button>
         </div>
         <div class="sc-title" title="${name}">${name}</div>
         <div class="sc-sub">${escapeHtml(summary)} · ${shortcutText('steps',{count:rule.actions_count ?? rule.actions?.length ?? 0})}</div>
@@ -19743,7 +19704,7 @@ async function refreshRules() {
         if (result.code === 0 && result.data && result.data.rules) {
             const rules = result.data.rules;
             const count = document.getElementById('sc-count');
-            if (count) count.textContent = shortcutText('count',{active:rules.filter(r=>r.enabled).length,total:rules.length});
+            if (count) count.textContent = shortcutText('count',{active:rules.filter(r=>r.enabled !== false).length,total:rules.length});
             recordConfigurationList('rules', result.data, rules);
             ruleNames.clear();
             for (const r of rules) ruleNames.set(r.id, r.name || r.id);
@@ -21593,7 +21554,7 @@ function showAddSourceModal() {
             ${grp(
                 testRow(t('automation.requestUrlReq'), 'source-rest-url', 'http://192.168.1.100/api/status', 'btn-test-rest', 'testRestConnection', 'rest', 'toggleJsonPreview') +
                 row(t('sshPage.method'), `<select id="source-rest-method" class="field" style="width:100px"><option value="GET">GET</option><option value="POST">POST</option></select>`) +
-                row(t('automation.pollIntervalMs'), num('source-interval', 100, 5000, 'min="500"')) +
+                row(t('automation.pollIntervalMs'), num('source-interval', 100, 5000, 'min="500" max="4294967295"')) +
                 row(t('automation.authHeaderShort'), inp('source-rest-auth', 200, t('automation.authPlaceholder')), t('automation.optionalTag')) +
                 row(t('automation.jsonPathLabel'), inp('source-rest-path', 200, 'data.temperature', 'mono'), t('automation.jsonPathNoteRest')))}
         </div>
@@ -21773,7 +21734,8 @@ async function testSioConnection() {
     const modal = document.getElementById('add-source-modal');
     const url = modal.querySelector('#source-sio-url').value.trim();
     const event = modal.querySelector('#source-sio-event').value.trim();
-    const timeout = parseInt(modal.querySelector('#source-sio-timeout').value) || 15000;
+    const timeout = modal.querySelector('#source-sio-timeout');
+    if (!timeout.value || !timeout.validity.valid) {fieldError(timeout,configText('intervalInvalid'));return;}
     
     if (!url) {
         fieldError('source-sio-url', t('ui.alertEnterSioAddress'));
@@ -21797,7 +21759,7 @@ async function testSioConnection() {
     try {
         // 通过 ESP32 测试 Socket.IO 连接
         // 如果没有指定事件，将获取服务器推送的第一个事件
-        const params = { url, timeout_ms: timeout };
+        const params = { url, timeout_ms: timeout.valueAsNumber };
         if (event) params.event = event;
         
         const result = await api.call('automation.proxy.socketio_test', params, 'POST');
@@ -22134,7 +22096,6 @@ async function submitAddSource() {
     const id = document.getElementById('source-id').value.trim();
     const label = document.getElementById('source-label').value.trim();
     const type = document.getElementById('source-type').value;
-    const interval = parseInt(document.getElementById('source-interval')?.value) || 1000;
     const enabled = document.getElementById('source-enabled').checked;
     
     if (!label) {fieldError('source-label',configText('requiredField'));return;}
@@ -22149,19 +22110,20 @@ async function submitAddSource() {
         return;
     }
     
-    const params = { id, label, type, poll_interval_ms: interval, enabled };
+    const params = { id, label, type, poll_interval_ms: 0, enabled };
     
     // 根据类型添加额外参数
     if (type === 'websocket') {
         params.uri = document.getElementById('source-ws-uri').value.trim();
         params.json_path = document.getElementById('source-ws-path').value.trim();
-        params.reconnect_ms = parseInt(document.getElementById('source-ws-reconnect').value) || 5000;
+        params.reconnect_ms = document.getElementById('source-ws-reconnect').valueAsNumber;
         
         if (!params.uri) {
             fieldError('source-ws-uri', t('ui.alertEnterWsUri'));
             return;
         }
     } else if (type === 'rest') {
+        params.poll_interval_ms = document.getElementById('source-interval').valueAsNumber;
         params.url = document.getElementById('source-rest-url').value.trim();
         params.method = document.getElementById('source-rest-method').value;
         params.json_path = document.getElementById('source-rest-path').value.trim();
@@ -22214,7 +22176,7 @@ async function submitAddSource() {
         params.ssh_host_id = hostId;
         params.var_prefix = (cmd.var_name || cmd.varName) + '.';
         params.var_watch_all = true;
-        params.poll_interval_ms = (parseInt(document.getElementById('source-var-interval').value) || 60) * 1000;
+        params.poll_interval_ms = document.getElementById('source-var-interval').valueAsNumber * 1000;
     }
     
     if (type !== 'variable') {
@@ -22223,7 +22185,6 @@ async function submitAddSource() {
             const max = field.id.endsWith('-auth') ? 47 : field.id.endsWith('-event') ? 63 : field.id.endsWith('-path') ? 62-id.length : 95;
             if (!validBytes(field,max)) return;
         }
-        if (type !== 'rest') params.poll_interval_ms = 0;
         const mappings = readSourceMappings(area);
         if (!mappings) return;
         if (mappings.length) params.mappings = mappings;
@@ -22330,10 +22291,9 @@ function showAddRuleModal(ruleData = null, duplicate = false) {
             </div>`)}
         <input type="hidden" id="rule-icon" value="ri-thunderstorms-line">
         <input type="hidden" id="rule-icon-type" value="emoji">
-        <input type="hidden" id="rule-revision" value="${isEdit ? ruleData.revision : 0}">
         ${grp(
-            row(t('automation.cooldownShort'), inp('rule-cooldown', 100, '', 'num', 'type="number" value="0" min="0" max="4294967295"') + unit('ms')) +
-            row(t('automation.bootDelay'), inp('rule-boot-delay', 100, '', 'num', `type="number" value="0" min="0" max="4294967295" aria-label="${t('automation.bootDelay')}"`) + unit(t('common.secondsShort'))) +
+            row(t('automation.cooldownShort'), inp('rule-cooldown', 100, '', 'num', 'type="number" required value="0" min="0" max="4294967295"') + unit('ms')) +
+            row(t('automation.bootDelay'), inp('rule-boot-delay', 100, '', 'num', `type="number" required value="0" min="0" max="4294967295" aria-label="${t('automation.bootDelay')}"`) + unit(t('common.secondsShort'))) +
             row(t('automation.enableImmediately'), sw('rule-enabled', true, t('automation.enableImmediately'))) +
             row(t('automation.ruleAllowManualTrigger'), sw('rule-allow-manual', true, t('automation.ruleAllowManualTrigger'), `onchange="this.dataset.dirty='true'"`)))}
         </details>
@@ -23310,7 +23270,7 @@ async function submitAddRule(originalId = null) {
     const name = document.getElementById('rule-name').value.trim();
     const icon = document.getElementById('rule-icon').value || 'ri-thunderstorms-line';
     const logic = document.getElementById('rule-logic').value;
-    const cooldown = parseInt(document.getElementById('rule-cooldown').value) || 0;
+    const cooldown = document.getElementById('rule-cooldown');
     const bootDelay = document.getElementById('rule-boot-delay');
     if (!bootDelay.reportValidity()) return;
     const enabled = document.getElementById('rule-enabled').checked;
@@ -23326,7 +23286,7 @@ async function submitAddRule(originalId = null) {
     }
     
     if (!validBytes(document.getElementById('rule-name'),47) || !validBytes(document.getElementById('rule-icon'),63)) return;
-    if (!document.getElementById('rule-cooldown').reportValidity()) return;
+    if (!cooldown.reportValidity()) return;
     const allowManual = document.getElementById('rule-allow-manual');
     if (manualTrigger && !allowManual.checked) {fieldError(allowManual,stepLabel('manualHint'));return;}
     // Dormant trigger conditions are preserved when manual-only is selected.
@@ -23356,13 +23316,13 @@ async function submitAddRule(originalId = null) {
         name,
         icon,
         logic,
-        cooldown_ms: cooldown,
-        boot_delay_s: Number(bootDelay.value),
+        cooldown_ms: cooldown.valueAsNumber,
+        boot_delay_s: bootDelay.valueAsNumber,
         enabled,
         manual_trigger: manualTrigger,
         show_on_dashboard: document.getElementById('rule-show-dashboard').checked,
         allow_manual_trigger: document.getElementById('rule-allow-manual').checked,
-        expected_revision: Number(document.getElementById('rule-revision').value),
+        expected_revision: isEdit ? (modal._originalRule.revision ?? 0) : 0,
         conditions,
         actions
     };

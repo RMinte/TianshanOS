@@ -1798,6 +1798,120 @@ test('legacy template references survive a rename, retry and rejected stale save
     });
 });
 
+test('saved rules use the stored revision and effective enabled state on both pages', async()=>{
+    const d=fixture(), rules=[{}, {revision:1,enabled:true}, {revision:0,enabled:false}].map((row,i)=>({
+        id:'r'+i,name:'Rule '+i,manual_trigger:true,allow_manual_trigger:true,show_on_dashboard:true,
+        actions:[{type:'log',message:'test'}],...row
+    }));
+    await kit.withPage('en-US',call=>{
+        if(call.endpoint==='automation/rules/list')return {code:0,data:d.status({rules})};
+        if(call.endpoint==='automation/rules/get')return {code:0,data:d.status(rules.find(r=>r.id===call.params.id))};
+        return d.respond(call);
+    },async({page,calls})=>{
+        await automation(page);
+        for(const rule of rules){
+            await page.evaluate(r=>toggleRule(r.id,r.enabled===false),rule);
+            const toggle=calls.filter(c=>/rules\/(enable|disable)$/.test(c.endpoint)).at(-1);
+            assert.deepEqual(toggle.params,{id:rule.id,active_version:version(1),
+                ...('revision' in rule && {expected_revision:rule.revision})});
+            await page.evaluate(id=>editRule(id),rule.id);
+            await page.waitForFunction(()=>document.getElementById('add-rule-modal')?.dataset.loading==='false');
+            assert.equal(await page.isChecked('#rule-enabled'),rule.enabled!==false);
+            await page.locator('details:has(#rule-cooldown) > summary').click();
+            await page.fill('#rule-cooldown','1e3');
+            await page.evaluate(id=>submitAddRule(id),rule.id);
+            const {params}=calls.filter(c=>c.endpoint==='automation/rules/update').at(-1);
+            assert.equal(params.expected_revision,rule.revision??0);
+            assert.equal(params.active_version,version(1));
+            assert.equal(params.cooldown_ms,1000);
+        }
+        assert.deepEqual(await page.locator('.sc-play').evaluateAll(bs=>bs.map(b=>b.disabled)),[false,false,true]);
+        assert.deepEqual(await page.locator('.sc-top .switch').evaluateAll(bs=>bs.map(b=>b.ariaChecked)),['true','true','false']);
+        await openQuickActions(page);
+        await page.evaluate(()=>refreshQuickActions());
+        assert.deepEqual(await page.locator('.quick-action-card').evaluateAll(cs=>cs.map(c=>c.dataset.allowed)),['true','true','false']);
+    });
+});
+
+test('command rename preserves stored timing, literal text and inactive fields, including an orphan',async()=>{
+    const d=fixture(), writes=[];
+    const service={host_id:'host',name:'Service',command:'nohup start\r\n',nohup:true,service_mode:true,
+        ready_pattern:' READY ',service_fail_pattern:' Fail ',var_name:'out',timeout_sec:80,expect_pattern:' gone '};
+    const commands=[
+        {...service,id:'custom',ready_timeout_sec:65,ready_check_interval_ms:1500},
+        {...service,id:'missing'},
+        {...service,id:'zero',ready_timeout_sec:0,ready_check_interval_ms:0},
+        {id:'plain',host_id:'host',name:'Plain',command:'true',expect_pattern:' OK ',timeout_sec:31},
+        {id:'draft',host_id:'host',name:'Draft',command:'',enabled:false,service_mode:true,nohup:false},
+        {id:'lost',host_id:'removed',name:'Lost',command:'true',enabled:false}
+    ];
+    await kit.withPage('en-US',call=>{
+        if(call.endpoint==='ssh/hosts/list')return {code:0,data:d.status({hosts:[{id:'host',host:'192.0.2.1',username:'test'}]})};
+        if(call.endpoint==='ssh/commands/list')return {code:0,data:d.status({commands:commands.map(c=>({...c,orphan:c.id==='lost',runtime_instance:'abcd'}))})};
+        if(call.endpoint==='ssh/commands/update'){writes.push(call.params);return {code:0,data:{id:call.params.id}};}
+        return d.respond(call);
+    },async({page})=>{
+        await page.evaluate(()=>loadCommandsPage());
+        for(const [i,c] of commands.entries()){
+            if(c.id==='lost')await page.evaluate(()=>selectHost('__orphan__'));
+            await page.evaluate(index=>editCommand(index),c.id==='lost'?0:i);
+            await page.fill('#cmd-name','Renamed');
+            await page.evaluate(()=>saveCommand());
+            const p=writes[i];
+            assert(p,c.id);
+            for(const key of Object.keys(c))assert.equal(p[key],key==='name'?'Renamed':c[key],c.id+' '+key);
+            assert.equal(p.ready_timeout_sec,c.ready_timeout_sec);
+            assert.equal(p.ready_check_interval_ms,c.ready_check_interval_ms);
+            assert.equal(p.icon,'');
+            assert(!('orphan' in p || 'runtime_instance' in p));
+        }
+        await page.evaluate(()=>{selectHost('host');editCommand(3);});
+        await page.check('#cmd-nohup');
+        await page.check('#cmd-service-mode');
+        await page.evaluate(()=>saveCommand());
+        assert.equal(writes.length,commands.length);
+        await page.fill('#cmd-ready-pattern',' Running ');
+        await page.fill('#cmd-var-name','status');
+        await page.evaluate(()=>saveCommand());
+        const started=writes.at(-1);
+        assert.equal(started.ready_pattern,' Running ');
+        assert.equal(started.ready_timeout_sec,120);
+        assert.equal(started.ready_check_interval_ms,5000);
+        assert.equal(started.timeout_sec,31);
+        await page.evaluate(()=>editCommand(0));
+        await page.uncheck('#cmd-nohup');
+        assert(await page.isHidden('#cmd-ready-timeout'));
+        await page.check('#cmd-nohup');
+        assert.equal(await page.inputValue('#cmd-ready-timeout'),'65');
+    });
+});
+
+test('source rename preserves old decode defaults, literal fields and disabled drafts',async()=>{
+    const d=fixture(),writes=[];
+    const sources=[
+        {id:'rest',type:'rest',rest_url:'',rest_method:'post',rest_auth:' token '},
+        {id:'ws',type:'websocket',ws_uri:'ws://example.invalid',enabled:true},
+        {id:'sio',type:'socketio',sio_url:'https://example.invalid',sio_event:' status ',enabled:false,reconnect_ms:1500,auto_discover:false},
+        {id:'var',type:'variable',var_prefix:'out.',enabled:true}
+    ];
+    await kit.withPage('en-US',call=>{
+        if(call.endpoint==='automation/sources/list')return {code:0,data:d.status({sources})};
+        if(call.endpoint==='automation/sources/update'){writes.push(call.params);return {code:0,data:{id:call.params.id}};}
+        return d.respond(call);
+    },async({page})=>{
+        await automation(page);
+        for(const s of sources){
+            await page.evaluate(id=>editSource(id),s.id);
+            assert.equal(await page.isChecked('#source-edit-enabled'),!!s.enabled);
+            if(s.type!=='variable')assert.equal(await page.isChecked('#source-edit-auto'),s.auto_discover!==false);
+            await page.fill('#source-edit-label','New');
+            await page.evaluate(()=>saveSourceEdit());
+        }
+        assert.deepEqual(writes,[{id:'rest',enabled:false,poll_interval_ms:0},{id:'ws',reconnect_ms:0},
+            {id:'sio'},{id:'var',poll_interval_ms:0}].map(p=>({...p,label:'New',active_version:version(1)})));
+    });
+});
+
 test('command editor validates bytes, skips foreground matching and keeps a stable ID on retry',async()=>{
     const d=fixture(),writes=[];
     await kit.withPage('zh-CN',call=>{
@@ -1826,6 +1940,35 @@ test('command editor validates bytes, skips foreground matching and keeps a stab
         assert.equal(a.command,'echo ready');assert.equal(a.active_version,version(1));
         assert.equal(a.ready_timeout_sec,120);assert.equal(a.ready_check_interval_ms,5000);
         assert(!('expectPattern' in a || 'expect_pattern' in a));
+        for(const invalid of ['-1','1.5','65536']){
+            await page.fill('#cmd-ready-timeout',invalid);
+            await page.evaluate(()=>saveCommand());
+        }
+        assert.equal(writes.length,2);
+        await page.fill('#cmd-ready-timeout','0');
+        await page.fill('#cmd-ready-interval','1e3');
+        await page.evaluate(()=>saveCommand());
+        assert.equal(writes.length,3);
+        assert.equal(writes[2].ready_timeout_sec,0);
+        assert.equal(writes[2].ready_check_interval_ms,1000);
+    });
+});
+
+test('source intervals use the validated numeric value for polling and reconnection',async()=>{
+    const d=fixture();
+    await kit.withPage('en-US',d.respond,async({page,calls})=>{
+        await automation(page);
+        for(const [type,address,url,interval] of [['rest','rest-url','http://example.invalid','interval'],
+            ['websocket','ws-uri','ws://example.invalid','ws-reconnect']]){
+            await page.evaluate(type=>{showAddSourceModal();switchSourceType(type);},type);
+            await page.fill('#source-label',type);
+            await page.fill('#source-'+address,url);
+            await page.fill('#source-'+interval,'1e3');
+            await page.evaluate(()=>submitAddSource());
+        }
+        const [rest,ws]=calls.filter(c=>c.endpoint==='automation/sources/add');
+        assert.equal(rest.params.poll_interval_ms,1000);
+        assert.equal(ws.params.reconnect_ms,1000);
     });
 });
 
@@ -1843,11 +1986,12 @@ test('SSH data sources watch an existing prefix without running a command or cop
         await page.selectOption('#source-ssh-host','host');
         await page.selectOption('#source-ssh-cmd',{label:'Query'});
         assert.equal(await page.locator('#source-ssh-cmd option').count(),2);
+        await page.fill('#source-var-interval','1e2');
         await page.evaluate(()=>submitAddSource());
         assert.equal(writes.length,1);
         assert.equal(writes[0].ssh_host_id,'host');assert.equal(writes[0].var_prefix,'result.');
         assert.match(writes[0].id,/^src_[0-9a-f]{16}$/);
-        assert.equal(writes[0].poll_interval_ms,5000);
+        assert.equal(writes[0].poll_interval_ms,100000);
         assert(!('ssh_command' in writes[0]));
         assert(!calls.some(c=>/ssh\/exec|services\/start/.test(c.endpoint)));
     });
