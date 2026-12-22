@@ -8,6 +8,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "argtable3/argtable3.h"
 #include "ts_ota.h"
 #include "ts_i18n.h"
@@ -29,105 +30,214 @@
 /*                          Command: help                                     */
 /*===========================================================================*/
 
+static ts_language_t help_language(void)
+{
+    const ts_console_exec_context_t *ctx = ts_console_current_context();
+    if (ctx && ctx->remote) {
+        if (ctx->lang == TS_CONSOLE_LANG_ZH_CN) return TS_LANG_ZH_CN;
+        if (ctx->lang == TS_CONSOLE_LANG_EN) return TS_LANG_EN;
+    }
+    return ts_i18n_get_language();
+}
+
+void ts_help_usage(ts_language_t lang, const char *syntax)
+{
+    ts_console_printf("%s: %s\n", lang == TS_LANG_ZH_CN ? "用法" : "Usage", syntax);
+}
+
+void ts_help_line(ts_language_t lang, const char *option, const char *en, const char *zh)
+{
+    const char *text = lang == TS_LANG_ZH_CN ? zh : en;
+    if (option) ts_console_printf("  %-28s %s\n", option, text);
+    else ts_console_printf("%s\n", text);
+}
+
+void ts_help_examples(ts_language_t lang, const char *examples)
+{
+    ts_console_printf("%s\n%s\n", lang == TS_LANG_ZH_CN ? "示例" : "Examples", examples);
+}
+
+static void ts_cmd_ps_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "ps");
+    ts_help_line(lang, NULL, "List FreeRTOS tasks and stack space. Equivalent to tasks.", "列出 FreeRTOS 任务和栈空间，与 tasks 相同。");
+}
+
+static void ts_cmd_tasks_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "tasks");
+    ts_help_line(lang, NULL, "Show running tasks, priorities and stack space. Alias: ps", "显示任务、优先级和栈空间。别名为 ps。");
+}
+
+static void ts_cmd_free_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "free");
+    ts_help_line(lang, NULL, "Show internal memory and PSRAM usage in bytes, including the largest free block.", "按字节显示内部内存与 PSRAM 用量及最大空闲块。");
+}
+
+static void ts_cmd_clear_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "clear");
+    ts_help_line(lang, NULL, "Clear the terminal screen and move the cursor to the top.", "清空终端屏幕，将光标移到顶部。");
+}
+
+static void ts_cmd_echo_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "echo [text...]");
+    ts_help_line(lang, NULL, "Print arguments separated by spaces. Options are literal text.", "用空格分隔并输出参数，选项也按原文输出。");
+    ts_help_examples(lang,
+        "  echo \"hello world\"\n"
+        "  echo --help");
+}
+
+static void ts_cmd_help_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "help [command]");
+    ts_help_line(lang, NULL, "List all commands by group or show the usage of one command.", "按分组列出所有命令，或查看指定命令的详细用法。");
+    ts_help_examples(lang,
+        "  help ssh\n"
+        "  help echo");
+}
+
+static void ts_cmd_reboot_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "reboot");
+    ts_help_line(lang, NULL, "Restart the device immediately. This interrupts active connections.", "立即重启设备，当前连接将会中断。");
+    ts_help_line(lang, NULL, "For a delayed restart use system --reboot --delay sec.", "如需延迟重启，请用 system --reboot --delay 秒数。");
+}
+
+static void ts_cmd_sysinfo_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "sysinfo");
+    ts_help_line(lang, NULL, "Show chip, uptime and memory information.", "查看芯片、运行时长和内存信息。");
+}
+
+static void ts_cmd_version_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "version");
+    ts_help_line(lang, NULL, "Show firmware, build and ESP-IDF versions.", "查看固件版本、构建信息和 ESP-IDF 版本。");
+}
+
+static void ts_cmd_log_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "log [-l level] [-t tag]");
+    ts_help_line(lang, NULL, "Without arguments, show the current log level.", "无参数时显示当前日志级别。");
+    ts_help_line(lang, "-l, --level level", "Choose none, error, warn, info, debug or verbose", "可选 none、error、warn、info、debug、verbose");
+    ts_help_line(lang, "-t, --tag tag", "Limit changes to a single tag", "仅修改指定标签的级别");
+    ts_help_examples(lang,
+        "  log -l info -t wifi");
+}
+
+static void ts_cmd_lang_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "lang [-l | en | zh-cn | zh]");
+    ts_help_line(lang, NULL, "Show the console language. Web help follows the WebUI language.", "查看控制台语言。网页终端帮助跟随网页语言。");
+    ts_help_line(lang, "-l, --list", "List available languages", "列出可用语言");
+    ts_help_line(lang, "en / zh-cn / zh", "Set the device default to English or Chinese", "将设备默认语言设为英文或中文");
+    ts_help_examples(lang,
+        "  lang -l\n"
+        "  lang zh-cn");
+}
+
 /* Keep the bilingual display order independent of SDK registration order.
  * NULL names start a group.
- * Only dispatch handlers with an actual help branch (never execute reboot). */
+ * Details never enter the command handlers. */
 static const struct {
     const char *name, *en, *zh;
-    bool has_help;
+    void (*print)(ts_language_t lang);
 } console_help[] = {
-    {NULL, "Remote access and transfers", "远程与传输", false},
-    {"ssh", "Open a shell, run a command or forward a port", "登录远端、执行命令或转发端口", true},
-    {"scp", "Upload or download one file", "上传或下载单个文件", true},
-    {"sftp", "List, transfer and manage remote files", "列出、传输和管理远端文件", true},
-    {"ssh-keygen", "Generate a key pair", "生成密钥对", true},
-    {"ssh-copy-id", "Install a public key on a host", "将公钥部署到远端主机", true},
-    {"key", "Manage stored keys", "管理已存储的密钥", true},
-    {"hosts", "Inspect host fingerprints and deployments", "查看主机指纹与部署记录", true},
+    {NULL, "Remote access and transfers", "远程与传输", NULL},
+    {"ssh", "Open a shell, run a command or forward a port", "登录远端、执行命令或转发端口", ts_cmd_ssh_print_help},
+    {"scp", "Upload or download one file", "上传或下载单个文件", ts_cmd_scp_print_help},
+    {"sftp", "List, transfer and manage remote files", "列出、传输和管理远端文件", ts_cmd_sftp_print_help},
+    {"ssh-keygen", "Generate a key pair", "生成密钥对", ts_cmd_ssh_keygen_print_help},
+    {"ssh-copy-id", "Install a public key on a host", "将公钥部署到远端主机", ts_cmd_ssh_copy_id_print_help},
+    {"key", "Manage stored keys", "管理已存储的密钥", ts_cmd_key_print_help},
+    {"hosts", "Inspect host fingerprints and deployments", "查看主机指纹与部署记录", ts_cmd_hosts_print_help},
 
-    {NULL, "Files and utilities", "文件与常用", false},
-    {"ls", "List files", "列出文件", true},
-    {"cat", "Print a file", "显示文件内容", true},
-    {"cd", "Change directory (cd path)", "切换目录（cd 路径）", false},
-    {"pwd", "Show current directory", "显示当前目录", false},
-    {"mkdir", "Create a directory", "创建目录", true},
-    {"rm", "Remove files or directories", "删除文件或目录", true},
-    {"cp", "Copy a file", "复制文件", true},
-    {"mv", "Move or rename a file", "移动文件或改名", true},
-    {"hexdump", "Show file bytes in hex", "以十六进制查看文件", true},
-    {"ps", "List FreeRTOS tasks", "查看 FreeRTOS 任务", true},
-    {"tasks", "List running tasks and stack space", "查看任务与栈空间", false},
-    {"df", "Show disk space", "查看磁盘空间", true},
-    {"storage", "Inspect and manage storage", "查看和管理存储设备", true},
-    {"free", "Show available memory", "查看可用内存", false},
-    {"ip", "Show addresses (ip addr show)", "查看网络地址（ip addr show）", true},
-    {"ifconfig", "Show interface status", "查看网络接口状态", true},
-    {"uptime", "Show time since boot", "查看启动后运行时长", true},
-    {"uname", "Show firmware and chip information", "查看固件和芯片信息", true},
-    {"clear", "Clear the terminal", "清屏", false},
-    {"echo", "Print text (echo text)", "输出文字（echo 内容）", false},
-    {"help", "Show commands or help <command>", "列出命令或输入 help <命令>", false},
+    {NULL, "Files and utilities", "文件与常用", NULL},
+    {"ls", "List files", "列出文件", ts_cmd_ls_print_help},
+    {"cat", "Print a file", "显示文件内容", ts_cmd_cat_print_help},
+    {"cd", "Change directory (cd path)", "切换目录（cd 路径）", ts_cmd_cd_print_help},
+    {"pwd", "Show current directory", "显示当前目录", ts_cmd_pwd_print_help},
+    {"mkdir", "Create a directory", "创建目录", ts_cmd_mkdir_print_help},
+    {"rm", "Remove files or directories", "删除文件或目录", ts_cmd_rm_print_help},
+    {"cp", "Copy a file", "复制文件", ts_cmd_cp_print_help},
+    {"mv", "Move or rename a file", "移动文件或改名", ts_cmd_mv_print_help},
+    {"hexdump", "Show file bytes in hex", "以十六进制查看文件", ts_cmd_hexdump_print_help},
+    {"ps", "List FreeRTOS tasks", "查看 FreeRTOS 任务", ts_cmd_ps_print_help},
+    {"tasks", "List running tasks and stack space", "查看任务与栈空间", ts_cmd_tasks_print_help},
+    {"df", "Show disk space", "查看磁盘空间", ts_cmd_df_print_help},
+    {"storage", "Inspect and manage storage", "查看和管理存储设备", ts_cmd_storage_print_help},
+    {"free", "Show available memory", "查看可用内存", ts_cmd_free_print_help},
+    {"ip", "Show addresses (ip addr show)", "查看网络地址（ip addr show）", ts_cmd_ip_print_help},
+    {"ifconfig", "Show interface status", "查看网络接口状态", ts_cmd_ifconfig_print_help},
+    {"uptime", "Show time since boot", "查看启动后运行时长", ts_cmd_uptime_print_help},
+    {"uname", "Show firmware and chip information", "查看固件和芯片信息", ts_cmd_uname_print_help},
+    {"clear", "Clear the terminal", "清屏", ts_cmd_clear_print_help},
+    {"echo", "Print text (echo text)", "输出文字（echo 内容）", ts_cmd_echo_print_help},
+    {"help", "Show commands or help <command>", "列出命令或输入 help <命令>", ts_cmd_help_print_help},
 
-    {NULL, "System and network", "系统与网络", false},
-    {"system", "System controls (reboot / sysinfo / version)", "系统管理（reboot / sysinfo / version）", true},
-    {"reboot", "Restart the device immediately", "立即重启设备", false},
-    {"sysinfo", "Show chip and memory details", "查看芯片与内存信息", false},
-    {"version", "Show firmware and SDK versions", "查看固件与 SDK 版本", false},
-    {"service", "Manage services", "管理服务", true},
-    {"config", "Manage configuration", "管理配置", true},
-    {"net", "View or change network settings", "查看或修改网络配置", true},
-    {"wifi", "Manage Wi-Fi", "管理 Wi-Fi", true},
-    {"dhcp", "Manage the DHCP server", "管理 DHCP 服务", true},
-    {"nat", "Manage the NAT gateway", "管理 NAT 网关", true},
-    {"ota", "Update or roll back firmware", "更新或回滚固件", true},
-    {"log", "Set log level (log -l level [-t tag])", "设置日志级别（log -l 级别 [-t 标签]）", false},
-    {"lang", "Select console language (lang en or lang zh-cn)", "选择控制台语言（lang en 或 lang zh-cn）", false},
+    {NULL, "System and network", "系统与网络", NULL},
+    {"system", "System controls (reboot / sysinfo / version)", "系统管理（reboot / sysinfo / version）", ts_cmd_system_print_help},
+    {"reboot", "Restart the device immediately", "立即重启设备", ts_cmd_reboot_print_help},
+    {"sysinfo", "Show chip and memory details", "查看芯片与内存信息", ts_cmd_sysinfo_print_help},
+    {"version", "Show firmware and SDK versions", "查看固件与 SDK 版本", ts_cmd_version_print_help},
+    {"service", "Manage services", "管理服务", ts_cmd_service_print_help},
+    {"config", "Manage configuration", "管理配置", ts_cmd_config_print_help},
+    {"net", "View or change network settings", "查看或修改网络配置", ts_cmd_net_print_help},
+    {"wifi", "Manage Wi-Fi", "管理 Wi-Fi", ts_cmd_wifi_print_help},
+    {"dhcp", "Manage the DHCP server", "管理 DHCP 服务", ts_cmd_dhcp_print_help},
+    {"nat", "Manage the NAT gateway", "管理 NAT 网关", ts_cmd_nat_print_help},
+    {"ota", "Update or roll back firmware", "更新或回滚固件", ts_cmd_ota_print_help},
+    {"log", "Set log level (log -l level [-t tag])", "设置日志级别（log -l 级别 [-t 标签]）", ts_cmd_log_print_help},
+    {"lang", "Set device language (lang en or lang zh-cn)", "设置设备默认语言（lang en 或 lang zh-cn）", ts_cmd_lang_print_help},
 
-    {NULL, "Hardware and devices", "硬件与设备", false},
-    {"fan", "Monitor and control fans", "监控和控制风扇", true},
-    {"temp", "Configure temperature sources", "配置温度源", true},
-    {"led", "Control lights and matrix display", "控制灯光与点阵显示", true},
-    {"power", "Inspect power and voltage", "查看功耗和电压", true},
-    {"voltprot", "Configure voltage protection", "配置电压保护", true},
-    {"gpio", "Inspect or control GPIO pins", "查看或控制 GPIO 引脚", true},
-    {"device", "Manage attached devices", "管理连接的设备", true},
-    {"monitor", "Monitor compute devices", "监控算力设备", true},
-    {"auto", "Manage automation rules", "管理自动化规则", true}
+    {NULL, "Hardware and devices", "硬件与设备", NULL},
+    {"fan", "Monitor and control fans", "监控和控制风扇", ts_cmd_fan_print_help},
+    {"temp", "Configure temperature sources", "配置温度源", ts_cmd_temp_print_help},
+    {"led", "Control lights and matrix display", "控制灯光与点阵显示", ts_cmd_led_print_help},
+    {"power", "Inspect power and voltage", "查看功耗和电压", ts_cmd_power_print_help},
+    {"voltprot", "Configure voltage protection", "配置电压保护", ts_cmd_voltprot_print_help},
+    {"gpio", "Inspect or control GPIO pins", "查看或控制 GPIO 引脚", ts_cmd_gpio_print_help},
+    {"device", "Manage attached devices", "管理连接的设备", ts_cmd_device_print_help},
+    {"monitor", "Monitor compute devices", "监控算力设备", ts_cmd_monitor_print_help},
+    {"auto", "Manage automation rules", "管理自动化规则", ts_cmd_auto_print_help}
 };
 
-static int cmd_help(int argc, char **argv)
+int ts_console_print_help(const char *query)
 {
-    bool zh = ts_i18n_get_language() == TS_LANG_ZH_CN;
-    if (argc > 2) {
-        ts_console_printf("%s\n", TS_STR(TS_STR_HELP_USE_CMD));
-        return 1;
-    }
-    const char *query = argc == 2 ? argv[1] : NULL;
-    if (query && (!strcmp(query,"--help") || !strcmp(query,"-h"))) query = "help";
-    for (size_t i = 0; i < sizeof(console_help)/sizeof(console_help[0]); ++i) {
+    const ts_language_t lang = help_language();
+    const bool zh = lang == TS_LANG_ZH_CN;
+    for (size_t i = 0; i < sizeof(console_help) / sizeof(console_help[0]); ++i) {
         const char *name = console_help[i].name;
+        if (query) {
+            if (!name || strcmp(query, name)) continue;
+            console_help[i].print(lang);
+            return 0;
+        }
         const char *text = zh ? console_help[i].zh : console_help[i].en;
-        if (!name) {
-            if (!query) ts_console_printf("\n[%s]\n", text);
-            continue;
-        }
-        if (query && strcmp(query, name)) continue;
-        if (query && console_help[i].has_help) {
-            char line[TS_CONSOLE_MAX_CMD_NAME + 8];
-            snprintf(line, sizeof(line), "%s --help", name);
-            ts_cmd_result_t result = {0};
-            return ts_console_exec(line, &result) == ESP_OK ? result.code : 1;
-        }
-        ts_console_printf("  %-13s %s\n", name, text);
-        if (query) return 0;
+        if (name) ts_console_printf("  %-13s %s\n", name, text);
+        else ts_console_printf("\n[%s]\n", text);
     }
     if (query) {
         ts_console_printf(zh ? "未知命令 %s，请输入 help 查看列表。\n" :
                               "Unknown command %s. Type help to list commands.\n", query);
         return 1;
     }
-    ts_console_printf("\n%s\n", TS_STR(TS_STR_HELP_USE_CMD));
+    ts_console_printf("\n%s\n", ts_i18n_get_lang(lang, TS_STR_HELP_USE_CMD));
     return 0;
+}
+
+static int cmd_help(int argc, char **argv)
+{
+    if (argc > 2) {
+        ts_help_usage(help_language(), "help [command]");
+        return 1;
+    }
+    const char *query = argc == 2 ? argv[1] : NULL;
+    if (query && (!strcmp(query, "--help") || !strcmp(query, "-h"))) query = "help";
+    return ts_console_print_help(query);
 }
 
 /*===========================================================================*/
@@ -136,6 +246,7 @@ static int cmd_help(int argc, char **argv)
 
 static int cmd_version(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--help")) return ts_console_print_help("version");
     ts_console_printf("\nTianShanOS\n");
     ts_console_printf("Version: %d.%d.%d\n", 
                       TS_CONSOLE_VERSION_MAJOR,
@@ -153,6 +264,7 @@ static int cmd_version(int argc, char **argv)
 
 static int cmd_sysinfo(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--help")) return ts_console_print_help("sysinfo");
     esp_chip_info_t chip_info;
     esp_chip_info(&chip_info);
     
@@ -223,6 +335,7 @@ static int cmd_sysinfo(int argc, char **argv)
 
 static int cmd_tasks(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--help")) return ts_console_print_help("tasks");
     ts_console_printf("\nTask List\n");
     ts_console_printf("=========\n\n");
     
@@ -276,6 +389,7 @@ static int cmd_tasks(int argc, char **argv)
 
 static int cmd_free(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--help")) return ts_console_print_help("free");
     ts_console_printf("\nMemory Information\n");
     ts_console_printf("==================\n\n");
     
@@ -311,6 +425,11 @@ static int cmd_free(int argc, char **argv)
 
 static int cmd_reboot(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--help")) return ts_console_print_help("reboot");
+    if (argc != 1) {
+        ts_help_usage(help_language(), "reboot");
+        return 1;
+    }
     ts_console_printf("Rebooting...\n");
     vTaskDelay(pdMS_TO_TICKS(100));
     esp_restart();
@@ -323,6 +442,7 @@ static int cmd_reboot(int argc, char **argv)
 
 static int cmd_clear(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--help")) return ts_console_print_help("clear");
     /* ANSI escape code to clear screen */
     ts_console_printf("\033[2J\033[H");
     return 0;
@@ -353,43 +473,48 @@ static struct {
 
 static int cmd_lang(int argc, char **argv)
 {
-    int nerrors = arg_parse(argc, argv, (void **)&s_lang_args);
-    if (nerrors != 0) {
-        arg_print_errors(stderr, s_lang_args.end, argv[0]);
+    if (argc == 2 && !strcmp(argv[1], "--help")) return ts_console_print_help("lang");
+    if (arg_parse(argc, argv, (void **)&s_lang_args) != 0) {
+        ts_help_usage(help_language(), "lang [-l | en | zh-cn | zh]");
         return 1;
     }
-    
-    /* List available languages */
-    if (s_lang_args.list->count > 0) {
-        ts_console_printf("\nAvailable languages:\n");
+
+    const ts_console_exec_context_t *ctx = ts_console_current_context();
+    const bool web = ctx && ctx->remote && ctx->lang != TS_CONSOLE_LANG_DEFAULT;
+    if (s_lang_args.list->count) {
+        ts_console_printf("%s\n", web && help_language() == TS_LANG_ZH_CN ? "可用语言" : "Available languages");
         ts_console_printf("  en     - %s\n", ts_i18n_get_language_name(TS_LANG_EN));
         ts_console_printf("  zh-cn  - %s\n", ts_i18n_get_language_name(TS_LANG_ZH_CN));
-        ts_console_printf("\nCurrent: %s\n\n", ts_i18n_get_language_name(ts_i18n_get_language()));
-        return 0;
-    }
-    
-    /* Set language */
-    if (s_lang_args.lang->count > 0) {
-        const char *lang_str = s_lang_args.lang->sval[0];
+    } else if (s_lang_args.lang->count) {
+        const char *code = s_lang_args.lang->sval[0];
         ts_language_t lang;
-        
-        if (strcmp(lang_str, "en") == 0) lang = TS_LANG_EN;
-        else if (strcmp(lang_str, "zh-cn") == 0 || strcmp(lang_str, "zh") == 0) lang = TS_LANG_ZH_CN;
+        if (!strcmp(code, "en")) lang = TS_LANG_EN;
+        else if (!strcmp(code, "zh-cn") || !strcmp(code, "zh")) lang = TS_LANG_ZH_CN;
         else {
-            ts_console_error("Unknown language: %s\n", lang_str);
-            ts_console_printf("Use 'lang -l' to list available languages\n");
+            ts_console_error(help_language() == TS_LANG_ZH_CN ?
+                             "未知语言，请用 lang -l 查看可用语言。\n" :
+                             "Unknown language. Use lang -l to list languages.\n");
             return 1;
         }
-        
         ts_i18n_set_language(lang);
-        ts_console_success("Language set to: %s\n", ts_i18n_get_language_name(lang));
-        ts_console_printf("%s\n", TS_STR(TS_STR_WELCOME));
-    } else {
-        /* Show current language */
-        ts_console_printf("Current language: %s\n", ts_i18n_get_language_name(ts_i18n_get_language()));
-        ts_console_printf("Use 'lang -l' to list available languages\n");
+        if (!web) {
+            ts_console_success("Language set to: %s\n", ts_i18n_get_language_name(lang));
+            ts_console_printf("%s\n", TS_STR(TS_STR_WELCOME));
+            return 0;
+        }
     }
-    
+
+    const ts_language_t current = help_language();
+    if (!web) {
+        ts_console_printf("Current language: %s\n", ts_i18n_get_language_name(current));
+        if (!s_lang_args.list->count) ts_console_printf("Use 'lang -l' to list available languages\n");
+        return 0;
+    }
+    const bool zh = current == TS_LANG_ZH_CN;
+    ts_console_printf(zh ? "当前网页语言: %s\n" : "WebUI language: %s\n",
+                      ts_i18n_get_language_name(current));
+    ts_console_printf(zh ? "设备默认语言: %s\n" : "Device default: %s\n",
+                      ts_i18n_get_language_name(ts_i18n_get_language()));
     return 0;
 }
 
@@ -405,6 +530,7 @@ static struct {
 
 static int cmd_log(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--help")) return ts_console_print_help("log");
     int nerrors = arg_parse(argc, argv, (void **)&s_log_args);
     if (nerrors != 0) {
         arg_print_errors(stderr, s_log_args.end, argv[0]);
@@ -537,8 +663,8 @@ esp_err_t ts_console_register_builtin_cmds(void)
 static int cmd_ps(int argc, char **argv)
 {
     if (argc == 1) return cmd_tasks(argc, argv);
-    ts_console_printf("ps   List FreeRTOS tasks.\n");
-    return argc == 2 && !strcmp(argv[1],"--help") ? 0 : 1;
+    int result = ts_console_print_help(argv[0]);
+    return argc == 2 && !strcmp(argv[1], "--help") ? result : 1;
 }
 
 esp_err_t ts_cmd_task_alias_register(void)

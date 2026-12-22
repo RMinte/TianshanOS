@@ -13,6 +13,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_temp_source.h"
 #include "ts_api.h"
 #include "ts_log.h"
@@ -233,21 +234,7 @@ static int temp_cmd_handler(int argc, char **argv)
     bool json = s_temp_args.json->count > 0;
     
     if (s_temp_args.help->count > 0) {
-        ts_console_printf("Usage: temp [OPTIONS]\n");
-        ts_console_printf("\nOptions:\n");
-        ts_console_printf("  --status        Show current temperature and source\n");
-        ts_console_printf("  --set           Set manual temperature\n");
-        ts_console_printf("  --mode          Set temperature mode (auto/manual)\n");
-        ts_console_printf("  --providers     List all temperature providers\n");
-        ts_console_printf("  --value,-V <n>  Temperature value in °C\n");
-        ts_console_printf("  --json,-j       Output in JSON format\n");
-        ts_console_printf("  --help,-h       Show this help\n");
-        ts_console_printf("\nExamples:\n");
-        ts_console_printf("  temp --status             # Show current temperature\n");
-        ts_console_printf("  temp --set -V 45.5        # Set to 45.5°C (manual mode)\n");
-        ts_console_printf("  temp --mode --value auto  # Switch to auto mode\n");
-        ts_console_printf("  temp --providers --json   # List providers in JSON\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors > 0) {
@@ -291,6 +278,22 @@ static int temp_cmd_handler(int argc, char **argv)
 /*===========================================================================*/
 /*                          Registration                                      */
 /*===========================================================================*/
+
+void ts_cmd_temp_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "temp [options]");
+    ts_help_line(lang, "--status", "Show temperature and current source", "查看当前温度及来源");
+    ts_help_line(lang, "--providers", "List temperature providers", "列出可用温度源");
+    ts_help_line(lang, "--set", "Set the manual temperature in °C", "手动设置温度（摄氏度）");
+    ts_help_line(lang, "--mode", "Choose auto or manual", "切换 auto 或 manual 模式");
+    ts_help_line(lang, "-V, --value value", "Temperature for --set or mode for --mode", "指定 --set 的温度或 --mode 的模式");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  temp --providers --json\n"
+        "  temp --set -V 45.5\n"
+        "  temp --mode --value auto");
+}
 
 esp_err_t ts_cmd_temp_register(void)
 {

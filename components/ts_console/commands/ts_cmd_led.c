@@ -16,6 +16,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_api.h"
 #include "ts_led.h"
 #include "ts_led_effect.h"
@@ -2005,87 +2006,7 @@ static int cmd_led(int argc, char **argv)
     
     // 显示帮助
     if (s_led_args.help->count > 0) {
-        ts_console_printf("Usage: led [options]\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  -s, --status           Show LED device status\n");
-        ts_console_printf("      --on               Turn on LED with color\n");
-        ts_console_printf("      --off              Turn off LED\n");
-        ts_console_printf("  -b, --brightness       Get/set brightness\n");
-        ts_console_printf("  -c, --clear            Clear all LEDs on device\n");
-        ts_console_printf("  -e, --effect           Start LED animation effect\n");
-        ts_console_printf("      --stop-effect      Stop running animation\n");
-        ts_console_printf("      --list-effects     List available animations\n");
-        ts_console_printf("      --filter           Apply post-processing filter\n");
-        ts_console_printf("      --stop-filter      Remove post-processing filter\n");
-        ts_console_printf("      --list-filters     List available filters\n");
-        ts_console_printf("      --filter-name      Filter name (pulse, blink, etc.)\n");
-        ts_console_printf("      --parse-color      Parse color info\n");
-        ts_console_printf("      --image            Display image on matrix\n");
-        ts_console_printf("      --qrcode           Generate and display QR code\n");
-        ts_console_printf("      --draw-text        Display text on matrix\n");
-        ts_console_printf("      --text <string>    Text content for QR code/text display\n");
-        ts_console_printf("      --font <name>      Font name (default: cjk)\n");
-        ts_console_printf("      --align <mode>     Text align: left, center, right\n");
-        ts_console_printf("      --ecc <L|M|Q|H>    QR error correction level\n");
-        ts_console_printf("      --file <path>      Image file path\n");
-        ts_console_printf("  -d, --device <name>    Device: touch, board, matrix\n");
-        ts_console_printf("  -n, --name <effect>    Animation name\n");
-        ts_console_printf("  -v, --value <0-255>    Brightness value\n");
-        ts_console_printf("      --color <color>    Color: #RRGGBB or name\n");
-        ts_console_printf("      --speed <1-100>    Effect speed (1=slow, 100=fast)\n");
-        ts_console_printf("  -j, --json             JSON output\n");
-        ts_console_printf("  -h, --help             Show this help\n\n");
-        ts_console_printf("Devices:\n");
-        ts_console_printf("  touch   - Single indicator LED (point light)\n");
-        ts_console_printf("  board   - PCB edge ring LEDs (28 LEDs, circular)\n");
-        ts_console_printf("  matrix  - LED matrix panel (32x32, grid)\n\n");
-        ts_console_printf("Effects (by device type):\n");
-        ts_console_printf("  Common:  rainbow, breathing, solid, sparkle\n");
-        ts_console_printf("  Touch:   pulse, heartbeat, color_cycle\n");
-        ts_console_printf("  Board:   chase, comet, spin, breathe_wave\n");
-        ts_console_printf("  Matrix:  fire, rain, plasma, ripple\n");
-        ts_console_printf("\n  Use 'led --list-effects' for all, or\n");
-        ts_console_printf("       'led --list-effects --device <name>' for specific device\n\n");
-        ts_console_printf("Boot Configuration:\n");
-        ts_console_printf("  --save                 Save current state as boot config\n");
-        ts_console_printf("  --show-boot            Show saved boot config\n");
-        ts_console_printf("  --clear-boot           Clear boot config\n\n");
-        ts_console_printf("Examples:\n");
-        ts_console_printf("  led --status\n");
-        ts_console_printf("  led --on --device touch                  (white)\n");
-        ts_console_printf("  led --on --device touch --color red\n");
-        ts_console_printf("  led --on --device touch --color #FF0000\n");
-        ts_console_printf("  led --off --device touch\n");
-        ts_console_printf("  led --brightness --device touch --value 128\n");
-        ts_console_printf("  led --effect --device touch --name heartbeat\n");
-        ts_console_printf("  led --effect --device board --name spin --speed 50\n");
-        ts_console_printf("  led --effect --device matrix --name fire\n");
-        ts_console_printf("  led --stop-effect --device touch\n");
-        ts_console_printf("  led --save --device touch                (save touch)\n");
-        ts_console_printf("  led --save                               (save all)\n");
-        ts_console_printf("  led --show-boot                          (show saved)\n");
-        ts_console_printf("  led --image --device matrix --file /sdcard/logo.png\n");
-        ts_console_printf("  led --filter --device matrix --filter-name pulse\n");
-        ts_console_printf("  led --filter --device matrix --filter-name blink --speed 80\n");
-        ts_console_printf("  led --stop-filter --device matrix\n");
-        ts_console_printf("  led --list-filters\n");
-        ts_console_printf("  led --qrcode --text \"https://tianshan.io\"\n");
-        ts_console_printf("  led --qrcode --text \"HELLO\" --ecc H\n");
-        ts_console_printf("  led --qrcode --text \"192.168.1.1\" --color green\n");
-        ts_console_printf("  led --draw-text --text \"Hi\" --font boutique9x9\n");
-        ts_console_printf("  led --draw-text --text \"Hello\" --color cyan --align center\n");
-        ts_console_printf("  led --draw-text --text-file /sdcard/msg.txt --font cjk\n");
-        ts_console_printf("\nSupported image formats: PNG, BMP, JPG, GIF (animated)\n");
-        ts_console_printf("\nText display:\n");
-        ts_console_printf("  Font files in /sdcard/fonts/*.fnt (use tools/ttf2fnt.py)\n");
-        ts_console_printf("  Chinese: use --text-file with UTF-8 file (recommended)\n");
-        ts_console_printf("  Or use escape: --text \"\\\\u4f60\\\\u597d\" (你好)\n");
-        ts_console_printf("\nQR Code v4 capacity (alphanumeric):\n");
-        ts_console_printf("  ECC L (~7%% recovery):  114 chars\n");
-        ts_console_printf("  ECC M (~15%% recovery): 90 chars\n");
-        ts_console_printf("  ECC Q (~25%% recovery): 67 chars\n");
-        ts_console_printf("  ECC H (~30%% recovery): 50 chars\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     // 检查是否是 --draw-text 命令并且可以从原始命令行提取文本
@@ -2313,6 +2234,59 @@ static int cmd_led(int argc, char **argv)
 /*===========================================================================*/
 /*                          Registration                                      */
 /*===========================================================================*/
+
+void ts_cmd_led_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "led [options]");
+    ts_help_line(lang, "-s, --status", "Show LED status", "查看灯光状态");
+    ts_help_line(lang, "-d, --device name", "Select touch, board or matrix", "选择 touch、board 或 matrix");
+    ts_help_line(lang, "--on / --off", "Turn LEDs on or off", "打开或关闭灯光");
+    ts_help_line(lang, "-b, --brightness", "Read or set brightness with --value", "读取亮度或配合 --value 设置亮度");
+    ts_help_line(lang, "-v, --value n", "Brightness (0–255) or test mode", "亮度（0–255）或测试模式");
+    ts_help_line(lang, "-c, --clear", "Clear the display", "清空显示");
+    ts_help_line(lang, "-t, --test", "Show a test pattern", "显示测试图案");
+    ts_help_line(lang, "--color color / --parse-color", "Select or inspect a color", "指定或解析颜色");
+    ts_help_line(lang, "-e, --effect", "Start the animation selected by --name", "启动 --name 指定的动画");
+    ts_help_line(lang, "-n, --name name", "Effect name", "动画名称");
+    ts_help_line(lang, "--list-effects / --stop-effect", "List effects or stop playback", "列出或停止动画");
+    ts_help_line(lang, "--filter --filter-name name", "Apply a filter", "应用滤镜");
+    ts_help_line(lang, "--list-filters / --stop-filter", "List filters or remove the current filter", "列出或停用滤镜");
+    ts_help_line(lang, "--speed n / --intensity n", "Speed (1–100) and intensity (0–100)", "速度（1–100）和强度（0–100）");
+    ts_help_line(lang, "--scale n / --levels n", "Scale (1–100) and levels (2–16)", "缩放（1–100）和色阶（2–16）");
+    ts_help_line(lang, "--saturation n / --amount n", "Saturation (0–255) and amount (-100 to 100)", "饱和度（0–255）和调节量（-100 至 100）");
+    ts_help_line(lang, "--wavelength n / --amplitude n", "Wavelength (1–32) and amplitude (1–16)", "波长（1–32）和振幅（1–16）");
+    ts_help_line(lang, "--direction n / --width n", "Direction (0–3) and width (1–8)", "方向（0–3）和宽度（1–8）");
+    ts_help_line(lang, "--frequency n / --density n", "Frequency and density (0–100)", "频率和密度（0–100）");
+    ts_help_line(lang, "--decay n", "Fade speed (0–255)", "衰减速度（0–255）");
+    ts_help_line(lang, "--image", "Display a PNG, BMP, JPG or GIF file", "显示 PNG、BMP、JPG 或 GIF 图像");
+    ts_help_line(lang, "-f, --file path", "Image file", "图像文件");
+    ts_help_line(lang, "--center image|content", "Center the image or its content", "按图像或内容居中");
+    ts_help_line(lang, "--qrcode", "Generate a QR code from --text", "将 --text 内容生成二维码");
+    ts_help_line(lang, "--ecc L|M|Q|H / --bg path", "QR correction level and image source", "二维码纠错等级和图像来源");
+    ts_help_line(lang, "--draw-text / --stop-text", "Draw or stop the matrix text overlay", "显示或停止点阵文字");
+    ts_help_line(lang, "--text string / --text-file path", "Text or a UTF-8 file", "文字或 UTF-8 文件");
+    ts_help_line(lang, NULL, "Load .fnt fonts from /sdcard/fonts. For Chinese text, use --text-file.",
+                 "字体文件放在 /sdcard/fonts，中文建议使用 --text-file。");
+    ts_help_line(lang, "--font name / --align mode", "Font and alignment (left, center, right)", "字体与对齐方式（left、center、right）");
+    ts_help_line(lang, "--scroll dir / --loop", "Scroll left, right, up, down or none. Loop if set.", "滚动方向 left、right、up、down 或 none，可循环");
+    ts_help_line(lang, "--x n / --y n / --invert", "Position and inversion on overlap", "位置和重叠时反色");
+    ts_help_line(lang, "--cc / --cc-set / --cc-reset", "Read, set or reset color correction", "查看、设置或重置色彩校正");
+    ts_help_line(lang, "--cc-enabled / --cc-gamma n", "Enable correction and set gamma (0.1–4)", "启用校正和设置伽马（0.1–4）");
+    ts_help_line(lang, "--cc-wp-r n / --cc-wp-g n", "Red and green white point factors (0–2)", "白点红、绿通道系数（0–2）");
+    ts_help_line(lang, "--cc-wp-b n", "Blue white point factor (0–2)", "白点蓝通道系数（0–2）");
+    ts_help_line(lang, "--cc-brightness n / --cc-saturation n", "Brightness and saturation factors (0–2)", "亮度和饱和度系数（0–2）");
+    ts_help_line(lang, "--cc-export / --cc-import", "Export to or import from SD", "导出到 SD 卡或从中导入校正参数");
+    ts_help_line(lang, "--save / --show-boot / --clear-boot", "Save, show or clear startup settings", "保存、查看或清空启动配置");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  led --effect --device matrix --name fire\n"
+        "  led --filter --device matrix --filter-name pulse\n"
+        "  led --image --device matrix --file /sdcard/logo.png\n"
+        "  led --qrcode --text \"HELLO\" --ecc H\n"
+        "  led --draw-text --text-file /sdcard/msg.txt --font cjk\n"
+        "  led --draw-text --text \"\\\\u4f60\\\\u597d\"");
+}
 
 esp_err_t ts_cmd_led_register(void)
 {

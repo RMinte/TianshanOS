@@ -17,9 +17,18 @@ function fixture(code) {
     term.setupInputHandler();
     term.connected=true;
     term.ws={readyState:1,send:s=>calls.push(JSON.parse(s)),close(){}};
-    return {term,calls,output,classes,events};
+    return {term,calls,output,classes,events,window:context.window};
 }
 for (const [variant,code] of [['source',src],['minified',min]]) {
+    test(variant+' sends only supported UI languages with local commands',()=>{
+        const {term,calls,window}=fixture(code);
+        for(const lang of ['zh-CN','en-US','other',null]) {
+            window.i18n={getLanguage:()=>lang};
+            term.sendCommand('help');
+            assert.deepEqual(calls.pop(),{type:'terminal_input',data:'help',
+                ...(['zh-CN','en-US'].includes(lang)?{lang}:{})});
+        }
+    });
     test(variant+' 13 SSH routes and explicit credentials',()=>{
         const cases=[
             ['ssh u@h',{}], ['ssh u@h "uname -a"'], ['ssh -L 8080:h:80 u@h'], ['ssh-keygen'], ['ssh-copy-id u@h'],

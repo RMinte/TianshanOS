@@ -86,56 +86,6 @@ static const char *s_strings_en[TS_STR_MAX] = {
     /* Help messages */
     [TS_STR_HELP_USE_CMD]      = "Use help <command> for details.",
     [TS_STR_SSH_HELP_USE]      = "Use 'ssh --help' for usage information",
-    [TS_STR_SSH_HELP_USAGE]    =
-        "Usage\n"
-        "  ssh [-p port] [-i keyid|/path] [-l user] [-v] user@host [command...]\n"
-        "  ssh -i agx nvidia@192.168.1.100\n"
-        "  ssh -p 22 -i /sdcard/id_rsa nvidia@host \"uname -a\"\n"
-        "  ssh -L 8080:localhost:80 -i agx nvidia@host\n"
-        "  ssh-keygen -t rsa2048 -f /sdcard/id_rsa\n"
-        "  ssh-copy-id -i agx nvidia@host\n"
-        "\n"
-        "Legacy options\n"
-        "  ssh --host host --user name --keyid id --exec command\n"
-        "  ssh --host host --user name --keyid id --shell",
-    [TS_STR_SSH_HELP_DESC]     = "SSH client for remote operations",
-    [TS_STR_SSH_HELP_CONN_OPTS]= "Connection Options:",
-    [TS_STR_SSH_HELP_HOST]     = "  --host <ip>       Remote host address",
-    [TS_STR_SSH_HELP_PORT]     = "  --port <num>      SSH port (default: 22)",
-    [TS_STR_SSH_HELP_USER]    = "  --user <name>     Username",
-    [TS_STR_SSH_HELP_PASSWORD] = "  --password <pwd>  Password (for password auth)",
-    [TS_STR_SSH_HELP_KEY]      = "  --key <path>      Private key file (for public key auth)",
-    [TS_STR_SSH_HELP_KEYID]   = "  --keyid <id>      Use key from secure storage (see 'key' command)",
-    [TS_STR_SSH_HELP_EXEC]    = "  --exec <cmd>      Execute command on remote host",
-    [TS_STR_SSH_HELP_SHELL]   = "  --shell           Open interactive shell",
-    [TS_STR_SSH_HELP_FORWARD] = "  --forward <spec>  Port forwarding: L<local>:<remote_host>:<remote_port>",
-    [TS_STR_SSH_HELP_TEST]    = "  --test            Test SSH connection",
-    [TS_STR_SSH_HELP_TIMEOUT] = "  --timeout <sec>   Connection timeout in seconds (default: 10)",
-    [TS_STR_SSH_HELP_VERBOSE] = "  --verbose         Show detailed output",
-    [TS_STR_SSH_HELP_KEY_MGMT]= "Key File Management:",
-    [TS_STR_SSH_HELP_KEYGEN]  = "  --keygen          Generate SSH key pair to file",
-    [TS_STR_SSH_HELP_COPYID]  = "  --copyid          Deploy public key to remote server",
-    [TS_STR_SSH_HELP_REVOKE]  = "  --revoke          Remove public key from remote server",
-    [TS_STR_SSH_HELP_TYPE]    = "  --type <type>     Key type: rsa, rsa2048, rsa4096, ecdsa, ec256, ec384",
-    [TS_STR_SSH_HELP_OUTPUT]  = "  --output <path>   Output file path for private key",
-    [TS_STR_SSH_HELP_COMMENT]  = "  --comment <text>  Comment for the public key",
-    [TS_STR_SSH_HELP_GENERAL] = "General:",
-    [TS_STR_SSH_HELP_HELP_OPT]= "  --help            Show this help",
-    [TS_STR_SSH_HELP_EXAMPLES]= "Examples:",
-    [TS_STR_SSH_HELP_EX_KEYGEN]= "  # Generate RSA key pair to file",
-    [TS_STR_SSH_HELP_EX_KEYGEN_CMD] = "  ssh --keygen --type rsa2048 --output /sdcard/id_rsa",
-    [TS_STR_SSH_HELP_EX_STORED]= "  # Connect using stored key (manage keys with 'key' command)",
-    [TS_STR_SSH_HELP_EX_KEY_LIST] = "  key --list                                          # List stored keys",
-    [TS_STR_SSH_HELP_EX_KEY_GEN]  = "  key --generate --id agx --type rsa                  # Generate RSA key",
-    [TS_STR_SSH_HELP_EX_SSH]  = "  ssh --host 192.168.1.100 --user nvidia --keyid agx --shell",
-    [TS_STR_SSH_HELP_EX_COPYID]= "  # Deploy public key to remote server (using secure storage key)",
-    [TS_STR_SSH_HELP_EX_COPYID_CMD] = "  ssh --copyid --host 192.168.1.100 --user nvidia --password pw --keyid agx",
-    [TS_STR_SSH_HELP_EX_REVOKE]= "  # Revoke (remove) deployed public key from remote server",
-    [TS_STR_SSH_HELP_EX_REVOKE_CMD] = "  ssh --revoke --host 192.168.1.100 --user nvidia --password pw --keyid agx",
-    [TS_STR_SSH_HELP_EX_FILE] = "  # Or deploy using file-based key",
-    [TS_STR_SSH_HELP_EX_FILE_CMD] = "  ssh --copyid --host 192.168.1.100 --user nvidia --password pw --key /sdcard/id_rsa",
-    [TS_STR_SSH_HELP_NOTE]    = "Note: Key management has moved to the 'key' command. Use 'key --help' for details.",
-    [TS_STR_SSH_HELP_NOTE_HOSTS] = "      Use 'hosts' command to manage known hosts.",
 };
 
 /* Simplified Chinese strings */
@@ -208,56 +158,6 @@ static const char *s_strings_zh_cn[TS_STR_MAX] = {
     /* Help messages */
     [TS_STR_HELP_USE_CMD]      = "输入 help <命令> 查看详细用法。",
     [TS_STR_SSH_HELP_USE]      = "使用 'ssh --help' 查看用法",
-    [TS_STR_SSH_HELP_USAGE]    =
-        "用法\n"
-        "  ssh [-p port] [-i keyid|/path] [-l user] [-v] user@host [command...]\n"
-        "  ssh -i agx nvidia@192.168.1.100\n"
-        "  ssh -p 22 -i /sdcard/id_rsa nvidia@host \"uname -a\"\n"
-        "  ssh -L 8080:localhost:80 -i agx nvidia@host\n"
-        "  ssh-keygen -t rsa2048 -f /sdcard/id_rsa\n"
-        "  ssh-copy-id -i agx nvidia@host\n"
-        "\n"
-        "兼容旧写法\n"
-        "  ssh --host host --user name --keyid id --exec command\n"
-        "  ssh --host host --user name --keyid id --shell",
-    [TS_STR_SSH_HELP_DESC]     = "SSH 远程操作客户端",
-    [TS_STR_SSH_HELP_CONN_OPTS]= "连接选项:",
-    [TS_STR_SSH_HELP_HOST]     = "  --host <ip>       远程主机地址",
-    [TS_STR_SSH_HELP_PORT]     = "  --port <num>     SSH 端口 (默认: 22)",
-    [TS_STR_SSH_HELP_USER]    = "  --user <name>     用户名",
-    [TS_STR_SSH_HELP_PASSWORD] = "  --password <pwd>  密码 (用于密码认证)",
-    [TS_STR_SSH_HELP_KEY]      = "  --key <path>      私钥文件 (用于公钥认证)",
-    [TS_STR_SSH_HELP_KEYID]   = "  --keyid <id>      使用安全存储中的密钥 (见 'key' 命令)",
-    [TS_STR_SSH_HELP_EXEC]    = "  --exec <cmd>      在远程主机执行命令",
-    [TS_STR_SSH_HELP_SHELL]   = "  --shell           打开交互式 shell",
-    [TS_STR_SSH_HELP_FORWARD] = "  --forward <spec>  端口转发: L<本地>:<远程主机>:<远程端口>",
-    [TS_STR_SSH_HELP_TEST]    = "  --test            测试 SSH 连接",
-    [TS_STR_SSH_HELP_TIMEOUT] = "  --timeout <sec>   连接超时秒数 (默认: 10)",
-    [TS_STR_SSH_HELP_VERBOSE] = "  --verbose         显示详细输出",
-    [TS_STR_SSH_HELP_KEY_MGMT]= "密钥文件管理:",
-    [TS_STR_SSH_HELP_KEYGEN]  = "  --keygen          生成 SSH 密钥对到文件",
-    [TS_STR_SSH_HELP_COPYID]  = "  --copyid          部署公钥到远程服务器",
-    [TS_STR_SSH_HELP_REVOKE]  = "  --revoke          从远程服务器撤销公钥",
-    [TS_STR_SSH_HELP_TYPE]    = "  --type <type>     密钥类型: rsa, rsa2048, rsa4096, ecdsa, ec256, ec384",
-    [TS_STR_SSH_HELP_OUTPUT]  = "  --output <path>   私钥输出文件路径",
-    [TS_STR_SSH_HELP_COMMENT]  = "  --comment <text>  公钥注释",
-    [TS_STR_SSH_HELP_GENERAL] = "通用:",
-    [TS_STR_SSH_HELP_HELP_OPT]= "  --help            显示此帮助",
-    [TS_STR_SSH_HELP_EXAMPLES]= "示例:",
-    [TS_STR_SSH_HELP_EX_KEYGEN]= "  # 生成 RSA 密钥对到文件",
-    [TS_STR_SSH_HELP_EX_KEYGEN_CMD] = "  ssh --keygen --type rsa2048 --output /sdcard/id_rsa",
-    [TS_STR_SSH_HELP_EX_STORED]= "  # 使用存储的密钥连接 (使用 'key' 命令管理密钥)",
-    [TS_STR_SSH_HELP_EX_KEY_LIST] = "  key --list                                          # 列出存储的密钥",
-    [TS_STR_SSH_HELP_EX_KEY_GEN]  = "  key --generate --id agx --type rsa                  # 生成 RSA 密钥",
-    [TS_STR_SSH_HELP_EX_SSH]  = "  ssh --host 192.168.1.100 --user nvidia --keyid agx --shell",
-    [TS_STR_SSH_HELP_EX_COPYID]= "  # 部署公钥到远程服务器 (使用安全存储密钥)",
-    [TS_STR_SSH_HELP_EX_COPYID_CMD] = "  ssh --copyid --host 192.168.1.100 --user nvidia --password pw --keyid agx",
-    [TS_STR_SSH_HELP_EX_REVOKE]= "  # 从远程服务器撤销已部署的公钥",
-    [TS_STR_SSH_HELP_EX_REVOKE_CMD] = "  ssh --revoke --host 192.168.1.100 --user nvidia --password pw --keyid agx",
-    [TS_STR_SSH_HELP_EX_FILE] = "  # 或使用基于文件的密钥部署",
-    [TS_STR_SSH_HELP_EX_FILE_CMD] = "  ssh --copyid --host 192.168.1.100 --user nvidia --password pw --key /sdcard/id_rsa",
-    [TS_STR_SSH_HELP_NOTE]    = "注意: 密钥管理已移至 'key' 命令。使用 'key --help' 查看详情。",
-    [TS_STR_SSH_HELP_NOTE_HOSTS] = "      使用 'hosts' 命令管理已知主机。",
 };
 
 /* Language names */

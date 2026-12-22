@@ -198,6 +198,12 @@ const char *ts_console_get_raw_cmdline(void);
  */
 esp_err_t ts_console_exec(const char *cmdline, ts_cmd_result_t *result);
 
+typedef enum {
+    TS_CONSOLE_LANG_DEFAULT = 0,  // UART and clients without an explicit preference
+    TS_CONSOLE_LANG_EN,
+    TS_CONSOLE_LANG_ZH_CN,
+} ts_console_lang_t;
+
 /* Borrowed only for the duration of exec_with_context; callbacks belong to the
  * executing task, never to an unrelated UART/API producer. */
 typedef struct {
@@ -205,6 +211,7 @@ typedef struct {
     bool (*cancelled)(void *);
     ts_console_output_cb_t output;
     void *user_data;
+    ts_console_lang_t lang;
 } ts_console_exec_context_t;
 esp_err_t ts_console_exec_with_context(const char *cmdline, ts_cmd_result_t *result,
                                      const ts_console_exec_context_t *context);

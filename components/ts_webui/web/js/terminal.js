@@ -91,8 +91,8 @@ class WebTerminal {
             console.error(error);
             container.replaceChildren();
             const box = document.createElement('div'); box.className = 'terminal-error';
-            const message = document.createElement('p'); message.className = 't-body'; message.textContent = t('promptRepair.terminalLoadFailed');
-            const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.textContent = t('promptRepair.retry');
+            const message = document.createElement('p'); message.className = 't-body'; message.dataset.i18n = 'promptRepair.terminalLoadFailed'; message.textContent = t('promptRepair.terminalLoadFailed');
+            const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.dataset.i18n = 'promptRepair.retry'; retry.textContent = t('promptRepair.retry');
             retry.onclick = () => loadTerminalPage();
             box.append(message, retry);
             container.append(box);
@@ -755,9 +755,11 @@ class WebTerminal {
             }
             
             this.commandRunning = true;
+            const lang = window.i18n?.getLanguage();
             this.ws.send(JSON.stringify({
                 type: 'terminal_input',
-                data: command
+                data: command,
+                lang: lang === 'zh-CN' || lang === 'en-US' ? lang : undefined
             }));
         } else {
             this.writeln('\x1b[1;31m' + (typeof t === 'function' ? t('terminal.notConnected') : '未连接到设备') + '\x1b[0m');

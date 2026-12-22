@@ -18,6 +18,7 @@
 #include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_cmd_remote.h"
 #include "ts_api.h"
 #include "ts_log.h"
@@ -565,66 +566,6 @@ static int do_key_export_private(const char *key_id, const char *output_path)
     return 0;
 }
 
-/**
- * @brief 显示帮助
- */
-static void show_help(void)
-{
-    ts_console_printf("\n");
-    ts_console_printf("Key Management (Secure Storage)\n");
-    ts_console_printf("════════════════════════════════════════════════════════════════\n");
-    ts_console_printf("\n");
-    ts_console_printf("Usage:\n");
-    ts_console_printf("  key --list                              List all stored keys\n");
-    ts_console_printf("  key --info --id <name>                  Show key details\n");
-    ts_console_printf("  key --import --id <name> --file <path>  Import key from file\n");
-    ts_console_printf("  key --generate --id <name> --type <t>   Generate and store new key\n");
-    ts_console_printf("  key --delete --id <name>                Delete stored key\n");
-    ts_console_printf("  key --export --id <name> --output <f>   Export public key to file\n");
-    ts_console_printf("  key --export-priv --id <name> -o <f>    Export private key (if exportable)\n");
-    ts_console_printf("\n");
-    ts_console_printf("Options:\n");
-    ts_console_printf("  --id <name>       Key identifier (max 31 chars)\n");
-    ts_console_printf("  --file <path>     Private key file path (for import)\n");
-    ts_console_printf("  --output <path>   Output file path (for export)\n");
-    ts_console_printf("  --type <type>     Key type for generation\n");
-    ts_console_printf("  --comment <text>  Optional comment/description\n");
-    ts_console_printf("  --exportable      Allow private key export (for generate)\n");
-    ts_console_printf("  --json            Output in JSON format\n");
-    ts_console_printf("\n");
-    ts_console_printf("Key Types (for --type):\n");
-    ts_console_printf("  rsa, rsa2048      RSA 2048-bit (recommended for compatibility)\n");
-    ts_console_printf("  rsa4096           RSA 4096-bit (slower generation, ~60s)\n");
-    ts_console_printf("  ecdsa, ec256      ECDSA P-256 (fast, secure)\n");
-    ts_console_printf("  ec384             ECDSA P-384 (high security)\n");
-    ts_console_printf("\n");
-    ts_console_printf("Examples:\n");
-    ts_console_printf("  # Generate non-exportable key (recommended for production)\n");
-    ts_console_printf("  key --generate --id agx --type ecdsa --comment \"AGX production\"\n");
-    ts_console_printf("\n");
-    ts_console_printf("  # Generate exportable key (for backup purposes)\n");
-    ts_console_printf("  key --generate --id backup --type rsa4096 --exportable\n");
-    ts_console_printf("\n");
-    ts_console_printf("  # Import existing key\n");
-    ts_console_printf("  key --import --id backup --file /sdcard/id_rsa\n");
-    ts_console_printf("\n");
-    ts_console_printf("  # Export public key for deployment\n");
-    ts_console_printf("  key --export --id agx --output /sdcard/agx.pub\n");
-    ts_console_printf("\n");
-    ts_console_printf("  # Export private key (only if exportable=true)\n");
-    ts_console_printf("  key --export-priv --id backup --output /sdcard/backup.pem\n");
-    ts_console_printf("\n");
-    ts_console_printf("  # Use with SSH\n");
-    ts_console_printf("  ssh --host 10.10.99.100 --user nvidia --keyid agx --shell\n");
-    ts_console_printf("\n");
-    ts_console_printf("Security Notes:\n");
-    ts_console_printf("  - Private keys stored in ESP32 NVS (encrypted when enabled)\n");
-    ts_console_printf("  - Max %d keys supported\n", TS_KEYSTORE_MAX_KEYS);
-    ts_console_printf("  - Keys persist across reboots\n");
-    ts_console_printf("  - Non-exportable keys provide stronger security\n");
-    ts_console_printf("════════════════════════════════════════════════════════════════\n\n");
-}
-
 /*===========================================================================*/
 /*                          Command Handler                                   */
 /*===========================================================================*/
@@ -639,8 +580,7 @@ static int key_cmd_handler(int argc, char **argv)
     
     /* 显示帮助 */
     if (s_key_args.help->count > 0) {
-        show_help();
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     /* 检查解析错误 */
@@ -695,6 +635,36 @@ static int key_cmd_handler(int argc, char **argv)
 /*===========================================================================*/
 /*                          Command Registration                              */
 /*===========================================================================*/
+
+/**
+ * @brief 显示帮助
+ */
+void ts_cmd_key_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "key [options]");
+    ts_console_printf(lang == TS_LANG_ZH_CN ? "安全密钥库管理（最多 %d 个密钥）\n" :
+                      "Key Management (up to %d stored keys)\n", TS_KEYSTORE_MAX_KEYS);
+    ts_help_line(lang, "-l, --list", "List stored keys", "列出已存储的密钥");
+    ts_help_line(lang, "-i, --info", "Inspect the specified key", "查看指定密钥信息");
+    ts_help_line(lang, "--import", "Import a private key with --file", "从 --file 指定的文件导入私钥");
+    ts_help_line(lang, "-g, --generate", "Generate a stored key pair", "生成密钥对并存入密钥库");
+    ts_help_line(lang, "-d, --delete", "Delete the specified key", "删除指定密钥");
+    ts_help_line(lang, "-e, --export", "Write the public key to --output", "将公钥写入 --output 指定的文件");
+    ts_help_line(lang, "--export-priv", "Export an exportable private key only", "仅可导出允许导出的私钥");
+    ts_help_line(lang, "--id name", "Key identifier (up to 31 bytes)", "密钥标识（最多 31 字节）");
+    ts_help_line(lang, "-f, --file path", "Private key file for import", "待导入的私钥文件");
+    ts_help_line(lang, "-o, --output path", "Destination file for export", "导出文件路径");
+    ts_help_line(lang, "-t, --type type", "Key type for generation", "生成时使用的密钥类型");
+    ts_help_line(lang, NULL, "Types: rsa, rsa2048, rsa4096, ecdsa, ec256, ec384", "可选类型为 rsa、rsa2048、rsa4096、ecdsa、ec256、ec384");
+    ts_help_line(lang, "-c, --comment text", "Key description", "密钥注释");
+    ts_help_line(lang, "--exportable", "Allow later private key export when generating", "生成时允许后续导出私钥");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  key --generate --id agx --type ecdsa\n"
+        "  key --export --id agx --output /sdcard/agx.pub\n"
+        "  ssh -i agx user@host");
+}
 
 esp_err_t ts_cmd_key_register(void)
 {

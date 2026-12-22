@@ -153,3 +153,91 @@ async function checkTerminal(page,frame,language) {
   return text.includes(t('terminal.sshOpenFailed'))&&!text.includes('spaced')&&!text.includes('ignored');
  }));
 }
+
+test('WebUI language follows local commands without replacing xterm, SSH, secret input or logs', async t => {
+ const {startFixture, pageUrl} = require('../macos27-r2/lib.cjs');
+ const fixture = await startFixture(root);
+ t.after(() => fixture.stop());
+ const browser = await chromium.launch({channel:'chrome',headless:true});
+ t.after(() => browser.close());
+ const page = await browser.newPage({reducedMotion:'reduce'});
+ const errors = [];
+ page.on('pageerror', error => errors.push(error.message));
+ await page.goto(pageUrl(fixture.origin, '/terminal', {role:'root',lang:'zh-CN'}));
+ await page.waitForFunction(() => typeof webTerminal !== 'undefined' && webTerminal?.connected);
+ await page.evaluate(() => {
+  window.original = {term:webTerminal, socket:webTerminal.ws, screen:webTerminal.terminal};
+ });
+ const focus = () => page.locator('.xterm-helper-textarea').focus();
+ async function switchTo(lang) {
+  await page.locator('#lang-switch button').click();
+  await page.locator('#lang-menu .lang-menu-item').filter({hasText:lang==='zh-CN'?'中文':'English'}).click();
+  await page.waitForFunction(lang => i18n.getLanguage() === lang, lang);
+  assert(await page.evaluate(() => {
+   const button = document.getElementById('terminal-disconnect');
+   return webTerminal === original.term && webTerminal.ws === original.socket &&
+    webTerminal.terminal === original.screen && webTerminal.connected &&
+    !original.socket.sent.some(m => m.type === 'terminal_stop') &&
+    button.getAttribute('aria-label') === t('terminal.disconnect') &&
+    document.querySelector('.terminal-help span').innerHTML === t('terminal.terminalHintBrief') &&
+    document.querySelector('#terminal-logs-modal .st').textContent === t('terminal.systemLogTitle');
+  }));
+ }
+ for (const lang of ['zh-CN','en-US','zh-CN']) {
+  await focus();
+  await page.keyboard.type('help fan');
+  if (lang !== await page.evaluate(() => i18n.getLanguage())) await switchTo(lang);
+  await focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => !webTerminal.commandRunning);
+  assert.deepEqual(await page.evaluate(() => original.socket.sent.filter(m => m.type==='terminal_input').at(-1)),
+                   {type:'terminal_input',data:'help fan',lang});
+ }
+ await focus();
+ await page.keyboard.type('ssh test@fixture');
+ await page.keyboard.press('Enter');
+ await page.keyboard.type('blind-input');
+ for (const lang of ['en-US','zh-CN']) {
+  await switchTo(lang);
+  assert(await page.evaluate(() => webTerminal.pendingSshParams && webTerminal.secretBuffer === 'blind-input' &&
+   !webTerminal.history.join('').includes('blind-input') && !webTerminal.inputBuffer &&
+   !document.body.innerText.includes('blind-input') && !original.socket.sent.some(m => m.type==='ssh_connect') &&
+   getComputedStyle(document.querySelector('.composition-view')).opacity === '0'));
+ }
+ await focus();
+ await page.keyboard.press('Control+c');
+ await page.keyboard.type('ssh -i key test@fixture');
+ await page.keyboard.press('Enter');
+ await page.evaluate(() => original.socket.emit({type:'ssh_status',status:'connected'}));
+ await page.waitForFunction(() => webTerminal.sshMode);
+ for (const lang of ['en-US','zh-CN']) {
+  await switchTo(lang);
+  assert(await page.evaluate(() => webTerminal.sshMode && original.socket.sent.filter(m => m.type==='ssh_connect').length === 1));
+ }
+ await focus();
+ await page.keyboard.press('Tab');
+ assert.deepEqual(await page.evaluate(() => original.socket.sent.at(-1)), {type:'ssh_input',data:'\t'});
+
+ await page.evaluate(() => showTerminalLogsModal());
+ // Wait for the initial history snapshot before adding a live entry.
+ await page.locator('#modal-log-container .log-entry').first().waitFor();
+ await page.evaluate(() => {
+  document.querySelector('#modal-log-tag-filter').value = 'fixture';
+  document.querySelector('#modal-log-auto-scroll').checked = false;
+  handleModalLogMessage({tag:'fixture',message:'keep this line'});
+ });
+ for (const lang of ['en-US','zh-CN']) {
+  assert(await page.evaluate(lang => selectLanguage(lang), lang));
+  assert(await page.evaluate(() => {
+   const tag = document.getElementById('modal-log-tag-filter');
+   return tag.value === 'fixture' && tag.placeholder === t('common.filterTag') &&
+    tag.getAttribute('aria-label') === tag.placeholder && !document.getElementById('modal-log-auto-scroll').checked &&
+    document.querySelector('#modal-log-container').textContent.includes('keep this line') &&
+    webTerminal === original.term && webTerminal.sshMode;
+  }));
+ }
+ await page.evaluate(() => { closeTerminalLogsModal(); location.hash = '/'; });
+ await page.waitForFunction(() => original.term.destroyed);
+ assert.equal(await page.evaluate(() => original.socket.sent.filter(m => m.type==='terminal_stop').length),1);
+ assert.deepEqual(errors, []);
+});

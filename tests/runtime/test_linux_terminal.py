@@ -9,12 +9,12 @@ builtin = console / 'src/ts_console_builtin.c'
 src = builtin.read_text()
 cli = console / 'commands/ts_cmd_sftp.c'
 transfer = cli.read_text()
-catalog = src[src.index('static const struct {'):src.index('static int cmd_help(')]
+catalog = src[src.index('static const struct {'):src.index('int ts_console_print_help(')]
 names = re.findall(r'\.command\s*=\s*"([\w-]+)"', src + '\n'.join(
     f.read_text() for f in (console/'commands').glob('*.c')))
 help_names = re.findall(r'^\s*\{"([\w-]+)",', catalog, re.M)
 assert len(names) == len(set(names)) == 50 and sorted(help_names) == sorted(names)
-for en, zh in re.findall(r'\{(?:"[\w-]+"|NULL), "([^"]+)", "([^"]+)", (?:true|false)\}',catalog):
+for en, zh in re.findall(r'\{(?:"[\w-]+"|NULL), "([^"]+)", "([^"]+)", (?:ts_cmd_\w+_print_help|NULL)\}',catalog):
     for label in (en, zh):
         assert 16 + sum(2 if unicodedata.east_asian_width(ch) in 'WF' else 1 for ch in label) <= 80, label
 
@@ -46,30 +46,31 @@ static int esp_console_cmd_register(const esp_console_cmd_t *c){
     return 0;
 }
 #define mbedtls_platform_zeroize(p,n) memset(p,0,n)
-#define TS_CONSOLE_MAX_LINE_LENGTH 256
-#define TS_CONSOLE_MAX_CMD_NAME 32
-#define TS_LANG_ZH_CN 1
-#define TS_STR(id) "help <command>"
+#include "ts_console.h"
+#include "ts_cmd_help.h"
 static bool locked, uart, directory, protected_path;
-static int zh, calls, checks, connects, created, destroyed, mode, port, uploads, downloads;
+static int zh, restarts, checks, connects, created, destroyed, mode, port, uploads, downloads;
 static uint32_t expected_timeout_ms=10000;
 static const char *expected;
 static unsigned metadata;
-static char output[8192], nested[64];
-static int ts_console_printf(const char *fmt,...) {
+static char output[8192];
+int ts_console_printf(const char *fmt,...) {
     va_list ap;va_start(ap,fmt);
     size_t n=strlen(output);int rc=vsnprintf(output+n,sizeof(output)-n,fmt,ap);
     va_end(ap);return rc;
 }
-static int ts_i18n_get_language(void){return zh;}
+ts_language_t ts_i18n_get_language(void){return zh;}
+const char *ts_i18n_get_lang(ts_language_t lang,ts_string_id_t id) {
+    assert(id==TS_STR_HELP_USE_CMD);
+    return lang==TS_LANG_ZH_CN ? "输入 help" : "Use help";
+}
+#define pdMS_TO_TICKS(n) (n)
+static void vTaskDelay(int n){assert(n==100);}
+static void esp_restart(void){++restarts;}
 static bool ts_maintenance_locked(void){return locked;}
-static int ts_console_read_secret(const char *prompt,char *buf,size_t limit,uint32_t ms){
+int ts_console_read_secret(const char *prompt,char *buf,size_t limit,uint32_t ms){
     if(!uart)return ESP_ERR_INVALID_STATE;
     strcpy(buf,"fake-password");return ESP_OK;
-}
-typedef struct {int code;} ts_cmd_result_t;
-static int ts_console_exec(const char *line,ts_cmd_result_t *r){
-    ++calls;strcpy(nested,line);r->code=0;return ESP_OK;
 }
 size_t esp_console_split_argv(char *,char **,size_t);
 static int run(const char *line,int (*fn)(int,char**)) {
@@ -103,7 +104,30 @@ esp_err_t ts_ssh_exec(ts_ssh_session_t ssh,const char *cmd,ts_ssh_exec_result_t 
 }
 void ts_ssh_exec_result_free(ts_ssh_exec_result_t *r){}
 '''
-code += catalog + body(builtin,'cmd_help')
+# Compile the read-only printers and real dispatch table. No command executor is linked.
+code += '''static ts_console_exec_context_t *current;
+const ts_console_exec_context_t *ts_console_current_context(void){return current;}
+const char *ts_i18n_get_language_name(ts_language_t lang){return lang == TS_LANG_EN ? "English" : "简体中文";}
+esp_err_t ts_i18n_set_language(ts_language_t lang){zh = lang;return ESP_OK;}
+int ts_console_error(const char *fmt,...){return 0;}
+int ts_console_success(const char *fmt,...){return 0;}
+const char *ts_i18n_get(ts_string_id_t id){assert(id==TS_STR_WELCOME);return "Welcome";}
+'''
+code += src[src.index('static ts_language_t help_language('):src.index('/* Keep the bilingual')]
+keystore = Path('components/ts_security/include/ts_keystore.h').read_text()
+code += re.search(r'^#define TS_KEYSTORE_MAX_KEYS .*$',keystore,re.M).group()+'\n'
+for command_file in (console/'commands').glob('ts_cmd_*.c'):
+    text = command_file.read_text()
+    if command_file.name == 'ts_cmd_gpio.c':
+        start = text.index('static const controllable_pin_t s_controllable_pins')
+        code += text[text.rindex('typedef struct {',0,start):text.index('\n\n',text.index('#define NUM_CONTROLLABLE_PINS'))] + '\n'
+    for printer in re.findall(r'^void (ts_cmd_\w+_print_help)\(',text,re.M):
+        code += body(command_file,printer)
+code += catalog
+code += src[src.rindex('static struct {',0,src.index('} s_lang_args;')):src.index('static int cmd_lang(')]
+code += body(builtin,'cmd_lang')
+for name in ['ts_console_print_help','cmd_help','cmd_reboot','cmd_clear','cmd_echo']:
+    code += body(builtin,name)
 code += (console/'commands/ts_cmd_remote.h').read_text().replace('#pragma once','')
 end = transfer.index('} transfer_auth_t;')+len('} transfer_auth_t;')
 code += transfer[transfer.rindex('typedef struct {',0,end):end]+'\n'
@@ -150,8 +174,6 @@ for name in ['do_sftp_ls_auth','do_sftp_ls','do_file_get','do_file_put','do_sftp
              'do_sftp_stat','transfer_free_password','transfer_read_password','sftp_run','sftp_cmd_handler','ts_cmd_sftp_register']:
     code+=body(cli,name)
 code += body(cli,'scp_cmd_handler')
-keystore = Path('components/ts_security/include/ts_keystore.h').read_text()
-code += re.search(r'^#define TS_KEYSTORE_MAX_KEYS .*$',keystore,re.M).group()+'\n'
 key = console / 'commands/ts_cmd_key.c'
 keytext = key.read_text()
 code += keytext[keytext.index('static struct {'):keytext.index('} s_key_args;')+len('} s_key_args;')]+'\n'
@@ -166,12 +188,18 @@ code += r"""
 static int space_calls;
 static int do_storage_space(bool json){assert(!json);++space_calls;return 0;}
 """
-for name in ['show_help','key_cmd_handler','ts_cmd_key_register']:
+for name in ['key_cmd_handler','ts_cmd_key_register']:
     code += body(key,name)
 code += body(console / 'commands/ts_cmd_storage.c','cmd_df')
 code += r'''
 int main(void){
+    ts_console_exec_context_t web={.remote=true};
+    s_lang_args.lang=arg_str0(NULL,NULL,"<language>",NULL);
+    s_lang_args.list=arg_lit0("l","list",NULL);
+    s_lang_args.end=arg_end(2);
+    locked=true;
     for(zh=0;zh<=1;++zh) {
+        current=NULL;
         assert(!run("help",cmd_help));
         int lines=0,groups=0;
         for(char *line=strtok(output,"\n");line;line=strtok(NULL,"\n")){
@@ -179,14 +207,39 @@ int main(void){
             if(!strncmp(line,"  ",2))++lines;
         }
         assert(lines==50 && groups==4);
-        assert(!run("help reboot",cmd_help)&&!calls);
-        assert(strstr(output,zh?"重启":"Restart"));
+        current=&web;
+        web.lang=TS_CONSOLE_LANG_DEFAULT;
+        assert(!run("help reboot",cmd_help) && strstr(output,zh?"重启":"Restart"));
+        web.lang=zh ? TS_CONSOLE_LANG_EN : TS_CONSOLE_LANG_ZH_CN;
+        assert(!run("help",cmd_help) && strstr(output,zh?"Remote access":"远程与传输"));
+        assert(!run("lang",cmd_lang));
+        assert(strstr(output,zh?"WebUI language: English":"当前网页语言: 简体中文"));
+        assert(strstr(output,zh?"Device default: 简体中文":"设备默认语言: English"));
+        for(size_t i=0;i<sizeof(console_help)/sizeof(console_help[0]);++i) {
+            const char *name=console_help[i].name;
+            if (!name) continue;
+            char line[64];snprintf(line,sizeof(line),"help %s",name);
+            assert(!run(line,cmd_help) && strstr(output,zh?"Usage":"用法") && strstr(output,name));
+            const char *details=strchr(output,'\n');
+            assert(details && details[1] && strlen(output)<sizeof(output)-1);
+            assert(!strstr(output,"\033[2J"));
+        }
+        assert(!run("help voltprot",cmd_help) && strstr(output,"--recovery") && strstr(output,"--hold"));
+        assert(!run("clear --help",cmd_clear) && !strstr(output,"\033[2J"));
+        assert(!run("reboot --help",cmd_reboot) && strstr(output,zh?"Restart":"重启"));
+        assert(run("reboot -h",cmd_reboot) && run("reboot --help now",cmd_reboot));
+        assert(!run("echo --help",cmd_echo) && !strcmp(output,"--help\n"));
+        assert(run("help bad-name",cmd_help)==1 && run("help ssh --test",cmd_help)==1);
+        assert(!restarts && !connects && !space_calls);
     }
-    assert(run("help bad-name",cmd_help)==1&&!calls);
-    assert(!run("help ssh",cmd_help)&&calls==1&&!strcmp(nested,"ssh --help"));
-    assert(!run("help scp",cmd_help)&&calls==2&&!strcmp(nested,"scp --help"));
-    assert(!run("help ssh-copy-id",cmd_help)&&calls==3&&!strcmp(nested,"ssh-copy-id --help"));
-    puts("PASS bilingual help: all 50 registrations, four groups, 80 columns and safe dispatch");
+    web.lang=TS_CONSOLE_LANG_ZH_CN;
+    assert(!run("lang en",cmd_lang) && zh==0 && strstr(output,"设备默认语言: English"));
+    assert(!run("help",cmd_help) && strstr(output,"远程与传输"));
+    current=NULL;locked=false;
+    assert(!run("lang",cmd_lang) && strstr(output,"Current language: English") && !strstr(output,"WebUI"));
+    arg_freetable((void**)&s_lang_args,sizeof(s_lang_args)/sizeof(void*));
+    assert(!run("reboot",cmd_reboot) && restarts==1);
+    puts("PASS 50 registered commands, 4 groups, bilingual details, default fallback and safe help");
     assert(!run("df",cmd_df)&&!run("df -h",cmd_df)&&space_calls==2);
     assert(run("df -x",cmd_df)==1&&space_calls==2);
     mode=1;port=2222;
@@ -262,5 +315,6 @@ int main(void){
 security=Path('components/ts_security')
 argtable=IDF/'components/console/argtable3'
 run_native(code,[*sorted(argtable.glob('*.c')),IDF/'components/console/split_argv.c',IDF/'components/json/cJSON/cJSON.c',
-                 security/'src/ts_ssh_probe.c'],extra_include_dirs=[security/'include'],
-           extra_headers={'argtable3/argtable3.h':(argtable/'argtable3.h').read_text()})
+                 security/'src/ts_ssh_probe.c'],extra_include_dirs=[security/'include',console/'commands'],
+           extra_headers={'esp_console.h':'typedef int (*esp_console_cmd_func_t)(int,char **);',
+                          'argtable3/argtable3.h':(argtable/'argtable3.h').read_text()})

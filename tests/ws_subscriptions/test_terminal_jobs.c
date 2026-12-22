@@ -33,6 +33,33 @@ static void during_command(const ts_console_exec_context_t *ctx){
   ctx->output("must-not-reach-reused-fd",24,ctx->user_data);
  }
 }
+static ts_console_lang_t expected_lang;
+static void check_language(const ts_console_exec_context_t *ctx) {
+ assert(ctx->remote && ctx->lang == expected_lang);
+ ctx->output("ok",2,ctx->user_data);
+}
+static void check_language_requests(void) {
+ const struct { const char *field; ts_console_lang_t lang; } cases[] = {
+   {",\"lang\":\"zh-CN\"", TS_CONSOLE_LANG_ZH_CN},
+   {"", TS_CONSOLE_LANG_DEFAULT},
+   {",\"lang\":\"en-US\"", TS_CONSOLE_LANG_EN},
+   {",\"lang\":\"invalid\"", TS_CONSOLE_LANG_DEFAULT},
+   {",\"lang\":1", TS_CONSOLE_LANG_DEFAULT},
+ };
+ console_exec_hook=check_language;
+ for (size_t i=0;i<sizeof(cases)/sizeof(cases[0]);++i) {
+  char msg[96];
+  snprintf(msg,sizeof(msg),"{\"type\":\"terminal_input\",\"data\":\"help\"%s}",cases[i].field);
+  expected_lang=cases[i].lang;
+  dispatch_terminal(1,msg);
+  assert(exec_task.fn==terminal_job_task && ((terminal_job_t*)exec_task.arg)->lang==expected_lang);
+  exec_task.fn(exec_task.arg);
+  drive_all();
+  assert(!ts_ws_op_busy() && strstr(payloads[1],"done"));
+ }
+ console_exec_hook=NULL;
+ puts("PASS terminal_input language copied to each job, missing/invalid values use device default");
+}
 int main(void){
  cJSON_Hooks h={tracked_malloc,tracked_free};cJSON_InitHooks(&h);
  for(scenario=0;scenario<3;scenario++){
@@ -44,6 +71,7 @@ int main(void){
   if(scenario==2){assert(!strcmp(terminal_text,"first\ntail\n")&&!ts_ws_op_busy());sent_hook=observe;}
   else if(!scenario)assert(strstr(payloads[1],"done")&&!ts_ws_op_busy());
   else{assert(!strstr(payloads[1],"must-not-reach"));current=(void*)3;assert(start_terminal_session(&reqs[1],NULL)==0);current=(void*)1;}
+  if(scenario==2)check_language_requests();
   tracked_free(s_terminal_output_buf);s_terminal_output_buf=NULL;vSemaphoreDelete(s_output_mutex);s_output_mutex=NULL;finish_ws();
  }
  puts("PASS real terminal worker and completion/output interleaving: request returns before execution; HTTP ping/stop remain available; duplicate command rejected; disconnected/reused fd isolated; new terminal admitted after retirement");

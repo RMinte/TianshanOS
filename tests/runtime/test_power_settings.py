@@ -64,6 +64,7 @@ static bool get_failure, save_failure, config_lock_failure;
 static unsigned threshold_sets, hold_sets, delay_sets, fan_sets, saves, starts, stops;
 static ts_power_policy_config_t saved_config;
 static char output[16384];
+static int ts_console_print_help(const char *name) { assert(0 && "unexpected help"); return 1; }
 static int ts_console_printf(const char *fmt, ...) {
     size_t n = strlen(output); va_list ap; va_start(ap, fmt);
     int result = vsnprintf(output + n, sizeof(output) - n, fmt, ap); va_end(ap); return result;

@@ -23,6 +23,7 @@
 #include "ts_api.h"
 #include "ts_ota.h"
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "cJSON.h"
 
 static const char *TAG = "cmd_ota";
@@ -91,33 +92,7 @@ static int cmd_ota_handler(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_ota_args);
 
     if (s_ota_args.help->count > 0) {
-        ts_console_printf("用法: ota [选项]\n\n");
-        ts_console_printf("选项:\n");
-        ts_console_printf("  --status         显示 OTA 状态\n");
-        ts_console_printf("  --progress       显示升级进度\n");
-        ts_console_printf("  --version        显示固件版本\n");
-        ts_console_printf("  --partitions     显示分区信息\n");
-        ts_console_printf("  --server [url]   获取/设置 OTA 服务器地址\n");
-        ts_console_printf("  --url <url>      从 HTTPS URL 升级\n");
-        ts_console_printf("  --file <path>    从 SD 卡文件升级\n");
-        ts_console_printf("  --validate       标记当前固件有效（取消回滚）\n");
-        ts_console_printf("  --rollback       回滚到上一版本\n");
-        ts_console_printf("  --abort          中止当前升级\n");
-        ts_console_printf("  --no-reboot      升级后不自动重启\n");
-        ts_console_printf("  --allow-downgrade 允许降级\n");
-        ts_console_printf("  --skip-verify    跳过证书验证（仅调试）\n");
-        ts_console_printf("  --save           持久化配置到 NVS（与 --server 配合使用）\n");
-        ts_console_printf("  --json           JSON 格式输出\n");
-        ts_console_printf("\n示例:\n");
-        ts_console_printf("  ota --status\n");
-        ts_console_printf("  ota --server                                # 查看当前服务器\n");
-        ts_console_printf("  ota --server http://192.168.1.100:57807     # 设置服务器\n");
-        ts_console_printf("  ota --server http://192.168.1.100:57807 --save  # 设置并保存\n");
-        ts_console_printf("  ota --url https://example.com/firmware.bin\n");
-        ts_console_printf("  ota --file /sdcard/firmware.bin\n");
-        ts_console_printf("  ota --validate\n");
-        ts_console_printf("  ota --rollback\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
 
     if (nerrors > 0) {
@@ -479,6 +454,28 @@ static int cmd_ota_handler(int argc, char **argv)
 // ============================================================================
 //                           Command Registration
 // ============================================================================
+
+void ts_cmd_ota_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "ota [options]");
+    ts_help_line(lang, "--status / --progress", "Show update status or progress", "查看升级状态或进度");
+    ts_help_line(lang, "--version / --partitions", "Show firmware version or partition layout", "查看固件版本或分区信息");
+    ts_help_line(lang, "--server url", "Set the update server", "设置升级服务器");
+    ts_help_line(lang, "--save", "Save the server setting", "保存服务器配置");
+    ts_help_line(lang, "--url url", "Install firmware from an HTTPS URL", "从 HTTPS 地址安装固件");
+    ts_help_line(lang, "--file path", "Install firmware from SD", "从 SD 卡安装固件");
+    ts_help_line(lang, "--validate", "Mark this firmware valid and cancel rollback", "确认当前固件有效并取消回滚");
+    ts_help_line(lang, "--rollback", "Return to the previous firmware", "回滚到上一版固件");
+    ts_help_line(lang, "--abort", "Stop the update", "中止升级");
+    ts_help_line(lang, "--no-reboot", "Skip automatic restart after installation", "升级后不自动重启");
+    ts_help_line(lang, "--allow-downgrade", "Allow an older version", "允许降级");
+    ts_help_line(lang, "--skip-verify", "Skip certificate verification (debug only)", "跳过证书校验（仅限调试）");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  ota --status\n"
+        "  ota --partitions");
+}
 
 esp_err_t ts_cmd_ota_register(void)
 {

@@ -18,6 +18,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_api.h"
 #include "ts_log.h"
 #include "ts_config_module.h"
@@ -599,26 +600,7 @@ static int cmd_system(int argc, char **argv)
     
     // 显示帮助
     if (s_system_args.help->count > 0) {
-        ts_console_printf("Usage: system [options]\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  -i, --info          Show system information\n");
-        ts_console_printf("  -V, --version       Show version\n");
-        ts_console_printf("  -u, --uptime        Show uptime\n");
-        ts_console_printf("  -m, --memory        Show memory usage\n");
-        ts_console_printf("      --memory-detail Show detailed memory analysis\n");
-        ts_console_printf("  -c, --cpu           Show CPU core usage\n");
-        ts_console_printf("  -t, --tasks         Show task list\n");
-        ts_console_printf("  -r, --reboot        Reboot system\n");
-        ts_console_printf("      --save          Save system config to NVS/SD\n");
-        ts_console_printf("      --delay <sec>   Delay before reboot (max 10 sec)\n");
-        ts_console_printf("  -j, --json          JSON output\n");
-        ts_console_printf("  -h, --help          Show this help\n\n");
-        ts_console_printf("Examples:\n");
-        ts_console_printf("  system --info\n");
-        ts_console_printf("  system --cpu\n");
-        ts_console_printf("  system --memory --json\n");
-        ts_console_printf("  system --reboot --delay 5\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0) {
@@ -671,6 +653,39 @@ static int cmd_system(int argc, char **argv)
 /*                          Registration                                      */
 /*===========================================================================*/
 
+void ts_cmd_uptime_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "uptime");
+    ts_help_line(lang, NULL, "Show elapsed time since the last boot.", "显示设备自上次启动以来的运行时长。");
+}
+
+void ts_cmd_uname_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "uname [-a]");
+    ts_help_line(lang, NULL, "Print the firmware version.", "显示固件版本。");
+    ts_help_line(lang, "-a", "Include target and system information", "同时显示目标芯片和系统信息");
+}
+
+void ts_cmd_system_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "system [options]");
+    ts_help_line(lang, "-i, --info", "Show system information", "查看系统信息");
+    ts_help_line(lang, "-V, --version", "Print firmware version", "显示固件版本");
+    ts_help_line(lang, "-u, --uptime", "Show time since boot", "查看运行时长");
+    ts_help_line(lang, "-m, --memory", "Show memory usage", "查看内存用量");
+    ts_help_line(lang, "--memory-detail", "Show detailed memory statistics", "查看详细内存统计");
+    ts_help_line(lang, "-c, --cpu", "Show usage per CPU core", "查看各 CPU 核心负载");
+    ts_help_line(lang, "-t, --tasks", "List tasks", "列出任务");
+    ts_help_line(lang, "-r, --reboot", "Restart the system", "重启系统");
+    ts_help_line(lang, "--delay sec", "Delay the restart by up to 10 seconds", "延迟重启，最多 10 秒");
+    ts_help_line(lang, "--save", "Save system configuration", "保存系统配置");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  system --info\n"
+        "  system --memory --json");
+}
+
 esp_err_t ts_cmd_system_register(void)
 {
     s_system_args.info    = arg_lit0("i", "info", "Show system info");
@@ -706,8 +721,8 @@ esp_err_t ts_cmd_system_register(void)
 static int cmd_uptime(int argc, char **argv)
 {
     if (argc == 1) return do_system_uptime(false);
-    ts_console_printf("uptime   Show time since boot.\n");
-    return argc == 2 && !strcmp(argv[1], "--help") ? 0 : 1;
+    int result = ts_console_print_help(argv[0]);
+    return argc == 2 && !strcmp(argv[1], "--help") ? result : 1;
 }
 
 static int cmd_uname(int argc, char **argv)
@@ -717,8 +732,8 @@ static int cmd_uname(int argc, char **argv)
         ts_console_printf("Target: %s\n", CONFIG_IDF_TARGET);
         return do_system_info(false);
     }
-    ts_console_printf("uname [-a]   Show firmware version or full system information.\n");
-    return argc == 2 && !strcmp(argv[1], "--help") ? 0 : 1;
+    int result = ts_console_print_help(argv[0]);
+    return argc == 2 && !strcmp(argv[1], "--help") ? result : 1;
 }
 
 esp_err_t ts_cmd_system_aliases_register(void)

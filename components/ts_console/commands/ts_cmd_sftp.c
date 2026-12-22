@@ -16,6 +16,7 @@
 #include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_api.h"
 #include "ts_log.h"
 #include "ts_ssh_client.h"
@@ -23,7 +24,6 @@
 #include "mbedtls/platform_util.h"
 #include "ts_keystore.h"
 #include "ts_ssh_probe.h"
-#include "ts_i18n.h"
 #include <stdlib.h>
 #include "ts_sftp.h"
 #include "ts_scp.h"
@@ -654,33 +654,7 @@ static int sftp_run(int argc, char **argv, char **secret)
     
     /* 显示帮助 */
     if (s_sftp_args.help->count > 0) {
-        ts_console_printf("\nUsage: sftp [options]\n\n");
-        ts_console_printf("SFTP/SCP file transfer client\n\n");
-        ts_console_printf("Connection Options:\n");
-        ts_console_printf("  --host <ip>       Remote host address (required)\n");
-        ts_console_printf("  --port <num>      SSH port (default: 22)\n");
-        ts_console_printf("  --user <name>     Username (required)\n");
-        ts_console_printf("  -i <id|/path>     Key ID or private key path (--keyid / --key)\n  --password <pwd>  Password (UART can prompt)\n");
-        ts_console_printf("  --timeout <sec>   Connection timeout (default: 10)\n");
-        ts_console_printf("\nOperations (choose one):\n");
-        ts_console_printf("  --ls              List remote directory\n");
-        ts_console_printf("  --get             Download file (remote -> local)\n");
-        ts_console_printf("  --put             Upload file (local -> remote)\n");
-        ts_console_printf("  --rm              Delete remote file\n");
-        ts_console_printf("  --mkdir           Create remote directory\n");
-        ts_console_printf("  --stat            Show file information\n");
-        ts_console_printf("\nFile Options:\n");
-        ts_console_printf("  --remote <path>   Remote file/directory path\n");
-        ts_console_printf("  --local <path>    Local file path (SD card)\n");
-        ts_console_printf("  --scp             Use SCP protocol (faster for single files)\n");
-        ts_console_printf("  --progress, -p    Show progress (--port sets the SSH port)\n");
-        ts_console_printf("  --verbose, -v     Show progress and details\n");
-        ts_console_printf("\nExamples:\n");
-        ts_console_printf("  sftp --ls --host 192.168.1.100 --user root --password root --remote /home\n");
-        ts_console_printf("  sftp --get --host 192.168.1.100 --user root --password root --remote /var/log/syslog --local /sdcard/syslog.txt -v\n");
-        ts_console_printf("  sftp --put --host 192.168.1.100 --user root --password root --local /sdcard/config.json --remote /tmp/config.json --scp\n");
-        ts_console_printf("  sftp --rm --host 192.168.1.100 --user root --password root --remote /tmp/test.txt\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     /* 参数错误检查 */
@@ -814,13 +788,7 @@ static int scp_cmd_handler(int argc, char **argv)
     for (int i = 1; i < argc; ++i) {
         const char *flag = argv[i];
         if (!strcmp(flag,"--help") || !strcmp(flag,"-h")) {
-            ts_console_printf("scp [-P port] [-i keyid|/path] [-v] src dst\n"
-                              "  scp -i agx /sdcard/a.txt user@host:/tmp/a.txt\n"
-                              "  scp -P 22 user@host:/tmp/a.txt /sdcard/a.txt\n");
-            ts_console_printf("%s\n", ts_i18n_get_language() == TS_LANG_ZH_CN
-                ? "仅限单文件。兼容参数 --password、--key、--keyid、--port 和 sftp --scp"
-                : "Single files only. Legacy: --password, --key, --keyid, --port or sftp --scp");
-            return 0;
+            return ts_console_print_help(argv[0]);
         }
         if (!strcmp(flag,"-v")) { verbose = true; continue; }
         if (!strcmp(flag,"-r")) {
@@ -869,6 +837,43 @@ static int scp_cmd_handler(int argc, char **argv)
 usage:
     ts_console_printf("Use scp [-P 1..65535] [-i keyid|/path] src dst with one user@host:path\n");
     return 1;
+}
+
+void ts_cmd_scp_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "scp [-P port] [-i keyid|/path] [-v] src dst");
+    ts_help_line(lang, NULL, "Use user@host:path for one endpoint. Directories are not supported.", "仅限单文件。源或目标其中一端写为 user@host:path。");
+    ts_help_line(lang, "-P port", "SSH port (default 22)", "SSH 端口（默认 22）");
+    ts_help_line(lang, "-i keyid|/path", "Stored key or absolute private key path", "密钥库 ID 或私钥绝对路径");
+    ts_help_line(lang, "-v", "Show progress", "显示传输进度");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  scp -i agx /sdcard/a.txt user@host:/tmp/a.txt\n"
+        "  scp -P 22 -i agx user@host:/tmp/a.txt /sdcard/a.txt");
+    ts_help_line(lang, NULL, "Legacy options: --password pwd, --key path, --keyid id, --port n", "兼容参数为 --password pwd、--key path、--keyid id、--port n");
+    ts_help_line(lang, NULL, "For SCP via sftp, use sftp --scp. UART can prompt for a password.", "也可使用 sftp --scp。串口可按提示盲打密码。");
+}
+
+void ts_cmd_sftp_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "sftp --host host --user name [options]");
+    ts_help_line(lang, "--port n / --timeout sec", "SSH port (22) and timeout in seconds (10)", "SSH 端口（22）与超时秒数（10）");
+    ts_help_line(lang, "-i keyid|/path", "Stored key ID or absolute private key path", "密钥库 ID 或私钥绝对路径");
+    ts_help_line(lang, "--key path / --keyid id", "Private key file or stored key", "私钥文件或密钥库 ID");
+    ts_help_line(lang, "--password pwd", "Account password. UART can prompt without echo.", "账户密码。串口可按提示盲打。");
+    ts_help_line(lang, NULL, "Choose one operation", "请选择一项操作");
+    ts_help_line(lang, "--ls / --stat", "List a directory or inspect a file", "列出目录或查看文件信息");
+    ts_help_line(lang, "--get / --put", "Download or upload a file", "下载或上传文件");
+    ts_help_line(lang, "--rm / --mkdir", "Delete a remote file or create a directory", "删除远端文件或创建目录");
+    ts_help_line(lang, "--remote path", "Remote path (default / for --ls)", "远端路径（列目录默认 /）");
+    ts_help_line(lang, "--local path", "Required with --remote for --get and --put", "上传和下载时须同时指定本地路径和 --remote");
+    ts_help_line(lang, "--scp", "Use SCP for a single file", "使用 SCP 传输单个文件");
+    ts_help_line(lang, "-p, --progress", "Show transfer progress", "显示传输进度");
+    ts_help_line(lang, "-v, --verbose", "Enable verbose output", "显示详情");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  sftp --host host --user user -i agx --ls --remote /tmp\n"
+        "  sftp --host host --user user -i agx --get --remote /a --local /sdcard/a");
 }
 
 esp_err_t ts_cmd_scp_register(void)

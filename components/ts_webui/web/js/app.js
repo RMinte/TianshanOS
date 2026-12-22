@@ -613,6 +613,12 @@ document.addEventListener('DOMContentLoaded', () => {
     // 语言切换时重新渲染当前页，使主内容使用新语言；下一帧恢复右上角登录态（避免 translateDOM 覆盖 #user-name）
     window.addEventListener('languageChanged', (event) => {
         if (event.detail?.initial || !router.canNavigate()) return;
+        // A language change must not dispose the live terminal or its SSH session.
+        if (router.currentPage === loadTerminalPage && router.navigation?.isCurrent() &&
+            location.hash.slice(1).split('?')[0] === '/terminal' && router.checkAccess('/terminal').allowed) {
+            updateTerminalLanguage();
+            return;
+        }
         if (typeof captureFilesLanguageReloadState === 'function') captureFilesLanguageReloadState();
         router.navigate();
         setTimeout(() => updateAuthUI(), 0);
@@ -17324,6 +17330,20 @@ function failureNote(spec) {
 //                         终端页面
 // =========================================================================
 
+// translateDOM handles plain labels. Update only rich text and accessible names here.
+function updateTerminalLanguage() {
+    const content = document.getElementById('page-content');
+    const disconnect = content.querySelector('#terminal-disconnect');
+    if (!disconnect) return;
+    const label = t('terminal.disconnect');
+    disconnect.setAttribute('aria-label', label);
+    disconnect.querySelector('.btn-lbl span').textContent = label;
+    content.querySelector('.terminal-help span').innerHTML = t('terminal.terminalHintBrief');
+    for (const input of content.querySelectorAll('#terminal-logs-modal [data-i18n-placeholder]')) {
+        input.setAttribute('aria-label', t(input.dataset.i18nPlaceholder));
+    }
+}
+
 async function loadTerminalPage() {
     const pageCurrent = capturePageValidity();
     // 取消系统页面的订阅
@@ -17339,33 +17359,35 @@ async function loadTerminalPage() {
         <div class="page page-terminal">
             <div class="acts" style="gap:12px">
                 <span class="btn-group sm">
-                    <button class="btn sm" onclick="window.showTerminalLogsModal();"><svg class="i"><use href="#ri-file-text-line"/></svg>${t('terminal.systemLogsButton')}</button>
-                    <button class="btn sm" onclick="terminalClear()"><svg class="i"><use href="#ri-delete-bin-line"/></svg>${t('terminal.clearScreen')}</button>
+                    <button class="btn sm" onclick="window.showTerminalLogsModal();"><svg class="i"><use href="#ri-file-text-line"/></svg><span data-i18n="terminal.systemLogsButton"></span></button>
+                    <button class="btn sm" onclick="terminalClear()"><svg class="i"><use href="#ri-delete-bin-line"/></svg><span data-i18n="terminal.clearScreen"></span></button>
                 </span>
-                <button type="button" class="btn sm icon reveal dg" onclick="terminalDisconnect()" aria-label="${t('terminal.disconnect')}"><svg class="i"><use href="#ri-plug-line"/></svg>${revealLbl(t('terminal.disconnect'))}</button>
+                <button type="button" class="btn sm icon reveal dg" onclick="terminalDisconnect()" id="terminal-disconnect"><svg class="i"><use href="#ri-plug-line"/></svg>${revealLbl('')}</button>
             </div>
             <div class="terminal-box"><div class="terminal-container" id="terminal-container"></div></div>
-            <div class="t-note terminal-help"><svg class="i"><use href="#ri-information-line"/></svg><span>${t('terminal.terminalHintBrief')}</span></div>
+            <div class="t-note terminal-help"><svg class="i"><use href="#ri-information-line"/></svg><span></span></div>
         </div>
         
         <!-- 日志弹窗 -->
-        <div id="terminal-logs-modal" class="modal hidden" onclick="if(event.target===this) closeTerminalLogsModal()">${sheet(760, t('terminal.systemLogTitle'), `
+        <div id="terminal-logs-modal" class="modal hidden" onclick="if(event.target===this) closeTerminalLogsModal()">${sheet(760, '<span data-i18n="terminal.systemLogTitle"></span>', `
             <div class="terminal-logs-filters">
                 <select class="field" id="modal-log-level-filter" style="width:100px" onchange="updateModalLogFilter()">
-                    <option value="5">${t('terminal.levelAll')}</option>
+                    <option value="5" data-i18n="terminal.levelAll"></option>
                     <option value="1">ERROR</option>
                     <option value="2">WARN+</option>
                     <option value="3" selected>INFO+</option>
                     <option value="4">DEBUG+</option>
                 </select>
-                <input type="text" class="field" id="modal-log-tag-filter" placeholder="${t('common.filterTag')}" aria-label="${t('common.filterTag')}" style="width:150px" onkeyup="debounceRenderModalLogs()">
-                <input type="text" class="field log-kw" id="modal-log-keyword-filter" placeholder="${t('common.searchLogs')}" aria-label="${t('common.searchLogs')}" onkeyup="debounceRenderModalLogs()">
-                <label class="log-auto"><input type="checkbox" class="switch" role="switch" id="modal-log-auto-scroll" checked><span class="t-label">${t('terminal.autoScroll')}</span></label>
+                <input type="text" class="field" id="modal-log-tag-filter" data-i18n-placeholder="common.filterTag" style="width:150px" onkeyup="debounceRenderModalLogs()">
+                <input type="text" class="field log-kw" id="modal-log-keyword-filter" data-i18n-placeholder="common.searchLogs" onkeyup="debounceRenderModalLogs()">
+                <label class="log-auto"><input type="checkbox" class="switch" role="switch" id="modal-log-auto-scroll" checked><span class="t-label" data-i18n="terminal.autoScroll"></span></label>
             </div>
-            <div class="term logv" id="modal-log-container"><div class="log-empty">${t('terminal.waitingLogs')}</div></div>`,
-            `<span class="inl" style="margin-right:auto"><span id="modal-ws-status" class="ws-status connecting" title="${t('common.wsStatus')}"></span><span id="modal-log-stats" class="t-note"></span></span><button class="btn lg" onclick="loadModalHistoryLogs()"><svg class="i"><use href="#ri-refresh-line"/></svg>${t('common.refreshLogs')}</button><button class="btn lg" onclick="clearModalLogs()">${t('common.clearLogs')}</button><button class="btn lg primary" onclick="closeTerminalLogsModal()">${t('common.close')}</button>`)}</div>
+            <div class="term logv" id="modal-log-container"><div class="log-empty" data-i18n="terminal.waitingLogs"></div></div>`,
+            `<span class="inl" style="margin-right:auto"><span id="modal-ws-status" class="ws-status connecting" title="${t('common.wsStatus')}"></span><span id="modal-log-stats" class="t-note"></span></span><button class="btn lg" onclick="loadModalHistoryLogs()"><svg class="i"><use href="#ri-refresh-line"/></svg><span data-i18n="common.refreshLogs"></span></button><button class="btn lg" onclick="clearModalLogs()" data-i18n="common.clearLogs"></button><button class="btn lg primary" onclick="closeTerminalLogsModal()" data-i18n="common.close"></button>`)}</div>
     `;
-    
+    translateDOM(content);
+    updateTerminalLanguage();
+
     // 初始化终端（标签页可见时才连接，避免后台标签抢占当前会话导致 session_closed）
     webTerminal = new WebTerminal('terminal-container');
     const terminal = webTerminal;
@@ -17529,11 +17551,14 @@ function renderModalLogs() {
     // 更新统计
     const statsElem = document.getElementById('modal-log-stats');
     if (statsElem) {
-        statsElem.textContent = typeof t === 'function' ? t('ui.displayStats', { filtered: filtered.length, total: modalLogEntries.length }) : `显示 ${filtered.length}/${modalLogEntries.length} 条`;
+        const counts = { filtered: filtered.length, total: modalLogEntries.length };
+        statsElem.dataset.i18n = 'ui.displayStats';
+        statsElem.dataset.i18nParams = JSON.stringify(counts);
+        statsElem.textContent = t('ui.displayStats', counts);
     }
     
     if (filtered.length === 0) {
-        container.innerHTML = `<div class="log-empty">${t('fanPage.noLogs')}</div>`;
+        container.innerHTML = `<div class="log-empty" data-i18n="fanPage.noLogs">${t('fanPage.noLogs')}</div>`;
         return;
     }
     

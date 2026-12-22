@@ -18,6 +18,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_api.h"
 #include "ts_fan.h"
 #include "ts_config_module.h"
@@ -358,37 +359,7 @@ static int cmd_fan(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_fan_args);
     
     if (s_fan_args.help->count > 0) {
-        ts_console_printf("Usage: fan [options]\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  -s, --status           Show fan status\n");
-        ts_console_printf("      --set              Set fan speed (manual mode)\n");
-        ts_console_printf("  -m, --mode             Set fan mode\n");
-        ts_console_printf("      --curve            Set temperature curve\n");
-        ts_console_printf("      --hysteresis       Set hysteresis parameters\n");
-        ts_console_printf("      --enable           Enable fan\n");
-        ts_console_printf("      --disable          Disable fan\n");
-        ts_console_printf("      --save             Save configuration\n");
-        ts_console_printf("  -i, --id <n>           Fan ID (0-%d)\n", TS_FAN_MAX - 1);
-        ts_console_printf("  -S, --speed <0-100>    Fan speed percentage\n");
-        ts_console_printf("      --value <mode>     Mode: auto, manual, curve, off\n");
-        ts_console_printf("      --points <curve>   Curve points: \"30:20,50:40,70:80\"\n");
-        ts_console_printf("      --hyst <0.1°C>     Hysteresis temperature (e.g., 30=3.0°C)\n");
-        ts_console_printf("      --interval <ms>    Min speed change interval\n");
-        ts_console_printf("  -j, --json             JSON output\n");
-        ts_console_printf("  -h, --help             Show this help\n\n");
-        ts_console_printf("Modes:\n");
-        ts_console_printf("  off      - Fan stopped\n");
-        ts_console_printf("  manual   - Fixed duty cycle (set with --speed)\n");
-        ts_console_printf("  auto     - Curve-based without hysteresis\n");
-        ts_console_printf("  curve    - Curve-based with hysteresis control\n\n");
-        ts_console_printf("Examples:\n");
-        ts_console_printf("  fan --status\n");
-        ts_console_printf("  fan --set --id 0 --speed 75\n");
-        ts_console_printf("  fan --mode --id 0 --value curve\n");
-        ts_console_printf("  fan --curve --id 0 --points \"30:20,50:40,70:80,80:100\"\n");
-        ts_console_printf("  fan --hysteresis --id 0 --hyst 30 --interval 2000\n");
-        ts_console_printf("  fan --enable --id 0\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0) {
@@ -532,6 +503,31 @@ static int cmd_fan(int argc, char **argv)
 /*===========================================================================*/
 /*                          Registration                                      */
 /*===========================================================================*/
+
+void ts_cmd_fan_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "fan [options]");
+    ts_help_line(lang, "-s, --status", "Show fan status", "查看风扇状态");
+    ts_help_line(lang, "-i, --id n", "Select a fan by its zero-based ID", "指定风扇编号，从 0 开始");
+    ts_help_line(lang, "--set", "Set manual duty with --id and --speed", "配合 --id 和 --speed 设置手动占空比");
+    ts_help_line(lang, "-S, --speed 0..100", "Duty cycle in percent", "占空比百分比");
+    ts_help_line(lang, "-m, --mode", "Set the mode with --id and --value", "使用 --id 和 --value 设置模式");
+    ts_help_line(lang, "--value mode", "Choose off, manual, auto or curve", "可选 off、manual、auto、curve");
+    ts_help_line(lang, NULL, "Use auto for curve control or curve to add hysteresis.", "auto 按曲线调速，curve 额外启用回差控制。");
+    ts_help_line(lang, "--curve --points list", "Temperature:duty pairs separated by commas", "逗号分隔的温度与占空比对，例如 30:20,50:40");
+    ts_help_line(lang, "--limits", "Set duty limits with --min and --max (0–100%)", "用 --min 和 --max 限制占空比（0–100%）");
+    ts_help_line(lang, "--hysteresis", "Configure hysteresis and update interval", "设置温度回差和调速间隔");
+    ts_help_line(lang, "--hyst n / --interval ms", "Tenths of a degree Celsius and milliseconds", "温度单位为 0.1°C，间隔单位为毫秒");
+    ts_help_line(lang, "--enable / --disable", "Enable or disable the selected fan", "启用或停用指定风扇");
+    ts_help_line(lang, "--save", "Save fan settings", "保存风扇配置");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  fan --status\n"
+        "  fan --set --id 0 --speed 75\n"
+        "  fan --curve --id 0 --points \"30:20,50:40,70:80,80:100\"\n"
+        "  fan --hysteresis --id 0 --hyst 30 --interval 2000");
+}
 
 esp_err_t ts_cmd_fan_register(void)
 {

@@ -18,6 +18,7 @@
  */
 
 #include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_storage.h"
 #include "ts_api.h"
 #include "ts_log.h"
@@ -119,17 +120,7 @@ static int cmd_ls(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_ls_args);
     
     if (s_ls_args.help->count > 0) {
-        ts_console_printf("Usage: ls [options] [path]\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  -a, --all     Show hidden files\n");
-        ts_console_printf("  -l, --long    Long format\n");
-        ts_console_printf("  -h, --human   Human readable sizes\n");
-        ts_console_printf("      --help    Show this help\n\n");
-        ts_console_printf("Examples:\n");
-        ts_console_printf("  ls\n");
-        ts_console_printf("  ls -l /sdcard\n");
-        ts_console_printf("  ls -la /spiffs\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0) {
@@ -247,11 +238,7 @@ static int cmd_cat(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_cat_args);
     
     if (s_cat_args.help->count > 0) {
-        ts_console_printf("Usage: cat [options] <file>\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  -n, --number  Show line numbers\n");
-        ts_console_printf("      --help    Show this help\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0 || s_cat_args.file->count == 0) {
@@ -295,6 +282,7 @@ static struct {
 
 static int cmd_cd(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--help")) return ts_console_print_help(argv[0]);
     int nerrors = arg_parse(argc, argv, (void **)&s_cd_args);
     
     if (nerrors != 0) {
@@ -331,8 +319,7 @@ static int cmd_cd(int argc, char **argv)
 
 static int cmd_pwd(int argc, char **argv)
 {
-    (void)argc;
-    (void)argv;
+    if (argc == 2 && !strcmp(argv[1], "--help")) return ts_console_print_help(argv[0]);
     ts_console_printf("%s\n", s_cwd);
     return 0;
 }
@@ -365,11 +352,7 @@ static int cmd_mkdir(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_mkdir_args);
     
     if (s_mkdir_args.help->count > 0) {
-        ts_console_printf("Usage: mkdir [options] <path>\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  -p, --parents  Create parent directories\n");
-        ts_console_printf("      --help     Show this help\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0 || s_mkdir_args.path->count == 0) {
@@ -404,12 +387,7 @@ static int cmd_rm(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_rm_args);
     
     if (s_rm_args.help->count > 0) {
-        ts_console_printf("Usage: rm [options] <path>\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  -r, --recursive  Remove directories recursively\n");
-        ts_console_printf("  -f, --force      Ignore nonexistent files\n");
-        ts_console_printf("      --help       Show this help\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0 || s_rm_args.path->count == 0) {
@@ -461,9 +439,7 @@ static int cmd_cp(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_cp_args);
     
     if (s_cp_args.help->count > 0) {
-        ts_console_printf("Usage: cp <source> <destination>\n\n");
-        ts_console_printf("Copy a file to another location.\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0 || s_cp_args.src->count == 0 || s_cp_args.dst->count == 0) {
@@ -511,9 +487,7 @@ static int cmd_mv(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_mv_args);
     
     if (s_mv_args.help->count > 0) {
-        ts_console_printf("Usage: mv <source> <destination>\n\n");
-        ts_console_printf("Move or rename a file.\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0 || s_mv_args.src->count == 0 || s_mv_args.dst->count == 0) {
@@ -560,11 +534,7 @@ static int cmd_hexdump(int argc, char **argv)
     int nerrors = arg_parse(argc, argv, (void **)&s_hexdump_args);
     
     if (s_hexdump_args.help->count > 0) {
-        ts_console_printf("Usage: hexdump [options] <file>\n\n");
-        ts_console_printf("Options:\n");
-        ts_console_printf("  -n, --length <n>  Show first n bytes\n");
-        ts_console_printf("      --help        Show this help\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors != 0 || s_hexdump_args.file->count == 0) {
@@ -618,6 +588,85 @@ static int cmd_hexdump(int argc, char **argv)
 /*===========================================================================*/
 /*                          Registration                                      */
 /*===========================================================================*/
+
+void ts_cmd_ls_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "ls [-a] [-l] [-h] [path]");
+    ts_help_line(lang, "-a, --all", "Include hidden files", "包含隐藏文件");
+    ts_help_line(lang, "-l, --long", "Show detailed file information", "显示文件详情");
+    ts_help_line(lang, "-h, --human", "Use readable size units", "使用易读的大小单位");
+    ts_help_line(lang, "--help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  ls -lh /sdcard");
+}
+
+void ts_cmd_cat_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "cat [-n] file");
+    ts_help_line(lang, NULL, "Print the contents of a file.", "显示文件内容。");
+    ts_help_line(lang, "-n, --number", "Number output lines", "为输出添加行号");
+    ts_help_examples(lang,
+        "  cat -n /sdcard/readme.txt");
+}
+
+void ts_cmd_cd_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "cd [path]");
+    ts_help_line(lang, NULL, "Change the current directory. Without a path, use /sdcard.", "切换当前目录。省略路径时进入 /sdcard。");
+    ts_help_examples(lang,
+        "  cd /sdcard\n"
+        "  cd ..");
+}
+
+void ts_cmd_pwd_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "pwd");
+    ts_help_line(lang, NULL, "Print the current console directory.", "显示控制台当前目录。");
+}
+
+void ts_cmd_mkdir_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "mkdir [-p] path");
+    ts_help_line(lang, NULL, "Create a directory.", "创建目录。");
+    ts_help_line(lang, "-p, --parents", "Create missing parent directories", "一并创建缺少的父目录");
+    ts_help_examples(lang,
+        "  mkdir -p /sdcard/logs/archive");
+}
+
+void ts_cmd_rm_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "rm [-r] [-f] path");
+    ts_help_line(lang, NULL, "Delete a file or directory. Deleted files cannot be restored here.", "删除文件或目录，删除后无法在此恢复。");
+    ts_help_line(lang, "-r, --recursive", "Remove a directory and its contents", "递归删除目录及其内容");
+    ts_help_line(lang, "-f, --force", "Ignore a missing target", "忽略目标不存在的错误");
+    ts_help_examples(lang,
+        "  rm /sdcard/example.tmp");
+}
+
+void ts_cmd_cp_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "cp source destination");
+    ts_help_line(lang, NULL, "Copy a file to a destination path.", "将源文件复制到目标路径。");
+    ts_help_examples(lang,
+        "  cp /sdcard/a.txt /sdcard/b.txt");
+}
+
+void ts_cmd_mv_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "mv source destination");
+    ts_help_line(lang, NULL, "Move or rename a file.", "移动文件或为文件改名。");
+    ts_help_examples(lang,
+        "  mv /sdcard/old.txt /sdcard/new.txt");
+}
+
+void ts_cmd_hexdump_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "hexdump [-n bytes] file");
+    ts_help_line(lang, NULL, "Display file contents in hexadecimal.", "按十六进制显示文件内容。");
+    ts_help_line(lang, "-n, --length bytes", "Limit output to the first N bytes", "只显示开头的 N 个字节");
+    ts_help_examples(lang,
+        "  hexdump -n 64 /sdcard/test.bin");
+}
 
 esp_err_t ts_cmd_fs_register(void)
 {

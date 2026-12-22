@@ -19,17 +19,14 @@
  *   power help                - 显示帮助
  */
 
+#include "ts_console.h"
+#include "ts_cmd_help.h"
 #include "ts_cmd_all.h"
-#include "ts_console.h"
 #include "ts_api.h"
-#include "ts_console.h"
 #include "esp_console.h"
-#include "ts_console.h"
 #include "argtable3/argtable3.h"
-#include "ts_console.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "ts_console.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -403,39 +400,22 @@ static int cmd_power_test(void)
     return 0;
 }
 
-static void cmd_power_help(void)
+void ts_cmd_power_print_help(ts_language_t lang)
 {
-    ts_console_printf("\n");
-    ts_console_printf("==================== Power Monitor Commands ====================\n");
-    ts_console_printf("\n");
-    ts_console_printf("Basic Commands:\n");
-    ts_console_printf("  power status                - Show full power system status\n");
-    ts_console_printf("  power voltage               - Read supply voltage (GPIO18 ADC)\n");
-    ts_console_printf("  power chip                  - Read power chip data (GPIO47 UART)\n");
-    ts_console_printf("\n");
-    ts_console_printf("Monitoring Control:\n");
-    ts_console_printf("  power start                 - Start background monitoring task\n");
-    ts_console_printf("  power stop                  - Stop background monitoring task\n");
-    ts_console_printf("  power threshold <min> <max> - Set voltage thresholds (V)\n");
-    ts_console_printf("  power interval <ms>         - Set sampling interval (100-60000 ms)\n");
-    ts_console_printf("\n");
-    ts_console_printf("Debug Tools:\n");
-    ts_console_printf("  power debug enable|disable  - Enable/disable protocol debug\n");
-    ts_console_printf("  power test                  - Test ADC reading\n");
-    ts_console_printf("  power stats                 - Show detailed statistics\n");
-    ts_console_printf("  power reset                 - Reset statistics\n");
-    ts_console_printf("  power help                  - Show this help\n");
-    ts_console_printf("\n");
-    ts_console_printf("Hardware Configuration:\n");
-    ts_console_printf("  GPIO18: Supply voltage monitor (ADC2_CH7, divider 11.4:1)\n");
-    ts_console_printf("  GPIO47: Power chip UART RX (9600 8N1, [0xFF][V][I][CRC])\n");
-    ts_console_printf("\n");
-    ts_console_printf("Examples:\n");
-    ts_console_printf("  power voltage               - Read current supply voltage\n");
-    ts_console_printf("  power threshold 10 28       - Set thresholds to 10V-28V\n");
-    ts_console_printf("  power interval 2000         - Set 2 second sample interval\n");
-    ts_console_printf("  power debug enable          - Enable protocol debugging\n");
-    ts_console_printf("\n");
+    ts_help_usage(lang, "power [command]");
+    ts_help_line(lang, "status", "Show power status (default)", "查看供电状态（默认）");
+    ts_help_line(lang, "voltage", "Read the supply voltage", "读取输入电压");
+    ts_help_line(lang, "chip / read", "Read the power chip", "读取电源芯片数据");
+    ts_help_line(lang, "start / stop", "Start or stop monitoring", "启动或停止监控");
+    ts_help_line(lang, "threshold min max", "Set voltage thresholds in volts", "设置电压阈值（伏）");
+    ts_help_line(lang, "interval ms", "Set sampling interval in milliseconds", "设置采样间隔（毫秒）");
+    ts_help_line(lang, "stats / reset", "Show or reset statistics", "查看或重置统计");
+    ts_help_line(lang, "debug enable|disable", "Toggle protocol debugging", "开关协议调试");
+    ts_help_line(lang, "test", "Test ADC readings", "测试 ADC 读数");
+    ts_help_line(lang, "help / --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  power voltage\n"
+        "  power interval 2000");
 }
 
 /*===========================================================================*/
@@ -514,8 +494,7 @@ static int cmd_power_main(int argc, char **argv)
         return cmd_power_test();
     }
     else if (!strcmp(subcmd, "help") || !strcmp(subcmd, "--help")) {
-        cmd_power_help();
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     else {
         ts_console_printf("Unknown command: %s\n", subcmd);

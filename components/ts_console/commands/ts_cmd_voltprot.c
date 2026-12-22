@@ -14,22 +14,16 @@
  *   voltprot --debug                   # 调试模式（实时电压）
  */
 
+#include "ts_console.h"
+#include "ts_cmd_help.h"
 #include <stdio.h>
-#include "ts_console.h"
 #include <string.h>
-#include "ts_console.h"
 #include "esp_console.h"
-#include "ts_console.h"
 #include "argtable3/argtable3.h"
-#include "ts_console.h"
 #include "ts_power_policy.h"
-#include "ts_console.h"
 #include "ts_power_monitor.h"
-#include "ts_console.h"
 #include "ts_api.h"
-#include "ts_console.h"
 #include "cJSON.h"
-#include "ts_console.h"
 
 #define TAG "cmd_voltprot"
 
@@ -211,17 +205,7 @@ static int cmd_voltprot_handler(int argc, char **argv)
     
     /* 显示帮助 */
     if (s_voltprot_args.help->count > 0) {
-        ts_console_printf("\n电压保护策略命令\n\n");
-        ts_console_printf("用法: voltprot [选项]\n\n");
-        arg_print_glossary(stdout, (void **)&s_voltprot_args, "  %-25s %s\n");
-        ts_console_printf("\n示例:\n");
-        ts_console_printf("  voltprot --status                显示保护状态\n");
-        ts_console_printf("  voltprot --test                  触发测试模式\n");
-        ts_console_printf("  voltprot --reset                 复位保护状态\n");
-        ts_console_printf("  voltprot --config                显示配置\n");
-        ts_console_printf("  voltprot --config --low 12.0     设置低电压阈值为 12.0V\n");
-        ts_console_printf("  voltprot --debug                 实时监控模式\n");
-        return 0;
+        return ts_console_print_help(argv[0]);
     }
     
     if (nerrors > 0) {
@@ -393,6 +377,26 @@ static int cmd_voltprot_handler(int argc, char **argv)
 /*===========================================================================*/
 /*                          Registration                                      */
 /*===========================================================================*/
+
+void ts_cmd_voltprot_print_help(ts_language_t lang)
+{
+    ts_help_usage(lang, "voltprot [options]");
+    ts_help_line(lang, "-s, --status", "Show protection status", "查看电压保护状态");
+    ts_help_line(lang, "-t, --test", "Simulate low voltage and start the shutdown countdown", "模拟低电压并启动关机倒计时");
+    ts_help_line(lang, "-r, --reset", "Reset protection and restart the ESP32", "复位保护状态并重启 ESP32");
+    ts_help_line(lang, "-c, --config", "Read or change the following settings", "读取或修改以下配置");
+    ts_help_line(lang, "-l, --low V", "Low voltage threshold in volts", "低电压阈值（伏）");
+    ts_help_line(lang, "-R, --recovery V", "Recovery voltage in volts", "恢复电压阈值（伏）");
+    ts_help_line(lang, "-d, --delay sec", "Shutdown delay (10–600 seconds)", "关机倒计时（10–600 秒）");
+    ts_help_line(lang, "-H, --hold sec", "Recovery hold (1–300 seconds)", "恢复等待时间（1–300 秒）");
+    ts_help_line(lang, "-f, --fan sec", "Fan shutdown delay (10–600 seconds)", "风扇关闭延迟（10–600 秒）");
+    ts_help_line(lang, "--debug", "Monitor voltage in real time", "实时监测电压");
+    ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
+    ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
+    ts_help_examples(lang,
+        "  voltprot --status\n"
+        "  voltprot --config");
+}
 
 esp_err_t ts_cmd_voltprot_register(void)
 {

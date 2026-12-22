@@ -29,9 +29,7 @@ static unsigned depth,exec_calls;
 static TaskHandle_t xTaskGetCurrentTaskHandle(void){return current;}
 static int xSemaphoreTakeRecursive(void *m,int t){(void)m;(void)t;if(mutex_owner&&mutex_owner!=current)return 0;mutex_owner=current;depth++;return 1;}
 static void xSemaphoreGiveRecursive(void *m){(void)m;assert(mutex_owner==current&&depth);if(!--depth)mutex_owner=NULL;}
-typedef struct {int code;const char *message;void *data;size_t data_size;}ts_cmd_result_t;
-typedef void(*ts_console_output_cb_t)(const char*,size_t,void*);
-typedef struct {bool remote;bool(*cancelled)(void*);ts_console_output_cb_t output;void *user_data;}ts_console_exec_context_t;
+#include "ts_console.h"
 static char s_raw_cmdline[512];
 static SemaphoreHandle_t s_exec_mutex=(void*)1;
 static _Atomic(TaskHandle_t) s_exec_owner;
@@ -39,10 +37,9 @@ static const ts_console_exec_context_t *s_exec_context;
 static struct {bool interrupt_requested;}s_console;
 static bool cancelled;
 static bool is_cancelled(void *p){(void)p;return cancelled;}
-esp_err_t ts_console_exec(const char*,ts_cmd_result_t*);
-const ts_console_exec_context_t *ts_console_current_context(void);
 static int esp_console_run(const char *cmd,int *code){
  exec_calls++;assert(ts_console_current_context()||!strcmp(cmd,"uart"));
+ if(strcmp(cmd,"uart"))assert(ts_console_current_context()->lang==TS_CONSOLE_LANG_ZH_CN);
  if(!strcmp(cmd,"parent")){
   assert(!strcmp(s_raw_cmdline,"parent"));ts_cmd_result_t result;
   assert(ts_console_exec("child",&result)==0&&result.code==7);assert(!strcmp(s_raw_cmdline,"parent"));
@@ -54,7 +51,7 @@ static int esp_console_run(const char *cmd,int *code){
 body='\n'.join(fun(console,n) for n in ['ts_console_current_context','ts_console_interrupted','ts_console_clear_interrupt','ts_console_exec_with_context','ts_console_exec'])
 main=r'''
 int main(void){
- ts_cmd_result_t r;ts_console_exec_context_t ctx={.remote=true,.cancelled=is_cancelled};
+ ts_cmd_result_t r;ts_console_exec_context_t ctx={.remote=true,.cancelled=is_cancelled,.lang=TS_CONSOLE_LANG_ZH_CN};
  cancelled=true;assert(ts_console_exec_with_context("parent",&r,&ctx)==ESP_ERR_TIMEOUT&&exec_calls==0);
  cancelled=false;assert(ts_console_exec_with_context("parent",&r,&ctx)==0&&r.code==7&&exec_calls==2);
  assert(!s_exec_owner&&!depth&&!s_raw_cmdline[0]);
@@ -64,7 +61,9 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory() as td:
  for name,text in [('console',pre+body+main)]:
-  p=Path(td)/name;p.with_suffix('.c').write_text(text);subprocess.run(['cc','-std=gnu11','-g','-fsanitize=address,undefined',str(p.with_suffix('.c')),'-o',str(p)],check=True);subprocess.run([str(p)],check=True)
+  (Path(td)/'esp_console.h').write_text('typedef int (*esp_console_cmd_func_t)(int,char **);')
+  (Path(td)/'esp_err.h').write_text('')
+  p=Path(td)/name;p.with_suffix('.c').write_text(text);subprocess.run(['cc','-std=gnu11','-g','-fsanitize=address,undefined','-I'+td,'-I'+str(R/'components/ts_console/include'),str(p.with_suffix('.c')),'-o',str(p)],check=True);subprocess.run([str(p)],check=True)
 
 # Compile the actual known-host getter with a bounded fake NVS record.
 known=(R/'components/ts_security/src/ts_known_hosts.c').read_text()

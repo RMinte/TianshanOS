@@ -54,6 +54,7 @@ static char output[2048], request_json[256];
 static unsigned tasks, sleeps[4], sleep_count, restarts, task_deletes;
 static int scheduled;
 static void (*recorded_task)(void *);static void *recorded_arg;
+static int ts_console_print_help(const char *name) { assert(0 && "unexpected help"); return 1; }
 static int ts_console_printf(const char *fmt,...){va_list ap;va_start(ap,fmt);int r=vsnprintf(output+strlen(output),sizeof(output)-strlen(output),fmt,ap);va_end(ap);return r;}
 static void vTaskDelay(unsigned ms){assert(sleep_count<4);sleeps[sleep_count++]=ms;}
 static void esp_restart(void){++restarts;} /* Never calls a host/device restart. */
