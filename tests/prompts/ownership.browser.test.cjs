@@ -401,7 +401,7 @@ test('R3: late upload completion preserves the latest result and single remove b
   const r=await page.evaluate(async()=>{
    closeLoginModal();api.token='fixture';api.level='admin';
    api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});
-   await loadFilesPage();showUploadDialog();
+   currentFilePath='/sdcard';await loadFilesPage();showUploadDialog();
    handleFileSelect({target:{files:[new File(['x'],'old.json')]}});
    let finishOld;const calls=[];
    api.fileUpload=async p=>{calls.push(p);if(calls.length===1)return new Promise(r=>finishOld=r);return {status:'uploaded'};};
@@ -659,7 +659,7 @@ async function batchFilesPage(language,{hold=false,failSecond=false}={}){
    batchEntries=batchEntries.filter(entry=>'/sdcard/'+entry.name!==path);
    return {code:0,data:{}};
   };
-  await loadFilesPage();
+  currentFilePath='/sdcard';await loadFilesPage();
  },{hold,failSecond});
  return f;
 }
@@ -915,7 +915,7 @@ for (const language of ['zh-CN','en-US']) for (const [reason, uncertain] of [
    const first=await page.evaluate(async({reason,uncertain})=>{
     closeLoginModal();api.token='local-root';api.level='root';api.username='root';
     api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[]}});
-    await loadFilesPage();currentFilePath='/sdcard';showUploadDialog();handleFileSelect({target:{files:[new File([new Uint8Array([1,0,3])],'replacement.bin')]}});
+    currentFilePath='/sdcard';await loadFilesPage();showUploadDialog();handleFileSelect({target:{files:[new File([new Uint8Array([1,0,3])],'replacement.bin')]}});
     const describe=describeFailure;let failure;
     describeFailure=spec=>{
      const value=describe(spec);

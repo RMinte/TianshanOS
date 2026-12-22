@@ -66,6 +66,46 @@ async function openPage(language = 'zh-CN', viewport = { width: 1280, height: 90
     return { page, context, errors };
 }
 
+test('Entering or reloading Files opens the image gallery; refreshing a chosen directory stays there', async () => {
+    const { page, context, errors } = await openPage();
+    try {
+        const paths = [];
+        await page.route('**/api/v1/storage/status', route => route.fulfill({ json: { code: 0, data: { sd: { mounted: true } } } }));
+        await page.route('**/api/v1/storage/list', route => {
+            const path = route.request().postDataJSON().path;
+            paths.push(path);
+            const entries = [{ name: 'sample.png', type: 'file', size: 200000 }];
+            return route.fulfill({ json: { code: 0, data: { path, entries } } });
+        });
+        const checkGallery = async () => {
+            await page.locator('#file-list [data-name="sample.png"]').waitFor();
+            assert.deepEqual(paths.splice(0), ['/sdcard/images']);
+            assert.equal(await page.locator('.files-nav-item.on').innerText(), '灯板图片');
+            assert.equal(await page.locator('.files-grid .img-tile').count(), 1);
+            assert.equal(await page.locator('#files-spiffs-fold').evaluate(fold => fold.open), false);
+        };
+        await page.locator('.nav-link[href="#/files"]').click();
+        await checkGallery();
+        await page.locator('.files-nav-item').filter({ hasText: 'SD 卡根目录' }).click();
+        await page.locator('#file-list .file-row').waitFor();
+        await page.locator('#files-head-acts button[onclick="refreshFilesPage()"]').click();
+        await page.locator('#file-list .file-row').waitFor();
+        assert.deepEqual(paths.splice(0), ['/sdcard', '/sdcard']);
+        await page.reload();
+        await checkGallery();
+        await page.locator('.files-nav-item').filter({ hasText: 'SD 卡根目录' }).click();
+        await page.locator('#file-list .file-row').waitFor();
+        assert.deepEqual(paths.splice(0), ['/sdcard']);
+        await page.locator('.nav-link[href="#/"]').click();
+        await page.locator('.page-files').waitFor({ state: 'detached' });
+        await page.locator('.nav-link[href="#/files"]').click();
+        await checkGallery();
+        assert.deepEqual(errors, []);
+    } finally {
+        await context.close();
+    }
+});
+
 test('F1: slow directory switch removes old rows, blocks stale view switch, prunes type-swapped and empty refresh selection', async () => {
     const { page, context, errors } = await openPage('zh-CN');
     try {
@@ -87,6 +127,7 @@ test('F1: slow directory switch removes old rows, blocks stale view switch, prun
             api.storageDelete = async path => { deleted.push(path); return { code: 0, data: {} }; };
             confirmAction = async () => true;
 
+            currentFilePath = '/sdcard';
             await loadFilesPage();
             // Select prior.txt & swap, then refresh same dir where 'swap' became a directory
             document.querySelector('.file-checkbox[data-path="/sdcard/prior.txt"]').click();
@@ -152,6 +193,7 @@ test('F1/F2: protected paths never reach storageDelete while normal paths do', a
             api.storageDelete = async path => { deleted.push(path); return { code: 0, data: {} }; };
             confirmAction = async () => true;
 
+            currentFilePath = '/sdcard';
             await loadFilesPage();
             selectedFiles.clear();
             selectedFiles.add('/sdcard');
@@ -195,6 +237,7 @@ test('F3: A->B->A keeps new selection, clearAuth aborts confirm & clears private
             api.storageDelete = async () => { enteredDel(); return new Promise(res => { releaseDel = res; }); };
             confirmAction = async () => true;
 
+            currentFilePath = '/sdcard';
             await loadFilesPage();
             document.querySelector('.file-checkbox[data-path="/sdcard/A.txt"]').click();
             const pendingBatch = batchDelete();
@@ -298,7 +341,6 @@ test('F5: 320px English images header zero clipping, unique #select-all-cb, keyb
             };
             api.fileDownload = async () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
             await loadFilesPage();
-            await loadDirectory('/sdcard/images');
         });
 
         const geom = await page.evaluate(() => {
@@ -368,7 +410,6 @@ test('F6 & upload lock: thumb queue resumes after failed upload, broken image re
                 return new Promise((_, rej) => { releaseUpload = () => rej(new Error('upload failed')); });
             };
 
-            currentFilePath = '/sdcard/images';
             await loadFilesPage();
             await waitFirstThumb;
 
@@ -424,6 +465,7 @@ test('F7: suggestion restore and reset on mixed file addition', async () => {
             api.fileUpload = async path => { uploads.push(path); return { status: 'uploaded' }; };
             api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } });
             api.storageList = async () => ({ code: 0, data: { entries: [] } });
+            currentFilePath = '/sdcard';
             await loadFilesPage();
             showUploadDialog();
             handleFileSelect({ target: { files: [new File(['img'], 'logo.png')] } });
@@ -464,6 +506,7 @@ test('Layout: #file-list data-table tracks and action buttons align at 390px and
                             ]
                         }
                     });
+                    currentFilePath = '/sdcard';
                     await loadFilesPage();
                 });
                 const stats = await page.locator('#file-list .data-table').evaluateAll(tables => tables.map(table => {
@@ -516,6 +559,7 @@ test('Review 5c41baa #1: frozen modal targets, focus trap blocks background Shif
             api.fileUpload = async p => { window.__uploads.push(p); return { status: 'uploaded' }; };
             api.storageMkdir = async p => { window.__mkdirs.push(p); return { code: 0, data: {} }; };
             api.storageDelete = async p => { window.__deletes.push(p); return { code: 0, data: {} }; };
+            currentFilePath = '/sdcard';
             await loadFilesPage();
         });
 
@@ -638,6 +682,7 @@ test('Review 5c41baa #2: Esc keeps inflight write protection against unmount, bl
             api.storageMkdir = async p => { writeCalls.push('mk:' + p); return { code: 0, data: {} }; };
             confirmAction = async () => true;
 
+            currentFilePath = '/sdcard';
             await loadFilesPage();
 
             // Scenario 1: hang a.txt, Esc/close dialog, click unmount -> 0 unmount calls, b.txt never sent
@@ -725,6 +770,7 @@ test('Review 5c41baa #3 & #4: mount true->false->true stops batch, unknown/unmou
                 return { status: 'uploaded' };
             };
 
+            currentFilePath = '/sdcard';
             await loadFilesPage();
             // 1) true -> false -> true while first file inflight -> second file must NOT send
             showUploadDialog();
@@ -795,6 +841,7 @@ test('Review 5c41baa #5: completed item preserves its real written path after re
             api.storageStatus = async () => ({ code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } });
             api.storageList = async () => ({ code: 0, data: { entries: [] } });
             api.fileUpload = async p => { uploads.push(p); return { status: 'uploaded' }; };
+            currentFilePath = '/sdcard';
             await loadFilesPage();
             showUploadDialog();
             handleFileSelect({ target: { files: [new File(['img'], 'A.png')] } });
@@ -831,6 +878,7 @@ test('Review 5c41baa #4: mobile SPIFFS readable filename, in-viewport batch bar,
                         if (path === '/sdcard/images') return { code: 0, data: { entries: [{ name: 'big.png', type: 'file', size: 300000 }] } };
                         return { code: 0, data: { entries: [{ name: 'one.txt', type: 'file', size: 10 }, { name: 'two.txt', type: 'file', size: 20 }] } };
                     };
+                    currentFilePath = '/sdcard';
                     await loadFilesPage();
                     document.querySelectorAll('#file-list .file-checkbox').forEach(cb => { cb.checked = true; toggleFileSelection(cb.dataset.path, cb); });
                     const fold = document.getElementById('files-spiffs-fold');
@@ -927,7 +975,8 @@ test('Review 5c41baa #6 & #7: real DragEvent on whole SD card, invalidated drag 
             const pathAfterLang = currentFilePath;
             const viewAfterLang = filesViewMode;
 
-            // 5) authExpired while modal open clears inert so login modal is usable and resets path
+            // 5) Expiry clears the modal and resets the selected directory.
+            await loadDirectory('/sdcard/logs');
             showUploadDialog();
             window.dispatchEvent(new CustomEvent('authExpired'));
             const inertAfterAuthExpired = document.getElementById('app').inert;
@@ -954,7 +1003,7 @@ test('Review 5c41baa #6 & #7: real DragEvent on whole SD card, invalidated drag 
         assert.equal(r.pathAfterLang, '/sdcard/images');
         assert.equal(r.viewAfterLang, 'list');
         assert.equal(r.inertAfterAuthExpired, false);
-        assert.equal(r.pathAfterAuthExpired, '/sdcard');
+        assert.equal(r.pathAfterAuthExpired, '/sdcard/images');
         assert.deepEqual(errors, []);
     } finally {
         await context.close();
@@ -990,6 +1039,7 @@ test('Review 9ab9ad2 #1 & #3: consecutive rename A->B submits cleanly, missing t
                 return { code: 0, data: {} };
             };
 
+            currentFilePath = '/sdcard';
             await loadFilesPage();
             // 1) Start rename A, hang it, close A, open B, let A finish & refresh list, then submit B
             showRenameDialog('/sdcard/A.txt', 'A.txt');
@@ -1098,6 +1148,7 @@ test('File actions cannot follow a path that disappeared or changed type during 
             api.storageList = async () => ({ code: 0, data: { entries: structuredClone(entries) } });
             api.storageRename = async (from, to) => { writes.push([from, to]); return { code: 0 }; };
             api.storageDelete = async target => { writes.push([target]); return { code: 0 }; };
+            currentFilePath = '/sdcard';
             await loadFilesPage();
 
             const refresh = async next => {
@@ -1148,7 +1199,6 @@ test('Review 9ab9ad2 #2: fine-pointer narrow gallery hover clicks checkbox clean
                         }
                     });
                     api.fileDownload = async () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' });
-                    currentFilePath = '/sdcard/images';
                     await loadFilesPage();
                 });
 

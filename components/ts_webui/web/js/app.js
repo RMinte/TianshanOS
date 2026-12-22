@@ -10199,8 +10199,9 @@ async function saveNatConfig() {
 //                         文件管理页面
 // =========================================================================
 
-let currentFilePath = '/sdcard';
-let filesViewMode = 'list';
+const FILES_DEFAULT_PATH = '/sdcard/images';
+let currentFilePath = FILES_DEFAULT_PATH;
+let filesViewMode = 'grid';
 let filesSessionToken = 0;
 let filesSummarySeq = 0;
 let filesUploadBusyToken = 0;
@@ -10729,8 +10730,8 @@ function resetFilesSessionState(clearViewDom = true) {
 
     selectedFiles.clear();
     refreshCandidateSelection = null;
-    currentFilePath = '/sdcard';
-    filesViewMode = 'list';
+    currentFilePath = FILES_DEFAULT_PATH;
+    filesViewMode = 'grid';
     setSdView('idle');
 
     spiffsState.generation++;
