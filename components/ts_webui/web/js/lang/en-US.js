@@ -500,6 +500,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
 
     // Common
     common: {
+        switchLang: 'Switch Language',
         switchTheme: "Switch theme",
         dayAgo: " day ago",
         params: 'Parameters',
@@ -1113,15 +1114,20 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
 
     // Login
     login: {
+        connecting: 'Connecting to the device…',
         dialogTitle: 'Sign in to TianshanOS',
         welcome: 'TianshanOS',
         username: 'Username',
         password: 'Password',
-        passwordPlaceholder: 'Enter your password',
-        loginButton: 'Sign in',
-        loggingIn: 'Signing in…',
+        passwordPlaceholder: 'Enter password',
+        showPassword: 'Show password',
+        hidePassword: 'Hide password',
+        errEmptyUser: 'Please enter your username.',
+        errEmptyPass: 'Please enter your password.',
+        loginButton: 'Sign In',
+        loggingIn: 'Verifying…',
         welcomeName: 'Welcome, {name}!',
-        sessionExpired: 'Your session has expired. Sign in again.',
+        sessionExpired: 'Session expired. Please sign in again.',
         passwordChanged: 'Password changed.',
         securityReminder: 'Security reminder',
         defaultPasswordHint: 'You’re using the default password. Change it to protect your account.',

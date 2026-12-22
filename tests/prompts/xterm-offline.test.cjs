@@ -68,8 +68,13 @@ async function checkTerminal(page,frame,language) {
   document.body.append(probe);
  });
  for(const dark of [false,true,false]){
-  const colors=await page.evaluate(dark=>{
-   if((document.documentElement.dataset.theme==='dark')!==dark)window.toggleTheme();
+  const theme=dark?'dark':'light';
+  await page.evaluate(theme=>{
+   if(document.documentElement.dataset.theme!==theme)window.toggleTheme();
+  },theme);
+  // The view transition applies the theme asynchronously unless motion is reduced.
+  await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme,{timeout:5000});
+  const colors=await page.evaluate(()=>{
    const get=(selector,prop='color')=>getComputedStyle(document.querySelector(selector))[prop];
    const c=webTerminal.terminal.options.theme;
    return {socket:webTerminal.ws===initialSocket,bg:['.terminal-box','.terminal-box .xterm-viewport','.terminal-box .composition-view'].map(x=>get(x,'backgroundColor')),
@@ -77,7 +82,7 @@ async function checkTerminal(page,frame,language) {
       levels:['info','warn','error','debug','verbose'].map(x=>get('#color-probe .level-'+x)),
       widget:get('#color-probe .dw-log-error'),error:get('#color-probe .terminal-error'),
       same:get('#color-probe .term','backgroundColor')===get('#color-probe .dw-log-container','backgroundColor')};
-  },dark);
+  });
   const rgb=hex=>'rgb('+hex.match(/../g).map(v=>parseInt(v,16)).join(', ')+')';
   assert(colors.socket&&colors.same);
   assert.deepEqual(colors.bg,Array(3).fill(rgb(dark?'0c0e0e':'fafcfd')));

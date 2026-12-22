@@ -49,18 +49,26 @@ for(const [scenario,start,role,lang] of [
             licenses++;
             return route.fulfill({json:{code:0,data:{result:'TS_LIC_OK',identity:{status:'registered',sn:'RESTORED'},features:[]}}});
         });
-        await page.goto(pageUrl(fx.origin,start,{role,lang}));
-        // Let the initial page and restored login share the same pending check.
-        await page.locator(start==='/'?'#usb-mux-btn':'#sec-device-license').waitFor({state:'attached'});
-        first.resolve();
-        await page.evaluate(()=>restoringSession);
+        const started=page.waitForRequest('**/api/v1/auth/status');
+        try {
+            await Promise.all([page.goto(pageUrl(fx.origin,start,{role,lang})),started]);
+            assert.equal(await page.evaluate(()=>document.documentElement.dataset.auth),'checking');
+            assert.equal(await page.locator('#usb-mux-btn,#sec-device-license').count(),0);
+            assert.equal(await page.evaluate(()=>!!window.ws?.ws),false);
+        } finally { first.resolve(); }
+        await page.waitForFunction(()=>router.appReady);
         assert.equal(checks,1);
         assert.equal(licenses,0);
-        if(scenario==='read-only account'||scenario==='expired login'){
+        if(scenario==='expired login'){
+            assert(await page.locator('#login-modal').isVisible());
+            assert(await page.locator('#app').isHidden());
+            assert.equal(await page.locator('#page-content > *').count(),0);
+            assert(await page.locator('#auth-notice-wrap.show').isVisible());
+        }else if(scenario==='read-only account'){
             await page.locator('#sec-device-license[hidden]').waitFor({state:'attached'});
             assert(await page.locator('#sec-vault').isHidden());
             assert.equal(await page.locator('#retry-license').count(),0);
-            assert.equal(await page.locator('#login-modal').isVisible(),scenario==='expired login');
+            assert(await page.locator('#login-modal').isHidden());
             assert.equal(licenses,0);
         }else{
             if(start==='/') await page.click('a[href="#/security"]');
