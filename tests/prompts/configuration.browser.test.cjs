@@ -11,13 +11,13 @@ for (const lang of ['zh-CN','en-US']) test(lang+': locked automation displays se
         await page.locator('#automation-config-summary').getByText(lang==='zh-CN'?'配置只读':'Read-only').waitFor({timeout:4000});
         assert(await page.locator('#rules-list [role=switch]').first().isDisabled());
         assert.doesNotMatch(await page.locator('#sources-list').innerText(),/Select Add|点击.*添加/);
-        assert(await page.locator('[onclick="showAddActionModal()"]').isDisabled());
+        assert(await page.locator('[onclick="showAddRuleModal()"]').isDisabled());
         await page.evaluate(()=>showAutomationConfig());
         assert(await page.locator('[data-config-operation=backup]').isDisabled());
         assert(await page.locator('[data-config-operation=check]').isEnabled());
     });
 });
-for (const language of ['zh-CN','en-US']) test(`${language}: automation tables align columns and keep controls inside their cells`, async () => {
+for (const language of ['zh-CN','en-US']) test(`${language}: rule tiles and source sheet fit the viewport`, async () => {
     const d = fixture();
     const respond = call => call.endpoint === 'automation/sources/list'
         ? {code:0,data:{...d.status(),sources:[{id:'source-with-a-long-name-for-alignment',label:'Source label',type:'rest',enabled:true,poll_interval_ms:1000}]}}
@@ -27,29 +27,15 @@ for (const language of ['zh-CN','en-US']) test(`${language}: automation tables a
             await page.setViewportSize({width,height:900});
             await automation(page);
             const en = language === 'en-US';
-            for (const [name, checked, action] of [
-                [en ? 'Data source “Source label”' : 'Source label', 'true', 'Disable data source'],
-                [en ? 'Rule “Rule <one>”' : 'Rule <one>', 'false', 'Enable rule'],
-            ]) {
-                const control = page.getByRole('switch', {name, exact: true});
-                assert.equal(await control.getAttribute('aria-checked'), checked);
-                if (en) assert.equal(await control.getAttribute('title'), action);
-            }
-            const tables = await page.evaluate(() => ['sources-list','rules-list','actions-list'].map(id => {
-                const card = document.getElementById(id), header = card.querySelector('.tr.th');
-                const left = card.getBoundingClientRect().left;
-                return {
-                    columns:[...header.children].slice(0,4).map(e => e.getBoundingClientRect().left-left),
-                    operations:header.lastElementChild.getBoundingClientRect().left-left,
-                    controlsFit:[...card.querySelectorAll('.tr:not(.th) .act')].every(cell =>
-                        [...cell.querySelectorAll('button')].every(button => button.getBoundingClientRect().right <= cell.getBoundingClientRect().right+.5))
-                };
-            }));
-            for (const table of tables) {
-                assert(table.controlsFit, 'operation buttons stay inside their shared column');
-                table.columns.forEach((left,i) => assert(Math.abs(left-tables[0].columns[i])<.5, 'matching columns align across all tables'));
-                assert(Math.abs(table.operations-tables[0].operations)<.5, 'operation columns align');
-            }
+            const rule = page.getByRole('switch',{name:en?'Rule “Rule <one>”':'Rule <one>',exact:true});
+            assert.equal(await rule.getAttribute('aria-checked'),'false');
+            assert(await page.locator('.sc-play').isDisabled());
+            assert.equal(await page.locator('.sc-grid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>1020?3:1);
+            await page.click('[onclick="showExternalSources()"]');
+            const source = page.getByRole('switch',{name:en?'Data source “Source label”':'Source label',exact:true});
+            assert.equal(await source.getAttribute('aria-checked'),'true');
+            if(en)assert.equal(await source.getAttribute('title'),'Disable data source');
+            await page.click('#sources-modal .xbtn');
             assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'table scrolling stays within the page');
         }
     });
@@ -406,8 +392,8 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: unloaded configuration shows 
   const wording=await page.evaluate(()=>({notLoaded:configText('notLoaded'),usingSd:configText('usingSd'),reason:t('failure.reasons.storage_unavailable.why')}));
   assert((await page.locator('#automation-config-summary').innerText()).includes(wording.notLoaded));
   assert(!(await page.locator('#automation-config-summary').innerText()).includes(wording.usingSd));
-  assert((await page.locator('#actions-list').innerText()).includes(wording.reason));
-  await page.getByRole('button',{name:lang==='zh-CN'?'配置与备份':'Configuration and backup',exact:true}).click();
+  assert((await page.locator('#rules-list').innerText()).includes(wording.reason));
+  await page.getByRole('button',{name:lang==='zh-CN'?'配置与恢复':'Configuration and recovery',exact:true}).click();
   await page.waitForFunction(reason=>document.getElementById('automation-config-body')?.textContent.includes(reason),wording.reason);
   assert((await page.locator('#automation-config-body').innerText()).includes(wording.reason));
   assert.equal(await page.locator('[data-config-operation="backup"]').isEnabled(),false);
@@ -490,7 +476,7 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    if(width>=1000)assert(geometry.center<=1.5,'buttons centered in unified command header');
    assert(geometry.within,'command action buttons stay within card bounds');
    assert.equal(geometry.buttons.length,5);
-   const headingLines=await page.locator('.page-commands>.sec-h:first-child>.sec-t').evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);return r.getClientRects().length;});assert.equal(headingLines,1,'host heading remains on one line');
+   const headingLines=await page.locator('.page-commands .seg .on').evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);return r.getClientRects().length;});assert.equal(headingLines,1,'host heading remains on one line');
    assert.equal(new Set(geometry.buttons.map(x=>x.y)).size,1,'action buttons share one horizontal row');
    assert.equal(new Set(geometry.buttons.map(x=>x.h)).size,1,'action buttons share uniform height');
    assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');await page.screenshot({path:path.join(out,`commands-${lang}-${width}.png`)});
@@ -1109,7 +1095,7 @@ function ruleBatchFixture() {
  const d=fixture(),templates=['late_A1','late_A2','late_A3','current_B'].map(id=>({id,name:id,type:'log',enabled:true}));
  const inline={type:'cli',command:'synthetic --inline',delay_ms:17,repeat_mode:'count',repeat_count:2,repeat_interval_ms:500,condition:{variable:'ready',operator:'eq',value:false}};
  const actions=[{template_id:'late_A1',delay_ms:123,repeat_mode:'count',repeat_count:3,repeat_interval_ms:0,condition:{variable:'ready',operator:'eq',value:false}},inline,
-  {template_id:'late_A2',delay_ms:456,repeat_mode:'while_true',repeat_count:1,repeat_interval_ms:2345},{template_id:'late_A3',delay_ms:0}];
+  {template_id:'late_A2',delay_ms:456,condition:{variable:'ready',operator:'eq',value:true},repeat_mode:'while_true',repeat_count:1,repeat_interval_ms:2345},{template_id:'late_A3',delay_ms:0}];
  const rules={A:{id:'A',name:'Old multi-action rule',enabled:false,manual_trigger:true,conditions:[],actions,revision:1},
   B:{id:'B',name:'Current rule',enabled:false,manual_trigger:true,conditions:[],actions:[{template_id:'current_B'}],revision:1}};
  const writes=[];
@@ -1146,18 +1132,21 @@ for(const language of ['zh-CN','en-US']) {
    if(target==='edit')await page.locator('#rules-list [onclick*="editRule"]').nth(1).click();
    else {
     await page.locator('[onclick="showAddRuleModal()"]').click();
-    await page.locator('#rule-id').fill('new_B');await page.locator('#rule-name').fill('New current rule');
-    await page.locator('#add-rule-modal [onclick="addActionTemplateRow()"]').click();
+    assert(await page.locator('#rule-id').isHidden());await page.locator('#rule-name').fill('New current rule');
+    await page.click('[data-remove]');
+    await page.click('[data-add-step=log]');
+    await page.fill('[data-step=message]','New log');
    }
-   await page.waitForFunction(()=>document.querySelectorAll('#add-rule-modal .action-template-id').length===1);
-   await page.locator('#add-rule-modal .action-template-id').selectOption('current_B');
+   await page.waitForFunction(()=>document.querySelectorAll('#add-rule-modal .action-row').length===1);
+   const currentId=await page.locator('#rule-id').inputValue();
+   if(target==='new')assert.match(currentId,/^rule_[a-f0-9]+$/);else assert.equal(currentId,'B');
    release();await page.waitForFunction(()=>__oldRuleBatch.dataset.loading==='false');
    assert.equal(await page.locator('#add-rule-modal .action-row').count(),1,'the remaining old batch never appends its inline or template tail');
-   assert.deepEqual(await page.locator('#add-rule-modal .action-template-id').evaluateAll(nodes=>nodes.map(node=>node.value)),['current_B']);
+   assert.deepEqual(await page.locator('#add-rule-modal .action-template-id').evaluateAll(nodes=>nodes.map(node=>node.value)),target==='edit'?['current_B']:[]);
    await page.locator('#add-rule-modal .sf .primary').click();
    await page.waitForFunction(()=>!document.getElementById('add-rule-modal'));
-   assert.equal(f.writes.length,1);assert.equal(f.writes[0].params.id,target==='edit'?'B':'new_B');
-   assert.deepEqual(f.writes[0].params.actions.map(action=>action.template_id),['current_B']);
+   assert.equal(f.writes.length,1);assert.equal(f.writes[0].params.id,currentId);
+   assert.deepEqual(f.writes[0].params.actions.map(action=>action.template_id||action.type),target==='edit'?['current_B']:['log']);
   });
  });
  test(`${language}: F51 current multi-action batch saves and reopens in order with inline and repeat fields`,async()=>{
@@ -1174,7 +1163,7 @@ for(const language of ['zh-CN','en-US']) {
    assert.equal(actions[2].delay_ms,456);assert.equal(actions[2].repeat_mode,'while_true');assert.equal(actions[2].repeat_interval_ms,2345);
    await page.locator('#rules-list [onclick*="editRule"]').first().click();await page.waitForFunction(()=>document.getElementById('add-rule-modal')?.dataset.loading==='false');
    assert.deepEqual(await page.locator('#add-rule-modal .action-template-id').evaluateAll(nodes=>nodes.map(node=>node.value)),['late_A1','late_A2','late_A3']);
-   assert.match(await page.locator('#add-rule-modal [data-inline="true"]').innerText(),/synthetic --inline/);
+   assert.match(await page.locator('#add-rule-modal [data-inline="true"] [data-step=command]').inputValue(),/synthetic --inline/);
   });
  });
 }
@@ -1220,5 +1209,329 @@ test('quick actions keep the last loaded version when the rules API fails', asyn
         await page.evaluate(() => refreshQuickActions());
         assert.equal(await page.locator('#quick-actions-grid .t-note').isVisible(), true);
         assert.equal(await page.evaluate(() => configurationList('quick-rules').version), version(1));
+    });
+});
+
+test('inline rules use typed flat steps, reload in order and trigger the displayed version', async () => {
+    const d = fixture(), writes = [], triggers = [];
+    let saved;
+    const ok = data => ({code:0,data:{...d.status(),...data}});
+    const respond = call => {
+        const {endpoint,params} = call;
+        if (endpoint === 'ssh/commands/list') return ok({commands:[{id:'cmd',host_id:'host',name:'Check',command:'true'}]});
+        if (endpoint === 'automation/variables/list') return ok({variables:[
+            {name:'target',type:'int',value:0,readonly:false},{name:'system',type:'int',readonly:true}]});
+        if (endpoint === 'automation/rules/list') return ok({rules:saved?[saved]:[]});
+        if (endpoint === 'automation/rules/get') return ok(saved);
+        if (endpoint === 'automation/rules/trigger') {triggers.push(params);return ok({});}
+        if (endpoint === 'automation/rules/add' || endpoint === 'automation/rules/update') {
+            writes.push(params);
+            const {active_version,expected_revision,...rule} = params;
+            saved = {...rule,revision:++d.state.revision};
+            return ok({saved:true});
+        }
+        return d.respond(call);
+    };
+    await kit.withPage('zh-CN',respond,async ({page,errors})=>{
+        page.setDefaultTimeout(4000);
+        await automation(page);
+        await page.click('[onclick="showAddRuleModal()"]');
+        assert(await page.evaluate(()=>document.activeElement.closest('.sheet') !== null));
+        await page.fill('#rule-name','Six steps');
+        const conditions = [['eq',1],['ne',2],['lt',2],['le',1],['gt',0],['ge',1],['contains','ok']];
+        await page.evaluate(list=>{
+            for(const [operator,value] of list) addConditionRow({variable:operator==='contains'?'status_text':'mode_value',operator,value});
+        },conditions);
+        for(const kind of ['ssh_cmd_ref','cli','set_var','log','webhook']) await page.click('[data-add-step='+kind+']');
+        const control = key => page.locator('[data-step="'+key+'"]');
+        await control('ctrl_type').selectOption('7');
+        await control('filter').selectOption('wave');
+        await control('param-angle').fill('0');
+        await control('param-speed').fill('80');
+        await control('cmd_id').selectOption('cmd');
+        await control('command').fill('help');
+        await control('variable').selectOption('target');
+        assert.equal(await control('variable').locator('option[value=system]').count(),0);
+        await control('value').fill('82');
+        await control('message').fill('ready');
+        await control('url').fill('https://example.invalid/notify');
+        await control('body_template').fill('{"ok":true}');
+        await page.click('#add-rule-modal .sf .primary');
+        await page.waitForSelector('#add-rule-modal',{state:'detached'});
+        const first=writes[0];
+        assert.equal(first.active_version,version(1));
+        assert.match(first.id,/^rule_[0-9a-f]+$/);
+        assert.deepEqual(first.conditions.map(c=>[c.operator,c.value]),conditions);
+        assert.deepEqual(first.actions.map(a=>a.type),['led','ssh_cmd_ref','cli','set_var','log','webhook']);
+        for(const a of first.actions) for(const key of ['template_id','led','ssh_ref','cli','set_var','log','webhook']) assert(!Object.hasOwn(a,key));
+        const [led,ssh,cli,set,log,hook]=first.actions;
+        assert.equal(led.ctrl_type,7);assert.deepEqual(led.filter_params,{speed:80,angle:0});
+        assert.equal(ssh.cmd_id,'cmd');assert.equal(cli.command,'help');
+        assert.equal(set.value,82);assert.equal(set.value_type,2);assert.equal(log.level,3);
+        assert.equal(hook.body_template,'{"ok":true}');
+        await page.click('.sc-edit');
+        await page.waitForFunction(()=>document.querySelector('[data-step=cmd_id]')?.value==='cmd');
+        await page.fill('#rule-name','Renamed');
+        await page.click('#add-rule-modal .sf .primary');
+        await page.waitForSelector('#add-rule-modal',{state:'detached'});
+        assert.deepEqual(writes[1].actions,first.actions);
+        assert.equal(writes[1].expected_revision,2);
+        await page.click('.sc-play');
+        await kit.toastIs(page,'success');
+        assert.deepEqual(triggers,[{id:first.id,active_version:version(3)}]);
+        await page.click('[onclick*="duplicateRule"]');
+        await page.waitForSelector('#add-rule-modal');
+        assert.equal(await page.isChecked('#rule-enabled'),false);
+        assert.equal(await page.isChecked('#rule-show-dashboard'),false);
+        assert.notEqual(await page.inputValue('#rule-id'),first.id);
+        assert.deepEqual(errors,[]);
+    });
+});
+
+test('step limits, optional filters and unambiguous manual triggering',async()=>{
+    const d=fixture();
+    await kit.withPage('en-US',d.respond,async({page,errors})=>{
+        await automation(page);
+        await page.evaluate(()=>{showAddRuleModal();});
+        const field = key => page.locator('[data-step="'+key+'"]');
+        await page.fill('#rule-name','LED');
+        await field('ctrl_type').selectOption('1');
+        assert.equal(await field('color').count()+await field('speed').count(),0);
+        await field('ctrl_type').selectOption('0');
+        assert.equal(await field('brightness').count(),0);
+        const read = () => page.evaluate(()=>readRuleStep(document.querySelector('.action-row')));
+        assert.equal((await read()).index,255); assert(!('effect' in await read()));
+        await field('ctrl_type').selectOption('4');
+        await field('text').fill('Hello');
+        assert.equal((await read()).text,'Hello');
+        await field('ctrl_type').selectOption('6');
+        await field('qr_text').fill('test');await field('qr_ecc').selectOption('72');
+        assert.equal((await read()).qr_ecc,72);
+        await field('ctrl_type').selectOption('7');
+        const filters=await field('filter').locator('option').evaluateAll(nodes=>nodes.map(n=>n.value));
+        assert.equal(filters.length,14);
+        const params=new Set();
+        for(const filter of filters){
+            await field('filter').selectOption(filter);
+            for(const k of await page.locator('[data-step^="param-"]').evaluateAll(nodes=>nodes.map(n=>n.dataset.step)))params.add(k);
+            assert(!('filter_params' in await read()));
+        }
+        assert.equal(params.size,13);
+        await page.click('.step-options summary');
+        assert(await page.locator('.action-repeat-mode option[value=while_true]').evaluate(e=>e.disabled));
+        await page.fill('.action-delay','65536');assert.equal(await read(),null);
+        await page.fill('.action-delay','65535');
+        await page.selectOption('.action-repeat-mode','count');
+        await page.fill('.action-repeat-count','256');assert.equal(await read(),null);
+        await page.fill('.action-repeat-count','255');
+        await page.fill('.action-repeat-interval','65536');assert.equal(await read(),null);
+        await page.fill('.action-repeat-interval','65535');assert.equal((await read()).repeat_count,255);
+        await page.click('.sc-extra summary');await page.uncheck('#rule-allow-manual');
+        await page.evaluate(()=>submitAddRule());
+        assert.equal(await page.getAttribute('#rule-allow-manual','aria-invalid'),'true');
+        assert(!d.state.calls.some(c=>c.endpoint==='automation/rules/add'));
+        assert.deepEqual(errors,[]);
+    });
+});
+
+test('locked rule cards distinguish a local step, direct SSH, CLI and a shared SSH reference',async()=>{
+    const d=fixture();
+    const actions=[{type:'led',device:'board',ctrl_type:0,index:255},{type:'ssh_cmd_ref',cmd_id:'cmd'},
+        {type:'ssh',host_ref:'host'},{type:'cli',command:' ssh --test'},{template_id:'shared'},{template_id:'shared'}];
+    const rules=actions.map((step,i)=>({id:'r'+i,name:'Saved '+i,enabled:true,allow_manual_trigger:true,actions:[step]}));
+    const locked = data=>({code:0,data:{...d.status(),maintenance_locked:true,...data}});
+    await kit.withPage('en-US',call=>{
+        if(call.endpoint==='automation/config/status')return locked({});
+        if(call.endpoint==='automation/rules/list')return locked({rules});
+        if(call.endpoint==='automation/actions/list')return locked({templates:[{id:'shared',type:'ssh_cmd_ref',async:false,ssh_ref:{cmd_id:'cmd'}}]});
+        return d.respond(call);
+    },async({page,calls})=>{
+        await automation(page);
+        assert.deepEqual(await page.locator('.sc-play').evaluateAll(bs=>bs.map(b=>b.disabled)),[false,true,true,true,true,true]);
+        assert.equal(await page.locator('.sc-foot button:enabled,#automation-status .switch:enabled').count(),0);
+        await page.click('.sc-play:enabled');
+        await kit.toastIs(page,'success');
+        assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params),[{id:'r0',active_version:version(1)}]);
+        await page.click('[onclick="showExternalSources()"]');
+        assert(await page.locator('#sources-modal [data-auto-write]').isDisabled());
+    });
+});
+
+test('legacy template references survive a rename, retry and rejected stale save without rewriting omitted switches',async()=>{
+    const d=fixture(),writes=[];
+    const original={id:'legacy',revision:2,name:'Original',manual_trigger:true,enabled:true,
+        actions:[{template_id:'shared',delay_ms:0,async:false},{type:'gpio',pin:10,level:true}]};
+    await kit.withPage('zh-CN',call=>{
+        if(call.endpoint==='automation/rules/get')return {code:0,data:{...original,active_version:version(1)}};
+        if(call.endpoint==='automation/actions/list')return {code:0,data:{...d.status(),templates:[{id:'shared',name:'Shared',type:'ssh_cmd_ref',async:false,ssh_ref:{cmd_id:'cmd'}}]}};
+        if(call.endpoint==='automation/rules/update'){
+            writes.push(call.params);
+            return {code:4,message:writes.length===1?'storage_write_failed':'configuration_changed',data:d.status()};
+        }
+        return d.respond(call);
+    },async({page})=>{
+        await automation(page);
+        await page.evaluate(()=>editRule('legacy'));
+        await page.waitForSelector('.action-template-id',{state:'attached'});
+        await page.fill('#rule-name','Renamed');
+        for(let n=0;n<2;n++)await page.evaluate(()=>submitAddRule('legacy'));
+        assert.equal(writes.length,2);
+        for (const p of writes) {
+            assert.equal(p.expected_revision,2);
+            assert.equal(p.active_version,version(1));
+            assert(!Object.hasOwn(p,'allow_manual_trigger') && !Object.hasOwn(p,'show_on_dashboard'));
+            assert.deepEqual(p.actions,original.actions);
+        }
+        assert.equal(await page.inputValue('#rule-name'),'Renamed');
+        assert(await page.isVisible('.configuration-edit-note'));
+        assert(await page.isDisabled('#add-rule-modal .sf .primary'));
+    });
+});
+
+test('command editor validates bytes, skips foreground matching and keeps a stable ID on retry',async()=>{
+    const d=fixture(),writes=[];
+    await kit.withPage('zh-CN',call=>{
+        if(call.endpoint==='ssh/hosts/list')return {code:0,data:{...d.status(),hosts:Array.from({length:16},(_,i)=>({
+            id:'host'+i,username:'test',host:'192.0.2.'+(i+1),port:22,online:true}))}};
+        if(call.endpoint==='ssh/commands/add'){writes.push(call.params);return {code:4,message:'storage_write_failed',data:d.status()};}
+        return d.respond(call);
+    },async({page})=>{
+        await page.evaluate(()=>loadCommandsPage());
+        assert.equal(await page.locator('.host-card').count(),16);
+        await page.click('.auto-bar .primary');
+        await page.fill('#cmd-name','模'.repeat(22));
+        await page.fill('#cmd-command','echo ready');
+        await page.evaluate(()=>saveCommand());
+        assert.equal(writes.length,0);
+        await page.fill('#cmd-name','模'.repeat(21));
+        await page.evaluate(()=>document.getElementById('cmd-expect-pattern').value='ignored');
+        await page.check('#cmd-nohup');
+        await page.check('#cmd-service-mode');
+        await page.fill('#cmd-ready-pattern','ready');
+        await page.fill('#cmd-var-name','qwen');
+        for(let n=0;n<2;n++)await page.evaluate(()=>saveCommand());
+        assert.equal(writes.length,2);
+        const [a,b]=writes;
+        assert.deepEqual(a,b);assert.match(a.id,/^cmd_[0-9a-f]{16}$/);
+        assert.equal(a.command,'echo ready');assert.equal(a.active_version,version(1));
+        assert.equal(a.ready_timeout_sec,120);assert.equal(a.ready_check_interval_ms,5000);
+        assert(!('expectPattern' in a || 'expect_pattern' in a));
+    });
+});
+
+test('SSH data sources watch an existing prefix without running a command or copying its text',async()=>{
+    const d=fixture(),writes=[];
+    await kit.withPage('en-US',call=>{
+        const ok = data=>({code:0,data:{...d.status(),...data}});
+        if(call.endpoint==='ssh/hosts/list')return ok({hosts:[{id:'host',username:'test',host:'192.0.2.1'}]});
+        if(call.endpoint==='ssh/commands/list')return ok({commands:[{id:'empty',name:'No output'},{id:'read',name:'Query',command:'true',var_name:'result'}]});
+        if(call.endpoint==='automation/sources/add'){writes.push(call.params);return ok({saved:true});}
+        return d.respond(call);
+    },async({page,calls})=>{
+        await automation(page);
+        await page.evaluate(()=>{showAddSourceModal();switchSourceType('variable');});
+        await page.selectOption('#source-ssh-host','host');
+        await page.selectOption('#source-ssh-cmd',{label:'Query'});
+        assert.equal(await page.locator('#source-ssh-cmd option').count(),2);
+        await page.evaluate(()=>submitAddSource());
+        assert.equal(writes.length,1);
+        assert.equal(writes[0].ssh_host_id,'host');assert.equal(writes[0].var_prefix,'result.');
+        assert.match(writes[0].id,/^src_[0-9a-f]{16}$/);
+        assert.equal(writes[0].poll_interval_ms,5000);
+        assert(!('ssh_command' in writes[0]));
+        assert(!calls.some(c=>/ssh\/exec|services\/start/.test(c.endpoint)));
+    });
+});
+
+test('legacy commands route, tabs, engine switch and root access stay coordinated',async()=>{
+    const d=fixture();
+    await kit.withPage('en-US',call=>call.endpoint==='auth/status'?{code:0,data:{valid:true}}:d.respond(call),async({page,calls})=>{
+        page.setDefaultTimeout(5000);
+        await page.addInitScript(()=>{
+            localStorage.setItem('ts_token','fixture');
+            localStorage.setItem('ts_username','root');
+            localStorage.setItem('ts_level','root');
+            localStorage.setItem('ts_expires',String(Date.now()+3600000));
+        });
+        await page.goto(new URL('#/commands',page.url()).href);
+        await page.reload();
+        await page.waitForSelector('.page-commands');
+        assert.equal(new URL(page.url()).hash,'#/automation?view=commands');
+        assert.equal(await page.locator('.nav a[href="#/commands"]').count(),0);
+        assert.equal(await page.locator('.nav .active').getAttribute('href'),'#/automation');
+        await page.click('.auto-bar .seg button:first-of-type');
+        await page.waitForSelector('#automation-status .switch');
+        assert.equal(new URL(page.url()).hash,'#/automation');
+        await page.click('#automation-status .switch');
+        await page.waitForFunction(()=>document.querySelector('#automation-status .switch')?.getAttribute('aria-checked')==='false');
+        assert.deepEqual(calls.filter(c=>c.endpoint==='automation/config/enable').map(c=>c.params),[{active_version:version(1),enabled:false}]);
+        assert.match(await page.innerText('#automation-status'),/running/i);
+        await page.click('.auto-bar .seg button:last-of-type');
+        await page.waitForSelector('.page-commands');
+        assert.equal(await page.locator('#command-modal').count(),1);
+        assert(await page.evaluate(()=>{
+            api.level='admin';router.updateNavVisibility();
+            return !router.checkAccess('/commands').allowed && !router.checkAccess('/automation').allowed && !router.getCurrentLoader();
+        }));
+        assert(await page.isHidden('.nav a[href="#/automation"]'));
+    });
+});
+
+test('a lost rule create reply rechecks the device and never retries with a new ID',async()=>{
+    const d=fixture();
+    await kit.withPage('zh-CN',call=>{
+        if(call.endpoint==='automation/rules/add')return kit.DROP;
+        return d.respond(call);
+    },async({page,calls})=>{
+        await automation(page);
+        await page.evaluate(()=>showAddRuleModal());
+        await page.fill('#rule-name','Draft');
+        await page.fill('[data-step="image_path"]','/sdcard/images/idle.gif');
+        await page.evaluate(()=>submitAddRule());
+        const writes=calls.filter(c=>c.endpoint==='automation/rules/add');
+        assert(writes.length>0);
+        assert(writes.every(c=>c.params.id===writes[0].params.id));
+        assert.equal(await page.inputValue('#rule-id'),writes[0].params.id);
+        assert.equal(await page.inputValue('#rule-name'),'Draft');
+        assert(calls.slice(calls.indexOf(writes[0])+1).some(c=>c.endpoint==='automation/rules/list'));
+    });
+});
+
+test('read-only dependency checks report broken references and reject mixed versions', async () => {
+    const d = fixture();
+    let stale = false, broken = true;
+    await kit.withPage('en-US', call => {
+        const reply = d.respond(call);
+        reply.data.maintenance_locked = true;
+        if (call.endpoint === 'automation/rules/list' && broken) {
+            reply.data.rules[0].actions = [{template_id:'act'}, {template_id:'gone'}];
+        }
+        if (call.endpoint === 'automation/actions/list' && broken)
+            reply.data.templates = [{id:'act',name:'Shared',type:'ssh_cmd_ref',ssh_ref:{cmd_id:'disabled'}}];
+        if (call.endpoint === 'ssh/commands/list' && broken)
+            reply.data.commands = [{id:'disabled',name:'Worker',enabled:false,host_id:'missing'}];
+        if (call.endpoint === 'automation/sources/list' && stale) reply.data.active_version = version(2);
+        return reply;
+    }, async ({page,calls,errors}) => {
+        await automation(page);
+        await page.evaluate(() => showAutomationConfig());
+        const button = page.locator('[data-config-operation=dependencies]');
+        const report = page.locator('#automation-config-result');
+        const check = async () => {
+            await button.click();
+            await page.waitForFunction(() => document.querySelector('#automation-config-modal').dataset.busy === 'false');
+            return report.innerText();
+        };
+        const start = calls.length;
+        const first = await check();
+        assert.match(first,/Rule <one> → Action templates · Missing reference/);
+        assert.match(first,/Rule <one> → SSH commands/);
+        assert.match(first,/Worker → SSH hosts/);
+        stale = true;
+        assert.match(await check(),/configuration changed/i);
+        stale = broken = false;
+        assert.match(await check(),/No missing or disabled references/);
+        assert(!calls.slice(start).some(c => !c.endpoint.endsWith('/list') && !c.endpoint.endsWith('/status')));
+        assert.deepEqual(errors,[]);
     });
 });

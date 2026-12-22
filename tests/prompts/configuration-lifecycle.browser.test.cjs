@@ -56,7 +56,7 @@ for(const language of ['zh-CN','en-US']) {
         const d=lifecycleFixture();d.state.hosts=[{id:'host',host:'192.0.2.1',username:'operator',port:22}];
         await kit.withPage(language,d.respond,async({page})=>{
             await page.evaluate(async()=>{await loadCommandsPage();selectHost('host');showAddCommandModal();});
-            await page.locator('#cmd-edit-id').fill('orphan');await page.locator('#cmd-name').fill('Duplicate');await page.locator('#cmd-command').fill('printf changed');
+            assert(await page.locator('#cmd-edit-id').isHidden());await page.locator('#cmd-name').fill('Duplicate');await page.locator('#cmd-command').fill('printf changed');
             await page.locator('#command-modal .sf .primary').click();await kit.toastIs(page,'error');
             assert.equal(await page.locator('#command-modal').isVisible(),true);assert.equal(d.state.commands[0].command,'printf test');
             assert.equal(d.state.calls.filter(c=>c.endpoint==='ssh/commands/add').length,1);
@@ -171,13 +171,13 @@ for (const language of ['zh-CN', 'en-US']) {
             }
             if (endpoint === 'automation/sources/update') {Object.assign(sources[0], params); return ok({saved: true, id: params.id});}
             if (endpoint === 'automation/variables/list') return ok({variables: sources[0]?.enabled
-                ? [{name: 'query.port', source_id: 'query', type: 'int', value: 2223}] : []});
+                ? [{name: sources[0].id+'.port', source_id: sources[0].id, type: 'int', value: 2223}] : []});
             return base.respond(call);
         };
         await kit.withPage(language, respond, async ({page}) => {
             await page.evaluate(() => loadAutomationPage());
-            await page.locator('[onclick="showAddSourceModal()"]').click();
-            await page.locator('#source-id').fill('query');
+            await page.click('[onclick="showExternalSources()"]');await page.locator('[onclick="showAddSourceModal()"]').click();
+            const sourceId=await page.locator('#source-id').inputValue();assert.match(sourceId,/^src_[0-9a-f]+$/);
             await page.locator('#source-label').fill('Query source');
             await page.locator('#source-rest-url').fill(first);
             await page.locator('#source-rest-path').fill('port');
@@ -199,9 +199,9 @@ for (const language of ['zh-CN', 'en-US']) {
             const updated = seen.find(call => call.endpoint === 'automation/sources/update');
             assert.equal(updated.params.rest_url, next); assert.equal(updated.params.enabled, true); assert.equal(sources[0].rest_path, 'port');
             await page.locator('#sources-list [onclick*="showSourceVariables"]').click();
-            await page.waitForFunction(() => document.getElementById('source-variables-body')?.textContent.includes('query.port'));
+            await page.waitForFunction(id => document.getElementById('source-variables-body')?.textContent.includes(id+'.port'),sourceId);
             assert.match(await page.locator('#source-variables-body').innerText(), /2223/);
-            assert.equal(seen.filter(call => call.endpoint === 'automation/variables/list' && call.params.source_id === 'query').length, 1);
+            assert.equal(seen.filter(call => call.endpoint === 'automation/variables/list' && call.params.source_id === sourceId).length, 1);
         });
     });
 }
