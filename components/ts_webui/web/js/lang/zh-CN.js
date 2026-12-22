@@ -615,6 +615,11 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     common: {
         switchLang: '切换语言',
         switchTheme: "切换外观 / Toggle Theme",
+        appearanceMode: '外观模式',
+        modeLight: '浅色',
+        modeDark: '深色',
+        modeAuto: '自动',
+        themePalette: '主题配色',
         dayAgo: "天前",
         params: '参数',
         customTimezoneShort: '自定义时区',
