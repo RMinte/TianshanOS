@@ -1305,16 +1305,21 @@ async function editLedRule(actions, check) {
             return ok({saved:true});
         }
         return d.respond(call);
-    }, async ({page}) => {
+    }, async ({page,calls}) => {
+        page.setDefaultTimeout(5000);
         await automation(page);
         const field = (n,key) => page.locator('#actions-container .action-row').nth(n).locator(`[data-step="${key}"]`);
-        await page.click('.sc-edit');
+        const open = async () => {
+            await page.click('.sc-edit');
+            await page.locator('#actions-container .action-row').last().waitFor({state:'attached'});
+        };
+        await open();
         await check(field, async () => {
             await page.click('#add-rule-modal .sf .primary');
             await page.locator('#add-rule-modal').waitFor({state:'detached'});
-            await page.click('.sc-edit');
+            await open();
             return rule.actions;
-        });
+        }, page, calls);
     });
 }
 
@@ -1341,7 +1346,10 @@ test('inline LED QR edits consume legacy colors and backgrounds without rewritin
         {...qr,qr_fg:'000000',r:255,g:255,b:255},
         {...qr,qr_fg:'rgb(12,34,56)',qr_bg_image:'',image_path:'/sdcard/conflict.png'},
         {...qr,qr_fg:'Green'},
-        {...qr,qr_fg:'#112233'}
+        {...qr,qr_fg:'#112233'},
+        {...qr,qr_fg:'black',qr_color_set:false,color:'#ffffff'},
+        {...qr,qr_color_set:false,r:255,g:0,b:0},
+        {...qr,r:0,g:0,b:0}
     ];
     await editLedRule(actions, async (field, save) => {
         for (const [n,color] of ['#ff0000','#000000','#0c2238','#00ff00'].entries()) {
@@ -1356,6 +1364,7 @@ test('inline LED QR edits consume legacy colors and backgrounds without rewritin
         await field(1,'image_path').fill('');
         await field(2,'color').fill('#000000');
         await field(3,'qr_text').fill('Updated');
+        for (const i of [5,6,7]) await field(i,'qr_text').fill('New value');
         const saved = await save();
         for (const a of saved.slice(0,4)) {
             for (const key of ['qr_fg','qr_bg_image','color']) assert(!Object.hasOwn(a,key));
@@ -1368,10 +1377,183 @@ test('inline LED QR edits consume legacy colors and backgrounds without rewritin
         assert.deepEqual([black.qr_color_set,black.r,black.g,black.b,black.image_path], [true,0,0,0,'']);
         assert.deepEqual([renamed.r,renamed.g,renamed.b,renamed.image_path], [0,255,0,qr.qr_bg_image]);
         assert.deepEqual(untouched, actions[4]);
+        assert.deepEqual(saved.slice(5).map(a=>[a.qr_color_set,a.r]),[[true,0],[true,255],[false,undefined]]);
         assert.equal(await field(0,'color').inputValue(), '#0000ff');
         assert.equal(await field(0,'image_path').inputValue(), '/sdcard/new.png');
         assert(!await field(1,'qr_color_set').isChecked());
         assert(await field(2,'qr_color_set').isChecked());
+    });
+});
+
+test('LED: six legacy and current actions keep their effects and colors across two saves', async () => {
+    const actions = [
+        {type:'led',device:'board',effect:'rainbow'},
+        {type:'led',device:'board',ctrl_type:0,effect:'breathing'},
+        {type:'led',device:'board',ctrl_type:1,effect:'sparkle'},
+        {type:'led',device:'board',ctrl_type:0,index:17,color:'ff0000'},
+        {type:'led',device:'matrix',ctrl_type:4,text:'A',speed:30,color:'ff0000'},
+        {type:'led',device:'board',ctrl_type:0,index:2,color:'Green'}
+    ];
+    await editLedRule(actions, async (field, save) => {
+        for (let n=0; n<3; n++) {
+            assert.equal(await field(n,'ctrl_type').inputValue(), '1');
+            assert.equal(await field(n,'effect').inputValue(), actions[n].effect);
+            await field(n,'device').selectOption('matrix');
+        }
+        await field(3,'index').fill('9');
+        await field(4,'text').fill('B');
+        await field(5,'index').fill('9');
+        const saved = await save();
+        for (let n=0; n<3; n++)
+            assert.deepEqual(saved[n], {type:'led',device:'matrix',ctrl_type:1,effect:actions[n].effect});
+        assert.deepEqual(saved.slice(3).map(a=>[a.r,a.g,a.b]), [[255,0,0],[255,0,0],[0,255,0]]);
+        assert.deepEqual([saved[3].index,saved[4].text,saved[4].speed,saved[5].index], [9,'B',30,9]);
+        assert.deepEqual(await save(), saved);
+    });
+});
+
+test('LED: editing all ten modes preserves unrelated fields, zero values and timing', async () => {
+    const common = {type:'led',device:'matrix',delay_ms:20,async:true,repeat_mode:'count',repeat_count:2,
+        repeat_interval_ms:150,condition:{variable:'temperature',operator:'ge',value:10,value_type:2}};
+    const steps = [
+        {index:17,color:'rgb(12,34,56)'}, {effect:'fire'}, {device:'board'}, {},
+        {text:'A',font:'small',scroll:'left',loop:true,auto_pos:false,x:-2,y:3,color:'00DDAA'},
+        {image_path:'/sdcard/old.png',center:false}, {qr_text:'old',qr_color_set:false,r:255,g:0,b:0},
+        {filter:'wave',filter_params:{angle:0,speed:70,amplitude:125}}, {}, {}
+    ].map((fields,ctrl_type)=>({...common,ctrl_type,...fields}));
+    await editLedRule(steps, async (field,save,page) => {
+        const rows=page.locator('#actions-container .action-row');
+        assert.equal(await rows.locator('.sc-legacy').count(),0);
+        assert.equal(await field(2,'brightness').inputValue(),'0');
+        assert.equal(await field(4,'speed').inputValue(),'0');
+        assert.equal(await field(0,'color').inputValue(),'#0c2238');
+        assert(await field(6,'qr_color_set').isChecked());
+        await field(0,'device').selectOption('board');
+        await field(1,'effect').selectOption('rain');
+        await field(2,'device').selectOption('touch');
+        await field(3,'device').selectOption('board');
+        await field(4,'text').fill('${label}');
+        await field(5,'image_path').fill('/sdcard/${image}.png');
+        await field(6,'qr_text').fill('${url}');
+        await field(7,'param-speed').fill('90');
+        for (const i of [8,9]) await rows.nth(i).locator('.action-delay').fill('35');
+        const saved=await save();
+        for (const [i,s] of saved.entries()) {
+            assert.deepEqual([s.ctrl_type,s.async,s.delay_ms,s.repeat_mode,s.repeat_count,s.repeat_interval_ms,s.condition],
+                [i,true,i<8?20:35,'count',2,150,common.condition]);
+        }
+        assert.deepEqual([saved[0].index,saved[0].r,saved[0].g,saved[0].b],[17,12,34,56]);
+        assert.equal(saved[1].effect,'rain');
+        assert.equal(saved[2].brightness,0);
+        assert.equal(saved[3].device,'board');
+        const text=saved[4];
+        assert.deepEqual([text.text,text.font,text.scroll,text.loop,text.speed,text.auto_pos,text.x,text.y,text.r,text.g,text.b],
+            ['${label}','small','left',true,0,false,-2,3,0,221,170]);
+        assert.deepEqual([saved[5].image_path,saved[5].center],['/sdcard/${image}.png',false]);
+        assert.deepEqual([saved[6].qr_text,saved[6].qr_color_set,saved[6].r],['${url}',true,255]);
+        assert.deepEqual(saved[7].filter_params,{angle:0,speed:90,amplitude:125});
+        assert.deepEqual(saved.slice(8),steps.slice(8).map(s=>({...s,delay_ms:35})));
+        assert.equal(await rows.locator('.sc-legacy').count(),0);
+        assert.deepEqual(await save(),saved);
+    });
+});
+
+test('LED: unrepresentable values stay read-only, preserve async and allow explicit replacement', async () => {
+    const actions=[
+        {ctrl_type:0,effect:'${led.mode}',r:255,g:0,b:0},
+        {ctrl_type:7,filter:'${led.filter}'}, {ctrl_type:7,filter:'unknown'},
+        {ctrl_type:1,effect:'${name}'}, {ctrl_type:1,effect:'chase'},
+        {ctrl_type:0,effect:'unknown'}, {ctrl_type:0,color:'green '}, {ctrl_type:0,color:''},
+        {ctrl_type:4,text:'A',color:'invalid'}, {ctrl_type:6,qr_text:'B',qr_fg:'ff0000 '},
+        {ctrl_type:7,filter:'stop'}, {ctrl_type:0,color:'#xyz'},
+        {ctrl_type:4,text:'Keep',speed:101}, {ctrl_type:0,color:'rgb(0,0,999)'}
+    ].map(s=>({type:'led',device:'matrix',async:true,delay_ms:5,repeat_mode:'count',repeat_count:2,
+        repeat_interval_ms:100,condition:{variable:'ready',operator:'eq',value:true,value_type:1},...s}));
+    await editLedRule(actions, async (field, save, page) => {
+        const rows=page.locator('#actions-container .action-row');
+        assert.equal(await rows.locator('.sc-legacy').count(),actions.length);
+        assert.equal(await rows.locator('.sc-fields,.step-async').count(),0);
+        await page.fill('#rule-name','Renamed');
+        assert.deepEqual(await save(),actions);
+        await rows.nth(0).locator('.action-delay').fill('600');
+        await rows.nth(1).locator('.action-repeat-count').fill('3');
+        await rows.nth(2).locator('.action-has-condition').uncheck();
+        const expected=structuredClone(actions);
+        expected[0].delay_ms=600;
+        expected[1].repeat_count=3;
+        delete expected[2].condition;
+        assert.deepEqual(await save(),expected);
+        await rows.first().locator('[data-repair]').click();
+        await rows.first().locator('[data-replace-step=led]').click();
+        await field(0,'device').selectOption('touch');
+        const [replacement]=await save();
+        assert.deepEqual([replacement.device,replacement.ctrl_type,replacement.index,replacement.delay_ms],['touch',0,255,600]);
+        assert(!Object.hasOwn(replacement,'effect'));
+        assert.deepEqual(replacement.condition,actions[0].condition);
+    });
+});
+
+test('LED: switching devices keeps live input, blocks incompatible effects and preserves Matrix content', async () => {
+    const steps = [{type:'led',device:'board',ctrl_type:1,effect:'chase'},
+        {type:'led',device:'board',ctrl_type:1,effect:'breathing'},
+        {type:'led',device:'matrix',ctrl_type:4,text:'Keep me'}];
+    await editLedRule(steps,async(field,save,page,calls)=>{
+        await field(0,'device').selectOption('matrix');
+        assert.equal(await field(0,'effect').inputValue(),'');
+        assert.match(await field(0,'effect').locator('option:checked').innerText(), /追逐.*当前设备不支持/);
+        await page.click('#add-rule-modal .sf .primary');
+        assert.equal(await field(0,'effect').getAttribute('aria-invalid'),'true');
+        assert(!calls.some(c=>c.endpoint==='automation/rules/update'));
+        await field(0,'device').selectOption('board');
+        assert.equal(await field(0,'effect').inputValue(),'chase');
+        assert.equal(await field(0,'effect').getAttribute('aria-invalid'),null);
+        await field(0,'device').selectOption('matrix');
+        await field(0,'effect').selectOption('fire');
+        await field(1,'effect').selectOption('sparkle');
+        await field(1,'device').selectOption('touch');
+        assert.equal(await field(1,'effect').inputValue(),'sparkle');
+        for (const id of ['board','touch'])
+            assert(await field(2,'device').locator('option[value='+id+']').evaluate(option => option.disabled));
+        const saved=await save();
+        assert.deepEqual(saved.map(a=>a.effect),['fire','sparkle',undefined]);
+        assert.deepEqual(saved[2],steps[2]);
+        await field(0,'ctrl_type').selectOption('0');
+        const [solid]=await save();
+        assert.equal(solid.index,255);
+        assert(!Object.hasOwn(solid,'effect'));
+    });
+});
+
+test('LED: new blank Matrix steps can switch device until content is entered', async () => {
+    const d=fixture();
+    await kit.withPage('en-US',d.respond,async({page})=>{
+        await automation(page);
+        await page.click('[onclick="showAddRuleModal()"]');
+        const control=k=>page.locator('#actions-container [data-step="'+k+'"]');
+        for(const [mode,key] of [[5,'image_path'],[4,'text'],[6,'qr_text']]){
+            if(mode!==5)await control('ctrl_type').selectOption(String(mode));
+            const board=control('device').locator('option[value=board]');
+            assert(!await board.evaluate(option => option.disabled));
+            await control(key).fill('content');
+            assert(await board.evaluate(option => option.disabled));
+            if (mode===5) {
+                await page.locator('.sc-field:has([data-step=device]) .lg-select-btn').click();
+                assert.equal(await page.locator('#lg-select-menu .lg-select-opt.disabled').count(),2);
+                await page.keyboard.press('Escape');
+            }
+            await control(key).fill('');
+            assert(!await board.evaluate(option => option.disabled));
+            await control('device').selectOption(mode===4?'touch':'board');
+            assert.equal(await control('ctrl_type').inputValue(),'0');
+            assert.equal(await control('index').inputValue(),'255');
+            await control('device').selectOption('matrix');
+        }
+        await control('ctrl_type').selectOption('2');
+        assert.equal(await control('brightness').inputValue(),'160');
+        await control('ctrl_type').selectOption('4');
+        assert.equal(await control('speed').inputValue(),'50');
+        await control('font').fill('pixel9x9');
+        assert(await control('device').locator('option[value=touch]').evaluate(option => option.disabled));
     });
 });
 
@@ -1676,7 +1858,7 @@ test('string variable edits keep literal text and black QR foreground survives r
         await page.evaluate(() => {
             showAddRuleModal();
             addInlineStep('set_var',{type:'set_var',variable:'label',value_type:4,value:'Sample "text"'});
-            for (const color of [{r:0,g:0,b:0},{r:0,g:0,b:0,qr_color_set:false},{qr_color_set:true},{}])
+            for (const color of [{r:0,g:0,b:0,qr_color_set:true},{r:0,g:0,b:0},{r:255,qr_color_set:false},{}])
                 addInlineStep('led',{type:'led',device:'matrix',ctrl_type:6,qr_text:'Example',...color});
         });
         await page.waitForFunction(() => document.querySelector('[data-step=variable]')?.value === 'label');

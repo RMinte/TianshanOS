@@ -10106,7 +10106,7 @@ function fieldError(id, message) {
     msg.textContent = message;
     const stackCtl = el.closest('.row.stack')?.querySelector('.stack-ctl');
     const rl = el.closest('.row')?.querySelector('.rl');
-    const fl = el.closest('.fl');
+    const fl = el.closest('.fl, .sc-field');
     if (stackCtl) { stackCtl.after(msg); }
     else if (rl) { rl.appendChild(msg); }
     else if (fl) { fl.appendChild(msg); }
@@ -22691,77 +22691,126 @@ function stepField(key, value, options = {}) {
 function modesForDevice(device) {
     return device === 'matrix' ? [5,1,4,0,6,7,8,9,2,3] : [0,1,2,3];
 }
-// Match ts_action_parse_color, including firmware green (#00ff00, unlike CSS green).
+const ledScrollDirections = ['none','left','right','up','down'];
+const ledAlignments = ['','left','center','right'];
+const ledQrLevels = ['L','M','Q','H'].map(v => [v.charCodeAt(0),v]);
+function effectsForDevice(device) {
+    return ['rainbow','breathing','solid','sparkle',...ledEffects[device]];
+}
+
+// Product defaults apply only to new steps and deliberate mode changes.
+function defaultLedForMode(device, ctrl_type) {
+    const led = {type:'led', device, ctrl_type};
+    switch (ctrl_type) {
+        case 0: return {...led, color:'#000000', index:255};
+        case 1: return {...led, effect:'rainbow'};
+        case 2: return {...led, brightness:160};
+        case 4: return {...led, text:'', font:'', color:'#000000', scroll:'none', loop:false,
+            speed:50, align:'', auto_pos:true, x:0, y:0};
+        case 5: return {...led, image_path:'', center:true};
+        case 6: return {...led, qr_text:'', qr_ecc:77, qr_color_set:false, color:'#000000', image_path:''};
+        case 7: return {...led, filter:'pulse'};
+        default: return led;
+    }
+}
+
+// ts_action_parse_color ignores leading whitespace. Named and bare colors require an exact match.
 const ledNamedColors = {
     red:'ff0000', green:'00ff00', blue:'0000ff', white:'ffffff', black:'000000',
     yellow:'ffff00', cyan:'00ffff', magenta:'ff00ff', orange:'ffa500', purple:'800080', pink:'ffc0cb'
 };
 function ledColorHex(value) {
+    if (typeof value !== 'string') return null;
     const color = value.trimStart().toLowerCase();
-    if (color.startsWith('rgb(')) {
-        const [r,g,b] = color.slice(4).split(',').map(n => parseInt(n,10) & 255);
-        return rgbToHex({r,g,b});
-    }
-    if (color.startsWith('#')) return '#' + parseInt(color.slice(1,7),16).toString(16).padStart(6,'0');
-    return '#' + (ledNamedColors[color] ?? color);
+    if (Object.hasOwn(ledNamedColors, color)) return '#' + ledNamedColors[color];
+    if (/^[0-9a-f]{6}$/.test(color)) return '#' + color;
+    const hex = /^#([0-9a-f]{1,6})\s*$/.exec(color);
+    if (hex) return '#' + hex[1].padStart(6,'0');
+    const rgb = /^rgb\(\s*([+-]?\d+),\s*([+-]?\d+),\s*([+-]?\d+)\)\s*$/.exec(color);
+    if (!rgb) return null;
+    const channels = rgb.slice(1).map(Number);
+    if (channels.some(n => n < 0 || n > 255)) return null;
+    const [r,g,b] = channels;
+    return rgbToHex({r,g,b});
 }
 
+// A null result keeps the original step in the read-only editor. Only fields
+// the controls can represent may take part in a read/edit/write round trip.
 function normalizeInlineLedAction(action) {
-    // Inline fields start at zero in ts_rule_decode. Template defaults are separate.
-    if ((action.ctrl_type ?? 0) === 0) return {index:0, ...action};
-    if (action.ctrl_type !== 6) return action;
-    // Consume both aliases here so the controls and the edited payload agree.
-    const {qr_fg, qr_bg_image, ...led} = action;
-    if (typeof qr_fg === 'string') {
-        led.color = qr_fg;
-        led.qr_color_set = true;
+    if (typeof action.device !== 'string') return null;
+    const device = action.device.replace(/^led_/, '');
+    let mode = action.ctrl_type ?? 0;
+    if (!Object.hasOwn(ledEffects, device) || !modesForDevice(device).includes(mode)) return null;
+    if (mode === 0 && action.effect) mode = 1;
+    const led = {type:'led', device, ctrl_type:mode};
+    if ([0,4,6].includes(mode)) {
+        const input = mode === 6 ? action.qr_fg ?? action.color : action.color;
+        led.color = input === undefined ? rgbToHex(action) : ledColorHex(input);
+        if (!led.color) return null;
     }
-    if (led.color) led.color = ledColorHex(led.color);
-    if (typeof qr_bg_image === 'string') led.image_path = qr_bg_image;
-    return led;
+    switch (mode) {
+        case 0: return {...led, index:action.index ?? 0};
+        case 1:
+            if (!effectsForDevice(device).includes(action.effect)) return null;
+            return {...led, effect:action.effect};
+        case 2: return {...led, brightness:action.brightness ?? 0};
+        case 4: {
+            const scroll = action.scroll || 'none', align = action.align ?? '', speed = action.speed ?? 0;
+            if (!ledScrollDirections.includes(scroll) || !ledAlignments.includes(align) || speed > 100) return null;
+            return {...led, text:action.text, font:action.font, scroll, loop:action.loop, speed, align,
+                auto_pos:action.auto_pos !== false, x:action.x ?? 0, y:action.y ?? 0};
+        }
+        case 5: return {...led, image_path:action.image_path, center:action.center ?? true};
+        case 6: {
+            const ecc = action.qr_ecc ?? 0;
+            if (ecc && !ledQrLevels.some(([code]) => code === ecc)) return null;
+            // The executor uses nonzero RGB even when the explicit flag is false.
+            const explicit = typeof action.qr_fg === 'string' || action.qr_color_set === true;
+            return {...led, qr_text:action.qr_text, qr_ecc:ecc, image_path:action.qr_bg_image ?? action.image_path ?? '',
+                qr_color_set:explicit || led.color !== '#000000'};
+        }
+        case 7: {
+            const {filter, filter_params} = action;
+            if (!Object.hasOwn(filterConfig, filter)) return null;
+            if (Object.keys(filter_params ?? {}).some(key => !filterConfig[filter].params.includes(key))) return null;
+            return {...led, filter, filter_params};
+        }
+        default: return led;
+    }
 }
 
 function ledStepFields(a) {
-    const device = (a.device || 'matrix').replace(/^led_/, '');
-    const modes = modesForDevice(device);
-    const mode = a.ctrl_type ?? 0;
+    const {device, ctrl_type:mode, color} = a;
     const f = stepField, check = {kind:'check'};
-    const leds = Object.keys(ledEffects);
-    const color = a.color || '#' + [a.r,a.g,a.b].map(n => (n ?? 0).toString(16).padStart(2,'0')).join('');
-    let fields = f('device',device,{choices:leds.map(k=>[k,stepLabel(k)])}) +
-        f('ctrl_type',mode,{choices:modes.map(n=>[n,stepLabel(ledModes[n])])});
+    let fields = f('device',device,{choices:Object.keys(ledEffects).map(k=>[k,stepLabel(k)])}) +
+        f('ctrl_type',mode,{choices:modesForDevice(device).map(n=>[n,stepLabel(ledModes[n])])});
     switch (mode) {
         case 0:
             fields += f('color',color,{kind:'color'}) + f('index',a.index,{min:0,max:255,required:true});
             break;
-        case 1: {
-            const effects = ['rainbow','breathing','solid','sparkle',...(ledEffects[device] || [])];
-            fields += f('effect',a.effect || effects[0],{choices:effects.map(k=>[k,effectDisplayName(k)])});
+        case 1:
+            fields += f('effect',a.effect,{required:true,choices:effectsForDevice(device).map(k=>[k,effectDisplayName(k)])});
             break;
-        }
-        case 2: fields += f('brightness',a.brightness ?? 160,{min:0,max:255,required:true}); break;
+        case 2: fields += f('brightness',a.brightness,{min:0,max:255,required:true}); break;
         case 4:
             fields += f('text',a.text,{bytes:127,required:true}) + f('font',a.font,{bytes:31,placeholder:'pixel9x9'}) +
-                f('color',color,{kind:'color'}) + f('scroll',a.scroll || 'none',{choices:['none','left','right','up','down'].map(k=>[k,stepLabel(k)])}) +
-                f('loop',a.loop,check) + f('speed',a.speed ?? 50,{min:0,max:100,required:true}) +
-                f('align',a.align || '',{choices:['','left','center','right'].map(k=>[k,stepLabel(k || 'unset')])}) +
-                f('auto_pos',a.auto_pos !== false,check) +
-                f('x',a.x ?? 0,{min:-32768,max:32767}) + f('y',a.y ?? 0,{min:-32768,max:32767});
+                f('color',color,{kind:'color'}) + f('scroll',a.scroll,{choices:ledScrollDirections.map(k=>[k,stepLabel(k)])}) +
+                f('loop',a.loop,check) + f('speed',a.speed,{min:0,max:100,required:true}) +
+                f('align',a.align,{choices:ledAlignments.map(k=>[k,stepLabel(k || 'unset')])}) +
+                f('auto_pos',a.auto_pos,check) +
+                f('x',a.x,{min:-32768,max:32767}) + f('y',a.y,{min:-32768,max:32767});
             break;
-        case 5: fields += f('image_path',a.image_path,{required:true,bytes:127,placeholder:'/sdcard/images/…'}) + f('center',a.center ?? true,check); break;
+        case 5: fields += f('image_path',a.image_path,{required:true,bytes:127,placeholder:'/sdcard/images/…'}) + f('center',a.center,check); break;
         case 6:
             fields += f('qr_text',a.qr_text,{bytes:255,required:true}) +
-                f('qr_ecc',a.qr_ecc || 77,{choices:['L','M','Q','H'].map(v=>[v.charCodeAt(0),v])}) +
-                f('qr_color_set', Object.hasOwn(a, 'qr_color_set') ? a.qr_color_set :
-                    (Object.hasOwn(a, 'r') || Object.hasOwn(a, 'g') || Object.hasOwn(a, 'b') || !!a.color), check) +
+                f('qr_ecc',a.qr_ecc,{choices:[[0,stepLabel('unset')],...ledQrLevels]}) +
+                f('qr_color_set',a.qr_color_set,check) +
                 f('color',color,{kind:'color'}) + f('image_path',a.image_path,{bytes:127,label:stepLabel('backgroundImage')});
             break;
         case 7: {
-            const filters = Object.keys(filterConfig).filter(k => !k.includes('-'));
-            const filter = a.filter || 'pulse';
-            if (Object.hasOwn(filterConfig, filter) && !filters.includes(filter)) filters.push(filter);
-            fields += f('filter',filter,{choices:filters.map(k=>[k,filterDisplayName(k)])});
-            for (const k of (filterConfig[filter]?.params || [])) {
+            const filters = Object.keys(filterConfig).filter(k => !k.includes('-') || k === a.filter);
+            fields += f('filter',a.filter,{choices:filters.map(k=>[k,filterDisplayName(k)])});
+            for (const k of filterConfig[a.filter].params) {
                 const {min,max,label} = paramLabels[k];
                 fields += f('param-'+k,a.filter_params?.[k],{min,max,label,placeholder:stepLabel('unset')+` (${min}–${max})`});
             }
@@ -22834,34 +22883,61 @@ function wireStepFields(row, a) {
         panel.querySelector('[data-step="command"]').value = button.dataset.preset;
         row._edited = true;
     });
+    if (a.type !== 'led') {
+        panel.oninput = panel.onchange = () => row._edited = true;
+        return;
+    }
+
     const control = key => panel.querySelector(`[data-step="${key}"]`);
-    const updateOptional = () => {
+    const device = control('device'), mode = control('ctrl_type'), effect = control('effect');
+    const matrixOnly = a.ctrl_type > 3;
+    const empty = matrixOnly && !row._originalAction ? defaultLedForMode('matrix', a.ctrl_type) : null;
+    const content = [...panel.querySelectorAll('[data-step]')].filter(el => el !== device && el !== mode);
+    function updateControls() {
         if (control('auto_pos')) for (const k of ['x','y']) control(k).disabled = control('auto_pos').checked;
         if (control('qr_color_set')) control('color').disabled = !control('qr_color_set').checked;
-    };
-    updateOptional();
-    panel.oninput = () => row._edited = true;
+        if (!matrixOnly) return;
+        // An empty new Matrix form can still be used to create a board/touch step.
+        const blank = empty && content.every(el => {
+            const value = empty[el.dataset.step];
+            return el.type === 'checkbox' ? el.checked === value : el.value === String(value ?? '');
+        });
+        for (const option of device.options) option.disabled = option.value !== 'matrix' && !blank;
+    }
+    function changeDevice() {
+        const target = device.value;
+        mode.replaceChildren(...modesForDevice(target).map(n=>new Option(stepLabel(ledModes[n]),n,false,n===a.ctrl_type)));
+        if (!effect) return;
+        const current = effect.value || effect.selectedOptions[0].dataset.effect;
+        const choices = effectsForDevice(target);
+        const options = choices.map(name=>new Option(effectDisplayName(name),name,false,name===current));
+        const supported = choices.includes(current);
+        if (!supported) {
+            const blocked = new Option(effectDisplayName(current) + ' · ' + t('protection.unsupported'), '', false, true);
+            blocked.disabled = true;
+            blocked.dataset.effect = current;
+            options.unshift(blocked);
+        }
+        effect.replaceChildren(...options);
+        effect.setCustomValidity(supported ? '' : t('failure.reasons.led_effect_not_found.hint'));
+        effect.dispatchEvent(new Event('change'));
+    }
+    updateControls();
+    panel.oninput = () => { row._edited = true; updateControls(); };
     panel.onchange = event => {
         row._edited = true;
         const key = event.target.dataset.step;
-        if (!['device','ctrl_type','filter'].includes(key)) { updateOptional(); return; }
-        const device = control('device').value;
-        let ctrl_type = Number(control('ctrl_type').value);
-        if (device !== 'matrix' && ctrl_type > 3) ctrl_type = 0;
-        // Rebuild only this step. In particular, a stale effect overrides a fill in firmware.
-        const next = {type:'led', device, ctrl_type};
-        if (key === 'device' && ctrl_type === Number(control('ctrl_type').value) && ctrl_type !== 1) {
-            const mode = control('ctrl_type');
-            mode.replaceChildren(...modesForDevice(device)
-                .map(n=>new Option(stepLabel(ledModes[n]),n,false,n===ctrl_type)));
-            return;
-        }
-        if (ctrl_type === 0) next.index = 255;
-        if (key === 'filter') next.filter = event.target.value;
-        row._modeChanged = true;
+        if (key === 'device' && !matrixOnly) { changeDevice(); return; }
+        if (key === 'effect') effect.setCustomValidity('');
+        if (!['device','ctrl_type','filter'].includes(key)) { updateControls(); return; }
+        const next = key === 'filter'
+            ? {type:'led',device:device.value,ctrl_type:7,filter:event.target.value}
+            : defaultLedForMode(device.value, key === 'device' ? 0 : Number(mode.value));
         wireStepFields(row, next);
         const target = control(key);
-        requestAnimationFrame(() => (target?.__lgSelect?.btn || target)?.focus());
+        requestAnimationFrame(() => {
+            if (document.activeElement === document.body) (target.__lgSelect?.btn || target).focus();
+        });
     };
 }
 
@@ -22878,7 +22954,6 @@ function readStepFields(row, action) {
         if (key.startsWith('param-')) {
             if (el.value !== '') (action.filter_params ||= {})[key.slice(6)] = Number(el.value);
         } else if (key === 'color') {
-            delete action.color;
             ['r','g','b'].forEach((k,i) => action[k] = parseInt(el.value.slice(i*2+1,i*2+3),16));
         } else if (key === 'value') {
             const type = row._selection?.type;
@@ -22903,7 +22978,6 @@ function readStepFields(row, action) {
     if (action.type === 'ssh_cmd_ref' && !row._selection && action.cmd_id !== original?.cmd_id) {
         fieldError(row.querySelector('[data-step="cmd_id"]'),runtimeText('referenceUnresolved')); return false;
     }
-    if (action.type === 'led' && action.ctrl_type === 0) delete action.effect;
     if (action.type === 'webhook' && !/^https?:\/\//i.test(action.url)) {
         fieldError(row.querySelector('[data-step="url"]'),stepLabel('urlHint')); return false;
     }
@@ -22919,11 +22993,12 @@ function numberSteps() {
     });
 }
 
-function addInlineStep(type, original = null) {
+function addInlineStep(type, original = null, options = {}) {
     const modal = document.getElementById('add-rule-modal');
-    const a = original || (type === 'led' ? {type,device:'matrix',ctrl_type:5} : {type});
+    const a = original || {...(type === 'led' ? defaultLedForMode('matrix',5) : {type}), ...options};
     const template = a.template_id && modal._actionTemplates?.find(item => item.id === a.template_id);
-    const legacy = !!a.template_id || !inlineKinds.includes(type);
+    const fields = type === 'led' && original && !a.template_id ? normalizeInlineLedAction(a) : a;
+    const legacy = !!a.template_id || !inlineKinds.includes(type) || !fields;
     const row = document.createElement('section');
     const rowId = actionRowCount++;
     row.className = 'action-row step-block';
@@ -22992,8 +23067,7 @@ function addInlineStep(type, original = null) {
     fillConditionEditor(row,'action',condition);
     document.getElementById('actions-container').appendChild(row);
     if (!legacy) {
-        row._editBase = type === 'led' ? normalizeInlineLedAction(a) : a;
-        wireStepFields(row, row._editBase);
+        wireStepFields(row, fields);
     } else {
         const select = row.querySelector('.action-template-id');
         if (select) {
@@ -23014,12 +23088,7 @@ function addInlineStep(type, original = null) {
             const previous = readRuleStep(row);
             if (!previous) return;
             const type = button.dataset.replaceStep;
-            const next = {type};
-            for (const key of ['delay_ms','repeat_mode','repeat_count','repeat_interval_ms','condition'])
-                if (Object.hasOwn(previous,key)) next[key] = previous[key];
-            if (type === 'led') Object.assign(next,{ctrl_type:5,device:'matrix'});
-            const replacement = addInlineStep(type,next);
-            replacement._originalAction = null;
+            const replacement = addInlineStep(type, null, stepTiming(previous));
             row.replaceWith(replacement);
             numberSteps();
             replacement.querySelector('.sc-fields input, .sc-fields select, .sc-fields textarea')?.focus();
@@ -23038,24 +23107,27 @@ function addInlineStep(type, original = null) {
     return row;
 }
 
+function stepTiming(action) {
+    const timing = {};
+    for (const key of ['delay_ms','repeat_mode','repeat_count','repeat_interval_ms','condition'])
+        if (Object.hasOwn(action,key)) timing[key] = action[key];
+    return timing;
+}
+
 function readRuleStep(row) {
     const original = row._originalAction;
-    const a = original ? structuredClone(row._edited ? row._editBase : original) : {type:row.dataset.kind};
+    const editable = !!row.querySelector('.sc-fields');
+    const writeFields = editable && (!original || row._edited);
     const ref = row.querySelector('.action-template-id');
+    // Edited LED parameters come entirely from the visible mode. Other steps keep their saved payload.
+    let a;
+    if (!original) a = {type:row.dataset.kind};
+    else if (writeFields && original.type === 'led') {
+        a = {type:'led', ...stepTiming(original)};
+        if (Object.hasOwn(original,'async')) a.async = original.async;
+    } else a = structuredClone(original);
     if (ref && !ref.disabled && ref.value !== a.template_id) a.template_id = ref.value;
-    if (!a.template_id && inlineKinds.includes(a.type) && (!original || row._edited)) {
-        if (a.type === 'led') {
-            if (row._modeChanged) {
-                for (const key of Object.keys(a)) if (!['type','delay_ms','async','repeat_mode','repeat_count','repeat_interval_ms','condition'].includes(key)) delete a[key];
-            }
-            if (a.ctrl_type === 7 && a.filter_params) {
-                for (const key of filterConfig[a.filter]?.params || []) delete a.filter_params[key];
-                if (!Object.keys(a.filter_params).length) delete a.filter_params;
-            }
-            if (a.ctrl_type === 6) { delete a.r; delete a.g; delete a.b; delete a.color; }
-        }
-        if (!readStepFields(row,a)) return null;
-    }
+    if (writeFields && !readStepFields(row,a)) return null;
     const mode = row.querySelector('.action-repeat-mode');
     const hasCondition = row.querySelector('.action-has-condition').checked;
     const condition = hasCondition && readConditionEditor(row,'action');
@@ -23071,7 +23143,7 @@ function readRuleStep(row) {
         a.repeat_mode = mode.value;
         a.repeat_count = Number(row.querySelector('.action-repeat-count').value);
         a.repeat_interval_ms = Number(row.querySelector('.action-repeat-interval').value);
-        if (!ref && inlineKinds.includes(a.type)) a.async = a.type === 'ssh_cmd_ref' || row.querySelector('.step-async').checked;
+        if (editable) a.async = a.type === 'ssh_cmd_ref' || row.querySelector('.step-async').checked;
         if (condition) a.condition = condition;
         else delete a.condition;
     }
