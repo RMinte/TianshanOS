@@ -112,9 +112,9 @@ for(const language of ['zh-CN','en-US'])test(`${language}: user names and comman
   await page.locator('.toast-more').click();
   assert.match(await page.locator('.toast-detail').innerText(),/AGX reset complete\nuser LPMU <script>literal<\/script>/);
   assert.equal(await page.locator('#toast script').count(),0);
-  await page.evaluate(()=>{document.getElementById('toast').classList.remove('show');showAddActionModal();});
-  const quick=page.locator('#action-type-fields button').filter({hasText:language==='zh-CN'?'推理计算机开机':'Turn on the Inference Computer'});
-  await quick.click();assert.equal(await page.locator('#action-cli-command').inputValue(),'device --power-on agx0');
+  await page.evaluate(()=>{document.getElementById('toast').classList.remove('show');showAddRuleModal();addInlineStep("cli");});
+  const quick=page.locator('[data-preset]').filter({hasText:language==='zh-CN'?'推理计算机上电':'Power on the Inference Computer'});
+  await quick.click();assert.equal(await page.locator('[data-step=command]').inputValue(),'device --power on --target agx --agx');
  });
 });
 

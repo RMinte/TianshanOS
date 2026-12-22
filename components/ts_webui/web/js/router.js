@@ -97,6 +97,10 @@ class Router {
         }
         if (!this.canNavigate()) return false;
         const hash = window.location.hash.slice(1) || '/';
+        if (hash.split('?')[0] === '/commands') {
+            history.replaceState(null, '', '#/automation?view=commands');
+            return this.navigate();
+        }
         const routePath = hash.split('?')[0] || '/';
         const navigation = this.beginNavigation();
         // 检查访问权限
@@ -158,9 +162,9 @@ class Router {
     getCurrentLoader() {
         const hash = window.location.hash.slice(1) || '/';
         const routePath = hash.split('?')[0] || '/';
-        const access = this.checkAccess(hash);
+        const access = this.checkAccess(routePath);
         if (!access.allowed) return null;
-        return this.routes[hash] || this.routes['/'] || null;
+        return this.routes[routePath] || this.routes['/'] || null;
     }
     
     /**

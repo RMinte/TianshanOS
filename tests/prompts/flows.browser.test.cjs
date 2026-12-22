@@ -306,10 +306,6 @@ scenarioTests('automation', [
     {id: 'rule.load.no-answer', setup: (p, c) => p.evaluate(n => ruleNames.set('night-off', n), c.rule), act: p => p.evaluate(() => editRule('night-off')), device: {'automation/rules/get': DROP}},
     {id: 'rule.list.no-answer', setup: page.rules, act: p => p.evaluate(() => refreshRules()), device: {'automation/rules/list': DROP}, show: {inline: '#rules-list'}},
     {id: 'rule.list.refused', setup: page.rules, act: p => p.evaluate(() => refreshRules()), device: {'automation/rules/list': '{"code":7,"message":"Failed to list rules"}'}, show: {inline: '#rules-list'}},
-    {id: 'rule.add-action.no-templates', setup: p => p.evaluate(() => showAddRuleModal()),
-     act: p => p.evaluate(() => addActionTemplateRow()), device: {'automation/actions/list': ok({templates: []})}},
-    {id: 'rule.add-action.list-unreadable', setup: p => p.evaluate(() => showAddRuleModal()),
-     act: p => p.evaluate(() => addActionTemplateRow()), device: {'automation/actions/list': DROP}},
     {id: 'action.save.ok', setup: async (p, c) => { await p.evaluate(n => { showAddActionModal(); document.getElementById('action-id').value = 'restart-agx'; document.getElementById('action-name').value = n; document.getElementById('action-cli-command').value = 'device --reset agx0'; }, c.action); },
      act: p => p.evaluate(() => submitAction()), device: {'automation/actions/add': '{"code":0,"message":"Action template created"}'}},
     {id: 'action.save.exists', setup: async (p, c) => { await p.evaluate(n => { showAddActionModal(); document.getElementById('action-id').value = 'restart-agx'; document.getElementById('action-name').value = n; document.getElementById('action-cli-command').value = 'device --reset agx0'; }, c.action); },
@@ -352,13 +348,13 @@ scenarioTests('automation', [
      device: {'automation/sources/enable': wire('wire-config-storage-failed.json')}},
     {id: 'source.enable.no-answer', setup: (p, c) => p.evaluate(n => sourceNames.set('temp', n), c.source), act: p => p.evaluate(() => toggleSource('temp', true)),
      device: {'automation/sources/enable': DROP}},
-    {id: 'source.add.ok', setup: (p, c) => p.evaluate(n => { showAddSourceModal(); document.getElementById('source-id').value = 'temp'; document.getElementById('source-label').value = n; document.getElementById('source-rest-url').value = 'http://192.0.2.1/api/status'; }, c.source),
+    {id: 'source.add.ok', setup: (p, c) => p.evaluate(n => { showAddSourceModal(); document.getElementById('source-label').value = n; document.getElementById('source-rest-url').value = 'http://192.0.2.1/api/status'; }, c.source),
      act: p => p.evaluate(() => submitAddSource()), device: {'automation/sources/add': wire('wire-config-ok.json')}},
-    {id: 'source.add.capacity', setup: (p, c) => p.evaluate(n => { showAddSourceModal(); document.getElementById('source-id').value = 'temp'; document.getElementById('source-label').value = n; document.getElementById('source-rest-url').value = 'http://192.0.2.1/api/status'; }, c.source),
+    {id: 'source.add.capacity', setup: (p, c) => p.evaluate(n => { showAddSourceModal(); document.getElementById('source-label').value = n; document.getElementById('source-rest-url').value = 'http://192.0.2.1/api/status'; }, c.source),
      act: p => p.evaluate(() => submitAddSource()), device: {'automation/sources/add': wire('wire-source-capacity.json')}},
-    {id: 'source.add.unavailable', setup: (p, c) => p.evaluate(n => { showAddSourceModal(); document.getElementById('source-id').value = 'temp'; document.getElementById('source-label').value = n; document.getElementById('source-rest-url').value = 'http://192.0.2.1/api/status'; }, c.source),
+    {id: 'source.add.unavailable', setup: (p, c) => p.evaluate(n => { showAddSourceModal(); document.getElementById('source-label').value = n; document.getElementById('source-rest-url').value = 'http://192.0.2.1/api/status'; }, c.source),
      act: p => p.evaluate(() => submitAddSource()), device: {'automation/sources/add': wire('wire-engine-reload-unavailable.json')}},
-    {id: 'source.add.no-answer', setup: (p, c) => p.evaluate(n => { showAddSourceModal(); document.getElementById('source-id').value = 'temp'; document.getElementById('source-label').value = n; document.getElementById('source-rest-url').value = 'http://192.0.2.1/api/status'; }, c.source),
+    {id: 'source.add.no-answer', setup: (p, c) => p.evaluate(n => { showAddSourceModal(); document.getElementById('source-label').value = n; document.getElementById('source-rest-url').value = 'http://192.0.2.1/api/status'; }, c.source),
      act: p => p.evaluate(() => submitAddSource()), device: {'automation/sources/add': DROP}},
     {id: 'source.list.no-answer', setup: page.rules, act: p => p.evaluate(() => refreshSources()), device: {'automation/sources/list': DROP}, show: {inline: '#sources-list'}},
     {id: 'variable.list.refused', setup: p => p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<div id="variable-select-loading"></div><div id="variable-select-empty"></div><div id="variable-select-list"></div>'); }),
@@ -461,7 +457,7 @@ const commandsDevice = (overrides = {}) => ({
 const onCommands = async p => { await p.evaluate(async hostId => { await loadCommandsPage(); await selectHost(hostId); }, sshHost.id); };
 const openNewCommand = async (p, fields = {}) => {
     await onCommands(p);
-    await p.evaluate(f => { showAddCommandModal(); document.getElementById('cmd-name').value = f.name ?? 'Restart AGX'; document.getElementById('cmd-command').value = f.command ?? 'reboot'; document.getElementById('cmd-edit-id').value = f.id ?? 'restart2'; }, fields);
+    await p.evaluate(f => { showAddCommandModal(); document.getElementById('cmd-name').value = f.name ?? 'Restart AGX'; document.getElementById('cmd-command').value = f.command ?? 'reboot'; }, fields);
 };
 const startedCommand = commandsDevice({'ssh/exec_stream': '{"code":0,"data":{"session_id":5}}'});
 
@@ -471,8 +467,6 @@ scenarioTests('ssh-commands', [
     {id: 'command.save.no-answer', setup: openNewCommand, act: p => p.evaluate(() => saveCommand()), device: commandsDevice({'ssh/commands/add': DROP})},
     {id: 'command.save.missing-name', setup: (p) => openNewCommand(p, {name: ''}), act: p => p.evaluate(() => saveCommand()), device: commandsDevice(), show: {field: 'cmd-name'}},
     {id: 'command.save.missing-command', setup: (p) => openNewCommand(p, {command: ''}), act: p => p.evaluate(() => saveCommand()), device: commandsDevice(), show: {field: 'cmd-command'}},
-    {id: 'command.save.missing-id', setup: (p) => openNewCommand(p, {id: ''}), act: p => p.evaluate(() => saveCommand()), device: commandsDevice(), show: {field: 'cmd-edit-id'}},
-    {id: 'command.save.bad-id', setup: (p) => openNewCommand(p, {id: 'bad/id'}), act: p => p.evaluate(() => saveCommand()), device: commandsDevice(), show: {field: 'cmd-edit-id'}},
     {id: 'command.run.busy', setup: onCommands, act: p => p.evaluate(() => executeCommand(0)), device: commandsDevice({'ssh/exec_stream': '{"code":4,"message":"ssh_exec_busy"}'})},
     {id: 'command.run.wrong-password', setup: onCommands, act: p => p.evaluate(() => executeCommand(0)), device: commandsDevice({'ssh/exec_stream': wireSsh('wire-ssh-auth-failed.json')})},
     {id: 'command.run.start-failed', setup: onCommands, act: p => p.evaluate(() => executeCommand(0)), device: commandsDevice({'ssh/exec_stream': '{"code":7,"message":"ssh_start_failed","data":{"detail":"ESP_ERR_NO_MEM"}}'})},
@@ -508,6 +502,8 @@ for (const language of ['zh-CN', 'en-US']) {
         },async({page,calls})=>{
             await page.evaluate(()=>loadAutomationPage());
             await page.waitForFunction(()=>configurationList('sources')?.version);
+            await page.click('[onclick="showExternalSources()"]');
+            await page.waitForFunction(()=>document.querySelector('#sources-modal [role=switch]'));
             for(const next of [true,false]){
                 const count=calls.length,displayed=status().active_version;
                 await page.locator('#sources-list [role="switch"]').click();

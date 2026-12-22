@@ -11,13 +11,13 @@ for (const lang of ['zh-CN','en-US']) test(lang+': locked automation displays se
         await page.locator('#automation-config-summary').getByText(lang==='zh-CN'?'配置只读':'Read-only').waitFor({timeout:4000});
         assert(await page.locator('#rules-list [role=switch]').first().isDisabled());
         assert.doesNotMatch(await page.locator('#sources-list').innerText(),/Select Add|点击.*添加/);
-        assert(await page.locator('[onclick="showAddActionModal()"]').isDisabled());
+        assert(await page.locator('[onclick="showAddRuleModal()"]').isDisabled());
         await page.evaluate(()=>showAutomationConfig());
         assert(await page.locator('[data-config-operation=backup]').isDisabled());
         assert(await page.locator('[data-config-operation=check]').isEnabled());
     });
 });
-for (const language of ['zh-CN','en-US']) test(`${language}: automation tables align columns and keep controls inside their cells`, async () => {
+for (const language of ['zh-CN','en-US']) test(`${language}: rule tiles and source sheet fit the viewport`, async () => {
     const d = fixture();
     const respond = call => call.endpoint === 'automation/sources/list'
         ? {code:0,data:{...d.status(),sources:[{id:'source-with-a-long-name-for-alignment',label:'Source label',type:'rest',enabled:true,poll_interval_ms:1000}]}}
@@ -27,29 +27,15 @@ for (const language of ['zh-CN','en-US']) test(`${language}: automation tables a
             await page.setViewportSize({width,height:900});
             await automation(page);
             const en = language === 'en-US';
-            for (const [name, checked, action] of [
-                [en ? 'Data source “Source label”' : 'Source label', 'true', 'Disable data source'],
-                [en ? 'Rule “Rule <one>”' : 'Rule <one>', 'false', 'Enable rule'],
-            ]) {
-                const control = page.getByRole('switch', {name, exact: true});
-                assert.equal(await control.getAttribute('aria-checked'), checked);
-                if (en) assert.equal(await control.getAttribute('title'), action);
-            }
-            const tables = await page.evaluate(() => ['sources-list','rules-list','actions-list'].map(id => {
-                const card = document.getElementById(id), header = card.querySelector('.tr.th');
-                const left = card.getBoundingClientRect().left;
-                return {
-                    columns:[...header.children].slice(0,4).map(e => e.getBoundingClientRect().left-left),
-                    operations:header.lastElementChild.getBoundingClientRect().left-left,
-                    controlsFit:[...card.querySelectorAll('.tr:not(.th) .act')].every(cell =>
-                        [...cell.querySelectorAll('button')].every(button => button.getBoundingClientRect().right <= cell.getBoundingClientRect().right+.5))
-                };
-            }));
-            for (const table of tables) {
-                assert(table.controlsFit, 'operation buttons stay inside their shared column');
-                table.columns.forEach((left,i) => assert(Math.abs(left-tables[0].columns[i])<.5, 'matching columns align across all tables'));
-                assert(Math.abs(table.operations-tables[0].operations)<.5, 'operation columns align');
-            }
+            const rule = page.getByRole('switch',{name:en?'Rule “Rule <one>”':'Rule <one>',exact:true});
+            assert.equal(await rule.getAttribute('aria-checked'),'false');
+            assert(await page.locator('.sc-play').isDisabled());
+            assert.equal(await page.locator('.sc-grid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>1020?3:1);
+            await page.click('[onclick="showExternalSources()"]');
+            const source = page.getByRole('switch',{name:en?'Data source “Source label”':'Source label',exact:true});
+            assert.equal(await source.getAttribute('aria-checked'),'true');
+            if(en)assert.equal(await source.getAttribute('title'),'Disable data source');
+            await page.click('#sources-modal .xbtn');
             assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'table scrolling stays within the page');
         }
     });
@@ -406,8 +392,8 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: unloaded configuration shows 
   const wording=await page.evaluate(()=>({notLoaded:configText('notLoaded'),usingSd:configText('usingSd'),reason:t('failure.reasons.storage_unavailable.why')}));
   assert((await page.locator('#automation-config-summary').innerText()).includes(wording.notLoaded));
   assert(!(await page.locator('#automation-config-summary').innerText()).includes(wording.usingSd));
-  assert((await page.locator('#actions-list').innerText()).includes(wording.reason));
-  await page.getByRole('button',{name:lang==='zh-CN'?'配置与备份':'Configuration and backup',exact:true}).click();
+  assert((await page.locator('#rules-list').innerText()).includes(wording.reason));
+  await page.getByRole('button',{name:lang==='zh-CN'?'配置与恢复':'Configuration and recovery',exact:true}).click();
   await page.waitForFunction(reason=>document.getElementById('automation-config-body')?.textContent.includes(reason),wording.reason);
   assert((await page.locator('#automation-config-body').innerText()).includes(wording.reason));
   assert.equal(await page.locator('[data-config-operation="backup"]').isEnabled(),false);
@@ -484,13 +470,18 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    const card=page.locator('.command-card');await card.locator('.command-toggle').waitFor();
    const geometry=await card.evaluate(e=>{
     const r=s=>e.querySelector(s).getBoundingClientRect(),h=r('.command-header'),a=r('.act'),c=e.getBoundingClientRect();
-    const buttons=[...e.querySelectorAll('.act button')].map(x=>{const z=x.getBoundingClientRect();return {x:Math.round(z.x),y:Math.round(z.y),h:Math.round(z.height),right:z.right};});
+    // The standalone run button and the bordered groups should line up at their outer edges.
+    const buttons=[...e.querySelectorAll('.act button')].map(x=>{
+     const z=x.getBoundingClientRect(), control=(x.closest('.btn-group') || x).getBoundingClientRect();
+     return {center:Math.round(z.y+z.height/2),y:Math.round(control.y),h:Math.round(control.height)};
+    });
     return {center:Math.abs((h.y+h.height/2)-(a.y+a.height/2)),within:a.right<=c.right+1,buttons};
    });
    if(width>=1000)assert(geometry.center<=1.5,'buttons centered in unified command header');
    assert(geometry.within,'command action buttons stay within card bounds');
-   assert.equal(geometry.buttons.length,5);
-   const headingLines=await page.locator('.page-commands>.sec-h:first-child>.sec-t').evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);return r.getClientRects().length;});assert.equal(headingLines,1,'host heading remains on one line');
+   assert.equal(geometry.buttons.length,6);
+   assert.equal(new Set(geometry.buttons.map(x=>x.center)).size,1,'icons share the same vertical center');
+   const headingLines=await page.locator('.page-commands .seg .on').evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);return r.getClientRects().length;});assert.equal(headingLines,1,'host heading remains on one line');
    assert.equal(new Set(geometry.buttons.map(x=>x.y)).size,1,'action buttons share one horizontal row');
    assert.equal(new Set(geometry.buttons.map(x=>x.h)).size,1,'action buttons share uniform height');
    assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');await page.screenshot({path:path.join(out,`commands-${lang}-${width}.png`)});
@@ -502,7 +493,7 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    await page.screenshot({path:path.join(out,`commands-expanded-${lang}-${width}.png`)});
    await card.locator('.command-toggle').click();assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');
    await automation(page);await page.evaluate(()=>showAutomationConfig());await page.locator('.config-operation').first().waitFor();
-   assert.equal(await page.locator('.config-operation').count(),4);
+   assert.equal(await page.locator('.config-operation').count(),5);
    const operations=await page.locator('.config-operation').evaluateAll(es=>es.map(e=>{const b=e.querySelector('button').getBoundingClientRect(),d=e.querySelector('.t-note').getBoundingClientRect();return {gap:innerWidth<=600?b.top-d.bottom:b.left-d.right}}));
    assert(operations.every(x=>x.gap>=11.9),'each operation is separated from its explanation');
    const sheet=await page.locator('#automation-config-modal .sheet').boundingBox();assert(sheet.x>=0&&sheet.x+sheet.width<=width);
@@ -1109,7 +1100,7 @@ function ruleBatchFixture() {
  const d=fixture(),templates=['late_A1','late_A2','late_A3','current_B'].map(id=>({id,name:id,type:'log',enabled:true}));
  const inline={type:'cli',command:'synthetic --inline',delay_ms:17,repeat_mode:'count',repeat_count:2,repeat_interval_ms:500,condition:{variable:'ready',operator:'eq',value:false}};
  const actions=[{template_id:'late_A1',delay_ms:123,repeat_mode:'count',repeat_count:3,repeat_interval_ms:0,condition:{variable:'ready',operator:'eq',value:false}},inline,
-  {template_id:'late_A2',delay_ms:456,repeat_mode:'while_true',repeat_count:1,repeat_interval_ms:2345},{template_id:'late_A3',delay_ms:0}];
+  {template_id:'late_A2',delay_ms:456,condition:{variable:'ready',operator:'eq',value:true},repeat_mode:'while_true',repeat_count:1,repeat_interval_ms:2345},{template_id:'late_A3',delay_ms:0}];
  const rules={A:{id:'A',name:'Old multi-action rule',enabled:false,manual_trigger:true,conditions:[],actions,revision:1},
   B:{id:'B',name:'Current rule',enabled:false,manual_trigger:true,conditions:[],actions:[{template_id:'current_B'}],revision:1}};
  const writes=[];
@@ -1146,18 +1137,21 @@ for(const language of ['zh-CN','en-US']) {
    if(target==='edit')await page.locator('#rules-list [onclick*="editRule"]').nth(1).click();
    else {
     await page.locator('[onclick="showAddRuleModal()"]').click();
-    await page.locator('#rule-id').fill('new_B');await page.locator('#rule-name').fill('New current rule');
-    await page.locator('#add-rule-modal [onclick="addActionTemplateRow()"]').click();
+    assert(await page.locator('#rule-id').isHidden());await page.locator('#rule-name').fill('New current rule');
+    await page.click('[data-remove]');
+    await page.click('[data-add-step=log]');
+    await page.fill('[data-step=message]','New log');
    }
-   await page.waitForFunction(()=>document.querySelectorAll('#add-rule-modal .action-template-id').length===1);
-   await page.locator('#add-rule-modal .action-template-id').selectOption('current_B');
+   await page.waitForFunction(()=>document.querySelectorAll('#add-rule-modal .action-row').length===1);
+   const currentId=await page.locator('#rule-id').inputValue();
+   if(target==='new')assert.match(currentId,/^rule_[a-f0-9]+$/);else assert.equal(currentId,'B');
    release();await page.waitForFunction(()=>__oldRuleBatch.dataset.loading==='false');
    assert.equal(await page.locator('#add-rule-modal .action-row').count(),1,'the remaining old batch never appends its inline or template tail');
-   assert.deepEqual(await page.locator('#add-rule-modal .action-template-id').evaluateAll(nodes=>nodes.map(node=>node.value)),['current_B']);
+   assert.deepEqual(await page.locator('#add-rule-modal .action-template-id').evaluateAll(nodes=>nodes.map(node=>node.value)),target==='edit'?['current_B']:[]);
    await page.locator('#add-rule-modal .sf .primary').click();
    await page.waitForFunction(()=>!document.getElementById('add-rule-modal'));
-   assert.equal(f.writes.length,1);assert.equal(f.writes[0].params.id,target==='edit'?'B':'new_B');
-   assert.deepEqual(f.writes[0].params.actions.map(action=>action.template_id),['current_B']);
+   assert.equal(f.writes.length,1);assert.equal(f.writes[0].params.id,currentId);
+   assert.deepEqual(f.writes[0].params.actions.map(action=>action.template_id||action.type),target==='edit'?['current_B']:['log']);
   });
  });
  test(`${language}: F51 current multi-action batch saves and reopens in order with inline and repeat fields`,async()=>{
@@ -1174,7 +1168,7 @@ for(const language of ['zh-CN','en-US']) {
    assert.equal(actions[2].delay_ms,456);assert.equal(actions[2].repeat_mode,'while_true');assert.equal(actions[2].repeat_interval_ms,2345);
    await page.locator('#rules-list [onclick*="editRule"]').first().click();await page.waitForFunction(()=>document.getElementById('add-rule-modal')?.dataset.loading==='false');
    assert.deepEqual(await page.locator('#add-rule-modal .action-template-id').evaluateAll(nodes=>nodes.map(node=>node.value)),['late_A1','late_A2','late_A3']);
-   assert.match(await page.locator('#add-rule-modal [data-inline="true"]').innerText(),/synthetic --inline/);
+   assert.match(await page.locator('#add-rule-modal [data-inline="true"] [data-step=command]').inputValue(),/synthetic --inline/);
   });
  });
 }
@@ -1220,5 +1214,992 @@ test('quick actions keep the last loaded version when the rules API fails', asyn
         await page.evaluate(() => refreshQuickActions());
         assert.equal(await page.locator('#quick-actions-grid .t-note').isVisible(), true);
         assert.equal(await page.evaluate(() => configurationList('quick-rules').version), version(1));
+    });
+});
+
+test('inline rules use typed flat steps, reload in order and trigger the displayed version', async () => {
+    const d = fixture(), writes = [], triggers = [];
+    let saved;
+    const ok = data => ({code:0,data:{...d.status(),...data}});
+    const respond = call => {
+        const {endpoint,params} = call;
+        if (endpoint === 'ssh/commands/list') return ok({commands:[{id:'cmd',host_id:'host',name:'Check',command:'true'}]});
+        if (endpoint === 'automation/variables/list') return ok({variables:[
+            {name:'target',type:'int',value:0,readonly:false},{name:'system',type:'int',readonly:true}]});
+        if (endpoint === 'automation/rules/list') return ok({rules:saved?[saved]:[]});
+        if (endpoint === 'automation/rules/get') return ok(saved);
+        if (endpoint === 'automation/rules/trigger') {triggers.push(params);return ok({});}
+        if (endpoint === 'automation/rules/add' || endpoint === 'automation/rules/update') {
+            writes.push(params);
+            const {active_version,expected_revision,...rule} = params;
+            saved = {...rule,revision:++d.state.revision};
+            return ok({saved:true});
+        }
+        return d.respond(call);
+    };
+    await kit.withPage('zh-CN',respond,async ({page,errors})=>{
+        page.setDefaultTimeout(4000);
+        await automation(page);
+        await page.click('[onclick="showAddRuleModal()"]');
+        assert(await page.evaluate(()=>document.activeElement.closest('.sheet') !== null));
+        await page.fill('#rule-name','Six steps');
+        const conditions = [['eq',1],['ne',2],['lt',2],['le',1],['gt',0],['ge',1],['contains','ok']];
+        await page.evaluate(list=>{
+            for(const [operator,value] of list) addConditionRow({variable:operator==='contains'?'status_text':'mode_value',operator,value});
+        },conditions);
+        for(const kind of ['ssh_cmd_ref','cli','set_var','log','webhook']) await page.click('[data-add-step='+kind+']');
+        const control = key => page.locator('[data-step="'+key+'"]');
+        await control('ctrl_type').selectOption('7');
+        await control('filter').selectOption('wave');
+        await control('param-angle').fill('0');
+        await control('param-speed').fill('80');
+        await control('cmd_id').selectOption('cmd');
+        await control('command').fill('help');
+        await control('variable').selectOption('target');
+        assert.equal(await control('variable').locator('option[value=system]').count(),0);
+        await control('value').fill('82');
+        await control('message').fill('ready');
+        await control('url').fill('https://example.invalid/notify');
+        await control('body_template').fill('{"ok":true}');
+        await page.click('#add-rule-modal .sf .primary');
+        await page.waitForSelector('#add-rule-modal',{state:'detached'});
+        const first=writes[0];
+        assert.equal(first.active_version,version(1));
+        assert.match(first.id,/^rule_[0-9a-f]+$/);
+        assert.deepEqual(first.conditions.map(c=>[c.operator,c.value]),conditions);
+        assert.deepEqual(first.actions.map(a=>a.type),['led','ssh_cmd_ref','cli','set_var','log','webhook']);
+        for(const a of first.actions) for(const key of ['template_id','led','ssh_ref','cli','set_var','log','webhook']) assert(!Object.hasOwn(a,key));
+        const [led,ssh,cli,set,log,hook]=first.actions;
+        assert.equal(led.ctrl_type,7);assert.deepEqual(led.filter_params,{speed:80,angle:0});
+        assert.equal(ssh.cmd_id,'cmd');assert.equal(cli.command,'help');
+        assert.equal(set.value,82);assert.equal(set.value_type,2);assert.equal(log.level,3);
+        assert.equal(hook.body_template,'{"ok":true}');
+        await page.click('.sc-edit');
+        await page.waitForFunction(()=>document.querySelector('[data-step=cmd_id]')?.value==='cmd');
+        await page.fill('#rule-name','Renamed');
+        await page.click('#add-rule-modal .sf .primary');
+        await page.waitForSelector('#add-rule-modal',{state:'detached'});
+        assert.deepEqual(writes[1].actions,first.actions);
+        assert.equal(writes[1].expected_revision,2);
+        await page.click('.sc-play');
+        await kit.toastIs(page,'success');
+        assert.deepEqual(triggers,[{id:first.id,active_version:version(3)}]);
+        await page.click('[onclick*="duplicateRule"]');
+        await page.waitForSelector('#add-rule-modal');
+        assert.equal(await page.isChecked('#rule-enabled'),false);
+        assert.equal(await page.isChecked('#rule-show-dashboard'),false);
+        assert.notEqual(await page.inputValue('#rule-id'),first.id);
+        assert.deepEqual(errors,[]);
+    });
+});
+
+async function editInlineRule(actions, check, variables) {
+    const d = fixture();
+    let rule = {id:'lights',name:'Lights',enabled:true,manual_trigger:true,revision:1,actions};
+    const ok = data => ({code:0,data:d.status(data)});
+    await kit.withPage('zh-CN', call => {
+        if (variables && call.endpoint === 'automation/variables/list') return ok({variables});
+        if (call.endpoint === 'automation/rules/list') return ok({rules:[rule]});
+        if (call.endpoint === 'automation/rules/get') return ok(rule);
+        if (call.endpoint === 'automation/rules/update') {
+            rule = {...rule,actions:call.params.actions,revision:++d.state.revision};
+            return ok({saved:true});
+        }
+        return d.respond(call);
+    }, async ({page,calls}) => {
+        page.setDefaultTimeout(5000);
+        await automation(page);
+        const field = (n,key) => page.locator('#actions-container .action-row').nth(n).locator(`[data-step="${key}"]`);
+        const open = async () => {
+            await page.click('.sc-edit');
+            await page.locator('#actions-container .action-row').last().waitFor({state:'attached'});
+        };
+        await open();
+        await check(field, async () => {
+            await page.click('#add-rule-modal .sf .primary');
+            await page.locator('#add-rule-modal').waitFor({state:'detached'});
+            await open();
+            return rule.actions;
+        }, page, calls);
+    });
+}
+
+// The host execution test registers these same variables and executes the expected actions.
+const assignments = require('./set-var.json');
+const assignmentVariables = assignments.variables.map(({name,value_type,readonly}) =>
+    ({name,type:['null','bool','int','float','string'][value_type],readonly:!!readonly}));
+
+test('set_var retargeting uses the final target type and preserves same-type strings', async () => {
+    const steps = [
+        ['flag',true,1], ['label','82',4], ['label','true',4],
+        ['counter',1,3], ['counter',1,2], ['status_text','line1\nline2',4]
+    ].map(([variable,value,value_type])=>({type:'set_var',variable,value,value_type}));
+    await editInlineRule(steps, async (field,save,page) => {
+        for (const [i,a] of assignments.actions.entries()) await field(i,'variable').selectOption(a.variable);
+        assert.deepEqual(await save(),assignments.actions);
+        await field(5,'variable').selectOption('flag');
+        await field(5,'variable').selectOption('label');
+        const last=page.locator('#actions-container .action-row').last();
+        await last.locator('.step-options summary').click();
+        await last.locator('.action-delay').fill('5');
+        const expected=structuredClone(assignments.actions);
+        expected[5].delay_ms=5;
+        assert.deepEqual(await save(),expected);
+    },assignmentVariables);
+});
+
+test('renaming a rule preserves missing and read-only set_var targets even while choices load', async () => {
+    const actions = ['missing','system'].map(variable=>({type:'set_var',variable,value:1,value_type:2}));
+    await editInlineRule(actions, async (field,save,page,calls) => {
+        await field(0,'variable').locator('option[value=missing]').waitFor({state:'attached'});
+        await page.fill('#rule-name','Renamed');
+        const pending = Promise.withResolvers();
+        await page.route('**/api/v1/automation/variables/list*', route=>pending.resolve(route), {times:1});
+        assert.deepEqual(await save(),actions);
+
+        const request = await pending.promise;
+        assert.equal(await field(0,'variable').inputValue(),'');
+        await page.fill('#rule-name','Still loading');
+        assert.deepEqual(await save(),actions);
+        await request.continue();
+        assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/update').map(c=>c.params.name),
+            ['Renamed','Still loading']);
+    },assignmentVariables);
+});
+
+test('set_var validates the final pair in both edit orders and rejects unavailable targets', async () => {
+    const action={type:'set_var',variable:'label',value:'abc',value_type:4};
+    await editInlineRule([action,action], async (field,save,page,calls) => {
+        const submit = () => page.click('#add-rule-modal .sf .primary');
+        await field(0,'variable').selectOption('counter');
+        await submit();
+        assert.equal(await field(0,'value').getAttribute('aria-invalid'),'true');
+        await field(0,'value').fill('82');
+        await field(1,'value').fill('bad');
+        await field(1,'variable').selectOption('counter');
+        await submit();
+        assert.equal(await field(1,'value').getAttribute('aria-invalid'),'true');
+        await field(1,'variable').selectOption('label');
+        await field(1,'value').fill('82');
+        await field(1,'variable').selectOption('counter');
+        assert(!calls.some(c=>c.endpoint==='automation/rules/update'));
+        assert.deepEqual(await save(),[assignments.actions[1],assignments.actions[1]]);
+    },assignmentVariables);
+    for (const variable of ['system','missing']) {
+        await editInlineRule([{...action,variable}],async(field,save,page,calls)=>{
+            await field(0,'variable').selectOption('label');
+            await field(0,'variable').selectOption(variable);
+            assert.deepEqual(await save(),[{...action,variable}]);
+            await field(0,'value').fill('changed');
+            await page.click('#add-rule-modal .sf .primary');
+            assert.equal(calls.filter(c=>c.endpoint==='automation/rules/update').length,1);
+            assert.equal(await field(0,'variable').getAttribute('aria-invalid'),'true');
+        },assignmentVariables);
+    }
+});
+
+test('only active repeat controls validate and replace saved timing', async () => {
+    const action={type:'log',level:3,message:'ready',repeat_mode:'count',repeat_count:2,repeat_interval_ms:250,
+        condition:{variable:'flag',operator:'eq',value:true,value_type:1}};
+    await editInlineRule([action], async (field,save,page) => {
+        const mode=page.locator('.action-repeat-mode'), count=page.locator('.action-repeat-count');
+        const interval=page.locator('.action-repeat-interval');
+        await count.fill('256');
+        await page.click('#add-rule-modal .sf .primary');
+        assert.equal(await count.getAttribute('aria-invalid'),'true');
+        await mode.selectOption('while_true');
+        assert(await count.isDisabled());
+        assert(await interval.isEnabled());
+        await interval.fill('65536');
+        await page.click('#add-rule-modal .sf .primary');
+        assert.equal(await interval.getAttribute('aria-invalid'),'true');
+        await mode.selectOption('once');
+        assert(await interval.isDisabled());
+        assert.deepEqual(await save(),[{...action,repeat_mode:'once'}]);
+        assert(await count.isDisabled() && await interval.isDisabled());
+        await mode.selectOption('count');
+        await count.fill('256');
+        await mode.selectOption('while_true');
+        await interval.fill('65535');
+        assert.deepEqual(await save(),[{...action,repeat_mode:'while_true',repeat_interval_ms:65535}]);
+        await page.uncheck('.action-has-condition');
+        assert.equal(await mode.inputValue(),'once');
+        assert(await count.isDisabled() && await interval.isDisabled());
+        assert(!Object.hasOwn((await save())[0],'condition'));
+    });
+});
+
+test('editing a saved webhook keeps its HTTP method and leaves unsupported methods read-only', async () => {
+    const actions = ['get','PuT','PATCH',''].map(method =>
+        ({type:'webhook',method,url:'https://example.invalid/old',body_template:'a\r\nb'}));
+    await editInlineRule(actions, async (field, save, page) => {
+        assert.equal(await field(0,'method').inputValue(),'GET');
+        assert.equal(await field(1,'method').inputValue(),'PUT');
+        assert.equal(await page.locator('.action-row .sc-legacy').count(),2);
+        const url = 'https://example.invalid/new';
+        await field(0,'url').fill(url);
+        await field(1,'body_template').fill('new');
+        assert.deepEqual(await save(), [{...actions[0],url},{...actions[1],body_template:'new'},...actions.slice(2)]);
+    });
+});
+
+test('saved log levels display INFO and only explicit level edits change them', async () => {
+    const actions = [{level:0},{level:5},{}].map(a=>({type:'log',message:'\nhello',...a}));
+    await editInlineRule(actions, async (field, save) => {
+        for (const i of [0,1,2]) assert.equal(await field(i,'level').inputValue(),'3');
+        assert.equal(await field(1,'message').inputValue(),'\nhello');
+        await field(0,'message').fill('changed');
+        await field(1,'level').selectOption('2');
+        await field(2,'message').fill('new');
+        assert.deepEqual(await save(), [{...actions[0],message:'changed'},{...actions[1],level:2},{...actions[2],message:'new'}]);
+    });
+});
+
+test('inline LED fills keep the decoded pixel on color edits and use all pixels for a new fill', async () => {
+    const fill = {type:'led',device:'matrix',ctrl_type:0,r:255,g:0,b:0};
+    const actions = [fill, ...[0,17,255].map(index => ({...fill,index})), {...fill,ctrl_type:2,brightness:80}];
+    await editInlineRule(actions, async (field, save) => {
+        for (const [n,index] of [0,0,17,255].entries()) {
+            assert.equal(await field(n,'index').inputValue(), String(index));
+            await field(n,'color').fill('#00ff00');
+        }
+        await field(4,'ctrl_type').selectOption('0');
+        const saved = await save();
+        assert.deepEqual(saved.map(a => a.index), [undefined,0,17,255,255]);
+        assert.deepEqual(saved.slice(0,4).map(a => a.g), [255,255,255,255]);
+        assert.equal(await field(0,'index').inputValue(), '0');
+    });
+});
+
+test('inline LED QR edits consume legacy colors and backgrounds without rewriting untouched steps', async () => {
+    const qr = {type:'led',device:'matrix',ctrl_type:6,qr_text:'Example',qr_bg_image:'/sdcard/old.png'};
+    const actions = [
+        {...qr,qr_fg:'#ff0000',qr_color_set:false,color:'#ffffff',image_path:'/sdcard/conflict.png',delay_ms:12},
+        {...qr,qr_fg:'000000',r:255,g:255,b:255},
+        {...qr,qr_fg:'rgb(12,34,56)',qr_bg_image:'',image_path:'/sdcard/conflict.png'},
+        {...qr,qr_fg:'Green'},
+        {...qr,qr_fg:'#112233'},
+        {...qr,qr_fg:'black',qr_color_set:false,color:'#ffffff'},
+        {...qr,qr_color_set:false,r:255,g:0,b:0},
+        {...qr,r:0,g:0,b:0}
+    ];
+    await editInlineRule(actions, async (field, save) => {
+        for (const [n,color] of ['#ff0000','#000000','#0c2238','#00ff00'].entries()) {
+            assert(await field(n,'qr_color_set').isChecked());
+            assert.equal(await field(n,'color').inputValue(), color);
+        }
+        assert.equal(await field(0,'image_path').inputValue(), qr.qr_bg_image);
+        assert.equal(await field(2,'image_path').inputValue(), '');
+        await field(0,'color').fill('#0000ff');
+        await field(0,'image_path').fill('/sdcard/new.png');
+        await field(1,'qr_color_set').uncheck();
+        await field(1,'image_path').fill('');
+        await field(2,'color').fill('#000000');
+        await field(3,'qr_text').fill('Updated');
+        for (const i of [5,6,7]) await field(i,'qr_text').fill('New value');
+        const saved = await save();
+        const [changed,cleared,black] = saved;
+        for (const a of [changed,cleared,black]) assert(!Object.hasOwn(a,'qr_fg'));
+        for (const a of [changed,cleared]) assert(!Object.hasOwn(a,'qr_bg_image'));
+        assert(!Object.hasOwn(changed,'color'));
+        assert.deepEqual([changed.r,changed.g,changed.b,changed.image_path,changed.delay_ms], [0,0,255,'/sdcard/new.png',12]);
+        assert.equal(cleared.qr_color_set, false);
+        assert.equal(cleared.image_path, '');
+        for (const key of ['r','g','b']) assert(!Object.hasOwn(cleared,key));
+        assert.deepEqual([black.qr_color_set,black.r,black.g,black.b,black.qr_bg_image], [true,0,0,0,'']);
+        assert.equal(await field(2,'image_path').inputValue(),'');
+        assert.deepEqual(saved.slice(3), actions.slice(3).map((a,i) =>
+            i === 1 ? a : {...a,qr_text:i === 0 ? 'Updated' : 'New value'}));
+        assert.equal(await field(3,'color').inputValue(),'#00ff00');
+        for (const i of [5,6,7]) assert.equal(await field(i,'qr_color_set').isChecked(),i !== 7);
+        assert.equal(await field(0,'color').inputValue(), '#0000ff');
+        assert.equal(await field(0,'image_path').inputValue(), '/sdcard/new.png');
+        assert(!await field(1,'qr_color_set').isChecked());
+        assert(await field(2,'qr_color_set').isChecked());
+    });
+});
+
+test('LED: six legacy and current actions keep their effects and colors across two saves', async () => {
+    const actions = [
+        {type:'led',device:'board',effect:'rainbow'},
+        {type:'led',device:'board',ctrl_type:0,effect:'breathing'},
+        {type:'led',device:'board',ctrl_type:1,effect:'sparkle'},
+        {type:'led',device:'board',ctrl_type:0,index:17,color:'ff0000'},
+        {type:'led',device:'matrix',ctrl_type:4,text:'A',speed:30,color:'ff0000'},
+        {type:'led',device:'board',ctrl_type:0,index:2,color:'Green'}
+    ];
+    await editInlineRule(actions, async (field, save) => {
+        for (let n=0; n<3; n++) {
+            assert.equal(await field(n,'ctrl_type').inputValue(), '1');
+            assert.equal(await field(n,'effect').inputValue(), actions[n].effect);
+            await field(n,'device').selectOption('matrix');
+        }
+        await field(3,'index').fill('9');
+        await field(4,'text').fill('B');
+        await field(5,'index').fill('9');
+        const saved = await save();
+        assert.deepEqual(saved, actions.map((a,n) =>
+            n < 3 ? {...a,device:'matrix'} : n === 4 ? {...a,text:'B'} : {...a,index:9}));
+        for (let n=0; n<3; n++) assert.equal(await field(n,'effect').inputValue(), actions[n].effect);
+        for (let n=3; n<6; n++) assert.equal(await field(n,'color').inputValue(), n===5?'#00ff00':'#ff0000');
+        assert.deepEqual(await save(), saved);
+    });
+});
+
+test('LED: editing all ten modes preserves unrelated fields, zero values and timing', async () => {
+    const common = {type:'led',device:'matrix',delay_ms:20,async:true,repeat_mode:'count',repeat_count:2,
+        repeat_interval_ms:150,condition:{variable:'temperature',operator:'ge',value:10,value_type:2}};
+    const steps = [
+        {index:17,color:'rgb(12,34,56)'}, {effect:'fire'}, {device:'board'}, {},
+        {text:'A',font:'small',scroll:'left',loop:true,auto_pos:false,x:-2,y:3,color:'00DDAA'},
+        {image_path:'/sdcard/old.png',center:false}, {qr_text:'old',qr_color_set:false,r:255,g:0,b:0},
+        {filter:'wave',filter_params:{angle:0,speed:70,amplitude:125}}, {}, {}
+    ].map((fields,ctrl_type)=>({...common,ctrl_type,...fields}));
+    await editInlineRule(steps, async (field,save,page) => {
+        const rows=page.locator('#actions-container .action-row');
+        assert.equal(await rows.locator('.sc-legacy').count(),0);
+        assert.equal(await field(2,'brightness').inputValue(),'0');
+        assert.equal(await field(4,'speed').inputValue(),'0');
+        assert.equal(await field(0,'color').inputValue(),'#0c2238');
+        assert(await field(6,'qr_color_set').isChecked());
+        await field(0,'device').selectOption('board');
+        await field(1,'effect').selectOption('rain');
+        await field(2,'device').selectOption('touch');
+        await field(3,'device').selectOption('board');
+        await field(4,'text').fill('${label}');
+        await field(5,'image_path').fill('/sdcard/${image}.png');
+        await field(6,'qr_text').fill('${url}');
+        await field(7,'param-speed').fill('90');
+        for (const i of [8,9]) await rows.nth(i).locator('.action-delay').fill('35');
+        const saved=await save();
+        for (const [i,s] of saved.entries()) {
+            assert.deepEqual([s.ctrl_type,s.async,s.delay_ms,s.repeat_mode,s.repeat_count,s.repeat_interval_ms,s.condition],
+                [i,true,i<8?20:35,'count',2,150,common.condition]);
+        }
+        assert.deepEqual(saved[0],{...steps[0],device:'board'});
+        assert.equal(saved[1].effect,'rain');
+        assert.deepEqual(saved[2],{...steps[2],device:'touch'});
+        assert.equal(await field(2,'brightness').inputValue(),'0');
+        assert.equal(saved[3].device,'board');
+        assert.deepEqual(saved[4],{...steps[4],text:'${label}'});
+        assert.equal(await field(4,'speed').inputValue(),'0');
+        assert.deepEqual([saved[5].image_path,saved[5].center],['/sdcard/${image}.png',false]);
+        assert.deepEqual(saved[6],{...steps[6],qr_text:'${url}'});
+        assert(await field(6,'qr_color_set').isChecked());
+        assert.deepEqual(saved[7].filter_params,{angle:0,speed:90,amplitude:125});
+        assert.deepEqual(saved.slice(8),steps.slice(8).map(s=>({...s,delay_ms:35})));
+        assert.equal(await rows.locator('.sc-legacy').count(),0);
+        assert.deepEqual(await save(),saved);
+    });
+});
+
+test('LED: unrepresentable values stay read-only, preserve async and allow explicit replacement', async () => {
+    const actions=[
+        {ctrl_type:0,effect:'${led.mode}',r:255,g:0,b:0},
+        {ctrl_type:7,filter:'${led.filter}'}, {ctrl_type:7,filter:'unknown'},
+        {ctrl_type:1,effect:'${name}'}, {ctrl_type:1,effect:'chase'},
+        {ctrl_type:0,effect:'unknown'}, {ctrl_type:0,color:'green '}, {ctrl_type:0,color:''},
+        {ctrl_type:4,text:'A',color:'invalid'}, {ctrl_type:6,qr_text:'B',qr_fg:'ff0000 '},
+        {ctrl_type:7,filter:'stop'}, {ctrl_type:0,color:'#xyz'},
+        {ctrl_type:4,text:'Keep',speed:101}, {ctrl_type:0,color:'rgb(0,0,999)'}
+    ].map(s=>({type:'led',device:'matrix',async:true,delay_ms:5,repeat_mode:'count',repeat_count:2,
+        repeat_interval_ms:100,condition:{variable:'ready',operator:'eq',value:true,value_type:1},...s}));
+    await editInlineRule(actions, async (field, save, page) => {
+        const rows=page.locator('#actions-container .action-row');
+        assert.equal(await rows.locator('.sc-legacy').count(),actions.length);
+        assert.equal(await rows.locator('.sc-fields,.step-async').count(),0);
+        await page.fill('#rule-name','Renamed');
+        assert.deepEqual(await save(),actions);
+        await rows.nth(0).locator('.action-delay').fill('600');
+        await rows.nth(1).locator('.action-repeat-count').fill('3');
+        await rows.nth(2).locator('.action-has-condition').uncheck();
+        const expected=structuredClone(actions);
+        expected[0].delay_ms=600;
+        expected[1].repeat_count=3;
+        delete expected[2].condition;
+        assert.deepEqual(await save(),expected);
+        await rows.first().locator('[data-repair]').click();
+        await rows.first().locator('[data-replace-step=led]').click();
+        await field(0,'device').selectOption('touch');
+        const [replacement]=await save();
+        assert.deepEqual([replacement.device,replacement.ctrl_type,replacement.index,replacement.delay_ms],['touch',0,255,600]);
+        assert(!Object.hasOwn(replacement,'effect'));
+        assert.deepEqual(replacement.condition,actions[0].condition);
+    });
+});
+
+test('LED: switching devices keeps live input, blocks incompatible effects and preserves Matrix content', async () => {
+    const steps = [{type:'led',device:'board',ctrl_type:1,effect:'chase'},
+        {type:'led',device:'board',ctrl_type:1,effect:'breathing'},
+        {type:'led',device:'matrix',ctrl_type:4,text:'Keep me'}];
+    await editInlineRule(steps,async(field,save,page,calls)=>{
+        await field(0,'device').selectOption('matrix');
+        assert.equal(await field(0,'effect').inputValue(),'');
+        assert.match(await field(0,'effect').locator('option:checked').innerText(), /追逐.*当前设备不支持/);
+        await page.click('#add-rule-modal .sf .primary');
+        assert.equal(await field(0,'effect').getAttribute('aria-invalid'),'true');
+        assert(!calls.some(c=>c.endpoint==='automation/rules/update'));
+        await field(0,'device').selectOption('board');
+        assert.equal(await field(0,'effect').inputValue(),'chase');
+        assert.equal(await field(0,'effect').getAttribute('aria-invalid'),null);
+        await field(0,'device').selectOption('matrix');
+        await field(0,'effect').selectOption('fire');
+        await field(1,'effect').selectOption('sparkle');
+        await field(1,'device').selectOption('touch');
+        assert.equal(await field(1,'effect').inputValue(),'sparkle');
+        for (const id of ['board','touch'])
+            assert(await field(2,'device').locator('option[value='+id+']').evaluate(option => option.disabled));
+        const saved=await save();
+        assert.deepEqual(saved.map(a=>a.effect),['fire','sparkle',undefined]);
+        assert.deepEqual(saved[2],steps[2]);
+        await field(0,'ctrl_type').selectOption('0');
+        const [solid]=await save();
+        assert.equal(solid.index,255);
+        assert(!Object.hasOwn(solid,'effect'));
+    });
+});
+
+test('LED: new blank Matrix steps can switch device until content is entered', async () => {
+    const d=fixture();
+    await kit.withPage('en-US',d.respond,async({page})=>{
+        await automation(page);
+        await page.click('[onclick="showAddRuleModal()"]');
+        const control=k=>page.locator('#actions-container [data-step="'+k+'"]');
+        for(const [mode,key] of [[5,'image_path'],[4,'text'],[6,'qr_text']]){
+            if(mode!==5)await control('ctrl_type').selectOption(String(mode));
+            const board=control('device').locator('option[value=board]');
+            assert(!await board.evaluate(option => option.disabled));
+            await control(key).fill('content');
+            assert(await board.evaluate(option => option.disabled));
+            if (mode===5) {
+                await page.locator('.sc-field:has([data-step=device]) .lg-select-btn').click();
+                assert.equal(await page.locator('#lg-select-menu .lg-select-opt.disabled').count(),2);
+                await page.keyboard.press('Escape');
+            }
+            await control(key).fill('');
+            assert(!await board.evaluate(option => option.disabled));
+            await control('device').selectOption(mode===4?'touch':'board');
+            assert.equal(await control('ctrl_type').inputValue(),'0');
+            assert.equal(await control('index').inputValue(),'255');
+            await control('device').selectOption('matrix');
+        }
+        await control('ctrl_type').selectOption('2');
+        assert.equal(await control('brightness').inputValue(),'160');
+        await control('ctrl_type').selectOption('4');
+        assert.equal(await control('speed').inputValue(),'50');
+        await control('font').fill('pixel9x9');
+        assert(await control('device').locator('option[value=touch]').evaluate(option => option.disabled));
+    });
+});
+
+test('step limits, optional filters and unambiguous manual triggering',async()=>{
+    const d=fixture();
+    await kit.withPage('en-US',d.respond,async({page,errors})=>{
+        await automation(page);
+        await page.evaluate(()=>{showAddRuleModal();});
+        const field = key => page.locator('[data-step="'+key+'"]');
+        await page.fill('#rule-name','LED');
+        await field('ctrl_type').selectOption('1');
+        assert.equal(await field('color').count()+await field('speed').count(),0);
+        await field('ctrl_type').selectOption('0');
+        assert.equal(await field('brightness').count(),0);
+        const read = () => page.evaluate(()=>readRuleStep(document.querySelector('.action-row')));
+        assert.equal((await read()).index,255); assert(!('effect' in await read()));
+        await field('ctrl_type').selectOption('4');
+        await field('text').fill('Hello');
+        assert.equal((await read()).text,'Hello');
+        await field('ctrl_type').selectOption('6');
+        await field('qr_text').fill('test');await field('qr_ecc').selectOption('72');
+        assert.equal((await read()).qr_ecc,72);
+        await field('ctrl_type').selectOption('7');
+        const filters=await field('filter').locator('option').evaluateAll(nodes=>nodes.map(n=>n.value));
+        assert.equal(filters.length,14);
+        const params=new Set();
+        for(const filter of filters){
+            await field('filter').selectOption(filter);
+            for(const k of await page.locator('[data-step^="param-"]').evaluateAll(nodes=>nodes.map(n=>n.dataset.step)))params.add(k);
+            assert(!('filter_params' in await read()));
+        }
+        assert.equal(params.size,13);
+        await page.click('.step-options summary');
+        assert(await page.locator('.action-repeat-mode option[value=while_true]').evaluate(e=>e.disabled));
+        await page.fill('.action-delay','65536');assert.equal(await read(),null);
+        await page.fill('.action-delay','65535');
+        await page.selectOption('.action-repeat-mode','count');
+        await page.fill('.action-repeat-count','256');assert.equal(await read(),null);
+        await page.fill('.action-repeat-count','255');
+        await page.fill('.action-repeat-interval','65536');assert.equal(await read(),null);
+        await page.fill('.action-repeat-interval','65535');assert.equal((await read()).repeat_count,255);
+        await page.click('.sc-extra summary');await page.uncheck('#rule-allow-manual');
+        await page.evaluate(()=>submitAddRule());
+        assert.equal(await page.getAttribute('#rule-allow-manual','aria-invalid'),'true');
+        assert(!d.state.calls.some(c=>c.endpoint==='automation/rules/add'));
+        assert.deepEqual(errors,[]);
+    });
+});
+
+test('locked rule cards permit saved SSH, CLI and template steps while keeping manual eligibility',async()=>{
+    const d=fixture();
+    const actions=[{type:'led',device:'board',ctrl_type:0,index:255},{type:'ssh_cmd_ref',cmd_id:'cmd'},
+        {type:'ssh',host_ref:'host'},{type:'cli',command:' ssh --test'},{template_id:'shared'},{template_id:'shared'}];
+    const rules=actions.map((step,i)=>({id:'r'+i,name:'Saved '+i,enabled:true,allow_manual_trigger:true,actions:[step]}));
+    rules[5].allow_manual_trigger=false;
+    rules.push({...rules[1],id:'off',enabled:false},{...rules[1],id:'unresolved',reference_unresolved:true},
+        {...rules[1],id:'inactive',runtime_active:false});
+    const locked = data=>({code:0,data:{...d.status(),maintenance_locked:true,...data}});
+    await kit.withPage('en-US',call=>{
+        if(call.endpoint==='automation/config/status')return locked({});
+        if(call.endpoint==='automation/rules/list')return locked({rules});
+        if(call.endpoint==='automation/actions/list')return locked({templates:[{id:'shared',type:'ssh_cmd_ref',async:false,ssh_ref:{cmd_id:'cmd'}}]});
+        return d.respond(call);
+    },async({page,calls})=>{
+        await automation(page);
+        assert.deepEqual(await page.locator('.sc-play').evaluateAll(bs=>bs.map(b=>b.disabled)),
+            [false,false,false,false,false,true,true,true,true]);
+        assert.equal(await page.locator('.sc-foot button:enabled,.sc-top .switch:enabled,#automation-status .switch:enabled').count(),0);
+        for (const button of await page.locator('.sc-play:enabled').all()) await button.click();
+        await kit.toastIs(page,'success');
+        assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params),
+            rules.slice(0,5).map(({id})=>({id,active_version:version(1)})));
+        assert(!calls.some(c=>c.endpoint.startsWith('ssh/')));
+        await page.click('[onclick="showExternalSources()"]');
+        assert(await page.locator('#sources-modal [data-auto-write]').isDisabled());
+    });
+});
+
+test('legacy template references survive a rename, retry and rejected stale save without rewriting omitted switches',async()=>{
+    const d=fixture(),writes=[];
+    const original={id:'legacy',revision:2,name:'Original',manual_trigger:true,enabled:true,
+        actions:[{template_id:'shared',delay_ms:0,async:false},{type:'gpio',pin:10,level:true}]};
+    await kit.withPage('zh-CN',call=>{
+        if(call.endpoint==='automation/rules/get')return {code:0,data:{...original,active_version:version(1)}};
+        if(call.endpoint==='automation/actions/list')return {code:0,data:{...d.status(),templates:[{id:'shared',name:'Shared',type:'ssh_cmd_ref',async:false,ssh_ref:{cmd_id:'cmd'}}]}};
+        if(call.endpoint==='automation/rules/update'){
+            writes.push(call.params);
+            return {code:4,message:writes.length===1?'storage_write_failed':'configuration_changed',data:d.status()};
+        }
+        return d.respond(call);
+    },async({page})=>{
+        await automation(page);
+        await page.evaluate(()=>editRule('legacy'));
+        await page.waitForSelector('.action-template-id',{state:'attached'});
+        await page.fill('#rule-name','Renamed');
+        for(let n=0;n<2;n++)await page.evaluate(()=>submitAddRule('legacy'));
+        assert.equal(writes.length,2);
+        for (const p of writes) {
+            assert.equal(p.expected_revision,2);
+            assert.equal(p.active_version,version(1));
+            assert(!Object.hasOwn(p,'allow_manual_trigger') && !Object.hasOwn(p,'show_on_dashboard'));
+            assert.deepEqual(p.actions,original.actions);
+        }
+        assert.equal(await page.inputValue('#rule-name'),'Renamed');
+        assert(await page.isVisible('.configuration-edit-note'));
+        assert(await page.isDisabled('#add-rule-modal .sf .primary'));
+    });
+});
+
+test('saved rules use the stored revision and effective enabled state on both pages', async()=>{
+    const d=fixture(), rules=[{}, {revision:1,enabled:true}, {revision:0,enabled:false}].map((row,i)=>({
+        id:'r'+i,name:'Rule '+i,manual_trigger:true,allow_manual_trigger:true,show_on_dashboard:true,
+        actions:[{type:'log',message:'test'}],...row
+    }));
+    await kit.withPage('en-US',call=>{
+        if(call.endpoint==='automation/rules/list')return {code:0,data:d.status({rules})};
+        if(call.endpoint==='automation/rules/get')return {code:0,data:d.status(rules.find(r=>r.id===call.params.id))};
+        return d.respond(call);
+    },async({page,calls})=>{
+        await automation(page);
+        for(const rule of rules){
+            await page.evaluate(r=>toggleRule(r.id,r.enabled===false),rule);
+            const toggle=calls.filter(c=>/rules\/(enable|disable)$/.test(c.endpoint)).at(-1);
+            assert.deepEqual(toggle.params,{id:rule.id,active_version:version(1),
+                ...('revision' in rule && {expected_revision:rule.revision})});
+            await page.evaluate(id=>editRule(id),rule.id);
+            await page.waitForFunction(()=>document.getElementById('add-rule-modal')?.dataset.loading==='false');
+            assert.equal(await page.isChecked('#rule-enabled'),rule.enabled!==false);
+            await page.locator('details:has(#rule-cooldown) > summary').click();
+            await page.fill('#rule-cooldown','1e3');
+            await page.evaluate(id=>submitAddRule(id),rule.id);
+            const {params}=calls.filter(c=>c.endpoint==='automation/rules/update').at(-1);
+            assert.equal(params.expected_revision,rule.revision??0);
+            assert.equal(params.active_version,version(1));
+            assert.equal(params.cooldown_ms,1000);
+        }
+        assert.deepEqual(await page.locator('.sc-play').evaluateAll(bs=>bs.map(b=>b.disabled)),[false,false,true]);
+        assert.deepEqual(await page.locator('.sc-top .switch').evaluateAll(bs=>bs.map(b=>b.ariaChecked)),['true','true','false']);
+        await openQuickActions(page);
+        await page.evaluate(()=>refreshQuickActions());
+        assert.deepEqual(await page.locator('.quick-action-card').evaluateAll(cs=>cs.map(c=>c.dataset.allowed)),['true','true','false']);
+    });
+});
+
+test('command rename preserves stored timing, literal text and inactive fields, including an orphan',async()=>{
+    const d=fixture(), writes=[];
+    const service={host_id:'host',name:'Service',command:'nohup start\r\n',nohup:true,service_mode:true,
+        ready_pattern:' READY ',service_fail_pattern:' Fail ',var_name:'out',timeout_sec:80,expect_pattern:' gone '};
+    const commands=[
+        {...service,id:'custom',ready_timeout_sec:65,ready_check_interval_ms:1500},
+        {...service,id:'missing'},
+        {...service,id:'zero',ready_timeout_sec:0,ready_check_interval_ms:0},
+        {id:'plain',host_id:'host',name:'Plain',command:'true',expect_pattern:' OK ',timeout_sec:31},
+        {id:'draft',host_id:'host',name:'Draft',command:'',enabled:false,service_mode:true,nohup:false},
+        {id:'lost',host_id:'removed',name:'Lost',command:'true',enabled:false}
+    ];
+    await kit.withPage('en-US',call=>{
+        if(call.endpoint==='ssh/hosts/list')return {code:0,data:d.status({hosts:[{id:'host',host:'192.0.2.1',username:'test'}]})};
+        if(call.endpoint==='ssh/commands/list')return {code:0,data:d.status({commands:commands.map(c=>({...c,orphan:c.id==='lost',runtime_instance:'abcd'}))})};
+        if(call.endpoint==='ssh/commands/update'){writes.push(call.params);return {code:0,data:{id:call.params.id}};}
+        return d.respond(call);
+    },async({page})=>{
+        await page.evaluate(()=>loadCommandsPage());
+        for(const [i,c] of commands.entries()){
+            if(c.id==='lost')await page.evaluate(()=>selectHost('__orphan__'));
+            await page.evaluate(index=>editCommand(index),c.id==='lost'?0:i);
+            await page.fill('#cmd-name','Renamed');
+            await page.evaluate(()=>saveCommand());
+            const p=writes[i];
+            assert(p,c.id);
+            for(const key of Object.keys(c))assert.equal(p[key],key==='name'?'Renamed':c[key],c.id+' '+key);
+            assert.equal(p.ready_timeout_sec,c.ready_timeout_sec);
+            assert.equal(p.ready_check_interval_ms,c.ready_check_interval_ms);
+            assert.equal(p.icon,'');
+            assert(!('orphan' in p || 'runtime_instance' in p));
+        }
+        await page.evaluate(()=>{selectHost('host');editCommand(3);});
+        await page.check('#cmd-nohup');
+        await page.check('#cmd-service-mode');
+        await page.evaluate(()=>saveCommand());
+        assert.equal(writes.length,commands.length);
+        await page.fill('#cmd-ready-pattern',' Running ');
+        await page.fill('#cmd-var-name','status');
+        await page.evaluate(()=>saveCommand());
+        const started=writes.at(-1);
+        assert.equal(started.ready_pattern,' Running ');
+        assert.equal(started.ready_timeout_sec,120);
+        assert.equal(started.ready_check_interval_ms,5000);
+        assert.equal(started.timeout_sec,31);
+        await page.evaluate(()=>editCommand(0));
+        await page.uncheck('#cmd-nohup');
+        assert(await page.isHidden('#cmd-ready-timeout'));
+        await page.check('#cmd-nohup');
+        assert.equal(await page.inputValue('#cmd-ready-timeout'),'65');
+    });
+});
+
+test('source rename preserves old decode defaults, literal fields and disabled drafts',async()=>{
+    const d=fixture(),writes=[];
+    const sources=[
+        {id:'rest',type:'rest',rest_url:'',rest_method:'post',rest_auth:' token '},
+        {id:'ws',type:'websocket',ws_uri:'ws://example.invalid',enabled:true},
+        {id:'sio',type:'socketio',sio_url:'https://example.invalid',sio_event:' status ',enabled:false,reconnect_ms:1500,auto_discover:false},
+        {id:'var',type:'variable',var_prefix:'out.',enabled:true}
+    ];
+    await kit.withPage('en-US',call=>{
+        if(call.endpoint==='automation/sources/list')return {code:0,data:d.status({sources})};
+        if(call.endpoint==='automation/sources/update'){writes.push(call.params);return {code:0,data:{id:call.params.id}};}
+        return d.respond(call);
+    },async({page})=>{
+        await automation(page);
+        for(const s of sources){
+            await page.evaluate(id=>editSource(id),s.id);
+            assert.equal(await page.isChecked('#source-edit-enabled'),!!s.enabled);
+            if(s.type!=='variable')assert.equal(await page.isChecked('#source-edit-auto'),s.auto_discover!==false);
+            await page.fill('#source-edit-label','New');
+            await page.evaluate(()=>saveSourceEdit());
+        }
+        assert.deepEqual(writes,[{id:'rest',enabled:false,poll_interval_ms:0},{id:'ws',reconnect_ms:0},
+            {id:'sio'},{id:'var',poll_interval_ms:0}].map(p=>({...p,label:'New',active_version:version(1)})));
+    });
+});
+
+test('command editor validates bytes, skips foreground matching and keeps a stable ID on retry',async()=>{
+    const d=fixture(),writes=[];
+    await kit.withPage('zh-CN',call=>{
+        if(call.endpoint==='ssh/hosts/list')return {code:0,data:{...d.status(),hosts:Array.from({length:16},(_,i)=>({
+            id:'host'+i,username:'test',host:'192.0.2.'+(i+1),port:22,online:true}))}};
+        if(call.endpoint==='ssh/commands/add'){writes.push(call.params);return {code:4,message:'storage_write_failed',data:d.status()};}
+        return d.respond(call);
+    },async({page})=>{
+        await page.evaluate(()=>loadCommandsPage());
+        assert.equal(await page.locator('.host-card').count(),16);
+        await page.click('.auto-bar .primary');
+        await page.fill('#cmd-name','模'.repeat(22));
+        await page.fill('#cmd-command','echo ready');
+        await page.evaluate(()=>saveCommand());
+        assert.equal(writes.length,0);
+        await page.fill('#cmd-name','模'.repeat(21));
+        await page.evaluate(()=>document.getElementById('cmd-expect-pattern').value='ignored');
+        await page.check('#cmd-nohup');
+        await page.check('#cmd-service-mode');
+        await page.fill('#cmd-ready-pattern','ready');
+        await page.fill('#cmd-var-name','qwen');
+        for(let n=0;n<2;n++)await page.evaluate(()=>saveCommand());
+        assert.equal(writes.length,2);
+        const [a,b]=writes;
+        assert.deepEqual(a,b);assert.match(a.id,/^cmd_[0-9a-f]{16}$/);
+        assert.equal(a.command,'echo ready');assert.equal(a.active_version,version(1));
+        assert.equal(a.ready_timeout_sec,120);assert.equal(a.ready_check_interval_ms,5000);
+        assert(!('expectPattern' in a || 'expect_pattern' in a));
+        for(const invalid of ['-1','1.5','65536']){
+            await page.fill('#cmd-ready-timeout',invalid);
+            await page.evaluate(()=>saveCommand());
+        }
+        assert.equal(writes.length,2);
+        await page.fill('#cmd-ready-timeout','0');
+        await page.fill('#cmd-ready-interval','1e3');
+        await page.evaluate(()=>saveCommand());
+        assert.equal(writes.length,3);
+        assert.equal(writes[2].ready_timeout_sec,0);
+        assert.equal(writes[2].ready_check_interval_ms,1000);
+    });
+});
+
+test('source intervals use the validated numeric value for polling and reconnection',async()=>{
+    const d=fixture();
+    await kit.withPage('en-US',d.respond,async({page,calls})=>{
+        await automation(page);
+        for(const [type,address,url,interval] of [['rest','rest-url','http://example.invalid','interval'],
+            ['websocket','ws-uri','ws://example.invalid','ws-reconnect']]){
+            await page.evaluate(type=>{showAddSourceModal();switchSourceType(type);},type);
+            await page.fill('#source-label',type);
+            await page.fill('#source-'+address,url);
+            await page.fill('#source-'+interval,'1e3');
+            await page.evaluate(()=>submitAddSource());
+        }
+        const [rest,ws]=calls.filter(c=>c.endpoint==='automation/sources/add');
+        assert.equal(rest.params.poll_interval_ms,1000);
+        assert.equal(ws.params.reconnect_ms,1000);
+    });
+});
+
+test('SSH data sources watch an existing prefix without running a command or copying its text',async()=>{
+    const d=fixture(),writes=[];
+    await kit.withPage('en-US',call=>{
+        const ok = data=>({code:0,data:{...d.status(),...data}});
+        if(call.endpoint==='ssh/hosts/list')return ok({hosts:[{id:'host',username:'test',host:'192.0.2.1'}]});
+        if(call.endpoint==='ssh/commands/list')return ok({commands:[{id:'empty',name:'No output'},{id:'read',name:'Query',command:'true',var_name:'result'}]});
+        if(call.endpoint==='automation/sources/add'){writes.push(call.params);return ok({saved:true});}
+        return d.respond(call);
+    },async({page,calls})=>{
+        await automation(page);
+        await page.evaluate(()=>{showAddSourceModal();switchSourceType('variable');});
+        await page.selectOption('#source-ssh-host','host');
+        await page.selectOption('#source-ssh-cmd',{label:'Query'});
+        assert.equal(await page.locator('#source-ssh-cmd option').count(),2);
+        await page.fill('#source-var-interval','1e2');
+        await page.evaluate(()=>submitAddSource());
+        assert.equal(writes.length,1);
+        assert.equal(writes[0].ssh_host_id,'host');assert.equal(writes[0].var_prefix,'result.');
+        assert.match(writes[0].id,/^src_[0-9a-f]{16}$/);
+        assert.equal(writes[0].poll_interval_ms,100000);
+        assert(!('ssh_command' in writes[0]));
+        assert(!calls.some(c=>/ssh\/exec|services\/start/.test(c.endpoint)));
+    });
+});
+
+test('legacy commands route, tabs, engine switch and root access stay coordinated',async()=>{
+    const d=fixture();
+    await kit.withPage('en-US',call=>call.endpoint==='auth/status'?{code:0,data:{valid:true}}:d.respond(call),async({page,calls})=>{
+        page.setDefaultTimeout(5000);
+        await page.addInitScript(()=>{
+            localStorage.setItem('ts_token','fixture');
+            localStorage.setItem('ts_username','root');
+            localStorage.setItem('ts_level','root');
+            localStorage.setItem('ts_expires',String(Date.now()+3600000));
+        });
+        await page.goto(new URL('#/commands',page.url()).href);
+        await page.reload();
+        await page.waitForSelector('.page-commands');
+        assert.equal(new URL(page.url()).hash,'#/automation?view=commands');
+        assert.equal(await page.locator('.nav a[href="#/commands"]').count(),0);
+        assert.equal(await page.locator('.nav .active').getAttribute('href'),'#/automation');
+        await page.click('.auto-bar .seg button:first-of-type');
+        await page.waitForSelector('#automation-status .switch');
+        assert.equal(new URL(page.url()).hash,'#/automation');
+        await page.click('#automation-status .switch');
+        await page.waitForFunction(()=>document.querySelector('#automation-status .switch')?.getAttribute('aria-checked')==='false');
+        assert.deepEqual(calls.filter(c=>c.endpoint==='automation/config/enable').map(c=>c.params),[{active_version:version(1),enabled:false}]);
+        assert.match(await page.innerText('#automation-status'),/running/i);
+        await page.click('.auto-bar .seg button:last-of-type');
+        await page.waitForSelector('.page-commands');
+        assert.equal(await page.locator('#command-modal').count(),1);
+        assert(await page.evaluate(()=>{
+            api.level='admin';router.updateNavVisibility();
+            return !router.checkAccess('/commands').allowed && !router.checkAccess('/automation').allowed && !router.getCurrentLoader();
+        }));
+        assert(await page.isHidden('.nav a[href="#/automation"]'));
+    });
+});
+
+test('a lost rule create reply rechecks the device and never retries with a new ID',async()=>{
+    const d=fixture();
+    await kit.withPage('zh-CN',call=>{
+        if(call.endpoint==='automation/rules/add')return kit.DROP;
+        return d.respond(call);
+    },async({page,calls})=>{
+        await automation(page);
+        await page.evaluate(()=>showAddRuleModal());
+        await page.fill('#rule-name','Draft');
+        await page.fill('[data-step="image_path"]','/sdcard/images/idle.gif');
+        await page.evaluate(()=>submitAddRule());
+        const writes=calls.filter(c=>c.endpoint==='automation/rules/add');
+        assert(writes.length>0);
+        assert(writes.every(c=>c.params.id===writes[0].params.id));
+        assert.equal(await page.inputValue('#rule-id'),writes[0].params.id);
+        assert.equal(await page.inputValue('#rule-name'),'Draft');
+        assert(calls.slice(calls.indexOf(writes[0])+1).some(c=>c.endpoint==='automation/rules/list'));
+    });
+});
+
+test('read-only dependency checks report broken references and reject mixed versions', async () => {
+    const d = fixture();
+    let stale = false, broken = true;
+    await kit.withPage('en-US', call => {
+        const reply = d.respond(call);
+        reply.data.maintenance_locked = true;
+        if (call.endpoint === 'automation/rules/list' && broken) {
+            reply.data.rules[0].actions = [{template_id:'act'}, {template_id:'gone'}];
+        }
+        if (call.endpoint === 'automation/actions/list' && broken)
+            reply.data.templates = [{id:'act',name:'Shared',type:'ssh_cmd_ref',ssh_ref:{cmd_id:'disabled'}}];
+        if (call.endpoint === 'ssh/commands/list' && broken)
+            reply.data.commands = [{id:'disabled',name:'Worker',enabled:false,host_id:'missing'}];
+        if (call.endpoint === 'automation/sources/list' && stale) reply.data.active_version = version(2);
+        return reply;
+    }, async ({page,calls,errors}) => {
+        await automation(page);
+        await page.evaluate(() => showAutomationConfig());
+        const button = page.locator('[data-config-operation=dependencies]');
+        const report = page.locator('#automation-config-result');
+        const check = async () => {
+            await button.click();
+            await page.waitForFunction(() => document.querySelector('#automation-config-modal').dataset.busy === 'false');
+            return report.innerText();
+        };
+        const start = calls.length;
+        const first = await check();
+        assert.match(first,/Rule <one> → Action templates · Missing reference/);
+        assert.match(first,/Rule <one> → SSH commands/);
+        assert.match(first,/Worker → SSH hosts/);
+        stale = true;
+        assert.match(await check(),/configuration changed/i);
+        stale = broken = false;
+        assert.match(await check(),/No missing or disabled references/);
+        assert(!calls.slice(start).some(c => !c.endpoint.endsWith('/list') && !c.endpoint.endsWith('/status')));
+        assert.deepEqual(errors,[]);
+    });
+});
+
+test('normal SD status is quiet and the source sheet closes without losing its parent', async () => {
+    const d = fixture();
+    await kit.withPage('zh-CN', d.respond, async ({page}) => {
+        page.setDefaultTimeout(5000);
+        await automation(page);
+        const summary = page.locator('#automation-config-summary');
+        assert(await summary.isHidden());
+        assert.equal(await summary.innerText(), '');
+        assert.equal(await page.locator('.sc-engine .state.ok').count(), 1);
+        const remove = page.locator('.sc-foot .dg');
+        await remove.hover();
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('.sc-foot .dg')).backgroundColor === 'rgba(255, 59, 48, 0.1)');
+        const trigger = page.locator('[onclick="showExternalSources()"]');
+        const modal = page.locator('#sources-modal');
+        for (const action of ['Escape', 'backdrop', 'footer']) {
+            await trigger.click();
+            await modal.locator('.sh').click();
+            assert(await modal.isVisible());
+            if (action === 'Escape') {
+                await modal.locator('[onclick="showAddSourceModal()"]').click();
+                await page.keyboard.press('Escape');
+                await page.locator('#add-source-modal').waitFor({state:'detached'});
+                assert(await modal.isVisible());
+                await modal.locator('.xbtn').focus();
+                await page.keyboard.press('Escape');
+            } else if (action === 'backdrop') await modal.click({position:{x:4,y:4}});
+            else await modal.locator('.sf [onclick="closeExternalSources()"]').click();
+            assert(await modal.isHidden());
+            assert(await trigger.evaluate(button => document.activeElement === button));
+        }
+        d.state.sd_available = false;
+        await page.evaluate(() => refreshConfigurationStatus());
+        assert(await summary.locator('.dot.warn').isVisible());
+        d.state.sd_available = true;
+        await page.evaluate(() => refreshConfigurationStatus());
+        assert(await summary.isHidden());
+    });
+});
+
+test('string variable edits keep literal text and black QR foreground survives reopening', async () => {
+    const d = fixture();
+    await kit.withPage('en-US', call => call.endpoint === 'automation/variables/list'
+        ? {code:0,data:{variables:[{name:'label',type:'string',readonly:false}]}} : d.respond(call), async ({page}) => {
+        await automation(page);
+        await page.evaluate(() => {
+            showAddRuleModal();
+            addInlineStep('set_var',{type:'set_var',variable:'label',value_type:4,value:'Sample "text"'});
+            for (const color of [{r:0,g:0,b:0,qr_color_set:true},{r:0,g:0,b:0},{r:255,qr_color_set:false},{}])
+                addInlineStep('led',{type:'led',device:'matrix',ctrl_type:6,qr_text:'Example',...color});
+        });
+        await page.waitForFunction(() => document.querySelector('[data-step=variable]')?.value === 'label');
+        const field = page.locator('[data-step=value]');
+        assert.equal(await field.inputValue(), 'Sample "text"');
+        for (const text of ['82','"quoted"','false']) {
+            await field.fill(text);
+            const step = await field.evaluate(e => readRuleStep(e.closest('.action-row')));
+            assert.equal(step.value, text);
+            assert.equal(step.value_type, 4);
+        }
+        const foreground = page.locator('[data-step=qr_color_set]');
+        assert.deepEqual(await foreground.evaluateAll(nodes => nodes.map(n => n.checked)), [true,false,true,false]);
+        const black = await foreground.first().evaluate(el => {
+            const row = el.closest('.action-row');
+            row.querySelector('[data-step=qr_text]').dispatchEvent(new Event('input',{bubbles:true}));
+            const step = readRuleStep(row);
+            addInlineStep('led',step);
+            return step;
+        });
+        assert.deepEqual([black.qr_color_set,black.r,black.g,black.b], [true,0,0,0]);
+        assert(await foreground.last().isChecked());
+    });
+});
+
+for (const lang of ['zh-CN','en-US']) test(lang + ': command cards use reported status only and keep execution locked separately', async () => {
+    const d = fixture(), zh = lang === 'zh-CN';
+    let locked = false;
+    const reply = extra => ({code:0,data:d.status({...extra,maintenance_locked:locked})});
+    await kit.withPage(lang, call => {
+        if (call.endpoint === 'ssh/hosts/list') return reply({hosts:[
+            {id:'primary',host:'192.0.2.8',username:'user',port:22},
+            {id:'second',host:'192.0.2.9',username:'user',port:22,online:false}]});
+        if (call.endpoint === 'ssh/commands/list') return reply({commands:[
+            {id:'one',host_id:'primary',command:'echo test',name:'Test',expect_pattern:'test',var_name:'result'},
+            {id:'two',host_id:'primary',command:'echo ready',name:'Start',nohup:true,fail_pattern:'ignored'},
+            {id:'three',host_id:'second',command:'true',name:'Health'}]});
+        if (call.endpoint === 'automation/services/list') return reply({items:[]});
+        return d.respond(call);
+    }, async ({page,calls}) => {
+        await page.evaluate(() => loadCommandsPage());
+        assert.deepEqual(await page.locator('.sc-host-count').allTextContents(), zh ? ['2 条指令','1 条指令'] : ['2 commands','1 command']);
+        assert.equal(await page.locator('.sc-host-count.state.bad').count(), 1);
+        assert.equal(await page.locator('.sc-host-count.state').count(), 1);
+        assert.deepEqual(await page.locator('.command-tags .tag').allTextContents(),
+            zh ? ['匹配检测','变量前缀','后台 nohup'] : ['Output matching','Variable prefix','Background (nohup)']);
+        assert.equal(await page.locator('.command-tags svg').count(),0);
+        const run = page.locator('.command-card .btn-exec').first();
+        const runColumn = () => page.locator('.command-card .btn-exec').evaluateAll(buttons =>
+            new Set(buttons.map(b => Math.round(b.getBoundingClientRect().x))).size);
+        assert.equal(await runColumn(), 1);
+        assert(await run.isEnabled());
+        assert.equal(await run.innerText(), zh ? '运行' : 'Run');
+        assert(await run.locator('svg').isVisible());
+        await page.setViewportSize({width:390,height:844});
+        assert(await run.locator('span').isHidden());
+        assert(await run.locator('svg').isVisible());
+        assert.equal(await runColumn(), 1);
+        locked = true;
+        await page.evaluate(async () => { await loadCommandsPage(); await executeCommand(0); });
+        assert(await run.isDisabled());
+        assert.equal(await page.locator('.command-card [onclick^=editCommand]:enabled,.command-card [onclick^=deleteCommand]:enabled').count(),0);
+        assert(!calls.some(c => /^(device\/ping|ssh\/exec|ssh\/services\/start)/.test(c.endpoint)));
     });
 });

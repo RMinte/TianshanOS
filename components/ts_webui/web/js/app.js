@@ -7,7 +7,10 @@ async function ruleWriteWithRevision(method, id) {
     const view = configurationList('rules');
     const rule = view?.items.find(item => item.id === id);
     if (!rule) throw pageFailure('configuration_version_required');
-    return api.call(method, {id, expected_revision: rule.revision, active_version: view.version});
+    const params = {id, active_version: view.version};
+    // Unlike update, enable/disable rejects any expected revision on an unversioned row.
+    if (typeof rule.revision === 'number') params.expected_revision = rule.revision;
+    return api.call(method, params);
 }
 /**
  * TianshanOS Web App - Main Application
@@ -55,7 +58,10 @@ async function configurationResult(result) {
     const data = result?.data;
     if (!data?.active_version) return;
     const changedSource = data.source && automationConfigStatus && automationConfigStatus.source !== data.source;
-    if (typeof data.maintenance_locked==='boolean') maintenanceLocked=data.maintenance_locked;
+    if (typeof data.maintenance_locked==='boolean' && data.maintenance_locked !== maintenanceLocked) {
+        maintenanceLocked = data.maintenance_locked;
+        updateAutomationLock();
+    }
     if (data.source) automationConfigStatus = data;
     if (data.saved || changedSource) { ++automationUiGeneration; automationLists.clear(); }
     renderConfigurationSummary();
@@ -65,16 +71,14 @@ function renderConfigurationSummary() {
     const summary = document.getElementById('automation-config-summary');
     if (!summary || !automationConfigStatus) return;
     const d = automationConfigStatus;
-    const sd = d.source === 'sd';
-    const noCard = d.source === 'internal' && d.sd_available === false;
-    const problem = d.awaiting_sd_choice || noCard;
-    const dot = problem ? 'warn' : (d.loaded && sd ? 'ok' : '');
-    const parts = [[configText(!d.loaded ? 'notLoaded' : sd ? 'usingSd' : 'usingInternal'), false]];
-    if (maintenanceLocked) parts.push([configText('readOnly'), true]);
-    if (d.paused) parts.push([configText('paused'), false]);
-    if (d.awaiting_sd_choice) parts.push([configText('cardChoice'), true]);
-    if (noCard) parts.push([configText('resourcesUnavailable'), true]);
-    summary.innerHTML = `<i class="dot ${dot}"></i>` + parts.map(([text, warn]) => `<span${warn ? ' class="cfg-warn"' : ''}>${escapeHtml(text)}</span>`).join('<span class="cfg-sep">·</span>');
+    const warnings = [];
+    if (!d.loaded) warnings.push(configText('notLoaded'));
+    else if (d.source === 'internal') warnings.push(configText('usingInternal'));
+    if (maintenanceLocked || d.uncertain) warnings.push(configText('readOnly'));
+    if (d.awaiting_sd_choice) warnings.push(configText('cardChoice'));
+    if (d.sd_available === false) warnings.push(configText('resourcesUnavailable'));
+    summary.innerHTML = warnings.length ? '<i class="dot warn"></i>' +
+        warnings.map(text => `<span class="cfg-warn">${escapeHtml(text)}</span>`).join('<span class="cfg-sep">·</span>') : '';
 }
 async function refreshConfigurationStatus(check = false) {
     const current = configurationRead('config-status');
@@ -93,6 +97,7 @@ function bindConfigurationEditor(modal, kind, version) {
         if(event.key==='Escape'){event.preventDefault();event.stopPropagation();modal.querySelector('.sf button:not(.primary)')?.click();}
         if(event.key==='Enter'&&event.target.closest('button.primary.bad'))event.preventDefault();
     };
+    modal.setAttribute('role','dialog'); modal.setAttribute('aria-modal','true');
     modal.querySelector('.sf button:not(.primary)')?.focus();
     if (typeof router !== 'undefined') router.navigation?.onDispose(() => {
         if (modal._configuration === context) {modal.dataset.configurationClosed = 'true';modal.remove();}
@@ -110,7 +115,7 @@ function bindConfigurationEditor(modal, kind, version) {
             if (!context.current()) return;
             context.version = result.data.active_version; context.source = result.data.source;
         }
-        if (context.current() && !context.busy) buttons.forEach(button => button.disabled = false);
+        if (context.current() && !context.busy && !context.stale && !context.locked) buttons.forEach(button => button.disabled = false);
     })().catch(error => {
         if (context.current()) {note.innerHTML = failureNote({error, endpoint: 'automation.config.status', write: false}); modal.querySelector('.sb')?.prepend(note);}
     });
@@ -126,24 +131,53 @@ async function configurationEditorParams(modalId, params) {
 }
 async function configurationEditorSave(modalId, endpoint, params) {
     const modal = document.getElementById(modalId), context = modal?._configuration;
+    if (maintenanceLocked && ['add-rule-modal','command-modal','source-edit-modal','add-source-modal','action-modal'].includes(modalId)) throw pageFailure('no_permission');
     if (!context) throw pageFailure('configuration_version_required');
-    if (context.busy) return null;
+    if (context.busy || context.stale || context.locked) return null;
     context.busy = true;
     const buttons = [...modal.querySelectorAll('button')].map(button => [button, button.disabled]);
     buttons.forEach(([button]) => button.disabled = true);
     try {
         const versioned = await configurationEditorParams(modalId, params);
+        if (context.locked || context.stale) return null;
         const result = await api.call(endpoint, versioned);
         if (!context.current()) return null;
         await configurationResult(result);
+        if (apiErrorReason(result) === 'configuration_changed') {
+            context.stale = true;
+            context.note.textContent = configText('editorChanged');
+            modal.querySelector('.sb')?.prepend(context.note);
+        }
+        if (apiErrorReason(result) === 'save_outcome_unknown') await checkUnconfirmedSave(context, modal);
         return context.current() ? result : null;
     } catch (error) {
+        if (error.uncertain && context.current()) await checkUnconfirmedSave(context, modal);
         if (context.current()) throw error;
         return null;
     } finally {
         context.busy = false;
-        if (context.current()) buttons.forEach(([button, disabled]) => button.disabled = disabled);
+        if (context.current()) buttons.forEach(([button, disabled]) => {
+            button.disabled = disabled || (button.matches('.sf .primary') && (context.stale || context.locked));
+        });
     }
+}
+
+// Read back without replaying a write or advancing the draft's original version.
+async function checkUnconfirmedSave(context, modal) {
+    if (!['add-rule-modal','command-modal','add-source-modal','source-edit-modal'].includes(modal.id)) return;
+    context.stale = true;
+    context.note.textContent = t('failure.reasons.save_outcome_unknown.hint');
+    modal.querySelector('.sb')?.prepend(context.note);
+    try {
+        const status = await refreshConfigurationStatus();
+        if (!context.current() || !status?.loaded || status.uncertain) return;
+        await refreshConfigurationViews();
+        if (!context.current()) return;
+        if (status.active_version === context.version) {
+            context.stale = false;
+            context.note.remove();
+        }
+    } catch { /* Keep the draft read-only if the device is still unavailable. */ }
 }
 
 function configurationEditorRead(modalId) {
@@ -153,6 +187,7 @@ function configurationEditorRead(modalId) {
         await context.ready;
         if (!context.current()) return false;
         if (data?.active_version !== context.version) {
+            context.stale = true;
             context.note.textContent = configText('editorChanged');
             modal.querySelector('.sb')?.prepend(context.note);
             modal.querySelectorAll('.sf .primary').forEach(button => button.disabled = true);
@@ -167,7 +202,13 @@ function configurationHandler(name, ...args) {
 async function refreshConfigurationViews() {
     const calls = [];
     if (document.getElementById('rules-list')) calls.push(refreshRules(), refreshActions(), refreshSources(), refreshAutomationStatus());
-    if (document.getElementById('commands-list')) calls.push((async () => {await loadSshCommands(); await loadHostSelector(); refreshCommandsList();})());
+    if (document.getElementById('commands-list')) {
+        const current = capturePageValidity();
+        calls.push((async () => {
+            await loadSshCommands();
+            if (current()) await loadHostSelector();
+        })());
+    }
     if (document.getElementById('ssh-hosts-table-body')) calls.push(refreshSshHostsList());
     if (document.getElementById('user-variables-body')) calls.push(refreshUserVariables());
     if (document.getElementById('quick-actions-grid')) calls.push(refreshQuickActions());
@@ -180,18 +221,19 @@ async function showAutomationConfig() {
     if (typeof router !== 'undefined') router.navigation?.onDispose(() => modal.remove());
     modal.onkeydown = event => {if (event.key === 'Escape') {event.stopPropagation();if(modal.dataset.busy !== 'true')closeModal(modal.id);}};
     modal.innerHTML = sheet(760, configText('title'), '<div id="automation-config-body" class="config-layout"><p class="t-note">' + t('common.loading') + '</p></div>',
-        `<button type="button" class="btn lg primary" onclick="closeModal('automation-config-modal')">${t('common.close')}</button>`);
+        `<button type="button" class="btn lg primary" onclick="closeModal('automation-config-modal')">${t('common.close')}</button>`, "closeModal('automation-config-modal')");
     modal.querySelector('.sf button').focus();
     try {const status = await refreshConfigurationStatus(); if (modal.isConnected && modal.dataset.configurationClosed !== 'true' && status) renderAutomationConfig(modal, status);}
     catch (error) {if (modal.isConnected) modal.querySelector('#automation-config-body').innerHTML = failureNote({error, write: false});}
 }
+const readOnlyConfigOperations = new Set(['check', 'dependencies']);
 function renderAutomationConfig(modal, d) {
     const value = text => `<span class="t-body">${escapeHtml(text)}</span>`;
     const saved = d.internal_exists ? (d.internal_saved_at ? new Date(d.internal_saved_at * 1000).toLocaleString() : configText('savedTimeUnknown')) : configText('noBackup');
     const backup = !d.internal_exists ? configText('noBackup') : !d.internal_valid ? configText('backupUnreadable') :
         !d.comparison_known ? configText('comparisonUnknown') : configText(d.backup_matches ? 'backupCurrent' : 'backupBehind');
     const icons = {backup: 'ri-save-line', restore_internal: 'ri-download-line', check: 'ri-refresh-line', disable: 'ri-stop-circle-line', enable: 'ri-play-line'};
-    const button = (operation, label, disabled = false) => `<button type="button" class="btn sm" data-config-operation="${operation}"${disabled || (maintenanceLocked && operation!=='check') ? ' disabled' : ''}>${icons[operation] ? `<svg class="i" aria-hidden="true"><use href="#${icons[operation]}"/></svg>` : ''}${configText(label)}</button>`;
+    const button = (operation, label, disabled = false) => `<button type="button" class="btn sm" data-config-operation="${operation}"${disabled || (maintenanceLocked && !readOnlyConfigOperations.has(operation)) ? ' disabled' : ''}>${icons[operation] ? `<svg class="i" aria-hidden="true"><use href="#${icons[operation]}"/></svg>` : ''}${configText(label)}</button>`;
     const operationRow = (title, note, operation, label, disabled = false) =>
         `<div class="config-operation"><div><h3>${configText(title)}</h3><p class="t-note">${configText(note)}</p></div>${button(operation, label, disabled)}</div>`;
     modal.querySelector('#automation-config-body').innerHTML =
@@ -211,6 +253,7 @@ function renderAutomationConfig(modal, d) {
         (d.sd_available===false ? `<p class="t-note config-source-note" role="status">${configText('resourcesUnavailable')}</p>` : '') +
         `</section><section class="config-section"><h3 class="gt">${configText('operationsGroup')}</h3>` + grp(
             operationRow('cardStatus', 'checkCardNote', 'check', 'checkCard') +
+            operationRow('dependencies', 'dependencyScope', 'dependencies', 'checkDependencies', !d.active_version) +
             operationRow('automationState', d.paused ? 'enableNote' : 'disableNote', d.paused ? 'enable' : 'disable', d.paused ? 'enable' : 'disable', !d.loaded)) +
         `</section><div id="automation-config-result" class="t-note" role="status"></div>`;
     modal.querySelectorAll('[data-config-operation]').forEach(button => button.onclick = () => automationConfigOperation(button.dataset.configOperation, modal));
@@ -227,7 +270,7 @@ function configurationChanges(diff) {
     return rows.length ? `<div style="max-height:240px;overflow:auto">${rows.join('')}</div>` : `<p>${configText('noDifference')}</p>`;
 }
 async function automationConfigOperation(operation, modal = document.getElementById('automation-config-modal')) {
-    if (!modal || modal.dataset.busy === 'true') return;
+    if (!modal || modal.dataset.busy === 'true' || (maintenanceLocked && !readOnlyConfigOperations.has(operation))) return;
     const pageCurrent=capturePageValidity(),status=automationConfigStatus;
     const current=()=>pageCurrent()&&modal.isConnected&&modal.dataset.configurationClosed!=='true';
     modal.querySelector('.sf button').disabled=true;
@@ -236,6 +279,11 @@ async function automationConfigOperation(operation, modal = document.getElementB
     box.textContent = t('toast.processing');
     try {
         let result;
+        if (operation === 'dependencies') {
+            const report = await checkAutomationDependencies(status.active_version, current);
+            if (current()) box.innerHTML = report;
+            return;
+        }
         if (operation === 'check') result = await api.call('automation.config.refresh', {}, 'POST');
         else if (operation === 'backup') result = await api.call('automation.config.backup', {active_version: status.active_version}, 'POST');
         else if (operation === 'enable' || operation === 'disable') result = await api.call('automation.config.enable', {enabled: operation === 'enable', active_version: status.active_version}, 'POST');
@@ -250,16 +298,16 @@ async function automationConfigOperation(operation, modal = document.getElementB
             if (typeof router !== 'undefined') router.navigation?.onDispose(() => dialog?.querySelector('[data-r="0"]')?.click());
             const accepted = await confirmation; dialog = null;
             modal.classList.remove('hidden');
-            if (!accepted || !current() || !modal.isConnected) return;
+            if (!accepted || !current() || !modal.isConnected || maintenanceLocked) return;
             result = await api.call('automation.config.apply', {operation, active_version: preview.active_version, target_version: preview.target_version}, 'POST');
         }
         if (!current() || !modal.isConnected) return;
         await configurationResult(result);
-        if (result.code !== 0) {box.innerHTML = failureNote({result, write: operation !== 'check'});return;}
+        if (result.code !== 0) {box.innerHTML = failureNote({result, write: !readOnlyConfigOperations.has(operation)});return;}
         renderAutomationConfig(modal, result.data);
         if (operation !== 'check') showToast(configText(operation === 'backup' ? 'backupSaved' : 'operationDone'), 'success');
 
-    } catch (error) {if (current() && modal.isConnected) box.innerHTML = failureNote({error, write: operation !== 'check'});}
+    } catch (error) {if (current() && modal.isConnected) box.innerHTML = failureNote({error, write: !readOnlyConfigOperations.has(operation)});}
     finally {
         modal.dataset.busy = 'false';
         if (current() && automationConfigStatus) {
@@ -271,6 +319,43 @@ async function automationConfigOperation(operation, modal = document.getElementB
         }
     }
 }
+// Read one list at a time to bound device memory. A mixed snapshot cannot prove a reference is missing.
+async function checkAutomationDependencies(version, current) {
+    const lists = {};
+    for (const endpoint of ['ssh.hosts', 'ssh.commands', 'automation.actions', 'automation.sources', 'automation.rules']) {
+        if (!current()) return '';
+        const kind = endpoint.split('.')[1];
+        const name = endpoint + '.list';
+        const data = requireApiSuccess(await api.call(name, {}, 'GET'), name).data;
+        if (!version || data?.active_version !== version) return configText('dependencyChanged');
+        const items = data[kind === 'actions' ? 'templates' : kind];
+        if (!Array.isArray(items) || data.invalid_items || items.some(item => !item?.id || item.invalid) ||
+            (data.total ?? data.count ?? items.length) !== items.length) return configText('dependencyIncomplete');
+        lists[kind] = new Map(items.map(item => [item.id, item]));
+    }
+    const problems = new Set();
+    function inspect(owner, kind, id) {
+        const target = lists[kind].get(id);
+        if (!target || target.enabled === false) {
+            const label = owner.name || owner.label || owner.id;
+            const reason = target ? shortcutText('off') : runtimeText('referenceUnresolved');
+            problems.add(label + ' → ' + configText('kind_' + kind) + ' · ' + reason);
+        }
+        return target;
+    }
+    function inspectStep(owner, step) {
+        const a = step.template_id ? inspect(owner, 'actions', step.template_id) : step;
+        if (a?.type === 'ssh_cmd_ref') inspect(owner, 'commands', a.cmd_id || a.ssh_ref?.cmd_id);
+        if (a?.type === 'ssh' || a?.type === 'ssh_cmd') inspect(owner, 'hosts', a.host_ref || a.ssh?.host_ref);
+    }
+    for (const rule of lists.rules.values()) for (const step of rule.actions || []) inspectStep(rule, step);
+    for (const template of lists.actions.values()) inspectStep(template, template);
+    for (const command of lists.commands.values()) inspect(command, 'hosts', command.host_id);
+    for (const source of lists.sources.values()) if (source.ssh_host_id) inspect(source, 'hosts', source.ssh_host_id);
+    if (!problems.size) return configText('dependenciesOk');
+    return '<ul>' + [...problems].map(issue => '<li>' + escapeHtml(issue) + '</li>').join('') + '</ul>';
+}
+
 const configurationDeletesInFlight = new Set();
 function configurationImpact(impact) {
     const sections = [];
@@ -281,6 +366,7 @@ function configurationImpact(impact) {
     return sections.length ? `<div style="max-height:220px;overflow:auto">${sections.join('')}</div>` : `<p>${configText('noReferences')}</p>`;
 }
 async function deleteConfiguration(kind, id, name = id, view = configurationList(kind)) {
+    if (maintenanceLocked && ['commands','rules','sources','actions','variables'].includes(kind)) return;
     const key = kind + ':' + id;
     if (configurationDeletesInFlight.has(key)) return;
     const version = view?.version;
@@ -293,7 +379,7 @@ async function deleteConfiguration(kind, id, name = id, view = configurationList
         `<section class="delete-impact"><h3>${configText('referenceCheck')}</h3><div id="configuration-delete-impact">${t('common.loading')}</div><div id="configuration-delete-options"></div></section>` +
         `<p class="t-note delete-service-note"><svg class="i" aria-hidden="true"><use href="#ri-information-line"/></svg><span>${configText('deleteDoesNotStop')}</span></p>` +
         `<div id="configuration-delete-result" class="t-note" role="status"></div>`,
-        `<button type="button" class="btn lg" data-delete-cancel>${t('common.cancel')}</button><button type="button" class="btn lg primary bad" data-delete-submit disabled>${t('common.delete')}</button>`);
+        `<button type="button" class="btn lg" data-delete-cancel>${t('common.cancel')}</button><button type="button" class="btn lg primary bad" data-delete-submit disabled>${t('common.delete')}</button>`, "this.closest('.sheet').querySelector('[data-delete-cancel]').click()");
     document.body.appendChild(modal);
     const pageCurrent = capturePageValidity();
     const op = {rules: 'rule.delete', actions: 'action.delete', commands: 'command.delete', sources: 'source.delete', hosts: 'host.remove', variables: 'variable.delete'}[kind];
@@ -331,7 +417,7 @@ async function deleteConfiguration(kind, id, name = id, view = configurationList
         modal.querySelectorAll('[data-delete-mode]').forEach(button => button.disabled = busy);
         const submit = modal.querySelector('[data-delete-submit]');
         submit.textContent = configText(force ? 'forceDelete' : 'normalDelete');
-        submit.disabled = busy || stale || (!force && !ready);
+        submit.disabled = maintenanceLocked || busy || stale || (!force && !ready);
         const recheck = modal.querySelector('[data-delete-recheck]');
         if (recheck) recheck.disabled = busy;
     };
@@ -363,7 +449,7 @@ async function deleteConfiguration(kind, id, name = id, view = configurationList
     };
     modal.querySelectorAll('[data-delete-mode]').forEach(button => button.onclick = () => {if (!busy) {force = button.dataset.deleteMode === 'force';render();button.focus();}});
     modal.querySelector('[data-delete-submit]').onclick = async () => {
-        if (busy || stale || (!force && !ready)) return;
+        if (maintenanceLocked || busy || stale || (!force && !ready)) return;
         const pause = modal.querySelector('#configuration-delete-pause');
         if (force && (pauseRequired || impact?.requires_pause) && !pause?.checked) {fieldError('configuration-delete-pause', configText('confirmPause'));return;}
         const replacement = modal.querySelector('#configuration-delete-replacement')?.value;
@@ -416,15 +502,16 @@ function configurationDeleteSummary(name, impact) {
 function fillCommandHost(hostId) {
     const select = document.getElementById('cmd-host-id');
     select.innerHTML = `<option value="">${t('ui.alertSelectSshHost')}</option>` + (window._cmdHostsList || []).map(host =>
-        `<option value="${escapeHtml(host.id)}">${escapeHtml(host.id)} · ${escapeHtml(host.host)}</option>`).join('');
+        `<option value="${escapeHtml(host.id)}">${escapeHtml(automationHostName(host.id,host.host))} · ${escapeHtml(host.host)}</option>`).join('');
     select.value = hostId === '__orphan__' ? '' : hostId || '';
 }
 async function showUserVariables() {
     document.getElementById('user-variables-modal')?.remove();
     const modal = document.createElement('div');modal.id = 'user-variables-modal';modal.className = 'modal show';
     modal.innerHTML = sheet(660, configText('userVariables'), `<p class="t-note">${configText('userVariablesHint')}</p><div class="grp" id="user-variables-body" style="margin-top:20px">${t('common.loading')}</div>`,
-        `<button type="button" class="btn lg primary" onclick="document.getElementById('user-variables-modal').remove()">${t('common.close')}</button>`);
+        `<button type="button" class="btn lg primary" onclick="document.getElementById('user-variables-modal').remove()">${t('common.close')}</button>`, "this.closest('.modal').remove()");
     document.body.appendChild(modal);router.navigation?.onDispose(() => modal.remove());
+    modal.querySelector('.xbtn').focus();
     await refreshUserVariables();
 }
 async function refreshUserVariables() {
@@ -606,9 +693,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 100);
     });
     router.register('/terminal', loadTerminalPage);
-    router.register('/commands', loadCommandsPage);
     router.register('/security', loadSecurityPage);
-    router.register('/automation', loadAutomationPage);
+    router.register('/automation', () => new URLSearchParams(location.hash.split('?')[1]).get('view') === 'commands' ? loadCommandsPage() : loadAutomationPage());
 
     // 语言切换时重新渲染当前页，使主内容使用新语言；下一帧恢复右上角登录态（避免 translateDOM 覆盖 #user-name）
     window.addEventListener('languageChanged', (event) => {
@@ -7367,7 +7453,6 @@ async function refreshQuickActions(initial = false) {
             const allRules = result.data.rules;
             recordConfigurationList('quick-rules', result.data, allRules);
             const manualRules = allRules.filter(r => r.show_on_dashboard === true);
-            
             // 按 localStorage 保存的顺序排列快捷操作
             let savedOrder = [];
             try {
@@ -7392,19 +7477,20 @@ async function refreshQuickActions(initial = false) {
             if (manualRules.length > 0) {
                 const cardsHtml = [];
                 for (const rule of manualRules) {
+                    const enabled = rule.enabled !== false;
                     const cardOnClick = configurationHandler('triggerQuickAction', rule.id);
                     const cleanName = (rule.name || rule.id).replace(/^[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1F1E0}-\u{1F1FF}\u200D]+\s*/gu, '').trim();
                     cardsHtml.push(`
                         <div class="quick-action-card"
                              id="quick-action-${escapeHtml(rule.id)}"
                              data-rule-id="${escapeHtml(rule.id)}"
-                             data-allowed="${rule.enabled && rule.allow_manual_trigger && !rule.reference_unresolved && rule.runtime_active !== false}"
-                             data-block="${!rule.enabled ? 'rule_disabled' : !rule.allow_manual_trigger ? 'manual_not_allowed' : rule.reference_unresolved ? 'reference_unresolved' : rule.runtime_active === false ? 'rule_not_active' : ''}"
+                             data-allowed="${enabled && rule.allow_manual_trigger && !rule.reference_unresolved && rule.runtime_active !== false}"
+                             data-block="${!enabled ? 'rule_disabled' : !rule.allow_manual_trigger ? 'manual_not_allowed' : rule.reference_unresolved ? 'reference_unresolved' : rule.runtime_active === false ? 'rule_not_active' : ''}"
                              aria-disabled="${rule.runtime_active === false}"
                              onclick="${cardOnClick}" 
                              title="${escapeHtml(cleanName)}">
-                            <div class="quick-action-head"><div class="quick-action-name">${escapeHtml(cleanName)}</div>${rule.ssh_commands?.length ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify(rule.ssh_commands))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : ''}</div>
-                            <div class="quick-action-foot"><small>${runtimeText(!rule.enabled ? 'disabled' : rule.manual_trigger ? 'manual' : 'automatic')}${rule.reference_unresolved ? ' · ' + runtimeText('referenceUnresolved') : ''}</small></div>
+                            <div class="quick-action-head">${ruleBadge(rule)}<div class="quick-action-name">${escapeHtml(cleanName)}</div>${rule.ssh_commands?.length ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify(rule.ssh_commands))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : ''}</div>
+                            <div class="quick-action-foot"><small>${runtimeText(!enabled ? 'disabled' : rule.manual_trigger ? 'manual' : 'automatic')}${rule.reference_unresolved ? ' · ' + runtimeText('referenceUnresolved') : ''}</small></div>
                             <p class="t-note" data-rule-start-status="${escapeHtml(rule.id)}" aria-live="polite" style="margin:12px 0;line-height:1.5" ${rule.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(rule.automatic_start))}</p>
                             <div class="acts quick-action-controls" onclick="event.stopPropagation()">
                                 ${rule.ssh_commands?.length ? `<span class="btn-group sm" title="">
@@ -7417,6 +7503,7 @@ async function refreshQuickActions(initial = false) {
                     `);
                 }
                 container.innerHTML = cardsHtml.join('');
+                loadRuleBadges(container);
                 renderServiceLamps();
                 const states = refreshServiceStates();
                 startServiceStatusRefresh();
@@ -7574,7 +7661,7 @@ async function showServiceRuns(filter = null) {
     document.getElementById('service-runs-modal')?.remove();
     const modal = document.createElement('div');modal.id = 'service-runs-modal';modal.className = 'modal show';
     modal.innerHTML = sheet(680, serviceRunText('title'), `<div id="service-runs-body" aria-live="polite">${t('common.loading')}</div>`,
-        `<button type="button" class="btn lg" data-service-close>${t('common.close')}</button><button type="button" class="btn lg primary" data-service-refresh>${t('common.refresh')}</button>`);
+        `<button type="button" class="btn lg" data-service-close>${t('common.close')}</button><button type="button" class="btn lg primary" data-service-refresh>${t('common.refresh')}</button>`, "this.closest('.modal').remove()");
     document.body.appendChild(modal);
     modal.querySelector('#service-runs-body')._filter=filter;
     modal.onclick = e => { if (e.target === modal) modal.remove(); };
@@ -7603,6 +7690,15 @@ function refreshServiceStates() {
             const result = requireApiSuccess(await api.call('automation.services.list',{}, 'GET'),'automation.services.list');
             if (!read.current() || serviceStatusRead !== read) return;
             if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
+            if (document.querySelector('.page-commands')) {
+                updateAutomationLock();
+                document.querySelectorAll('.command-card').forEach(card => {
+                    const cmd = sshCommands[selectedHostId]?.[card.dataset.cmdIdx];
+                    card.querySelectorAll('[onclick^="editCommand"],[onclick^="deleteCommand"]').forEach(b => b.disabled = maintenanceLocked);
+                    const run = card.querySelector('.btn-exec');
+                    if (run) run.disabled = maintenanceLocked || !cmd || cmd.orphan || cmd.enabled === false;
+                });
+            }
             const records = new Map();
             for (const run of result.data.items || []) {
                 if (versions.get(run.run_id) !== serviceStateVersions.get(run.run_id)) {
@@ -7679,7 +7775,7 @@ async function showServiceRunLog(runId, follow = false) {
     const parent = document.getElementById('service-runs-modal');parent?.classList.add('hidden');
     const modal = document.createElement('div');modal.id='service-run-log-modal';modal.className='modal show';
     modal.innerHTML = sheet(720,escapeHtml(run.name || run.command_id),`<p class="t-note runs-intro">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${escapeHtml(run.port ?? '')} · ${serviceRunText('logHint')}</p><pre class="term" data-run-log style="height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre><div data-run-log-error class="t-note" role="status" style="margin-top:8px"></div>`,
-        `<button type="button" class="btn lg" data-log-close>${t('common.close')}</button><button type="button" class="btn lg" data-log-refresh>${t('common.refresh')}</button><button type="button" class="btn lg primary" data-log-follow>${serviceRunText('follow')}</button>`);
+        `<button type="button" class="btn lg" data-log-close>${t('common.close')}</button><button type="button" class="btn lg" data-log-refresh>${t('common.refresh')}</button><button type="button" class="btn lg primary" data-log-follow>${serviceRunText('follow')}</button>`, "this.closest('.sheet').querySelector('[data-log-close]').click()");
     document.body.appendChild(modal);
     let timer=null, fetching=false, scrollToEndRequested=false;
     const current = () => modal.isConnected && document.getElementById(modal.id)===modal;
@@ -10013,13 +10109,14 @@ function fieldError(id, message) {
     clearFieldErrors();
     const el = typeof id === 'string' ? document.getElementById(id) : id;
     if (!el) { showToast(message, 'error'); return; }
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) if (parent.tagName === 'DETAILS') parent.open = true;
     const msg = document.createElement('small');
     msg.className = 'form-error fe-msg lg-err-pill';
     msg.setAttribute('role', 'alert');
     msg.textContent = message;
     const stackCtl = el.closest('.row.stack')?.querySelector('.stack-ctl');
     const rl = el.closest('.row')?.querySelector('.rl');
-    const fl = el.closest('.fl');
+    const fl = el.closest('.fl, .sc-field');
     if (stackCtl) { stackCtl.after(msg); }
     else if (rl) { rl.appendChild(msg); }
     else if (fl) { fl.appendChild(msg); }
@@ -12940,17 +13037,9 @@ async function deleteFile(path) {
 //                         指令页面
 // =========================================================================
 
-// SSH 指令存储（ESP32 后端持久化，不再使用 localStorage）
-let sshCommands = {};
+// Saved commands are grouped by their stable host reference, never by a display label.
+let sshCommands = Object.create(null);
 
-/**
- * 从 ESP32 后端加载 SSH 指令
- * 所有指令都保存在 NVS 中，不同浏览器看到相同数据
- * 
- * 指令 ID 格式：
- * - 新格式（语义化）: 基于名称生成，如 "Start_Jetson_Inference", "Check_GPU_Status"
- * - 旧格式（兼容）: "cmd_xxxxxxxx" (随机 hex)
- */
 async function loadSshCommands() {
     const pageCurrent = configurationRead('commands');
     try {
@@ -12959,120 +13048,31 @@ async function loadSshCommands() {
         if (result && result.data && result.data.commands) {
             if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
             recordConfigurationList('commands', result.data, result.data.commands);
-            // 按 host_id 组织
-            sshCommands = {};
-            // 收集孤儿命令（单独分组）
-            const orphanCommands = [];
-            
+            sshCommands = Object.create(null);
             for (const cmd of result.data.commands) {
-                // 如果是孤儿命令，单独收集
-                if (cmd.orphan) {
-                    orphanCommands.push({
-                        id: cmd.id,
-                        runtimeInstance: cmd.runtime_instance || '',
-                        name: cmd.name,
-                        command: cmd.command,
-                        desc: cmd.desc || '',
-                        icon: cmd.icon || 'ri-rocket-line',
-                        nohup: cmd.nohup || false,
-                        expectPattern: cmd.expectPattern || '',
-                        failPattern: cmd.failPattern || '',
-                        extractPattern: cmd.extractPattern || '',
-                        varName: cmd.varName || '',
-                        timeout: cmd.timeout || 30,
-                        stopOnMatch: cmd.stopOnMatch || false,
-                        serviceMode: cmd.serviceMode || false,
-                        readyPattern: cmd.readyPattern || '',
-                        serviceFailPattern: cmd.serviceFailPattern || '',
-                        readyTimeout: cmd.readyTimeout || 120,
-                        readyInterval: cmd.readyInterval || 5000,
-                        enabled: cmd.enabled !== false,
-                        orphan: true,
-                        originalHostId: cmd.host_id  // 保留原始 host_id 用于显示
-                    });
-                    continue;
-                }
-                
-                if (!sshCommands[cmd.host_id]) {
-                    sshCommands[cmd.host_id] = [];
-                }
-                // 字段名与后端 API 返回一致 (camelCase)
-                sshCommands[cmd.host_id].push({
-                    id: cmd.id,
-                    runtimeInstance: cmd.runtime_instance || '',
-                    name: cmd.name,
-                    command: cmd.command,
-                    desc: cmd.desc || '',
-                    icon: cmd.icon || 'ri-rocket-line',
-                    nohup: cmd.nohup || false,
-                    expectPattern: cmd.expectPattern || '',
-                    failPattern: cmd.failPattern || '',
-                    extractPattern: cmd.extractPattern || '',
-                    varName: cmd.varName || '',
-                    timeout: cmd.timeout || 30,
-                    stopOnMatch: cmd.stopOnMatch || false,
-                    // 服务模式字段
-                    serviceMode: cmd.serviceMode || false,
-                    readyPattern: cmd.readyPattern || '',
-                    serviceFailPattern: cmd.serviceFailPattern || '',
-                    readyTimeout: cmd.readyTimeout || 120,
-                    readyInterval: cmd.readyInterval || 5000,
-                    enabled: cmd.enabled !== false,
-                    orphan: false
+                const group = cmd.orphan ? '__orphan__' : cmd.host_id;
+                (sshCommands[group] ||= []).push({
+                    ...cmd, originalHostId:cmd.host_id, runtimeInstance:cmd.runtime_instance || '',
+                    enabled:cmd.enabled !== false,
+                    expectPattern:cmd.expect_pattern ?? cmd.expectPattern,
+                    failPattern:cmd.fail_pattern ?? cmd.failPattern,
+                    extractPattern:cmd.extract_pattern ?? cmd.extractPattern,
+                    varName:cmd.var_name ?? cmd.varName, timeout:cmd.timeout_sec ?? cmd.timeout ?? 30,
+                    stopOnMatch:cmd.stop_on_match ?? cmd.stopOnMatch,
+                    serviceMode:cmd.service_mode ?? cmd.serviceMode,
+                    readyPattern:cmd.ready_pattern ?? cmd.readyPattern,
+                    serviceFailPattern:cmd.service_fail_pattern ?? cmd.serviceFailPattern,
+                    readyTimeout:cmd.ready_timeout_sec ?? cmd.readyTimeout,
+                    readyInterval:cmd.ready_check_interval_ms ?? cmd.readyInterval
                 });
             }
-            
-            // 如果有孤儿命令，创建特殊分组
-            if (orphanCommands.length > 0) {
-                sshCommands['__orphan__'] = orphanCommands;
-            }
-        }
+        } else throw new ApiOperationError(result, 'ssh.commands.list');
     } catch (e) {
         if (!pageCurrent()) return;
-        console.error('Failed to load SSH commands from backend:', e);
-        sshCommands = {};
+        sshCommands = Object.create(null);
+        automationLists.delete('commands');
+        reportFailure({error:e,endpoint:'ssh.commands.list',write:false});
     }
-}
-
-/**
- * 保存单个 SSH 指令到后端
- * @param {string} hostId - 主机 ID
- * @param {object} cmdData - 指令数据
- * @param {string|null} existingId - 已有指令 ID（编辑时传入，如 "AGX_Power_On"）
- * @returns {Promise<string>} 返回指令 ID（新建时基于名称生成，如 "Start_Service"）
- */
-async function saveSshCommandToBackend(hostId, cmdData, cmdId) {
-    /* ID 是必填参数，由前端输入 */
-    const params = {
-        id: cmdId,  // 必填
-        host_id: hostId,
-        name: cmdData.name,
-        command: cmdData.command,
-        ...(cmdData.desc && { desc: cmdData.desc }),
-        ...(cmdData.icon && { icon: cmdData.icon }),
-        enabled: cmdData.enabled,
-        nohup: !!cmdData.nohup,  // 始终发送，确保能取消勾选
-        ...(cmdData.expectPattern && { expectPattern: cmdData.expectPattern }),
-        ...(cmdData.failPattern && { failPattern: cmdData.failPattern }),
-        ...(cmdData.extractPattern && { extractPattern: cmdData.extractPattern }),
-        ...(cmdData.varName && { varName: cmdData.varName }),
-        ...(cmdData.timeout && { timeout: cmdData.timeout }),
-        ...(cmdData.stopOnMatch !== undefined && { stopOnMatch: cmdData.stopOnMatch }),
-        // 服务模式字段（仅在 nohup 时有效）
-        serviceMode: !!cmdData.serviceMode,
-        ...(cmdData.readyPattern && { readyPattern: cmdData.readyPattern }),
-        ...(cmdData.serviceFailPattern && { serviceFailPattern: cmdData.serviceFailPattern }),
-        ...(cmdData.readyTimeout && { readyTimeout: cmdData.readyTimeout }),
-        ...(cmdData.readyInterval && { readyInterval: cmdData.readyInterval })
-    };
-    
-    const endpoint = document.getElementById('command-modal')._configuration.editing ? 'ssh.commands.update' : 'ssh.commands.add';
-    const result = await configurationEditorSave('command-modal', endpoint, params);
-    if (!result) return null;
-    if (result && result.code === 0 && result.data && result.data.id) {
-        return result.data.id;
-    }
-    throw new ApiOperationError(result, endpoint);
 }
 
 function renderQuickActionNotice(container, state, reason) {
@@ -13094,7 +13094,7 @@ function commandEmptyState(title, description, icon = 'ri-file-list-line') {
         <div class="command-empty-icon"><svg class="i" aria-hidden="true"><use href="#${icon}"/></svg></div>
         <h2 class="command-empty-title">${title}</h2>
         <p class="command-empty-description">${description}</p>
-        <button type="button" class="btn command-empty-action" ${maintenanceLocked ? "disabled" : ""} onclick="showAddCommandModal()"><svg class="i" aria-hidden="true"><use href="#ri-add-line"/></svg>${t('ssh.createFirstCommand')}</button>
+        <button type="button" data-auto-write class="btn command-empty-action" ${maintenanceLocked ? "disabled" : ""} onclick="showAddCommandModal()"><svg class="i" aria-hidden="true"><use href="#ri-add-line"/></svg>${t('ssh.createFirstCommand')}</button>
     </div>`;
 }
 function commandSelectionEmptyState() {
@@ -13117,26 +13117,13 @@ async function loadCommandsPage() {
     const content = document.getElementById('page-content');
     content.innerHTML = `
         <div class="page page-commands">
-            <!-- 主机选择 -->
-            <div class="sec-h">
-                <span class="t-section sec-t" data-i18n="ssh.selectHost">${t('ssh.selectHost')}</span>
-                <div class="acts">
-                    <span class="btn-group sm">
-                        <button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button>
-                    </span>
-                    <button class="btn sm" ${maintenanceLocked ? "disabled" : ""} onclick="showAddCommandModal()"><svg class="i"><use href="#ri-add-line"/></svg><span data-i18n="ssh.newCommand">${t('ssh.newCommand')}</span></button>
-                </div>
-            </div>
+            ${automationBar(true)}
             <div id="host-selector" class="host-selector">
                 <div class="t-note">${t('sshPage.loadingHosts')}</div>
             </div>
             
             <!-- 指令列表 -->
             <div>
-                <div class="sec-h">
-                    <span class="t-section sec-t">${t('ssh.commandList')}</span>
-                    <div class="acts"></div>
-                </div>
                 <div id="commands-list">
                     ${commandSelectionEmptyState()}
                 </div>
@@ -13180,19 +13167,18 @@ async function loadCommandsPage() {
         </div>
         
         <!-- 新建/编辑指令模态框 -->
-        <div id="command-modal" class="modal hidden"><form id="command-form" class="sheet m-float" style="width:660px" onsubmit="return false;">
-            <div class="sh"><span class="st" id="command-modal-title">${t('ssh.newCommand')}</span></div>
+        <div id="command-modal" class="modal hidden"><form id="command-form" class="sheet m-float" style="width:880px" onsubmit="return false;">
+            <div class="sh"><span class="st" id="command-modal-title">${t('ssh.newCommand')}</span><button type="button" class="btn sm icon round xbtn" onclick="closeCommandModal()" aria-label="${t('common.close')}"><svg class="i"><use href="#ri-close-line"/></svg></button></div>
             <div class="sb">
+                <div class="sc-editor sc-command"><section>${gt(shortcutText('content'))}
                 <div class="grp">
                     ${row(t('ssh.selectHost'), '<select class="field" id="cmd-host-id" style="width:220px"></select>')}
-                    ${row(t('common.enable'), swc('cmd-enabled', true))}
-                    <div class="row" id="cmd-id-group"><label class="rl" for="cmd-edit-id">${t('sshPage.cmdId')} *</label><div class="rc"><input type="text" class="field" id="cmd-edit-id" aria-describedby="cmd-id-error" style="width:220px" placeholder="${t('ssh.cmdIdPlaceholderShort')}" title="${escapeHtml(t('sshPage.cmdIdHint'))}" oninput="validateCommandId(this)" required></div></div>
+                    <input type="hidden" id="cmd-edit-id">
                     <div class="row"><label class="rl" for="cmd-name">${t('common.name')} *</label><div class="rc"><input type="text" class="field" id="cmd-name" style="width:220px" placeholder="${t('sshPage.cmdNamePlaceholder')}" required></div></div>
                     <div class="row"><label class="rl" for="cmd-desc">${t('common.description')}</label><div class="rc"><input type="text" class="field" id="cmd-desc" style="width:220px" placeholder="${t('sshPage.cmdDescPlaceholder')}" title="${escapeHtml(t('common.optional'))}"></div></div>
                 </div>
-                <span id="cmd-id-error" class="form-error" role="alert" style="display:none"></span>
-                <div class="fl" style="margin-top:14px"><label>${t('common.command')} *</label><textarea class="field mono" id="cmd-command" style="height:64px" placeholder="${t('sshPage.cmdCommandPlaceholder')}" title="${escapeHtml(t('sshPage.multiLineHint'))}" required></textarea></div>
-                ${gt(t('dataWidget.icon'))}
+                <div class="fl" style="margin-top:14px"><label>${t('common.command')} *</label><textarea class="field mono" id="cmd-command" style="height:140px" placeholder="${t('sshPage.cmdCommandPlaceholder')}" title="${escapeHtml(t('sshPage.multiLineHint'))}" required></textarea></div>
+                <details class="sc-extra"><summary>${t('dataWidget.icon')}</summary>
                 <div style="display:flex;justify-content:center;margin-bottom:10px"><div class="seg icon-type-tabs"><button type="button" class="on" data-type="emoji" onclick="switchCmdIconType('emoji')">${t('automation.iconTab')}</button><button type="button" data-type="image" onclick="switchCmdIconType('image')">${t('automation.imageTab')}</button></div></div>
                 <div id="icon-emoji-picker" style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px">
                     ${['ri-rocket-line', 'ri-refresh-line', 'ri-thunderstorms-line', 'ri-tools-line', 'ri-bar-chart-line', 'ri-search-line', 'ri-save-line', 'ri-delete-bin-line', 'ri-stop-line', 'ri-play-line', 'ri-box-3-line', 'ri-settings-line'].map(icon =>
@@ -13209,8 +13195,11 @@ async function loadCommandsPage() {
                 </div>
                 <input type="hidden" id="cmd-icon" value="ri-rocket-line">
                 <input type="hidden" id="cmd-icon-type" value="emoji">
+                </details><div id="cmd-id-group"></div>
+                </section><section>
                 ${gt(t('ssh.runMode'))}
                 ${grp(
+                    row(t('common.enable'), swc('cmd-enabled', true)) +
                     row(t('ssh.nohupShort'), swc('cmd-nohup', false, 'onchange="updateNohupState()"'), '', t('ssh.nohupHint')) +
                     `<div class="row hidden" id="cmd-service-mode-options"><div class="rl" title="${escapeHtml(t('ssh.serviceModeHint'))}">${t('ssh.serviceMode')}<small>${t('ssh.serviceModeNote')}</small></div><div class="rc">${swc('cmd-service-mode', false, 'onchange="updateServiceModeState()"')}</div></div>`)}
                 <div class="gw hidden" id="cmd-service-mode-fields">
@@ -13218,10 +13207,10 @@ async function loadCommandsPage() {
                     ${grp(
                         row(t('ssh.readyMatch'), inp('cmd-ready-pattern', 200, t('ssh.readyMatchPh'), 'mono'), '', t('ssh.readyPatternHint')) +
                         row(t('sshPage.failMatch'), inp('cmd-service-fail-pattern', 200, t('ssh.failMatchPh'), 'mono'), '', t('ssh.serviceFailPatternHint')) +
-                        row(t('ssh.readyTimeoutSec'), inp('cmd-ready-timeout', 80, '', '', 'type="number" value="120" min="10" max="600" step="10"'), '', t('ssh.readyTimeoutHint')) +
-                        row(t('ssh.pollIntervalMs'), inp('cmd-ready-interval', 80, '', '', 'type="number" value="5000" min="1000" max="30000" step="1000"'), '', t('ssh.readyIntervalHint')))}
+                        row(t('ssh.readyTimeoutSec'), inp('cmd-ready-timeout', 80, '', '', 'type="number" value="120" min="0" max="65535"'), '', t('ssh.readyTimeoutHint')) +
+                        row(t('ssh.pollIntervalMs'), inp('cmd-ready-interval', 80, '', '', 'type="number" value="5000" min="0" max="65535"'), '', t('ssh.readyIntervalHint')))}
                 </div>
-                ${gt(t('ssh.outputMatchTitle'))}
+                <details class="sc-extra advanced-options"><summary>${t('ssh.outputMatchTitle')}</summary>
                 ${grp(
                     `<div class="row" id="cmd-var-name-group"><div class="rl">${t('ssh.variableName')}</div><div class="rc">${inp('cmd-var-name', 200, t('ssh.cmdVarNamePlaceholder'), 'mono')}</div></div>` +
                     `<div class="rows" id="cmd-pattern-options">` +
@@ -13230,9 +13219,10 @@ async function loadCommandsPage() {
                         row(t('ssh.extractRegex'), inp('cmd-extract-pattern', 200, t('ssh.cmdExtractPatternPlaceholder'), 'mono'), '', t('ssh.extractPatternHint')) +
                         row(t('ssh.stopOnHit'), swc('cmd-stop-on-match', false, 'onchange="updateTimeoutState()"'), '', t('ssh.stopOnMatchHint')) +
                     `</div>` +
-                    `<div class="row" id="cmd-timeout-group"><div class="rl">${t('ssh.timeoutSec')}</div><div class="rc">${inp('cmd-timeout', 80, '', '', 'type="number" value="30" min="5" max="300" step="5"')}</div></div>`)}
+                    `<div class="row" id="cmd-timeout-group"><div class="rl">${t('ssh.timeoutSec')}</div><div class="rc">${inp('cmd-timeout', 80, '', '', 'type="number" value="30" min="0" max="65535"')}</div></div>`)}
                 <div class="t-note" id="cmd-var-name-hint" style="margin:6px 4px 0">${t('ssh.varNameHint')}</div>
                 <small id="cmd-timeout-hint" class="t-note"></small>
+                </details></section></div>
             </div>
             <div class="sf"><button type="button" class="btn lg" onclick="closeCommandModal()">${t('sshPage.cancelBtn')}</button><button type="submit" class="btn lg primary" onclick="saveCommand()">${t('sshPage.saveBtn')}</button></div>
         </form></div>
@@ -13244,7 +13234,7 @@ async function loadCommandsPage() {
         const sync=async()=>{
             await loadSshCommands();
             if (!pageCurrent()) return;
-            content.querySelectorAll('[onclick="showAddCommandModal()"]').forEach(b=>b.disabled=maintenanceLocked);
+            updateAutomationLock();
             refreshCommandsList();
             renderServiceLamps();
         };
@@ -13254,6 +13244,7 @@ async function loadCommandsPage() {
     // 加载主机列表
     await loadHostSelector();
     if (!pageCurrent()) return;
+    updateAutomationLock();
     restoreExecResult();
     
 
@@ -13262,8 +13253,19 @@ async function loadCommandsPage() {
 // 当前选中的主机
 let selectedHostId = null;
 
+function automationHostName(id, host = '') {
+    const key = String(id).toLowerCase();
+    const address = host || key.split('@')[1]?.split(':')[0];
+    if (address === '10.10.99.98') return computerDisplayName('agx');
+    if (address === '10.10.99.99') return computerDisplayName('lpmu');
+    if (['jetson','agx','agx0'].includes(key)) return computerDisplayName('agx');
+    if (['lpmu','lpmu0','n305'].includes(key)) return computerDisplayName('lpmu');
+    return id;
+}
+
 async function loadHostSelector() {
     const pageCurrent = configurationRead('command-hosts');
+    window._cmdHostsList = [];
     const container = document.getElementById('host-selector');
     
     try {
@@ -13278,7 +13280,8 @@ async function loadHostSelector() {
         
         window._cmdHostsList = hosts;
         const orphanCount = sshCommands['__orphan__']?.length || 0;
-        if (!hosts.some(host => host.id === selectedHostId) && !(selectedHostId === '__orphan__' && orphanCount)) selectedHostId = orphanCount ? '__orphan__' : null;
+        if (!hosts.some(host => host.id === selectedHostId) && !(selectedHostId === '__orphan__' && orphanCount)) selectedHostId = hosts[0]?.id ?? (orphanCount ? '__orphan__' : null);
+        updateAutomationLock();
         if (hosts.length === 0 && !orphanCount) {
             container.innerHTML = `
                 <div class="empty">
@@ -13286,36 +13289,27 @@ async function loadHostSelector() {
                     <p class="t-note">${t('sshPage.deployKeyAtSecurityHint')}</p>
                 </div>
             `;
+            document.getElementById('commands-list')?.replaceChildren();
             return;
         }
         
         
-        let html = hosts.map(h => `
-            <div class="tile host-card ${selectedHostId === h.id ? 'on' : ''}" style="width:280px" onclick="${configurationHandler('selectHost', h.id)}" data-host-id="${escapeHtml(h.id)}">
-                <svg class="i host-icon"><use href="#ri-server-line"/></svg>
-                <div>
-                    <div class="t-body" style="font-weight:600">${escapeHtml(h.id)}</div>
-                    <div class="t-note mono">${escapeHtml(h.username)}@${escapeHtml(h.host)}:${h.port}</div>
-                </div>
-            </div>
-        `).join('');
+        const groups = hosts.map(h => ({...h,title:automationHostName(h.id,h.host),detail:`${h.username}@${h.host}:${h.port}`}));
+        if (orphanCount) groups.push({id:'__orphan__',title:t('sshPage.orphanCommands'),detail:configText('chooseHostToRun')});
+        const countBadge = host => {
+            const count = sshCommands[host.id]?.length || 0;
+            const text = shortcutText(count === 1 ? 'commandCountOne' : 'commandCount', {count});
+            if (typeof host.online !== 'boolean') return `<span class="sc-host-count">${text}</span>`;
+            const title = shortcutText(host.online ? 'online' : 'offline');
+            return `<span class="sc-host-count state ${host.online ? 'ok' : 'bad'}" title="${title}">${text}</span>`;
+        };
+        container.innerHTML = groups.map(h => `<button type="button" class="host-card ${selectedHostId===h.id?'on':''}" aria-pressed="${selectedHostId===h.id}"
+            onclick="${configurationHandler('selectHost',h.id)}" data-host-id="${escapeHtml(h.id)}">
+            <span class="sc-badge"><svg class="i"><use href="#ri-${h.id==='__orphan__'?'alert':'server'}-line"/></svg></span>
+            <span class="sc-host"><strong>${escapeHtml(h.title)}</strong><small class="mono">${escapeHtml(h.detail)}</small></span>
+            ${countBadge(h)}
+        </button>`).join('');
         
-        // 如果有孤儿命令，添加特殊分组
-        if (orphanCount > 0) {
-            html += `
-            <div class="tile host-card orphan-card ${selectedHostId === '__orphan__' ? 'on' : ''}" onclick="selectHost('__orphan__')" data-host-id="__orphan__">
-                <span class="inline-icon" style="color:var(--warn)"><svg class="i"><use href="#ri-alert-line"/></svg></span>
-                <div>
-                    <div class="t-body" style="font-weight:600">${t('sshPage.orphanCommands')}</div>
-                    <div class="t-note" style="color:var(--warn)">${t('promptRepair.orphanCount', {count: orphanCount})}</div>
-                </div>
-            </div>
-            `;
-        }
-        
-        container.innerHTML = html;
-        
-        // 刷新指令列表（始终刷新以显示"创建第一个指令"按钮）
         refreshCommandsList();
         
     } catch (e) {
@@ -13328,8 +13322,10 @@ function selectHost(hostId) {
     selectedHostId = hostId;
     
     // 更新选中状态
+
     document.querySelectorAll('.host-card').forEach(card => {
         card.classList.toggle('on', card.dataset.hostId === hostId);
+        card.setAttribute('aria-pressed',String(card.dataset.hostId === hostId));
     });
     
     // 刷新指令列表
@@ -13380,6 +13376,7 @@ function refreshCommandsList() {
     const container = document.getElementById('commands-list');
     
     if (!selectedHostId) {
+        if (!window._cmdHostsList?.length) {container.replaceChildren();return;}
         container.innerHTML = commandSelectionEmptyState();
         return;
     }
@@ -13394,13 +13391,11 @@ function refreshCommandsList() {
     container.innerHTML = hostCommands.map((cmd, idx) => {
         const isOrphan = cmd.orphan === true;
         
-        // 模式匹配 / nohup 标签
-        const tag = (icon, title, cls = '') => `<span class="tag ${cls}" title="${title}"><svg class="i"><use href="#${icon}"/></svg></span>`;
-        let tagsHtml = cmd.enabled === false ? `<span class="tag">${t('common.disabled')}</span>` : '';
-        if (cmd.expectPattern) tagsHtml += tag('ri-check-line', t('promptRepair.expectedLabel') + ' ' + escapeHtml(cmd.expectPattern));
-        if (cmd.failPattern) tagsHtml += tag('ri-close-line', t('promptRepair.failureLabel') + ' ' + escapeHtml(cmd.failPattern));
-        if (cmd.extractPattern) tagsHtml += tag('ri-file-list-line', t('promptRepair.extractLabel') + ' ' + escapeHtml(cmd.extractPattern));
-        if (cmd.nohup && !cmd.serviceMode) tagsHtml += tag('ri-rocket-line', t('ssh.nohupTitle'));
+        const tags = [];
+        if (cmd.nohup) tags.push(shortcutText('backgroundCommand'));
+        else if (cmd.expectPattern || cmd.failPattern || cmd.extractPattern) tags.push(shortcutText('matchCheck'));
+        if (cmd.varName) tags.push(shortcutText('variablePrefix'));
+        const tagsHtml = tags.map(label => `<span class="tag">${escapeHtml(label)}</span>`).join('');
         const statusHtml = cmd.nohup && cmd.serviceMode ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify([cmd.id]))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : '';
         
         // 图标：RemixIcon 类名、图片路径或旧版 Emoji
@@ -13418,31 +13413,31 @@ function refreshCommandsList() {
         const serviceActions = cmd.nohup ? icoBtn('ri-server-line',serviceRunText('title'),'showServiceRuns()') : '';
         const varBtn = cmd.varName ? `<button class="btn icon sm cmd-variables" data-variable="${escapeHtml(cmd.varName)}" title="${escapeHtml(t('promptRepair.viewVariables', {name: cmd.varName}))}" aria-label="${escapeHtml(t('promptRepair.viewVariables', {name: cmd.varName}))}"><svg class="i"><use href="#ri-bar-chart-line"/></svg></button>` : '';
         const runTitle = isOrphan ? t('ssh.hostNotExistCannotExec') : cmd.enabled === false ? t('common.disabled') : t('common.run');
-        const runBtn = `<button class="btn icon sm btn-exec" onclick="executeCommand(${idx})" title="${runTitle}" aria-label="${runTitle}" ${maintenanceLocked || isOrphan || cmd.enabled === false ? 'disabled' : ''}><svg class="i"><use href="#ri-play-line"/></svg></button>`;
-        const execBtns = [runBtn, serviceActions, varBtn].filter(Boolean);
-        const execGroupHtml = execBtns.length > 1 ? `<span class="btn-group sm">${execBtns.join('')}</span>` : execBtns.join('');
-        const mgmtGroupHtml = `<span class="btn-group sm">${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`, "", maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg', maintenanceLocked)}</span>`;
+        const runBtn = `<button type="button" class="btn sm primary btn-exec" onclick="executeCommand(${idx})" title="${runTitle}" aria-label="${runTitle}" ${maintenanceLocked || isOrphan || cmd.enabled === false ? 'disabled' : ''}><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg><span>${t('common.run')}</span></button>`;
+        const tools = serviceActions + varBtn;
+        const toolGroup = tools ? `<span class="btn-group sm">${tools}</span>` : '';
+        const viewBtn = `<button type="button" class="btn icon sm command-toggle" aria-label="${t('ssh.showCommand')}" title="${t('ssh.showCommand')}" aria-expanded="false" aria-controls="command-code-${idx}"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg></button>`;
+        const mgmtGroupHtml = `<span class="btn-group sm">${viewBtn}${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`, "", maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg', maintenanceLocked)}</span>`;
         const cleanCmd = String(cmd.command || '').trim();
         
         return `
-        <div class="command-card ${isOrphan ? 'orphan-command' : ''}" data-cmd-idx="${idx}" data-has-service="${cmd.serviceMode || false}">
+        <div class="command-card ${cmd.enabled===false?'is-off':''} ${isOrphan ? 'orphan-command' : ''}" data-cmd-idx="${idx}" data-has-service="${cmd.serviceMode || false}">
             <div class="command-header">
                 <div class="command-heading">
                     <span class="command-icon">${iconHtml}</span>
                     <div class="cmd-name" title="${escapeHtml(cmd.name)}">${escapeHtml(cmd.name)}</div>
-                    ${cmd.id ? `<span class="command-id">${escapeHtml(cmd.id)}</span>` : ''}
                     ${tagsHtml ? `<span class="command-tags">${tagsHtml}</span>` : ''}
                 </div>
                 <div class="command-tools">
                     ${statusHtml}
-                    <div class="act">${execGroupHtml}${mgmtGroupHtml}</div>
+                    <div class="act">${toolGroup}${runBtn}${mgmtGroupHtml}</div>
                 </div>
             </div>
             <div class="command-sub">
+                ${cmd.enabled===false ? `<span class="t-note">${shortcutText('off')}</span>` : ''}
                 <div class="t-note" style="color:var(--warn)" data-command-image-note hidden>${escapeHtml(configText('imageUnavailable'))}</div>
                 ${isOrphan ? `<div class="t-note" style="color:var(--warn)">${escapeHtml(cmd.originalHostId ? t('promptRepair.orphanHost', {id: cmd.originalHostId}) : configText('chooseHostToRun'))}</div>` : ''}
                 ${cmd.desc ? `<div class="t-note">${escapeHtml(cmd.desc)}</div>` : ''}
-                <button type="button" class="command-toggle" aria-expanded="false" aria-controls="command-code-${idx}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span>${t('ssh.showCommand')}</span></button>
             </div>
             <div class="cmd-code-wrap" id="command-code-${idx}" aria-hidden="true" inert>
                 <div class="cmd-code-inner">
@@ -13457,7 +13452,9 @@ function refreshCommandsList() {
             const expanded = button.getAttribute('aria-expanded') === 'true';
             const next = !expanded;
             button.setAttribute('aria-expanded', String(next));
-            button.querySelector('span').textContent = t(next ? 'ssh.hideCommand' : 'ssh.showCommand');
+            button.title = t(next ? 'ssh.hideCommand' : 'ssh.showCommand');
+            button.setAttribute('aria-label', button.title);
+            button.querySelector('use').setAttribute('href', next ? '#ri-eye-off-line' : '#ri-eye-line');
             const wrap = document.getElementById(button.getAttribute('aria-controls'));
             if (wrap) {
                 wrap.classList.toggle('open', next);
@@ -13493,23 +13490,18 @@ function refreshCommandsList() {
 }
 
 function showAddCommandModal() {
-    if (!selectedHostId) {
+    if (maintenanceLocked) return;
+    if (!selectedHostId || !window._cmdHostsList?.length) {
         showToast((typeof t === 'function' ? t('ssh.selectHostFirst') : '请先选择一个主机'), 'warning');
         return;
     }
     
     document.getElementById('command-modal-title').textContent = (typeof t === 'function' ? t('ssh.newCommand') : '新建指令');
     
-    /* 新建模式：ID 可编辑 */
-    const idInput = document.getElementById('cmd-edit-id');
-    const idGroup = document.getElementById('cmd-id-group');
-    idInput.value = '';
-    idInput.readOnly = false;
-    idInput.style.backgroundColor = '';
-    idInput.style.cursor = '';
-    idInput.style.borderColor = '';
-    idGroup.classList.remove('edit-mode');
-    document.getElementById('cmd-id-error').style.display = 'none';
+    document.getElementById('cmd-edit-id').value = newAutomationId('cmd');
+    document.getElementById('cmd-id-group').replaceChildren();
+    document.getElementById('cmd-service-fail-pattern').value = '';
+    document.querySelectorAll('#command-modal details').forEach(d=>d.open=false);
     
     document.getElementById('cmd-name').value = '';
     document.getElementById('cmd-command').value = '';
@@ -13542,7 +13534,7 @@ function showAddCommandModal() {
     document.getElementById('cmd-ready-interval').value = 5000;
     
     // 折叠高级选项面板
-    const advDetails = document.querySelector('.advanced-options');
+    const advDetails = document.querySelector('#command-modal .advanced-options');
     if (advDetails) advDetails.open = false;
     
     // 重置图标选中状态
@@ -13550,9 +13542,10 @@ function showAddCommandModal() {
     document.querySelector('.icon-btn')?.classList.add('selected');
     
     document.getElementById('command-modal').classList.remove('hidden');
-    bindConfigurationEditor(document.getElementById('command-modal'), 'commands').editing = false;
+    bindConfigurationEditor(document.getElementById('command-modal'), 'commands');
     fillCommandHost(selectedHostId);
     document.getElementById('cmd-enabled').checked = true;
+    document.getElementById('cmd-name').focus({preventScroll:true});
     
     // 更新超时输入框状态
     updateTimeoutState();
@@ -13575,8 +13568,10 @@ function openSourceVarsSheet(title) {
     if (modal.classList.contains('hidden')) router.navigation.onDispose(closeSourceVariablesModal);
     modal.innerHTML = sheet(660, title,
         `<div class="card" id="source-variables-body" style="padding:0;background:var(--fill)"><div class="tr table-message" style="border-top:0;color:var(--ink-3)">${t('common.loading')}</div></div>`,
-        `<button class="btn lg primary" onclick="closeSourceVariablesModal()">${t('common.close')}</button>`);
+        `<button class="btn lg primary" onclick="closeSourceVariablesModal()">${t('common.close')}</button>`, 'closeSourceVariablesModal()');
+    document.body.appendChild(modal);
     modal.classList.remove('hidden');
+    modal.querySelector('.sf button').focus();
     return document.getElementById('source-variables-body');
 }
 
@@ -13627,7 +13622,7 @@ function updateTimeoutState() {
     const timeoutHint = document.getElementById('cmd-timeout-hint');
     
     /* 超时在以下情况有效：设定了成功/失败条件，或勾选了匹配后停止 */
-    const isTimeoutEffective = stopOnMatch || expectPattern || failPattern;
+    const isTimeoutEffective = !!(stopOnMatch || expectPattern || failPattern);
     
     if (timeoutGroup) {
         timeoutGroup.style.opacity = isTimeoutEffective ? '1' : '0.5';
@@ -13657,26 +13652,14 @@ function updateNohupState() {
     }
     
     document.getElementById('cmd-timeout-hint').hidden = nohup || !isEnglish();
-    // 如果启用 nohup，清空模式匹配选项
-    if (nohup) {
-        const fields = ['cmd-expect-pattern', 'cmd-fail-pattern', 'cmd-extract-pattern'];
-        fields.forEach(id => {
-            const el = document.getElementById(id);
-            if (el) el.value = '';
-        });
-        const stopMatch = document.getElementById('cmd-stop-on-match');
-        if (stopMatch) stopMatch.checked = false;
-    } else {
-        // 禁用 nohup 时，重置服务模式
-        const serviceMode = document.getElementById('cmd-service-mode');
-        if (serviceMode) serviceMode.checked = false;
-    }
+    document.getElementById('cmd-timeout-group').hidden = nohup;
     updateServiceModeState();
 }
 
 /* 更新服务模式选项的状态（显示/隐藏配置字段） */
 function updateServiceModeState() {
-    const serviceMode = document.getElementById('cmd-service-mode')?.checked;
+    const background = document.getElementById('cmd-nohup').checked;
+    const serviceMode = background && document.getElementById('cmd-service-mode').checked;
     const serviceModeFields = document.getElementById('cmd-service-mode-fields');
     const varNameInput = document.getElementById('cmd-var-name');
     
@@ -13685,9 +13668,9 @@ function updateServiceModeState() {
     }
     
     const hint = document.getElementById('cmd-var-name-hint');
-    const background = document.getElementById('cmd-nohup').checked;
-    hint.hidden = isEnglish() && background && !serviceMode;
+    hint.hidden = false;
     hint.innerHTML = t(background ? 'ssh.serviceModeVarHint' : 'ssh.varNameHint');
+    if (serviceMode) hint.closest('details').open = true;
 
     // 如果启用服务模式，变量名字段变为必填并提示
     if (varNameInput) {
@@ -13766,163 +13749,116 @@ function selectCmdIcon(icon) {
     });
 }
 
-/**
- * 验证指令 ID 格式
- * 与后端 ts_rule_id_valid 和 SSH ID 的 UTF-8 存储长度一致。
- */
-function validateCommandId(input, submitting = false) {
-    const value = input.value;
-    const errorSpan = document.getElementById('cmd-id-error');
-    
-    if (!value) {
-        input.style.borderColor = '';
-        errorSpan.style.display = 'none';
-        return false;
-    }
-    
-    let errorMsg = '';
-    if (/[\u0000-\u001f/\\]/.test(value) || value === '.' || value === '..') {
-        errorMsg = t('sshPage.idValidCharsOnly');
-    } else if (new TextEncoder().encode(value).length > 31) {
-        errorMsg = t('sshPage.idTooLong');
-    }
-    
-    if (errorMsg) {
-        if (submitting) {
-            errorSpan.style.display = 'none';
-            fieldError(input, isEnglish() ? errorMsg : t('toast.commandIdInvalid'));
-            return false;
-        }
-        input.style.borderColor = 'var(--bad)';
-        errorSpan.innerHTML = '<svg class="i"><use href="#ri-error-warning-line"/></svg> ' + errorMsg;
-        errorSpan.style.display = 'block';
-        return false;
-    }
-    
-    input.style.borderColor = '';
-    errorSpan.style.display = 'none';
-    return true;
-}
-
 async function saveCommand() {
-    const hostId = document.getElementById('cmd-host-id').value;
-    const enabled = document.getElementById('cmd-enabled').checked;
-    if (enabled && !hostId) {fieldError('cmd-host-id', t('ui.alertSelectSshHost'));return;}
-    const cmdId = document.getElementById('cmd-edit-id').value;
-    const name = document.getElementById('cmd-name').value.trim();
-    let command = document.getElementById('cmd-command').value.trim();
-    const desc = document.getElementById('cmd-desc').value.trim();
-    const icon = document.getElementById('cmd-icon').value;
-    const nohup = document.getElementById('cmd-nohup')?.checked || false;
-    const expectPattern = document.getElementById('cmd-expect-pattern').value.trim();
-    const failPattern = document.getElementById('cmd-fail-pattern').value.trim();
-    const extractPattern = document.getElementById('cmd-extract-pattern').value.trim();
-    const varName = document.getElementById('cmd-var-name').value.trim();
-    const timeout = parseInt(document.getElementById('cmd-timeout').value) || 30;
-    const stopOnMatch = document.getElementById('cmd-stop-on-match').checked;
-    
-    // 服务模式字段
-    const serviceMode = document.getElementById('cmd-service-mode')?.checked || false;
-    const readyPattern = document.getElementById('cmd-ready-pattern')?.value?.trim() || '';
-    const serviceFailPattern = document.getElementById('cmd-service-fail-pattern')?.value?.trim() || '';
-    const readyTimeout = parseInt(document.getElementById('cmd-ready-timeout')?.value) || 120;
-    const readyInterval = parseInt(document.getElementById('cmd-ready-interval')?.value) || 5000;
-    
-    if (!name || !command) {
-        if (!name) fieldError('cmd-name', t('toast.fillCommandName'));
-        else fieldError('cmd-command', t('toast.fillCommandText'));
+    const modal = document.getElementById('command-modal');
+    const {command: original, initial} = modal._configuration;
+    const field = key => document.getElementById('cmd-' + key);
+    const changed = key => !original || field(key).value !== initial['cmd-' + key];
+    const enabled = field('enabled').checked;
+    const nohup = field('nohup').checked;
+    const service = nohup && field('service-mode').checked;
+    const startingService = service && !(original?.nohup && original.serviceMode);
+    const host = field('host-id').value;
+    if (enabled && !host) {fieldError('cmd-host-id', t('ui.alertSelectSshHost'));return;}
+
+    // commands.update replaces the definition. Project only writable fields, including dormant ones.
+    const data = {
+        id: field('edit-id').value,
+        host_id: changed('host-id') ? host : original.host_id,
+        enabled, nohup,
+        service_mode: nohup || original?.nohup ? service : original?.serviceMode,
+        name: original?.name, command: original?.command, desc: original?.desc,
+        icon: original?.icon ?? '', // Omitting an empty icon would install the API default.
+        var_name: original?.varName, timeout_sec: original?.timeout,
+        expect_pattern: original?.expectPattern, fail_pattern: original?.failPattern,
+        extract_pattern: original?.extractPattern,
+        stop_on_match: nohup ? original?.stopOnMatch : field('stop-on-match').checked,
+        ready_pattern: original?.readyPattern, service_fail_pattern: original?.serviceFailPattern,
+        ready_timeout_sec: original?.readyTimeout, ready_check_interval_ms: original?.readyInterval
+    };
+    const limits = {name:63,command:1023,desc:127,icon:63,'var-name':31};
+    if (service) Object.assign(limits, {'ready-pattern':127,'service-fail-pattern':127});
+    if (!nohup) Object.assign(limits, {'expect-pattern':127,'fail-pattern':127,'extract-pattern':127});
+    for (const [key,max] of Object.entries(limits)) {
+        if (!changed(key)) continue;
+        const input = field(key);
+        if (!validBytes(input,max)) return;
+        data[key.replaceAll('-', '_')] = key.endsWith('-pattern') ? input.value : input.value.trim();
+    }
+    const times = service ? {'ready-timeout':'ready_timeout_sec','ready-interval':'ready_check_interval_ms'} :
+        nohup ? {} : {timeout:'timeout_sec'};
+    for (const [key,name] of Object.entries(times)) {
+        const input = field(key);
+        if (input.disabled || (!startingService && !changed(key))) continue;
+        if (!input.value || !input.validity.valid) {fieldError(input,configText('intervalInvalid'));return;}
+        data[name] = input.valueAsNumber;
+    }
+    if (!data.name && (enabled || changed('name'))) {
+        fieldError('cmd-name', t('toast.fillCommandName'));
         return;
     }
-    
+    if (!data.command && (enabled || changed('command'))) {
+        fieldError('cmd-command', t('toast.fillCommandText'));
+        return;
+    }
+
     /* nohup 模式下自动检测并剥离用户多余的 nohup 包装。
      * 后端会在 nohup=true 时自动添加 nohup/重定向/PID 追踪，
      * 如果用户的命令里已经包含这些，会导致双重包装，日志只能读到 PID。 */
-    if (nohup && command) {
-        let cleaned = command;
+    if (nohup && changed('command')) {
+        let cleaned = data.command;
         // 去掉开头的 nohup（后端会自己加）
         cleaned = cleaned.replace(/^\s*nohup\s+/, '');
         // 去掉尾部的 > /tmp/... 2>&1 & echo $! > /tmp/... 等 nohup 尾巴
         cleaned = cleaned.replace(/\s*>\s*\/tmp\/ts_nohup_\S+\.log\s+2>&1\s*&\s*echo\s+\$!\s*>\s*\/tmp\/ts_nohup_\S+\.pid\s*$/, '');
         // 更宽泛：去掉尾部的 > 任意路径.log 2>&1 & echo $! > 任意路径.pid
         cleaned = cleaned.replace(/\s*>\s*\S+\.log\s+2>&1\s*&\s*echo\s+\$!\s*>\s*\S+\.pid\s*$/, '');
-        if (cleaned !== command) {
-            document.getElementById('cmd-command').value = cleaned;
-            command = cleaned;
+        if (cleaned !== data.command) {
+            field('command').value = data.command = cleaned;
             showToast((typeof t === 'function' ? t('toast.nohupStripped') : '已自动去除命令中多余的 nohup 包装（后端会自动添加）'), 'info');
         }
     }
     
-    /* ID 验证（必填） */
-    if (!cmdId) {
-        fieldError('cmd-edit-id', t('toast.fillCommandId'));
+    if (!data.id || new TextEncoder().encode(data.id).length > 31) {
+        showToast(t('toast.commandIdInvalid'),'error');
         return;
     }
-    if (!validateCommandId(document.getElementById('cmd-edit-id'), true)) return;
-    
-    // 服务模式验证
-    if (nohup && serviceMode && !readyPattern) {
+
+    if (service && (startingService || changed('ready-pattern')) && !data.ready_pattern?.trim()) {
         fieldError('cmd-ready-pattern', t('toast.serviceModeRequiresPattern'));
         return;
     }
-    if (nohup && serviceMode && !varName) {
+    if (service && (startingService || changed('var-name')) && !data.var_name) {
         fieldError('cmd-var-name', t('toast.serviceModeRequiresVar'));
         return;
     }
-    
-    if (!sshCommands[hostId]) {
-        sshCommands[hostId] = [];
-    }
-    
-    const cmdData = { 
-        name, command, desc, icon, enabled,
-        // nohup 后台执行（优先于模式匹配）
-        ...(nohup && { nohup: true }),
-        // 高级选项（仅在有值时保存，nohup 时忽略）
-        ...(!nohup && expectPattern && { expectPattern }),
-        ...(!nohup && failPattern && { failPattern }),
-        ...(!nohup && extractPattern && { extractPattern }),
-        ...(varName && { varName }),  // varName 现在在 nohup 模式下也保留（用于服务模式）
-        ...(!nohup && timeout !== 30 && { timeout }),
-        ...(!nohup && stopOnMatch && { stopOnMatch }),
-        // 服务模式字段（仅 nohup 时有效）
-        ...(nohup && serviceMode && { serviceMode: true }),
-        ...(nohup && serviceMode && readyPattern && { readyPattern }),
-        ...(nohup && serviceMode && serviceFailPattern && { serviceFailPattern }),
-        ...(nohup && serviceMode && readyTimeout !== 120 && { readyTimeout }),
-        ...(nohup && serviceMode && readyInterval !== 5000 && { readyInterval })
-    };
-    
-    const params = { name };
+
+    const endpoint = original ? 'ssh.commands.update' : 'ssh.commands.add';
+    const params = {name:data.name};
     try {
-        // The editor explicitly chooses create or update; a duplicate ID never overwrites a new command.
-        if (!await saveSshCommandToBackend(hostId, cmdData, cmdId)) return;
+        const result = await configurationEditorSave(modal.id, endpoint, data);
+        if (!result) return;
+        if (result.code !== 0 || !result.data?.id) throw new ApiOperationError(result, endpoint);
         showToast(t('failure.ops.command.save.done', params), 'success');
         closeCommandModal();
-
-        
-    } catch (e) {
-        console.error('Failed to save command:', e);
-        reportFailure({ op: 'command.save', params, error: e, endpoint: document.getElementById('command-modal')._configuration.editing ? 'ssh.commands.update' : 'ssh.commands.add', write: true });
+    } catch (error) {
+        reportFailure({op:'command.save', params, error, endpoint, write:true});
     }
 }
 
 function editCommand(idx) {
+    if (maintenanceLocked) return;
     const cmd = sshCommands[selectedHostId]?.[idx];
     if (!cmd) return;
     
     document.getElementById('command-modal-title').textContent = typeof t === 'function' ? t('ssh.editCommand') : '编辑指令';
     
-    /* 编辑模式：设置 ID 并标记为只读 */
-    const idInput = document.getElementById('cmd-edit-id');
-    const idGroup = document.getElementById('cmd-id-group');
-    idInput.value = cmd.id || '';
-    idInput.readOnly = true;
-    idInput.style.backgroundColor = 'var(--fill)';
-    idInput.style.cursor = 'not-allowed';
-    idGroup.classList.add('edit-mode');
+    document.getElementById('cmd-edit-id').value = cmd.id;
+    document.getElementById('cmd-id-group').innerHTML = technicalId(cmd.id);
+    document.querySelectorAll('#command-modal details').forEach(d=>d.open=false);
     
-    document.getElementById('cmd-name').value = cmd.name;
-    document.getElementById('cmd-command').value = cmd.command;
+    document.getElementById('cmd-name').value = cmd.name ?? '';
+    document.getElementById('cmd-command').value = cmd.command ?? '';
     document.getElementById('cmd-desc').value = cmd.desc || '';
     
     // 处理图标：判断是 RemixIcon/Emoji 还是图片路径
@@ -13954,7 +13890,7 @@ function editCommand(idx) {
     document.getElementById('cmd-fail-pattern').value = cmd.failPattern || '';
     document.getElementById('cmd-extract-pattern').value = cmd.extractPattern || '';
     document.getElementById('cmd-var-name').value = cmd.varName || '';
-    document.getElementById('cmd-timeout').value = cmd.timeout || 30;
+    document.getElementById('cmd-timeout').value = cmd.timeout;
     document.getElementById('cmd-stop-on-match').checked = cmd.stopOnMatch || false;
     
     // 服务模式选项
@@ -13964,11 +13900,12 @@ function editCommand(idx) {
     }
     document.getElementById('cmd-ready-pattern').value = cmd.readyPattern || '';
     document.getElementById('cmd-service-fail-pattern').value = cmd.serviceFailPattern || '';
-    document.getElementById('cmd-ready-timeout').value = cmd.readyTimeout || 120;
-    document.getElementById('cmd-ready-interval').value = cmd.readyInterval || 5000;
+    const monitoring = cmd.nohup && cmd.serviceMode;
+    document.getElementById('cmd-ready-timeout').value = cmd.readyTimeout ?? (monitoring ? 60 : 120);
+    document.getElementById('cmd-ready-interval').value = cmd.readyInterval ?? (monitoring ? 3000 : 5000);
     
     // 如果有高级选项，展开面板
-    const advDetails = document.querySelector('.advanced-options');
+    const advDetails = document.querySelector('#command-modal .advanced-options');
     if (advDetails && (cmd.nohup || cmd.expectPattern || cmd.failPattern || cmd.extractPattern || cmd.varName || cmd.timeout !== 30 || cmd.stopOnMatch || cmd.serviceMode)) {
         advDetails.open = true;
     }
@@ -13980,9 +13917,14 @@ function editCommand(idx) {
     });
     
     document.getElementById('command-modal').classList.remove('hidden');
-    bindConfigurationEditor(document.getElementById('command-modal'), 'commands').editing = true;
+    const modal = document.getElementById('command-modal');
+    const context = bindConfigurationEditor(modal, 'commands');
+    context.command = cmd;
     fillCommandHost(cmd.orphan ? '' : selectedHostId);
     document.getElementById('cmd-enabled').checked = cmd.enabled !== false;
+    // Compare against what the controls actually displayed (e.g. normalized line endings).
+    context.initial = Object.fromEntries([...modal.querySelectorAll('input[id],textarea[id],select[id]')]
+        .map(input => [input.id, input.value]));
     
     // 更新超时输入框状态
     updateTimeoutState();
@@ -14123,8 +14065,9 @@ async function executeManagedService(cmd, resultPre, host) {
 }
 
 async function executeCommand(idx) {
+    if (maintenanceLocked) return;
     const cmd = sshCommands[selectedHostId]?.[idx];
-    if (!cmd) return;
+    if (!cmd || cmd.orphan || cmd.enabled === false) return;
     const host = window._cmdHostsList?.find(h=>h.id===selectedHostId);
     if (!host) {reportFailure({op:'host.lookup',phase:'blocked',token:'list_stale'});return;}
     if (currentExecSessionId && !cmd.nohup) {
@@ -15319,7 +15262,7 @@ async function loadSecurityPage() {
             <div class="modal hidden" id="sec-ssh-trust" role="dialog" aria-modal="true" aria-labelledby="remote-dialog-title">
               <div class="sheet m-float" style="width:920px">
                 <div class="sh"><span class="st" id="remote-dialog-title">${secText('details')}</span>
-                  <button class="btn sm icon round" aria-label="${t('common.close')}" data-remote-close>${secIcon('close')}</button>
+                  <button class="btn sm icon round xbtn" aria-label="${t('common.close')}" data-remote-close>${secIcon('close')}</button>
                 </div>
                 <div class="sb">
                 <div class="sec-group-body">
@@ -16206,36 +16149,67 @@ async function saveSshHostEdit() {
     } catch (error) {if (modal._configuration.current()) reportFailure({error, endpoint: 'ssh.hosts.update', write: true});}
 }
 function editSource(id) {
+    if (maintenanceLocked) return;
     const view = configurationList('sources'), source = view?.items.find(item => item.id === id);
     if (!source) {reportFailure({token: 'configuration_version_required', write: false});return;}
     document.getElementById('source-edit-modal')?.remove();
     const modal = document.createElement('div');modal.id = 'source-edit-modal';modal.className = 'modal show';
-    const fields = [{key:'label', label:t('automation.sourceLabel')}, {key:'poll_interval_ms', label:configText('collectionInterval'), type:'number', scale:1000}];
+    const fields = [{key:'label', label:t('automation.sourceLabel')}];
+    if (source.type === 'rest' || source.type === 'variable') fields.push({key:'poll_interval_ms', label:configText('collectionInterval'), type:'number', scale:1000});
     if (source.type === 'rest') fields.push({key:'rest_url',label:t('automation.requestUrlReq')},{key:'rest_auth',label:configText('sourceAuth')});
     if (source.type === 'websocket') fields.push({key:'ws_uri',label:t('automation.wsAddressReq')},{key:'reconnect_ms',label:configText('reconnectInterval'),type:'number',scale:1000});
     if (source.type === 'socketio') fields.push({key:'sio_url',label:t('automation.sioServerReq')},{key:'sio_event',label:t('automation.eventNameLabel')},{key:'reconnect_ms',label:configText('reconnectInterval'),type:'number',scale:1000});
-    if (source.type === 'variable') fields.push({key:'var_prefix',label:configText('watchPrefix')},{key:'var_name',label:configText('watchVariable')},{key:'ssh_host_id',label:configText('sourceHost')});
+    if (source.type === 'variable' && !source.ssh_host_id) fields.push({key:'var_prefix',label:configText('watchPrefix')},{key:'var_name',label:configText('watchVariable')});
     const input = field => `<input class="field ${field.type === 'number' ? 'num' : ''}" id="source-edit-${field.key}" type="${field.type || 'text'}" value="${escapeHtml(String(field.scale ? (source[field.key] ?? 0) / field.scale : source[field.key] ?? ''))}" style="width:240px" ${field.type === 'number' ? 'min="0" step="0.001"' : ''}>`;
     modal.innerHTML = sheet(660, configText('editSource'), grp(
-        row(t('automation.sourceId'), `<span class="mono">${escapeHtml(id)}</span>`) + fields.map(field => row(field.label, input(field))).join('') +
-        row(t('common.enable'), swc('source-edit-enabled', source.enabled !== false)) +
-        (source.type === 'variable' ? '' : row(configText('discoverFields'), swc('source-edit-auto', !!source.auto_discover)))) +
+        fields.map(field => row(field.label, input(field))).join('') +
+        row(t('common.enable'), swc('source-edit-enabled', !!source.enabled)) +
+        (source.type === 'variable' ? '' : row(configText('discoverFields'), swc('source-edit-auto', source.auto_discover !== false)))) +
+        (source.type === 'variable' && source.ssh_host_id ? grp(row(t('automation.sshHostReq'),escapeHtml(automationHostName(source.ssh_host_id))) +
+            row(configText('watchPrefix'),escapeHtml(source.var_prefix || ''))) : '') +
+        technicalId(id) +
         `<p class="t-note" style="margin-top:20px">${configText(source.type === 'variable' ? 'watchEditHint' : 'sourceEditHint')}</p>`,
-        `<button type="button" class="btn lg" onclick="closeModal('source-edit-modal')">${t('common.cancel')}</button><button type="button" class="btn lg primary" onclick="saveSourceEdit()">${t('common.save')}</button>`);
+        `<button type="button" class="btn lg" onclick="closeModal('source-edit-modal')">${t('common.cancel')}</button><button type="button" class="btn lg primary" onclick="saveSourceEdit()">${t('common.save')}</button>`, "closeModal('source-edit-modal')");
+    if (source.type === 'rest') {
+        const method = document.createElement('div');
+        method.innerHTML = row(t('sshPage.method'), '<select class="field" id="source-edit-method"><option>GET</option><option>POST</option></select>');
+        modal.querySelector('.grp').append(method.firstElementChild);
+        modal.querySelector('#source-edit-method').value = source.rest_method === 'POST' ? 'POST' : 'GET';
+    }
+    if (source.type !== 'variable') mountMappings(modal.querySelector('.sb'),source.mappings || []);
     document.body.appendChild(modal);modal._source = source;modal._fields = fields;bindConfigurationEditor(modal, 'sources', view.version);
 }
 async function saveSourceEdit() {
     const modal = document.getElementById('source-edit-modal'), source = modal?._source;
     if (!source) return;
-    const params = {id: source.id, enabled: modal.querySelector('#source-edit-enabled').checked};
+    const params = {id: source.id};
+    // source_defaults runs after merging. Preserve zero/false when the saved row omitted them.
+    const enabled = modal.querySelector('#source-edit-enabled').checked;
+    if (enabled !== source.enabled) params.enabled = enabled;
+    const interval = ['websocket','socketio'].includes(source.type) ? 'reconnect_ms' : 'poll_interval_ms';
+    if (!Object.hasOwn(source, interval)) params[interval] = 0;
     for (const field of modal._fields) {
         const input = modal.querySelector('#source-edit-' + field.key);
-        const value = field.type === 'number' ? Math.round(Number(input.value) * (field.scale || 1)) : input.value.trim();
+        if (input.value === input.defaultValue) continue;
+        const value = field.type === 'number' ? Math.round(input.valueAsNumber * field.scale) : input.value.trim();
         if (field.type === 'number' && (!input.value || !input.validity.valid || !Number.isInteger(value) || value < 0)) {fieldError(input.id, configText('intervalInvalid'));return;}
+        if (field.type !== 'number' && !validBytes(input,['rest_auth','label'].includes(field.key) ? 47 : ['sio_event','var_name','var_prefix'].includes(field.key) ? 63 : 95)) return;
+        if (field.type === 'number' && value > (field.key === 'reconnect_ms' ? 65535 : 4294967295)) {fieldError(input,configText('intervalInvalid'));return;}
         if (['rest_url','ws_uri','sio_url','sio_event'].includes(field.key) && !value) {fieldError(input.id, configText('requiredField'));return;}
         params[field.key] = value;
     }
-    if (source.type !== 'variable') params.auto_discover = modal.querySelector('#source-edit-auto').checked;
+    if (source.type === 'rest') {
+        const method = modal.querySelector('#source-edit-method').value;
+        if (method !== (source.rest_method === 'POST' ? 'POST' : 'GET')) params.rest_method = method;
+    }
+    if (modal.querySelector('.sc-mappings')?.dataset.dirty) {
+        params.mappings = readSourceMappings(modal);
+        if (!params.mappings) return;
+    }
+    if (source.type !== 'variable') {
+        const discover = modal.querySelector('#source-edit-auto').checked;
+        if (discover !== (source.auto_discover !== false)) params.auto_discover = discover;
+    }
     try {
         const result = await configurationEditorSave(modal.id, 'automation.sources.update', params);
         if (!result) return;
@@ -17665,7 +17639,6 @@ window.deleteCommand = deleteCommand;
 window.executeCommand = executeCommand;
 window.cancelExecution = cancelExecution;
 window.clearExecResult = clearExecResult;
-window.validateCommandId = validateCommandId;
 // Security page functions
 window.refreshSshHostsList = refreshSshHostsList;
 window.refreshKnownHostsList = refreshKnownHostsList;
@@ -19469,86 +19442,216 @@ window.refreshMemoryDetail = refreshMemoryDetail;
 //                         自动化引擎页面
 // =========================================================================
 
-/**
- * 加载自动化引擎测试页面
- */
+const shortcutText = (key, params) => t('shortcuts.' + key, params);
+
+function newAutomationId(prefix) {
+    const bytes = crypto.getRandomValues(new Uint8Array(8));
+    return prefix + '_' + Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function technicalId(id) {
+    return `<details class="sc-id"><summary>${shortcutText('identifier')}</summary>
+        <code>${escapeHtml(id)}</code> <button type="button" class="btn sm" onclick="copyTechnicalId(this)">${shortcutText('copyId')}</button></details>`;
+}
+async function copyTechnicalId(button) {
+    try {
+        await copyTextToClipboard(button.previousElementSibling.textContent);
+        showToast(shortcutText('copied'), 'success');
+    } catch { showToast(shortcutText('copyFailed'), 'error'); }
+}
+function validBytes(input, max) {
+    if (!input.value.includes('\0') && new TextEncoder().encode(input.value).length <= max) return true;
+    fieldError(input, shortcutText('tooLong', {max}));
+    return false;
+}
+
+function automationBar(commands) {
+    const tab = (key, active) => `<button type="button" class="${active ? 'on' : ''}" aria-pressed="${active}"
+        onclick="switchAutomationView('${key}')">${shortcutText(key)}</button>`;
+    const button = (key, icon, fn, primary = false) =>
+        `<button type="button" class="btn sm${primary ? ' primary' : ''}" ${primary ? 'data-auto-write disabled' : ''} onclick="${fn}()">
+        <svg class="i"><use href="#ri-${icon}-line"/></svg>${shortcutText(key)}</button>`;
+    return `<div class="auto-bar">
+        <div class="seg">${tab('rules', !commands)}${tab('commands', commands)}</div>
+        <div class="acts">
+            <div class="btn-group sm">
+            ${commands ? '' : button('sources','broadcast','showExternalSources')}
+            ${button('services','server','showServiceRuns')}
+            ${commands ? '' : button('recovery','settings','showAutomationConfig')}
+            </div>
+            ${commands ? button('newCommand','add','showAddCommandModal',true) : button('newRule','add','showAddRuleModal',true)}
+        </div>
+    </div>
+    <div class="sc-lock" hidden><svg class="i"><use href="#ri-lock-line"/></svg>${shortcutText('locked')}
+        <a href="#/security">${t('nav.security')}</a></div>`;
+}
+function switchAutomationView(view) {
+    const commands = view === 'commands';
+    if (commands === !!document.querySelector('.page-commands')) return;
+    history.replaceState(null, '', '#/automation' + (commands ? '?view=commands' : ''));
+    router.navigate();
+}
+
+function updateAutomationLock() {
+    const page = document.querySelector('.page-automation, .page-commands');
+    if (!page) return;
+    const banner = page.querySelector('.sc-lock');
+    if (banner) banner.hidden = !maintenanceLocked;
+    document.querySelectorAll('[data-auto-write]').forEach(b => {
+        b.disabled = maintenanceLocked || (b.getAttribute('onclick') === 'showAddCommandModal()' && !window._cmdHostsList?.length);
+    });
+    for (const id of ['add-rule-modal','command-modal','source-edit-modal','add-source-modal','configuration-delete-modal','action-modal']) {
+        const modal = document.getElementById(id);
+        if (!modal || modal.classList.contains('hidden')) continue;
+        modal.querySelectorAll('.sf .primary').forEach(b => {
+            if (maintenanceLocked) b.disabled = true;
+        });
+        const context = modal._configuration;
+        if (context?.locked && !maintenanceLocked) {
+            context.locked = false;
+            if (!context.stale && context.version && !context.busy) {
+                context.note.remove();
+                modal.querySelectorAll('.sf .primary').forEach(b => b.disabled = false);
+            }
+        }
+        if (maintenanceLocked && context) {
+            context.locked = true;
+            modal._configuration.note.textContent = shortcutText('locked');
+            modal.querySelector('.sb').prepend(modal._configuration.note);
+        }
+    }
+    if (maintenanceLocked) {
+        page.querySelectorAll('#automation-status .switch, .sc-foot button, .sc-top .switch').forEach(b=>b.disabled=true);
+        document.querySelectorAll('#sources-list button:not([onclick*="showSourceVariables"]), #user-variables-body button').forEach(b=>b.disabled=true);
+    }
+    const config = document.getElementById('automation-config-modal');
+    if (config && automationConfigStatus && config.dataset.busy !== 'true') renderAutomationConfig(config, automationConfigStatus);
+}
+
+function ruleBadge(rule) {
+    const icon = getRuleIconRi(rule.icon);
+    const tone = rule.enabled === false ? 'off' : /temp|fire|alert|fan/.test(icon) ? 'amber' :
+        /stop/.test(icon) ? 'slate' : /emoti|cpu|global/.test(icon) ? 'teal' : /play|check|light/.test(icon) ? 'green' : 'blue';
+    const image = rule.icon?.startsWith('/sdcard/');
+    return `<span class="sc-badge sc-${tone}" aria-hidden="true">${image ?
+        `<img data-rule-image="${escapeHtml(rule.icon)}" alt="">` :
+        `<svg class="i"><use href="#${escapeHtml(icon)}"/></svg>`}</span>`;
+}
+function loadRuleBadges(container) {
+    container.querySelectorAll('[data-rule-image]').forEach(img => loadFileIcon(img, img.dataset.ruleImage, () => {
+        img.parentElement.innerHTML = '<svg class="i"><use href="#ri-thunderstorms-line"/></svg>';
+    }));
+}
+
+function renderRuleTile(rule, paused) {
+    const handler = (fn, ...args) => configurationHandler(fn, rule.id, ...args);
+    const locked = maintenanceLocked ? 'disabled' : '';
+    const enabled = rule.enabled !== false;
+    const blocked = paused || rule.runtime_active === false || !enabled || !rule.allow_manual_trigger || rule.reference_unresolved;
+    const conditions = rule.conditions?.items ?? rule.conditions ?? [];
+    const first = conditions[0];
+    const symbols = {eq:'==',ne:'!=',lt:'<',le:'<=',gt:'>',ge:'>=',contains:t('automation.operatorContains')};
+    const summary = rule.manual_trigger ? (rule.show_on_dashboard ? stepLabel('quick') : t('common.manual')) : first ?
+        `${first.variable} ${symbols[first.operator] || '=='} ${first.value}${conditions.length > 1 ? ' …' : ''}` : shortcutText('noConditions');
+    const name = escapeHtml(rule.name || rule.id);
+    const status = !enabled ? shortcutText('off') : rule.show_on_dashboard ? shortcutText('dashboard') : shortcutText('background');
+    return `<article class="sc-tile">
+        <div class="sc-top">${ruleBadge(rule)}
+            <button type="button" class="sc-play" aria-label="${t('common.run')} ${name}" onclick="${handler('triggerRule')}" ${blocked ? 'disabled' : ''}><svg class="i"><use href="#ri-play-line"/></svg></button>
+            <button type="button" role="switch" class="switch ${enabled ? 'on' : ''}" aria-checked="${enabled}" ${locked}
+                aria-label="${escapeHtml(t('automation.ruleSwitch',{name:rule.name || rule.id}))}" title="${t(enabled ? 'automation.disableRule' : 'automation.enableRule')}" onclick="${handler('toggleRule', !enabled)}"></button>
+        </div>
+        <div class="sc-title" title="${name}">${name}</div>
+        <div class="sc-sub">${escapeHtml(summary)} · ${shortcutText('steps',{count:rule.actions_count ?? rule.actions?.length ?? 0})}</div>
+        <p class="t-note" data-rule-start-status="${escapeHtml(rule.id)}" aria-live="polite" ${rule.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(rule.automatic_start))}</p>
+        <div class="sc-foot"><span>${status}</span>
+            <button class="sc-edit" ${locked} onclick="${handler('editRule')}">${t('common.edit')}</button>
+            <button ${locked} onclick="${handler('duplicateRule')}">${t('common.copy')}</button>
+            <button class="dg" ${locked} onclick="${handler('deleteRule')}">${t('common.delete')}</button>
+        </div>
+    </article>`;
+}
+
+async function duplicateRule(id) {
+    if (maintenanceLocked) return;
+    const current = configurationRead('editRule');
+    try {
+        const version = configurationVersion('rules');
+        const result = requireApiSuccess(await api.call('automation.rules.get', {id}, 'GET'), 'automation.rules.get');
+        if (!current() || maintenanceLocked) return;
+        if (result.data.active_version !== version) throw pageFailure('configuration_changed');
+        // A fresh editor owns the ID, including retries after an interrupted save.
+        showAddRuleModal(result.data, true);
+    } catch (error) { if (current()) reportFailure({error,write:false}); }
+}
+
+function showExternalSources() {
+    const modal = document.getElementById('sources-modal');
+    modal.classList.remove('hidden');
+    modal.querySelector('.xbtn').focus();
+    refreshSources();
+}
+
+function closeExternalSources() {
+    document.getElementById('sources-modal').classList.add('hidden');
+    document.querySelector('.auto-bar [onclick="showExternalSources()"]')?.focus();
+}
+
+async function setAutomationEnabled(button) {
+    if (button.disabled || maintenanceLocked) return;
+    const current = capturePageValidity();
+    const endpoint = 'automation.config.enable';
+    button.disabled = true;
+    try {
+        const result = await api.call(endpoint, {active_version: button.dataset.version, enabled: button.getAttribute('aria-checked') !== 'true'}, 'POST');
+        if (!current()) return;
+        await configurationResult(result);
+        requireApiSuccess(result, endpoint);
+    } catch (error) {
+        if (current()) reportFailure({error, endpoint, write:true});
+    } finally {
+        if (current()) {
+            await refreshConfigurationStatus().catch(error => reportFailure({error,write:false}));
+            if (current()) await refreshAutomationStatus();
+        }
+    }
+}
+
 async function loadAutomationPage() {
     const pageCurrent = capturePageValidity();
-    // 取消之前的订阅
     stopServiceStatusRefresh();
-    
+    releaseExecDisplay();
+    document.getElementById('sources-modal')?.remove();
     const content = document.getElementById('page-content');
-    content.innerHTML = `
-        <div class="page page-automation">
-            <div class="between wrap">
-                <div class="acts">
-                    <span class="btn-group sm">
-                        <button type="button" id="auto-btn-start" class="btn sm pw ok" onclick="automationControl('start')"><svg class="i"><use href="#ri-play-line"/></svg>${t('common.start')}</button>
-                        <button type="button" id="auto-btn-stop" class="btn sm pw" onclick="automationControl('stop')"><svg class="i"><use href="#ri-stop-line"/></svg>${t('common.stop')}</button>
-                        <button type="button" id="auto-btn-pause" class="btn sm" onclick="automationControl('pause')"><svg class="i"><use href="#ri-pause-line"/></svg>${t('common.pause')}</button>
-                        <button type="button" id="auto-btn-reload" data-auto-write class="btn sm icon reveal" onclick="automationControl('reload')" aria-label="${t('common.reload')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.reload'))}</button>
-                    </span>
-                </div>
-                <div class="acts">
-                    <span class="btn-group sm">
-                        <button type="button" class="btn sm" onclick="showUserVariables()"><svg class="i"><use href="#ri-bar-chart-line"/></svg>${configText('userVariables')}</button>
-                        <button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button>
-                        <button type="button" class="btn sm" onclick="showAutomationConfig()"><svg class="i"><use href="#ri-save-line"/></svg>${configText('title')}</button>
-                    </span>
-                </div>
-            </div>
-            <div id="automation-config-summary"></div>
-            <!-- 状态 -->
-            <div class="card stat" id="automation-status" style="padding:16px 20px">
-                <div class="t-note" style="grid-column:1/-1">${t('common.loading')}</div>
-            </div>
-            
-            <div>
-                <div class="sec-h">
-                    <span class="t-section sec-t">${t('automation.sources')}</span>
-                    <div class="acts">
-                        <span class="btn-group sm">
-                            <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshSources()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
-                        </span>
-                        <button class="btn sm" data-auto-write onclick="showAddSourceModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
-                    </div>
-                </div>
-                <div class="card automation-table automation-table-six" style="padding:0" id="sources-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
-            </div>
-            
-            <div>
-                <div class="sec-h">
-                    <span class="t-section sec-t">${t('automation.rules')}</span>
-                    <div class="acts">
-                        <span class="btn-group sm">
-                            <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshRules()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
-                        </span>
-                        <button class="btn sm" data-auto-write onclick="showAddRuleModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
-                    </div>
-                </div>
-                <div class="card automation-table" style="padding:0" id="rules-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
-            </div>
-            
-            <div>
-                <div class="sec-h">
-                    <span class="t-section sec-t">${t('automation.actions')}</span>
-                    <div class="acts">
-                        <span class="btn-group sm">
-                            <button type="button" class="btn icon sm reveal automation-refresh-btn" onclick="refreshActions()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
-                        </span>
-                        <button class="btn sm" data-auto-write onclick="showAddActionModal()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
-                    </div>
-                </div>
-                <div class="card automation-table automation-table-six" style="padding:0" id="actions-list"><div class="empty"><p class="t-note">${t('common.loading')}</p></div></div>
-            </div>
+    content.innerHTML = `<div class="page page-automation">
+        ${automationBar(false)}
+        <div class="card sc-engine"><div id="automation-status">${t('common.loading')}</div><span id="sc-count" class="t-note"></span><div id="automation-config-summary"></div></div>
+        <div id="rules-list">${t('common.loading')}</div>
+        <div class="modal hidden" id="sources-modal" role="dialog" aria-modal="true" aria-label="${escapeHtml(shortcutText('sources'))}">
+        ${sheet(760, shortcutText('sources'),'<div id="sources-list"></div>',
+            `<button class="btn lg" onclick="closeExternalSources()">${t('common.close')}</button>
+            <button class="btn lg" onclick="showUserVariables()">${configText('userVariables')}</button>
+            <button class="btn lg primary" data-auto-write onclick="showAddSourceModal()">${t('automation.addSource')}</button>`,
+            "closeExternalSources()")}
         </div>
-    `;
-    
+    </div>`;
+    const sources = content.querySelector('#sources-modal');
+    sources.onkeydown = event => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeExternalSources();
+    };
+    sources.onclick = event => {
+        if (event.target === sources) closeExternalSources();
+    };
+    mountPageModals(content);
     const refresh = async () => {
-        await refreshConfigurationStatus().catch(error=>reportFailure({error,endpoint:'automation.config.status',write:false}));
+        const status = await refreshConfigurationStatus().catch(error=>reportFailure({error,endpoint:'automation.config.status',write:false}));
         if (!pageCurrent()) return;
-        content.querySelectorAll('[data-auto-write]').forEach(button=>button.disabled=maintenanceLocked);
-        await Promise.allSettled([refreshAutomationStatus(),refreshRules(),refreshSources(),refreshActions()]);
+        if (!status?.active_version) automationConfigStatus = null;
+        updateAutomationLock();
+        await Promise.allSettled([refreshAutomationStatus(), refreshRules(), refreshSources(), refreshActions()]);
     };
     if (typeof subscriptionManager!=='undefined' && subscriptionManager && router.navigation) {
         const manager=subscriptionManager;
@@ -19557,6 +19660,7 @@ async function loadAutomationPage() {
     }
     await refresh();
 }
+
 
 /**
  * 刷新自动化引擎状态
@@ -19572,20 +19676,12 @@ async function refreshAutomationStatus() {
         if (result.code === 0 && result.data) {
             const d = result.data;
             const stateClass = d.state === 'running' ? 'ok' : d.state === 'paused' ? 'warn' : '';
-            const stateText = t(d.state === 'running' ? 'automationPage.stateRunning' : d.state === 'paused' ? 'automationPage.statePaused' : 'automationPage.stateStopped');
-            const setDis = (id, dis) => { const el = document.getElementById(id); if (el) el.disabled = maintenanceLocked || dis; };
-            setDis('auto-btn-start', d.state === 'running');
-            setDis('auto-btn-stop', d.state !== 'running' && d.state !== 'paused');
-            setDis('auto-btn-pause', d.state !== 'running');
-            const cell = (value, label) => `<div><div class="t-value stat-v">${value}</div><div class="t-label" style="margin-top:2px">${t(label)}</div></div>`;
-            
-            container.innerHTML =
-                cell(`<span class="stat-st ${stateClass}"><i></i>${stateText}</span>`, 'automationPage.engineStatus') +
-                cell(d.rules_count || 0, 'automationPage.rulesLabel') +
-                cell(d.variables_count || 0, 'automationPage.variablesLabel') +
-                cell(d.sources_count || 0, 'automationPage.sourcesLabel') +
-                cell(d.rule_triggers || 0, 'automationPage.triggerCountLabel') +
-                cell(formatUptimeSec(Math.floor((d.uptime_ms || 0) / 1000)), 'automationPage.runtimeLabel');
+            const stateText = t(d.state === 'running' ? 'shortcuts.running' : d.state === 'paused' ? 'automationPage.statePaused' : 'automationPage.stateStopped');
+            const cfg = automationConfigStatus;
+            const enabled = !!cfg?.enabled && !cfg.paused;
+            container.innerHTML = `<span class="state ${stateClass}">${stateText}</span>
+                <button type="button" class="switch ${enabled?'on':''}" role="switch" aria-checked="${enabled}" aria-label="${shortcutText('engine')}"
+                data-version="${escapeHtml(cfg?.active_version || '')}" onclick="setAutomationEnabled(this)" ${maintenanceLocked || !cfg?.loaded || cfg.uncertain ? 'disabled' : ''}></button>`;
         } else {
             container.innerHTML = '<div class="t-note" style="grid-column:1/-1">' + failureNote({ op: 'engine.status', result, endpoint: 'automation.status' }) + '</div>';
         }
@@ -19633,6 +19729,8 @@ async function refreshRules() {
         if (!pageCurrent()) return;
         if (result.code === 0 && result.data && result.data.rules) {
             const rules = result.data.rules;
+            const count = document.getElementById('sc-count');
+            if (count) count.textContent = shortcutText('count',{active:rules.filter(r=>r.enabled !== false).length,total:rules.length});
             recordConfigurationList('rules', result.data, rules);
             ruleNames.clear();
             for (const r of rules) ruleNames.set(r.id, r.name || r.id);
@@ -19641,28 +19739,8 @@ async function refreshRules() {
                 return;
             }
             
-            const cols = 'var(--automation-columns)';
-            container.innerHTML = gridTable(cols, `
-                <div class="tr th">
-                    <div>ID</div><div>${t('automationPage.ruleNameHeader')}</div><div>${t(isEnglish() ? 'common.enabled' : 'common.enable')}</div><div>${t('automationPage.conditionHeader')}</div><div>${t('automationPage.actionHeader')}</div><div>${t('automationPage.triggerHeader')}</div><div class="act">${t('automationPage.operationHeader')}</div>
-                </div>
-                ${rules.map(r => {
-                    const label = t('automation.ruleSwitch', { name: r.name || r.id });
-                    const action = t(r.enabled ? 'automation.disableRule' : 'automation.enableRule');
-                    const active = r.runtime_active !== false;
-                    const handler = (name, ...args) => escapeHtml(name + '(' + args.map(x => JSON.stringify(x)).join(',') + ')');
-                    return `
-                    <div class="tr">
-                        <div><span class="table-clip mono" title="${escapeHtml(r.id)}">${escapeHtml(r.id)}</span></div>
-                        <div><div class="automation-name"><span class="table-clip" title="${escapeHtml(r.name || r.id)}">${escapeHtml(r.name || r.id)}</span>${r.manual_trigger ? `<span class="tag">${t('common.manual')}</span>` : ''}</div><p class="t-note" data-rule-start-status="${escapeHtml(r.id)}" aria-live="polite" style="margin:12px 0 0;line-height:1.5" ${r.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(r.automatic_start))}</p></div>
-                        <div class="automation-switch-cell"><button ${maintenanceLocked ? "disabled" : ""} class="switch ${r.enabled ? 'on' : ''}" role="switch" aria-checked="${!!r.enabled}" aria-label="${escapeHtml(label)}" title="${escapeHtml(action)}" onclick="${handler('toggleRule', r.id, !r.enabled)}"></button></div>
-                        <div>${r.conditions_count || 0}</div>
-                        <div>${r.actions_count || 0}</div>
-                        <div>${r.trigger_count || 0}</div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('automation.manualTrigger'), handler('triggerRule', r.id), '', !active || !r.enabled || !r.allow_manual_trigger || r.reference_unresolved)}${icoBtn('ri-edit-line', t('common.edit'), handler('editRule', r.id), '', maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), handler('deleteRule', r.id), 'dg', maintenanceLocked)}</span></div>
-                    </div>`;
-                }).join('')}
-            `);
+            container.innerHTML = '<div class="sc-grid">' + rules.map(r => renderRuleTile(r, result.data.paused)).join('') + '</div>';
+            loadRuleBadges(container);
             startAutomaticStartRefresh();
         } else {
             container.innerHTML = '<div class="empty"><p class="t-note" style="color:var(--bad)">' + failureNote({ op: 'rule.list', result, endpoint: 'automation.rules.list' }) + '</p></div>';
@@ -19739,17 +19817,16 @@ async function refreshSources() {
                 return;
             }
             
-            const cols = 'var(--automation-columns)';
+            const cols = '1.4fr 1fr 70px 100px 114px';
             container.innerHTML = gridTable(cols, `
                 <div class="tr th">
-                    <div>ID</div><div>${t('automationPage.labelHeader')}</div><div>${t('automationPage.typeHeader')}</div><div>${t(isEnglish() ? 'common.enabled' : 'common.enable')}</div><div>${t('automationPage.updateIntervalHeader')}</div><div class="act">${t('automationPage.operationHeader')}</div>
+                    <div>${t('automationPage.labelHeader')}</div><div>${t('automationPage.typeHeader')}</div><div>${t(isEnglish() ? 'common.enabled' : 'common.enable')}</div><div>${t('automationPage.updateIntervalHeader')}</div><div class="act">${t('automationPage.operationHeader')}</div>
                 </div>
                 ${sources.map(s => {
                     const label = t('automation.sourceSwitch', { name: s.label || s.id });
                     const action = t(s.enabled ? 'automation.disableSource' : 'automation.enableSource');
                     return `
                     <div class="tr">
-                        <div><span class="table-clip mono" title="${escapeHtml(s.id)}">${escapeHtml(s.id)}</span></div>
                         <div><span class="table-clip" title="${escapeHtml(s.label || s.id)}">${escapeHtml(s.label || s.id)}</span></div>
                         <div>${escapeHtml(isEnglish() ? sourceTypeLabel(s.type) : s.type || 'unknown')}</div>
                         <div class="automation-switch-cell"><button ${maintenanceLocked ? "disabled" : ""} class="switch ${s.enabled ? 'on' : ''}" role="switch" aria-checked="${!!s.enabled}" aria-label="${escapeHtml(label)}" title="${escapeHtml(action)}" onclick="${configurationHandler('toggleSource', s.id, !s.enabled)}"></button></div>
@@ -19838,62 +19915,27 @@ function formatVariableUpdateTime(variable) {
 async function refreshActions() {
     const pageCurrent = configurationRead('actions');
     const container = document.getElementById('actions-list');
-    if (!container) return;
     
     try {
         const result = await api.call('automation.actions.list', {}, 'GET');
         if (!pageCurrent()) return;
         if (result.code !== 0) {
-            container.innerHTML = '<div class="empty"><p class="t-note" style="color:var(--bad)">' + failureNote({ op: 'action.list', result, endpoint: 'automation.actions.list' }) + '</p></div>';
+            if (container) container.innerHTML = '<div class="empty"><p class="t-note" style="color:var(--bad)">' + failureNote({ op: 'action.list', result, endpoint: 'automation.actions.list' }) + '</p></div>';
             return;
         }
         const actions = result.data?.templates || [];
-            recordConfigurationList('actions', result.data, actions);
+        recordConfigurationList('actions', result.data, actions);
         actionNames.clear();
         for (const a of actions) actionNames.set(a.id, a.name || a.id);
-
-        if (actions.length === 0) {
-            container.innerHTML = '<div class="empty"><p class="t-note">' + (maintenanceLocked ? configText('emptyReadOnly') : t('automationPage.noActions')) + '</p></div>';
-        } else {
-            const cols = 'var(--automation-columns)';
-            container.innerHTML = gridTable(cols, `
-                <div class="tr th">
-                    <div>ID</div><div>${t('automationPage.actionNameHeader')}</div><div>${t('automationPage.actionTypeHeader')}</div><div>${t('automationPage.actionModeHeader')}</div><div>${t('automationPage.descriptionHeader')}</div><div class="act">${t('automationPage.operationHeader')}</div>
-                </div>
-                ${actions.map(a => `
-                    <div class="tr">
-                        <div><span class="table-clip mono" title="${escapeHtml(a.id)}">${escapeHtml(a.id)}</span></div>
-                        <div><span class="table-clip" title="${escapeHtml(a.name || a.id)}">${escapeHtml(a.name || a.id)}</span></div>
-                        <div>${getActionTypeLabel(a.type)}</div>
-                        <div>${a.async ? t('automation.asyncAction') : t('automationPage.syncMode')}</div>
-                        <div><span class="table-clip" title="${escapeHtml(a.description || '')}">${escapeHtml(a.description || '-')}</span></div>
-                        <div class="act"><span class="btn-group sm">${icoBtn('ri-play-line', t('common.test'), configurationHandler('testAction', a.id))}${icoBtn('ri-edit-line', t('common.edit'), configurationHandler('editAction', a.id), '', maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), configurationHandler('deleteAction', a.id), 'dg', maintenanceLocked)}</span></div>
-                    </div>
-                `).join('')}
-            `);
-        }
     } catch (error) {
         if (!pageCurrent()) return;
-        container.innerHTML = '<div class="empty"><p class="t-note" style="color:var(--bad)">' + failureNote({ op: 'action.list', error, endpoint: 'automation.actions.list' }) + '</p></div>';
+        if (container) container.innerHTML = '<div class="empty"><p class="t-note" style="color:var(--bad)">' + failureNote({ op: 'action.list', error, endpoint: 'automation.actions.list' }) + '</p></div>';
     }
 }
 
 /**
  * 获取动作类型标签
  */
-function getActionTypeLabel(type) {
-    const labels = {
-        'led': 'LED',
-        'ssh_cmd': 'SSH',
-        'gpio': 'GPIO',
-        'webhook': 'Webhook',
-        'log': t('common.log'),
-        'set_var': t('common.variable'),
-        'device_ctrl': t('common.devices')
-    };
-    return labels[type] || type;
-}
-
 /**
  * 显示添加动作模板对话框
  */
@@ -19951,7 +19993,7 @@ function updateActionTypeFields() {
     const fields = {
         cli: gt(t('automation.cliConfig')) + grp(
                 row(t('automationPage.commandLine'), inp('action-cli-command', 230, t('automation.cliPlaceholder'), 'mono'), t('automationPage.actionCliHintShort'))) +
-            `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 0">${quick('gpio --set 48 1', 'GPIO')}${quick('device --power-on agx0', t('automationPage.quickAgxOn'))}${quick('device --reset agx0', t('automationPage.quickAgxRestart'))}${quick('fan --set --id 0 --speed 80', t('automation.fan'))}${quick('led --effect --device board --name fire', t('automationPage.quickLedEffect'))}</div>` +
+            `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 0">${quick('device --power on --target agx --agx', t('automationPage.quickAgxOn'))}${quick('device --reset --target agx --agx', t('automationPage.quickAgxRestart'))}${quick('fan --set --id 0 --speed 80', t('automation.fan'))}${quick('led --effect --device board --name fire', t('automationPage.quickLedEffect'))}</div>` +
             gt(t('automation.advancedOptions')) + grp(
                 row(t('automation.resultVariable'), inp('action-cli-var', 180, t('automation.resultVarPlaceholder'), 'mono'), t('automation.resultVariableHint')) +
                 row(t('automation.timeout'), inp('action-cli-timeout', 80, '', 'num', 'type="number" value="5000"')) ),
@@ -20593,6 +20635,8 @@ function buildVarSelectModal(title, cb, emptyExtra = '') {
         `<button class="btn lg primary" onclick="closeModal('variable-select-modal')">${t('common.close')}</button>`,
         "closeModal('variable-select-modal')");
     document.body.appendChild(modal);
+    modal.querySelector('#var-search').focus();
+    router.navigation?.onDispose(() => modal.remove());
     return modal;
 }
 
@@ -21470,14 +21514,50 @@ function sourceTypeLabel(type) {
     return labels[type] || type || t('common.unknown');
 }
 
+function mountMappings(parent, mappings) {
+    const box = document.createElement('details');
+    box.className = 'sc-mappings sc-extra';
+    box.innerHTML = `<summary>${shortcutText('mappings')}</summary><button type="button" class="btn sm">${t('common.add')}</button>`;
+    const add = box.querySelector('button');
+    function insert(mapping) {
+        const line = document.createElement('div');
+        line.className = 'sc-mapping';
+        line.innerHTML = `<input class="field sm" aria-label="JSONPath" placeholder="JSONPath"><input class="field sm" aria-label="${t('common.variable')}" placeholder="${t('common.variable')}">
+            <button type="button" class="btn sm" aria-label="${t('common.delete')}">×</button>`;
+        line.children[0].value = mapping.path || mapping.json_path || '';
+        line.children[1].value = mapping.var || mapping.var_name || '';
+        line._mapping = mapping;
+        line.lastElementChild.onclick = () => {box.dataset.dirty='1';line.remove();add.disabled=false;};
+        add.before(line);
+        add.disabled = box.querySelectorAll('.sc-mapping').length>=4;
+    }
+    mappings.forEach(insert);
+    box.oninput = () => box.dataset.dirty='1';
+    add.onclick = () => {insert({});box.dataset.dirty='1';};
+    parent.append(box);
+}
+function readSourceMappings(parent) {
+    const mappings = [];
+    for (const line of parent.querySelectorAll('.sc-mapping')) {
+        const [path, variable] = line.querySelectorAll('input');
+        for (const input of [path, variable]) {
+            if (!input.value.trim()) {fieldError(input,configText('requiredField'));return null;}
+            if (!validBytes(input,input === path ? 95 : 63)) return null;
+        }
+        mappings.push({path:path.value.trim(),var:variable.value.trim(),transform:line._mapping.transform || ''});
+    }
+    return mappings;
+}
+
 function showAddSourceModal() {
+    if (maintenanceLocked) return;
     // 移除可能存在的旧模态框
     const oldModal = document.getElementById('add-source-modal');
     if (oldModal) oldModal.remove();
 
     const modal = document.createElement('div');
     modal.id = 'add-source-modal';
-    modal.className = 'modal';
+    modal.className = 'modal show';
     const testPanel = (pre, toggle) => `<div id="${pre}-test-result" class="stack-panel" style="display:none"><div style="margin:6px 0 4px"><span class="test-status"></span> <span class="t-note" role="button" style="cursor:pointer" onclick="${toggle}()">${t('sshPage.rawData')} ▸</span></div><pre id="${pre}-json-preview" class="term" style="display:none;height:160px;overflow:auto;font-size:12px;line-height:18px;margin:8px 0 0;white-space:pre-wrap"></pre><div id="${pre}-var-selector"><div class="var-list"></div></div></div>`;
     const testRow = (label, inputId, ph, btnId, fn, pre, toggle, note = '', cls = 'mono') =>
         `<div class="row stack"><div class="rl">${label}${note ? `<small>${note}</small>` : ''}</div><div class="stack-ctl"><input class="field ${cls}" id="${inputId}" placeholder="${ph}" aria-label="${label}"><button type="button" class="btn" id="${btnId}" onclick="${fn}()">${t('automation.testBtn')}</button></div>${testPanel(pre, toggle)}</div>`;
@@ -21490,16 +21570,17 @@ function showAddSourceModal() {
             <button type="button" data-type="socketio" onclick="switchSourceType('socketio')">${t('automation.sioTab')}</button>
             <button type="button" data-type="variable" onclick="switchSourceType('variable')">${t('automation.variableTab')}</button>
         </div>
+        <input type="hidden" id="source-id" value="${newAutomationId('src')}">
         ${grp(
-            row(t('automation.sourceId'), inp('source-id', 200, t('automation.sourceIdPlaceholder'), '', `aria-label="${t('automation.sourceId')}"`)) +
             row(t('automation.sourceLabel'), inp('source-label', 200, t('automation.sourceLabelPlaceholder'), '', `aria-label="${t('automation.sourceLabel')}"`)) +
             row(t('automation.enableAfterCreate'), swc('source-enabled', true)))}
         <div id="source-rest-config">
+            <p class="t-note">${shortcutText('restHint')}</p>
             ${gt(t('automation.connectionAndParams'))}
             ${grp(
                 testRow(t('automation.requestUrlReq'), 'source-rest-url', 'http://192.168.1.100/api/status', 'btn-test-rest', 'testRestConnection', 'rest', 'toggleJsonPreview') +
                 row(t('sshPage.method'), `<select id="source-rest-method" class="field" style="width:100px"><option value="GET">GET</option><option value="POST">POST</option></select>`) +
-                row(t('automation.pollIntervalMs'), num('source-interval', 100, 5000, 'min="500"')) +
+                row(t('automation.pollIntervalMs'), num('source-interval', 100, 5000, 'min="500" max="4294967295"')) +
                 row(t('automation.authHeaderShort'), inp('source-rest-auth', 200, t('automation.authPlaceholder')), t('automation.optionalTag')) +
                 row(t('automation.jsonPathLabel'), inp('source-rest-path', 200, 'data.temperature', 'mono'), t('automation.jsonPathNoteRest')))}
         </div>
@@ -21520,6 +21601,7 @@ function showAddSourceModal() {
                 row(t('automation.autoDiscoverShort'), swc('source-sio-auto-discover', true), t('automation.autoDiscoverHint')))}
         </div>
         <div id="source-variable-config" class="gw" style="display:none">
+            <p class="t-note">${shortcutText('watchHint')}</p>
             ${gt(t('automation.variableConfigTitle'))}
             ${grp(
                 row(t('automation.sshHostReq'), `<select id="source-ssh-host" class="field" style="width:190px" onchange="onSshHostChangeForSource()"><option value="">-- ${t('common.loading')} --</option></select>`, t('automation.sshHostNote')) +
@@ -21534,11 +21616,11 @@ function showAddSourceModal() {
             </div>
             <div class="t-note" style="margin-top:10px">${t('automation.varsPreviewTitle')} <span id="ssh-vars-list" class="ssh-vars-list"><span class="t-note">${t('automation.selectHostCmdFirst')}</span></span></div>
         </div>`,
-        `<button class="btn lg" onclick="closeModal('add-source-modal')">${t('common.cancel')}</button><button class="btn lg primary" onclick="submitAddSource()">${t('automation.addSource')}</button>`);
+        `<button class="btn lg" onclick="closeModal('add-source-modal')">${t('common.cancel')}</button><button class="btn lg primary" onclick="submitAddSource()">${t('automation.addSource')}</button>`, "closeModal('add-source-modal')");
     
+    for (const type of ['rest','websocket','socketio']) mountMappings(modal.querySelector('#source-'+type+'-config'),[]);
     document.body.appendChild(modal);
     bindConfigurationEditor(modal, 'sources');
-    setTimeout(() => modal.classList.add('show'), 10);
 }
 
 let wsTestSocket = null;
@@ -21678,7 +21760,8 @@ async function testSioConnection() {
     const modal = document.getElementById('add-source-modal');
     const url = modal.querySelector('#source-sio-url').value.trim();
     const event = modal.querySelector('#source-sio-event').value.trim();
-    const timeout = parseInt(modal.querySelector('#source-sio-timeout').value) || 15000;
+    const timeout = modal.querySelector('#source-sio-timeout');
+    if (!timeout.value || !timeout.validity.valid) {fieldError(timeout,configText('intervalInvalid'));return;}
     
     if (!url) {
         fieldError('source-sio-url', t('ui.alertEnterSioAddress'));
@@ -21702,7 +21785,7 @@ async function testSioConnection() {
     try {
         // 通过 ESP32 测试 Socket.IO 连接
         // 如果没有指定事件，将获取服务器推送的第一个事件
-        const params = { url, timeout_ms: timeout };
+        const params = { url, timeout_ms: timeout.valueAsNumber };
         if (event) params.event = event;
         
         const result = await api.call('automation.proxy.socketio_test', params, 'POST');
@@ -21903,20 +21986,6 @@ function switchSourceType(type) {
             varConfig.style.display = type === 'variable' ? 'block' : 'none';
         }
         
-        // 处理数据源 ID 输入框的只读状态
-        const sourceIdInput = document.getElementById('source-id');
-        if (sourceIdInput) {
-            if (type === 'variable') {
-                // 指令变量类型：ID 由选择的命令决定，设为只读
-                sourceIdInput.readOnly = true;
-                sourceIdInput.placeholder = typeof t === 'function' ? t('automationPage.autoFilledByCmd') : '由选择的指令自动填入';
-            } else {
-                // 其他类型：允许手动输入
-                sourceIdInput.readOnly = false;
-                sourceIdInput.placeholder = typeof t === 'function' ? t('automation.sourceIdPlaceholder') : '如: cpu_temp';
-                sourceIdInput.value = '';  // 清空之前可能由指令填入的值
-            }
-        }
     }, { resetScroll: true });
     if (type === 'variable') {
         loadSshHostsForSource();
@@ -21962,7 +22031,7 @@ async function loadSshHostsForSource() {
             
             let html = '<option value="">' + (typeof t === 'function' ? t('automationPage.selectHostPrompt') : '-- 请选择主机 --') + '</option>';
             hosts.forEach(h => {
-                const label = `${h.id} (${h.username}@${h.host}:${h.port || 22})`;
+                const label = `${automationHostName(h.id,h.host)} (${h.username}@${h.host}:${h.port || 22})`;
                 html += `<option value="${escapeHtml(h.id)}">${escapeHtml(label)}</option>`;
             });
             hostSelect.innerHTML = html;
@@ -21988,7 +22057,8 @@ async function onSshHostChangeForSource() {
     try {
         const result = requireApiSuccess(await api.call('ssh.commands.list', {host_id: hostId}, 'GET'), 'ssh.commands.list');
         if (!await accept(result.data) || document.getElementById('source-ssh-host').value !== hostId) return;
-        modal._sourceCommands = result.data.commands || [];
+        modal._sourceCommands = (result.data.commands || []).filter(cmd => (cmd.var_name || cmd.varName)?.trim() && cmd.enabled !== false && !cmd.orphan);
+        if (!modal._sourceCommands.length) {select.innerHTML = `<option value="">${shortcutText('needPrefix')}</option>`;return;}
         select.innerHTML = `<option value="">${t('promptRepair.chooseCommand')}</option>` + modal._sourceCommands.map((command,index) =>
             `<option value="${index}">${escapeHtml(command.name || command.id)}</option>`).join('');
     } catch (error) {if (modal._configuration?.current()) select.innerHTML = `<option value="">${escapeHtml(failureText({error, write: false}))}</option>`;}
@@ -22002,7 +22072,6 @@ function onSshCmdChange() {
     const cmdIdx = document.getElementById('source-ssh-cmd').value;
     const preview = document.getElementById('source-ssh-cmd-preview');
     const varsListDiv = document.getElementById('ssh-vars-list');
-    const sourceIdInput = document.getElementById('source-id');
     const sourceLabelInput = document.getElementById('source-label');
     
     if (!hostId || cmdIdx === '') {
@@ -22028,7 +22097,7 @@ function onSshCmdChange() {
     }
     
     // 更新变量预览
-    const varName = cmd.varName || cmd.name;  // 优先使用 varName，否则用 name
+    const varName = cmd.var_name || cmd.varName;
     if (varsListDiv) {
         varsListDiv.innerHTML = `
             <div class="var-item-preview"><code>${escapeHtml(varName)}.status</code> - ${t('varPreview.status')}</div>
@@ -22041,11 +22110,6 @@ function onSshCmdChange() {
         `;
     }
     
-    // 自动填充数据源 ID 和显示名称（基于命令的 varName）
-    if (sourceIdInput) {
-        sourceIdInput.value = varName;
-        sourceIdInput.readOnly = true;  // 设为只读，因为必须与 varName 一致
-    }
     if (sourceLabelInput && !sourceLabelInput.value) {
         sourceLabelInput.value = cmd.name || varName;
     }
@@ -22056,29 +22120,36 @@ function onSshCmdChange() {
  */
 async function submitAddSource() {
     const id = document.getElementById('source-id').value.trim();
-    const label = document.getElementById('source-label').value.trim() || id;
+    const label = document.getElementById('source-label').value.trim();
     const type = document.getElementById('source-type').value;
-    const interval = parseInt(document.getElementById('source-interval')?.value) || 1000;
     const enabled = document.getElementById('source-enabled').checked;
     
+    if (!label) {fieldError('source-label',configText('requiredField'));return;}
+    if (!validBytes(document.getElementById('source-label'),47)) return;
+    for (const input of document.querySelectorAll('#source-'+type+'-config input[type=number]')) {
+        if (!input.value || !input.validity.valid || (input.id==='source-ws-reconnect' && Number(input.value)>65535)) {
+            fieldError(input,configText('intervalInvalid'));return;
+        }
+    }
     if (!id) {
         fieldError('source-id', t('ui.alertEnterSourceId'));
         return;
     }
     
-    const params = { id, label, type, poll_interval_ms: interval, enabled };
+    const params = { id, label, type, poll_interval_ms: 0, enabled };
     
     // 根据类型添加额外参数
     if (type === 'websocket') {
         params.uri = document.getElementById('source-ws-uri').value.trim();
         params.json_path = document.getElementById('source-ws-path').value.trim();
-        params.reconnect_ms = parseInt(document.getElementById('source-ws-reconnect').value) || 5000;
+        params.reconnect_ms = document.getElementById('source-ws-reconnect').valueAsNumber;
         
         if (!params.uri) {
             fieldError('source-ws-uri', t('ui.alertEnterWsUri'));
             return;
         }
     } else if (type === 'rest') {
+        params.poll_interval_ms = document.getElementById('source-interval').valueAsNumber;
         params.url = document.getElementById('source-rest-url').value.trim();
         params.method = document.getElementById('source-rest-method').value;
         params.json_path = document.getElementById('source-rest-path').value.trim();
@@ -22093,7 +22164,7 @@ async function submitAddSource() {
         params.url = document.getElementById('source-sio-url').value.trim();
         params.event = document.getElementById('source-sio-event').value.trim();
         params.json_path = document.getElementById('source-sio-path').value.trim();
-        params.timeout_ms = parseInt(document.getElementById('source-sio-timeout').value) || 15000;
+        // The timeout belongs to the connection test, not the stored Socket.IO source.
         
         // 自动发现开关
         const autoDiscoverEl = document.getElementById('source-sio-auto-discover');
@@ -22128,25 +22199,25 @@ async function submitAddSource() {
             return;
         }
         
-        // 使用命令的 varName 或 name 作为变量前缀
-        const varName = cmd.varName || cmd.name;
-        
-        // SSH 命令配置 - 从已创建的指令中获取
         params.ssh_host_id = hostId;
-        params.ssh_command = cmd.command;
-        params.var_prefix = varName + '.';  // 变量前缀
-        params.var_watch_all = true;         // 监视所有生成的变量
-        
-        // 高级选项（从命令配置中获取）
-        if (cmd.expectPattern) params.ssh_expect_pattern = cmd.expectPattern;
-        if (cmd.failPattern) params.ssh_fail_pattern = cmd.failPattern;
-        if (cmd.extractPattern) params.ssh_extract_pattern = cmd.extractPattern;
-        if (cmd.timeout && cmd.timeout !== 30) params.ssh_timeout = cmd.timeout;
-        
-        // 执行间隔（秒转毫秒）
-        params.poll_interval_ms = (parseInt(document.getElementById('source-var-interval').value) || 60) * 1000;
+        params.var_prefix = (cmd.var_name || cmd.varName) + '.';
+        params.var_watch_all = true;
+        params.poll_interval_ms = document.getElementById('source-var-interval').valueAsNumber * 1000;
     }
     
+    if (type !== 'variable') {
+        const area = document.getElementById('source-'+type+'-config');
+        for (const field of area.querySelectorAll('input.field:not([type=number])')) {
+            const max = field.id.endsWith('-auth') ? 47 : field.id.endsWith('-event') ? 63 : field.id.endsWith('-path') ? 62-id.length : 95;
+            if (!validBytes(field,max)) return;
+        }
+        const mappings = readSourceMappings(area);
+        if (!mappings) return;
+        if (mappings.length) params.mappings = mappings;
+        if (params.json_path && mappings.length===4 && !mappings.some(m=>m.path===params.json_path)) {
+            fieldError(area.querySelector('[id$="-path"]'),shortcutText('mapLimit'));return;
+        }
+    }
     const messageParams = { name: label };
     try {
         const result = await configurationEditorSave('add-source-modal', 'automation.sources.add', params);
@@ -22194,8 +22265,10 @@ function getRuleIconRi(icon) {
  * 显示添加/编辑规则模态框
  * @param {object} ruleData - 编辑时传入现有规则数据，添加时为 null
  */
-function showAddRuleModal(ruleData = null) {
-    const isEdit = !!ruleData;
+function showAddRuleModal(ruleData = null, duplicate = false) {
+    if (maintenanceLocked) return;
+    const isEdit = !!ruleData && !duplicate;
+    const ruleId = isEdit ? ruleData.id : newAutomationId('rule');
     
     // 移除可能存在的旧模态框
     const oldModal = document.getElementById('add-rule-modal');
@@ -22213,11 +22286,22 @@ function showAddRuleModal(ruleData = null) {
         `<button type="button" class="btn icon sm icon-btn${i === 0 ? ' selected' : ''}" data-icon="${ri}" onclick="selectRuleIcon('${ri}')"><svg class="i"><use href="#${ri}"/></svg></button>`
     ).join('');
     const sw = (id, on, label, extra = '') => swc(id, on, `aria-label="${label}" ${extra}`);
-    const remove = '<button type="button" class="btn icon sm quiet" onclick="this.closest(\'.row\').remove()" aria-label="' + t('securityPage.remove') + '" title="' + t('securityPage.remove') + '"><svg class="i"><use href="#ri-close-line"/></svg></button>';
-    modal.innerHTML = sheet(760, isEdit ? t('automation.editRule') : t('automation.addRule'), `
+    modal.innerHTML = sheet(920, isEdit ? t('automation.editRule') : shortcutText('newRule'), `
+        <div class="sc-editor sc-rule"><section>
+        ${gt(shortcutText('trigger'))}
+        <input type="hidden" id="rule-id" value="${escapeHtml(ruleId)}">
         ${grp(
-            row(t('automation.ruleId'), `<input type="text" id="rule-id" class="field mono" style="width:220px" aria-label="${t('automation.ruleId')}">`, t('automation.ruleIdPlaceholder')) +
-            row(t('automation.ruleName'), inp('rule-name', 220, ''), t('automation.ruleNamePlaceholder')) +
+            row(t('automation.ruleName') + ' *', inp('rule-name', 190, t('automation.ruleNamePlaceholder'))) +
+            row(t('automation.manualOnly'), sw('rule-manual-only', true, t('automation.manualOnly'), 'onchange="toggleManualOnly()"')) +
+            row(t('automation.ruleShowPanel'), sw('rule-show-dashboard', true, t('automation.ruleShowPanel'), `onchange="this.dataset.dirty='true'"`)) )}
+        <div class="sec-h wrap">
+            <span class="t-label">${t('automation.triggerConditions')}</span>
+            <select id="rule-logic" class="field sm" aria-label="${t('automation.conditionLogic')}"><option value="and">AND</option><option value="or">OR</option></select>
+                <button class="btn sm" id="add-condition-btn" onclick="addConditionRow()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
+        </div>
+        <div class="grp" id="conditions-container"><div class="row empty-hint"><span class="t-note">${t('automation.addConditionHint')}</span></div></div>
+        <details class="sc-extra"><summary>${shortcutText('triggerOptions')}</summary>
+        ${grp(
             row(t('automation.iconLabel'), `<div class="seg"><button type="button" class="on icon-tab" onclick="switchRuleIconType('emoji')">${t('automation.iconTab')}</button><button type="button" class="icon-tab" onclick="switchRuleIconType('image')">${t('automation.imageTab')}</button></div><button type="button" class="btn icon sm" id="rule-icon-toggle" onclick="toggleRuleIconPanel()" aria-label="${t('automation.iconLabel')}" title="${t('automation.iconLabel')}"><svg class="i"><use href="#ri-thunderstorms-line"/></svg></button>`) +
             `<div class="row" id="rule-icon-panel" hidden style="display:block;padding:12px 0">
                 <div id="rule-icon-emoji-picker" class="icon-picker" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
@@ -22233,48 +22317,37 @@ function showAddRuleModal(ruleData = null) {
             </div>`)}
         <input type="hidden" id="rule-icon" value="ri-thunderstorms-line">
         <input type="hidden" id="rule-icon-type" value="emoji">
-        <input type="hidden" id="rule-revision" value="${isEdit ? ruleData.revision : 0}">
-        ${gt(t('automation.ruleOptions'))}
         ${grp(
-            row(t('automation.conditionLogic'), `<select id="rule-logic" class="field" style="width:110px"><option value="and">AND</option><option value="or">OR</option></select>`) +
-            row(t('automation.cooldownShort'), inp('rule-cooldown', 100, '', 'num', 'type="number" value="0" min="0"') + unit('ms')) +
-            row(t('automation.bootDelay'), inp('rule-boot-delay', 100, '', 'num', `type="number" value="0" min="0" max="4294967295" aria-label="${t('automation.bootDelay')}"`) + unit(t('common.secondsShort'))) +
+            row(t('automation.cooldownShort'), inp('rule-cooldown', 100, '', 'num', 'type="number" required value="0" min="0" max="4294967295"') + unit('ms')) +
+            row(t('automation.bootDelay'), inp('rule-boot-delay', 100, '', 'num', `type="number" required value="0" min="0" max="4294967295" aria-label="${t('automation.bootDelay')}"`) + unit(t('common.secondsShort'))) +
             row(t('automation.enableImmediately'), sw('rule-enabled', true, t('automation.enableImmediately'))) +
-            row(t('automation.ruleShowPanel'), sw('rule-show-dashboard', true, t('automation.ruleShowPanel'), `onchange="this.dataset.dirty='true'"`)) +
             row(t('automation.ruleAllowManualTrigger'), sw('rule-allow-manual', true, t('automation.ruleAllowManualTrigger'), `onchange="this.dataset.dirty='true'"`)))}
-        <div class="sec-h${isEnglish() ? ' wrap' : ''}" style="margin:18px 4px 6px">
-            <span class="t-label">${t('automation.triggerConditions')}</span>
-            <span style="display:flex;align-items:center;gap:12px">
-                <span style="display:flex;gap:8px;align-items:center">${sw('rule-manual-only', false, t('automation.manualOnly'), 'onchange="toggleManualOnly()"')}<span class="t-body">${t('automation.manualOnly')}</span></span>
-                <button class="btn sm" id="add-condition-btn" onclick="addConditionRow()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
-            </span>
-        </div>
-        <div class="grp" id="conditions-container"><div class="row empty-hint"><span class="t-note">${t('automation.addConditionHint')}</span></div></div>
-        <div class="sec-h" style="margin:18px 4px 6px">
-            <span class="t-label">${t('automation.executionActions')}</span>
-            <button class="btn sm" onclick="addActionTemplateRow()"><svg class="i"><use href="#ri-add-line"/></svg>${t('common.add')}</button>
-        </div>
-        <div class="grp" id="actions-container"><div class="row empty-hint"><span class="t-note">${t('automation.selectFromTemplatesHint')}</span></div></div>
-        <div class="t-note" style="margin:6px 4px 0">${t('automation.createActionFirstHint')}</div>`,
-        `<button class="btn lg" onclick="closeModal('add-rule-modal')">${t('common.cancel')}</button><button class="btn lg primary" onclick="${isEdit ? configurationHandler('submitAddRule', ruleData.id) : 'submitAddRule()'}">${isEdit ? t('automationPage.saveRuleChanges') : t('automation.addRule')}</button>`);
+        </details>
+        ${isEdit ? technicalId(ruleId) : ''}
+        </section><section>
+        ${gt(shortcutText('sequence'))}
+        <div id="actions-container"></div>
+        <div class="step-palette">${inlineKinds.map((kind,i)=>`<button type="button" class="btn sm" data-add-step="${kind}" onclick="addInlineStep('${kind}')"><svg class="i"><use href="#ri-${stepIcons[i]}-line"/></svg>+ ${stepLabel(kind)}</button>`).join('')}</div>
+        </section></div>`,
+        `<button class="btn lg" onclick="closeModal('add-rule-modal')">${t('common.cancel')}</button><button class="btn lg primary" onclick="${isEdit ? configurationHandler('submitAddRule', ruleData.id) : 'submitAddRule()'}">${shortcutText('saveRule')}</button>`, "closeModal('add-rule-modal')");
     
     document.body.appendChild(modal);
     const context = bindConfigurationEditor(modal, 'rules', ruleData?.active_version);
+    modal.querySelector('#rule-name').focus({preventScroll:true});
     setTimeout(() => modal.classList.add('show'), 10);
     
     // 如果是编辑模式，填充现有数据
-    if (isEdit && ruleData) {
-        document.getElementById('rule-id').value = ruleData.id;
-        document.getElementById('rule-id').disabled = true;
-        document.getElementById('rule-show-dashboard').checked = ruleData.show_on_dashboard === true;
+    if (ruleData) {
+        modal._originalRule = ruleData;
+        document.getElementById('rule-show-dashboard').checked = !duplicate && (ruleData.show_on_dashboard ?? ruleData.manual_trigger) === true;
         document.getElementById('rule-show-dashboard').dataset.present = String(Object.hasOwn(ruleData, 'show_on_dashboard'));
-        document.getElementById('rule-allow-manual').checked = ruleData.allow_manual_trigger === true;
+        document.getElementById('rule-allow-manual').checked = (ruleData.allow_manual_trigger ?? ruleData.manual_trigger) === true;
         document.getElementById('rule-allow-manual').dataset.present = String(Object.hasOwn(ruleData, 'allow_manual_trigger'));
-        document.getElementById('rule-name').value = ruleData.name || '';
-        document.getElementById('rule-logic').value = ruleData.logic || 'and';
+        document.getElementById('rule-name').value = duplicate ? shortcutText('copyName',{name:ruleData.name}) : ruleData.name || '';
+        document.getElementById('rule-logic').value = ruleData.conditions?.logic || ruleData.logic || 'and';
         document.getElementById('rule-cooldown').value = ruleData.cooldown_ms || 0;
         document.getElementById('rule-boot-delay').value = ruleData.boot_delay_s ?? 0;
-        document.getElementById('rule-enabled').checked = ruleData.enabled !== false;
+        document.getElementById('rule-enabled').checked = !duplicate && ruleData.enabled !== false;
         
         // 填充图标（兼容旧 emoji 和新 ri-xxx）
         const icon = ruleData.icon || 'ri-thunderstorms-line';
@@ -22290,38 +22363,29 @@ function showAddRuleModal(ruleData = null) {
             selectRuleIcon(icon);
         }
         
-        // 填充条件
-        if (ruleData.conditions && ruleData.conditions.length > 0) {
-            ruleData.conditions.forEach(cond => {
-                addConditionRow(cond);
-            });
-        }
-        
-        // 填充手动触发标记（在填充条件之后设置，以便正确更新 UI）
-        if (ruleData.manual_trigger) {
-            document.getElementById('rule-manual-only').checked = true;
-            toggleManualOnly();  // 更新 UI 状态
-        }
-        
-        // 填充动作
-        if (ruleData.actions && ruleData.actions.length > 0) {
-            // 异步加载动作模板行
-            modal.dataset.loading = 'true';
-            (async () => {
-                try { for (const act of ruleData.actions) {
-                    if (!context.current()) return;
-                    await addActionTemplateRow(
-                        act.template_id, 
-                        act.delay_ms || 0,
-                        act.repeat_mode || 'once',
-                        act.repeat_count || 1,
-                        act.repeat_interval_ms ?? 1000,
-                        act.condition || null, act
-                    );
-                } } finally { modal.dataset.loading = 'false'; }
-            })();
-        }
+        const conditions = ruleData.conditions?.items ?? ruleData.conditions ?? [];
+        conditions.forEach(cond => addConditionRow(cond));
+        document.getElementById('rule-manual-only').checked = !!ruleData.manual_trigger;
+        const actions = ruleData.actions || [];
+        modal.dataset.loading = 'true';
+        const palette = modal.querySelectorAll('[data-add-step]');
+        palette.forEach(b => b.disabled = true);
+        (async () => {
+            try {
+                if (actions.some(a=>a.template_id)) {
+                    const failure = await loadActionTemplatesForRule();
+                    if (failure && context.current() && !context.stale) reportFailure(failure);
+                }
+                if (!context.current()) return;
+                for (const act of actions) addInlineStep(act.type,act);
+            } finally {
+                modal.dataset.loading = 'false';
+                palette.forEach(b => b.disabled = false);
+            }
+        })();
     }
+    if (!ruleData) addInlineStep('led');
+    toggleManualOnly();
 }
 
 /**
@@ -22334,6 +22398,9 @@ function toggleManualOnly() {
     container.querySelectorAll('input, select, button').forEach(el => { el.disabled = checked; });
     let note = document.getElementById('rule-preserved-conditions');
     if (!note) { note = document.createElement('p'); note.id = 'rule-preserved-conditions'; note.className = 't-note'; note.style.margin = '6px 4px'; container.before(note); }
+    container.hidden = checked;
+    document.getElementById('add-condition-btn').closest('.sec-h').hidden = checked;
+    note.hidden = !checked || !container.querySelector('.condition-row');
     note.textContent = checked ? runtimeText('conditionsPreserved') : '';
 }
 
@@ -22460,18 +22527,25 @@ function fillConditionEditor(row, kind, condition = null) {
     fields.operator.value = operator;
     fields.variable.value = condition?.variable ?? '';
     fields.variableButton.textContent = fields.variable.value || t('automation.selectVariable');
-    fields.value.value = condition ? JSON.stringify(condition.value) : '';
+    fields.value.defaultValue = condition ? JSON.stringify(condition.value ?? null) : '';
     for (const key of ['variableButton', 'operator', 'value']) fields[key].id = row.id + '-' + key;
 }
 function readConditionEditor(row, kind) {
     const fields = conditionEditorFields(row, kind);
     const fail = (field, key, params) => { fieldError(fields[field].id, t('conditionEditor.' + key, params)); return null; };
+    const original = row._originalCondition;
+    const condition = structuredClone(original ?? {});
     const variable = fields.variable.value;
-    if (!variable.trim()) return fail('variableButton', 'variableRequired');
-    if (variable.includes('\0') || new TextEncoder().encode(variable).length >= 64)
-        return fail('variableButton', 'variableInvalid');
+    if (variable !== original?.variable) {
+        if (!variable.trim()) return fail('variableButton', 'variableRequired');
+        if (variable.includes('\0') || new TextEncoder().encode(variable).length >= 64)
+            return fail('variableButton', 'variableInvalid');
+        condition.variable = variable;
+    }
     const operator = fields.operator.value;
     if (!CONDITION_OPERATORS.includes(operator)) return fail('operator', 'unsupportedOperator', {operator});
+    if (!original || operator !== (original.operator ?? 'eq')) condition.operator = operator;
+    if (original && fields.value.value === fields.value.defaultValue) return condition;
     const raw = fields.value.value.trim();
     let value;
     try { value = JSON.parse(raw); } catch (_) { value = raw; }
@@ -22486,13 +22560,12 @@ function readConditionEditor(row, kind) {
         if (new TextEncoder().encode(value).length >= 64) return fail('value', 'stringTooLong');
         valueType = 4;
     } else return fail('value', 'scalarRequired');
-    const original = row._originalCondition;
     if (original && Object.is(value, original.value) && original.value_type !== undefined) {
         if (original.value_type !== valueType && !(original.value_type === 3 && typeof value === 'number'))
             return fail('value', 'typeInvalid');
         valueType = original.value_type;
     }
-    return {variable, operator, value, value_type: valueType};
+    return {...condition, value, value_type:valueType};
 }
 
 /** 添加条件行；接收完整条件 {variable, operator, value, value_type}。 */
@@ -22577,108 +22650,534 @@ async function loadActionTemplatesForRule() {
         return { op: 'action.list', error: e, endpoint: 'automation.actions.list' };
     }
 }
-
-/**
- * 添加动作模板选择行
- * @param {string} templateId - 预选中的模板 ID
- * @param {number} delayMs - 预填充的延迟时间
- * @param {string} repeatMode - 重复模式: 'once' | 'while_true' | 'count'
- * @param {number} repeatCount - 重复次数（当 repeatMode='count' 时）
- * @param {number} repeatIntervalMs - 重复间隔毫秒
- * @param {Object|null} condition - 动作条件配置 {variable, operator, value}
- */
-async function addActionTemplateRow(templateId = '', delayMs = 0, repeatMode = 'once', repeatCount = 1, repeatIntervalMs = 1000, condition = null, original = null) {
-    const modal = document.getElementById('add-rule-modal'), context = modal?._configuration;
-    const container = document.getElementById('actions-container');
-    
-    if (original && !templateId) {
-        const row = document.createElement('div'); row.className = 'row action-row';
-        row._originalAction = structuredClone(original); row.dataset.inline = 'true';
-        const label = document.createElement('pre'); label.className = 'mono'; label.style.cssText = 'margin:0;white-space:pre-wrap;font-size:12px'; label.textContent = JSON.stringify(original, null, 2);
-        row.appendChild(label); container.querySelector('.empty-hint')?.remove(); container.appendChild(row);
-        return;
+const inlineKinds = ['led','ssh_cmd_ref','cli','set_var','log','webhook'];
+const stepIcons = ['lightbulb','rocket','computer','bar-chart','file-list','global'];
+const ledModes = ['fill','effect','brightness','turnOff','text','image','qrcode','filter','filter_stop','text_stop'];
+const ledEffects = {
+    matrix: ['fire','rain','coderain','plasma','ripple'],
+    board: ['chase','comet','spin','breathe_wave'],
+    touch: ['pulse','color_cycle','heartbeat']
+};
+const stepLabel = shortcutText;
+const webhookMethods = ['POST','GET','PUT'];
+function stepField(key, value, options = {}) {
+    const {label = stepLabel(key), choices, min, max, required, kind, bytes, placeholder} = options;
+    const attr = `class="field sm" data-step="${key}" aria-label="${escapeHtml(label)}"${required ? ' required' : ''}${bytes ? ' data-bytes="'+bytes+'"' : ''}`;
+    let control;
+    if (choices) {
+        control = `<select ${attr}>${choices.map(choice => {
+            const [id, title] = Array.isArray(choice) ? choice : [choice,choice];
+            return `<option value="${escapeHtml(String(id))}" ${String(id) === String(value) ? 'selected' : ''}>${escapeHtml(title)}</option>`;
+        }).join('')}</select>`;
+    } else if (kind === 'check') {
+        control = `<input type="checkbox" class="switch" role="switch" data-step="${key}" ${value ? 'checked' : ''}>`;
+    } else if (kind === 'area') {
+        control = `<textarea ${attr} rows="3"></textarea>`;
+    } else {
+        control = `<input ${attr} type="${min !== undefined ? 'number' : kind || 'text'}" value="${escapeHtml(String(value ?? ''))}"
+            ${min !== undefined ? `min="${min}" max="${max}"` : ''} placeholder="${escapeHtml(placeholder || '')}">`;
     }
-    // 先加载模板列表
-    const loadFailure = await loadActionTemplatesForRule();
-    if (!context?.current()) return;
-    const cachedActionTemplates = modal._actionTemplates || [];
+    return `<label class="sc-field${kind === 'area' ? ' sc-wide' : ''}">${escapeHtml(label)}${control}</label>`;
+}
 
-    if (cachedActionTemplates.length === 0 && !original) {
-        // an empty list is a different problem from a list that could not be read
-        if (loadFailure) reportFailure(loadFailure);
-        else reportFailure({ op: 'rule.addAction', phase: 'blocked', token: 'no_action_template' }, { type: 'warning' });
-        return;
+function modesForDevice(device) {
+    return device === 'matrix' ? [5,1,4,0,6,7,8,9,2,3] : [0,1,2,3];
+}
+const ledScrollDirections = ['none','left','right','up','down'];
+const ledAlignments = ['','left','center','right'];
+const ledQrLevels = ['L','M','Q','H'].map(v => [v.charCodeAt(0),v]);
+function effectsForDevice(device) {
+    return ['rainbow','breathing','solid','sparkle',...ledEffects[device]];
+}
+
+// Product defaults apply only to new steps and deliberate mode changes.
+function defaultLedForMode(device, ctrl_type) {
+    const led = {type:'led', device, ctrl_type};
+    switch (ctrl_type) {
+        case 0: return {...led, color:'#000000', index:255};
+        case 1: return {...led, effect:'rainbow'};
+        case 2: return {...led, brightness:160};
+        case 4: return {...led, text:'', font:'', color:'#000000', scroll:'none', loop:false,
+            speed:50, align:'', auto_pos:true, x:0, y:0};
+        case 5: return {...led, image_path:'', center:true};
+        case 6: return {...led, qr_text:'', qr_ecc:77, qr_color_set:false, color:'#000000', image_path:''};
+        case 7: return {...led, filter:'pulse'};
+        default: return led;
     }
-    
-    // 移除空提示
-    const emptyP = container.querySelector('.empty-hint');
-    if (emptyP) emptyP.remove();
-    
-    const row = document.createElement('div');
-    row.className = 'row action-row template-select-row';
-    row.style.cssText = 'gap:8px;flex-wrap:wrap;padding:8px 0';
-    row._originalAction = original ? structuredClone(original) : null;
-    row.id = `action-row-${actionRowCount}`;
-    
-    // 构建模板选项
-    let optionsHtml = '<option value="">' + t('promptRepair.chooseAction') + '</option>';
-    cachedActionTemplates.forEach(tpl => {
-        const typeLabel = getActionTypeLabel(tpl.type);
-        const selected = tpl.id === templateId ? 'selected' : '';
-        optionsHtml += `<option value="${escapeHtml(tpl.id)}" data-template-name="${escapeHtml(tpl.name || tpl.id)}" ${selected}>${escapeHtml(tpl.name || tpl.id)} (${typeLabel})</option>`;
+}
+
+// ts_action_parse_color ignores leading whitespace. Named and bare colors require an exact match.
+const ledNamedColors = {
+    red:'ff0000', green:'00ff00', blue:'0000ff', white:'ffffff', black:'000000',
+    yellow:'ffff00', cyan:'00ffff', magenta:'ff00ff', orange:'ffa500', purple:'800080', pink:'ffc0cb'
+};
+function ledColorHex(value) {
+    if (typeof value !== 'string') return null;
+    const color = value.trimStart().toLowerCase();
+    if (Object.hasOwn(ledNamedColors, color)) return '#' + ledNamedColors[color];
+    if (/^[0-9a-f]{6}$/.test(color)) return '#' + color;
+    const hex = /^#([0-9a-f]{1,6})\s*$/.exec(color);
+    if (hex) return '#' + hex[1].padStart(6,'0');
+    const rgb = /^rgb\(\s*([+-]?\d+),\s*([+-]?\d+),\s*([+-]?\d+)\)\s*$/.exec(color);
+    if (!rgb) return null;
+    const channels = rgb.slice(1).map(Number);
+    if (channels.some(n => n < 0 || n > 255)) return null;
+    const [r,g,b] = channels;
+    return rgbToHex({r,g,b});
+}
+
+// A null result keeps the original step in the read-only editor. Only fields
+// the controls can represent may take part in a read/edit/write round trip.
+function normalizeInlineLedAction(action) {
+    if (typeof action.device !== 'string') return null;
+    const device = action.device.replace(/^led_/, '');
+    let mode = action.ctrl_type ?? 0;
+    if (!Object.hasOwn(ledEffects, device) || !modesForDevice(device).includes(mode)) return null;
+    if (mode === 0 && action.effect) mode = 1;
+    const led = {type:'led', device, ctrl_type:mode};
+    if ([0,4,6].includes(mode)) {
+        const input = mode === 6 ? action.qr_fg ?? action.color : action.color;
+        led.color = input === undefined ? rgbToHex(action) : ledColorHex(input);
+        if (!led.color) return null;
+    }
+    switch (mode) {
+        case 0: return {...led, index:action.index ?? 0};
+        case 1:
+            if (!effectsForDevice(device).includes(action.effect)) return null;
+            return {...led, effect:action.effect};
+        case 2: return {...led, brightness:action.brightness ?? 0};
+        case 4: {
+            const scroll = action.scroll || 'none', align = action.align ?? '', speed = action.speed ?? 0;
+            if (!ledScrollDirections.includes(scroll) || !ledAlignments.includes(align) || speed > 100) return null;
+            return {...led, text:action.text, font:action.font, scroll, loop:action.loop, speed, align,
+                auto_pos:action.auto_pos !== false, x:action.x ?? 0, y:action.y ?? 0};
+        }
+        case 5: return {...led, image_path:action.image_path, center:action.center ?? true};
+        case 6: {
+            const ecc = action.qr_ecc ?? 0;
+            if (ecc && !ledQrLevels.some(([code]) => code === ecc)) return null;
+            // The executor uses nonzero RGB even when the explicit flag is false.
+            const explicit = typeof action.qr_fg === 'string' || action.qr_color_set === true;
+            return {...led, qr_text:action.qr_text, qr_ecc:ecc, image_path:action.qr_bg_image ?? action.image_path ?? '',
+                qr_color_set:explicit || led.color !== '#000000'};
+        }
+        case 7: {
+            const {filter, filter_params} = action;
+            if (!Object.hasOwn(filterConfig, filter)) return null;
+            if (Object.keys(filter_params ?? {}).some(key => !filterConfig[filter].params.includes(key))) return null;
+            return {...led, filter, filter_params};
+        }
+        default: return led;
+    }
+}
+
+function ledStepFields(a) {
+    const {device, ctrl_type:mode, color} = a;
+    const f = stepField, check = {kind:'check'};
+    let fields = f('device',device,{choices:Object.keys(ledEffects).map(k=>[k,stepLabel(k)])}) +
+        f('ctrl_type',mode,{choices:modesForDevice(device).map(n=>[n,stepLabel(ledModes[n])])});
+    switch (mode) {
+        case 0:
+            fields += f('color',color,{kind:'color'}) + f('index',a.index,{min:0,max:255,required:true});
+            break;
+        case 1:
+            fields += f('effect',a.effect,{required:true,choices:effectsForDevice(device).map(k=>[k,effectDisplayName(k)])});
+            break;
+        case 2: fields += f('brightness',a.brightness,{min:0,max:255,required:true}); break;
+        case 4:
+            fields += f('text',a.text,{bytes:127,required:true}) + f('font',a.font,{bytes:31,placeholder:'pixel9x9'}) +
+                f('color',color,{kind:'color'}) + f('scroll',a.scroll,{choices:ledScrollDirections.map(k=>[k,stepLabel(k)])}) +
+                f('loop',a.loop,check) + f('speed',a.speed,{min:0,max:100,required:true}) +
+                f('align',a.align,{choices:ledAlignments.map(k=>[k,stepLabel(k || 'unset')])}) +
+                f('auto_pos',a.auto_pos,check) +
+                f('x',a.x,{min:-32768,max:32767}) + f('y',a.y,{min:-32768,max:32767});
+            break;
+        case 5: fields += f('image_path',a.image_path,{required:true,bytes:127,placeholder:'/sdcard/images/…'}) + f('center',a.center,check); break;
+        case 6:
+            fields += f('qr_text',a.qr_text,{bytes:255,required:true}) +
+                f('qr_ecc',a.qr_ecc,{choices:[[0,stepLabel('unset')],...ledQrLevels]}) +
+                f('qr_color_set',a.qr_color_set,check) +
+                f('color',color,{kind:'color'}) + f('image_path',a.image_path,{bytes:127,label:stepLabel('backgroundImage')});
+            break;
+        case 7: {
+            const filters = Object.keys(filterConfig).filter(k => !k.includes('-') || k === a.filter);
+            fields += f('filter',a.filter,{choices:filters.map(k=>[k,filterDisplayName(k)])});
+            for (const k of filterConfig[a.filter].params) {
+                const {min,max,label} = paramLabels[k];
+                fields += f('param-'+k,a.filter_params?.[k],{min,max,label,placeholder:stepLabel('unset')+` (${min}–${max})`});
+            }
+            break;
+        }
+    }
+    return fields;
+}
+
+async function loadStepChoices(row, action) {
+    const modal = row.closest('.modal');
+    const ssh = action.type === 'ssh_cmd_ref';
+    const select = row.querySelector('select[data-step]');
+    const note = row.querySelector('.sc-preview');
+    const endpoint = ssh ? 'ssh.commands.list' : 'automation.variables.list';
+    const accept = configurationEditorRead(modal.id);
+    try {
+        const choices = modal._choices ||= new Map();
+        if (!choices.has(endpoint)) choices.set(endpoint,api.call(endpoint, ssh ? {} : {include_value:false}, 'GET'));
+        const result = requireApiSuccess(await choices.get(endpoint),endpoint);
+        if (!row.isConnected || !modal._configuration.current() || (ssh && !await accept(result.data))) return;
+        const items = ssh ? result.data.commands.filter(c=>c.enabled !== false && !c.orphan) :
+            result.data.variables.filter(v=>!v.readonly);
+        const initial = ssh ? action.cmd_id : action.variable;
+        select.replaceChildren(new Option(t(ssh ? 'promptRepair.chooseCommand' : 'automation.selectVariable'),''));
+        for (const item of items) {
+            select.add(new Option(ssh ? item.name+' · '+automationHostName(item.host_id) : item.name, ssh ? item.id : item.name));
+        }
+        if (initial && ![...select.options].some(opt=>opt.value===initial))
+            select.add(new Option(runtimeText('referenceUnresolved'),initial));
+        select.value = initial || '';
+        select.onchange = () => {
+            row._selection = items.find(item => (ssh ? item.id : item.name) === select.value);
+            note.textContent = row._selection ? (ssh ? row._selection.command : row._selection.type) :
+                select.value ? runtimeText('referenceUnresolved') : '';
+        };
+        select.onchange();
+    } catch(error) {
+        if (row.isConnected) note.textContent = failureText({error,endpoint,write:false});
+    }
+}
+
+function stepFields(a) {
+    const f = stepField;
+    if (a.type === 'led') return ledStepFields(a);
+    if (a.type === 'cli') {
+        const presets = [['powerOn','device --power on --target agx --agx'],['reset','device --reset --target agx --agx'],['fan','fan --set --id 0 --speed 80']];
+        return f('command',a.command,{required:true,kind:'area',bytes:95}) +
+            `<div class="acts wrap sc-wide">${presets.map(([k,cmd])=>`<button type="button" class="btn sm" data-preset="${cmd}">${stepLabel(k)}</button>`).join('')}</div>` +
+            f('var_name',a.var_name,{bytes:53}) + f('timeout_ms',a.timeout_ms,{min:0,max:4294967295}) +
+            `<small class="t-note sc-wide">${stepLabel('cliHint')}</small>`;
+    }
+    if (a.type === 'ssh_cmd_ref' || a.type === 'set_var') {
+        const ssh = a.type === 'ssh_cmd_ref';
+        return f(ssh ? 'cmd_id' : 'variable','',{choices:[['',t('common.loading')]],required:true}) +
+            (ssh ? '' : f('value',typeof a.value === 'string' ? a.value : JSON.stringify(a.value),{required:true})) +
+            '<div class="sc-preview t-note sc-wide"></div>';
+    }
+    if (a.type === 'log') return f('level',[1,2,3,4].includes(a.level) ? a.level : 3,{choices:[[1,'ERROR'],[2,'WARN'],[3,'INFO'],[4,'DEBUG']]}) +
+        f('message',a.message,{kind:'area',bytes:47,required:true});
+    return f('url',a.url,{required:true,bytes:95,kind:'url'}) +
+        f('method',a.method.toUpperCase(),{choices:webhookMethods}) + f('body_template',a.body_template,{kind:'area',bytes:63});
+}
+
+function wireStepFields(row, a) {
+    const panel = row.querySelector('.sc-fields');
+    panel.innerHTML = stepFields(a);
+    for (const el of panel.querySelectorAll('textarea[data-step]')) el.value = a[el.dataset.step] ?? '';
+    if (['ssh_cmd_ref','set_var'].includes(a.type)) loadStepChoices(row,a);
+    panel.querySelectorAll('[data-preset]').forEach(button => button.onclick = () => {
+        const command = panel.querySelector('[data-step="command"]');
+        command.value = button.dataset.preset;
+        command.dispatchEvent(new Event('input', {bubbles:true}));
     });
-    
-    if (templateId && !cachedActionTemplates.some(tpl => tpl.id === templateId))
-        optionsHtml += `<option value="${escapeHtml(templateId)}" data-template-name="${escapeHtml(templateId)}" selected>${escapeHtml(templateId)} (${runtimeText('referenceUnresolved')})</option>`;
-    const rowId = actionRowCount;
-    const showRepeatOptions = repeatMode !== 'once';
-    const hasCondition = condition && condition.variable;
-    
-    const lab = 'display:flex;align-items:center;gap:6px';
-    row.innerHTML = `
-        <select class="field action-template-id" onchange="updateActionTemplatePreview(this)" style="width:300px" aria-label="${t('promptRepair.chooseAction')}">
-            ${optionsHtml}
-        </select>
-        <button type="button" class="btn icon sm quiet" onclick="this.closest('.action-row').remove()" aria-label="${t('securityPage.remove')}" title="${t('securityPage.remove')}"><svg class="i"><use href="#ri-close-line"/></svg></button>
-        <div class="t-note" style="flex-basis:100%;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-            <label style="${lab}">${t('automation.delay')}
-                <input type="number" class="field sm num action-delay" placeholder="0" value="${delayMs}" min="0" style="width:70px">ms
+    if (a.type !== 'led') return;
+
+    const control = key => panel.querySelector(`[data-step="${key}"]`);
+    const device = control('device'), mode = control('ctrl_type'), effect = control('effect');
+    const matrixOnly = a.ctrl_type > 3;
+    const empty = matrixOnly && !row._originalAction ? defaultLedForMode('matrix', a.ctrl_type) : null;
+    const content = [...panel.querySelectorAll('[data-step]')].filter(el => el !== device && el !== mode);
+    function updateControls() {
+        if (control('auto_pos')) for (const k of ['x','y']) control(k).disabled = control('auto_pos').checked;
+        if (control('qr_color_set')) control('color').disabled = !control('qr_color_set').checked;
+        if (!matrixOnly) return;
+        // An empty new Matrix form can still be used to create a board/touch step.
+        const blank = empty && content.every(el => {
+            const value = empty[el.dataset.step];
+            return el.type === 'checkbox' ? el.checked === value : el.value === String(value ?? '');
+        });
+        for (const option of device.options) option.disabled = option.value !== 'matrix' && !blank;
+    }
+    function changeDevice() {
+        const target = device.value;
+        mode.replaceChildren(...modesForDevice(target).map(n=>new Option(stepLabel(ledModes[n]),n,false,n===a.ctrl_type)));
+        if (!effect) return;
+        const current = effect.value || effect.selectedOptions[0].dataset.effect;
+        const choices = effectsForDevice(target);
+        const options = choices.map(name=>new Option(effectDisplayName(name),name,false,name===current));
+        const supported = choices.includes(current);
+        if (!supported) {
+            const blocked = new Option(effectDisplayName(current) + ' · ' + t('protection.unsupported'), '', false, true);
+            blocked.disabled = true;
+            blocked.dataset.effect = current;
+            options.unshift(blocked);
+        }
+        effect.replaceChildren(...options);
+        effect.setCustomValidity(supported ? '' : t('failure.reasons.led_effect_not_found.hint'));
+        effect.dataset.dirty = 'true';
+        effect.dispatchEvent(new Event('change'));
+    }
+    updateControls();
+    panel.oninput = updateControls;
+    panel.onchange = event => {
+        const key = event.target.dataset.step;
+        if (key === 'device' && !matrixOnly) { changeDevice(); return; }
+        if (key === 'effect') effect.setCustomValidity('');
+        if (key === 'qr_color_set') control('color').dataset.dirty = 'true';
+        if (!['device','ctrl_type','filter'].includes(key)) { updateControls(); return; }
+        const next = key === 'filter'
+            ? {type:'led',device:device.value,ctrl_type:7,filter:event.target.value}
+            : defaultLedForMode(device.value, key === 'device' ? 0 : Number(mode.value));
+        if (key === 'ctrl_type') row._newMode = true;
+        wireStepFields(row, next);
+        const target = control(key);
+        target.dataset.dirty = 'true';
+        requestAnimationFrame(() => {
+            if (document.activeElement === document.body) (target.__lgSelect?.btn || target).focus();
+        });
+    };
+}
+
+function assignmentValueType(value) {
+    if (typeof value === 'string') return 4;
+    if (typeof value === 'boolean') return 1;
+    if (!Number.isFinite(value)) return 0;
+    return Number.isInteger(value) && value >= -2147483648 && value <= 2147483647 ? 2 : 3;
+}
+
+function readAssignment(row, action, variable) {
+    const input = row.querySelector('[data-step="value"]');
+    const original = row._originalAction;
+    const edited = !original || (input.dataset.dirty && input.value !== input.defaultValue);
+    if (!edited && (!variable.dataset.dirty || variable.value === original.variable)) return true;
+
+    const target = row._selection;
+    if (!target) { fieldError(variable,stepLabel('valueHint')); return false; }
+    const type = {bool:1,int:2,float:3,string:4}[target.type];
+    action.variable = target.name;
+    // Retarget from the saved value so an untouched single-line input cannot strip line breaks.
+    if (!edited) {
+        const originalType = original.value_type ?? assignmentValueType(original.value);
+        if (originalType === type) return true;
+    }
+
+    const text = edited ? input.value : String(original.value ?? '');
+    if (!text.trim()) { fieldError(input,configText('requiredField')); return false; }
+    let value = text;
+    if (type !== 4) {
+        try { value = JSON.parse(text); } catch { /* Keep literal text for an untyped target. */ }
+    }
+    const inferred = assignmentValueType(value);
+    if (!inferred || (type && type !== inferred && !(type === 3 && inferred === 2)) ||
+        (inferred === 4 && (value.includes('\0') || new TextEncoder().encode(value).length > 63))) {
+        fieldError(input,stepLabel('valueHint')); return false;
+    }
+    action.value = value;
+    action.value_type = type ?? inferred;
+    return true;
+}
+
+function readStepFields(row, action, newMode) {
+    const variable = row.querySelector('[data-step="variable"]');
+    if (variable && !readAssignment(row, action, variable)) return false;
+    const fields = !row._originalAction || newMode ? '[data-step]' : '[data-step][data-dirty]';
+    const options = row._originalAction ? '[data-option][data-dirty]' : '[data-option]';
+    for (const el of row.querySelectorAll(variable ? options : fields + ',' + options)) {
+        if (el.disabled) continue;
+        const key = el.dataset.step || el.dataset.option;
+        if (el.dataset.option && el.type === 'number' && (!el.value || !el.validity.valid)) {
+            fieldError(el,configText('intervalInvalid')); return false;
+        }
+        if (!el.validity.valid || (el.required && !el.value.trim())) {
+            fieldError(el, el.validationMessage || configText('requiredField')); return false;
+        }
+        if (el.dataset.bytes && !validBytes(el, Number(el.dataset.bytes))) return false;
+        if (key === 'cmd_id' && !row._selection) {
+            fieldError(el,runtimeText('referenceUnresolved')); return false;
+        }
+        if (key === 'url' && !/^https?:\/\//i.test(el.value)) {
+            fieldError(el,stepLabel('urlHint')); return false;
+        }
+        // A changed LED field owns its aliases. Unrelated fields keep their original representation.
+        if (key === 'filter') delete action.filter_params;
+        if (key === 'image_path') delete action.qr_bg_image;
+        if (key === 'qr_color_set' && !el.checked) {
+            for (const k of ['qr_fg','color','r','g','b']) delete action[k];
+        }
+        if (key === 'color') {
+            delete action.color;
+            delete action.qr_fg;
+            if (action.ctrl_type === 6) action.qr_color_set = true;
+            ['r','g','b'].forEach((k,i) => action[k] = parseInt(el.value.slice(i*2+1,i*2+3),16));
+        } else if (key.startsWith('param-')) {
+            if (el.value !== '') (action.filter_params ||= {})[key.slice(6)] = Number(el.value);
+            else delete action.filter_params?.[key.slice(6)];
+        } else {
+            action[key] = el.type === 'checkbox' ? el.checked :
+                el.type === 'number' || ['ctrl_type','level','qr_ecc'].includes(key) ? Number(el.value) : el.value;
+        }
+    }
+    return true;
+}
+
+function numberSteps() {
+    const steps = document.querySelectorAll('#actions-container .action-row');
+    steps.forEach((row,i) => {
+        row.querySelector('.step-index').textContent = i+1;
+        row.querySelector('[data-move="-1"]').disabled = !i;
+        row.querySelector('[data-move="1"]').disabled = i === steps.length-1;
+    });
+}
+
+function newInlineStep(type) {
+    if (type === 'led') return defaultLedForMode('matrix',5);
+    if (type === 'cli') return {type,timeout_ms:5000};
+    if (type === 'log') return {type,level:3};
+    if (type === 'webhook') return {type,method:'POST'};
+    return {type};
+}
+
+function addInlineStep(type, original = null, options = {}) {
+    const modal = document.getElementById('add-rule-modal');
+    const a = original || {...newInlineStep(type), ...options};
+    const template = a.template_id && modal._actionTemplates?.find(item => item.id === a.template_id);
+    const fields = type === 'led' && original && !a.template_id ? normalizeInlineLedAction(a) : a;
+    const legacy = !!a.template_id || !inlineKinds.includes(type) || !fields ||
+        (type === 'webhook' && !webhookMethods.includes(a.method?.toUpperCase()));
+    const row = document.createElement('section');
+    const rowId = actionRowCount++;
+    row.className = 'action-row step-block';
+    row._originalAction = original;
+    row.oninput = row.onchange = ({target}) => {
+        if (target.dataset.step || target.dataset.option) target.dataset.dirty = 'true';
+    };
+    row.dataset.kind = type || '';
+    row.dataset.inline = String(!a.template_id);
+    row.id = 'action-row-' + rowId;
+    const condition = a.condition;
+    const hasCondition = !!condition;
+    const repeatMode = a.repeat_mode || 'once';
+    const repeatCount = a.repeat_count || 1;
+    const repeatIntervalMs = a.repeat_interval_ms ?? 1000;
+    const delayMs = a.delay_ms || 0;
+    const label = legacy ? template?.name || (a.template_id ? runtimeText('referenceUnresolved') : getActionTypeLabel(type)) : stepLabel(type);
+    row.innerHTML = `<div class="step-head"><span class="step-index"></span><strong>${escapeHtml(label)}</strong>
+        <span class="btn-group sm"><button type="button" class="btn sm" data-move="-1" aria-label="${stepLabel('upStep')}">↑</button>
+        <button type="button" class="btn sm" data-move="1" aria-label="${stepLabel('downStep')}">↓</button>
+        <button type="button" class="btn sm dg" data-remove aria-label="${t('common.delete')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg></button></span></div>
+        ${legacy ? `<div class="sc-legacy t-note">${stepLabel('legacy')} ${template?.enabled === false ? stepLabel('off') : ''}
+            ${a.template_id ? `<select class="field action-template-id" aria-label="${stepLabel('repair')}">
+                ${!template ? `<option value="${escapeHtml(a.template_id)}">${runtimeText('referenceUnresolved')}</option>` : ''}
+                ${(modal._actionTemplates || []).map(item => `<option value="${escapeHtml(item.id)}" ${item.id === a.template_id ? 'selected' : ''} ${item.enabled===false ? 'disabled' : ''}>${escapeHtml(item.name || item.id)} · ${escapeHtml(getActionTypeLabel(item.type))}</option>`).join('')}
+            </select>` : `<pre>${escapeHtml(JSON.stringify(a,null,2))}</pre>`}
+            <button type="button" class="btn sm" data-repair>${stepLabel('repair')}</button>
+            <div class="sc-replacement" hidden><p>${stepLabel('replaceHint')}</p>
+                <div class="step-palette">${inlineKinds.map(k=>`<button type="button" class="btn sm" data-replace-step="${k}">${stepLabel(k)}</button>`).join('')}</div>
+            </div></div>` : '<div class="sc-fields"></div>'}
+        <details class="step-options" ${hasCondition || delayMs || repeatMode !== 'once' ? 'open' : ''}>
+        <summary>${stepLabel('options')}</summary>
+        ${legacy || type === 'ssh_cmd_ref' ? '' : `<label class="t-note"><input class="switch step-async" data-option="async" role="switch" type="checkbox" ${a.async ? 'checked' : ''}> ${t('automation.asyncAction')}</label>`}
+                <div class="t-note" style="flex-basis:100%;display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+            <label style="display:flex;align-items:center;gap:6px">${t('automation.delay')}
+                <input type="number" class="field sm num action-delay" data-option="delay_ms" placeholder="0" value="${delayMs}" min="0" max="65535" style="width:70px">ms
             </label>
-            <label style="${lab}">${t('automationPage.execute')}
-                <select class="field sm action-repeat-mode" onchange="toggleRepeatOptions(${rowId})">
+            <label style="display:flex;align-items:center;gap:6px">${t('automationPage.execute')}
+                <select class="field sm action-repeat-mode" data-option="repeat_mode" onchange="toggleRepeatOptions(${rowId})">
                     <option value="once" ${repeatMode === 'once' ? 'selected' : ''}>${t('automationPage.repeatOnce')}</option>
                     <option value="while_true" ${repeatMode === 'while_true' ? 'selected' : ''}>${t('automationPage.repeatWhileTrue')}</option>
                     <option value="count" ${repeatMode === 'count' ? 'selected' : ''}>${t('automationPage.repeatCount')}</option>
                 </select>
             </label>
-            <span class="repeat-options" id="repeat-options-${rowId}" style="display:${showRepeatOptions ? 'flex' : 'none'};gap:12px;align-items:center">
-                <label class="repeat-count-label" style="display:${repeatMode === 'count' ? 'flex' : 'none'};align-items:center;gap:6px">${t('automationPage.repeatTimes')}
-                    <input type="number" class="field sm num action-repeat-count" value="${repeatCount}" min="1" max="100" style="width:60px">
+            <span class="repeat-options" id="repeat-options-${rowId}" style="gap:12px;align-items:center">
+                <label class="repeat-count-label" style="align-items:center;gap:6px">${t('automationPage.repeatTimes')}
+                    <input type="number" class="field sm num action-repeat-count" data-option="repeat_count" value="${repeatCount}" min="1" max="255" style="width:60px">
                 </label>
-                <label style="${lab}">${t('automationPage.interval')}
-                    <input type="number" class="field sm num action-repeat-interval" value="${repeatIntervalMs}" min="100" style="width:80px">ms
+                <label style="display:flex;align-items:center;gap:6px">${t('automationPage.interval')}
+                    <input type="number" class="field sm num action-repeat-interval" data-option="repeat_interval_ms" value="${repeatIntervalMs}" min="0" max="65535" style="width:80px">ms
                 </label>
             </span>
         </div>
         <div class="t-note" style="flex-basis:100%;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-            <label style="${lab}">
-                <input type="checkbox" class="switch action-has-condition" role="switch" onchange="toggleActionCondition(${rowId})" ${hasCondition ? 'checked' : ''}>
+            <label style="display:flex;align-items:center;gap:6px">
+                <input type="checkbox" class="switch action-has-condition" role="switch" onchange="toggleActionCondition(${rowId},true)" ${hasCondition ? 'checked' : ''}>
                 ${t('automationPage.execCondition')}
             </label>
             <span class="action-condition-fields" id="action-condition-${rowId}" style="display:${hasCondition ? 'flex' : 'none'};gap:6px;align-items:center">
                 <button type="button" class="field sm sel action-condition-var-btn" onclick="openActionConditionVarSelector(${rowId})" title="${t('automation.selectVariable')}" style="width:150px"></button>
                 <input type="hidden" class="action-condition-variable">
-                <select class="field sm action-condition-operator" style="width:90px">
+                <select class="field sm action-condition-operator" aria-label="${t('automation.conditionLogic')}" style="width:90px">
                 </select>
                 <input type="text" class="field sm action-condition-value" placeholder="${t('automationPage.value')}" aria-label="${t('automationPage.value')}" style="width:90px">
             </span>
         </div>
-    `;
-    
-    fillConditionEditor(row, 'action', condition);
-    container.appendChild(row);
-    actionRowCount++;
+        </details>`;
+    fillConditionEditor(row,'action',condition);
+    document.getElementById('actions-container').appendChild(row);
+    if (!legacy) {
+        wireStepFields(row, fields);
+    } else {
+        const select = row.querySelector('.action-template-id');
+        if (select) {
+            select.disabled = true;
+            select.onchange = () => {
+                const target = modal._actionTemplates.find(a=>a.id===select.value);
+                row.querySelector('.step-head strong').textContent = target?.name || runtimeText('referenceUnresolved');
+            };
+        }
+        row.querySelector('[data-repair]').onclick = () => {
+            const choices = row.querySelector('.sc-replacement');
+            choices.hidden = !choices.hidden;
+            if (select) select.disabled = false;
+            if (!choices.hidden) choices.querySelector('button').focus();
+        };
+        row.querySelectorAll('[data-replace-step]').forEach(button => button.onclick = () => {
+            // Only explicit replacement creates an inline step. Keep timing and the typed condition.
+            const previous = readRuleStep(row);
+            if (!previous) return;
+            const type = button.dataset.replaceStep;
+            const replacement = addInlineStep(type, null, stepTiming(previous));
+            row.replaceWith(replacement);
+            numberSteps();
+            replacement.querySelector('.sc-fields input, .sc-fields select, .sc-fields textarea')?.focus();
+        });
+    }
+    row.querySelector('[data-remove]').onclick = () => {row.remove(); numberSteps();};
+    row.querySelectorAll('[data-move]').forEach(b => b.onclick = () => {
+        if (b.dataset.move === '-1') row.previousElementSibling?.before(row);
+        else row.nextElementSibling?.after(row);
+        numberSteps();
+    });
+    toggleRepeatOptions(rowId);
+    toggleActionCondition(rowId);
+    numberSteps();
+    return row;
 }
+
+function stepTiming(action) {
+    const timing = {};
+    for (const key of ['delay_ms','repeat_mode','repeat_count','repeat_interval_ms','condition'])
+        if (Object.hasOwn(action,key)) timing[key] = action[key];
+    return timing;
+}
+
+function readRuleStep(row) {
+    const original = row._originalAction;
+    const newMode = original && row._newMode;
+    const a = newMode ? {type:'led', ...stepTiming(original)} :
+        structuredClone(original ?? {type:row.dataset.kind});
+    if (newMode && Object.hasOwn(original,'async')) a.async = original.async;
+    const ref = row.querySelector('.action-template-id');
+    if (ref && !ref.disabled && ref.value !== a.template_id) a.template_id = ref.value;
+    if (!readStepFields(row,a,newMode)) return null;
+    if (!original && a.type === 'ssh_cmd_ref') a.async = true;
+    if (row.querySelector('.action-has-condition').checked) {
+        a.condition = readConditionEditor(row,'action');
+        if (!a.condition) return null;
+    } else if (original?.condition) delete a.condition;
+    if (a.repeat_mode === 'while_true' && !a.condition) {
+        fieldError(row.querySelector('.action-repeat-mode'),stepLabel('loopHint')); return null;
+    }
+    return a;
+}
+
+
 
 /**
  * 获取动作类型标签
@@ -22686,6 +23185,8 @@ async function addActionTemplateRow(templateId = '', delayMs = 0, repeatMode = '
 function getActionTypeLabel(type) {
     const labels = {
         'cli': 'CLI',
+        'ssh_cmd': 'SSH',
+        'ssh': 'SSH',
         'ssh_cmd_ref': 'SSH',
         'led': 'LED',
         'log': t('common.log'),
@@ -22704,42 +23205,18 @@ function toggleRepeatOptions(rowId) {
     const row = document.getElementById(`action-row-${rowId}`);
     if (!row) return;
     
-    const modeSelect = row.querySelector('.action-repeat-mode');
-    const repeatOptions = document.getElementById(`repeat-options-${rowId}`);
-    const countLabel = repeatOptions?.querySelector('.repeat-count-label');
-    
-    if (!modeSelect || !repeatOptions) return;
-    
-    const mode = modeSelect.value;
-    
-    if (mode === 'once') {
-        repeatOptions.style.display = 'none';
-    } else {
-        repeatOptions.style.display = 'flex';
-        if (countLabel) {
-            countLabel.style.display = mode === 'count' ? 'flex' : 'none';
-        }
-    }
-}
-
-/**
- * 更新动作模板预览（可选）
- */
-function updateActionTemplatePreview(selectElement) {
-    const templateId = selectElement.value;
-    if (!templateId) return;
-    
-    const templates = selectElement.closest('.modal')?._actionTemplates || [];
-    const tpl = templates.find(t => t.id === templateId);
-    if (tpl) {
-        console.log('选择动作模板:', tpl);
-    }
+    const mode = row.querySelector('.action-repeat-mode').value;
+    const options = row.querySelector('.repeat-options');
+    options.style.display = mode === 'once' ? 'none' : 'flex';
+    options.querySelector('.repeat-count-label').style.display = mode === 'count' ? 'flex' : 'none';
+    options.querySelector('.action-repeat-count').disabled = mode !== 'count';
+    options.querySelector('.action-repeat-interval').disabled = mode === 'once';
 }
 
 /**
  * 切换动作条件配置的显示
  */
-function toggleActionCondition(rowId) {
+function toggleActionCondition(rowId, changed = false) {
     const row = document.getElementById(`action-row-${rowId}`);
     if (!row) return;
     
@@ -22748,6 +23225,13 @@ function toggleActionCondition(rowId) {
     
     if (!checkbox || !conditionFields) return;
     
+    const mode = row.querySelector('.action-repeat-mode');
+    mode.querySelector('[value="while_true"]').disabled = !checkbox.checked || !row.querySelector('.action-condition-variable').value;
+    if (changed && !checkbox.checked && mode.value === 'while_true') {
+        mode.value = 'once';
+        mode.dataset.dirty = 'true';
+        toggleRepeatOptions(rowId);
+    }
     conditionFields.style.display = checkbox.checked ? 'flex' : 'none';
 }
 
@@ -22790,6 +23274,7 @@ function handleActionConditionVarSelect(varName) {
     
     if (varBtn) varBtn.textContent = varName;
     if (varInput) varInput.value = varName;
+    toggleActionCondition(currentConditionRowId);
     
     // 关闭模态框
     closeModal('variable-select-modal');
@@ -22800,18 +23285,18 @@ function handleActionConditionVarSelect(varName) {
 
 /**
  * 提交添加/更新规则
- * 规则只引用动作模板 ID，不再内联定义动作
  * @param {string} originalId - 编辑模式时传入原规则 ID
  */
 async function submitAddRule(originalId = null) {
     const modal = document.getElementById('add-rule-modal');
+    if (maintenanceLocked || !modal) return;
     if (modal?.dataset.saving === 'true' || modal?.dataset.loading === 'true') return;
     const isEdit = !!originalId;
-    const id = document.getElementById('rule-id').value.trim();
+    const id = document.getElementById('rule-id').value;
     const name = document.getElementById('rule-name').value.trim();
     const icon = document.getElementById('rule-icon').value || 'ri-thunderstorms-line';
     const logic = document.getElementById('rule-logic').value;
-    const cooldown = parseInt(document.getElementById('rule-cooldown').value) || 0;
+    const cooldown = document.getElementById('rule-cooldown');
     const bootDelay = document.getElementById('rule-boot-delay');
     if (!bootDelay.reportValidity()) return;
     const enabled = document.getElementById('rule-enabled').checked;
@@ -22826,6 +23311,10 @@ async function submitAddRule(originalId = null) {
         return;
     }
     
+    if (!validBytes(document.getElementById('rule-name'),47) || !validBytes(document.getElementById('rule-icon'),63)) return;
+    if (!cooldown.reportValidity()) return;
+    const allowManual = document.getElementById('rule-allow-manual');
+    if (manualTrigger && !allowManual.checked) {fieldError(allowManual,stepLabel('manualHint'));return;}
     // Dormant trigger conditions are preserved when manual-only is selected.
     const conditions = [];
     for (const row of document.querySelectorAll('#add-rule-modal .condition-row')) {
@@ -22834,50 +23323,14 @@ async function submitAddRule(originalId = null) {
         conditions.push(condition);
     }
 
-    // 收集动作模板引用（包含 template_id、delay_ms、重复选项和动作条件）
     const actions = [];
-    const selectedTemplateNames = new Map();
-    for (const row of document.querySelectorAll('#add-rule-modal .action-row')) {
-        if (row.dataset.inline === 'true') { actions.push(structuredClone(row._originalAction)); continue; }
-        const templateId = row.querySelector('.action-template-id')?.value;
-        const delay_ms = parseInt(row.querySelector('.action-delay')?.value) || 0;
-        const repeat_mode = row.querySelector('.action-repeat-mode')?.value || 'once';
-        const repeat_count = parseInt(row.querySelector('.action-repeat-count')?.value) || 1;
-        const repeat_interval_ms = Number(row.querySelector('.action-repeat-interval')?.value ?? 1000);
-        
-        // 收集动作条件
-        const hasCondition = row.querySelector('.action-has-condition')?.checked;
-        if (hasCondition && !templateId) { fieldError('actions-container', t('ui.alertSelectAction')); return; }
-        
-        if (templateId) {
-            const select = row.querySelector('.action-template-id');
-            selectedTemplateNames.set(templateId, select.selectedOptions?.[0]?.dataset.templateName || templateId);
-            const actionRef = row._originalAction?.template_id === templateId ? structuredClone(row._originalAction) : {};
-            actionRef.template_id = templateId;
-            actionRef.delay_ms = delay_ms;
-            actionRef.repeat_mode = repeat_mode;
-            actionRef.repeat_count = repeat_count;
-            actionRef.repeat_interval_ms = repeat_interval_ms;
-            delete actionRef.condition;
-            
-            // 只有非单次执行时才添加重复参数
-            if (repeat_mode !== 'once') {
-                actionRef.repeat_mode = repeat_mode;
-                actionRef.repeat_interval_ms = repeat_interval_ms;
-                if (repeat_mode === 'count') {
-                    actionRef.repeat_count = repeat_count;
-                }
-            }
-            
-            if (hasCondition) {
-                const condition = readConditionEditor(row, 'action');
-                if (!condition) return;
-                actionRef.condition = condition;
-            }
-
-            actions.push(actionRef);
-        }
+    const selectedTemplateNames = new Map((modal._actionTemplates || []).map(a=>[a.id,a.name]));
+    for (const row of modal.querySelectorAll('.action-row')) {
+        const action = readRuleStep(row);
+        if (!action) return;
+        actions.push(action);
     }
+    if (actions.length > 255 || conditions.length > 255) {fieldError('actions-container',stepLabel('tooMany'));return;}
     
     if (actions.length === 0 && enabled) {
         fieldError('actions-container', t('ui.alertSelectAction'));
@@ -22889,17 +23342,19 @@ async function submitAddRule(originalId = null) {
         name,
         icon,
         logic,
-        cooldown_ms: cooldown,
-        boot_delay_s: Number(bootDelay.value),
+        cooldown_ms: cooldown.valueAsNumber,
+        boot_delay_s: bootDelay.valueAsNumber,
         enabled,
         manual_trigger: manualTrigger,
         show_on_dashboard: document.getElementById('rule-show-dashboard').checked,
         allow_manual_trigger: document.getElementById('rule-allow-manual').checked,
-        expected_revision: Number(document.getElementById('rule-revision').value),
+        expected_revision: isEdit ? (modal._originalRule.revision ?? 0) : 0,
         conditions,
         actions
     };
     
+    const oldIcon = modal._originalRule?.icon;
+    if (oldIcon && !oldIcon.startsWith('/sdcard/') && icon === getRuleIconRi(oldIcon)) params.icon = oldIcon;
     if (isEdit) {
         for (const [element, field] of [['rule-show-dashboard', 'show_on_dashboard'], ['rule-allow-manual', 'allow_manual_trigger']]) {
             const input = document.getElementById(element);

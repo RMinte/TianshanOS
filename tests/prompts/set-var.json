@@ -1,0 +1,21 @@
+{
+  "id": "assign",
+  "name": "Typed assignments",
+  "variables": [
+    {"name":"flag",        "value":false,  "value_type":1},
+    {"name":"status_text", "value":"true", "value_type":4},
+    {"name":"counter",     "value":0,      "value_type":2},
+    {"name":"count",       "value":0,      "value_type":2},
+    {"name":"ratio",       "value":0,      "value_type":3},
+    {"name":"label",       "value":"",     "value_type":4},
+    {"name":"system",      "value":0,      "value_type":2, "readonly":true}
+  ],
+  "actions": [
+    {"type":"set_var","variable":"status_text","value":"true","value_type":4},
+    {"type":"set_var","variable":"counter","value":82,"value_type":2},
+    {"type":"set_var","variable":"flag","value":true,"value_type":1},
+    {"type":"set_var","variable":"count","value":1,"value_type":2},
+    {"type":"set_var","variable":"ratio","value":1,"value_type":3},
+    {"type":"set_var","variable":"label","value":"line1\nline2","value_type":4}
+  ]
+}

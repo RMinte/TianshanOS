@@ -61,6 +61,7 @@ test('rule boot delay defaults to zero, saves seconds and can be cleared',async(
   const delay=f.page.locator('#rule-boot-delay');
   assert.equal(await delay.inputValue(),'0');
   for(const seconds of [15,0]){
+   await f.page.locator(".sc-extra summary").click();
    await delay.fill(String(seconds));
    await f.page.evaluate(()=>submitAddRule('fixture-rule'));
    assert.equal(f.writes.at(-1).boot_delay_s,seconds);
@@ -112,8 +113,24 @@ for(const kind of ['trigger','action'])test(`${kind}: missing variable cannot si
   assert.equal(await f.page.locator('#add-rule-modal').count(),1);
  }finally{await f.context.close();}
 });
+test('editing the operator or step delay preserves omitted condition values and other options',async()=>{
+ const original=rule();
+ original.conditions=[{variable:'ready',operator:'eq'}];
+ original.actions=[{type:'cli',command:'help',delay_ms:1,repeat_count:0,condition:{variable:'ready'}}];
+ const f=await fixture(original);
+ try{
+  for(const selector of ['.cond-value','.action-condition-value'])
+   assert.equal(await f.page.locator(selector).inputValue(),'null');
+  await f.page.selectOption('.cond-operator','ne');
+  await f.page.fill('.action-delay','7');
+  await f.page.evaluate(()=>submitAddRule('fixture-rule'));
+  assert.deepEqual(f.writes[0].conditions,[{variable:'ready',operator:'ne'}]);
+  assert.deepEqual(f.writes[0].actions,[{...original.actions[0],delay_ms:7}]);
+ }finally{await f.context.close();}
+});
+
 test('manual-only preserves dormant trigger conditions',async()=>{
- const r=rule('0',4);r.manual_trigger=true;const f=await fixture(r);
+ const r=rule('0',4);r.manual_trigger=true;r.allow_manual_trigger=true;const f=await fixture(r);
  try{
   assert.equal(await f.page.locator('.cond-value').isDisabled(),true);
   await f.page.evaluate(()=>submitAddRule('fixture-rule'));assert.equal(f.writes.length,1);
@@ -154,7 +171,7 @@ test('one escape implementation preserves text and attribute values without doub
   assert.equal((fs.readFileSync(path.join(root,'js/app.js'),'utf8').match(/^function escapeHtml\(/gm)||[]).length,1);
  }finally{await f.context.close();}
 });
-test('inline action conditions remain unchanged even though they are read-only',async()=>{
+test('inline action conditions remain unchanged during a rename',async()=>{
  const r=rule(1,3);delete r.actions[0].template_id;const f=await fixture(r);
  try{
   assert.equal(await f.page.locator('.action-row[data-inline="true"]').count(),1);
