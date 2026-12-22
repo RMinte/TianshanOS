@@ -22691,6 +22691,36 @@ function stepField(key, value, options = {}) {
 function modesForDevice(device) {
     return device === 'matrix' ? [5,1,4,0,6,7,8,9,2,3] : [0,1,2,3];
 }
+// Match ts_action_parse_color, including firmware green (#00ff00, unlike CSS green).
+const ledNamedColors = {
+    red:'ff0000', green:'00ff00', blue:'0000ff', white:'ffffff', black:'000000',
+    yellow:'ffff00', cyan:'00ffff', magenta:'ff00ff', orange:'ffa500', purple:'800080', pink:'ffc0cb'
+};
+function ledColorHex(value) {
+    const color = value.trimStart().toLowerCase();
+    if (color.startsWith('rgb(')) {
+        const [r,g,b] = color.slice(4).split(',').map(n => parseInt(n,10) & 255);
+        return rgbToHex({r,g,b});
+    }
+    if (color.startsWith('#')) return '#' + parseInt(color.slice(1,7),16).toString(16).padStart(6,'0');
+    return '#' + (ledNamedColors[color] ?? color);
+}
+
+function normalizeInlineLedAction(action) {
+    // Inline fields start at zero in ts_rule_decode. Template defaults are separate.
+    if ((action.ctrl_type ?? 0) === 0) return {index:0, ...action};
+    if (action.ctrl_type !== 6) return action;
+    // Consume both aliases here so the controls and the edited payload agree.
+    const {qr_fg, qr_bg_image, ...led} = action;
+    if (typeof qr_fg === 'string') {
+        led.color = qr_fg;
+        led.qr_color_set = true;
+    }
+    if (led.color) led.color = ledColorHex(led.color);
+    if (typeof qr_bg_image === 'string') led.image_path = qr_bg_image;
+    return led;
+}
+
 function ledStepFields(a) {
     const device = (a.device || 'matrix').replace(/^led_/, '');
     const modes = modesForDevice(device);
@@ -22702,7 +22732,7 @@ function ledStepFields(a) {
         f('ctrl_type',mode,{choices:modes.map(n=>[n,stepLabel(ledModes[n])])});
     switch (mode) {
         case 0:
-            fields += f('color',color,{kind:'color'}) + f('index',a.index ?? 255,{min:0,max:255,required:true});
+            fields += f('color',color,{kind:'color'}) + f('index',a.index,{min:0,max:255,required:true});
             break;
         case 1: {
             const effects = ['rainbow','breathing','solid','sparkle',...(ledEffects[device] || [])];
@@ -22826,6 +22856,7 @@ function wireStepFields(row, a) {
                 .map(n=>new Option(stepLabel(ledModes[n]),n,false,n===ctrl_type)));
             return;
         }
+        if (ctrl_type === 0) next.index = 255;
         if (key === 'filter') next.filter = event.target.value;
         row._modeChanged = true;
         wireStepFields(row, next);
@@ -22960,8 +22991,10 @@ function addInlineStep(type, original = null) {
         </details>`;
     fillConditionEditor(row,'action',condition);
     document.getElementById('actions-container').appendChild(row);
-    if (!legacy) wireStepFields(row,a);
-    else {
+    if (!legacy) {
+        row._editBase = type === 'led' ? normalizeInlineLedAction(a) : a;
+        wireStepFields(row, row._editBase);
+    } else {
         const select = row.querySelector('.action-template-id');
         if (select) {
             select.disabled = true;
@@ -23007,7 +23040,7 @@ function addInlineStep(type, original = null) {
 
 function readRuleStep(row) {
     const original = row._originalAction;
-    const a = original ? structuredClone(original) : {type:row.dataset.kind};
+    const a = original ? structuredClone(row._edited ? row._editBase : original) : {type:row.dataset.kind};
     const ref = row.querySelector('.action-template-id');
     if (ref && !ref.disabled && ref.value !== a.template_id) a.template_id = ref.value;
     if (!a.template_id && inlineKinds.includes(a.type) && (!original || row._edited)) {

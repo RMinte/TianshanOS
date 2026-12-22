@@ -1293,6 +1293,88 @@ test('inline rules use typed flat steps, reload in order and trigger the display
     });
 });
 
+async function editLedRule(actions, check) {
+    const d = fixture();
+    let rule = {id:'lights',name:'Lights',enabled:true,manual_trigger:true,revision:1,actions};
+    const ok = data => ({code:0,data:d.status(data)});
+    await kit.withPage('zh-CN', call => {
+        if (call.endpoint === 'automation/rules/list') return ok({rules:[rule]});
+        if (call.endpoint === 'automation/rules/get') return ok(rule);
+        if (call.endpoint === 'automation/rules/update') {
+            rule = {...rule,actions:call.params.actions,revision:++d.state.revision};
+            return ok({saved:true});
+        }
+        return d.respond(call);
+    }, async ({page}) => {
+        await automation(page);
+        const field = (n,key) => page.locator('#actions-container .action-row').nth(n).locator(`[data-step="${key}"]`);
+        await page.click('.sc-edit');
+        await check(field, async () => {
+            await page.click('#add-rule-modal .sf .primary');
+            await page.locator('#add-rule-modal').waitFor({state:'detached'});
+            await page.click('.sc-edit');
+            return rule.actions;
+        });
+    });
+}
+
+test('inline LED fills keep the decoded pixel on color edits and use all pixels for a new fill', async () => {
+    const fill = {type:'led',device:'matrix',ctrl_type:0,r:255,g:0,b:0};
+    const actions = [fill, ...[0,17,255].map(index => ({...fill,index})), {...fill,ctrl_type:2,brightness:80}];
+    await editLedRule(actions, async (field, save) => {
+        for (const [n,index] of [0,0,17,255].entries()) {
+            assert.equal(await field(n,'index').inputValue(), String(index));
+            await field(n,'color').fill('#00ff00');
+        }
+        await field(4,'ctrl_type').selectOption('0');
+        const saved = await save();
+        assert.deepEqual(saved.map(a => a.index), [0,0,17,255,255]);
+        assert.deepEqual(saved.slice(0,4).map(a => a.g), [255,255,255,255]);
+        assert.equal(await field(0,'index').inputValue(), '0');
+    });
+});
+
+test('inline LED QR edits consume legacy colors and backgrounds without rewriting untouched steps', async () => {
+    const qr = {type:'led',device:'matrix',ctrl_type:6,qr_text:'Example',qr_bg_image:'/sdcard/old.png'};
+    const actions = [
+        {...qr,qr_fg:'#ff0000',qr_color_set:false,color:'#ffffff',image_path:'/sdcard/conflict.png',delay_ms:12},
+        {...qr,qr_fg:'000000',r:255,g:255,b:255},
+        {...qr,qr_fg:'rgb(12,34,56)',qr_bg_image:'',image_path:'/sdcard/conflict.png'},
+        {...qr,qr_fg:'Green'},
+        {...qr,qr_fg:'#112233'}
+    ];
+    await editLedRule(actions, async (field, save) => {
+        for (const [n,color] of ['#ff0000','#000000','#0c2238','#00ff00'].entries()) {
+            assert(await field(n,'qr_color_set').isChecked());
+            assert.equal(await field(n,'color').inputValue(), color);
+        }
+        assert.equal(await field(0,'image_path').inputValue(), qr.qr_bg_image);
+        assert.equal(await field(2,'image_path').inputValue(), '');
+        await field(0,'color').fill('#0000ff');
+        await field(0,'image_path').fill('/sdcard/new.png');
+        await field(1,'qr_color_set').uncheck();
+        await field(1,'image_path').fill('');
+        await field(2,'color').fill('#000000');
+        await field(3,'qr_text').fill('Updated');
+        const saved = await save();
+        for (const a of saved.slice(0,4)) {
+            for (const key of ['qr_fg','qr_bg_image','color']) assert(!Object.hasOwn(a,key));
+        }
+        const [changed,cleared,black,renamed,untouched] = saved;
+        assert.deepEqual([changed.r,changed.g,changed.b,changed.image_path,changed.delay_ms], [0,0,255,'/sdcard/new.png',12]);
+        assert.equal(cleared.qr_color_set, false);
+        assert.equal(cleared.image_path, '');
+        for (const key of ['r','g','b']) assert(!Object.hasOwn(cleared,key));
+        assert.deepEqual([black.qr_color_set,black.r,black.g,black.b,black.image_path], [true,0,0,0,'']);
+        assert.deepEqual([renamed.r,renamed.g,renamed.b,renamed.image_path], [0,255,0,qr.qr_bg_image]);
+        assert.deepEqual(untouched, actions[4]);
+        assert.equal(await field(0,'color').inputValue(), '#0000ff');
+        assert.equal(await field(0,'image_path').inputValue(), '/sdcard/new.png');
+        assert(!await field(1,'qr_color_set').isChecked());
+        assert(await field(2,'qr_color_set').isChecked());
+    });
+});
+
 test('step limits, optional filters and unambiguous manual triggering',async()=>{
     const d=fixture();
     await kit.withPage('en-US',d.respond,async({page,errors})=>{
