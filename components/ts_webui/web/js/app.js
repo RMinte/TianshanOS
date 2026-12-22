@@ -68,16 +68,14 @@ function renderConfigurationSummary() {
     const summary = document.getElementById('automation-config-summary');
     if (!summary || !automationConfigStatus) return;
     const d = automationConfigStatus;
-    const sd = d.source === 'sd';
-    const noCard = d.source === 'internal' && d.sd_available === false;
-    const problem = d.awaiting_sd_choice || noCard;
-    const dot = problem ? 'warn' : (d.loaded && sd ? 'ok' : '');
-    const parts = [[configText(!d.loaded ? 'notLoaded' : sd ? 'usingSd' : 'usingInternal'), false]];
-    if (maintenanceLocked) parts.push([configText('readOnly'), true]);
-    if (d.paused) parts.push([configText('paused'), false]);
-    if (d.awaiting_sd_choice) parts.push([configText('cardChoice'), true]);
-    if (noCard) parts.push([configText('resourcesUnavailable'), true]);
-    summary.innerHTML = `<i class="dot ${dot}"></i>` + parts.map(([text, warn]) => `<span${warn ? ' class="cfg-warn"' : ''}>${escapeHtml(text)}</span>`).join('<span class="cfg-sep">·</span>');
+    const warnings = [];
+    if (!d.loaded) warnings.push(configText('notLoaded'));
+    else if (d.source === 'internal') warnings.push(configText('usingInternal'));
+    if (maintenanceLocked || d.uncertain) warnings.push(configText('readOnly'));
+    if (d.awaiting_sd_choice) warnings.push(configText('cardChoice'));
+    if (d.sd_available === false) warnings.push(configText('resourcesUnavailable'));
+    summary.innerHTML = warnings.length ? '<i class="dot warn"></i>' +
+        warnings.map(text => `<span class="cfg-warn">${escapeHtml(text)}</span>`).join('<span class="cfg-sep">·</span>') : '';
 }
 async function refreshConfigurationStatus(check = false) {
     const current = configurationRead('config-status');
@@ -254,7 +252,7 @@ function renderAutomationConfig(modal, d) {
             operationRow('cardStatus', 'checkCardNote', 'check', 'checkCard') +
             operationRow('dependencies', 'dependencyScope', 'dependencies', 'checkDependencies', !d.active_version) +
             operationRow('automationState', d.paused ? 'enableNote' : 'disableNote', d.paused ? 'enable' : 'disable', d.paused ? 'enable' : 'disable', !d.loaded)) +
-        `</section><p class="t-note">${shortcutText('recoveryHint')}</p><div id="automation-config-result" class="t-note" role="status"></div>`;
+        `</section><div id="automation-config-result" class="t-note" role="status"></div>`;
     modal.querySelectorAll('[data-config-operation]').forEach(button => button.onclick = () => automationConfigOperation(button.dataset.configOperation, modal));
 }
 function configurationChanges(diff) {
@@ -7446,16 +7444,6 @@ async function refreshQuickActions(initial = false) {
             const allRules = result.data.rules;
             recordConfigurationList('quick-rules', result.data, allRules);
             const manualRules = allRules.filter(r => r.show_on_dashboard === true);
-            automationLists.delete('quick-templates');
-            if (manualRules.some(r => r.actions?.some(a => a.template_id))) {
-                try {
-                    const reply = await api.call('automation.actions.list', {}, 'GET');
-                    if (!valid()) return;
-                    if (reply.code === 0 && reply.data?.active_version === result.data.active_version)
-                        recordConfigurationList('quick-templates', reply.data, reply.data.templates);
-                } catch { if (!valid()) return; }
-            }
-            
             // 按 localStorage 保存的顺序排列快捷操作
             let savedOrder = [];
             try {
@@ -7483,7 +7471,7 @@ async function refreshQuickActions(initial = false) {
                     const cardOnClick = configurationHandler('triggerQuickAction', rule.id);
                     const cleanName = (rule.name || rule.id).replace(/^[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1F1E0}-\u{1F1FF}\u200D]+\s*/gu, '').trim();
                     cardsHtml.push(`
-                        <div class="quick-action-card" data-remote="${ruleUsesSsh(rule, configurationList('quick-templates')?.items)}"
+                        <div class="quick-action-card"
                              id="quick-action-${escapeHtml(rule.id)}"
                              data-rule-id="${escapeHtml(rule.id)}"
                              data-allowed="${rule.enabled && rule.allow_manual_trigger && !rule.reference_unresolved && rule.runtime_active !== false}"
@@ -7553,7 +7541,7 @@ function renderServiceLamps() {
     document.querySelectorAll('.quick-action-card [data-quick-action]').forEach(button=>{
         const card=button.closest('.quick-action-card'), allowed=card.dataset.allowed==='true';
         switch(button.dataset.quickAction){
-            case 'start': button.disabled=!allowed || (maintenanceLocked && card.dataset.remote === 'true'); break;
+            case 'start': button.disabled=!allowed; break;
             case 'stop': button.disabled=maintenanceLocked && !allowed; break;
             case 'log': button.disabled=maintenanceLocked; break;
         }
@@ -7848,7 +7836,6 @@ window.stopSystemPageTimers = function() {
  */
 // Local definition availability; backend admission checks independent runs.
 function quickActionBlockReason(card) {
-    if (maintenanceLocked && card.dataset.remote === 'true') return 'no_permission';
     return card.dataset.allowed === 'true' ? '' : card.dataset.block || 'rule_details_unavailable';
 }
 async function triggerQuickAction(ruleId) {
@@ -13332,39 +13319,25 @@ async function loadHostSelector() {
         
         const groups = hosts.map(h => ({...h,title:automationHostName(h.id,h.host),detail:`${h.username}@${h.host}:${h.port}`}));
         if (orphanCount) groups.push({id:'__orphan__',title:t('sshPage.orphanCommands'),detail:configText('chooseHostToRun')});
+        const countBadge = host => {
+            const count = sshCommands[host.id]?.length || 0;
+            const text = shortcutText(count === 1 ? 'commandCountOne' : 'commandCount', {count});
+            if (typeof host.online !== 'boolean') return `<span class="sc-host-count">${text}</span>`;
+            const title = shortcutText(host.online ? 'online' : 'offline');
+            return `<span class="sc-host-count state ${host.online ? 'ok' : 'bad'}" title="${title}">${text}</span>`;
+        };
         container.innerHTML = groups.map(h => `<button type="button" class="host-card ${selectedHostId===h.id?'on':''}" aria-pressed="${selectedHostId===h.id}"
             onclick="${configurationHandler('selectHost',h.id)}" data-host-id="${escapeHtml(h.id)}">
             <span class="sc-badge"><svg class="i"><use href="#ri-${h.id==='__orphan__'?'alert':'server'}-line"/></svg></span>
             <span class="sc-host"><strong>${escapeHtml(h.title)}</strong><small class="mono">${escapeHtml(h.detail)}</small></span>
-            <span data-reachability class="state ${h.online===true?'ok':h.online===false?'bad':''}" title="${t(h.online===true?'shortcuts.online':h.online===false?'shortcuts.offline':'common.unknown')}">${sshCommands[h.id]?.length || 0}</span>
+            ${countBadge(h)}
         </button>`).join('');
         
-        // Probe reachability once per page, sequentially. A missing reply stays unknown.
-        const badges = container.querySelectorAll('[data-reachability]');
-        checkHostReachability(hosts, badges, pageCurrent);
-        // 刷新指令列表（始终刷新以显示"创建第一个指令"按钮）
         refreshCommandsList();
         
     } catch (e) {
         if (!pageCurrent()) return;
         container.innerHTML = `<p class="t-note" style="color:var(--bad)">${failureNote({ op: 'host.list', error: e, endpoint: 'ssh.hosts.list', write: false })}</p>`;
-    }
-}
-
-async function checkHostReachability(hosts, badges, current) {
-    const cache = router.navigation ? (router.navigation.hostReachability ||= new Map()) : new Map();
-    for (const [i, host] of hosts.entries()) {
-        if (!current() || maintenanceLocked || !badges[i]?.isConnected) return;
-        if (!/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host.host) || typeof host.online === 'boolean') continue;
-        if (!cache.has(host.host)) {
-            const check = api.call('device.ping',{host:host.host,timeout:1000},'POST')
-                .then(reply=>reply.code===0 ? reply.data?.reachable : null).catch(()=>null);
-            cache.set(host.host,check);
-        }
-        const online = await cache.get(host.host);
-        if (!current() || !badges[i].isConnected || typeof online !== 'boolean') continue;
-        badges[i].classList.add(online?'ok':'bad');
-        badges[i].title = shortcutText(online?'online':'offline');
     }
 }
 
@@ -13441,13 +13414,11 @@ function refreshCommandsList() {
     container.innerHTML = hostCommands.map((cmd, idx) => {
         const isOrphan = cmd.orphan === true;
         
-        // 模式匹配 / nohup 标签
-        const tag = (icon, title, cls = '') => `<span class="tag ${cls}" title="${title}"><svg class="i"><use href="#${icon}"/></svg></span>`;
-        let tagsHtml = '';
-        if (cmd.expectPattern) tagsHtml += tag('ri-check-line', t('promptRepair.expectedLabel') + ' ' + escapeHtml(cmd.expectPattern));
-        if (cmd.failPattern) tagsHtml += tag('ri-close-line', t('promptRepair.failureLabel') + ' ' + escapeHtml(cmd.failPattern));
-        if (cmd.extractPattern) tagsHtml += tag('ri-file-list-line', t('promptRepair.extractLabel') + ' ' + escapeHtml(cmd.extractPattern));
-        if (cmd.nohup && !cmd.serviceMode) tagsHtml += tag('ri-rocket-line', t('ssh.nohupTitle'));
+        const tags = [];
+        if (cmd.nohup) tags.push(shortcutText('backgroundCommand'));
+        else if (cmd.expectPattern || cmd.failPattern || cmd.extractPattern) tags.push(shortcutText('matchCheck'));
+        if (cmd.varName) tags.push(shortcutText('variablePrefix'));
+        const tagsHtml = tags.map(label => `<span class="tag">${escapeHtml(label)}</span>`).join('');
         const statusHtml = cmd.nohup && cmd.serviceMode ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify([cmd.id]))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : '';
         
         // 图标：RemixIcon 类名、图片路径或旧版 Emoji
@@ -13465,10 +13436,11 @@ function refreshCommandsList() {
         const serviceActions = cmd.nohup ? icoBtn('ri-server-line',serviceRunText('title'),'showServiceRuns()') : '';
         const varBtn = cmd.varName ? `<button class="btn icon sm cmd-variables" data-variable="${escapeHtml(cmd.varName)}" title="${escapeHtml(t('promptRepair.viewVariables', {name: cmd.varName}))}" aria-label="${escapeHtml(t('promptRepair.viewVariables', {name: cmd.varName}))}"><svg class="i"><use href="#ri-bar-chart-line"/></svg></button>` : '';
         const runTitle = isOrphan ? t('ssh.hostNotExistCannotExec') : cmd.enabled === false ? t('common.disabled') : t('common.run');
-        const runBtn = `<button class="btn icon sm btn-exec" onclick="executeCommand(${idx})" title="${runTitle}" aria-label="${runTitle}" ${maintenanceLocked || isOrphan || cmd.enabled === false ? 'disabled' : ''}><svg class="i"><use href="#ri-play-line"/></svg></button>`;
-        const execBtns = [runBtn, serviceActions, varBtn].filter(Boolean);
-        const execGroupHtml = execBtns.length > 1 ? `<span class="btn-group sm">${execBtns.join('')}</span>` : execBtns.join('');
-        const mgmtGroupHtml = `<span class="btn-group sm">${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`, "", maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg', maintenanceLocked)}</span>`;
+        const runBtn = `<button type="button" class="btn sm primary btn-exec" onclick="executeCommand(${idx})" title="${runTitle}" aria-label="${runTitle}" ${maintenanceLocked || isOrphan || cmd.enabled === false ? 'disabled' : ''}><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg><span>${t('common.run')}</span></button>`;
+        const tools = serviceActions + varBtn;
+        const toolGroup = tools ? `<span class="btn-group sm">${tools}</span>` : '';
+        const viewBtn = `<button type="button" class="btn icon sm command-toggle" aria-label="${t('ssh.showCommand')}" title="${t('ssh.showCommand')}" aria-expanded="false" aria-controls="command-code-${idx}"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg></button>`;
+        const mgmtGroupHtml = `<span class="btn-group sm">${viewBtn}${icoBtn('ri-edit-line', t('common.edit'), `editCommand(${idx})`, "", maintenanceLocked)}${icoBtn('ri-delete-bin-line', t('common.delete'), `deleteCommand(${idx})`, 'dg', maintenanceLocked)}</span>`;
         const cleanCmd = String(cmd.command || '').trim();
         
         return `
@@ -13481,7 +13453,7 @@ function refreshCommandsList() {
                 </div>
                 <div class="command-tools">
                     ${statusHtml}
-                    <div class="act">${execGroupHtml}${mgmtGroupHtml}</div>
+                    <div class="act">${toolGroup}${runBtn}${mgmtGroupHtml}</div>
                 </div>
             </div>
             <div class="command-sub">
@@ -13489,7 +13461,6 @@ function refreshCommandsList() {
                 <div class="t-note" style="color:var(--warn)" data-command-image-note hidden>${escapeHtml(configText('imageUnavailable'))}</div>
                 ${isOrphan ? `<div class="t-note" style="color:var(--warn)">${escapeHtml(cmd.originalHostId ? t('promptRepair.orphanHost', {id: cmd.originalHostId}) : configText('chooseHostToRun'))}</div>` : ''}
                 ${cmd.desc ? `<div class="t-note">${escapeHtml(cmd.desc)}</div>` : ''}
-                <button type="button" class="command-toggle" aria-expanded="false" aria-controls="command-code-${idx}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span>${t('ssh.showCommand')}</span></button>
             </div>
             <div class="cmd-code-wrap" id="command-code-${idx}" aria-hidden="true" inert>
                 <div class="cmd-code-inner">
@@ -13504,7 +13475,9 @@ function refreshCommandsList() {
             const expanded = button.getAttribute('aria-expanded') === 'true';
             const next = !expanded;
             button.setAttribute('aria-expanded', String(next));
-            button.querySelector('span').textContent = t(next ? 'ssh.hideCommand' : 'ssh.showCommand');
+            button.title = t(next ? 'ssh.hideCommand' : 'ssh.showCommand');
+            button.setAttribute('aria-label', button.title);
+            button.querySelector('use').setAttribute('href', next ? '#ri-eye-off-line' : '#ri-eye-line');
             const wrap = document.getElementById(button.getAttribute('aria-controls'));
             if (wrap) {
                 wrap.classList.toggle('open', next);
@@ -19569,16 +19542,6 @@ function updateAutomationLock() {
     if (config && automationConfigStatus && config.dataset.busy !== 'true') renderAutomationConfig(config, automationConfigStatus);
 }
 
-// Only the full saved step identifies direct SSH, CLI and non-service commands.
-function ruleUsesSsh(rule, templates) {
-    if (rule.ssh_commands?.length) return true;
-    return rule.actions?.some(step => {
-        const a = step.template_id ? templates?.find(x => x.id === step.template_id) : step;
-        return !a || ['ssh_cmd_ref','ssh','ssh_cmd'].includes(a.type) ||
-            (a.type === 'cli' && /(?:^|\s)ssh(?:\s|$)/i.test(a.command || a.cli?.command || ''));
-    }) || false;
-}
-
 function ruleBadge(rule) {
     const icon = getRuleIconRi(rule.icon);
     const tone = !rule.enabled ? 'off' : /temp|fire|alert|fan/.test(icon) ? 'amber' :
@@ -19594,11 +19557,10 @@ function loadRuleBadges(container) {
     }));
 }
 
-function renderRuleTile(rule, templates, paused) {
+function renderRuleTile(rule, paused) {
     const handler = (fn, ...args) => configurationHandler(fn, rule.id, ...args);
     const locked = maintenanceLocked ? 'disabled' : '';
-    const blocked = paused || rule.runtime_active === false || !rule.enabled || !rule.allow_manual_trigger ||
-        rule.reference_unresolved || (maintenanceLocked && ruleUsesSsh(rule, templates));
+    const blocked = paused || rule.runtime_active === false || !rule.enabled || !rule.allow_manual_trigger || rule.reference_unresolved;
     const conditions = rule.conditions?.items ?? rule.conditions ?? [];
     const first = conditions[0];
     const symbols = {eq:'==',ne:'!=',lt:'<',le:'<=',gt:'>',ge:'>=',contains:t('automation.operatorContains')};
@@ -19618,7 +19580,7 @@ function renderRuleTile(rule, templates, paused) {
         <div class="sc-foot"><span>${status}</span>
             <button class="sc-edit" ${locked} onclick="${handler('editRule')}">${t('common.edit')}</button>
             <button ${locked} onclick="${handler('duplicateRule')}">${t('common.copy')}</button>
-            <button ${locked} onclick="${handler('deleteRule')}">${t('common.delete')}</button>
+            <button class="dg" ${locked} onclick="${handler('deleteRule')}">${t('common.delete')}</button>
         </div>
     </article>`;
 }
@@ -19641,6 +19603,11 @@ function showExternalSources() {
     modal.classList.remove('hidden');
     modal.querySelector('.xbtn').focus();
     refreshSources();
+}
+
+function closeExternalSources() {
+    document.getElementById('sources-modal').classList.add('hidden');
+    document.querySelector('.auto-bar [onclick="showExternalSources()"]')?.focus();
 }
 
 async function setAutomationEnabled(button) {
@@ -19673,13 +19640,24 @@ async function loadAutomationPage() {
         ${automationBar(false)}
         <div class="card sc-engine"><div id="automation-status">${t('common.loading')}</div><span id="sc-count" class="t-note"></span><div id="automation-config-summary"></div></div>
         <div id="rules-list">${t('common.loading')}</div>
-        <div class="modal hidden" id="sources-modal" role="dialog" aria-modal="true">
+        <div class="modal hidden" id="sources-modal" role="dialog" aria-modal="true" aria-label="${escapeHtml(shortcutText('sources'))}">
         ${sheet(760, shortcutText('sources'),'<div id="sources-list"></div>',
-            `<button class="btn lg" onclick="showUserVariables()">${configText('userVariables')}</button>
+            `<button class="btn lg" onclick="closeExternalSources()">${t('common.close')}</button>
+            <button class="btn lg" onclick="showUserVariables()">${configText('userVariables')}</button>
             <button class="btn lg primary" data-auto-write onclick="showAddSourceModal()">${t('automation.addSource')}</button>`,
-            "document.getElementById('sources-modal').classList.add('hidden')")}
+            "closeExternalSources()")}
         </div>
     </div>`;
+    const sources = content.querySelector('#sources-modal');
+    sources.onkeydown = event => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeExternalSources();
+    };
+    sources.onclick = event => {
+        if (event.target === sources) closeExternalSources();
+    };
     mountPageModals(content);
     const refresh = async () => {
         const status = await refreshConfigurationStatus().catch(error=>reportFailure({error,endpoint:'automation.config.status',write:false}));
@@ -19774,9 +19752,7 @@ async function refreshRules() {
                 return;
             }
             
-            const templates = configurationList('actions');
-            container.innerHTML = '<div class="sc-grid">' + rules.map(r => renderRuleTile(r,
-                templates?.version === result.data.active_version ? templates?.items : null, result.data.paused)).join('') + '</div>';
+            container.innerHTML = '<div class="sc-grid">' + rules.map(r => renderRuleTile(r, result.data.paused)).join('') + '</div>';
             loadRuleBadges(container);
             startAutomaticStartRefresh();
         } else {
@@ -19824,13 +19800,6 @@ async function toggleRule(id, enable) {
 async function triggerRule(id) {
     const params = { name: ruleNames.get(id) || id };
     const endpoint = 'automation.rules.trigger';
-    const view = configurationList('rules');
-    const rule = view?.items.find(r => r.id === id);
-    const templates = configurationList('actions');
-    if (maintenanceLocked && (!rule || ruleUsesSsh(rule,templates?.version === view.version ? templates?.items : null))) {
-        showToast(shortcutText('locked'),'warning');
-        return;
-    }
     try {
         const result = await api.call(endpoint, {id,active_version:configurationVersion('rules')});
         if (result.code === 0) showToast(t('failure.ops.rule.trigger.done', params), 'success');
@@ -19971,15 +19940,6 @@ async function refreshActions() {
         recordConfigurationList('actions', result.data, actions);
         actionNames.clear();
         for (const a of actions) actionNames.set(a.id, a.name || a.id);
-
-        const rules = configurationList('rules');
-        const grid = document.querySelector('#rules-list .sc-grid');
-        if (grid && rules && rules.version === result.data.active_version && maintenanceLocked)
-            grid.querySelectorAll('.sc-play').forEach((button,i) => {
-                const r = rules.items[i];
-                button.disabled = !!(result.data.paused || r.runtime_active === false || !r.enabled || !r.allow_manual_trigger ||
-                    r.reference_unresolved || ruleUsesSsh(r,actions));
-            });
     } catch (error) {
         if (!pageCurrent()) return;
         if (container) container.innerHTML = '<div class="empty"><p class="t-note" style="color:var(--bad)">' + failureNote({ op: 'action.list', error, endpoint: 'automation.actions.list' }) + '</p></div>';
@@ -21610,7 +21570,7 @@ function showAddSourceModal() {
 
     const modal = document.createElement('div');
     modal.id = 'add-source-modal';
-    modal.className = 'modal';
+    modal.className = 'modal show';
     const testPanel = (pre, toggle) => `<div id="${pre}-test-result" class="stack-panel" style="display:none"><div style="margin:6px 0 4px"><span class="test-status"></span> <span class="t-note" role="button" style="cursor:pointer" onclick="${toggle}()">${t('sshPage.rawData')} ▸</span></div><pre id="${pre}-json-preview" class="term" style="display:none;height:160px;overflow:auto;font-size:12px;line-height:18px;margin:8px 0 0;white-space:pre-wrap"></pre><div id="${pre}-var-selector"><div class="var-list"></div></div></div>`;
     const testRow = (label, inputId, ph, btnId, fn, pre, toggle, note = '', cls = 'mono') =>
         `<div class="row stack"><div class="rl">${label}${note ? `<small>${note}</small>` : ''}</div><div class="stack-ctl"><input class="field ${cls}" id="${inputId}" placeholder="${ph}" aria-label="${label}"><button type="button" class="btn" id="${btnId}" onclick="${fn}()">${t('automation.testBtn')}</button></div>${testPanel(pre, toggle)}</div>`;
@@ -21674,7 +21634,6 @@ function showAddSourceModal() {
     for (const type of ['rest','websocket','socketio']) mountMappings(modal.querySelector('#source-'+type+'-config'),[]);
     document.body.appendChild(modal);
     bindConfigurationEditor(modal, 'sources');
-    setTimeout(() => modal.classList.add('show'), 10);
 }
 
 let wsTestSocket = null;
@@ -22763,7 +22722,8 @@ function ledStepFields(a) {
         case 6:
             fields += f('qr_text',a.qr_text,{bytes:255,required:true}) +
                 f('qr_ecc',a.qr_ecc || 77,{choices:['L','M','Q','H'].map(v=>[v.charCodeAt(0),v])}) +
-                f('qr_color_set',a.qr_color_set || a.r || a.g || a.b || a.color,check) +
+                f('qr_color_set', Object.hasOwn(a, 'qr_color_set') ? a.qr_color_set :
+                    (Object.hasOwn(a, 'r') || Object.hasOwn(a, 'g') || Object.hasOwn(a, 'b') || !!a.color), check) +
                 f('color',color,{kind:'color'}) + f('image_path',a.image_path,{bytes:127,label:stepLabel('backgroundImage')});
             break;
         case 7: {
@@ -22827,7 +22787,7 @@ function stepFields(a) {
     if (a.type === 'ssh_cmd_ref' || a.type === 'set_var') {
         const ssh = a.type === 'ssh_cmd_ref';
         return f(ssh ? 'cmd_id' : 'variable','',{choices:[['',t('common.loading')]],required:true}) +
-            (ssh ? '' : f('value',JSON.stringify(a.value),{required:true})) +
+            (ssh ? '' : f('value',typeof a.value === 'string' ? a.value : JSON.stringify(a.value),{required:true})) +
             '<div class="sc-preview t-note sc-wide"></div>';
     }
     if (a.type === 'log') return f('level',a.level ?? 3,{choices:[[1,'ERROR'],[2,'WARN'],[3,'INFO'],[4,'DEBUG']]}) +
@@ -22891,9 +22851,10 @@ function readStepFields(row, action) {
             ['r','g','b'].forEach((k,i) => action[k] = parseInt(el.value.slice(i*2+1,i*2+3),16));
         } else if (key === 'value') {
             const type = row._selection?.type;
-            let value;
-            try { value = JSON.parse(el.value); } catch { value = el.value; }
-            if (type === 'string' && typeof value !== 'string') value = el.value;
+            let value = el.value;
+            if (type !== 'string') {
+                try { value = JSON.parse(el.value); } catch { /* Type validation below handles non-JSON input. */ }
+            }
             if (typeof value === 'string' && (new TextEncoder().encode(value).length > 63 || value.includes('\0'))) {fieldError(el,stepLabel('valueHint'));return false;}
             const inferred = typeof value === 'string' ? 4 : typeof value === 'boolean' ? 1 :
                 typeof value === 'number' && Number.isFinite(value) ? (Number.isInteger(value) && value >= -2147483648 && value <= 2147483647 ? 2 : 3) : 0;

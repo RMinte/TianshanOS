@@ -105,7 +105,11 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         "restHint": "Requires an HTTP 200 JSON response of at most 4095 bytes.",
         "watchHint": "Reads existing results only. Polling does not run SSH commands.",
         "needPrefix": "Set an output variable prefix in Quick commands first",
-        "recoveryHint": "Dependencies are checked before deletion. Restoring an internal backup replaces the current configuration. Factory reset is unavailable here.",
+        "commandCountOne": "{count} command",
+        "commandCount": "{count} commands",
+        "backgroundCommand": "Background (nohup)",
+        "matchCheck": "Output matching",
+        "variablePrefix": "Variable prefix",
         "online": "Online",
         "offline": "Offline"
     },

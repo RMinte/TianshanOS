@@ -1318,19 +1318,14 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .command-heading .cmd-name{font-size:14.5px;line-height:20px;font-weight:600;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .command-id{font-family:var(--mono);font-size:12px;line-height:18px;color:var(--ink-3);white-space:nowrap}
 .command-tags{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px}
-.command-tags .tag{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 6px;border-radius:6px;line-height:1}
-.command-tags .tag>.i{width:12px;height:12px}
+.command-tags .tag{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 6px;border-radius:6px;line-height:1;white-space:nowrap}
 .command-tools{display:flex;align-items:center;gap:10px;flex:none}
 .command-tools>.service-lamp{flex:none;white-space:nowrap;font-size:12px;line-height:18px;margin-right:2px}
 .command-tools .act{display:flex;align-items:center;gap:8px;flex:none}
 .command-sub{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding-left:38px;margin-top:6px;min-width:0}
 .command-sub .t-note{overflow-wrap:anywhere;line-height:18px}
-.command-toggle{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 10px 0 8px;border:1px solid rgba(15,28,48,.07);border-radius:999px;background:rgba(15,28,48,.035);color:var(--ink-2);font:500 12px/1 var(--font);cursor:pointer;transition:background .16s ease,color .16s ease,border-color .16s ease}
-.command-toggle:hover{background:rgba(15,28,48,.065);border-color:rgba(15,28,48,.12);color:var(--ink)}
-.command-toggle svg{width:12px;height:12px;flex:none;transform:rotate(-90deg);transition:transform .22s var(--spring)}
-.command-toggle[aria-expanded=true]{background:rgba(15,28,48,.06);color:var(--ink)}
-.command-toggle[aria-expanded=true] svg{transform:none}
-.command-toggle:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(0,122,255,.32)}
+.command-sub:not(:has(>:not([hidden]))){display:none}
+.command-tools .command-toggle[aria-expanded=true]{background:var(--fill-2);color:var(--accent-text)}
 .cmd-code-wrap{display:grid;grid-template-rows:0fr;opacity:0;margin:0;min-width:0;pointer-events:none;transition:grid-template-rows .28s var(--spring),opacity .2s ease,margin-top .28s var(--spring)}
 .cmd-code-wrap.open{grid-template-rows:1fr;opacity:1;margin-top:12px;pointer-events:auto}
 .cmd-code-inner{min-height:0;overflow:hidden;position:relative}
@@ -1377,7 +1372,10 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .page-commands>.sec-h:first-child{flex-direction:column;align-items:flex-start;gap:14px}
 .command-card{padding:14px 16px}
 .command-header{flex-wrap:wrap;gap:10px}
-.command-tools{width:100%;justify-content:space-between}
+.command-tools{width:100%;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.command-tools .act{margin-left:auto}
+.command-tools .btn-exec{width:var(--h-sm);padding-inline:0}
+.command-tools .btn-exec span{display:none}
 .command-sub{padding-left:0}
 .cmd-code-wrap{margin-left:0}
 .run-head{flex-wrap:wrap;gap:10px}
@@ -1451,7 +1449,7 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .lg-select-opt.active .lg-select-chk{opacity:1}
 .lg-select-group{padding:6px 10px 3px;font-size:11px;font-weight:600;color:var(--ink-3);letter-spacing:.4px}
 /* iOS 触控与独立模式：仅叶子交互控件禁误选、真触屏防输入放大（不阻塞输入聚焦与桌面缩窄布局） */
-.btn,.nav a,.seg button,.lg-slide,.switch,.chk,.quick-action-head,.lg-select-btn,.command-toggle{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.btn,.nav a,.seg button,.lg-slide,.switch,.chk,.quick-action-head,.lg-select-btn{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 input,textarea,[contenteditable]{-webkit-user-select:text;user-select:text}
 @media (hover:none) and (pointer:coarse){
 input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]):not([type=button]):not([type=submit]):not([type=reset]),textarea,textarea.field,textarea.field.sm,textarea.mono{font-size:16px}
@@ -1673,7 +1671,7 @@ html[data-theme="dark"] .lg-slide.dragging .lg-slide-thumb{box-shadow:inset 0 1p
 html[data-theme="dark"] .lg-slide.confirmed .lg-slide-fill{background:linear-gradient(90deg,#cc3b35 0%,#a8221e 100%)}
 html[data-theme="dark"] .lg-slide-thumb:focus-visible{box-shadow:0 0 0 3px rgba(247,104,96,.34),inset 0 1px 0 rgba(255,255,255,.18)}
 html[data-theme="dark"] .tr.hov,html[data-theme="dark"] .tr:hover{background:rgba(255,255,255,.038)}
-html[data-theme="dark"] .command-icon,html[data-theme="dark"] .command-toggle,html[data-theme="dark"] .run-details>summary,html[data-theme="dark"] .cmd-code,html[data-theme="dark"] .run-meta-code{background:rgba(11,13,13,.64);border-color:rgba(255,255,255,.09)}
+html[data-theme="dark"] .command-icon,html[data-theme="dark"] .run-details>summary,html[data-theme="dark"] .cmd-code,html[data-theme="dark"] .run-meta-code{background:rgba(11,13,13,.64);border-color:rgba(255,255,255,.09)}
 html[data-theme="dark"] .cmd-copy-btn{background:rgba(36,39,39,.92);border-color:rgba(255,255,255,.12)}
 html[data-theme="dark"] .cmd-copy-btn:hover{background:rgba(48,52,52,.96)}
 html[data-theme="dark"] .lg-clear-btn{background:rgba(255,255,255,.11);color:var(--ink-2)}
@@ -2007,6 +2005,7 @@ html[data-theme=dark] .sc-amber{background:#49321b;color:#ffbe76}
 .sc-play{margin-left:auto;width:30px;height:30px;border-radius:50%;background:var(--panel-2);border:1px solid var(--hair-strong)}
 .sc-play .i{width:14px}
 .sc-foot button:hover:not(:disabled){background:var(--fill-2);color:var(--ink)}
+.sc-foot button.dg:hover:not(:disabled){background:rgba(255,59,48,.10);color:var(--bad)}
 .sc-play:hover:not(:disabled){background:var(--accent);color:white}
 .sc-tile button:disabled{cursor:not-allowed;opacity:.45}
 .sc-edit:not(:disabled)::after{content:"";position:absolute;inset:0;border-radius:var(--r-card)}
@@ -2025,6 +2024,7 @@ html[data-theme=dark] .sc-amber{background:#49321b;color:#ffbe76}
 .host-selector>.empty{grid-column:1/-1}
 .sc-host{flex:1;font-size:14px}
 .sc-host>*{display:block}
+.sc-host-count{flex:none;color:var(--ink-2);font-size:13px;white-space:nowrap}
 .page-commands .command-icon{width:34px;height:34px;border-radius:10px}
 .sc-editor{align-items:start;gap:18px}
 .sc-rule{grid-template-columns:minmax(0,.88fr) minmax(0,1.22fr)}

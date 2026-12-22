@@ -470,12 +470,17 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    const card=page.locator('.command-card');await card.locator('.command-toggle').waitFor();
    const geometry=await card.evaluate(e=>{
     const r=s=>e.querySelector(s).getBoundingClientRect(),h=r('.command-header'),a=r('.act'),c=e.getBoundingClientRect();
-    const buttons=[...e.querySelectorAll('.act button')].map(x=>{const z=x.getBoundingClientRect();return {x:Math.round(z.x),y:Math.round(z.y),h:Math.round(z.height),right:z.right};});
+    // The standalone run button and the bordered groups should line up at their outer edges.
+    const buttons=[...e.querySelectorAll('.act button')].map(x=>{
+     const z=x.getBoundingClientRect(), control=(x.closest('.btn-group') || x).getBoundingClientRect();
+     return {center:Math.round(z.y+z.height/2),y:Math.round(control.y),h:Math.round(control.height)};
+    });
     return {center:Math.abs((h.y+h.height/2)-(a.y+a.height/2)),within:a.right<=c.right+1,buttons};
    });
    if(width>=1000)assert(geometry.center<=1.5,'buttons centered in unified command header');
    assert(geometry.within,'command action buttons stay within card bounds');
-   assert.equal(geometry.buttons.length,5);
+   assert.equal(geometry.buttons.length,6);
+   assert.equal(new Set(geometry.buttons.map(x=>x.center)).size,1,'icons share the same vertical center');
    const headingLines=await page.locator('.page-commands .seg .on').evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);return r.getClientRects().length;});assert.equal(headingLines,1,'host heading remains on one line');
    assert.equal(new Set(geometry.buttons.map(x=>x.y)).size,1,'action buttons share one horizontal row');
    assert.equal(new Set(geometry.buttons.map(x=>x.h)).size,1,'action buttons share uniform height');
@@ -488,7 +493,7 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    await page.screenshot({path:path.join(out,`commands-expanded-${lang}-${width}.png`)});
    await card.locator('.command-toggle').click();assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');
    await automation(page);await page.evaluate(()=>showAutomationConfig());await page.locator('.config-operation').first().waitFor();
-   assert.equal(await page.locator('.config-operation').count(),4);
+   assert.equal(await page.locator('.config-operation').count(),5);
    const operations=await page.locator('.config-operation').evaluateAll(es=>es.map(e=>{const b=e.querySelector('button').getBoundingClientRect(),d=e.querySelector('.t-note').getBoundingClientRect();return {gap:innerWidth<=600?b.top-d.bottom:b.left-d.right}}));
    assert(operations.every(x=>x.gap>=11.9),'each operation is separated from its explanation');
    const sheet=await page.locator('#automation-config-modal .sheet').boundingBox();assert(sheet.x>=0&&sheet.x+sheet.width<=width);
@@ -1334,11 +1339,14 @@ test('step limits, optional filters and unambiguous manual triggering',async()=>
     });
 });
 
-test('locked rule cards distinguish a local step, direct SSH, CLI and a shared SSH reference',async()=>{
+test('locked rule cards permit saved SSH, CLI and template steps while keeping manual eligibility',async()=>{
     const d=fixture();
     const actions=[{type:'led',device:'board',ctrl_type:0,index:255},{type:'ssh_cmd_ref',cmd_id:'cmd'},
         {type:'ssh',host_ref:'host'},{type:'cli',command:' ssh --test'},{template_id:'shared'},{template_id:'shared'}];
     const rules=actions.map((step,i)=>({id:'r'+i,name:'Saved '+i,enabled:true,allow_manual_trigger:true,actions:[step]}));
+    rules[5].allow_manual_trigger=false;
+    rules.push({...rules[1],id:'off',enabled:false},{...rules[1],id:'unresolved',reference_unresolved:true},
+        {...rules[1],id:'inactive',runtime_active:false});
     const locked = data=>({code:0,data:{...d.status(),maintenance_locked:true,...data}});
     await kit.withPage('en-US',call=>{
         if(call.endpoint==='automation/config/status')return locked({});
@@ -1347,11 +1355,14 @@ test('locked rule cards distinguish a local step, direct SSH, CLI and a shared S
         return d.respond(call);
     },async({page,calls})=>{
         await automation(page);
-        assert.deepEqual(await page.locator('.sc-play').evaluateAll(bs=>bs.map(b=>b.disabled)),[false,true,true,true,true,true]);
-        assert.equal(await page.locator('.sc-foot button:enabled,#automation-status .switch:enabled').count(),0);
-        await page.click('.sc-play:enabled');
+        assert.deepEqual(await page.locator('.sc-play').evaluateAll(bs=>bs.map(b=>b.disabled)),
+            [false,false,false,false,false,true,true,true,true]);
+        assert.equal(await page.locator('.sc-foot button:enabled,.sc-top .switch:enabled,#automation-status .switch:enabled').count(),0);
+        for (const button of await page.locator('.sc-play:enabled').all()) await button.click();
         await kit.toastIs(page,'success');
-        assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params),[{id:'r0',active_version:version(1)}]);
+        assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params),
+            rules.slice(0,5).map(({id})=>({id,active_version:version(1)})));
+        assert(!calls.some(c=>c.endpoint.startsWith('ssh/')));
         await page.click('[onclick="showExternalSources()"]');
         assert(await page.locator('#sources-modal [data-auto-write]').isDisabled());
     });
@@ -1533,5 +1544,119 @@ test('read-only dependency checks report broken references and reject mixed vers
         assert.match(await check(),/No missing or disabled references/);
         assert(!calls.slice(start).some(c => !c.endpoint.endsWith('/list') && !c.endpoint.endsWith('/status')));
         assert.deepEqual(errors,[]);
+    });
+});
+
+test('normal SD status is quiet and the source sheet closes without losing its parent', async () => {
+    const d = fixture();
+    await kit.withPage('zh-CN', d.respond, async ({page}) => {
+        page.setDefaultTimeout(5000);
+        await automation(page);
+        const summary = page.locator('#automation-config-summary');
+        assert(await summary.isHidden());
+        assert.equal(await summary.innerText(), '');
+        assert.equal(await page.locator('.sc-engine .state.ok').count(), 1);
+        const remove = page.locator('.sc-foot .dg');
+        await remove.hover();
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('.sc-foot .dg')).backgroundColor === 'rgba(255, 59, 48, 0.1)');
+        const trigger = page.locator('[onclick="showExternalSources()"]');
+        const modal = page.locator('#sources-modal');
+        for (const action of ['Escape', 'backdrop', 'footer']) {
+            await trigger.click();
+            await modal.locator('.sh').click();
+            assert(await modal.isVisible());
+            if (action === 'Escape') {
+                await modal.locator('[onclick="showAddSourceModal()"]').click();
+                await page.keyboard.press('Escape');
+                await page.locator('#add-source-modal').waitFor({state:'detached'});
+                assert(await modal.isVisible());
+                await modal.locator('.xbtn').focus();
+                await page.keyboard.press('Escape');
+            } else if (action === 'backdrop') await modal.click({position:{x:4,y:4}});
+            else await modal.locator('.sf [onclick="closeExternalSources()"]').click();
+            assert(await modal.isHidden());
+            assert(await trigger.evaluate(button => document.activeElement === button));
+        }
+        d.state.sd_available = false;
+        await page.evaluate(() => refreshConfigurationStatus());
+        assert(await summary.locator('.dot.warn').isVisible());
+        d.state.sd_available = true;
+        await page.evaluate(() => refreshConfigurationStatus());
+        assert(await summary.isHidden());
+    });
+});
+
+test('string variable edits keep literal text and black QR foreground survives reopening', async () => {
+    const d = fixture();
+    await kit.withPage('en-US', call => call.endpoint === 'automation/variables/list'
+        ? {code:0,data:{variables:[{name:'label',type:'string',readonly:false}]}} : d.respond(call), async ({page}) => {
+        await automation(page);
+        await page.evaluate(() => {
+            showAddRuleModal();
+            addInlineStep('set_var',{type:'set_var',variable:'label',value_type:4,value:'Sample "text"'});
+            for (const color of [{r:0,g:0,b:0},{r:0,g:0,b:0,qr_color_set:false},{qr_color_set:true},{}])
+                addInlineStep('led',{type:'led',device:'matrix',ctrl_type:6,qr_text:'Example',...color});
+        });
+        await page.waitForFunction(() => document.querySelector('[data-step=variable]')?.value === 'label');
+        const field = page.locator('[data-step=value]');
+        assert.equal(await field.inputValue(), 'Sample "text"');
+        for (const text of ['82','"quoted"','false']) {
+            await field.fill(text);
+            const step = await field.evaluate(e => readRuleStep(e.closest('.action-row')));
+            assert.equal(step.value, text);
+            assert.equal(step.value_type, 4);
+        }
+        const foreground = page.locator('[data-step=qr_color_set]');
+        assert.deepEqual(await foreground.evaluateAll(nodes => nodes.map(n => n.checked)), [true,false,true,false]);
+        const black = await foreground.first().evaluate(el => {
+            const row = el.closest('.action-row');
+            row.querySelector('[data-step=qr_text]').dispatchEvent(new Event('input',{bubbles:true}));
+            const step = readRuleStep(row);
+            addInlineStep('led',step);
+            return step;
+        });
+        assert.deepEqual([black.qr_color_set,black.r,black.g,black.b], [true,0,0,0]);
+        assert(await foreground.last().isChecked());
+    });
+});
+
+for (const lang of ['zh-CN','en-US']) test(lang + ': command cards use reported status only and keep execution locked separately', async () => {
+    const d = fixture(), zh = lang === 'zh-CN';
+    let locked = false;
+    const reply = extra => ({code:0,data:d.status({...extra,maintenance_locked:locked})});
+    await kit.withPage(lang, call => {
+        if (call.endpoint === 'ssh/hosts/list') return reply({hosts:[
+            {id:'primary',host:'192.0.2.8',username:'user',port:22},
+            {id:'second',host:'192.0.2.9',username:'user',port:22,online:false}]});
+        if (call.endpoint === 'ssh/commands/list') return reply({commands:[
+            {id:'one',host_id:'primary',command:'echo test',name:'Test',expect_pattern:'test',var_name:'result'},
+            {id:'two',host_id:'primary',command:'echo ready',name:'Start',nohup:true,fail_pattern:'ignored'},
+            {id:'three',host_id:'second',command:'true',name:'Health'}]});
+        if (call.endpoint === 'automation/services/list') return reply({items:[]});
+        return d.respond(call);
+    }, async ({page,calls}) => {
+        await page.evaluate(() => loadCommandsPage());
+        assert.deepEqual(await page.locator('.sc-host-count').allTextContents(), zh ? ['2 条指令','1 条指令'] : ['2 commands','1 command']);
+        assert.equal(await page.locator('.sc-host-count.state.bad').count(), 1);
+        assert.equal(await page.locator('.sc-host-count.state').count(), 1);
+        assert.deepEqual(await page.locator('.command-tags .tag').allTextContents(),
+            zh ? ['匹配检测','变量前缀','后台 nohup'] : ['Output matching','Variable prefix','Background (nohup)']);
+        assert.equal(await page.locator('.command-tags svg').count(),0);
+        const run = page.locator('.command-card .btn-exec').first();
+        const runColumn = () => page.locator('.command-card .btn-exec').evaluateAll(buttons =>
+            new Set(buttons.map(b => Math.round(b.getBoundingClientRect().x))).size);
+        assert.equal(await runColumn(), 1);
+        assert(await run.isEnabled());
+        assert.equal(await run.innerText(), zh ? '运行' : 'Run');
+        assert(await run.locator('svg').isVisible());
+        await page.setViewportSize({width:390,height:844});
+        assert(await run.locator('span').isHidden());
+        assert(await run.locator('svg').isVisible());
+        assert.equal(await runColumn(), 1);
+        locked = true;
+        await page.evaluate(async () => { await loadCommandsPage(); await executeCommand(0); });
+        assert(await run.isDisabled());
+        assert.equal(await page.locator('.command-card [onclick^=editCommand]:enabled,.command-card [onclick^=deleteCommand]:enabled').count(),0);
+        assert(!calls.some(c => /^(device\/ping|ssh\/exec|ssh\/services\/start)/.test(c.endpoint)));
     });
 });

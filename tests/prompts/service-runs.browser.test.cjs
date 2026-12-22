@@ -242,7 +242,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard log shortcut uses t
  });
 });
 
-for(const lang of ['zh-CN','en-US'])test(lang+': locked admin cannot launch SSH manually or control an unrelated run',async()=>{
+for(const lang of ['zh-CN','en-US'])test(lang+': locked admin can trigger the saved SSH rule but cannot control an unrelated run',async()=>{
  const d=serviceFixture(), dashboard=dashboardFixture(d);
  Object.assign(d.state.runs.get(OLD),{state:'running',rule_id:'other-rule',can_stop:true});
  Object.assign(d.state.runs.get(NEW),{state:'running',rule_id:'model-rule',can_stop:true});
@@ -252,6 +252,7 @@ for(const lang of ['zh-CN','en-US'])test(lang+': locked admin cannot launch SSH 
   if(call.endpoint==='automation/services/list')reply.data.maintenance_locked=true;
   if(call.endpoint==='automation/rules/list'){
    const [rule]=reply.data.rules;
+   rule.actions=[{template_id:'shared-ssh'}];
    reply.data.rules.push({...rule,id:'blocked',allow_manual_trigger:false},{...rule,id:'disabled',enabled:false});
   }
   if(call.endpoint==='automation/rules/trigger')return {code:0};
@@ -262,7 +263,7 @@ for(const lang of ['zh-CN','en-US'])test(lang+': locked admin cannot launch SSH 
    await loadSystemPage();await refreshQuickActions();await refreshServiceStates();
   });
   const card=page.locator('#quick-action-model-rule'),button=op=>card.locator('[data-quick-action="'+op+'"]');
-  assert(await button('start').isDisabled());
+  assert(await button('start').isEnabled());
   assert(await button('stop').isEnabled());
   assert(await button('log').isDisabled());
   for(const id of ['disabled','blocked']) for(const op of ['start','stop'])
@@ -277,11 +278,13 @@ for(const lang of ['zh-CN','en-US'])test(lang+': locked admin cannot launch SSH 
   await page.waitForFunction(id=>serviceRuns.get(id)?.state==='stopped',NEW);
   assert.deepEqual(d.state.controls,[{endpoint:'automation/services/stop',run_id:NEW}]);
   assert.equal(d.state.runs.get(OLD).state,'running');
-  for(const trigger of [card.locator('.quick-action-name')]){
+  for(const trigger of [button('start'),card.locator('.quick-action-name')]){
    await trigger.click();
    await page.waitForFunction(()=>!document.getElementById('quick-action-model-rule').classList.contains('triggering'));
   }
-  assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params.id),[]);
+  const saved={id:'model-rule',active_version:'00000000000000000000000000000001'};
+  assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params),[saved,saved]);
+  assert(!calls.some(c=>c.endpoint==='automation/actions/list'));
   assert.equal(d.state.starts.length+d.state.logs.length,0);
  });
 });

@@ -105,7 +105,11 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         "restHint": "仅接收 HTTP 200 的 JSON 响应，最多 4095 字节。",
         "watchHint": "仅读取已有执行结果，不会定时触发 SSH。",
         "needPrefix": "请先在快捷指令中配置输出变量前缀",
-        "recoveryHint": "删除前会检查依赖。恢复内部备份会覆盖当前配置，无法在此恢复出厂设置。",
+        "commandCountOne": "{count} 条指令",
+        "commandCount": "{count} 条指令",
+        "backgroundCommand": "后台 nohup",
+        "matchCheck": "匹配检测",
+        "variablePrefix": "变量前缀",
         "online": "在线",
         "offline": "离线"
     },
@@ -993,7 +997,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     
     // SSH 命令
     ssh: {
-        showCommand: "展开命令",
+        showCommand: "查看命令",
         hideCommand: "收起命令",
         cmdIdPlaceholderShort: '例如：restart_nginx',
         runMode: '运行方式',
