@@ -1312,13 +1312,13 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .page-commands>.sec-h:first-child>.sec-t{flex-shrink:0}
 .command-card{min-width:0;background:var(--panel);border:1px solid var(--panel-border);box-shadow:var(--panel-shadow);border-radius:var(--r-card);padding:16px 20px;display:grid;grid-row:span 2;grid-template-rows:subgrid}
 .command-card:not(:last-child){margin-bottom:12px}
-.command-header{display:flex;align-items:center;gap:10px;min-height:var(--h-md);min-width:0}
-.command-heading{display:flex;align-items:center;gap:2px 10px;min-width:0;flex:1;flex-wrap:wrap}
+.command-header{display:flex;align-items:center;flex-wrap:wrap;gap:10px;min-height:var(--h-md);min-width:0}
+.command-heading{display:flex;align-items:center;gap:2px 10px;min-width:0;flex:1 1 16rem;flex-wrap:wrap}
 .command-heading .cmd-name{font-size:14.5px;line-height:20px;font-weight:600;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .command-id{font-family:var(--mono);font-size:12px;line-height:18px;color:var(--ink-3);white-space:nowrap}
 .command-tags{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px}
 .command-tags .tag{display:inline-flex;align-items:center;justify-content:center;height:20px;padding:0 6px;border-radius:6px;line-height:1;white-space:nowrap}
-.command-tools{display:flex;align-items:center;gap:10px;flex:none}
+.command-tools{display:flex;align-items:center;gap:10px;flex:none;margin-left:auto}
 .command-tools>.service-lamp{flex:none;white-space:nowrap;font-size:12px;line-height:18px;margin-right:2px}
 .command-tools .act{display:flex;align-items:center;gap:8px;flex:none}
 .command-sub{display:flex;flex-direction:column;flex-basis:100%;gap:2px;min-width:0}
@@ -1373,7 +1373,7 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 @media(max-width:600px){
 .page-commands>.sec-h:first-child{flex-direction:column;align-items:flex-start;gap:14px}
 .command-card{padding:14px 16px}
-.command-header{flex-wrap:wrap}
+.command-heading{flex-basis:0}
 .command-tools{width:100%;align-self:flex-end;justify-content:space-between;flex-wrap:wrap;gap:8px}
 .command-tools .act{margin-left:auto}
 .command-tools .btn-exec{width:var(--h-sm);padding-inline:0}
@@ -1995,7 +1995,7 @@ html[data-theme="dark"] .files-drop-mask{background:rgba(22,26,26,.88)}
 .sc-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:38px;height:38px;color:var(--ink)}
 .sc-icon>.i{width:22px;height:22px}
 .sc-icon>img{width:100%;height:100%;object-fit:contain}
-.sc-off,.command-card.is-off .command-icon{color:var(--ink-3)}
+.sc-off,.command-card.is-off .command-icon{color:var(--ink-3);filter:grayscale(1)}
 .quick-action-head .sc-icon{width:32px;height:32px}
 .command-icon{width:34px;height:34px}
 .command-emoji{filter:grayscale(1)}

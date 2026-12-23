@@ -27,7 +27,7 @@ async (page) => {
         } else if(name==='image') {
             await click('showAddActionModal()');await page.locator('.action-type-card[data-type="led"]').click();await page.locator('#action-led-device').selectOption('matrix');await page.locator('#action-led-matrix-type').selectOption('image');await click('browseActionImages()');
         } else if(name==='file-picker') {
-            await page.locator('[data-host-id="fixture-host"]').click();await click('showAddCommandModal()');await click("switchCmdIconType('image')");await click('browseCmdIconImage()');
+            await page.locator('[data-host-id="fixture-host"]').click();await click('showAddCommandModal()');await click("switchCmdIconType('image')");await click('browseCmdIconImage(this)');
         } else {
             await page.locator('[onclick^="quickActionViewLog("]').click();
         }

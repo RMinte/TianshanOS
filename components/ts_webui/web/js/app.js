@@ -65,6 +65,7 @@ async function configurationResult(result) {
     if (data.source) automationConfigStatus = data;
     if (data.saved || changedSource) { ++automationUiGeneration; automationLists.clear(); }
     renderConfigurationSummary();
+    renderAutomationStatus();
     if (data.saved || changedSource) await refreshConfigurationViews();
 }
 function renderConfigurationSummary() {
@@ -8241,13 +8242,13 @@ function generateLedModalContent(device, type) {
         const body = grp(
             row(t('common.type'), typeSeg) +
             `<div class="rows" id="modal-tab-image">${
-                row(t('automationPage.imagePath'), inp('modal-image-path', 200, '/sdcard/images/...', 'sm mono', 'value="/sdcard/images/"') + `<button class="btn sm" onclick="openFilePickerFor('modal-image-path')">${t('ledPage.browse')}</button>`) +
+                row(t('automationPage.imagePath'), inp('modal-image-path', 200, '/sdcard/images/...', 'sm mono', 'value="/sdcard/images/"') + `<button class="btn sm" onclick="openFilePickerFor('modal-image-path', '/sdcard/images', this)">${t('ledPage.browse')}</button>`) +
                 row(t('ledPage.centerDisplay'), swc('modal-image-center', true))}</div>` +
             `<div class="rows" id="modal-tab-qr" style="display:none">${
                 row(t('ledPage.contentGroup'), `<input type="text" class="field" id="modal-qr-text" placeholder="${t('ledPage.enterTextOrUrl')}" aria-label="${t('ledPage.enterTextOrUrl')}" style="width:260px">`) +
                 row(t('ledPage.errorCorrection'), `<select class="field" id="modal-qr-ecc" style="width:130px"><option value="L">L · 7%</option><option value="M" selected>M · 15%</option><option value="Q">Q · 25%</option><option value="H">H · 30%</option></select>`) +
                 row(t('ledPage.foregroundColor'), swatch('modal-qr-fg', '#ffffff')) +
-                row(t('ledPage.backgroundImage'), `<input class="field sm" id="modal-qr-bg-image" placeholder="${t('ledPage.noBackgroundImage')}" aria-label="${t('ledPage.noBackgroundImage')}" readonly style="width:150px;cursor:pointer" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images')"><span class="btn-group sm"><button class="btn sm" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images')">${t('ledPage.browse')}</button><button class="btn icon sm" onclick="document.getElementById('modal-qr-bg-image').value=''" title="${t('ledPage.clear')}" aria-label="${t('ledPage.clear')}"><svg class="i"><use href="#ri-close-line"/></svg></button></span>`)}</div>`);
+                row(t('ledPage.backgroundImage'), `<input class="field sm" id="modal-qr-bg-image" placeholder="${t('ledPage.noBackgroundImage')}" aria-label="${t('ledPage.noBackgroundImage')}" readonly style="width:150px;cursor:pointer" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images', this)"><span class="btn-group sm"><button class="btn sm" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images', this)">${t('ledPage.browse')}</button><button class="btn icon sm" onclick="document.getElementById('modal-qr-bg-image').value=''" title="${t('ledPage.clear')}" aria-label="${t('ledPage.clear')}"><svg class="i"><use href="#ri-close-line"/></svg></button></span>`)}</div>`);
         return [body, `<button class="btn lg primary" id="led-foot-image" onclick="displayImageFromModal()">${t('ledPage.displayImage')}</button><button class="btn lg primary hidden" id="led-foot-qr" onclick="generateQrCodeFromModal()">${t('ledPage.generateQrCode')}</button>`];
     }
     if (type === 'text') {
@@ -9038,10 +9039,11 @@ async function saveLedConfig(device) {
 // =========================================================================
 
 // Keep the picker last in the modal stack for both pointer events and Escape.
-function openFilePicker(onSelect, startPath = '/sdcard/images') {
+function openFilePicker(opener, onSelect, startPath = '/sdcard/images') {
     const modal = document.getElementById('file-picker-modal');
-    modal._opener = document.activeElement;
+    modal._opener = opener;
     modal._onSelect = onSelect;
+    router.navigation.onDispose(closeFilePicker);
     buildFilePicker();
     document.body.appendChild(modal);
     modal.classList.remove('hidden');
@@ -9049,8 +9051,8 @@ function openFilePicker(onSelect, startPath = '/sdcard/images') {
     return loadFilePickerDirectory(startPath);
 }
 
-function openFilePickerFor(inputId, startPath) {
-    return openFilePicker(path => { document.getElementById(inputId).value = path; }, startPath);
+function openFilePickerFor(inputId, startPath, opener) {
+    return openFilePicker(opener, path => { document.getElementById(inputId).value = path; }, startPath);
 }
 
 // 文件选择器弹窗外观：面包屑 + 目录列表；单击文件即选中并关闭，单击目录进入
@@ -13150,7 +13152,7 @@ async function loadCommandsPage() {
                     <div class="acts" style="align-items:center">
                         <div id="cmd-icon-preview" class="icon-image-preview"><span class="t-note">${t('automation.previewNone')}</span></div>
                         <input type="text" class="field mono" id="cmd-icon-path" placeholder="/sdcard/images/..." readonly style="flex:1">
-                        <button type="button" class="btn sm" onclick="browseCmdIconImage()">${t('common.browse')}</button>
+                        <button type="button" class="btn sm" onclick="browseCmdIconImage(this)">${t('common.browse')}</button>
                         <button type="button" class="btn sm icon reveal" onclick="clearCmdIconImage()" aria-label="${t('common.clear')}"><svg class="i"><use href="#ri-close-line"/></svg>${revealLbl(t('common.clear'))}</button>
                     </div>
                 </div>
@@ -13672,8 +13674,8 @@ function switchCmdIconType(type) {
 /**
  * 浏览 SD 卡图像
  */
-function browseCmdIconImage() {
-    return openFilePicker(path => {
+function browseCmdIconImage(opener) {
+    return openFilePicker(opener, path => {
         document.getElementById('cmd-icon').value = path;
         document.getElementById('cmd-icon-path').value = path;
         updateCmdIconPreview(path);
@@ -19550,10 +19552,11 @@ function closeExternalSources() {
 }
 
 async function setAutomationEnabled(button) {
-    if (button.disabled || maintenanceLocked) return;
+    if (button.matches(':disabled') || maintenanceLocked) return;
     const current = capturePageValidity();
     const endpoint = 'automation.config.enable';
-    button.disabled = true;
+    const controls = button.closest('fieldset');
+    controls.disabled = true;
     try {
         const result = await api.call(endpoint, {active_version: button.dataset.version, enabled: button.getAttribute('aria-checked') !== 'true'}, 'POST');
         if (!current()) return;
@@ -19566,6 +19569,7 @@ async function setAutomationEnabled(button) {
             await refreshConfigurationStatus().catch(error => reportFailure({error,write:false}));
             if (current()) await refreshAutomationStatus();
         }
+        controls.disabled = false;
     }
 }
 
@@ -19577,7 +19581,7 @@ async function loadAutomationPage() {
     const content = document.getElementById('page-content');
     content.innerHTML = `<div class="page page-automation">
         ${automationBar(false)}
-        <div class="card sc-engine"><div id="automation-status">${t('common.loading')}</div><span id="sc-count" class="t-note"></span><div id="automation-config-summary"></div></div>
+        <div class="card sc-engine"><fieldset id="automation-status">${t('common.loading')}</fieldset><span id="sc-count" class="t-note"></span><div id="automation-config-summary"></div></div>
         <div id="rules-list">${t('common.loading')}</div>
         <div class="modal hidden" id="sources-modal" role="dialog" aria-modal="true" aria-label="${escapeHtml(shortcutText('sources'))}">
         ${sheet(760, shortcutText('sources'),'<div id="sources-list"></div>',
@@ -19614,6 +19618,25 @@ async function loadAutomationPage() {
 }
 
 
+// The engine and configuration arrive independently. Keep the engine snapshot on this page.
+function renderAutomationStatus() {
+    const container = document.getElementById('automation-status');
+    const engine = container?._engine;
+    if (!engine) return;
+    const cfg = automationConfigStatus;
+    const enabled = !!cfg?.enabled && !cfg.paused;
+    // The engine stays running when the configuration disables rule triggers.
+    const [stateClass, stateKey] =
+        !cfg?.loaded || cfg.uncertain ? ['', 'common.unknown'] :
+        !enabled ? ['', 'shortcuts.disabled'] :
+        engine.state === 'running' ? ['ok', 'shortcuts.running'] :
+        engine.state === 'paused' ? ['warn', 'automationPage.statePaused'] :
+        ['', 'automationPage.stateStopped'];
+    container.innerHTML = `<span class="state ${stateClass}">${t(stateKey)}</span>
+        <button type="button" class="switch ${enabled?'on':''}" role="switch" aria-checked="${enabled}" aria-label="${shortcutText('engine')}"
+        data-version="${escapeHtml(cfg?.active_version || '')}" onclick="setAutomationEnabled(this)" ${maintenanceLocked || !cfg?.loaded || cfg.uncertain ? 'disabled' : ''}></button>`;
+}
+
 /**
  * 刷新自动化引擎状态
  */
@@ -19625,24 +19648,12 @@ async function refreshAutomationStatus() {
     try {
         const result = await api.call('automation.status', null, 'GET');
         if (!pageCurrent()) return;
-        if (result.code === 0 && result.data) {
-            const cfg = automationConfigStatus;
-            const enabled = !!cfg?.enabled && !cfg.paused;
-            // The engine stays running when the configuration disables rule triggers.
-            const [stateClass, stateKey] =
-                !cfg?.loaded || cfg.uncertain ? ['', 'common.unknown'] :
-                !enabled ? ['', 'shortcuts.disabled'] :
-                result.data.state === 'running' ? ['ok', 'shortcuts.running'] :
-                result.data.state === 'paused' ? ['warn', 'automationPage.statePaused'] :
-                ['', 'automationPage.stateStopped'];
-            container.innerHTML = `<span class="state ${stateClass}">${t(stateKey)}</span>
-                <button type="button" class="switch ${enabled?'on':''}" role="switch" aria-checked="${enabled}" aria-label="${shortcutText('engine')}"
-                data-version="${escapeHtml(cfg?.active_version || '')}" onclick="setAutomationEnabled(this)" ${maintenanceLocked || !cfg?.loaded || cfg.uncertain ? 'disabled' : ''}></button>`;
-        } else {
-            container.innerHTML = '<div class="t-note" style="grid-column:1/-1">' + failureNote({ op: 'engine.status', result, endpoint: 'automation.status' }) + '</div>';
-        }
+        if (result.code !== 0 || !result.data) throw new ApiOperationError(result, 'automation.status');
+        container._engine = result.data;
+        renderAutomationStatus();
     } catch (error) {
         if (!pageCurrent()) return;
+        delete container._engine;
         container.innerHTML = '<div class="t-note" style="grid-column:1/-1">' + failureNote({ op: 'engine.status', error, endpoint: 'automation.status' }) + '</div>';
     }
 }
@@ -22267,7 +22278,7 @@ function showAddRuleModal(ruleData = null, duplicate = false) {
                 <div id="rule-icon-image-picker" class="icon-image-picker hidden" style="display:flex;gap:8px;align-items:center">
                     <div id="rule-icon-preview" class="icon-image-preview t-note" style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:8px;background:var(--fill)"><span class="preview-placeholder">${t('automation.previewNone')}</span></div>
                     <input type="text" id="rule-icon-path" class="field" style="flex:1" readonly placeholder="${t('automation.selectImagePlaceholder')}" aria-label="${t('automation.selectImagePlaceholder')}">
-                    <button type="button" class="btn sm" onclick="browseRuleIconImage()"><svg class="i"><use href="#ri-folder-open-line"/></svg>${t('common.browse')}</button>
+                    <button type="button" class="btn sm" onclick="browseRuleIconImage(this)"><svg class="i"><use href="#ri-folder-open-line"/></svg>${t('common.browse')}</button>
                     <button type="button" class="btn icon sm" onclick="clearRuleIconImage()" aria-label="${t('common.clear')}" title="${t('common.clear')}"><svg class="i"><use href="#ri-close-line"/></svg></button>
                 </div>
             </div>`)}
@@ -22427,8 +22438,8 @@ function selectRuleIconFromInput() {
     }
 }
 
-function browseRuleIconImage() {
-    return openFilePicker(path => {
+function browseRuleIconImage(opener) {
+    return openFilePicker(opener, path => {
         document.getElementById('rule-icon').value = path;
         document.getElementById('rule-icon-path').value = path;
         updateRuleIconPreview(path);

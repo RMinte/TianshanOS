@@ -45,7 +45,34 @@ test('rule image picker owns clicks and Escape, then returns to the same draft',
         await page.waitForFunction(()=>document.querySelector('#rule-icon-preview img')?.naturalWidth>0);
         assert.equal(await page.inputValue('#rule-icon'),'/sdcard/images/test.png');
         assert.equal(await page.inputValue('#rule-name'),'Draft');
+        await browse.click();
+        await file.waitFor();
+        await page.evaluate(()=>router.beginNavigation());
+        assert.equal(await page.locator('#add-rule-modal').count(),0);
+        assert(await page.isHidden('#file-picker-modal'));
+        assert(await page.locator('#file-picker-modal').evaluate(m=>!m._onSelect && !m._opener));
         assert(!calls.some(c=>c.endpoint==='automation/rules/update'));
+    });
+});
+
+test('disabled rule and command pictures lose color without dimming the card', async()=>{
+    const d=fixture(),ok=items=>({code:0,data:d.status(items)});
+    const items=[true,false].map((enabled,i)=>({id:'item'+i,name:'Item '+i,enabled,icon:'/sdcard/images/logo.png'}));
+    await kit.withPage('en-US',call=>{
+        if(call.endpoint==='automation/rules/list')return ok({rules:items});
+        if(call.endpoint==='ssh/hosts/list')return ok({hosts:[{id:'h',host:'192.0.2.1',username:'test',port:22}]});
+        if(call.endpoint==='ssh/commands/list')return ok({commands:items.map(item=>({...item,host_id:'h',command:'true'}))});
+        return d.respond(call);
+    },async({page})=>{
+        await page.route('**/api/v1/file/download?*',route=>route.fulfill({headers,body:svg}));
+        for(const view of ['rules','commands']){
+            await page.evaluate(v=>v==='rules'?loadAutomationPage():loadCommandsPage(),view);
+            const selector=view==='rules'?'.sc-top .sc-icon img':'.command-icon img';
+            await page.waitForFunction(sel=>[...document.querySelectorAll(sel)].filter(i=>i.naturalWidth).length===2,selector);
+            assert.deepEqual(await page.locator(selector).evaluateAll(images=>images.map(img=>[
+                getComputedStyle(img.parentElement).filter,getComputedStyle(img.closest('.sc-tile,.command-card')).opacity
+            ])),[['none','1'],['grayscale(1)','1']]);
+        }
     });
 });
 

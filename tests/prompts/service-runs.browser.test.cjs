@@ -393,6 +393,24 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: automatic retry status stays 
  });
 });
 
+test('command tags fit beside a long service status or the controls wrap as a group',async()=>{
+ const d=serviceFixture();
+ d.state.runs.set(NEW,{run_id:NEW,command_id:'managed',current:true,state:'timeout'});
+ await kit.withPage('en-US',d.respond,async({page})=>{
+  await page.evaluate(()=>loadCommandsPage());
+  const card=page.locator('.command-card:has(.service-lamp[data-state="timeout"])');
+  await card.waitFor();
+  for(const width of [601,390,1280]){
+   await page.setViewportSize({width,height:800});
+   assert(await card.evaluate(row=>{
+    const tags=row.querySelector('.command-tags').getBoundingClientRect();
+    const tools=row.querySelector('.command-tools').getBoundingClientRect();
+    return tags.right<=tools.left || tags.bottom<=tools.top;
+   }),'tags overlap the controls at '+width);
+  }
+ });
+});
+
 for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard and command list share live readiness lamps without SSH polling`,async()=>{
  const d=serviceFixture();d.state.runs.clear();
  const current={run_id:NEW,command_id:'managed',name:'Ready-pattern background',rule_id:'model-rule',host_id:'host-one',host:'192.0.2.10',port:22,username:'original-user',keyid:'original-key',current:true,state:'ready',operation_phase:'succeeded',operation_kind:'start',operation_id:1};
