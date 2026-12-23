@@ -233,8 +233,8 @@ function renderAutomationConfig(modal, d) {
     const saved = d.internal_exists ? (d.internal_saved_at ? new Date(d.internal_saved_at * 1000).toLocaleString() : configText('savedTimeUnknown')) : '—';
     const backup = !d.internal_exists ? configText('noBackup') : !d.internal_valid ? configText('backupUnreadable') :
         !d.comparison_known ? configText('comparisonUnknown') : configText(d.backup_matches ? 'backupCurrent' : 'backupBehind');
-    const icons = {backup: 'ri-save-line', restore_internal: 'ri-download-line', use_sd: 'ri-hard-drive-line',
-        save_to_sd: 'ri-upload-line', check: 'ri-refresh-line', dependencies: 'ri-search-line',
+    const icons = {backup: 'ri-save-line', restore_internal: 'ri-download-line', use_sd: 'ri-sd-card-line',
+        save_to_sd: 'ri-sd-upload-line', check: 'ri-refresh-line', dependencies: 'ri-deps-line',
         disable: 'ri-stop-circle-line', enable: 'ri-play-line'};
     const button = (operation, label, disabled = false) => `<button type="button" class="btn sm" data-config-operation="${operation}" aria-describedby="config-note-${operation}"${disabled || (maintenanceLocked && !readOnlyConfigOperations.has(operation)) ? ' disabled' : ''}><svg class="i" aria-hidden="true"><use href="#${icons[operation]}"/></svg>${configText(label)}</button>`;
     const operationRow = (title, note, operation, label, disabled = false) =>
@@ -900,10 +900,10 @@ function updateAuthUI() {
         router.updateNavVisibility();
     } else {
         authWrap?.classList.remove('is-auth');
-        loginBtn.setAttribute('data-i18n', 'security.login');
+        loginBtn.removeAttribute('data-i18n');
         loginBtn.classList.remove('icon', 'reveal', 'is-logout');
         loginBtn.removeAttribute('aria-label');
-        loginBtn.textContent = t('security.login');
+        loginBtn.innerHTML = `<svg class="i" aria-hidden="true"><use href="#ri-login-box-line"/></svg><span>${escapeHtml(t('security.login'))}</span>`;
         userName.textContent = t('ui.notLoggedIn');
         userName.title = '';
         loginBtn.onclick = showLoginModal;
@@ -1744,9 +1744,9 @@ async function loadSystemPage() {
                     <div class="acts">
                         <span class="btn-group sm">
                             <button type="button" class="btn sm icon reveal led-refresh-btn" onclick="refreshSystemLeds()" aria-label="${t('common.refresh')}"><svg class="i"><use href="#ri-refresh-line"/></svg>${revealLbl(t('common.refresh'))}</button>
-                            <button type="button" class="btn sm icon reveal system-led-cc-btn" id="system-led-cc-btn" aria-label="${escapeHtml(t('ledPage.colorCorrectionTitle'))}" onclick="openLedModal('matrix', 'colorcorrection')" style="display:none"><svg class="i" aria-hidden="true"><use href="#ri-contrast-line"/></svg>${revealLbl(t('ledPage.colorCorrectionTitle'))}</button>
+                            <button type="button" class="btn sm icon reveal system-led-cc-btn" id="system-led-cc-btn" aria-label="${escapeHtml(t('ledPage.colorCorrectionTitle'))}" onclick="openLedModal('matrix', 'colorcorrection')" style="display:none"><svg class="i" aria-hidden="true"><use href="#ri-prism-line"/></svg>${revealLbl(t('ledPage.colorCorrectionTitle'))}</button>
                         </span>
-                        <button class="btn sm dg" onclick="allLedsOff()">${t('led.allOff')}</button>
+                        <button class="btn sm dg" onclick="allLedsOff()"><svg class="i" aria-hidden="true"><use href="#ri-cut-line"/></svg>${t('led.allOff')}</button>
                     </div>
                 </div>
                 <div id="system-led-devices-grid" class="led-grid">
@@ -2425,6 +2425,20 @@ function formatBootTimestamp(uptimeMs) {
 }
 
 // 更新系统信息
+function syncMarquee(wrap) {
+    if (!wrap?.isConnected) return;
+    const overflow = Math.ceil(wrap.scrollWidth - wrap.clientWidth);
+    if (overflow > 1) {
+        wrap.classList.add('is-overflow');
+        wrap.style.setProperty('--ver-shift', `-${overflow + 4}px`);
+        wrap.style.setProperty('--ver-dur', `${Math.max(2.8, Math.min(8, overflow / 30 + 1.6)).toFixed(2)}s`);
+    } else {
+        wrap.classList.remove('is-overflow');
+        wrap.style.removeProperty('--ver-shift');
+        wrap.style.removeProperty('--ver-dur');
+    }
+}
+
 function updateSystemInfo(data) {
     if (!data) return;
     document.getElementById('sys-chip').textContent = data.chip?.model || '-';
@@ -2435,21 +2449,8 @@ function updateSystemInfo(data) {
     if (verWrap) {
         verWrap.title = verText;
         verWrap.setAttribute('aria-label', verText);
-        const syncVerScroll = () => {
-            if (!verWrap.isConnected) return;
-            const overflow = Math.ceil(verWrap.scrollWidth - verWrap.clientWidth);
-            if (overflow > 1) {
-                verWrap.classList.add('is-overflow');
-                verWrap.style.setProperty('--ver-shift', `-${overflow + 4}px`);
-                verWrap.style.setProperty('--ver-dur', `${Math.max(2.8, Math.min(8, overflow / 30 + 1.6)).toFixed(2)}s`);
-            } else {
-                verWrap.classList.remove('is-overflow');
-                verWrap.style.removeProperty('--ver-shift');
-                verWrap.style.removeProperty('--ver-dur');
-            }
-        };
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncVerScroll);
-        else syncVerScroll();
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncMarquee(verWrap));
+        else syncMarquee(verWrap);
     }
     syncSysOtaBadge(data.app);
     document.getElementById('sys-idf').textContent = data.app?.idf_version || '-';
@@ -3863,7 +3864,7 @@ function renderFanCard(fan, showTemperature, temperatureText, thermalHist = null
                     <span class="fan-curve-nodes-text" title="${escapeHtml(nodesText)}">${escapeHtml(nodesText)}</span>
                 </div>
                 <span class="btn-group sm">
-                    <button type="button" class="btn sm" onclick="setFanManualSub(${fan.id}, 'fixed')" ${modeBusy ? 'disabled' : ''}>${t('fanPage.fixedShort')}</button>
+                    <button type="button" class="btn sm" onclick="setFanManualSub(${fan.id}, 'fixed')" ${modeBusy ? 'disabled' : ''}><svg class="i" aria-hidden="true"><use href="#ri-sliders-line"/></svg>${t('fanPage.fixedShort')}</button>
                     <button type="button" class="btn sm" onclick="showFanCurveModal(${fan.id})"><svg class="i"><use href="#ri-line-chart-line"/></svg>${t('fanPage.curveBtn')}</button>
                 </span>
             </div>
@@ -4011,7 +4012,7 @@ function updateServiceList(data) {
 
     tbody.innerHTML = services.map(svc => {
         const cls = svc.state === 'RUNNING' ? (svc.healthy ? 'ok' : 'warn') : svc.state === 'ERROR' ? 'bad' : 'warn';
-        return row(svc.name, `<span class="state ${cls}">${userStateLabel(svc.state)}</span><button class="btn sm" onclick="serviceAction('${svc.name}', 'restart')">${t('system.reboot')}</button>`, svc.phase ? servicePhaseLabel(svc.phase) : '');
+        return row(svc.name, `<span class="state ${cls}">${userStateLabel(svc.state)}</span><button class="btn sm" onclick="serviceAction('${svc.name}', 'restart')"><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${t('system.reboot')}</button>`, svc.phase ? servicePhaseLabel(svc.phase) : '');
     }).join('');
 }
 
@@ -4845,7 +4846,7 @@ async function showFanSettingsModal(fanId = FAN_PRIMARY_ID) {
             <div class="fan-debug-body">
                 ${row(t('fan.testTemp'),
                     `<span class="fan-temp-wrap"><input type="number" id="fan-test-temp" class="field sm num" style="width:78px" placeholder="--" min="0" max="100" step="1" value="${testVal}" aria-label="${t('fan.testTemp')}"><span class="t-unit">°C</span></span>` +
-                    `<span class="btn-group sm"><button type="button" class="btn sm" onclick="applyTestTemp()">${t('common.test')}</button><button type="button" class="btn sm" onclick="clearTestTemp()">${t('fan.clearTest')}</button></span>`
+                    `<span class="btn-group sm"><button type="button" class="btn sm" onclick="applyTestTemp()"><svg class="i" aria-hidden="true"><use href="#ri-pulse-line"/></svg>${t('common.test')}</button><button type="button" class="btn sm" onclick="clearTestTemp()"><svg class="i" aria-hidden="true"><use href="#ri-close-circle-line"/></svg>${t('fan.clearTest')}</button></span>`
                 )}
                 <div class="t-note fan-debug-note">${t('fanPage.tempTestTransientNote')}</div>
             </div>
@@ -7337,7 +7338,7 @@ function showWidgetEditPanel(widgetId) {
         ${extraRows ? grp(extraRows, 'margin-top:8px') : ''}
         <div class="fl" style="margin-top:18px">
             <label>${exprLabel} <span class="tag">${t('common.core')}</span></label>
-            <div style="display:flex;gap:8px"><input class="field mono" id="edit-expression" style="flex:1" value="${escapeHtml(widget.expression || '')}" placeholder="${exprPh}"><button class="btn" onclick="selectVariableForWidget()">${t('dataWidget.selectVariable')}</button></div>
+            <div style="display:flex;gap:8px"><input class="field mono" id="edit-expression" style="flex:1" value="${escapeHtml(widget.expression || '')}" placeholder="${exprPh}"><button class="btn" onclick="selectVariableForWidget()"><svg class="i" aria-hidden="true"><use href="#ri-braces-line"/></svg>${t('dataWidget.selectVariable')}</button></div>
         </div>
         <div class="t-note" style="margin:6px 4px 0">${exprHint}</div>
         ${widget.type !== 'log' ? gt(t('dataWidget.preview')) + `<div id="dw-preview-card" class="cvbox" style="height:auto;padding:12px">${renderWidgetHtml(widget)}</div>` : ''}`,
@@ -7540,8 +7541,10 @@ async function refreshQuickActions(initial = false) {
                              data-block="${!enabled ? 'rule_disabled' : !rule.allow_manual_trigger ? 'manual_not_allowed' : rule.reference_unresolved ? 'reference_unresolved' : rule.runtime_active === false ? 'rule_not_active' : ''}"
                              aria-disabled="${rule.runtime_active === false}"
                              onclick="${cardOnClick}" 
+                             onmouseenter="syncMarquee(this.querySelector('.quick-action-name'))"
+                             onfocusin="syncMarquee(this.querySelector('.quick-action-name'))"
                              title="${escapeHtml(cleanName)}">
-                            <div class="quick-action-head">${ruleIcon(rule)}<div class="quick-action-name">${escapeHtml(cleanName)}</div>${rule.ssh_commands?.length ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify(rule.ssh_commands))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : ''}</div>
+                            <div class="quick-action-head">${ruleIcon(rule)}<div class="quick-action-name"><span class="qa-name-txt">${escapeHtml(cleanName)}</span></div>${rule.ssh_commands?.length ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify(rule.ssh_commands))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : ''}</div>
                             <div class="quick-action-foot"><small>${runtimeText(!enabled ? 'disabled' : rule.manual_trigger ? 'manual' : 'automatic')}${rule.reference_unresolved ? ' · ' + runtimeText('referenceUnresolved') : ''}</small></div>
                             <p class="t-note" data-rule-start-status="${escapeHtml(rule.id)}" aria-live="polite" style="margin:12px 0;line-height:1.5" ${rule.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(rule.automatic_start))}</p>
                             <div class="acts quick-action-controls" onclick="event.stopPropagation()">
@@ -7549,7 +7552,7 @@ async function refreshQuickActions(initial = false) {
                                     <button type="button" class="btn icon sm reveal" data-quick-action="start" onclick="${cardOnClick}" title="" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${revealLbl(t('common.start'))}</button>
                                     <button type="button" class="btn icon sm reveal" data-quick-action="stop" onclick="${configurationHandler('stopQuickAction',rule.id,rule.ssh_commands)}" title="" aria-label="${t('common.stop')}"><svg class="i" aria-hidden="true"><use href="#ri-stop-line"/></svg>${revealLbl(t('common.stop'))}</button>
                                     <button type="button" class="btn icon sm reveal" data-quick-action="log" onclick="${configurationHandler('showQuickActionLogs',rule.id,rule.ssh_commands)}" title="" aria-label="${t('sshPage.viewLog')}"><svg class="i" aria-hidden="true"><use href="#ri-file-list-line"/></svg>${revealLbl(t('sshPage.viewLog'))}</button>
-                                </span>` : `<button type="button" class="btn sm" data-quick-action="start" onclick="${cardOnClick}" title="${t('common.start')}" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${t('common.start')}</button>`}
+                                </span>` : `<button type="button" class="btn icon sm reveal" data-quick-action="start" onclick="${cardOnClick}" title="" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${revealLbl(t('common.start'))}</button>`}
                             </div>
                         </div>
                     `);
@@ -7557,6 +7560,7 @@ async function refreshQuickActions(initial = false) {
                 container.innerHTML = cardsHtml.join('');
                 loadRuleIcons(container);
                 renderServiceLamps();
+                requestAnimationFrame(() => container.querySelectorAll('.quick-action-name').forEach(syncMarquee));
                 const states = refreshServiceStates();
                 startServiceStatusRefresh();
                 if (initial) {
@@ -7713,7 +7717,7 @@ async function showServiceRuns(filter = null) {
     document.getElementById('service-runs-modal')?.remove();
     const modal = document.createElement('div');modal.id = 'service-runs-modal';modal.className = 'modal show';
     modal.innerHTML = sheet(680, serviceRunText('title'), `<div id="service-runs-body" aria-live="polite">${t('common.loading')}</div>`,
-        `<button type="button" class="btn lg" data-service-close>${t('common.close')}</button><button type="button" class="btn lg primary" data-service-refresh>${t('common.refresh')}</button>`, "this.closest('.modal').remove()");
+        `<button type="button" class="btn lg" data-service-close>${t('common.close')}</button><button type="button" class="btn lg primary" data-service-refresh><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${t('common.refresh')}</button>`, "this.closest('.modal').remove()");
     document.body.appendChild(modal);
     modal.querySelector('#service-runs-body')._filter=filter;
     modal.onclick = e => { if (e.target === modal) modal.remove(); };
@@ -7827,11 +7831,11 @@ async function showServiceRunLog(runId, follow = false) {
     const parent = document.getElementById('service-runs-modal');parent?.classList.add('hidden');
     const modal = document.createElement('div');modal.id='service-run-log-modal';modal.className='modal show';
     modal.innerHTML = sheet(720,escapeHtml(run.name || run.command_id),`<p class="t-note runs-intro">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${escapeHtml(run.port ?? '')} · ${serviceRunText('logHint')}</p><pre class="term" data-run-log style="height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre><div data-run-log-error class="t-note" role="status" style="margin-top:8px"></div>`,
-        `<button type="button" class="btn lg" data-log-close>${t('common.close')}</button><button type="button" class="btn lg" data-log-refresh>${t('common.refresh')}</button><button type="button" class="btn lg primary" data-log-follow>${serviceRunText('follow')}</button>`, "this.closest('.sheet').querySelector('[data-log-close]').click()");
+        `<button type="button" class="btn lg" data-log-close>${t('common.close')}</button><button type="button" class="btn lg" data-log-refresh><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${t('common.refresh')}</button><button type="button" class="btn lg primary" data-log-follow><svg class="i" aria-hidden="true"><use href="#ri-follow-line"/></svg><span>${serviceRunText('follow')}</span></button>`, "this.closest('.sheet').querySelector('[data-log-close]').click()");
     document.body.appendChild(modal);
     let timer=null, fetching=false, scrollToEndRequested=false;
     const current = () => modal.isConnected && document.getElementById(modal.id)===modal;
-    const stop = () => {clearInterval(timer);timer=null;modal.querySelector('[data-log-follow]').textContent=serviceRunText('follow');};
+    const stop = () => {clearInterval(timer);timer=null;modal.querySelector('[data-log-follow] span').textContent=serviceRunText('follow');};
     modal._close = () => {stop();modal.remove();if (parent?.isConnected) parent.classList.remove('hidden');};
     const logOutput = modal.querySelector('[data-run-log]');
     const load = async (scrollToEnd = false) => {
@@ -7859,7 +7863,7 @@ async function showServiceRunLog(runId, follow = false) {
             if (current()) {stop();modal.querySelector('[data-run-log-error]').innerHTML=failureNote({op:'home.quicklog',params:{user:run.username},error,endpoint:'ssh.exec',write:false});}
         } finally {fetching=false;}
     };
-    const toggle = () => {if (timer) stop();else {modal.querySelector('[data-log-follow]').textContent=serviceRunText('stopFollow');timer=setInterval(load,2000);load(true);}};
+    const toggle = () => {if (timer) stop();else {modal.querySelector('[data-log-follow] span').textContent=serviceRunText('stopFollow');timer=setInterval(load,2000);load(true);}};
     modal.querySelector('[data-log-close]').focus();
     modal.querySelector('[data-log-close]').onclick=modal._close;modal.querySelector('[data-log-refresh]').onclick=()=>load(true);modal.querySelector('[data-log-follow]').onclick=toggle;
     modal.onkeydown=event=>{if(event.key==='Escape'){event.stopPropagation();modal._close();}};router.navigation?.onDispose(modal._close);
@@ -8117,7 +8121,7 @@ function generateLedDeviceCard(dev) {
     let statusText = t('ledPage.statusOff');
     if (isOn) statusText = currentAnimation ? `▶ ${effectDisplayName(currentAnimation)}` : t('ledPage.statusOn');
 
-    const icoBtn = (icon, title, action, cls = '') => `<button class="btn sm icon ${cls}" onclick="${action}" title="${title}" aria-label="${title}"><svg class="i"><use href="#${icon}"/></svg></button>`;
+    const icoBtn = (icon, title, action, cls = '') => `<button type="button" class="btn sm icon reveal ${cls}" onclick="${action}" aria-label="${escapeHtml(title)}"><svg class="i" aria-hidden="true"><use href="#${icon}"/></svg>${revealLbl(title)}</button>`;
     const matrixBtns = isMatrix ? icoBtn('ri-qr-code-line', t('ledPage.contentTitle'), `openLedModal('${dev.name}', 'content')`, 'led-quick-effect')
         + icoBtn('ri-text', t('ledPage.textTitle'), `openLedModal('${dev.name}', 'text')`, 'led-quick-effect')
         + icoBtn('ri-color-filter-line', t('ledPage.filterEffect'), `openLedModal('${dev.name}', 'filter')`, 'led-quick-effect') : '';
@@ -8154,11 +8158,10 @@ function generateLedDeviceCard(dev) {
             <hr class="sep">
             <div class="led-f">
                 <span class="btn-group sm">
-                    <button class="btn sm icon led-power-btn ${isOn ? 'on' : ''}" id="toggle-${dev.name}" onclick="toggleLed('${dev.name}')" title="${powerTitle}" aria-label="${powerTitle}"><svg class="i power-icon"><use href="#ri-lightbulb-line"/></svg></button>
+                    <button type="button" class="btn sm icon reveal led-power-btn ${isOn ? 'on' : ''}" id="toggle-${dev.name}" onclick="toggleLed('${dev.name}')" aria-label="${escapeHtml(powerTitle)}"><svg class="i power-icon" aria-hidden="true"><use href="#ri-lightbulb-line"/></svg>${revealLbl(powerTitle)}</button>
                     ${icoBtn('ri-play-line', t('ledPage.moreEffects'), `openLedModal('${dev.name}', 'effect')`, 'led-quick-effect')}
                     ${matrixBtns}
                 </span>
-                <span style="flex:1"></span>
                 <button type="button" class="btn sm icon reveal" onclick="saveLedConfig('${dev.name}')" aria-label="${escapeHtml(t('led.saveConfig'))}"><svg class="i"><use href="#ri-save-line"/></svg>${revealLbl(t('led.saveConfig'))}</button>
             </div>
         </div>
@@ -8222,8 +8225,10 @@ function updateLedCardState(device, isOn, effect = undefined) {
     // 更新电源按钮
     const powerBtn = card.querySelector('.led-power-btn');
     if (powerBtn) {
+        const label = t(isOn ? 'ledPage.clickOff' : 'ledPage.clickOn');
         powerBtn.classList.toggle('on', !!isOn);
-        powerBtn.title = t(isOn ? 'ledPage.clickOff' : 'ledPage.clickOn');
+        powerBtn.setAttribute('aria-label', label);
+        powerBtn.querySelector('.btn-lbl>span').textContent = label;
     }
     
     // 更新快捷特效按钮状态
@@ -8267,7 +8272,7 @@ function generateLedModalContent(device, type) {
         currentColor.b.toString(16).padStart(2, '0');
     const deviceEffects = deviceData?.effects || [];
     const num = (id, w, val, attrs = '') => inp(id, w, '', 'num', `type="number" value="${val}" ${attrs}`);
-    const cancelReset = (fn) => `<button class="btn lg" onclick="${fn}">${t('ledPage.ccReset')}</button>`;
+    const cancelReset = (fn) => `<button class="btn lg" onclick="${fn}"><svg class="i" aria-hidden="true"><use href="#ri-rollback-line"/></svg>${t('ledPage.ccReset')}</button>`;
 
     if (type === 'effect') {
         const effectsHtml = deviceEffects.length > 0
@@ -8284,21 +8289,21 @@ function generateLedModalContent(device, type) {
                     row(t('ledPage.speed'), ledSlider(`modal-effect-speed-${device}`, 1, 100, currentSpeed, `updateEffectSliderValue('${device}', this.value)`) + ledVal(`modal-speed-val-${device}`, currentSpeed)) +
                     `<div class="row" id="modal-color-row-${device}" style="display:${colorSupportedEffects.includes(currentAnimation) ? 'flex' : 'none'}"><div class="rl">${t('ledPage.color')}</div><div class="rc">${swatch(`modal-effect-color-${device}`, colorHex, `previewEffectFromModal('${device}')`)}</div></div>`)}
             </div>`;
-        return [body, `<button class="btn lg" onclick="stopEffectFromModal('${device}')"><svg class="i"><use href="#ri-stop-circle-line"/></svg>${t('ledPage.stop')}</button>${cancelReset(`resetEffectFromModal('${device}')`)}<button class="btn lg primary" onclick="applyEffectFromModal('${device}')">${t('ledPage.ccApply')}</button>`];
+        return [body, `<button class="btn lg" onclick="stopEffectFromModal('${device}')"><svg class="i"><use href="#ri-stop-circle-line"/></svg>${t('ledPage.stop')}</button>${cancelReset(`resetEffectFromModal('${device}')`)}<button class="btn lg primary" onclick="applyEffectFromModal('${device}')"><svg class="i" aria-hidden="true"><use href="#ri-check-circle-line"/></svg>${t('ledPage.ccApply')}</button>`];
     }
     if (type === 'content') {
         const typeSeg = `<div class="seg"><button class="on" onclick="switchModalTab(this, 'modal-tab-image')">${t('ledPage.imageTab')}</button><button onclick="switchModalTab(this, 'modal-tab-qr')">${t('ledPage.qrTabSp')}</button></div>`;
         const body = grp(
             row(t('common.type'), typeSeg) +
             `<div class="rows" id="modal-tab-image">${
-                row(t('automationPage.imagePath'), inp('modal-image-path', 200, '/sdcard/images/...', 'sm mono', 'value="/sdcard/images/"') + `<button class="btn sm" onclick="openFilePickerFor('modal-image-path', '/sdcard/images', this)">${t('ledPage.browse')}</button>`) +
+                row(t('automationPage.imagePath'), inp('modal-image-path', 200, '/sdcard/images/...', 'sm mono', 'value="/sdcard/images/"') + `<button class="btn sm" onclick="openFilePickerFor('modal-image-path', '/sdcard/images', this)"><svg class="i" aria-hidden="true"><use href="#ri-folder-line"/></svg>${t('ledPage.browse')}</button>`) +
                 row(t('ledPage.centerDisplay'), swc('modal-image-center', true))}</div>` +
             `<div class="rows" id="modal-tab-qr" style="display:none">${
                 row(t('ledPage.contentGroup'), `<input type="text" class="field" id="modal-qr-text" placeholder="${t('ledPage.enterTextOrUrl')}" aria-label="${t('ledPage.enterTextOrUrl')}" style="width:260px">`) +
                 row(t('ledPage.errorCorrection'), `<select class="field" id="modal-qr-ecc" style="width:130px"><option value="L">L · 7%</option><option value="M" selected>M · 15%</option><option value="Q">Q · 25%</option><option value="H">H · 30%</option></select>`) +
                 row(t('ledPage.foregroundColor'), swatch('modal-qr-fg', '#ffffff')) +
-                row(t('ledPage.backgroundImage'), `<input class="field sm" id="modal-qr-bg-image" placeholder="${t('ledPage.noBackgroundImage')}" aria-label="${t('ledPage.noBackgroundImage')}" readonly style="width:150px;cursor:pointer" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images', this)"><span class="btn-group sm"><button class="btn sm" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images', this)">${t('ledPage.browse')}</button><button class="btn icon sm" onclick="document.getElementById('modal-qr-bg-image').value=''" title="${t('ledPage.clear')}" aria-label="${t('ledPage.clear')}"><svg class="i"><use href="#ri-close-line"/></svg></button></span>`)}</div>`);
-        return [body, `<button class="btn lg primary" id="led-foot-image" onclick="displayImageFromModal()">${t('ledPage.displayImage')}</button><button class="btn lg primary hidden" id="led-foot-qr" onclick="generateQrCodeFromModal()">${t('ledPage.generateQrCode')}</button>`];
+                row(t('ledPage.backgroundImage'), `<input class="field sm" id="modal-qr-bg-image" placeholder="${t('ledPage.noBackgroundImage')}" aria-label="${t('ledPage.noBackgroundImage')}" readonly style="width:150px;cursor:pointer" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images', this)"><span class="btn-group sm"><button class="btn sm" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images', this)"><svg class="i" aria-hidden="true"><use href="#ri-folder-line"/></svg>${t('ledPage.browse')}</button><button class="btn icon sm" onclick="document.getElementById('modal-qr-bg-image').value=''" title="${t('ledPage.clear')}" aria-label="${t('ledPage.clear')}"><svg class="i"><use href="#ri-close-line"/></svg></button></span>`)}</div>`);
+        return [body, `<button class="btn lg primary" id="led-foot-image" onclick="displayImageFromModal()"><svg class="i" aria-hidden="true"><use href="#ri-image-line"/></svg>${t('ledPage.displayImage')}</button><button class="btn lg primary hidden" id="led-foot-qr" onclick="generateQrCodeFromModal()"><svg class="i" aria-hidden="true"><use href="#ri-qr-code-line"/></svg>${t('ledPage.generateQrCode')}</button>`];
     }
     if (type === 'text') {
         const body = gt(t('ledPage.textGroup')) +
@@ -8306,7 +8311,7 @@ function generateLedModalContent(device, type) {
             gt(t('ledPage.fontAndStyle')) +
             grp(
                 row(t('ledPage.font'), `<select class="field sm" id="modal-text-font" style="width:150px"><option value="default">${t('common.default')}</option></select><button class="btn icon sm" onclick="loadFontListForModal()" title="${t('ledPage.refreshFonts')}" aria-label="${t('ledPage.refreshFonts')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>`) +
-                row(t('ledPage.alignment'), `<div class="seg"><button onclick="segPick(this,'modal-text-align','left')">${t('ledPage.alignShortLeft')}</button><button class="on" onclick="segPick(this,'modal-text-align','center')">${t('ledPage.alignShortCenter')}</button><button onclick="segPick(this,'modal-text-align','right')">${t('ledPage.alignShortRight')}</button></div><input type="hidden" id="modal-text-align" value="center">`) +
+                row(t('ledPage.alignment'), `<div class="seg"><button type="button" onclick="segPick(this,'modal-text-align','left')" title="${escapeHtml(t('ledPage.alignLeft'))}" aria-label="${escapeHtml(t('ledPage.alignLeft'))}"><svg class="i" aria-hidden="true"><use href="#ri-align-left-line"/></svg></button><button type="button" class="on" onclick="segPick(this,'modal-text-align','center')" title="${escapeHtml(t('ledPage.alignCenter'))}" aria-label="${escapeHtml(t('ledPage.alignCenter'))}"><svg class="i" aria-hidden="true"><use href="#ri-align-center-line"/></svg></button><button type="button" onclick="segPick(this,'modal-text-align','right')" title="${escapeHtml(t('ledPage.alignRight'))}" aria-label="${escapeHtml(t('ledPage.alignRight'))}"><svg class="i" aria-hidden="true"><use href="#ri-align-right-line"/></svg></button></div><input type="hidden" id="modal-text-align" value="center">`) +
                 row(t('ledPage.color'), swatch('modal-text-color', '#00ff00'))) +
             gt(t('ledPage.position')) +
             grp(
@@ -8337,8 +8342,8 @@ function generateLedModalContent(device, type) {
             gt(t('ledPage.ccAdjust')) +
             grp(ccRow('Gamma', 'cc-gamma', 10, 400, t('ledPage.ccGammaNote')) + ccRow(t('ledPage.ccBrightness'), 'cc-brightness', 0, 200, t('ledPage.ccBrightnessNote')) + ccRow(t('ledPage.ccSaturation'), 'cc-saturation', 0, 200, t('ledPage.ccSaturationNote'))) +
             gt(t('ledPage.ccBackup')) +
-            grp(row(t('ledPage.ccConfigFile'), `<span class="btn-group sm"><button class="btn sm" onclick="ccExport()" title="${t('ledPage.ccExportTip')}">${t('ledPage.ccExportSd')}</button><button class="btn sm" onclick="ccImport()" title="${t('ledPage.ccImportTip')}">${t('ledPage.ccImportSd')}</button></span>`));
-        return [body, `<button class="btn lg" onclick="resetColorCorrection()">${t('ledPage.ccReset')}</button><button class="btn lg primary" onclick="applyColorCorrection()">${t('ledPage.ccApply')}</button>`];
+            grp(row(t('ledPage.ccConfigFile'), `<span class="btn-group sm"><button class="btn sm" onclick="ccExport()" title="${t('ledPage.ccExportTip')}"><svg class="i" aria-hidden="true"><use href="#ri-sd-upload-line"/></svg>${t('ledPage.ccExportSd')}</button><button class="btn sm" onclick="ccImport()" title="${t('ledPage.ccImportTip')}"><svg class="i" aria-hidden="true"><use href="#ri-sd-download-line"/></svg>${t('ledPage.ccImportSd')}</button></span>`));
+        return [body, `<button class="btn lg" onclick="resetColorCorrection()"><svg class="i" aria-hidden="true"><use href="#ri-rollback-line"/></svg>${t('ledPage.ccReset')}</button><button class="btn lg primary" onclick="applyColorCorrection()"><svg class="i" aria-hidden="true"><use href="#ri-check-circle-line"/></svg>${t('ledPage.ccApply')}</button>`];
     }
     return [`<div class="t-note">${t('ledPage.unknownType')}</div>`, ''];
 }
@@ -9131,7 +9136,7 @@ async function loadFilePickerDirectory(path) {
         if (result.error) {
             // 目录不存在，尝试创建
             if (result.error.includes('not found') || result.error.includes('Directory')) {
-                listContainer.innerHTML = `<div class="tr" style="--cols:1fr auto;color:var(--ink-3)"><span>${t('filePage.dirNotExist')}</span><button class="btn sm" data-path="${escapeHtml(path)}" onclick="createAndOpenDir(this.dataset.path)">${t('filePage.createDir')}</button></div>`;
+                listContainer.innerHTML = `<div class="tr" style="--cols:1fr auto;color:var(--ink-3)"><span>${t('filePage.dirNotExist')}</span><button class="btn sm" data-path="${escapeHtml(path)}" onclick="createAndOpenDir(this.dataset.path)"><svg class="i" aria-hidden="true"><use href="#ri-folder-add-line"/></svg>${t('filePage.createDir')}</button></div>`;
                 return;
             }
             throw new ApiOperationError(result, 'storage.list');
@@ -9342,8 +9347,8 @@ async function loadNetworkPage() {
                     </div>
                     <div class="card net-interface">
                         <div class="seg" role="group" aria-labelledby="net-interface-title">
-                            <button class="panel-tab on" aria-pressed="true" aria-controls="net-tab-eth" onclick="switchNetTab('eth')">${t('network.ethernet')}</button>
-                            <button class="panel-tab" aria-pressed="false" aria-controls="net-tab-wifi" onclick="switchNetTab('wifi')">${t('network.wifi')}</button>
+                            <button class="panel-tab on" aria-pressed="true" aria-controls="net-tab-eth" onclick="switchNetTab('eth')"><svg class="i" aria-hidden="true"><use href="#ri-network-line"/></svg>${t('network.ethernet')}</button>
+                            <button class="panel-tab" aria-pressed="false" aria-controls="net-tab-wifi" onclick="switchNetTab('wifi')"><svg class="i" aria-hidden="true"><use href="#ri-wifi-line"/></svg>${t('network.wifi')}</button>
                         </div>
 
                         <!-- 以太网配置面板 -->
@@ -9377,7 +9382,7 @@ async function loadNetworkPage() {
                                 ${kvRow(t('network.signal'), '-', 'net-wifi-sta-rssi')}
                                 <div class="acts end">
                                     <button class="btn sm" id="wifi-scan-btn" onclick="showWifiScan()"><svg class="i"><use href="#ri-scan-line"/></svg>${t('network.scan')}</button>
-                                    <button class="btn sm hidden" id="wifi-disconnect-btn" onclick="disconnectWifi()">${t('network.disconnect')}</button>
+                                    <button class="btn sm hidden" id="wifi-disconnect-btn" onclick="disconnectWifi()"><svg class="i" aria-hidden="true"><use href="#ri-wifi-off-line"/></svg>${t('network.disconnect')}</button>
                                 </div>
                             </div>
                             <hr class="sep">
@@ -9386,8 +9391,8 @@ async function loadNetworkPage() {
                                 <div class="between">
                                     <span class="t-label">${t('network.hotspot')}</span>
                                     <div class="acts">
-                                        <button class="btn sm" id="ap-config-btn" onclick="showApConfig()">${t('network.config')}</button>
-                                        <button class="btn sm" id="ap-stations-btn" onclick="showApStations()">${t('network.devices')}</button>
+                                        <button class="btn sm" id="ap-config-btn" onclick="showApConfig()"><svg class="i" aria-hidden="true"><use href="#ri-sliders-line"/></svg>${t('network.config')}</button>
+                                        <button class="btn sm" id="ap-stations-btn" onclick="showApStations()"><svg class="i" aria-hidden="true"><use href="#ri-devices-line"/></svg>${t('network.devices')}</button>
                                     </div>
                                 </div>
                                 <div class="kv"><span>${t('common.status')}</span><span><span class="state" id="net-wifi-ap-status">-</span></span></div>
@@ -9411,7 +9416,7 @@ async function loadNetworkPage() {
                             <div class="between" style="margin-bottom:8px"><span class="t-section">${t('network.hostname')}</span><span class="t-note" id="net-hostname">-</span></div>
                             <div class="acts">
                                 <input type="text" id="hostname-input" class="field sm" style="flex:1" placeholder="${t('network.newHostname')}" aria-label="${t('network.newHostname')}">
-                                <button class="btn sm" id="hostname-set-btn" onclick="setHostname()">${t('network.set')}</button>
+                                <button class="btn sm" id="hostname-set-btn" onclick="setHostname()"><svg class="i" aria-hidden="true"><use href="#ri-check-circle-line"/></svg>${t('network.set')}</button>
                             </div>
                         </div>
                         <hr class="sep">
@@ -9420,7 +9425,7 @@ async function loadNetworkPage() {
                             <div class="between"><span class="t-section">${t('network.dhcpServer')}</span><span class="state" id="dhcp-badge">-</span></div>
                             <div class="between" style="margin-top:10px">
                                 <div class="t-label" id="dhcp-interfaces-list"></div>
-                                <button class="btn sm" onclick="showDhcpClients()">${t('network.clients')}</button>
+                                <button class="btn sm" onclick="showDhcpClients()"><svg class="i" aria-hidden="true"><use href="#ri-devices-line"/></svg>${t('network.clients')}</button>
                             </div>
                         </div>
                         <hr class="sep">
@@ -9433,7 +9438,7 @@ async function loadNetworkPage() {
                                 <span style="flex:1"></span>
                                 <span class="t-label">${t('common.enable')}</span>
                                 <button class="switch" id="nat-toggle-btn" role="switch" aria-checked="false" aria-label="${t('common.enable')}" onclick="toggleNat()"></button>
-                                <button class="btn sm" onclick="saveNatConfig()">${t('common.save')}</button>
+                                <button class="btn sm" onclick="saveNatConfig()"><svg class="i" aria-hidden="true"><use href="#ri-check-circle-line"/></svg>${t('common.save')}</button>
                             </div>
                         </div>
                     </div>
@@ -9448,8 +9453,8 @@ async function loadNetworkPage() {
                     <div id="network-lpmu-access-summary" class="t-note"></div>
                 </div>
                 <div class="acts net-lpmu-actions">
-                    <button type="button" class="btn sm" id="network-lpmu-result-btn" hidden onclick="showNetworkLpmuAccessResult(networkLpmuAccessLastInfo)">${t('networkPage.lpmuAccessViewResult')}</button>
-                    <button type="button" class="btn sm" id="network-lpmu-access-btn" onclick="startNetworkLpmuAccess()">${t('networkPage.lpmuAccessBtn')}</button>
+                    <button type="button" class="btn sm" id="network-lpmu-result-btn" hidden onclick="showNetworkLpmuAccessResult(networkLpmuAccessLastInfo)"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg>${t('networkPage.lpmuAccessViewResult')}</button>
+                    <button type="button" class="btn sm" id="network-lpmu-access-btn" onclick="startNetworkLpmuAccess()"><svg class="i" aria-hidden="true"><use href="#ri-globe-up-line"/></svg>${t('networkPage.lpmuAccessBtn')}</button>
                 </div>
             </div>
 
@@ -9673,7 +9678,7 @@ async function startNetworkLpmuAccess() {
         `<div class="t-note" style="margin-bottom:12px">${t('networkPage.lpmuAccessPasswordHint')}</div>` +
         grp(row(t('networkPage.lpmuAccessSudoPassword'),
             `<div class="pwf"><input class="field" type="password" id="network-lpmu-sudo-password" autocomplete="off" required aria-label="${t('networkPage.lpmuAccessSudoPassword')}" style="width:200px"><button type="button" class="pwt" onclick="toggleAccountPasswordVisibility('network-lpmu-sudo-password', this)" title="${showLabel}" aria-label="${showLabel}"><svg class="i"><use href="#ri-eye-line"/></svg></button></div>`)),
-        `<button type="button" class="btn lg" onclick="closeNetworkLpmuPasswordModal()">${t('common.cancel')}</button><button type="button" class="btn lg primary" onclick="submitNetworkLpmuAccess()">${t('networkPage.lpmuAccessBtn')}</button>`);
+        `<button type="button" class="btn lg" onclick="closeNetworkLpmuPasswordModal()">${t('common.cancel')}</button><button type="button" class="btn lg primary" onclick="submitNetworkLpmuAccess()"><svg class="i" aria-hidden="true"><use href="#ri-globe-up-line"/></svg>${t('networkPage.lpmuAccessBtn')}</button>`);
     modal.onclick = e => { if (e.target === modal) closeNetworkLpmuPasswordModal(); };
     modal.onkeydown = e => {
         if (e.key === 'Escape') { e.preventDefault(); closeNetworkLpmuPasswordModal(); }
@@ -9889,7 +9894,7 @@ function showNetworkLpmuAccessStatusUnknown(message) {
     const btn = document.getElementById('network-lpmu-access-btn');
     if (btn) {
         btn.disabled = !!networkLpmuAccessSubmitting;
-        btn.textContent = t('networkPage.lpmuAccessRefreshStatus');
+        btn.innerHTML = `<svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${t('networkPage.lpmuAccessRefreshStatus')}`;
     }
     const current = document.getElementById('network-lpmu-access-current');
     if (current) current.innerHTML = '<span class="state">' + escapeHtml(t('networkPage.lpmuAccessStatusUnknown')) + '</span>';
@@ -9908,9 +9913,9 @@ function renderNetworkLpmuAccessStatus(statusData = {}, fallbackMessage = '') {
     const btn = document.getElementById('network-lpmu-access-btn');
     if (btn) {
         btn.disabled = !!info.running || !!networkLpmuAccessSubmitting;
-        btn.innerHTML = info.running
+        btn.innerHTML = `<svg class="i" aria-hidden="true"><use href="#ri-globe-up-line"/></svg>` + (info.running
             ? (typeof t === 'function' ? t('networkPage.lpmuAccessRunning') : '处理中')
-            : (typeof t === 'function' ? t('networkPage.lpmuAccessBtn') : '通过应用计算机接入');
+            : (typeof t === 'function' ? t('networkPage.lpmuAccessBtn') : '通过应用计算机接入'));
     }
 
     const currentEl = document.getElementById('network-lpmu-access-current');
@@ -10081,7 +10086,7 @@ async function showWifiScan() {
                 <div class="tr cols-wifi" title="CH ${net.channel}">
                     <div>${escapeHtml(net.ssid) || t('promptRepair.hiddenNetwork')}${net.auth && net.auth !== 'OPEN' ? `<span class="tag" style="margin-left:6px">${escapeHtml(net.auth)}</span>` : ''}</div>
                     <div><span class="state${net.rssi >= -60 ? ' ok' : ''}">${net.rssi} dBm</span></div>
-                    <div class="act"><button class="btn sm" onclick="connectWifi('${escapeHtml(net.ssid)}')">${t('networkPage.connect')}</button></div>
+                    <div class="act"><button class="btn sm" onclick="connectWifi('${escapeHtml(net.ssid)}')"><svg class="i" aria-hidden="true"><use href="#ri-wifi-line"/></svg>${t('networkPage.connect')}</button></div>
                 </div>
             `).join('');
         }
@@ -10159,7 +10164,7 @@ function connectWifi(ssid) {
     const showPasswordLabel = t('securityPage.showPassword');
     modal.innerHTML = sheet(480, t('ui.wifiConnectTitle', { ssid: escapeHtml(ssid) }),
         `<div class="fl"><label>${t('network.password')}</label><div class="pwf"><input class="field" type="password" id="wifi-connect-password" autocomplete="off" placeholder="${t('ui.wifiPasswordPh')}" aria-label="${t('ui.wifiPasswordPh')}" style="width:100%" onkeydown="if(event.key==='Enter'){submitWifiConnect(this.dataset.ssid)}" data-ssid="${escapeHtml(ssid)}"><button type="button" class="pwt" onclick="toggleAccountPasswordVisibility('wifi-connect-password', this)" title="${showPasswordLabel}" aria-label="${showPasswordLabel}"><svg class="i"><use href="#ri-eye-line"/></svg></button></div></div>`,
-        `<button type="button" class="btn lg" onclick="document.getElementById('wifi-connect-modal').remove()">${t('common.cancel')}</button><button type="button" class="btn lg primary" data-ssid="${escapeHtml(ssid)}" onclick="submitWifiConnect(this.dataset.ssid)">${t('networkPage.connect')}</button>`);
+        `<button type="button" class="btn lg" onclick="document.getElementById('wifi-connect-modal').remove()">${t('common.cancel')}</button><button type="button" class="btn lg primary" data-ssid="${escapeHtml(ssid)}" onclick="submitWifiConnect(this.dataset.ssid)"><svg class="i" aria-hidden="true"><use href="#ri-wifi-line"/></svg>${t('networkPage.connect')}</button>`);
     document.body.appendChild(modal);
     document.getElementById('wifi-connect-password').focus();
 }
@@ -11062,7 +11067,7 @@ function applySdMountState(mounted, { gen = null, force = false, updateListIfUnm
             controlsContainer.innerHTML = `<button type="button" class="btn sm icon reveal dg" onclick="unmountSdCard()" aria-label="${escapeHtml(t('filePage.unmountSdCard'))}"${dis}><svg class="i" aria-hidden="true"><use href="#ri-eject-line"/></svg>${revealLbl(t('filePage.unmountSdBtn'))}</button>`;
         } else if (mounted === false) {
             const dis = sdMountState.busy ? ' disabled' : '';
-            controlsContainer.innerHTML = `<button type="button" class="btn sm icon reveal" onclick="mountSdCard()" aria-label="${escapeHtml(t('filePage.mountSdCard'))}"${dis}><svg class="i" aria-hidden="true"><use href="#ri-plug-line"/></svg>${revealLbl(t('filePage.mountSdBtn'))}</button>`;
+            controlsContainer.innerHTML = `<button type="button" class="btn sm icon reveal" onclick="mountSdCard()" aria-label="${escapeHtml(t('filePage.mountSdCard'))}"${dis}><svg class="i" aria-hidden="true"><use href="#ri-sd-card-line"/></svg>${revealLbl(t('filePage.mountSdBtn'))}</button>`;
         } else {
             controlsContainer.innerHTML = `<button type="button" class="btn sm icon reveal" onclick="refreshFilesPage()" aria-label="${escapeHtml(t('files.retry'))}"><svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg>${revealLbl(t('files.retry'))}</button>`;
         }
@@ -11146,7 +11151,7 @@ function updateFilesContextStrip() {
     const p = normalizeFilePath(currentFilePath);
     if (isManagedAutomationPath(p)) {
         const rightAction = api.isRoot()
-            ? `<button type="button" class="btn sm quiet" onclick="router.navigate('/automation')">${escapeHtml(t('quickActionNotice.goAutomation'))}</button>`
+            ? `<button type="button" class="btn sm quiet" onclick="router.navigate('/automation')"><svg class="i" aria-hidden="true"><use href="#ri-arrow-right-line"/></svg>${escapeHtml(t('quickActionNotice.goAutomation'))}</button>`
             : `<span class="t-note">${escapeHtml(t('filePage.managedDirAdminHint'))}</span>`;
         strip.className = 'files-ctx managed';
         strip.innerHTML = `<div class="files-ctx-main"><svg class="i" aria-hidden="true"><use href="#ri-lock-line"/></svg><span>${escapeHtml(t('filePage.managedDirDesc'))}</span></div>${rightAction}`;
@@ -11858,7 +11863,7 @@ function renderSdEntries(listContainer, path, entries) {
                 `<div class="img-stage">` +
                 `<div class="img-tile-chk"><input type="checkbox" class="file-checkbox" data-path="${escapedPath}" ${isSelected ? 'checked' : ''} onchange="toggleFileSelection(this.dataset.path, this)" aria-label="${escapedName}"></div>` +
                 `<img class="img-thumb" alt="${escapedName}">` +
-                `${oversize ? `<div class="img-placeholder"><button type="button" class="btn sm btn-load-thumb">${escapeHtml(t('files.quickLook'))}</button><span class="t-note">${escapeHtml(t('filePage.previewLargeImage'))}</span></div>` : ''}` +
+                `${oversize ? `<div class="img-placeholder"><button type="button" class="btn sm btn-load-thumb"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg>${escapeHtml(t('files.quickLook'))}</button><span class="t-note">${escapeHtml(t('filePage.previewLargeImage'))}</span></div>` : ''}` +
                 `</div>` +
                 `<div class="img-meta"><div class="img-name" title="${escapedName}">${escapedName}</div><div class="img-sub">${sizeText}</div></div>` +
                 `<div class="img-tile-acts"><span class="btn-group sm">` +
@@ -11931,7 +11936,7 @@ function renderSdListMarkup(path, entries, writable, isAdmin, { omitSelectAll = 
 
 function renderSdUnmountedNotice(listContainer) {
     const mountBtn = api.isAdmin()
-        ? `<button type="button" class="btn primary sm" style="margin-top:6px" onclick="mountSdCard()">${escapeHtml(t('filePage.mountSdCard'))}</button>`
+        ? `<button type="button" class="btn primary sm" style="margin-top:6px" onclick="mountSdCard()"><svg class="i" aria-hidden="true"><use href="#ri-sd-card-line"/></svg>${escapeHtml(t('filePage.mountSdCard'))}</button>`
         : '';
     listContainer.innerHTML = `
         <div class="files-empty">
@@ -13098,7 +13103,7 @@ function renderQuickActionNotice(container, state, reason) {
         unavailable && !isRoot ? t('quickActionNotice.quickLoadingNeedRoot') : '';
     container.innerHTML = '<div class="empty"><p class="t-body">' + escapeHtml(title) + '</p>' + body +
         (detail ? '<p class="t-note">' + escapeHtml(detail) + '</p>' : '') +
-        (isRoot ? '<button type="button" class="btn sm" onclick="window.location.hash=\'/automation\'">' + t('quickActionNotice.goAutomation') + '</button>' : '') + '</div>';
+        (isRoot ? '<button type="button" class="btn sm" onclick="window.location.hash=\'/automation\'"><svg class="i" aria-hidden="true"><use href="#ri-arrow-right-line"/></svg>' + t('quickActionNotice.goAutomation') + '</button>' : '') + '</div>';
 }
 
 function commandEmptyState(title, description, icon = 'ri-file-list-line') {
@@ -13147,15 +13152,15 @@ async function loadCommandsPage() {
                     <span class="t-section">${t('sshPage.execResult')}</span>
                     <div class="acts wrap">
                         <button type="button" class="btn sm icon reveal" onclick="clearExecResult()" aria-label="${t('common.clear')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg>${revealLbl(t('common.clear'))}</button>
-                        <button id="cancel-exec-btn" class="btn sm dg" onclick="cancelExecution()" style="display:none">${t('common.cancel')} (Esc)</button>
+                        <button id="cancel-exec-btn" class="btn sm dg" onclick="cancelExecution()" style="display:none"><svg class="i" aria-hidden="true"><use href="#ri-close-circle-line"/></svg><span>${t('sshPage.cancelEsc')}</span></button>
                         <!-- nohup 快捷操作按钮 -->
                         <div id="nohup-actions" class="acts wrap" style="display:none">
                             <span class="vsep"></span>
-                            <button class="btn sm" id="nohup-view-log" onclick="nohupViewLog()">${t('sshPage.viewLog')}</button>
-                            <button class="btn sm" id="nohup-tail-log" onclick="nohupTailLog()">${t('sshPage.tailLog')}</button>
+                            <button class="btn sm" id="nohup-view-log" onclick="nohupViewLog()"><svg class="i" aria-hidden="true"><use href="#ri-file-text-line"/></svg>${t('sshPage.viewLog')}</button>
+                            <button class="btn sm" id="nohup-tail-log" onclick="nohupTailLog()"><svg class="i" aria-hidden="true"><use href="#ri-file-text-line"/></svg>${t('sshPage.tailLog')}</button>
 
-                            <button class="btn sm" id="nohup-check-process" onclick="nohupCheckProcess()">${t('sshPage.checkProcess')}</button>
-                            <button class="btn sm dg" id="nohup-stop-process" onclick="nohupStopProcess()">${t('sshPage.stopProcess')}</button>
+                            <button class="btn sm" id="nohup-check-process" onclick="nohupCheckProcess()"><svg class="i" aria-hidden="true"><use href="#ri-terminal-line"/></svg>${t('sshPage.checkProcess')}</button>
+                            <button class="btn sm dg" id="nohup-stop-process" onclick="nohupStopProcess()"><svg class="i" aria-hidden="true"><use href="#ri-close-circle-line"/></svg>${t('sshPage.stopProcess')}</button>
                         </div>
                     </div>
                 </div>
@@ -13193,15 +13198,15 @@ async function loadCommandsPage() {
                 <details class="sc-extra"><summary>${t('dataWidget.icon')}</summary>
                 <div style="display:flex;justify-content:center;margin-bottom:10px"><div class="seg icon-type-tabs"><button type="button" class="on" data-type="emoji" onclick="switchCmdIconType('emoji')">${t('automation.iconTab')}</button><button type="button" data-type="image" onclick="switchCmdIconType('image')">${t('automation.imageTab')}</button></div></div>
                 <div id="icon-emoji-picker" style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px">
-                    ${['ri-rocket-line', 'ri-refresh-line', 'ri-thunderstorms-line', 'ri-tools-line', 'ri-bar-chart-line', 'ri-search-line', 'ri-save-line', 'ri-delete-bin-line', 'ri-stop-line', 'ri-play-line', 'ri-box-3-line', 'ri-settings-line'].map(icon =>
-                        `<button type="button" class="btn icon icon-btn" data-icon="${icon}" onclick="selectCmdIcon('${icon}')" style="width:100%;height:40px"><svg class="i"><use href="#${icon}"/></svg></button>`
+                    ${RULE_ICON_LIST.map(icon =>
+                        `<button type="button" class="btn icon icon-btn" data-icon="${icon}" title="${escapeHtml(ruleIconLabel(icon))}" aria-label="${escapeHtml(ruleIconLabel(icon))}" onclick="selectCmdIcon('${icon}')" style="width:100%;height:40px"><svg class="i"><use href="#${icon}"/></svg></button>`
                     ).join('')}
                 </div>
                 <div id="icon-image-picker" class="hidden">
                     <div class="acts" style="align-items:center">
                         <div id="cmd-icon-preview" class="icon-image-preview"><span class="t-note">${t('automation.previewNone')}</span></div>
                         <input type="text" class="field mono" id="cmd-icon-path" placeholder="/sdcard/images/..." readonly style="flex:1">
-                        <button type="button" class="btn sm" onclick="browseCmdIconImage(this)">${t('common.browse')}</button>
+                        <button type="button" class="btn sm" onclick="browseCmdIconImage(this)"><svg class="i" aria-hidden="true"><use href="#ri-folder-line"/></svg>${t('common.browse')}</button>
                         <button type="button" class="btn sm icon reveal" onclick="clearCmdIconImage()" aria-label="${t('common.clear')}"><svg class="i"><use href="#ri-close-line"/></svg>${revealLbl(t('common.clear'))}</button>
                     </div>
                 </div>
@@ -13550,8 +13555,7 @@ function showAddCommandModal() {
     if (advDetails) advDetails.open = false;
     
     // 重置图标选中状态
-    document.querySelectorAll('.icon-btn').forEach(btn => btn.classList.remove('selected'));
-    document.querySelector('.icon-btn')?.classList.add('selected');
+    selectCmdIcon('ri-rocket-line');
     
     document.getElementById('command-modal').classList.remove('hidden');
     bindConfigurationEditor(document.getElementById('command-modal'), 'commands');
@@ -13742,17 +13746,16 @@ function updateCmdIconPreview(path) {
  * 清除图标图片
  */
 function clearCmdIconImage() {
-    document.getElementById('cmd-icon').value = 'ri-rocket-line';
     document.getElementById('cmd-icon-path').value = '';
-    document.getElementById('cmd-icon-type').value = 'emoji';
     updateCmdIconPreview(null);
+    selectCmdIcon('ri-rocket-line');
     switchCmdIconType('emoji');
 }
 
 function selectCmdIcon(icon) {
     document.getElementById('cmd-icon').value = icon;
     document.getElementById('cmd-icon-type').value = 'emoji';
-    document.querySelectorAll('.icon-btn').forEach(btn => {
+    document.querySelectorAll('#command-modal .icon-btn').forEach(btn => {
         btn.classList.toggle('selected', btn.getAttribute('data-icon') === icon);
     });
 }
@@ -13920,7 +13923,7 @@ function editCommand(idx) {
     
     // 更新图标选中状态
     const currentIconVal = cmd.icon || 'ri-rocket-line';
-    document.querySelectorAll('.icon-btn').forEach(btn => {
+    document.querySelectorAll('#command-modal .icon-btn').forEach(btn => {
         btn.classList.toggle('selected', btn.getAttribute('data-icon') === currentIconVal);
     });
     
@@ -14015,6 +14018,12 @@ function pollExecResult(owner) {
         else owner.element.textContent+='\n'+t('promptRepair.sshQueryPaused')+'\n';
     },2000);
 }
+function setCancelExecBtn(visible, cancelling = false) {
+    const btn = document.getElementById('cancel-exec-btn');
+    btn.style.display = visible ? '' : 'none';
+    btn.disabled = cancelling;
+    if (visible) btn.innerHTML = `<svg class="i" aria-hidden="true"><use href="#ri-close-circle-line"/></svg><span>${escapeHtml(cancelling ? t('ui.cancelling') : t('sshPage.cancelEsc'))}</span>`;
+}
 function restoreExecResult() {
     let receipt;try {receipt=JSON.parse(sessionStorage.getItem(SSH_PENDING_RESULT));} catch (_) {return;}
     const element=document.getElementById('exec-result');
@@ -14022,7 +14031,7 @@ function restoreExecResult() {
     const owner=claimExecDisplay('ssh',element);rememberExecReceipt(owner,receipt);
     if (!owner.receipt) return;
     document.getElementById('exec-result-section').style.display='';
-    document.getElementById('cancel-exec-btn').style.display='';
+    setCancelExecBtn(true);
     owner.sessionId=receipt.session_id;currentExecSessionId=receipt.session_id;
     element.textContent=t('promptRepair.sshRecovering')+'\n';pollExecResult(owner);
 }
@@ -14083,7 +14092,7 @@ async function executeCommand(idx) {
     }
     const section = document.getElementById('exec-result-section'), output = document.getElementById('exec-result');
     const cancel = document.getElementById('cancel-exec-btn');
-    section.style.display='';cancel.style.display=cmd.nohup?'none':'';cancel.disabled=false;
+    section.style.display='';setCancelExecBtn(!cmd.nohup);
     document.getElementById('nohup-actions').style.display=cmd.nohup?'flex':'none';
     if (cmd.nohup) {
         try {await executeManagedService(cmd,output,host);}
@@ -14161,9 +14170,7 @@ async function cancelExecution() {
     
     const owner = execDisplayOwner;
     const sessionId = currentExecSessionId;
-    const cancelBtn = document.getElementById('cancel-exec-btn');
-    cancelBtn.disabled = true;
-    cancelBtn.textContent = typeof t === 'function' ? t('ui.cancelling') : '取消中...';
+    setCancelExecBtn(true, true);
     
     try {
         requireApiSuccess(await api.call('ssh.cancel', { session_id: sessionId }, 'POST'), 'ssh.cancel');
@@ -14172,8 +14179,7 @@ async function cancelExecution() {
     } catch (e) {
         if (!ownsExecDisplay(owner)) return;
         reportFailure({ op: 'ssh.cancel', error: e, endpoint: 'ssh.cancel', write: true });
-        cancelBtn.disabled = false;
-        cancelBtn.innerHTML = '<svg class="i"><use href="#ri-stop-line"/></svg> ' + (typeof t === 'function' ? t('sshPage.cancelEsc') : '取消 (Esc)');
+        setCancelExecBtn(true, false);
     }
 }
 
@@ -14715,7 +14721,7 @@ function drawVault(v) {
                 state=pending(host)?'upgrade':'notGranted';
                 if (!pending(host)) {
                     const label=t('securityPage.dlImportBtn');
-                    body=`<div class="sec-vault-tile-f"><button class="btn sm" data-go-license aria-label="${hostLabel(host)} · ${label}">${label}</button></div>`;
+                    body=`<div class="sec-vault-tile-f"><button type="button" class="btn sm icon reveal" data-go-license aria-label="${hostLabel(host)} · ${label}">${secIcon('upload')}${revealLbl(label)}</button></div>`;
                 }
             } else {
                 state=s===undefined?'check':!ok?'na':s.encrypted?'encrypted':'plain';
@@ -14723,7 +14729,7 @@ function drawVault(v) {
                 body=`<div class="kv-grid k2">${kvRow(secText('encryptionMethod'),'LUKS AES-256')}
                     ${kvRow(secText('binding'),ok?secText(inference?'hardwareBound':'tpmBound'):'—')}</div>
                     <div class="sec-vault-tile-f"><span class="tag ok">${secText('granted')}</span>
-                    ${s?.encrypted && !signedRecovery(s) && s.hardware_id && api.isRoot()?`<button class="btn sm" id="btn-ack-${host}" ${securityOp?'disabled':''}>${secText('confirmBackup')}</button>`:''}
+                    ${s?.encrypted && !signedRecovery(s) && s.hardware_id && api.isRoot()?`<button class="btn sm" id="btn-ack-${host}" ${securityOp?'disabled':''}>${secIcon('check-circle')}${secText('confirmBackup')}</button>`:''}
                     ${ok && !s.encrypted && api.isRoot()?`<button class="btn sm" id="btn-enc-${host}" ${securityOp || v.uncertain.has(host)?'disabled':''}>${secIcon('lock')}${secText('enable')}</button>`:''}</div>`;
             }
             return `<div class="sec-vault-tile${enabled?'':' unlicensed'}"><div class="sec-vault-tile-h">
@@ -14852,8 +14858,8 @@ function recoveryDialog(host, response, identity) {
             <div class="t-note">${txt('disclaimer')}</div>
             <div class="rk-box"><span id="rk-value"></span>
                 <div class="rk-actions">
-                    <button class="btn sm hidden" id="rk-show">${secIcon('eye')}${txt('showKey')}</button>
-                    <button class="btn sm" id="rk-copy">${secIcon('file-copy')}${txt('copy')}</button>
+                    <button type="button" class="btn sm icon reveal hidden" id="rk-show" aria-label="${escapeHtml(txt('showKey'))}">${secIcon('eye')}${revealLbl(txt('showKey'))}</button>
+                    <button type="button" class="btn sm icon reveal" id="rk-copy" aria-label="${escapeHtml(txt('copy'))}">${secIcon('file-copy')}${revealLbl(txt('copy'))}</button>
                 </div>
             </div>
             <div class="acts wrap"><button class="btn sm" id="rk-dl">${secIcon('download')}${txt('download')}</button>
@@ -14981,7 +14987,7 @@ function drawHttps(v) {
         const retry=issue==='unavailable';
         card.innerHTML=secSummary('https','httpsNote',secDot(secText(issue||'check'),retry?'warn':''))+
             `<div class="sec-group-body"><div class="sec-stack">${grp(row(secText('switchHttps'),
-                retry ? `<button class="btn sm" id="retry-https">${secText('retry')}</button>` :
+                retry ? `<button class="btn sm" id="retry-https">${secIcon('restart')}${secText('retry')}</button>` :
                 secSwitch('sw-https',false,'switchHttps',true),retry?secText('secureRetry'):''))}</div></div>`;
         card.querySelector('#retry-https')?.addEventListener('click',()=>readHttps(v));
         return;
@@ -14991,7 +14997,7 @@ function drawHttps(v) {
     const fileBox=(key,label,button,accept)=>`<div class="sec-upload-box"><div>
         <div>${secText(label)}</div><div class="t-note mono">${escapeHtml(v[key]?.name || t('common.noFileSelected'))}</div>
         </div><input hidden type="file" accept="${accept}" id="file-${key}">
-        <button class="btn sm" id="btn-up-${key}">${secText(button)}</button></div>`;
+        <button class="btn sm" id="btn-up-${key}">${secIcon('upload')}${secText(button)}</button></div>`;
     const files=fileBox('crt','certFile','pickCert','.crt,.pem')+fileBox('key','keyFile','pickKey','.key,.pem');
     const own=enabled && v.tls?.source==='self';
     card.innerHTML = secSummary('https','httpsNote',secDot(summary,v.tls.expired?'warn':enabled?'ok':'')) +
@@ -15002,7 +15008,7 @@ function drawHttps(v) {
             (custom ? `<div class="sec-upload-grid">${files}</div>` :
                 row(secText('self'),`<span class="mono t-label">${own ? escapeHtml(location.hostname+' · '+v.tls.expiry) : secText('noCert')}</span>
                 ${enabled?`<button class="btn sm" id="btn-regen-https">${secIcon('refresh')}${secText('renew')}</button>`:''}`)))}
-            ${custom ? (v.crt && v.key ? `<div class="acts"><button id="apply-cert" class="btn sm">${secText('certApply')}</button></div>` : '') : secNote(secText('warn'))}
+            ${custom ? (v.crt && v.key ? `<div class="acts"><button id="apply-cert" class="btn sm">${secIcon('shield-check')}${secText('certApply')}</button></div>` : '') : secNote(secText('warn'))}
             </div></div>`;
     if (v.tls.recovered) card.querySelector('.sec-stack').insertAdjacentHTML('afterbegin',secNote(secText('repaired'),'warn'));
     if (v.tls.expired) card.querySelector('.sec-stack').insertAdjacentHTML('afterbegin',secNote(secText('certExpired'),'warn'));
@@ -15073,7 +15079,7 @@ async function setLock(v, password) {
 function askUnlock(v) {
     const modal=securityPopup(v,460,secText('unlock'),`<div class="t-note" style="margin-bottom:12px">${secText('unlockNote')}</div>`+grp(row(`<label for="u-pwd">${secText('password')}</label>`,
         `<input id="u-pwd" class="field" type="password" autocomplete="current-password" placeholder="${secText('enter')}">`)),
-        `<button class="btn lg" data-close>${t('common.cancel')}</button><button class="btn lg primary" id="confirm-unlock">${secText('confirmUnlock')}</button>`);
+        `<button class="btn lg" data-close>${t('common.cancel')}</button><button class="btn lg primary" id="confirm-unlock">${secIcon('lock')}${secText('confirmUnlock')}</button>`);
     const pwd=modal.querySelector('#u-pwd'),btn=modal.querySelector('#confirm-unlock');
     pwd.focus();
     pwd.onkeydown=e=>{if(e.key==='Enter')btn.click();};
@@ -15112,7 +15118,7 @@ function drawSsh(v) {
     const retry=v.lockProblem==='unavailable';
     const incomplete=v.lockKnown && v.lockIssue;
     const lockState=v.lockKnown ? incomplete?'lockIncomplete':locked?'locked':'unlocked' : v.lockProblem||'check';
-    const retryButton=`<button class="btn sm" id="retry-lock">${secText('retry')}</button>`;
+    const retryButton=`<button class="btn sm" id="retry-lock">${secIcon('restart')}${secText('retry')}</button>`;
     const status=incomplete && api.isRoot() ? retryButton :
         `<span class="state ${v.lockKnown ? locked?'active':'ok' : ''}">${secText(lockState)}</span>`;
     const switchRow=retry ? retryButton : status+secSwitch('sw-admin-lock',v.lockKnown && locked,'lock',!v.lockKnown || !api.isRoot() || securityOp);
@@ -15219,7 +15225,7 @@ async function loadSecurityPage() {
                     <p class="t-note">${t('securityPage.accountPasswordSetDesc')}</p>
                     <form class="pwrow" onsubmit="${submitFn}(); return false;">
                         ${field1}${field2}
-                        <button class="btn primary" type="submit">${submitLabel}</button>
+                        <button class="btn primary" type="submit">${secIcon('key')}${submitLabel}</button>
                     </form>
                     <div id="${errId}" class="form-error hidden" role="alert"></div>
                 </section>`;
@@ -15246,7 +15252,7 @@ async function loadSecurityPage() {
                             <h2 class="t-section">${t('securityPage.resetAdminPasswordTitle')}</h2>
                             <p class="t-note">${t('securityPage.resetAdminPasswordDesc')}</p>
                         </div>
-                        <button class="btn dg" type="button" onclick="resetAdminPasswordToDefault()">${t('securityPage.resetAdminPassword')}</button>
+                        <button class="btn dg" type="button" onclick="resetAdminPasswordToDefault()">${secIcon('key')}${t('securityPage.resetAdminPassword')}</button>
                     </section>
                 </div>
             </details>
@@ -15443,7 +15449,7 @@ async function loadDeviceLicense() {
         deviceLicense=null;
         pill.textContent=secText('unavailable');
         body.innerHTML=`<div class="sec-vault-empty"><span class="t-note">${escapeHtml(e instanceof LicenseNotice ? e.message : secText('licenseRead'))}</span>
-            <button class="btn sm" id="retry-license">${secText('retry')}</button></div>`;
+            <button class="btn sm" id="retry-license">${secIcon('restart')}${secText('retry')}</button></div>`;
         body.querySelector('#retry-license').onclick=loadDeviceLicense;
         drawVault(v);
     }
@@ -15767,8 +15773,8 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
                             <button class="btn sm" onclick="${configurationHandler('showDeployKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.deployToServer')}"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.deploy')}</button>
                         </span>
                         <span class="btn-group sm">
-                            <button class="btn sm dg" onclick="${configurationHandler('showRevokeKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.revokeFromServer')}">${t('securityPage.revoke')}</button>
-                            <button class="btn sm dg" onclick="${configurationHandler('deleteKey', key.id)}">${t('common.delete')}</button>
+                            <button class="btn sm dg" onclick="${configurationHandler('showRevokeKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.revokeFromServer')}"><svg class="i" aria-hidden="true"><use href="#ri-cut-line"/></svg>${t('securityPage.revoke')}</button>
+                            <button class="btn sm dg" onclick="${configurationHandler('deleteKey', key.id)}"><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg>${t('common.delete')}</button>
                         </span>
                     </div>
                 </div>
@@ -15860,12 +15866,12 @@ async function refreshSshHostsList() {
                 <div>${escapeHtml(h.username)}<div class="t-note">${h.auth_type==='password'?secText('loginPassword'):secText('loginKey',{key:escapeHtml(h.keyid||'default')})}</div></div>
                 <div class="act act-split">
                     <span class="btn-group sm">
-                        <button class="btn sm" onclick="${configurationHandler('editSshHost', h.id)}">${t('common.edit')}</button>
-                        <button class="btn sm" onclick="testSshHostByIndex(${idx})" title="${t('securityPage.testConnection')}">${t('common.test')}</button>
+                        <button class="btn sm" onclick="${configurationHandler('editSshHost', h.id)}"><svg class="i" aria-hidden="true"><use href="#ri-edit-line"/></svg>${t('common.edit')}</button>
+                        <button class="btn sm" onclick="testSshHostByIndex(${idx})" title="${t('securityPage.testConnection')}"><svg class="i" aria-hidden="true"><use href="#ri-pulse-line"/></svg>${t('common.test')}</button>
                     </span>
                     <span class="btn-group sm">
-                        <button class="btn sm dg" onclick="revokeKeyFromHost(${idx})" title="${t('securityPage.revokePubkey')}">${t('securityPage.revoke')}</button>
-                        <button class="btn sm dg" onclick="removeHostByIndex(${idx})" title="${t('securityPage.removeLocalRecord')}">${t('securityPage.remove')}</button>
+                        <button class="btn sm dg" onclick="revokeKeyFromHost(${idx})" title="${t('securityPage.revokePubkey')}"><svg class="i" aria-hidden="true"><use href="#ri-cut-line"/></svg>${t('securityPage.revoke')}</button>
+                        <button class="btn sm dg" onclick="removeHostByIndex(${idx})" title="${t('securityPage.removeLocalRecord')}"><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg>${t('securityPage.remove')}</button>
                     </span>
                 </div>
             </div>
@@ -15917,8 +15923,8 @@ async function refreshKnownHostsList() {
                 <div><span class="mono">${escapeHtml(h.host)}:${escapeHtml(h.port)}</span><div class="t-note">${escapeHtml(h.type)}</div></div>
                 <div><span class="mono">${shortFingerprint(h.fingerprint)}</span><div class="t-note">${formatTimestamp(h.added)}</div></div>
                 <div class="act">
-                    <button class="btn sm" onclick="showFullFingerprint(${idx})" title="${t('securityPage.viewFullFingerprint')}">${t('common.view')}</button>
-                    <button class="btn sm dg" onclick="removeKnownHost(${idx})" title="${t('securityPage.deleteFingerprint')}">${t('common.delete')}</button>
+                    <button class="btn sm" onclick="showFullFingerprint(${idx})" title="${t('securityPage.viewFullFingerprint')}"><svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg>${t('common.view')}</button>
+                    <button class="btn sm dg" onclick="removeKnownHost(${idx})" title="${t('securityPage.deleteFingerprint')}"><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg>${t('common.delete')}</button>
                 </div>
             </div>
         `).join('');
@@ -15945,7 +15951,7 @@ function showFullFingerprint(index) {
         grp(row(t('common.host'), `<span class="mono">${escapeHtml(host.host)}:${escapeHtml(host.port)}</span>`) +
             row(t('common.type'), `<span class="mono">${escapeHtml(host.type)}</span>`)) +
         `<div class="gt">${t('ui.fingerprintLabel')}</div><div class="grp" style="padding:12px 16px"><div class="mono" id="fingerprint-info-value" style="user-select:text;word-break:break-all">${escapeHtml(host.fingerprint)}</div></div>`,
-        `<button type="button" class="btn lg" onclick="copyFingerprintInfo()">${t('ui.copyBtn')}</button><button type="button" class="btn lg primary" onclick="document.getElementById('fingerprint-info-modal').remove()">${t('common.close')}</button>`);
+        `<button type="button" class="btn lg" onclick="copyFingerprintInfo()"><svg class="i" aria-hidden="true"><use href="#ri-file-copy-line"/></svg>${t('ui.copyBtn')}</button><button type="button" class="btn lg primary" onclick="document.getElementById('fingerprint-info-modal').remove()">${t('common.close')}</button>`);
     document.body.appendChild(modal);
 }
 
@@ -17320,6 +17326,7 @@ function updateTerminalLanguage() {
     const label = t('terminal.disconnect');
     disconnect.setAttribute('aria-label', label);
     disconnect.querySelector('.btn-lbl span').textContent = label;
+    content.querySelector('#terminal-clear').setAttribute('aria-label', t('terminal.clearScreen'));
     content.querySelector('.terminal-help span').innerHTML = t('terminal.terminalHintBrief');
     for (const input of content.querySelectorAll('#terminal-logs-modal [data-i18n-placeholder]')) {
         input.setAttribute('aria-label', t(input.dataset.i18nPlaceholder));
@@ -17342,7 +17349,7 @@ async function loadTerminalPage() {
             <div class="acts" style="gap:12px">
                 <span class="btn-group sm">
                     <button class="btn sm" onclick="window.showTerminalLogsModal();"><svg class="i"><use href="#ri-file-text-line"/></svg><span data-i18n="terminal.systemLogsButton"></span></button>
-                    <button class="btn sm" onclick="terminalClear()"><svg class="i"><use href="#ri-delete-bin-line"/></svg><span data-i18n="terminal.clearScreen"></span></button>
+                    <button type="button" class="btn sm icon reveal" id="terminal-clear" onclick="terminalClear()" aria-label="${escapeHtml(t('terminal.clearScreen'))}"><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg><span class="btn-lbl"><span data-i18n="terminal.clearScreen"></span></span></button>
                 </span>
                 <button type="button" class="btn sm icon reveal dg" onclick="terminalDisconnect()" id="terminal-disconnect"><svg class="i"><use href="#ri-plug-line"/></svg>${revealLbl('')}</button>
             </div>
@@ -17780,7 +17787,7 @@ async function loadOtaPage() {
           <div class="ota-col">
             <div class="ota-head">
                 <h1 class="t-title">${t('ota.firmwareUpgrade')}</h1>
-                <button type="button" class="btn sm" onclick="router.navigate('/')">← ${t('nav.system')}</button>
+                <button type="button" class="btn sm" onclick="router.navigate('/')"><svg class="i" aria-hidden="true"><use href="#ri-arrow-left-line"/></svg>${t('nav.system')}</button>
             </div>
 
             <!-- 升级进度区（动态显示） -->
@@ -17806,7 +17813,7 @@ async function loadOtaPage() {
                     <span class="t-label">${t('ota.serverUrl')}</span>
                     <input type="text" id="ota-server-input" class="field" style="flex:1" placeholder="http://192.168.1.100:57807" aria-label="${t('ota.serverUrl')}" oninput="resetOtaCheckResult()">
                     <button class="btn" onclick="saveOtaServer()" title="${t('ota.saveToDevice')}">${t('ota.saveServer')}</button>
-                    <button class="btn primary" id="ota-check-btn" onclick="checkForUpdates()">${t('ota.checkUpdate')}</button>
+                    <button class="btn primary" id="ota-check-btn" onclick="checkForUpdates()"><svg class="i" aria-hidden="true"><use href="#ri-cloud-download-line"/></svg>${t('ota.checkUpdate')}</button>
                 </div>
                 <!-- 更新状态区（动态显示） -->
                 <div id="ota-update-status" class="ota-update-status" style="display:none"></div>
@@ -17916,7 +17923,7 @@ function displayPartitionsCompact(data) {
     if (data.running) {
         const p = data.running;
         html += tile(p, `<span class="state ok">${t('ota.partitionRunning')}</span>`, p.version || '—',
-            `<button class="btn sm" onclick="validateOta()">${t('ota.markValid')}</button>`, t('ota.disableRollbackDesc'));
+            `<button class="btn sm" onclick="validateOta()"><svg class="i" aria-hidden="true"><use href="#ri-shield-check-line"/></svg>${t('ota.markValid')}</button>`, t('ota.disableRollbackDesc'));
     }
     
     // 备用分区
@@ -17926,7 +17933,7 @@ function displayPartitionsCompact(data) {
         const canRollback = data.can_rollback;  // 使用 API 返回的实际可回滚状态
         html += tile(p, `<span class="state${p.is_bootable ? ' warn' : ''}">${p.is_bootable ? t('ota.partitionBootable') : t('ota.partitionIdle')}</span>`,
             hasVersion ? p.version : (p.is_bootable ? t('otaPage.prevVersion') : t('otaPage.noFirmware')),
-            canRollback ? `<button class="btn sm dg" onclick="confirmRollback()">${t('ota.rollbackToThis')}</button>` : '',
+            canRollback ? `<button class="btn sm dg" onclick="confirmRollback()"><svg class="i" aria-hidden="true"><use href="#ri-rollback-line"/></svg>${t('ota.rollbackToThis')}</button>` : '',
             canRollback ? t('ota.loadAfterReboot') : (p.is_bootable ? t('otaPage.cannotRollback') : t('otaPage.partitionEmpty')));
     }
     
@@ -18222,7 +18229,7 @@ async function startWwwOta() {
                 <div style="text-align:center">
                     <p>${t('promptRepair.wwwPartial')}</p>
                     <p class="t-note" style="margin-top:5px">${escapeHtml(result.message || t('promptRepair.wwwSibling'))}</p>
-                    <button type="button" class="btn sm" onclick="startWwwOta()" style="margin-top:10px">${t('promptRepair.wwwRetry')}</button>
+                    <button type="button" class="btn sm" onclick="startWwwOta()" style="margin-top:10px"><svg class="i" aria-hidden="true"><use href="#ri-arrow-down-circle-line"/></svg>${t('promptRepair.wwwRetry')}</button>
                 </div>
             `;
             document.getElementById('ota-abort-btn').style.display = 'none';
@@ -18313,7 +18320,7 @@ function startRebootDetection(upgrade) {
             if (messageEl) messageEl.innerHTML = `
                 <span style="color:var(--warn)">${t('otaPage.waitTimeout')}</span>
                 <br><span>${escapeHtml(detail)}</span>
-                <br><button type="button" class="btn sm" onclick="window.location.reload()" style="margin-top:10px">${t('otaPage.refreshPage')}</button>
+                <br><button type="button" class="btn sm" onclick="window.location.reload()" style="margin-top:10px"><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${t('otaPage.refreshPage')}</button>
             `;
             return;
         }
@@ -18872,7 +18879,7 @@ async function checkForUpdates() {
                         <div class="ota-update-head"><span class="t-value">${t('otaPage.newVersionFound')}</span>${updateType}</div>
                         <div class="t-note num" style="margin-top:4px"><span class="mono">${escapeHtml(localVersion)}</span> → <span class="mono">${escapeHtml(serverVersion)}</span> · ${formatSize(serverSize)}</div>
                     </div>
-                    <button class="btn primary" onclick="upgradeFromServer()">${t('otaPage.upgradeNow')}</button>
+                    <button class="btn primary" onclick="upgradeFromServer()"><svg class="i" aria-hidden="true"><use href="#ri-arrow-up-circle-line"/></svg>${t('otaPage.upgradeNow')}</button>
                 </div>
             `;
         } else if (versionComparison < 0) {
@@ -18885,7 +18892,7 @@ async function checkForUpdates() {
                         <div class="t-value">${t('otaPage.serverVersionOlder')}</div>
                         <div class="t-note num" style="margin-top:4px"><span class="mono">${escapeHtml(localVersion)}</span> → <span class="mono">${escapeHtml(serverVersion)}</span></div>
                     </div>
-                    <button class="btn sm dg" onclick="upgradeFromServer()">${t('otaPage.downgrade')}</button>
+                    <button class="btn sm dg" onclick="upgradeFromServer()"><svg class="i" aria-hidden="true"><use href="#ri-rollback-line"/></svg>${t('otaPage.downgrade')}</button>
                 </div>
             `;
         } else {
@@ -19457,7 +19464,7 @@ function newAutomationId(prefix) {
 
 function technicalId(id) {
     return `<details class="sc-id"><summary>${shortcutText('identifier')}</summary>
-        <code>${escapeHtml(id)}</code> <button type="button" class="btn sm" onclick="copyTechnicalId(this)">${shortcutText('copyId')}</button></details>`;
+        <code>${escapeHtml(id)}</code> <button type="button" class="btn sm" onclick="copyTechnicalId(this)"><svg class="i" aria-hidden="true"><use href="#ri-file-copy-line"/></svg>${shortcutText('copyId')}</button></details>`;
 }
 async function copyTechnicalId(button) {
     try {
@@ -19472,18 +19479,18 @@ function validBytes(input, max) {
 }
 
 function automationBar(commands) {
-    const tab = (key, active) => `<button type="button" class="${active ? 'on' : ''}" aria-pressed="${active}"
-        onclick="switchAutomationView('${key}')">${shortcutText(key)}</button>`;
-    const button = (key, icon, fn, primary = false) =>
-        `<button type="button" class="btn sm${primary ? ' primary' : ''}" ${primary ? 'data-auto-write disabled' : ''} onclick="${fn}()">
-        <svg class="i"><use href="#ri-${icon}-line"/></svg>${shortcutText(key)}</button>`;
+    const tab = (key, icon, active) => `<button type="button" class="${active ? 'on' : ''}" aria-pressed="${active}"
+        onclick="switchAutomationView('${key}')"><svg class="i" aria-hidden="true"><use href="#ri-${icon}-line"/></svg>${shortcutText(key)}</button>`;
+    const button = (key, icon, fn, primary = false) => primary
+        ? `<button type="button" class="btn sm primary" data-auto-write disabled onclick="${fn}()"><svg class="i" aria-hidden="true"><use href="#ri-${icon}-line"/></svg>${shortcutText(key)}</button>`
+        : `<button type="button" class="btn sm icon reveal" aria-label="${escapeHtml(shortcutText(key))}" onclick="${fn}()"><svg class="i" aria-hidden="true"><use href="#ri-${icon}-line"/></svg>${revealLbl(shortcutText(key))}</button>`;
     return `<div class="auto-bar">
-        <div class="seg">${tab('rules', !commands)}${tab('commands', commands)}</div>
+        <div class="seg">${tab('rules', 'thunderstorms', !commands)}${tab('commands', 'terminal', commands)}</div>
         <div class="acts">
             <div class="btn-group sm">
             ${commands ? '' : button('sources','broadcast','showExternalSources')}
             ${button('services','server','showServiceRuns')}
-            ${commands ? '' : button('recovery','settings','showAutomationConfig')}
+            ${commands ? '' : button('recovery','backup','showAutomationConfig')}
             </div>
             ${commands ? button('newCommand','add','showAddCommandModal',true) : button('newRule','add','showAddRuleModal',true)}
         </div>
@@ -19568,9 +19575,9 @@ function renderRuleTile(rule, paused) {
         <div class="sc-sub">${escapeHtml(summary)} · ${shortcutText('steps',{count:rule.actions_count ?? rule.actions?.length ?? 0})}</div>
         <p class="t-note" data-rule-start-status="${escapeHtml(rule.id)}" aria-live="polite" ${rule.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(rule.automatic_start))}</p>
         <div class="sc-foot"><span>${status}</span>
-            <button class="sc-edit" ${locked} onclick="${handler('editRule')}">${t('common.edit')}</button>
-            <button ${locked} onclick="${handler('duplicateRule')}">${t('common.copy')}</button>
-            <button class="dg" ${locked} onclick="${handler('deleteRule')}">${t('common.delete')}</button>
+            <button class="sc-edit" ${locked} onclick="${handler('editRule')}"><svg class="i" aria-hidden="true"><use href="#ri-edit-line"/></svg>${t('common.edit')}</button>
+            <button ${locked} onclick="${handler('duplicateRule')}"><svg class="i" aria-hidden="true"><use href="#ri-file-copy-line"/></svg>${t('common.copy')}</button>
+            <button class="dg" ${locked} onclick="${handler('deleteRule')}"><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg>${t('common.delete')}</button>
         </div>
     </article>`;
 }
@@ -19635,8 +19642,8 @@ async function loadAutomationPage() {
         <div class="modal hidden" id="sources-modal" role="dialog" aria-modal="true" aria-label="${escapeHtml(shortcutText('sources'))}">
         ${sheet(760, shortcutText('sources'),'<div id="sources-list"></div>',
             `<button class="btn lg" onclick="closeExternalSources()">${t('common.close')}</button>
-            <button class="btn lg" onclick="showUserVariables()">${configText('userVariables')}</button>
-            <button class="btn lg primary" data-auto-write onclick="showAddSourceModal()">${t('automation.addSource')}</button>`,
+            <button class="btn lg" onclick="showUserVariables()"><svg class="i" aria-hidden="true"><use href="#ri-braces-line"/></svg>${configText('userVariables')}</button>
+            <button class="btn lg primary" data-auto-write onclick="showAddSourceModal()"><svg class="i" aria-hidden="true"><use href="#ri-add-line"/></svg>${t('automation.addSource')}</button>`,
             "closeExternalSources()")}
         </div>
     </div>`;
@@ -20005,11 +20012,11 @@ function updateActionTypeFields() {
         titleEl.textContent = t(isEdit ? 'ui.editActionTemplate' : 'automation.newActionTemplate') + (typeKeys[type] ? ' · ' + t(typeKeys[type]) : '');
     }
 
-    const quick = (cmd, label) => `<button type="button" class="btn sm" onclick="setCliPreset('${cmd}')">${label}</button>`;
+    const quick = (cmd, label, icon) => `<button type="button" class="btn sm" onclick="setCliPreset('${cmd}')"><svg class="i" aria-hidden="true"><use href="#ri-${icon}-line"/></svg>${label}</button>`;
     const fields = {
         cli: gt(t('automation.cliConfig')) + grp(
                 row(t('automationPage.commandLine'), inp('action-cli-command', 230, t('automation.cliPlaceholder'), 'mono'), t('automationPage.actionCliHintShort'))) +
-            `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 0">${quick('device --power on --target agx --agx', t('automationPage.quickAgxOn'))}${quick('device --reset --target agx --agx', t('automationPage.quickAgxRestart'))}${quick('fan --set --id 0 --speed 80', t('automation.fan'))}${quick('led --effect --device board --name fire', t('automationPage.quickLedEffect'))}</div>` +
+            `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 0">${quick('device --power on --target agx --agx', t('automationPage.quickAgxOn'), 'shut-down')}${quick('device --reset --target agx --agx', t('automationPage.quickAgxRestart'), 'restart')}${quick('fan --set --id 0 --speed 80', t('automation.fan'), 'tornado')}${quick('led --effect --device board --name fire', t('automationPage.quickLedEffect'), 'lightbulb')}</div>` +
             gt(t('automation.advancedOptions')) + grp(
                 row(t('automation.resultVariable'), inp('action-cli-var', 180, t('automation.resultVarPlaceholder'), 'mono'), t('automation.resultVariableHint')) +
                 row(t('automation.timeout'), inp('action-cli-timeout', 80, '', 'num', 'type="number" value="5000"')) ),
@@ -21298,7 +21305,7 @@ async function showShutdownSettingsModal() {
             row(t('system.recoveryHoldLabel'), num('ss-recovery-hold', '5', 'step="1" min="1" max="300"') + unit(t('common.seconds')), '', t('system.recoveryHoldHint')) +
             row(t('system.fanStopDelayLabel'), num('ss-fan-stop-delay', '60', 'step="1" min="10" max="600"') + unit(t('common.seconds')), '', t('system.fanStopDelayHint'))) +
         '<div id="shutdown-settings-load-status" class="t-note modal-load-status" aria-live="polite"></div><div id="shutdown-settings-error" class="form-error hidden"></div>',
-        `<button class="btn lg" onclick="resetShutdownSettings()">${t('system.restoreDefaults')}</button><button class="btn lg" onclick="closeShutdownSettingsModal()">${t('common.cancel')}</button><button class="btn lg primary" id="shutdown-save-btn" onclick="saveShutdownSettings()">${t('common.save')}</button>`);
+        `<button class="btn lg" onclick="resetShutdownSettings()"><svg class="i" aria-hidden="true"><use href="#ri-rollback-line"/></svg>${t('system.restoreDefaults')}</button><button class="btn lg" onclick="closeShutdownSettingsModal()">${t('common.cancel')}</button><button class="btn lg primary" id="shutdown-save-btn" onclick="saveShutdownSettings()">${t('common.save')}</button>`);
     
     modal.classList.remove('hidden');
     if (typeof layoutToastStack === 'function') layoutToastStack();
@@ -21533,13 +21540,13 @@ function sourceTypeLabel(type) {
 function mountMappings(parent, mappings) {
     const box = document.createElement('details');
     box.className = 'sc-mappings sc-extra';
-    box.innerHTML = `<summary>${shortcutText('mappings')}</summary><button type="button" class="btn sm">${t('common.add')}</button>`;
+    box.innerHTML = `<summary>${shortcutText('mappings')}</summary><button type="button" class="btn sm"><svg class="i" aria-hidden="true"><use href="#ri-add-line"/></svg>${t('common.add')}</button>`;
     const add = box.querySelector('button');
     function insert(mapping) {
         const line = document.createElement('div');
         line.className = 'sc-mapping';
         line.innerHTML = `<input class="field sm" aria-label="JSONPath" placeholder="JSONPath"><input class="field sm" aria-label="${t('common.variable')}" placeholder="${t('common.variable')}">
-            <button type="button" class="btn sm" aria-label="${t('common.delete')}">×</button>`;
+            <button type="button" class="btn icon sm" aria-label="${t('common.delete')}"><svg class="i" aria-hidden="true"><use href="#ri-close-line"/></svg></button>`;
         line.children[0].value = mapping.path || mapping.json_path || '';
         line.children[1].value = mapping.var || mapping.var_name || '';
         line._mapping = mapping;
@@ -21576,15 +21583,15 @@ function showAddSourceModal() {
     modal.className = 'modal show';
     const testPanel = (pre, toggle) => `<div id="${pre}-test-result" class="stack-panel" style="display:none"><div style="margin:6px 0 4px"><span class="test-status"></span> <span class="t-note" role="button" style="cursor:pointer" onclick="${toggle}()">${t('sshPage.rawData')} ▸</span></div><pre id="${pre}-json-preview" class="term" style="display:none;height:160px;overflow:auto;font-size:12px;line-height:18px;margin:8px 0 0;white-space:pre-wrap"></pre><div id="${pre}-var-selector"><div class="var-list"></div></div></div>`;
     const testRow = (label, inputId, ph, btnId, fn, pre, toggle, note = '', cls = 'mono') =>
-        `<div class="row stack"><div class="rl">${label}${note ? `<small>${note}</small>` : ''}</div><div class="stack-ctl"><input class="field ${cls}" id="${inputId}" placeholder="${ph}" aria-label="${label}"><button type="button" class="btn" id="${btnId}" onclick="${fn}()">${t('automation.testBtn')}</button></div>${testPanel(pre, toggle)}</div>`;
+        `<div class="row stack"><div class="rl">${label}${note ? `<small>${note}</small>` : ''}</div><div class="stack-ctl"><input class="field ${cls}" id="${inputId}" placeholder="${ph}" aria-label="${label}"><button type="button" class="btn" id="${btnId}" onclick="${fn}()"><svg class="i" aria-hidden="true"><use href="#ri-pulse-line"/></svg><span>${t('automation.testBtn')}</span></button></div>${testPanel(pre, toggle)}</div>`;
     const num = (id, w, val, attrs) => inp(id, w, '', 'num', `type="number" value="${val}" ${attrs}`);
     modal.innerHTML = sheet(660, `<span id="add-source-title">${t('automation.addSourceTitle')} · REST API</span>`, `
         <input type="hidden" id="source-type" value="rest">
         <div class="seg full" id="source-type-tabs">
-            <button type="button" class="on" data-type="rest" onclick="switchSourceType('rest')">${t('automation.restTab')}</button>
-            <button type="button" data-type="websocket" onclick="switchSourceType('websocket')">${t('automation.wsTab')}</button>
-            <button type="button" data-type="socketio" onclick="switchSourceType('socketio')">${t('automation.sioTab')}</button>
-            <button type="button" data-type="variable" onclick="switchSourceType('variable')">${t('automation.variableTab')}</button>
+            <button type="button" class="on" data-type="rest" onclick="switchSourceType('rest')"><svg class="i" aria-hidden="true"><use href="#ri-global-line"/></svg>${t('automation.restTab')}</button>
+            <button type="button" data-type="websocket" onclick="switchSourceType('websocket')"><svg class="i" aria-hidden="true"><use href="#ri-ws-line"/></svg>${t('automation.wsTab')}</button>
+            <button type="button" data-type="socketio" onclick="switchSourceType('socketio')"><svg class="i" aria-hidden="true"><use href="#ri-broadcast-line"/></svg>${t('automation.sioTab')}</button>
+            <button type="button" data-type="variable" onclick="switchSourceType('variable')"><svg class="i" aria-hidden="true"><use href="#ri-braces-line"/></svg>${t('automation.variableTab')}</button>
         </div>
         <input type="hidden" id="source-id" value="${newAutomationId('src')}">
         ${grp(
@@ -21668,7 +21675,7 @@ async function testRestConnection() {
     const statusSpan = resultPanel.querySelector('.test-status');
     
     btn.disabled = true;
-    btn.textContent = t('ui.testing');
+    btn.querySelector('span').textContent = t('ui.testing');
     resultPanel.style.display = 'block';
     statusSpan.innerHTML = '<span class="state warn">' + t('automationPage.testRequesting') + '</span>';
     
@@ -21706,7 +21713,7 @@ async function testRestConnection() {
         statusSpan.innerHTML = `<span class="state bad">${failureNote({ op: 'source.testRest', params: { url: shortUrl(url) }, error, endpoint: 'automation.proxy.fetch', write: false })}</span>`;
         modal.querySelector('#rest-var-selector .var-list').innerHTML = '';
     } finally {
-        if (current()) { btn.disabled = false; btn.textContent = t('common.test'); }
+        if (current()) { btn.disabled = false; btn.querySelector('span').textContent = t('common.test'); }
     }
 }
 
@@ -21734,7 +21741,7 @@ async function testWsConnection() {
     }
     
     btn.disabled = true;
-    btn.textContent = t('network.connecting');
+    btn.querySelector('span').textContent = t('network.connecting');
     resultPanel.style.display = 'block';
     statusSpan.innerHTML = '<span class="state warn">' + t('toast.connecting') + '</span>';
     
@@ -21765,7 +21772,7 @@ async function testWsConnection() {
         statusSpan.innerHTML = `<span class="state bad">${failureNote({ op: 'source.testWs', params: { url: shortUrl(uri) }, error, endpoint: 'automation.proxy.websocket_test', write: false })}</span>`;
         modal.querySelector('#ws-var-selector .var-list').innerHTML = '';
     } finally {
-        if (current()) { btn.disabled = false; btn.textContent = t('common.test'); }
+        if (current()) { btn.disabled = false; btn.querySelector('span').textContent = t('common.test'); }
     }
 }
 
@@ -21791,7 +21798,7 @@ async function testSioConnection() {
     const eventInput = modal.querySelector('#source-sio-event');
     
     btn.disabled = true;
-    btn.textContent = t('network.connecting');
+    btn.querySelector('span').textContent = t('network.connecting');
     resultPanel.style.display = 'block';
 
     // 显示连接阶段状态
@@ -21854,7 +21861,7 @@ async function testSioConnection() {
         statusSpan.innerHTML = `<span class="state bad">${failureNote({ op: 'source.testSio', params: { url: shortUrl(url) }, error, endpoint: 'automation.proxy.socketio_test', write: false })}</span>`;
         modal.querySelector('#sio-var-selector .var-list').innerHTML = '';
     } finally {
-        if (current()) { btn.disabled = false; btn.textContent = t('common.test'); }
+        if (current()) { btn.disabled = false; btn.querySelector('span').textContent = t('common.test'); }
     }
 }
 
@@ -22249,16 +22256,22 @@ async function submitAddSource() {
     }
 }
 
-// 规则图标：直接存储 RemixIcon 类名（ri-xxx），保留旧 emoji 映射以兼容历史数据
-const RULE_ICON_LIST = [
-    'ri-thunderstorms-line', 'ri-notification-line', 'ri-lightbulb-line',
-    'ri-plug-line', 'ri-temp-hot-line', 'ri-timer-line',
-    'ri-bar-chart-line', 'ri-focus-line', 'ri-rocket-line',
-    'ri-settings-line', 'ri-tools-line', 'ri-music-line',
-    'ri-smartphone-line', 'ri-computer-line', 'ri-global-line',
-    'ri-lock-line', 'ri-shield-line', 'ri-file-text-line',
-    'ri-movie-line', 'ri-refresh-line'
+// 规则与快捷指令共用的 24 枚（6×4）Solar Broken 图标面板；保留历史 ri-* 精灵与 emoji 映射以零迁移兼容
+const RULE_ICON_DEFS = [
+    ['ri-thunderstorms-line', '触发', 'Trigger'], ['ri-rocket-line', '执行', 'Launch'], ['ri-lightbulb-line', '灯光', 'Lighting'],
+    ['ri-plug-line', '电源', 'Power'], ['ri-temp-hot-line', '温度', 'Temperature'], ['ri-timer-line', '定时', 'Timer'],
+    ['ri-cpu-line', '算力', 'Compute'], ['ri-tornado-line', '散热', 'Cooling'], ['ri-terminal-line', '终端', 'Terminal'],
+    ['ri-prism-line', '校色', 'Color Calibration'], ['ri-moon-line', '夜间', 'Night'], ['ri-sd-card-line', '存储卡', 'SD Card'],
+    ['ri-bar-chart-line', '数据', 'Metrics'], ['ri-focus-line', '仪表', 'Gauge'], ['ri-computer-line', '主机', 'Host'],
+    ['ri-global-line', '网络', 'Network'], ['ri-settings-line', '设置', 'Settings'], ['ri-tools-line', '工具', 'Tools'],
+    ['ri-notification-line', '通知', 'Alert'], ['ri-lock-line', '安全', 'Lock'], ['ri-shield-line', '保护', 'Shield'],
+    ['ri-file-text-line', '日志', 'Log'], ['ri-play-line', '运行', 'Run'], ['ri-restart-line', '重启', 'Restart']
 ];
+const RULE_ICON_LIST = RULE_ICON_DEFS.map(([id]) => id);
+const _RULE_ICON_LABELS = new Map(RULE_ICON_DEFS.map(([id, zh, en]) => [id, [zh, en]]));
+function ruleIconLabel(icon) {
+    return _RULE_ICON_LABELS.get(icon)[isEnglish() ? 1 : 0];
+}
 // 旧版 emoji → ri 映射（向后兼容历史数据）
 const _EMOJI_TO_RI = {
     '⚡': 'ri-thunderstorms-line', '🔔': 'ri-notification-line', '💡': 'ri-lightbulb-line',
@@ -22299,7 +22312,7 @@ function showAddRuleModal(ruleData = null, duplicate = false) {
     modal.id = 'add-rule-modal';
     modal.className = 'modal';
     const iconPickerHtml = RULE_ICON_LIST.map((ri, i) =>
-        `<button type="button" class="btn icon sm icon-btn${i === 0 ? ' selected' : ''}" data-icon="${ri}" onclick="selectRuleIcon('${ri}')"><svg class="i"><use href="#${ri}"/></svg></button>`
+        `<button type="button" class="btn icon sm icon-btn${i === 0 ? ' selected' : ''}" data-icon="${ri}" title="${escapeHtml(ruleIconLabel(ri))}" aria-label="${escapeHtml(ruleIconLabel(ri))}" onclick="selectRuleIcon('${ri}')" style="width:100%"><svg class="i"><use href="#${ri}"/></svg></button>`
     ).join('');
     const sw = (id, on, label, extra = '') => swc(id, on, `aria-label="${label}" ${extra}`);
     modal.innerHTML = sheet(920, isEdit ? t('automation.editRule') : shortcutText('newRule'), `
@@ -22320,14 +22333,14 @@ function showAddRuleModal(ruleData = null, duplicate = false) {
         ${grp(
             row(t('automation.iconLabel'), `<div class="seg"><button type="button" class="on icon-tab" onclick="switchRuleIconType('emoji')">${t('automation.iconTab')}</button><button type="button" class="icon-tab" onclick="switchRuleIconType('image')">${t('automation.imageTab')}</button></div><button type="button" class="btn icon sm" id="rule-icon-toggle" onclick="toggleRuleIconPanel()" aria-label="${t('automation.iconLabel')}" title="${t('automation.iconLabel')}"><svg class="i"><use href="#ri-thunderstorms-line"/></svg></button>`) +
             `<div class="row" id="rule-icon-panel" hidden style="display:block;padding:12px 0">
-                <div id="rule-icon-emoji-picker" class="icon-picker" style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
-                    <input type="text" id="rule-emoji-input" class="field sm" placeholder="ri-xxx" maxlength="40" onchange="selectRuleIconFromInput()" style="width:140px;text-align:center">
+                <div id="rule-icon-emoji-picker" class="icon-picker" style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px;align-items:center">
+                    <input type="text" id="rule-emoji-input" class="field sm" placeholder="ri-xxx" maxlength="40" onchange="selectRuleIconFromInput()" style="grid-column:1/-1;text-align:center">
                     ${iconPickerHtml}
                 </div>
                 <div id="rule-icon-image-picker" class="icon-image-picker hidden" style="display:flex;gap:8px;align-items:center">
                     <div id="rule-icon-preview" class="icon-image-preview t-note" style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:8px;background:var(--fill)"><span class="preview-placeholder">${t('automation.previewNone')}</span></div>
                     <input type="text" id="rule-icon-path" class="field" style="flex:1" readonly placeholder="${t('automation.selectImagePlaceholder')}" aria-label="${t('automation.selectImagePlaceholder')}">
-                    <button type="button" class="btn sm" onclick="browseRuleIconImage(this)"><svg class="i"><use href="#ri-folder-open-line"/></svg>${t('common.browse')}</button>
+                    <button type="button" class="btn sm" onclick="browseRuleIconImage(this)"><svg class="i" aria-hidden="true"><use href="#ri-folder-line"/></svg>${t('common.browse')}</button>
                     <button type="button" class="btn icon sm" onclick="clearRuleIconImage()" aria-label="${t('common.clear')}" title="${t('common.clear')}"><svg class="i"><use href="#ri-close-line"/></svg></button>
                 </div>
             </div>`)}
@@ -22343,7 +22356,7 @@ function showAddRuleModal(ruleData = null, duplicate = false) {
         </section><section>
         ${gt(shortcutText('sequence'))}
         <div id="actions-container"></div>
-        <div class="step-palette">${inlineKinds.map((kind,i)=>`<button type="button" class="btn sm" data-add-step="${kind}" onclick="addInlineStep('${kind}')"><svg class="i"><use href="#ri-${stepIcons[i]}-line"/></svg>+ ${stepLabel(kind)}</button>`).join('')}</div>
+        <div class="step-palette">${inlineKinds.map((kind,i)=>`<button type="button" class="btn sm" data-add-step="${kind}" onclick="addInlineStep('${kind}')"><svg class="i" aria-hidden="true"><use href="#ri-${stepIcons[i]}-line"/></svg>${stepLabel(kind)}</button>`).join('')}</div>
         </section></div>`,
         `<button class="btn lg" onclick="closeModal('add-rule-modal')">${t('common.cancel')}</button><button class="btn lg primary" onclick="${isEdit ? configurationHandler('submitAddRule', ruleData.id) : 'submitAddRule()'}">${shortcutText('saveRule')}</button>`, "closeModal('add-rule-modal')");
     
@@ -22663,7 +22676,7 @@ async function loadActionTemplatesForRule() {
     }
 }
 const inlineKinds = ['led','ssh_cmd_ref','cli','set_var','log','webhook'];
-const stepIcons = ['lightbulb','rocket','computer','bar-chart','file-list','global'];
+const stepIcons = ['lightbulb','rocket','terminal','bar-chart','file-text','global'];
 const ledModes = ['fill','effect','brightness','turnOff','text','image','qrcode','filter','filter_stop','text_stop'];
 const ledEffects = {
     matrix: ['fire','rain','coderain','plasma','ripple'],
@@ -22861,9 +22874,9 @@ function stepFields(a) {
     const f = stepField;
     if (a.type === 'led') return ledStepFields(a);
     if (a.type === 'cli') {
-        const presets = [['powerOn','device --power on --target agx --agx'],['reset','device --reset --target agx --agx'],['fan','fan --set --id 0 --speed 80']];
+        const presets = [['powerOn','device --power on --target agx --agx','shut-down'],['reset','device --reset --target agx --agx','restart'],['fan','fan --set --id 0 --speed 80','tornado']];
         return f('command',a.command,{required:true,kind:'area',bytes:95}) +
-            `<div class="acts wrap sc-wide">${presets.map(([k,cmd])=>`<button type="button" class="btn sm" data-preset="${cmd}">${stepLabel(k)}</button>`).join('')}</div>` +
+            `<div class="acts wrap sc-wide">${presets.map(([k,cmd,ico])=>`<button type="button" class="btn sm" data-preset="${cmd}"><svg class="i" aria-hidden="true"><use href="#ri-${ico}-line"/></svg>${stepLabel(k)}</button>`).join('')}</div>` +
             f('var_name',a.var_name,{bytes:53}) + f('timeout_ms',a.timeout_ms,{min:0,max:4294967295}) +
             `<small class="t-note sc-wide">${stepLabel('cliHint')}</small>`;
     }
@@ -23071,17 +23084,17 @@ function addInlineStep(type, original = null, options = {}) {
     const delayMs = a.delay_ms || 0;
     const label = legacy ? template?.name || (a.template_id ? runtimeText('referenceUnresolved') : getActionTypeLabel(type)) : stepLabel(type);
     row.innerHTML = `<div class="step-head"><span class="step-index"></span><strong>${escapeHtml(label)}</strong>
-        <span class="btn-group sm"><button type="button" class="btn sm" data-move="-1" aria-label="${stepLabel('upStep')}">↑</button>
-        <button type="button" class="btn sm" data-move="1" aria-label="${stepLabel('downStep')}">↓</button>
-        <button type="button" class="btn sm dg" data-remove aria-label="${t('common.delete')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg></button></span></div>
+        <span class="btn-group sm"><button type="button" class="btn sm" data-move="-1" aria-label="${stepLabel('upStep')}"><svg class="i" aria-hidden="true"><use href="#ri-arrow-up-line"/></svg></button>
+        <button type="button" class="btn sm" data-move="1" aria-label="${stepLabel('downStep')}"><svg class="i" aria-hidden="true"><use href="#ri-arrow-down-line"/></svg></button>
+        <button type="button" class="btn sm dg" data-remove aria-label="${t('common.delete')}"><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg></button></span></div>
         ${legacy ? `<div class="sc-legacy t-note">${stepLabel('legacy')} ${template?.enabled === false ? stepLabel('off') : ''}
             ${a.template_id ? `<select class="field action-template-id" aria-label="${stepLabel('repair')}">
                 ${!template ? `<option value="${escapeHtml(a.template_id)}">${runtimeText('referenceUnresolved')}</option>` : ''}
                 ${(modal._actionTemplates || []).map(item => `<option value="${escapeHtml(item.id)}" ${item.id === a.template_id ? 'selected' : ''} ${item.enabled===false ? 'disabled' : ''}>${escapeHtml(item.name || item.id)} · ${escapeHtml(getActionTypeLabel(item.type))}</option>`).join('')}
             </select>` : `<pre>${escapeHtml(JSON.stringify(a,null,2))}</pre>`}
-            <button type="button" class="btn sm" data-repair>${stepLabel('repair')}</button>
+            <button type="button" class="btn sm" data-repair><svg class="i" aria-hidden="true"><use href="#ri-tools-line"/></svg>${stepLabel('repair')}</button>
             <div class="sc-replacement" hidden><p>${stepLabel('replaceHint')}</p>
-                <div class="step-palette">${inlineKinds.map(k=>`<button type="button" class="btn sm" data-replace-step="${k}">${stepLabel(k)}</button>`).join('')}</div>
+                <div class="step-palette">${inlineKinds.map((k,i)=>`<button type="button" class="btn sm" data-replace-step="${k}"><svg class="i" aria-hidden="true"><use href="#ri-${stepIcons[i]}-line"/></svg>${stepLabel(k)}</button>`).join('')}</div>
             </div></div>` : '<div class="sc-fields"></div>'}
         <details class="step-options" ${hasCondition || delayMs || repeatMode !== 'once' ? 'open' : ''}>
         <summary>${stepLabel('options')}</summary>
