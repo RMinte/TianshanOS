@@ -17,6 +17,104 @@ async function prepare(page) {
     await page.evaluate(()=>loadCommandsPage());
     await page.evaluate(()=>showAddRuleModal());
 }
+test('rule image picker owns clicks and Escape, then returns to the same draft', async()=>{
+    const d=fixture();
+    const rule={id:'r1',name:'Original',icon:'ri-notification-line',enabled:true,revision:1,actions:[{type:'log',message:'test'}]};
+    await kit.withPage('zh-CN',call=>{
+        if(call.endpoint==='automation/rules/get')return {code:0,data:d.status(rule)};
+        if(call.endpoint==='storage/list')return {code:0,data:{entries:[{name:'test.png',type:'file',size:100}]}};
+        return d.respond(call);
+    },async({page,calls})=>{
+        await page.route('**/api/v1/file/download?*',route=>route.fulfill({headers,body:svg}));
+        await page.evaluate(()=>loadAutomationPage());
+        await page.click('#rules-list .sc-edit');
+        await page.fill('#rule-name','Draft');
+        await page.click('details:has(#rule-icon-panel) > summary');
+        await page.click('#add-rule-modal .icon-tab:nth-of-type(2)');
+        const browse=page.locator('#rule-icon-image-picker .btn').first();
+        await browse.click();
+        const file=page.locator('#file-picker-list [data-path="/sdcard/images/test.png"]');
+        await file.waitFor();
+        assert.equal(await page.evaluate(()=>getTopVisibleModal().id),'file-picker-modal');
+        await page.keyboard.press('Escape');
+        assert(await page.isHidden('#file-picker-modal'));
+        assert(await browse.evaluate(b=>b===document.activeElement));
+        assert.equal(await page.inputValue('#rule-icon'),'ri-notification-line');
+        await browse.click();
+        await file.click({timeout:3000});
+        await page.waitForFunction(()=>document.querySelector('#rule-icon-preview img')?.naturalWidth>0);
+        assert.equal(await page.inputValue('#rule-icon'),'/sdcard/images/test.png');
+        assert.equal(await page.inputValue('#rule-name'),'Draft');
+        await browse.click();
+        await file.waitFor();
+        await page.evaluate(()=>router.beginNavigation());
+        assert.equal(await page.locator('#add-rule-modal').count(),0);
+        assert(await page.isHidden('#file-picker-modal'));
+        assert(await page.locator('#file-picker-modal').evaluate(m=>!m._onSelect && !m._opener));
+        assert(!calls.some(c=>c.endpoint==='automation/rules/update'));
+    });
+});
+
+test('disabled rule and command pictures lose color without dimming the card', async()=>{
+    const d=fixture(),ok=items=>({code:0,data:d.status(items)});
+    const items=[true,false].map((enabled,i)=>({id:'item'+i,name:'Item '+i,enabled,icon:'/sdcard/images/logo.png'}));
+    await kit.withPage('en-US',call=>{
+        if(call.endpoint==='automation/rules/list')return ok({rules:items});
+        if(call.endpoint==='ssh/hosts/list')return ok({hosts:[{id:'h',host:'192.0.2.1',username:'test',port:22}]});
+        if(call.endpoint==='ssh/commands/list')return ok({commands:items.map(item=>({...item,host_id:'h',command:'true'}))});
+        return d.respond(call);
+    },async({page})=>{
+        await page.route('**/api/v1/file/download?*',route=>route.fulfill({headers,body:svg}));
+        for(const view of ['rules','commands']){
+            await page.evaluate(v=>v==='rules'?loadAutomationPage():loadCommandsPage(),view);
+            const selector=view==='rules'?'.sc-top .sc-icon img':'.command-icon img';
+            await page.waitForFunction(sel=>[...document.querySelectorAll(sel)].filter(i=>i.naturalWidth).length===2,selector);
+            assert.deepEqual(await page.locator(selector).evaluateAll(images=>images.map(img=>[
+                getComputedStyle(img.parentElement).filter,getComputedStyle(img.closest('.sc-tile,.command-card')).opacity
+            ])),[['none','1'],['grayscale(1)','1']]);
+        }
+    });
+});
+
+test('home, rule and command icons use theme ink without a badge or image tint',async()=>{
+    const d=fixture(),ok=items=>({code:0,data:d.status(items)});
+    const icons=['⚡','ri-notification-line','ri-lightbulb-line','ri-temp-hot-line','ri-global-line','/sdcard/images/logo.png'];
+    const rules=icons.map((icon,i)=>({id:'r'+i,name:'Test '+i,icon,enabled:true,allow_manual_trigger:true,show_on_dashboard:true}));
+    const commands=['🚀','ri-play-line','🧰',icons.at(-1)].map((icon,i)=>({id:'c'+i,host_id:'h',icon,name:'Command '+i,command:'true'}));
+    await kit.withPage('en-US',call=>{
+        if(call.endpoint==='automation/rules/list')return ok({rules});
+        if(call.endpoint==='ssh/hosts/list')return ok({hosts:[{id:'h',host:'192.0.2.1',username:'test',port:22}]});
+        if(call.endpoint==='ssh/commands/list')return ok({commands});
+        if(call.endpoint==='ui/widgets/get')return ok({widgets:[],refresh_interval:5000});
+        return d.respond(call);
+    },async({page})=>{
+        await page.route('**/api/v1/file/download?*',route=>route.fulfill({headers,body:svg}));
+        async function checkIcons(selector,count){
+            const icons=page.locator(selector);
+            assert.equal(await icons.count(),count);
+            await page.waitForFunction(sel=>[...document.querySelectorAll(sel)].some(e=>e.querySelector('img')?.naturalWidth>0),selector);
+            for(const theme of ['light','dark']){
+                await page.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
+                const styles=await icons.evaluateAll(nodes=>nodes.map(node=>{
+                    const box=getComputedStyle(node), glyph=node.firstElementChild;
+                    const style=getComputedStyle(glyph);
+                    const content=glyph.tagName==='IMG' ? style.filter==='none' :
+                        glyph.tagName==='SPAN' ? style.filter==='grayscale(1)' : style.stroke===getComputedStyle(document.body).color;
+                    return [box.backgroundImage,box.backgroundColor,box.borderTopWidth,box.filter,content];
+                }));
+                for(const style of styles)assert.deepEqual(style,['none','rgba(0, 0, 0, 0)','0px','none',true],selector+' '+theme);
+            }
+        }
+        await page.evaluate(async()=>{await loadSystemPage();stopSystemPageTimers();await refreshQuickActions();});
+        await checkIcons('.quick-action-head > :first-child',rules.length);
+        await page.evaluate(()=>loadAutomationPage());
+        await checkIcons('.sc-top > :first-child',rules.length);
+        await page.evaluate(()=>loadCommandsPage());
+        await checkIcons('.host-card > :first-child, .command-icon',commands.length+1);
+        assert.equal(await page.locator('.command-icon use').first().getAttribute('href'),'#ri-rocket-line');
+    });
+});
+
 for (const language of ['zh-CN','en-US']) {
     test(`${language}: authenticated file icons, sandboxed SVG and original file download remain usable`,async()=>{
         const base=fixture();

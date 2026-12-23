@@ -163,7 +163,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to test action template “Restart AGX”: the font needed by this action could not be read. Insert the SD card containing the font, or edit the action to choose another font. The emergency backup contains configuration only.",
+      "text": "Failed to test action template “Restart AGX”: the font needed by this action could not be read. Insert the SD card containing the font, or edit the action to choose another font. The internal backup contains settings only.",
       "details": "Reason code: action_font_unavailable\nAPI: automation.actions.execute\nOriginal message: /sdcard/fonts/pixel9x9.fnt\nTime: <time>"
     }
   },
@@ -175,7 +175,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to test action template “Restart AGX”: the image needed by this action could not be read. Insert the SD card containing the image, or edit the action to choose another image. The emergency backup contains configuration only.",
+      "text": "Failed to test action template “Restart AGX”: the image needed by this action could not be read. Insert the SD card containing the image, or edit the action to choose another image. The internal backup contains settings only.",
       "details": "Reason code: action_image_unavailable\nAPI: automation.actions.execute\nOriginal message: /sdcard/images/missing.png\nTime: <time>"
     }
   },
@@ -247,7 +247,7 @@
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to pause the automation engine: the automation engine is not running. Select Start first.",
+      "text": "Failed to pause the automation engine: the automation engine is not running. Check the automation service under System → Services.",
       "details": "Reason code: engine_not_running\nAPI: automation.pause\nTime: <time>"
     }
   },

@@ -1,8 +1,53 @@
 const {test} = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const kit = require('./pagekit.cjs');
-const {fixture} = require('./configuration-fixture.cjs');
+const {fixture, version} = require('./configuration-fixture.cjs');
 kit.install();
+
+for (const source of ['external change','failed pause save']) test('automation switch follows same-source ' + source, async () => {
+    const d = fixture();
+    await kit.withPage('zh-CN', call => {
+        if (call.endpoint === 'automation/config/enable') {
+            d.state.paused = true;
+            ++d.state.revision;
+            return {code:1, message:'configuration_settings_not_saved', data:d.status({saved:false})};
+        }
+        return d.respond(call);
+    }, async ({page}) => {
+        await page.evaluate(() => loadAutomationPage());
+        const toggle = page.locator('#automation-status .switch');
+        assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+        await page.evaluate(() => showAutomationConfig());
+        if (source === 'external change') {
+            d.state.paused = true;
+            ++d.state.revision;
+            await page.evaluate(() => automationConfigOperation('check'));
+        } else {
+            await page.evaluate(() => automationConfigOperation('disable'));
+            assert(await page.locator('#automation-config-result').innerText());
+        }
+        assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+        assert.equal(await toggle.getAttribute('data-version'), version(2));
+        assert.equal(await page.innerText('#automation-status .state'), '自动化已停用');
+        assert.equal(await page.evaluate(() => configurationList('rules').version), version(1));
+    });
+});
+
+test('refreshing the configuration keeps a pending automation switch disabled', async () => {
+    await kit.withPage('zh-CN', fixture().respond, async ({page}) => {
+        await page.evaluate(() => loadAutomationPage());
+        const toggle = page.locator('#automation-status .switch');
+        const request = Promise.withResolvers();
+        await page.route('**/automation/config/enable', request.resolve);
+        await toggle.click();
+        const pending = await request.promise;
+        await page.evaluate(() => showAutomationConfig());
+        assert(await toggle.isDisabled());
+        await pending.continue();
+        await page.waitForSelector('#automation-status .switch[aria-checked="false"]:enabled');
+    });
+});
+
 function lifecycleFixture() {
     const base = fixture();
     const state = {hosts: [], commands: [{id:'orphan',name:'Saved command',host_id:'',command:'printf test',orphan:true,enabled:false}],

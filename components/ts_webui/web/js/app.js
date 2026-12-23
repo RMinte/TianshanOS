@@ -65,6 +65,7 @@ async function configurationResult(result) {
     if (data.source) automationConfigStatus = data;
     if (data.saved || changedSource) { ++automationUiGeneration; automationLists.clear(); }
     renderConfigurationSummary();
+    renderAutomationStatus();
     if (data.saved || changedSource) await refreshConfigurationViews();
 }
 function renderConfigurationSummary() {
@@ -220,7 +221,7 @@ async function showAutomationConfig() {
     document.body.appendChild(modal);
     if (typeof router !== 'undefined') router.navigation?.onDispose(() => modal.remove());
     modal.onkeydown = event => {if (event.key === 'Escape') {event.stopPropagation();if(modal.dataset.busy !== 'true')closeModal(modal.id);}};
-    modal.innerHTML = sheet(760, configText('title'), '<div id="automation-config-body" class="config-layout"><p class="t-note">' + t('common.loading') + '</p></div>',
+    modal.innerHTML = sheet(660, configText('title'), '<div id="automation-config-body" class="config-layout"><p class="t-note">' + t('common.loading') + '</p></div>',
         `<button type="button" class="btn lg primary" onclick="closeModal('automation-config-modal')">${t('common.close')}</button>`, "closeModal('automation-config-modal')");
     modal.querySelector('.sf button').focus();
     try {const status = await refreshConfigurationStatus(); if (modal.isConnected && modal.dataset.configurationClosed !== 'true' && status) renderAutomationConfig(modal, status);}
@@ -229,15 +230,17 @@ async function showAutomationConfig() {
 const readOnlyConfigOperations = new Set(['check', 'dependencies']);
 function renderAutomationConfig(modal, d) {
     const value = text => `<span class="t-body">${escapeHtml(text)}</span>`;
-    const saved = d.internal_exists ? (d.internal_saved_at ? new Date(d.internal_saved_at * 1000).toLocaleString() : configText('savedTimeUnknown')) : configText('noBackup');
+    const saved = d.internal_exists ? (d.internal_saved_at ? new Date(d.internal_saved_at * 1000).toLocaleString() : configText('savedTimeUnknown')) : '—';
     const backup = !d.internal_exists ? configText('noBackup') : !d.internal_valid ? configText('backupUnreadable') :
         !d.comparison_known ? configText('comparisonUnknown') : configText(d.backup_matches ? 'backupCurrent' : 'backupBehind');
-    const icons = {backup: 'ri-save-line', restore_internal: 'ri-download-line', check: 'ri-refresh-line', disable: 'ri-stop-circle-line', enable: 'ri-play-line'};
-    const button = (operation, label, disabled = false) => `<button type="button" class="btn sm" data-config-operation="${operation}"${disabled || (maintenanceLocked && !readOnlyConfigOperations.has(operation)) ? ' disabled' : ''}>${icons[operation] ? `<svg class="i" aria-hidden="true"><use href="#${icons[operation]}"/></svg>` : ''}${configText(label)}</button>`;
+    const icons = {backup: 'ri-save-line', restore_internal: 'ri-download-line', use_sd: 'ri-hard-drive-line',
+        save_to_sd: 'ri-upload-line', check: 'ri-refresh-line', dependencies: 'ri-search-line',
+        disable: 'ri-stop-circle-line', enable: 'ri-play-line'};
+    const button = (operation, label, disabled = false) => `<button type="button" class="btn sm" data-config-operation="${operation}" aria-describedby="config-note-${operation}"${disabled || (maintenanceLocked && !readOnlyConfigOperations.has(operation)) ? ' disabled' : ''}><svg class="i" aria-hidden="true"><use href="#${icons[operation]}"/></svg>${configText(label)}</button>`;
     const operationRow = (title, note, operation, label, disabled = false) =>
-        `<div class="config-operation"><div><h3>${configText(title)}</h3><p class="t-note">${configText(note)}</p></div>${button(operation, label, disabled)}</div>`;
+        `<div class="config-operation"><h3>${configText(title)}</h3><p class="t-note" id="config-note-${operation}">${configText(note)}</p>${button(operation, label, disabled)}</div>`;
     modal.querySelector('#automation-config-body').innerHTML =
-        `<p class="t-body config-intro">${configText(!d.loaded ? 'notLoaded' : d.source === 'sd' ? 'sdExplanation' : 'internalExplanation')}</p>` +
+        `<p class="t-note config-intro">${configText(!d.loaded ? 'notLoaded' : d.source === 'sd' ? 'sdExplanation' : 'internalExplanation')}</p>` +
         (!d.loaded && d.load_error ? failureNote({token: d.load_error, write: false}) : '') +
         grp(row(configText(d.loaded ? 'currentSource' : 'storageSource'), value(configText(d.source === 'sd' ? 'sd' : 'internal'))) +
             row(configText('card'), value(configText(d.sd_available ? 'cardAvailable' : 'cardUnavailable'))) +
@@ -246,10 +249,10 @@ function renderAutomationConfig(modal, d) {
         (d.source === 'sd' ? grp(
             operationRow('saveCurrent', 'saveCurrentNote', 'backup', 'saveBackup', !d.loaded || d.uncertain) +
             operationRow('restoreSaved', 'restoreSavedNote', 'restore_internal', 'restoreBackup', !d.internal_valid)) +
-            `<div class="config-scope t-note"><h4>${configText('copyContents')}</h4><p>${configText('included')}</p><p>${configText('backupManual')}</p></div>` :
+            `<div class="config-scope t-note"><strong>${configText('copyContents')}</strong> ${configText('included')} ${configText('backupManual')}</div>` :
             `<p class="t-note config-source-note">${configText(d.sd_available ? 'chooseCard' : 'insertCard')}</p>` + grp(
-                operationRow('useSd', 'useSdNote', 'use_sd', 'useSd', !d.sd_available) +
-                operationRow('saveToSd', 'saveToSdNote', 'save_to_sd', 'saveToSd', !d.sd_available || !d.loaded || d.uncertain))) +
+                operationRow('sd', 'useSdNote', 'use_sd', 'useSd', !d.sd_available) +
+                operationRow('saveCurrent', 'saveToSdNote', 'save_to_sd', 'saveToSd', !d.sd_available || !d.loaded || d.uncertain))) +
         (d.sd_available===false ? `<p class="t-note config-source-note" role="status">${configText('resourcesUnavailable')}</p>` : '') +
         `</section><section class="config-section"><h3 class="gt">${configText('operationsGroup')}</h3>` + grp(
             operationRow('cardStatus', 'checkCardNote', 'check', 'checkCard') +
@@ -7489,7 +7492,7 @@ async function refreshQuickActions(initial = false) {
                              aria-disabled="${rule.runtime_active === false}"
                              onclick="${cardOnClick}" 
                              title="${escapeHtml(cleanName)}">
-                            <div class="quick-action-head">${ruleBadge(rule)}<div class="quick-action-name">${escapeHtml(cleanName)}</div>${rule.ssh_commands?.length ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify(rule.ssh_commands))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : ''}</div>
+                            <div class="quick-action-head">${ruleIcon(rule)}<div class="quick-action-name">${escapeHtml(cleanName)}</div>${rule.ssh_commands?.length ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify(rule.ssh_commands))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : ''}</div>
                             <div class="quick-action-foot"><small>${runtimeText(!enabled ? 'disabled' : rule.manual_trigger ? 'manual' : 'automatic')}${rule.reference_unresolved ? ' · ' + runtimeText('referenceUnresolved') : ''}</small></div>
                             <p class="t-note" data-rule-start-status="${escapeHtml(rule.id)}" aria-live="polite" style="margin:12px 0;line-height:1.5" ${rule.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(rule.automatic_start))}</p>
                             <div class="acts quick-action-controls" onclick="event.stopPropagation()">
@@ -7503,7 +7506,7 @@ async function refreshQuickActions(initial = false) {
                     `);
                 }
                 container.innerHTML = cardsHtml.join('');
-                loadRuleBadges(container);
+                loadRuleIcons(container);
                 renderServiceLamps();
                 const states = refreshServiceStates();
                 startServiceStatusRefresh();
@@ -7877,13 +7880,6 @@ async function triggerQuickAction(ruleId) {
             return;
         }
 
-        // 更新图标显示加载状态
-        const iconEl = card.querySelector('.quick-action-icon');
-        const originalIcon = iconEl?.innerHTML;
-        if (iconEl) {
-            iconEl.innerHTML = '<span class="spinner-small"><svg class="i"><use href="#ri-refresh-line"/></svg></span>';
-        }
-        
         const result = await api.call('automation.rules.trigger', {id:ruleId,active_version:configurationVersion('quick-rules')}, 'POST');
         
         if (!card.isConnected || document.getElementById(card.id) !== card) return;
@@ -7895,10 +7891,6 @@ async function triggerQuickAction(ruleId) {
             setTimeout(() => refreshQuickActions(), 2500);
         } else {
             reportFailure({ op: 'quick.start', params: { name }, result, endpoint: 'automation.rules.trigger' });
-            // 恢复原始图标
-            if (iconEl && originalIcon) {
-                iconEl.innerHTML = originalIcon;
-            }
         }
         
     } catch (e) {
@@ -8250,13 +8242,13 @@ function generateLedModalContent(device, type) {
         const body = grp(
             row(t('common.type'), typeSeg) +
             `<div class="rows" id="modal-tab-image">${
-                row(t('automationPage.imagePath'), inp('modal-image-path', 200, '/sdcard/images/...', 'sm mono', 'value="/sdcard/images/"') + `<button class="btn sm" onclick="browseImages()">${t('ledPage.browse')}</button>`) +
+                row(t('automationPage.imagePath'), inp('modal-image-path', 200, '/sdcard/images/...', 'sm mono', 'value="/sdcard/images/"') + `<button class="btn sm" onclick="openFilePickerFor('modal-image-path', '/sdcard/images', this)">${t('ledPage.browse')}</button>`) +
                 row(t('ledPage.centerDisplay'), swc('modal-image-center', true))}</div>` +
             `<div class="rows" id="modal-tab-qr" style="display:none">${
                 row(t('ledPage.contentGroup'), `<input type="text" class="field" id="modal-qr-text" placeholder="${t('ledPage.enterTextOrUrl')}" aria-label="${t('ledPage.enterTextOrUrl')}" style="width:260px">`) +
                 row(t('ledPage.errorCorrection'), `<select class="field" id="modal-qr-ecc" style="width:130px"><option value="L">L · 7%</option><option value="M" selected>M · 15%</option><option value="Q">Q · 25%</option><option value="H">H · 30%</option></select>`) +
                 row(t('ledPage.foregroundColor'), swatch('modal-qr-fg', '#ffffff')) +
-                row(t('ledPage.backgroundImage'), `<input class="field sm" id="modal-qr-bg-image" placeholder="${t('ledPage.noBackgroundImage')}" aria-label="${t('ledPage.noBackgroundImage')}" readonly style="width:150px;cursor:pointer" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images')"><span class="btn-group sm"><button class="btn sm" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images')">${t('ledPage.browse')}</button><button class="btn icon sm" onclick="document.getElementById('modal-qr-bg-image').value=''" title="${t('ledPage.clear')}" aria-label="${t('ledPage.clear')}"><svg class="i"><use href="#ri-close-line"/></svg></button></span>`)}</div>`);
+                row(t('ledPage.backgroundImage'), `<input class="field sm" id="modal-qr-bg-image" placeholder="${t('ledPage.noBackgroundImage')}" aria-label="${t('ledPage.noBackgroundImage')}" readonly style="width:150px;cursor:pointer" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images', this)"><span class="btn-group sm"><button class="btn sm" onclick="openFilePickerFor('modal-qr-bg-image', '/sdcard/images', this)">${t('ledPage.browse')}</button><button class="btn icon sm" onclick="document.getElementById('modal-qr-bg-image').value=''" title="${t('ledPage.clear')}" aria-label="${t('ledPage.clear')}"><svg class="i"><use href="#ri-close-line"/></svg></button></span>`)}</div>`);
         return [body, `<button class="btn lg primary" id="led-foot-image" onclick="displayImageFromModal()">${t('ledPage.displayImage')}</button><button class="btn lg primary hidden" id="led-foot-qr" onclick="generateQrCodeFromModal()">${t('ledPage.generateQrCode')}</button>`];
     }
     if (type === 'text') {
@@ -9046,21 +9038,21 @@ async function saveLedConfig(device) {
 //                     Matrix 专属功能
 // =========================================================================
 
-// 文件选择器状态
-let filePickerCurrentPath = '/sdcard/images';
-let filePickerSelectedFile = null;
-let filePickerCallback = null;
-
-// 通用文件选择器 - 为指定输入框打开文件选择器
-async function openFilePickerFor(inputId, startPath = '/sdcard/images') {
-    filePickerCurrentPath = startPath;
-    filePickerSelectedFile = null;
-    filePickerCallback = (path) => {
-        document.getElementById(inputId).value = path;
-    };
+// Keep the picker last in the modal stack for both pointer events and Escape.
+function openFilePicker(opener, onSelect, startPath = '/sdcard/images') {
+    const modal = document.getElementById('file-picker-modal');
+    modal._opener = opener;
+    modal._onSelect = onSelect;
+    router.navigation.onDispose(closeFilePicker);
     buildFilePicker();
-    document.getElementById('file-picker-modal').classList.remove('hidden');
-    await loadFilePickerDirectory(filePickerCurrentPath);
+    document.body.appendChild(modal);
+    modal.classList.remove('hidden');
+    modal.querySelector('.sf button').focus({preventScroll:true});
+    return loadFilePickerDirectory(startPath);
+}
+
+function openFilePickerFor(inputId, startPath, opener) {
+    return openFilePicker(opener, path => { document.getElementById(inputId).value = path; }, startPath);
 }
 
 // 文件选择器弹窗外观：面包屑 + 目录列表；单击文件即选中并关闭，单击目录进入
@@ -9071,29 +9063,8 @@ function buildFilePicker() {
         `<button class="btn lg" onclick="closeFilePicker()">${t('common.cancel')}</button>`);
 }
 
-// 浏览图像文件 - 打开文件选择器
-async function browseImages() {
-    filePickerCurrentPath = '/sdcard/images';
-    filePickerSelectedFile = null;
-    filePickerCallback = (path) => {
-        // 优先填充模态框中的路径，否则填充旧版元素
-        const modalInput = document.getElementById('modal-image-path');
-        const oldInput = document.getElementById('matrix-image-path');
-        if (modalInput) {
-            modalInput.value = path;
-        } else if (oldInput) {
-            oldInput.value = path;
-        }
-    };
-    buildFilePicker();
-    document.getElementById('file-picker-modal').classList.remove('hidden');
-    await loadFilePickerDirectory(filePickerCurrentPath);
-}
-
 // 加载文件选择器目录
 async function loadFilePickerDirectory(path) {
-    if (!document.getElementById('file-picker-list')) buildFilePicker();
-    filePickerCurrentPath = path;
     const parts = path.split('/').filter(Boolean);
     document.getElementById('file-picker-current-path').innerHTML = parts.map((seg, i) => {
         const upto = '/' + parts.slice(0, i + 1).join('/');
@@ -9144,7 +9115,7 @@ async function loadFilePickerDirectory(path) {
         listContainer.innerHTML = filtered.map(f => {
             const isDir = f.type === 'dir' || f.type === 'directory';
             const fullPath = path + (path.endsWith('/') ? '' : '/') + f.name;
-            return `<div class="tr" style="--cols:24px 1fr 90px;cursor:pointer" data-path="${escapeHtml(fullPath)}" data-directory="${isDir}" onclick="filePickerItemClick(this, this.dataset.path, this.dataset.directory === 'true')"><div style="display:flex;align-items:center"><svg class="i"><use href="#${isDir ? 'ri-folder-line' : 'ri-file-text-line'}"/></svg></div><div>${escapeHtml(f.name)}</div><div>${isDir ? '-' : formatFileSize(f.size)}</div></div>`;
+            return `<div class="tr" style="--cols:24px 1fr 90px;cursor:pointer" data-path="${escapeHtml(fullPath)}" data-directory="${isDir}" onclick="filePickerItemClick(this)"><div style="display:flex;align-items:center"><svg class="i"><use href="#${isDir ? 'ri-folder-line' : 'ri-file-text-line'}"/></svg></div><div>${escapeHtml(f.name)}</div><div>${isDir ? '-' : formatFileSize(f.size)}</div></div>`;
         }).join('');
     } catch (e) {
         listContainer.innerHTML = `<div class="tr table-message"><span class="state bad">${failureNote({ op: 'file.list', error: e, write: false })}</span></div>`;
@@ -9162,28 +9133,20 @@ async function createAndOpenDir(path) {
 }
 
 // 文件选择器项目单击
-function filePickerItemClick(element, path, isDir) {
-    if (isDir) {
-        loadFilePickerDirectory(path);
-    } else {
-        filePickerSelectedFile = path;
-        confirmFilePicker();
-    }
-}
-
-// 关闭文件选择器
-function closeFilePicker() {
-    document.getElementById('file-picker-modal').classList.add('hidden');
-    filePickerSelectedFile = null;
-    filePickerCallback = null;
-}
-
-// 确认文件选择
-function confirmFilePicker() {
-    if (filePickerSelectedFile && filePickerCallback) {
-        filePickerCallback(filePickerSelectedFile);
-    }
+function filePickerItemClick(element) {
+    const {path, directory} = element.dataset;
+    if (directory === 'true') return loadFilePickerDirectory(path);
+    const select = document.getElementById('file-picker-modal')._onSelect;
     closeFilePicker();
+    select(path);
+}
+
+function closeFilePicker() {
+    const modal = document.getElementById('file-picker-modal');
+    modal.classList.add('hidden');
+    modal._onSelect = null;
+    modal._opener?.focus({preventScroll:true});
+    modal._opener = null;
 }
 
 // 加载字体列表
@@ -13189,7 +13152,7 @@ async function loadCommandsPage() {
                     <div class="acts" style="align-items:center">
                         <div id="cmd-icon-preview" class="icon-image-preview"><span class="t-note">${t('automation.previewNone')}</span></div>
                         <input type="text" class="field mono" id="cmd-icon-path" placeholder="/sdcard/images/..." readonly style="flex:1">
-                        <button type="button" class="btn sm" onclick="browseCmdIconImage()">${t('common.browse')}</button>
+                        <button type="button" class="btn sm" onclick="browseCmdIconImage(this)">${t('common.browse')}</button>
                         <button type="button" class="btn sm icon reveal" onclick="clearCmdIconImage()" aria-label="${t('common.clear')}"><svg class="i"><use href="#ri-close-line"/></svg>${revealLbl(t('common.clear'))}</button>
                     </div>
                 </div>
@@ -13305,7 +13268,7 @@ async function loadHostSelector() {
         };
         container.innerHTML = groups.map(h => `<button type="button" class="host-card ${selectedHostId===h.id?'on':''}" aria-pressed="${selectedHostId===h.id}"
             onclick="${configurationHandler('selectHost',h.id)}" data-host-id="${escapeHtml(h.id)}">
-            <span class="sc-badge"><svg class="i"><use href="#ri-${h.id==='__orphan__'?'alert':'server'}-line"/></svg></span>
+            <span class="sc-icon" aria-hidden="true"><svg class="i"><use href="#ri-${h.id==='__orphan__'?'alert':'server'}-line"/></svg></span>
             <span class="sc-host"><strong>${escapeHtml(h.title)}</strong><small class="mono">${escapeHtml(h.detail)}</small></span>
             ${countBadge(h)}
         </button>`).join('');
@@ -13402,11 +13365,11 @@ function refreshCommandsList() {
         const iconValue = cmd.icon || 'ri-rocket-line';
         let iconHtml;
         if (iconValue.startsWith('/sdcard/')) {
-            iconHtml = `<img data-file-path="${escapeHtml(iconValue)}" alt="${escapeHtml(t('automation.iconLabel'))}" style="width:16px;height:16px;object-fit:contain">`;
-        } else if (iconValue.startsWith('ri-')) {
-            iconHtml = `<svg class="i"><use href="#${escapeHtml(iconValue)}"/></svg>`;
+            iconHtml = `<img data-file-path="${escapeHtml(iconValue)}" alt="">`;
+        } else if (iconValue.startsWith('ri-') || Object.hasOwn(_EMOJI_TO_RI, iconValue)) {
+            iconHtml = `<svg class="i"><use href="#${escapeHtml(getRuleIconRi(iconValue))}"/></svg>`;
         } else {
-            iconHtml = escapeHtml(iconValue);
+            iconHtml = `<span class="command-emoji">${escapeHtml(iconValue)}</span>`;
         }
         
         // Background run management remains separate from command execution.
@@ -13423,21 +13386,21 @@ function refreshCommandsList() {
         return `
         <div class="command-card ${cmd.enabled===false?'is-off':''} ${isOrphan ? 'orphan-command' : ''}" data-cmd-idx="${idx}" data-has-service="${cmd.serviceMode || false}">
             <div class="command-header">
+                <span class="sc-icon command-icon" aria-hidden="true">${iconHtml}</span>
                 <div class="command-heading">
-                    <span class="command-icon">${iconHtml}</span>
                     <div class="cmd-name" title="${escapeHtml(cmd.name)}">${escapeHtml(cmd.name)}</div>
                     ${tagsHtml ? `<span class="command-tags">${tagsHtml}</span>` : ''}
+                    <div class="command-sub">
+                        ${cmd.enabled===false ? `<span class="t-note">${shortcutText('off')}</span>` : ''}
+                        <div class="t-note" style="color:var(--warn)" data-command-image-note hidden>${escapeHtml(configText('imageUnavailable'))}</div>
+                        ${isOrphan ? `<div class="t-note" style="color:var(--warn)">${escapeHtml(cmd.originalHostId ? t('promptRepair.orphanHost', {id: cmd.originalHostId}) : configText('chooseHostToRun'))}</div>` : ''}
+                        ${cmd.desc ? `<div class="t-note">${escapeHtml(cmd.desc)}</div>` : ''}
+                    </div>
                 </div>
                 <div class="command-tools">
                     ${statusHtml}
                     <div class="act">${toolGroup}${runBtn}${mgmtGroupHtml}</div>
                 </div>
-            </div>
-            <div class="command-sub">
-                ${cmd.enabled===false ? `<span class="t-note">${shortcutText('off')}</span>` : ''}
-                <div class="t-note" style="color:var(--warn)" data-command-image-note hidden>${escapeHtml(configText('imageUnavailable'))}</div>
-                ${isOrphan ? `<div class="t-note" style="color:var(--warn)">${escapeHtml(cmd.originalHostId ? t('promptRepair.orphanHost', {id: cmd.originalHostId}) : configText('chooseHostToRun'))}</div>` : ''}
-                ${cmd.desc ? `<div class="t-note">${escapeHtml(cmd.desc)}</div>` : ''}
             </div>
             <div class="cmd-code-wrap" id="command-code-${idx}" aria-hidden="true" inert>
                 <div class="cmd-code-inner">
@@ -13711,16 +13674,12 @@ function switchCmdIconType(type) {
 /**
  * 浏览 SD 卡图像
  */
-async function browseCmdIconImage() {
-    filePickerCurrentPath = '/sdcard/images';
-    filePickerSelectedFile = null;
-    filePickerCallback = (path) => {
+function browseCmdIconImage(opener) {
+    return openFilePicker(opener, path => {
         document.getElementById('cmd-icon').value = path;
         document.getElementById('cmd-icon-path').value = path;
         updateCmdIconPreview(path);
-    };
-    document.getElementById('file-picker-modal').classList.remove('hidden');
-    await loadFilePickerDirectory(filePickerCurrentPath);
+    });
 }
 
 /**
@@ -17702,10 +17661,8 @@ window.saveLedConfig = saveLedConfig;
 window.loadFontList = loadFontList;
 // 文件选择器
 window.openFilePickerFor = openFilePickerFor;
-window.browseImages = browseImages;
 window.filePickerItemClick = filePickerItemClick;
 window.closeFilePicker = closeFilePicker;
-window.confirmFilePicker = confirmFilePicker;
 window.createAndOpenDir = createAndOpenDir;
 // 网络配置
 window.hideWifiScan = hideWifiScan;
@@ -19528,16 +19485,13 @@ function updateAutomationLock() {
     if (config && automationConfigStatus && config.dataset.busy !== 'true') renderAutomationConfig(config, automationConfigStatus);
 }
 
-function ruleBadge(rule) {
-    const icon = getRuleIconRi(rule.icon);
-    const tone = rule.enabled === false ? 'off' : /temp|fire|alert|fan/.test(icon) ? 'amber' :
-        /stop/.test(icon) ? 'slate' : /emoti|cpu|global/.test(icon) ? 'teal' : /play|check|light/.test(icon) ? 'green' : 'blue';
-    const image = rule.icon?.startsWith('/sdcard/');
-    return `<span class="sc-badge sc-${tone}" aria-hidden="true">${image ?
-        `<img data-rule-image="${escapeHtml(rule.icon)}" alt="">` :
-        `<svg class="i"><use href="#${escapeHtml(icon)}"/></svg>`}</span>`;
+function ruleIcon(rule) {
+    const icon = rule.icon?.startsWith('/sdcard/') ? `<img data-rule-image="${escapeHtml(rule.icon)}" alt="">` :
+        `<svg class="i"><use href="#${escapeHtml(getRuleIconRi(rule.icon))}"/></svg>`;
+    return `<span class="sc-icon${rule.enabled === false ? ' sc-off' : ''}" aria-hidden="true">${icon}</span>`;
 }
-function loadRuleBadges(container) {
+
+function loadRuleIcons(container) {
     container.querySelectorAll('[data-rule-image]').forEach(img => loadFileIcon(img, img.dataset.ruleImage, () => {
         img.parentElement.innerHTML = '<svg class="i"><use href="#ri-thunderstorms-line"/></svg>';
     }));
@@ -19556,7 +19510,7 @@ function renderRuleTile(rule, paused) {
     const name = escapeHtml(rule.name || rule.id);
     const status = !enabled ? shortcutText('off') : rule.show_on_dashboard ? shortcutText('dashboard') : shortcutText('background');
     return `<article class="sc-tile">
-        <div class="sc-top">${ruleBadge(rule)}
+        <div class="sc-top">${ruleIcon(rule)}
             <button type="button" class="sc-play" aria-label="${t('common.run')} ${name}" onclick="${handler('triggerRule')}" ${blocked ? 'disabled' : ''}><svg class="i"><use href="#ri-play-line"/></svg></button>
             <button type="button" role="switch" class="switch ${enabled ? 'on' : ''}" aria-checked="${enabled}" ${locked}
                 aria-label="${escapeHtml(t('automation.ruleSwitch',{name:rule.name || rule.id}))}" title="${t(enabled ? 'automation.disableRule' : 'automation.enableRule')}" onclick="${handler('toggleRule', !enabled)}"></button>
@@ -19598,10 +19552,11 @@ function closeExternalSources() {
 }
 
 async function setAutomationEnabled(button) {
-    if (button.disabled || maintenanceLocked) return;
+    if (button.matches(':disabled') || maintenanceLocked) return;
     const current = capturePageValidity();
     const endpoint = 'automation.config.enable';
-    button.disabled = true;
+    const controls = button.closest('fieldset');
+    controls.disabled = true;
     try {
         const result = await api.call(endpoint, {active_version: button.dataset.version, enabled: button.getAttribute('aria-checked') !== 'true'}, 'POST');
         if (!current()) return;
@@ -19614,6 +19569,7 @@ async function setAutomationEnabled(button) {
             await refreshConfigurationStatus().catch(error => reportFailure({error,write:false}));
             if (current()) await refreshAutomationStatus();
         }
+        controls.disabled = false;
     }
 }
 
@@ -19625,7 +19581,7 @@ async function loadAutomationPage() {
     const content = document.getElementById('page-content');
     content.innerHTML = `<div class="page page-automation">
         ${automationBar(false)}
-        <div class="card sc-engine"><div id="automation-status">${t('common.loading')}</div><span id="sc-count" class="t-note"></span><div id="automation-config-summary"></div></div>
+        <div class="card sc-engine"><fieldset id="automation-status">${t('common.loading')}</fieldset><span id="sc-count" class="t-note"></span><div id="automation-config-summary"></div></div>
         <div id="rules-list">${t('common.loading')}</div>
         <div class="modal hidden" id="sources-modal" role="dialog" aria-modal="true" aria-label="${escapeHtml(shortcutText('sources'))}">
         ${sheet(760, shortcutText('sources'),'<div id="sources-list"></div>',
@@ -19662,6 +19618,25 @@ async function loadAutomationPage() {
 }
 
 
+// The engine and configuration arrive independently. Keep the engine snapshot on this page.
+function renderAutomationStatus() {
+    const container = document.getElementById('automation-status');
+    const engine = container?._engine;
+    if (!engine) return;
+    const cfg = automationConfigStatus;
+    const enabled = !!cfg?.enabled && !cfg.paused;
+    // The engine stays running when the configuration disables rule triggers.
+    const [stateClass, stateKey] =
+        !cfg?.loaded || cfg.uncertain ? ['', 'common.unknown'] :
+        !enabled ? ['', 'shortcuts.disabled'] :
+        engine.state === 'running' ? ['ok', 'shortcuts.running'] :
+        engine.state === 'paused' ? ['warn', 'automationPage.statePaused'] :
+        ['', 'automationPage.stateStopped'];
+    container.innerHTML = `<span class="state ${stateClass}">${t(stateKey)}</span>
+        <button type="button" class="switch ${enabled?'on':''}" role="switch" aria-checked="${enabled}" aria-label="${shortcutText('engine')}"
+        data-version="${escapeHtml(cfg?.active_version || '')}" onclick="setAutomationEnabled(this)" ${maintenanceLocked || !cfg?.loaded || cfg.uncertain ? 'disabled' : ''}></button>`;
+}
+
 /**
  * 刷新自动化引擎状态
  */
@@ -19673,20 +19648,12 @@ async function refreshAutomationStatus() {
     try {
         const result = await api.call('automation.status', null, 'GET');
         if (!pageCurrent()) return;
-        if (result.code === 0 && result.data) {
-            const d = result.data;
-            const stateClass = d.state === 'running' ? 'ok' : d.state === 'paused' ? 'warn' : '';
-            const stateText = t(d.state === 'running' ? 'shortcuts.running' : d.state === 'paused' ? 'automationPage.statePaused' : 'automationPage.stateStopped');
-            const cfg = automationConfigStatus;
-            const enabled = !!cfg?.enabled && !cfg.paused;
-            container.innerHTML = `<span class="state ${stateClass}">${stateText}</span>
-                <button type="button" class="switch ${enabled?'on':''}" role="switch" aria-checked="${enabled}" aria-label="${shortcutText('engine')}"
-                data-version="${escapeHtml(cfg?.active_version || '')}" onclick="setAutomationEnabled(this)" ${maintenanceLocked || !cfg?.loaded || cfg.uncertain ? 'disabled' : ''}></button>`;
-        } else {
-            container.innerHTML = '<div class="t-note" style="grid-column:1/-1">' + failureNote({ op: 'engine.status', result, endpoint: 'automation.status' }) + '</div>';
-        }
+        if (result.code !== 0 || !result.data) throw new ApiOperationError(result, 'automation.status');
+        container._engine = result.data;
+        renderAutomationStatus();
     } catch (error) {
         if (!pageCurrent()) return;
+        delete container._engine;
         container.innerHTML = '<div class="t-note" style="grid-column:1/-1">' + failureNote({ op: 'engine.status', error, endpoint: 'automation.status' }) + '</div>';
     }
 }
@@ -19740,7 +19707,7 @@ async function refreshRules() {
             }
             
             container.innerHTML = '<div class="sc-grid">' + rules.map(r => renderRuleTile(r, result.data.paused)).join('') + '</div>';
-            loadRuleBadges(container);
+            loadRuleIcons(container);
             startAutomaticStartRefresh();
         } else {
             container.innerHTML = '<div class="empty"><p class="t-note" style="color:var(--bad)">' + failureNote({ op: 'rule.list', result, endpoint: 'automation.rules.list' }) + '</p></div>';
@@ -22311,7 +22278,7 @@ function showAddRuleModal(ruleData = null, duplicate = false) {
                 <div id="rule-icon-image-picker" class="icon-image-picker hidden" style="display:flex;gap:8px;align-items:center">
                     <div id="rule-icon-preview" class="icon-image-preview t-note" style="width:34px;height:34px;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:8px;background:var(--fill)"><span class="preview-placeholder">${t('automation.previewNone')}</span></div>
                     <input type="text" id="rule-icon-path" class="field" style="flex:1" readonly placeholder="${t('automation.selectImagePlaceholder')}" aria-label="${t('automation.selectImagePlaceholder')}">
-                    <button type="button" class="btn sm" onclick="browseRuleIconImage()"><svg class="i"><use href="#ri-folder-open-line"/></svg>${t('common.browse')}</button>
+                    <button type="button" class="btn sm" onclick="browseRuleIconImage(this)"><svg class="i"><use href="#ri-folder-open-line"/></svg>${t('common.browse')}</button>
                     <button type="button" class="btn icon sm" onclick="clearRuleIconImage()" aria-label="${t('common.clear')}" title="${t('common.clear')}"><svg class="i"><use href="#ri-close-line"/></svg></button>
                 </div>
             </div>`)}
@@ -22471,17 +22438,13 @@ function selectRuleIconFromInput() {
     }
 }
 
-async function browseRuleIconImage() {
-    filePickerCurrentPath = '/sdcard/images';
-    filePickerSelectedFile = null;
-    filePickerCallback = (path) => {
+function browseRuleIconImage(opener) {
+    return openFilePicker(opener, path => {
         document.getElementById('rule-icon').value = path;
         document.getElementById('rule-icon-path').value = path;
         updateRuleIconPreview(path);
         refreshRuleIconToggle();
-    };
-    document.getElementById('file-picker-modal').classList.remove('hidden');
-    await loadFilePickerDirectory(filePickerCurrentPath);
+    });
 }
 
 function updateRuleIconPreview(path) {

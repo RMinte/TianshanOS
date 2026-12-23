@@ -390,10 +390,11 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: unloaded configuration shows 
  },async({page,errors})=>{
   await page.evaluate(()=>loadAutomationPage());
   const wording=await page.evaluate(()=>({notLoaded:configText('notLoaded'),usingSd:configText('usingSd'),reason:t('failure.reasons.storage_unavailable.why')}));
+  assert.equal(await page.locator('#automation-status .state.ok').count(),0);
   assert((await page.locator('#automation-config-summary').innerText()).includes(wording.notLoaded));
   assert(!(await page.locator('#automation-config-summary').innerText()).includes(wording.usingSd));
   assert((await page.locator('#rules-list').innerText()).includes(wording.reason));
-  await page.getByRole('button',{name:lang==='zh-CN'?'配置与恢复':'Configuration and recovery',exact:true}).click();
+  await page.getByRole('button',{name:lang==='zh-CN'?'配置与恢复':'Settings and recovery',exact:true}).click();
   await page.waitForFunction(reason=>document.getElementById('automation-config-body')?.textContent.includes(reason),wording.reason);
   assert((await page.locator('#automation-config-body').innerText()).includes(wording.reason));
   assert.equal(await page.locator('[data-config-operation="backup"]').isEnabled(),false);
@@ -462,12 +463,21 @@ test('deletion rechecks a changed configuration before another confirmation',asy
 for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure and management sheet geometry`, async () => {
  const d=fixture();let noReferences=false;
  const respond=call=>noReferences&&call.endpoint==='automation/actions/delete'&&call.params.preview?{code:0,data:{...d.status(),impact:{rules:[],actions:[],commands:[],sources:[]}}}:call.endpoint==='ssh/hosts/list'?{code:0,data:{...d.status(),hosts:[{id:'layout-host',host:'192.0.2.4',username:'fixture',port:22}]}}:
-  call.endpoint==='ssh/commands/list'?{code:0,data:{...d.status(),commands:[{id:'long-command',host_id:'layout-host',name:'Qwen3.8-27B-NVFP4',command:'printf "<literal>" '+('long-command-argument '.repeat(45))+'\nprintf second-line',nohup:true,varName:'model',icon:'ri-rocket-line'}]}}:d.respond(call);
+  call.endpoint==='ssh/commands/list'?{code:0,data:{...d.status(),commands:[
+   {id:'long-command',host_id:'layout-host',name:'Qwen3.8-27B-NVFP4',command:'printf "<literal>" '+('long-command-argument '.repeat(45))+'\nprintf second-line',nohup:true,varName:'model',icon:'ri-rocket-line'},
+   {id:'simple',host_id:'layout-host',name:'Clear',command:'clear'},
+   {id:'described',host_id:'layout-host',name:'Load',command:'uptime',desc:'Read the number of running and queued requests and report whether the service is idle.'}
+  ]}}:d.respond(call);
  await kit.withPage(lang,respond,async({page,calls})=>{
   const out=path.resolve(__dirname,'../../output/playwright/approved-layouts');fs.mkdirSync(out,{recursive:true});
   for(const width of [1440,390]){
    await page.setViewportSize({width,height:1000});await page.evaluate(()=>loadCommandsPage());await page.locator('[data-host-id="layout-host"]').click();
-   const card=page.locator('.command-card');await card.locator('.command-toggle').waitFor();
+   const cards=page.locator('.command-card'),card=cards.first();
+   await card.locator('.command-toggle').waitFor();
+   const heights=()=>cards.evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().height));
+   const collapsed=await heights();
+   assert(await cards.last().locator('.command-sub').isVisible());
+   assert.equal(new Set(collapsed).size,1,'optional tags and descriptions share the same card height');
    const geometry=await card.evaluate(e=>{
     const r=s=>e.querySelector(s).getBoundingClientRect(),h=r('.command-header'),a=r('.act'),c=e.getBoundingClientRect();
     // The standalone run button and the bordered groups should line up at their outer edges.
@@ -487,17 +497,30 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');await page.screenshot({path:path.join(out,`commands-${lang}-${width}.png`)});
    await card.locator('.command-toggle').click();assert.equal(await card.locator('.command-toggle').getAttribute('aria-expanded'),'true');
    await page.waitForTimeout(300);
+   assert.deepEqual((await heights()).slice(1),collapsed.slice(1),'revealing one command leaves the other cards unchanged');
    const expanded=await card.evaluate(e=>{const a=e.getBoundingClientRect(),b=e.querySelector('.cmd-code-wrap').getBoundingClientRect(),s=getComputedStyle(e);return {expected:a.width-parseFloat(s.borderLeftWidth)-parseFloat(s.borderRightWidth)-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),actual:b.width,left:b.left-a.left,right:a.right-b.right};});
    assert(Math.abs(expanded.expected-expanded.actual)<1&&Math.abs(expanded.left-expanded.right)<1,'expanded command fills card width');
    assert.match(await card.locator('.cmd-code').innerText(),/\n.*second-line/);assert.equal(await card.locator('.cmd-code script').count(),0);
    await page.screenshot({path:path.join(out,`commands-expanded-${lang}-${width}.png`)});
    await card.locator('.command-toggle').click();assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');
+   const height=width===390?844:720;
+   await page.setViewportSize({width,height});
    await automation(page);await page.evaluate(()=>showAutomationConfig());await page.locator('.config-operation').first().waitFor();
    assert.equal(await page.locator('.config-operation').count(),5);
-   const operations=await page.locator('.config-operation').evaluateAll(es=>es.map(e=>{const b=e.querySelector('button').getBoundingClientRect(),d=e.querySelector('.t-note').getBoundingClientRect();return {gap:innerWidth<=600?b.top-d.bottom:b.left-d.right}}));
-   assert(operations.every(x=>x.gap>=11.9),'each operation is separated from its explanation');
-   const sheet=await page.locator('#automation-config-modal .sheet').boundingBox();assert(sheet.x>=0&&sheet.x+sheet.width<=width);
+   await page.locator('#automation-config-modal .sheet').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
+   const operations=await page.locator('.config-operation').evaluateAll(rows=>rows.map(row=>{
+    const b=row.querySelector('button').getBoundingClientRect(),title=row.querySelector('h3').getBoundingClientRect();
+    const note=row.querySelector('.t-note').getBoundingClientRect();
+    return {gap:b.left-title.right,noteClear:innerWidth<=600?note.top>=b.bottom:b.left-note.right>=12,height:b.height};
+   }));
+   assert(operations.every(x=>x.gap>=12 && x.noteClear && x.height>=32),'clear labels and full-size actions');
+   const sheet=await page.locator('#automation-config-modal .sheet').boundingBox();
+   assert(sheet.x>=0 && sheet.x+sheet.width<=width);
+   assert(sheet.y>=0 && sheet.y+sheet.height<=height,'sheet stays within the viewport');
+   assert(await page.locator('#automation-config-modal .sb').evaluate(e=>e.scrollHeight<=e.clientHeight && e.scrollWidth<=e.clientWidth),
+    'all five operations fit a 390×844 phone or a 720p desktop without scrolling');
    await page.screenshot({path:path.join(out,`backup-${lang}-${width}.png`)});await page.keyboard.press('Escape');await page.locator('#automation-config-modal').waitFor({state:'detached'});
+   await page.setViewportSize({width,height:1000});
    await page.evaluate(()=>deleteAction('act'));await page.locator('#configuration-delete-replacement').waitFor();
    const gaps=await page.locator('#configuration-delete-modal').evaluate(e=>{let r=s=>e.querySelector(s).getBoundingClientRect();return {impact:r('.delete-impact').top-r('.delete-method').bottom,note:r('.delete-service-note').top-r('.delete-impact').bottom,foot:r('.sf').top-r('.delete-service-note').bottom};});
    assert(gaps.impact>=23.9&&gaps.note>=19.9&&gaps.foot>=23.9,'delete mode, references, note and footer have independent spacing');
@@ -1293,6 +1316,30 @@ test('inline rules use typed flat steps, reload in order and trigger the display
     });
 });
 
+test('en-US: a 42-byte rule name can be copied and saved without renaming', async () => {
+    const {rules, respond, writes} = ruleBatchFixture();
+    const name = 'R'.repeat(42);
+    rules.B.name = name;
+    await kit.withPage('en-US', respond, async ({page}) => {
+        await automation(page);
+        await page.evaluate(() => duplicateRule('B'));
+        await page.locator('#add-rule-modal[data-loading="false"]').waitFor();
+        await page.evaluate(() => submitAddRule());
+        assert.equal(writes.length, 1);
+        assert.equal(writes[0].endpoint, 'automation/rules/add');
+        assert.equal(writes[0].params.name, name + ' copy');
+    });
+});
+
+test('en-US: the rule name field has an accessible name', async () => {
+    await kit.withPage('en-US', fixture().respond, async ({page}) => {
+        await automation(page);
+        await page.getByRole('button', {name:'New rule', exact:true}).click();
+        const field = page.getByRole('textbox', {name:'Rule name', exact:true});
+        assert.equal(await page.locator('#rule-name').and(field).count(), 1);
+    });
+});
+
 async function editInlineRule(actions, check, variables) {
     const d = fixture();
     let rule = {id:'lights',name:'Lights',enabled:true,manual_trigger:true,revision:1,actions};
@@ -1997,6 +2044,32 @@ test('SSH data sources watch an existing prefix without running a command or cop
     });
 });
 
+test('automation status requires both enabled configuration and a running engine', async () => {
+    const d = fixture();
+    let engine = 'running';
+    await kit.withPage('zh-CN', call => call.endpoint === 'automation/status'
+        ? {code:0, data:{state:engine}} : d.respond(call), async ({page}) => {
+        await automation(page);
+        const status = page.locator('#automation-status .state');
+        const toggle = page.locator('#automation-status .switch');
+        assert.equal(await status.innerText(), '自动化运行中');
+        await page.evaluate(() => showAutomationConfig());
+        await page.evaluate(() => automationConfigOperation('disable'));
+        assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+        assert.equal(await status.innerText(), '自动化已停用');
+        assert.equal(await page.locator('#automation-status .state.ok').count(), 0);
+
+        engine = 'paused';
+        await page.evaluate(() => automationConfigOperation('enable'));
+        assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+        assert.equal(await status.innerText(), '已暂停');
+        engine = 'running';
+        await page.evaluate(() => refreshAutomationStatus());
+        assert.equal(await status.innerText(), '自动化运行中');
+        assert.equal(await page.locator('#automation-status .state.ok').count(), 1);
+    });
+});
+
 test('legacy commands route, tabs, engine switch and root access stay coordinated',async()=>{
     const d=fixture();
     await kit.withPage('en-US',call=>call.endpoint==='auth/status'?{code:0,data:{valid:true}}:d.respond(call),async({page,calls})=>{
@@ -2019,7 +2092,8 @@ test('legacy commands route, tabs, engine switch and root access stay coordinate
         await page.click('#automation-status .switch');
         await page.waitForFunction(()=>document.querySelector('#automation-status .switch')?.getAttribute('aria-checked')==='false');
         assert.deepEqual(calls.filter(c=>c.endpoint==='automation/config/enable').map(c=>c.params),[{active_version:version(1),enabled:false}]);
-        assert.match(await page.innerText('#automation-status'),/running/i);
+        assert.equal(await page.innerText('#automation-status .state'),'Automation disabled');
+        assert.equal(await page.locator('#automation-status .state.ok').count(),0);
         await page.click('.auto-bar .seg button:last-of-type');
         await page.waitForSelector('.page-commands');
         assert.equal(await page.locator('#command-modal').count(),1);
@@ -2183,7 +2257,7 @@ for (const lang of ['zh-CN','en-US']) test(lang + ': command cards use reported 
         assert.equal(await page.locator('.sc-host-count.state.bad').count(), 1);
         assert.equal(await page.locator('.sc-host-count.state').count(), 1);
         assert.deepEqual(await page.locator('.command-tags .tag').allTextContents(),
-            zh ? ['匹配检测','变量前缀','后台 nohup'] : ['Output matching','Variable prefix','Background (nohup)']);
+            zh ? ['匹配检测','变量前缀','后台 nohup'] : ['Output matching','Output variables','Background (nohup)']);
         assert.equal(await page.locator('.command-tags svg').count(),0);
         const run = page.locator('.command-card .btn-exec').first();
         const runColumn = () => page.locator('.command-card .btn-exec').evaluateAll(buttons =>
