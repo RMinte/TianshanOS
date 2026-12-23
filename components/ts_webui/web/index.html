@@ -216,9 +216,10 @@
         function selectPack(id, opts) {
             opts = opts || {};
             var entry = findEntry(id);
+            var seq = ++loadSeq;
             if (!entry || entry.builtin) {
-                loadSeq++;
                 var done = function () {
+                    if (seq !== loadSeq) return;
                     applyPackCss('timberline', '', true);
                     notifyChanged();
                     if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
@@ -226,7 +227,6 @@
                 if (opts.animate !== false) withTransition(done); else done();
                 return Promise.resolve('timberline');
             }
-            var seq = ++loadSeq;
             return fetchPack(entry, !!opts.bust).then(function (css) {
                 if (seq !== loadSeq) return activePackId;
                 var prevCss = '';
@@ -236,6 +236,7 @@
                     return entry.id;
                 }
                 var done = function () {
+                    if (seq !== loadSeq) return;
                     applyPackCss(entry.id, css, true);
                     notifyChanged();
                     if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
