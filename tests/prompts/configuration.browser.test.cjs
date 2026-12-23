@@ -507,6 +507,7 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    await page.setViewportSize({width,height});
    await automation(page);await page.evaluate(()=>showAutomationConfig());await page.locator('.config-operation').first().waitFor();
    assert.equal(await page.locator('.config-operation').count(),5);
+   await page.locator('#automation-config-modal .sheet').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
    const operations=await page.locator('.config-operation').evaluateAll(rows=>rows.map(row=>{
     const b=row.querySelector('button').getBoundingClientRect(),title=row.querySelector('h3').getBoundingClientRect();
     const note=row.querySelector('.t-note').getBoundingClientRect();
