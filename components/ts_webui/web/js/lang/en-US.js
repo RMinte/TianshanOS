@@ -614,6 +614,11 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
     common: {
         switchLang: 'Switch Language',
         switchTheme: "Switch theme",
+        appearanceMode: 'Appearance',
+        modeLight: 'Light',
+        modeDark: 'Dark',
+        modeAuto: 'Auto',
+        themePalette: 'Theme',
         dayAgo: " day ago",
         params: 'Parameters',
         customTimezoneShort: 'Custom time zone',

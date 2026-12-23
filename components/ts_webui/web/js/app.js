@@ -941,6 +941,7 @@ function showLoginModal(options = {}) {
             overlay.classList.add('hidden');
         }
         window.closeLanguageMenu();
+        window.closeThemeMenu?.();
         clearAllToasts();
         updateAuthUI();
     }
@@ -1222,6 +1223,7 @@ const loginScreen = (() => {
         close(success) {
             effects.stop(success);
             window.closeLanguageMenu();
+            if (typeof window.closeThemeMenu === 'function') window.closeThemeMenu();
             form.reset();
             password.type = 'password';
             setError();
@@ -1703,7 +1705,7 @@ async function loadSystemPage() {
                                 <button id="agx-power-btn" type="button" class="btn sm icon reveal pw" onclick="toggleAgxPower()" aria-label="${escapeHtml(pwAriaLabel('system.agxPowerName', t('system.powerOff')))}">${pwHtml('agx', 'ri-cpu-line', t('system.powerOff'))}</button>
                                 <button id="lpmu-power-btn" type="button" class="btn sm icon reveal pw warn" onclick="toggleLpmuPower()" aria-label="${escapeHtml(pwAriaLabel('system.lpmuPowerName', t('system.lpmuUnknown')))}">${pwHtml('lpmu', 'ri-computer-line', t('system.lpmuUnknown'))}</button>
                             </span></span>
-                            ${api.isRoot() ? `<span class="btn-group sm"><button type="button" class="btn sm" onclick="showServiceRuns()"><svg class="i"><use href="#ri-server-line"/></svg>${serviceRunText('title')}</button><button type="button" class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button></span>` : `<button type="button" class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button>`}
+                            ${api.isRoot() ? `<span class="btn-group sm"><button type="button" class="btn sm icon reveal" onclick="showServiceRuns()" aria-label="${escapeHtml(serviceRunText('title'))}"><svg class="i" aria-hidden="true"><use href="#ri-server-line"/></svg>${revealLbl(serviceRunText('title'))}</button><button type="button" class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button></span>` : `<button type="button" class="btn sm" onclick="showWidgetManager()"><svg class="i"><use href="#ri-apps-line"/></svg>${t('system.widgetManager')}</button>`}
                         </div>
                     </div>
                     <div id="quick-actions-grid" class="qa-grid">
@@ -3068,7 +3070,7 @@ function measureFanPlotBox(fanId, container = null) {
     return { w: Math.max(200, Math.min(1400, w)), h: Math.max(120, Math.min(420, h)) };
 }
 
-function syncFanPlotSvgSizes(container = null) {
+function syncFanPlotSvgSizes(container = null, force = false) {
     if (typeof document === 'undefined') return;
     const root = container || document.getElementById('fans-grid');
     if (!root) return;
@@ -3082,13 +3084,49 @@ function syncFanPlotSvgSizes(container = null) {
         if (!box) return;
         const curW = Number(oldSvg.dataset.vbW || 0);
         const curH = Number(oldSvg.dataset.vbH || 0);
-        if (Math.abs(curW - box.w) < 2 && Math.abs(curH - box.h) < 2) return;
+        if (!force && Math.abs(curW - box.w) < 2 && Math.abs(curH - box.h) < 2) return;
         const nextHtml = renderFanThermalSvg(args.fan, args.hist, args.showPred, args.ttiHorizonOpts, args.isManualTemp, box);
         if (!nextHtml) return;
         const tpl = document.createElement('template');
         tpl.innerHTML = nextHtml;
         const nextSvg = tpl.content.querySelector('svg');
         if (nextSvg) oldSvg.replaceWith(nextSvg);
+    });
+}
+
+function getFanChartColors() {
+    const isDark = typeof document !== 'undefined' && document.documentElement.dataset.theme === 'dark';
+    const cs = (typeof document !== 'undefined' && typeof getComputedStyle === 'function')
+        ? getComputedStyle(document.documentElement)
+        : null;
+    const read = (name, fb) => {
+        const v = cs ? cs.getPropertyValue(name).trim() : '';
+        return v || fb;
+    };
+    return {
+        isDark,
+        grid: read('--chart-grid', isDark ? 'rgba(255,255,255,.18)' : 'rgba(15,28,48,.065)'),
+        axisLine: read('--chart-axis-line', isDark ? 'rgba(255,255,255,.36)' : 'rgba(15,28,48,.13)'),
+        stepArea: read('--chart-step-area', isDark ? 'rgba(255,255,255,.075)' : 'rgba(15,28,48,.055)'),
+        stepLine: read('--chart-step-line', isDark ? 'rgba(255,255,255,.32)' : 'rgba(15,28,48,.24)'),
+        label: read('--chart-label', isDark ? '#c4cbc8' : '#4b5560'),
+        label2: read('--chart-label-2', isDark ? '#d6dcd9' : '#3b444e'),
+        labelStrong: read('--chart-label-strong', isDark ? '#f2f4f3' : '#1d1d1f'),
+        halo: read('--chart-halo', isDark ? 'rgba(13,15,15,.92)' : 'rgba(246,248,252,.92)'),
+        dotStroke: read('--chart-dot-stroke', isDark ? '#111414' : '#fff'),
+        accent: read('--chart-accent', isDark ? '#4da3ff' : '#007aff'),
+        accentLabel: read('--chart-accent-label', isDark ? '#78beff' : '#0064d2'),
+        pred: read('--chart-pred', isDark ? '#ffad33' : '#ff9500'),
+        predLabel: read('--chart-pred-label', isDark ? '#ffba4d' : '#944b00'),
+        accentFillOp: isDark ? '0.24' : '0.16',
+        predTtiFillOp: isDark ? '0.18' : '0.095',
+        predSmartFillOp: isDark ? '0.18' : '0.105'
+    };
+}
+if (typeof window !== 'undefined') {
+    window.redrawFanPlots = () => syncFanPlotSvgSizes(null, true);
+    window.addEventListener('themeChanged', () => {
+        syncFanPlotSvgSizes(null, true);
     });
 }
 
@@ -3250,10 +3288,11 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
     const maxV = minV + stepV * 3;
     const mapY = v => yBot - ((v - minV) / (maxV - minV)) * (yBot - yTop);
 
+    const cc = getFanChartColors();
     const gridTicks = [maxV, minV + stepV * 2, minV + stepV, minV];
     const gridHtml = gridTicks.map(v => {
         const y = mapY(v).toFixed(1);
-        return `<line x1="${x0}" y1="${y}" x2="${xEnd}" y2="${y}" stroke="rgba(15,28,48,0.065)" stroke-width="1"/><text x="${x0 - 5}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end">${v.toFixed(0)}°</text>`;
+        return `<line x1="${x0}" y1="${y}" x2="${xEnd}" y2="${y}" stroke="${cc.grid}" stroke-width="1"/><text x="${x0 - 5}" y="${(Number(y) + 3.5).toFixed(1)}" text-anchor="end">${v.toFixed(0)}°</text>`;
     }).join('');
 
     const gid = `fan-g-${fan.id}`;
@@ -3267,19 +3306,19 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
         const firstX = pts[0].x.toFixed(1);
         const lastPt = pts[pts.length - 1];
         effAreaHtml += `<path d="${d} L${lastPt.x.toFixed(1)},${yBot} L${firstX},${yBot} Z" fill="url(#${gid}-a)"/>`;
-        effStrokeHtml += `<path d="${d}" fill="none" stroke="#007aff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+        effStrokeHtml += `<path d="${d}" fill="none" stroke="${cc.accent}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
         effLastPt = lastPt;
     }
     let effDotHtml = '';
     if (!isStale && effLastPt && (now - lastValid.ts) <= FAN_THERMAL_GAP_MS) {
         const effLabelY = effLastPt.y < 30 ? (effLastPt.y + 17) : (effLastPt.y - 10);
         const effLabelX = effLastPt.x - (hasFuture ? 6 : 4);
-        const effColor = isManualTemp ? '#944b00' : '#0064d2';
+        const effColor = isManualTemp ? cc.predLabel : cc.accentLabel;
         effDotHtml =
-            `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="6.5" fill="#007aff" fill-opacity="0.14"/>` +
-            `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="3.4" fill="#007aff" stroke="#fff" stroke-width="1.8"/>` +
+            `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="6.5" fill="${cc.accent}" fill-opacity="0.14"/>` +
+            `<circle cx="${effLastPt.x.toFixed(1)}" cy="${effLastPt.y.toFixed(1)}" r="3.4" fill="${cc.accent}" stroke="${cc.dotStroke}" stroke-width="1.8"/>` +
             (typeof curEff === 'number' && Number.isFinite(curEff)
-                ? `<text x="${effLabelX.toFixed(1)}" y="${effLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="${effColor}" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curEff.toFixed(1)}${CELSIUS_SUFFIX}</text>`
+                ? `<text x="${effLabelX.toFixed(1)}" y="${effLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="${effColor}" stroke="${cc.halo}" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curEff.toFixed(1)}${CELSIUS_SUFFIX}</text>`
                 : '');
     }
 
@@ -3306,8 +3345,8 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
         }
         const stepAreaD = `${stepLineD} L${stepPts[stepPts.length - 1].x.toFixed(1)},${yBot} L${stepPts[0].x.toFixed(1)},${yBot} Z`;
         ttiStepHtml =
-            `<path class="fan-tti-step-area" d="${stepAreaD}" fill="rgba(15,28,48,0.055)"/>` +
-            `<path class="fan-tti-step-line" d="${stepLineD}" fill="none" stroke="rgba(15,28,48,0.24)" stroke-width="1.2" stroke-linejoin="round"/>`;
+            `<path class="fan-tti-step-area" d="${stepAreaD}" fill="${cc.stepArea}"/>` +
+            `<path class="fan-tti-step-line" d="${stepLineD}" fill="none" stroke="${cc.stepLine}" stroke-width="1.2" stroke-linejoin="round"/>`;
 
         const futTempPts = ttiFuturePts.map(p => ({ x: mapFutX(p.dt), y: mapY(p.temp) }));
         const futD = monotoneSplinePath(futTempPts);
@@ -3318,14 +3357,14 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
         if (peakSeg && (maxStepDuty - minStepDuty) >= 3 && peakSeg.w >= 26) {
             const nearTempPt = futTempPts.reduce((best, p) => Math.abs(p.x - peakSeg.xMid) < Math.abs(best.x - peakSeg.xMid) ? p : best, futTempPts[0]);
             const lblY = (nearTempPt && Math.abs(nearTempPt.y - (peakSeg.y - 5)) < 14) ? (peakSeg.y + 12) : (peakSeg.y - 4.5);
-            ttiStepHtml += `<text x="${peakSeg.xMid.toFixed(1)}" y="${lblY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="10" font-weight="500" fill="#656d78" stroke="rgba(246,248,252,0.88)" stroke-width="2.8" paint-order="stroke" text-anchor="middle">${Math.round(peakSeg.duty)}%</text>`;
+            ttiStepHtml += `<text x="${peakSeg.xMid.toFixed(1)}" y="${lblY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="10" font-weight="500" fill="${cc.label}" stroke="${cc.halo}" stroke-width="2.8" paint-order="stroke" text-anchor="middle">${Math.round(peakSeg.duty)}%</text>`;
         }
         predHtml =
             `<path d="${futAreaD}" fill="url(#${gid}-tf)"/>` +
-            `<path class="fan-tti-pred-line" d="${futD}" fill="none" stroke="#ff9500" stroke-width="1.9" stroke-opacity="0.92" stroke-dasharray="4 3" stroke-linecap="round"/>` +
-            `<circle cx="${futLast.x.toFixed(1)}" cy="${futLast.y.toFixed(1)}" r="6.5" fill="#ff9500" fill-opacity="0.14"/>` +
-            `<circle cx="${futLast.x.toFixed(1)}" cy="${futLast.y.toFixed(1)}" r="3.2" fill="#ff9500" stroke="#fff" stroke-width="1.8"/>` +
-            `<text x="${(futLast.x - 4).toFixed(1)}" y="${futLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${futLastVal.toFixed(1)}${CELSIUS_SUFFIX}</text>`;
+            `<path class="fan-tti-pred-line" d="${futD}" fill="none" stroke="${cc.pred}" stroke-width="1.9" stroke-opacity="0.92" stroke-dasharray="4 3" stroke-linecap="round"/>` +
+            `<circle cx="${futLast.x.toFixed(1)}" cy="${futLast.y.toFixed(1)}" r="6.5" fill="${cc.pred}" fill-opacity="0.14"/>` +
+            `<circle cx="${futLast.x.toFixed(1)}" cy="${futLast.y.toFixed(1)}" r="3.2" fill="${cc.pred}" stroke="${cc.dotStroke}" stroke-width="1.8"/>` +
+            `<text x="${(futLast.x - 4).toFixed(1)}" y="${futLabelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="${cc.predLabel}" stroke="${cc.halo}" stroke-width="3.5" paint-order="stroke" text-anchor="end">${futLastVal.toFixed(1)}${CELSIUS_SUFFIX}</text>`;
     } else if (hasSmartPred && predSegs.length) {
         let predLastPt = null;
         let predFirstX = Infinity;
@@ -3339,20 +3378,20 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
             if (d) {
                 const areaD = `${d} L${lastPt.x.toFixed(1)},${yBot} L${firstPt.x.toFixed(1)},${yBot} Z`;
                 predHtml += `<path d="${areaD}" fill="url(#${gid}-pf)" clip-path="url(#${gid}-cr)"/>` +
-                    `<path d="${d}" fill="none" stroke="#ff9500" stroke-width="1.4" stroke-opacity="0.44" stroke-dasharray="3 3" stroke-linecap="round" clip-path="url(#${gid}-cl)"/>` +
-                    `<path d="${d}" fill="none" stroke="#ff9500" stroke-width="1.9" stroke-opacity="0.92" stroke-dasharray="4 3" stroke-linecap="round" clip-path="url(#${gid}-cr)"/>`;
+                    `<path d="${d}" fill="none" stroke="${cc.pred}" stroke-width="1.4" stroke-opacity="0.44" stroke-dasharray="3 3" stroke-linecap="round" clip-path="url(#${gid}-cl)"/>` +
+                    `<path d="${d}" fill="none" stroke="${cc.pred}" stroke-width="1.9" stroke-opacity="0.92" stroke-dasharray="4 3" stroke-linecap="round" clip-path="url(#${gid}-cr)"/>`;
             }
             predLastPt = lastPt;
         }
         if (effLastPt && predFirstPt && predFirstPt.x > xNow + 2) {
-            predHtml = `<line x1="${effLastPt.x.toFixed(1)}" y1="${effLastPt.y.toFixed(1)}" x2="${predFirstPt.x.toFixed(1)}" y2="${predFirstPt.y.toFixed(1)}" stroke="#ff9500" stroke-width="1.2" stroke-opacity="0.24" stroke-dasharray="2 3" stroke-linecap="round"/>` + predHtml;
+            predHtml = `<line x1="${effLastPt.x.toFixed(1)}" y1="${effLastPt.y.toFixed(1)}" x2="${predFirstPt.x.toFixed(1)}" y2="${predFirstPt.y.toFixed(1)}" stroke="${cc.pred}" stroke-width="1.2" stroke-opacity="0.24" stroke-dasharray="2 3" stroke-linecap="round"/>` + predHtml;
         }
         if (predLastPt) {
             const labelY = predLastPt.y < 30 ? (predLastPt.y + 17) : (predLastPt.y - 10);
             predHtml +=
-                `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="6.5" fill="#ff9500" fill-opacity="0.14"/>` +
-                `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="3.2" fill="#ff9500" stroke="#fff" stroke-width="1.8"/>` +
-                `<text x="${(predLastPt.x - 4).toFixed(1)}" y="${labelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="#944b00" stroke="rgba(246,248,252,0.92)" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curPred.toFixed(1)}${CELSIUS_SUFFIX}</text>`;
+                `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="6.5" fill="${cc.pred}" fill-opacity="0.14"/>` +
+                `<circle cx="${predLastPt.x.toFixed(1)}" cy="${predLastPt.y.toFixed(1)}" r="3.2" fill="${cc.pred}" stroke="${cc.dotStroke}" stroke-width="1.8"/>` +
+                `<text x="${(predLastPt.x - 4).toFixed(1)}" y="${labelY.toFixed(1)}" font-family="-apple-system,SF Mono,monospace" font-size="11" font-weight="600" fill="${cc.predLabel}" stroke="${cc.halo}" stroke-width="3.5" paint-order="stroke" text-anchor="end">${curPred.toFixed(1)}${CELSIUS_SUFFIX}</text>`;
         }
     }
 
@@ -3363,34 +3402,34 @@ function renderFanThermalSvg(fan, hist, showPred, ttiHorizonOpts = null, isManua
         const xMidFut = (xNow + xEnd) / 2;
         xAxisHtml =
             `<text x="${x0}" y="${xAxisY}" text-anchor="start">${isEnglish() ? "-60 s" : "-60s"}</text>` +
-            `<text x="${xNow.toFixed(1)}" y="${xAxisY}" text-anchor="middle" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
+            `<text x="${xNow.toFixed(1)}" y="${xAxisY}" text-anchor="middle" fill="${cc.labelStrong}" font-weight="600">${lblNow}</text>` +
             `<text x="${xMidFut.toFixed(1)}" y="${xAxisY}" text-anchor="middle">${fmtHorizonLabel(ttiHorizonMaxS / 2)}</text>` +
-            `<text x="${xEnd}" y="${xAxisY}" text-anchor="end" fill="#4f5761">${fmtHorizonLabel(ttiHorizonMaxS)}</text>`;
+            `<text x="${xEnd}" y="${xAxisY}" text-anchor="end" fill="${cc.label2}">${fmtHorizonLabel(ttiHorizonMaxS)}</text>`;
     } else {
         const xMid30 = mapHistX(now - 30000);
         xAxisHtml =
             `<text x="${x0}" y="${xAxisY}" text-anchor="start">${isEnglish() ? "-60 s" : "-60s"}</text>` +
             `<text x="${xMid30.toFixed(0)}" y="${xAxisY}" text-anchor="middle">${isEnglish() ? "-30 s" : "-30s"}</text>` +
-            `<text x="${xNow.toFixed(1)}" y="${xAxisY}" text-anchor="${hasSmartPred ? 'middle' : 'end'}" fill="#1d1d1f" font-weight="600">${lblNow}</text>` +
-            (hasSmartPred ? `<text x="${xEnd}" y="${xAxisY}" text-anchor="end" fill="#4f5761">${lblSmartPred}</text>` : '');
+            `<text x="${xNow.toFixed(1)}" y="${xAxisY}" text-anchor="${hasSmartPred ? 'middle' : 'end'}" fill="${cc.labelStrong}" font-weight="600">${lblNow}</text>` +
+            (hasSmartPred ? `<text x="${xEnd}" y="${xAxisY}" text-anchor="end" fill="${cc.label2}">${lblSmartPred}</text>` : '');
     }
 
     return `<div class="fan-plot" data-chart-kind="${useTtiChart ? 'tti' : (hasSmartPred ? 'smart' : 'measured')}"><svg viewBox="0 0 ${vbW} ${vbH}" data-vb-w="${vbW}" data-vb-h="${vbH}" role="img" aria-label="${escapeHtml(t('fanPage.tempSourceLabel'))}">` +
         `<defs>` +
-        `<linearGradient id="${gid}-a" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#007aff" stop-opacity="0.16"/><stop offset="100%" stop-color="#007aff" stop-opacity="0"/></linearGradient>` +
-        (useTtiChart ? `<linearGradient id="${gid}-tf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff9500" stop-opacity="0.095"/><stop offset="100%" stop-color="#ff9500" stop-opacity="0"/></linearGradient>` : '') +
-        (hasSmartPred ? `<linearGradient id="${gid}-pf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#ff9500" stop-opacity="0.105"/><stop offset="100%" stop-color="#ff9500" stop-opacity="0"/></linearGradient>` +
+        `<linearGradient id="${gid}-a" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${cc.accent}" stop-opacity="${cc.accentFillOp}"/><stop offset="100%" stop-color="${cc.accent}" stop-opacity="0"/></linearGradient>` +
+        (useTtiChart ? `<linearGradient id="${gid}-tf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${cc.pred}" stop-opacity="${cc.predTtiFillOp}"/><stop offset="100%" stop-color="${cc.pred}" stop-opacity="0"/></linearGradient>` : '') +
+        (hasSmartPred ? `<linearGradient id="${gid}-pf" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${cc.pred}" stop-opacity="${cc.predSmartFillOp}"/><stop offset="100%" stop-color="${cc.pred}" stop-opacity="0"/></linearGradient>` +
             `<clipPath id="${gid}-cl"><rect x="${x0}" y="0" width="${Math.max(0, xNow - x0).toFixed(1)}" height="${clipH}"/></clipPath>` +
             `<clipPath id="${gid}-cr"><rect x="${xNow.toFixed(1)}" y="0" width="${Math.max(0, xEnd - xNow + 12).toFixed(1)}" height="${clipH}"/></clipPath>` : '') +
         `</defs>` +
-        `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="#656d78">${gridHtml}</g>` +
-        (hasFuture ? `<line x1="${xNow.toFixed(1)}" y1="12" x2="${xNow.toFixed(1)}" y2="${yBot + 2}" stroke="rgba(15,28,48,0.13)" stroke-width="1" stroke-dasharray="2.5 2.5"/>` : '') +
+        `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="${cc.label}">${gridHtml}</g>` +
+        (hasFuture ? `<line x1="${xNow.toFixed(1)}" y1="12" x2="${xNow.toFixed(1)}" y2="${yBot + 2}" stroke="${cc.axisLine}" stroke-width="1" stroke-dasharray="2.5 2.5"/>` : '') +
         ttiStepHtml +
         effAreaHtml +
         predHtml +
         effStrokeHtml +
         effDotHtml +
-        `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="#656d78">${xAxisHtml}</g></svg></div>`;
+        `<g font-family="-apple-system,SF Mono,monospace" font-size="10.5" fill="${cc.label}">${xAxisHtml}</g></svg></div>`;
 }
 
 function patchFanCardInPlace(old, card) {
@@ -5375,16 +5414,15 @@ function drawCurvePreview() {
     const font = getComputedStyle(document.body).fontFamily || 'system-ui';
 
     // 网格（20 为一格）+ 坐标轴刻度数字：横轴温度 °C，纵轴转速 %
-    const isDark = document.documentElement.dataset.theme === 'dark';
-    const accent = isDark ? '#4da3ff' : '#007aff';
+    const cc = getFanChartColors();
+    const isDark = cc.isDark;
+    const accent = cc.accent;
     ctx.lineWidth = 1;
     ctx.font = '11px ' + font;
-    ctx.fillStyle = isDark ? '#c2c8c6' : '#5f6670';
+    ctx.fillStyle = cc.label;
     for (let v = 0; v <= 100; v += 20) {
         const x = Math.round(px(v)) + 0.5, y = Math.round(py(v)) + 0.5;
-        ctx.strokeStyle = isDark
-            ? (v === 0 ? 'rgba(255,255,255,.32)' : 'rgba(255,255,255,.16)')
-            : (v === 0 ? 'rgba(60,60,67,.32)' : 'rgba(60,60,67,.12)');
+        ctx.strokeStyle = v === 0 ? cc.axisLine : cc.grid;
         ctx.beginPath(); ctx.moveTo(x, pad.top); ctx.lineTo(x, pad.top + ph); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(pad.left, y); ctx.lineTo(pad.left + pw, y); ctx.stroke();
         ctx.textAlign = 'center';
@@ -5405,8 +5443,19 @@ function drawCurvePreview() {
     ctx.lineTo(pad.left, base);
     ctx.closePath();
     const grad = ctx.createLinearGradient(0, pad.top, 0, base);
-    grad.addColorStop(0, isDark ? 'rgba(59,158,255,.24)' : 'rgba(0,122,255,.18)');
-    grad.addColorStop(1, isDark ? 'rgba(59,158,255,0)' : 'rgba(0,122,255,0)');
+    const accentAlpha = (a) => {
+        const s = String(accent || '').trim();
+        const hex = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+        if (hex) {
+            const h = hex[1].length === 3 ? hex[1].split('').map(c => c + c).join('') : hex[1];
+            return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${a})`;
+        }
+        const rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+        if (rgb) return `rgba(${rgb[1]},${rgb[2]},${rgb[3]},${a})`;
+        return isDark ? `rgba(77,163,255,${a})` : `rgba(0,122,255,${a})`;
+    };
+    grad.addColorStop(0, accentAlpha(isDark ? 0.24 : 0.18));
+    grad.addColorStop(1, accentAlpha(0));
     ctx.fillStyle = grad;
     ctx.fill();
     ctx.beginPath();
@@ -5424,7 +5473,7 @@ function drawCurvePreview() {
     points.forEach(pt => {
         const x = px(pt.temp), y = py(pt.duty);
         ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = isDark ? '#111414' : '#fff'; ctx.fill();
+        ctx.fillStyle = cc.dotStroke; ctx.fill();
         ctx.lineWidth = 2; ctx.strokeStyle = accent; ctx.stroke();
         const label = `${pt.temp}°/${pt.duty}%`;
         ctx.font = '600 10.5px ' + font;
@@ -5432,7 +5481,7 @@ function drawCurvePreview() {
         const tries = [[x + 6 - tw, y - 20, 'right', x + 6], [x - tw / 2, y - 20, 'center', x], [x - 6, y - 20, 'left', x - 6], [x + 6 - tw, y + 8, 'right', x + 6], [x - tw / 2, y + 8, 'center', x]];
         let pick = tries.find(([lx, ly]) => lx >= pad.left - 2 && lx + tw <= right + 6 && ly >= 2 && ly + th <= H - 18 && !hit({ x: lx, y: ly, w: tw, h: th })) || tries[1];
         boxes.push({ x: pick[0], y: pick[1], w: tw, h: th });
-        ctx.fillStyle = isDark ? '#f2f4f3' : '#1d1d1f'; ctx.textAlign = pick[2];
+        ctx.fillStyle = cc.labelStrong; ctx.textAlign = pick[2];
         ctx.fillText(label, pick[3], pick[1] + 10);
     });
 }
@@ -6582,10 +6631,10 @@ function renderWidgetHtml(widget) {
     
     switch (type) {
         case 'ring':
-            contentHtml = `<div class="dw-ring"><svg width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="26" fill="none" stroke="rgba(0,0,0,.07)" stroke-width="6"/><circle id="dw-${id}-ring" cx="32" cy="32" r="26" fill="none" stroke="#007aff" stroke-width="6" stroke-linecap="round" stroke-dasharray="0 163.4" transform="rotate(-90 32 32)"/></svg><span class="dw-ring-value" id="${vid}">-</span></div>`;
+            contentHtml = `<div class="dw-ring"><svg width="64" height="64" viewBox="0 0 64 64"><circle cx="32" cy="32" r="26" fill="none" stroke="rgba(0,0,0,.07)" stroke-width="6"/><circle id="dw-${id}-ring" cx="32" cy="32" r="26" fill="none" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" stroke-dasharray="0 163.4" transform="rotate(-90 32 32)"/></svg><span class="dw-ring-value" id="${vid}">-</span></div>`;
             break;
         case 'gauge':
-            contentHtml = `<div class="dw-ring dw-gauge"><svg width="72" height="44" viewBox="0 0 72 44"><path d="M8 38A28 28 0 0 1 64 38" fill="none" stroke="rgba(0,0,0,.07)" stroke-width="6" stroke-linecap="round"/><path id="dw-${id}-gauge" d="M8 38A28 28 0 0 1 64 38" fill="none" stroke="#007aff" stroke-width="6" stroke-linecap="round" stroke-dasharray="0 87.96"/></svg><span class="dw-ring-value" id="${vid}">-</span></div>`;
+            contentHtml = `<div class="dw-ring dw-gauge"><svg width="72" height="44" viewBox="0 0 72 44"><path d="M8 38A28 28 0 0 1 64 38" fill="none" stroke="rgba(0,0,0,.07)" stroke-width="6" stroke-linecap="round"/><path id="dw-${id}-gauge" d="M8 38A28 28 0 0 1 64 38" fill="none" stroke="var(--accent)" stroke-width="6" stroke-linecap="round" stroke-dasharray="0 87.96"/></svg><span class="dw-ring-value" id="${vid}">-</span></div>`;
             break;
         case 'temp':
             contentHtml = big(`<span class="t-big" id="${vid}">-</span><span class="t-unit">°C</span>`);
@@ -23753,6 +23802,7 @@ window.triggerQuickAction = triggerQuickAction;
         if (e && e.target && e.target.id === 'lg-select-menu') return;
         document.documentElement.classList.toggle('is-scrolled', window.scrollY > 24);
         if (typeof window.closeLanguageMenu === 'function') window.closeLanguageMenu();
+        window.closeThemeMenu?.();
         if (openSelectCtx) closeSelectMenu(false);
         if (clearTarget) hideClearBtn();
     };
@@ -23866,6 +23916,13 @@ window.triggerQuickAction = triggerQuickAction;
             return;
         }
         if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === '.')) {
+            const themeMenu = document.getElementById('theme-menu');
+            if (themeMenu && !themeMenu.classList.contains('hidden') && !themeMenu.classList.contains('closing')) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                window.closeThemeMenu();
+                return;
+            }
             const langMenu = document.getElementById('lang-menu');
             if (langMenu && !langMenu.classList.contains('hidden') && !langMenu.classList.contains('closing')) {
                 e.preventDefault();

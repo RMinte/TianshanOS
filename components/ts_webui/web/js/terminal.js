@@ -1071,22 +1071,32 @@ class WebTerminal {
 
     getTheme() {
         const dark = document.documentElement.dataset.theme === 'dark';
-        if (!dark) return {
-            background: '#fafcfd', foreground: '#1d1d1f', cursor: '#1d1d1f',
-            cursorAccent: '#fafcfd', selectionBackground: 'rgba(0,122,255,0.18)',
-            black: '#1d1d1f', red: '#ad1b21', green: '#187030', yellow: '#944b00',
-            blue: '#0064d2', magenta: '#8231b5', cyan: '#0b6e78', white: '#5d6672',
-            brightBlack: '#7a838e', brightRed: '#c92027', brightGreen: '#1a7f37',
-            brightYellow: '#9a6700', brightBlue: '#0969da', brightMagenta: '#8957e5',
-            brightCyan: '#0e7490', brightWhite: '#4f5761'
+        const cs = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+        const read = (name, fb) => {
+            const v = cs ? cs.getPropertyValue(name).trim() : '';
+            return v || fb;
         };
-        const bg = '#0c0e0e';
+        if (!dark) {
+            const bg = read('--term-bg', '#fafcfd');
+            const fg = read('--ink', '#1d1d1f');
+            return {
+                background: bg, foreground: fg, cursor: fg,
+                cursorAccent: bg, selectionBackground: read('--accent-tint', 'rgba(0,122,255,0.18)'),
+                black: '#1d1d1f', red: '#ad1b21', green: '#187030', yellow: '#944b00',
+                blue: '#0064d2', magenta: '#8231b5', cyan: '#0b6e78', white: '#5d6672',
+                brightBlack: '#7a838e', brightRed: '#c92027', brightGreen: '#1a7f37',
+                brightYellow: '#9a6700', brightBlue: '#0969da', brightMagenta: '#8957e5',
+                brightCyan: '#0e7490', brightWhite: '#4f5761'
+            };
+        }
+        const bg = read('--term-bg', '#0c0e0e');
+        const fg = read('--ink', '#f2f4f3');
         return {
             background: bg,
-            foreground: '#f2f4f3',
-            cursor: '#f2f4f3',
+            foreground: fg,
+            cursor: fg,
             cursorAccent: bg,
-            selectionBackground: 'rgba(77,163,255,0.34)',
+            selectionBackground: read('--accent-tint', 'rgba(77,163,255,0.34)'),
             black: '#2d3131',
             red: '#f38ba8',
             green: '#8ee59a',
@@ -1102,7 +1112,7 @@ class WebTerminal {
             brightBlue: '#89b4fa',
             brightMagenta: '#f5c2e7',
             brightCyan: '#57c7c0',
-            brightWhite: '#f2f4f3'
+            brightWhite: fg
         };
     }
 

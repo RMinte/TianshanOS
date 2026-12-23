@@ -19,9 +19,10 @@ class Element {
 }
 function harness(language='zh-CN') {
     const listeners={}, elements=new Map(), timers=new Map();let now=0,id=0;
-    const doc={elements,documentElement:{},visibilityState:'visible',addEventListener(){},removeEventListener(){},
+    const doc={elements,visibilityState:'visible',addEventListener(){},removeEventListener(){},
         createElement:tag=>new Element(tag,doc),getElementById:id=>elements.get(id)||null,
         querySelectorAll:()=>[],querySelector:s=>s==='main'?doc.main:null};
+    doc.documentElement=new Element('html',doc);
     doc.body=new Element('body',doc);doc.head=new Element('head',doc);doc.main=new Element('main',doc);
     const el=(id,tag='div')=>{let n=elements.get(id);if(!n){n=doc.createElement(tag);n.id=id;doc.body.appendChild(n);}return n;};
     ['app','lang-name','lang-menu','ws-status','page-content'].forEach(id=>el(id));
@@ -40,7 +41,10 @@ function harness(language='zh-CN') {
         fetch:async()=>{throw new Error('Network must be explicitly mocked');}};
     context.window=context;const ctx=vm.createContext(context);
     const run=code=>vm.runInContext(code,ctx);
-    run(read('index.html').match(/<script>\s*([\s\S]*?)<\/script>/)[1]);
+    const html=read('index.html');
+    for(const tag of ['<script id="theme-init">','<script id="theme-pack-init">','<script>']) {
+        run(html.split(tag)[1].split('</script>')[0]);
+    }
     for(const l of ['zh-CN','en-US'])run(read(`js/lang/${l}.js`));
     const script=doc.head.children.at(-1);script.onload();
     const ready=async()=>{await ctx.languageReady;};
