@@ -124,7 +124,11 @@
         }
         function withTransition(fn) {
             if (document.startViewTransition && window.matchMedia && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-                try { document.startViewTransition(fn); return; } catch (e) {}
+                try { var transition = document.startViewTransition(fn); } catch (e) { return fn(); }
+                transition.ready.catch(function (error) {
+                    if (error.name !== 'AbortError') throw error;
+                });
+                return;
             }
             fn();
         }
@@ -227,7 +231,10 @@
                 if (seq !== loadSeq) return activePackId;
                 var prevCss = '';
                 try { prevCss = localStorage.getItem(CSS_KEY) || ''; } catch (e) {}
-                if (opts.silentIfSame && activePackId === entry.id && prevCss === css) return entry.id;
+                if (opts.silentIfSame && activePackId === entry.id && prevCss === css) {
+                    localStorage.setItem(VER_KEY, window.TS_ASSET_VERSION);
+                    return entry.id;
+                }
                 var done = function () {
                     applyPackCss(entry.id, css, true);
                     notifyChanged();
@@ -303,6 +310,7 @@
                 applyMode(e.newValue === 'light' || e.newValue === 'dark' ? e.newValue : null);
                 if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
             } else if (e.key === PACK_KEY || e.key === CSS_KEY) {
+                loadSeq++;
                 restoreSync();
                 notifyChanged();
                 if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
