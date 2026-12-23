@@ -1307,12 +1307,13 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .kv-grid.k2{grid-template-columns:minmax(0,1fr)}
 }
 
-/* Approved command list: unified 32px single-row header, inline status & grouped controls, refined disclosure chamber. */
-#commands-list{display:grid;gap:12px;min-width:0}
+/* Each card shares the summary height. Only its own command preview expands. */
+#commands-list{display:grid;grid-auto-rows:1fr auto;min-width:0}
 .page-commands>.sec-h:first-child>.sec-t{flex-shrink:0}
-.command-card{min-width:0;background:var(--panel);border:1px solid var(--panel-border);box-shadow:var(--panel-shadow);border-radius:var(--r-card);padding:16px 20px;display:flex;flex-direction:column;gap:0}
-.command-header{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:var(--h-sm);min-width:0}
-.command-heading{display:flex;align-items:center;gap:10px;min-width:0;flex:1;flex-wrap:wrap}
+.command-card{min-width:0;background:var(--panel);border:1px solid var(--panel-border);box-shadow:var(--panel-shadow);border-radius:var(--r-card);padding:16px 20px;display:grid;grid-row:span 2;grid-template-rows:subgrid}
+.command-card:not(:last-child){margin-bottom:12px}
+.command-header{display:flex;align-items:center;gap:10px;min-height:var(--h-md);min-width:0}
+.command-heading{display:flex;align-items:center;gap:2px 10px;min-width:0;flex:1;flex-wrap:wrap}
 .command-heading .cmd-name{font-size:14.5px;line-height:20px;font-weight:600;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .command-id{font-family:var(--mono);font-size:12px;line-height:18px;color:var(--ink-3);white-space:nowrap}
 .command-tags{display:inline-flex;align-items:center;flex-wrap:wrap;gap:5px}
@@ -1320,7 +1321,7 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .command-tools{display:flex;align-items:center;gap:10px;flex:none}
 .command-tools>.service-lamp{flex:none;white-space:nowrap;font-size:12px;line-height:18px;margin-right:2px}
 .command-tools .act{display:flex;align-items:center;gap:8px;flex:none}
-.command-sub{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding-left:38px;margin-top:6px;min-width:0}
+.command-sub{display:flex;flex-direction:column;flex-basis:100%;gap:2px;min-width:0}
 .command-sub .t-note{overflow-wrap:anywhere;line-height:18px}
 .command-sub:not(:has(>:not([hidden]))){display:none}
 .command-tools .command-toggle[aria-expanded=true]{background:var(--fill-2);color:var(--accent-text)}
@@ -1372,12 +1373,11 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 @media(max-width:600px){
 .page-commands>.sec-h:first-child{flex-direction:column;align-items:flex-start;gap:14px}
 .command-card{padding:14px 16px}
-.command-header{flex-wrap:wrap;gap:10px}
-.command-tools{width:100%;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.command-header{flex-wrap:wrap}
+.command-tools{width:100%;align-self:flex-end;justify-content:space-between;flex-wrap:wrap;gap:8px}
 .command-tools .act{margin-left:auto}
 .command-tools .btn-exec{width:var(--h-sm);padding-inline:0}
 .command-tools .btn-exec span{display:none}
-.command-sub{padding-left:0}
 .cmd-code-wrap{margin-left:0}
 .run-head{flex-wrap:wrap;gap:10px}
 .run-acts{width:100%;flex-wrap:wrap}

@@ -13384,21 +13384,21 @@ function refreshCommandsList() {
         return `
         <div class="command-card ${cmd.enabled===false?'is-off':''} ${isOrphan ? 'orphan-command' : ''}" data-cmd-idx="${idx}" data-has-service="${cmd.serviceMode || false}">
             <div class="command-header">
+                <span class="sc-icon command-icon" aria-hidden="true">${iconHtml}</span>
                 <div class="command-heading">
-                    <span class="sc-icon command-icon" aria-hidden="true">${iconHtml}</span>
                     <div class="cmd-name" title="${escapeHtml(cmd.name)}">${escapeHtml(cmd.name)}</div>
                     ${tagsHtml ? `<span class="command-tags">${tagsHtml}</span>` : ''}
+                    <div class="command-sub">
+                        ${cmd.enabled===false ? `<span class="t-note">${shortcutText('off')}</span>` : ''}
+                        <div class="t-note" style="color:var(--warn)" data-command-image-note hidden>${escapeHtml(configText('imageUnavailable'))}</div>
+                        ${isOrphan ? `<div class="t-note" style="color:var(--warn)">${escapeHtml(cmd.originalHostId ? t('promptRepair.orphanHost', {id: cmd.originalHostId}) : configText('chooseHostToRun'))}</div>` : ''}
+                        ${cmd.desc ? `<div class="t-note">${escapeHtml(cmd.desc)}</div>` : ''}
+                    </div>
                 </div>
                 <div class="command-tools">
                     ${statusHtml}
                     <div class="act">${toolGroup}${runBtn}${mgmtGroupHtml}</div>
                 </div>
-            </div>
-            <div class="command-sub">
-                ${cmd.enabled===false ? `<span class="t-note">${shortcutText('off')}</span>` : ''}
-                <div class="t-note" style="color:var(--warn)" data-command-image-note hidden>${escapeHtml(configText('imageUnavailable'))}</div>
-                ${isOrphan ? `<div class="t-note" style="color:var(--warn)">${escapeHtml(cmd.originalHostId ? t('promptRepair.orphanHost', {id: cmd.originalHostId}) : configText('chooseHostToRun'))}</div>` : ''}
-                ${cmd.desc ? `<div class="t-note">${escapeHtml(cmd.desc)}</div>` : ''}
             </div>
             <div class="cmd-code-wrap" id="command-code-${idx}" aria-hidden="true" inert>
                 <div class="cmd-code-inner">

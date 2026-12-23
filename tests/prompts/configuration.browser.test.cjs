@@ -463,12 +463,21 @@ test('deletion rechecks a changed configuration before another confirmation',asy
 for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure and management sheet geometry`, async () => {
  const d=fixture();let noReferences=false;
  const respond=call=>noReferences&&call.endpoint==='automation/actions/delete'&&call.params.preview?{code:0,data:{...d.status(),impact:{rules:[],actions:[],commands:[],sources:[]}}}:call.endpoint==='ssh/hosts/list'?{code:0,data:{...d.status(),hosts:[{id:'layout-host',host:'192.0.2.4',username:'fixture',port:22}]}}:
-  call.endpoint==='ssh/commands/list'?{code:0,data:{...d.status(),commands:[{id:'long-command',host_id:'layout-host',name:'Qwen3.8-27B-NVFP4',command:'printf "<literal>" '+('long-command-argument '.repeat(45))+'\nprintf second-line',nohup:true,varName:'model',icon:'ri-rocket-line'}]}}:d.respond(call);
+  call.endpoint==='ssh/commands/list'?{code:0,data:{...d.status(),commands:[
+   {id:'long-command',host_id:'layout-host',name:'Qwen3.8-27B-NVFP4',command:'printf "<literal>" '+('long-command-argument '.repeat(45))+'\nprintf second-line',nohup:true,varName:'model',icon:'ri-rocket-line'},
+   {id:'simple',host_id:'layout-host',name:'Clear',command:'clear'},
+   {id:'described',host_id:'layout-host',name:'Load',command:'uptime',desc:'Read the number of running and queued requests and report whether the service is idle.'}
+  ]}}:d.respond(call);
  await kit.withPage(lang,respond,async({page,calls})=>{
   const out=path.resolve(__dirname,'../../output/playwright/approved-layouts');fs.mkdirSync(out,{recursive:true});
   for(const width of [1440,390]){
    await page.setViewportSize({width,height:1000});await page.evaluate(()=>loadCommandsPage());await page.locator('[data-host-id="layout-host"]').click();
-   const card=page.locator('.command-card');await card.locator('.command-toggle').waitFor();
+   const cards=page.locator('.command-card'),card=cards.first();
+   await card.locator('.command-toggle').waitFor();
+   const heights=()=>cards.evaluateAll(rows=>rows.map(row=>row.getBoundingClientRect().height));
+   const collapsed=await heights();
+   assert(await cards.last().locator('.command-sub').isVisible());
+   assert.equal(new Set(collapsed).size,1,'optional tags and descriptions share the same card height');
    const geometry=await card.evaluate(e=>{
     const r=s=>e.querySelector(s).getBoundingClientRect(),h=r('.command-header'),a=r('.act'),c=e.getBoundingClientRect();
     // The standalone run button and the bordered groups should line up at their outer edges.
@@ -488,6 +497,7 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');await page.screenshot({path:path.join(out,`commands-${lang}-${width}.png`)});
    await card.locator('.command-toggle').click();assert.equal(await card.locator('.command-toggle').getAttribute('aria-expanded'),'true');
    await page.waitForTimeout(300);
+   assert.deepEqual((await heights()).slice(1),collapsed.slice(1),'revealing one command leaves the other cards unchanged');
    const expanded=await card.evaluate(e=>{const a=e.getBoundingClientRect(),b=e.querySelector('.cmd-code-wrap').getBoundingClientRect(),s=getComputedStyle(e);return {expected:a.width-parseFloat(s.borderLeftWidth)-parseFloat(s.borderRightWidth)-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),actual:b.width,left:b.left-a.left,right:a.right-b.right};});
    assert(Math.abs(expanded.expected-expanded.actual)<1&&Math.abs(expanded.left-expanded.right)<1,'expanded command fills card width');
    assert.match(await card.locator('.cmd-code').innerText(),/\n.*second-line/);assert.equal(await card.locator('.cmd-code script').count(),0);
