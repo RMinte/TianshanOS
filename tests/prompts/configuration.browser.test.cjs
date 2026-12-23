@@ -394,7 +394,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: unloaded configuration shows 
   assert((await page.locator('#automation-config-summary').innerText()).includes(wording.notLoaded));
   assert(!(await page.locator('#automation-config-summary').innerText()).includes(wording.usingSd));
   assert((await page.locator('#rules-list').innerText()).includes(wording.reason));
-  await page.getByRole('button',{name:lang==='zh-CN'?'配置与恢复':'Configuration and recovery',exact:true}).click();
+  await page.getByRole('button',{name:lang==='zh-CN'?'配置与恢复':'Settings and recovery',exact:true}).click();
   await page.waitForFunction(reason=>document.getElementById('automation-config-body')?.textContent.includes(reason),wording.reason);
   assert((await page.locator('#automation-config-body').innerText()).includes(wording.reason));
   assert.equal(await page.locator('[data-config-operation="backup"]').isEnabled(),false);
@@ -1315,6 +1315,30 @@ test('inline rules use typed flat steps, reload in order and trigger the display
     });
 });
 
+test('en-US: a 42-byte rule name can be copied and saved without renaming', async () => {
+    const {rules, respond, writes} = ruleBatchFixture();
+    const name = 'R'.repeat(42);
+    rules.B.name = name;
+    await kit.withPage('en-US', respond, async ({page}) => {
+        await automation(page);
+        await page.evaluate(() => duplicateRule('B'));
+        await page.locator('#add-rule-modal[data-loading="false"]').waitFor();
+        await page.evaluate(() => submitAddRule());
+        assert.equal(writes.length, 1);
+        assert.equal(writes[0].endpoint, 'automation/rules/add');
+        assert.equal(writes[0].params.name, name + ' copy');
+    });
+});
+
+test('en-US: the rule name field has an accessible name', async () => {
+    await kit.withPage('en-US', fixture().respond, async ({page}) => {
+        await automation(page);
+        await page.getByRole('button', {name:'New rule', exact:true}).click();
+        const field = page.getByRole('textbox', {name:'Rule name', exact:true});
+        assert.equal(await page.locator('#rule-name').and(field).count(), 1);
+    });
+});
+
 async function editInlineRule(actions, check, variables) {
     const d = fixture();
     let rule = {id:'lights',name:'Lights',enabled:true,manual_trigger:true,revision:1,actions};
@@ -2232,7 +2256,7 @@ for (const lang of ['zh-CN','en-US']) test(lang + ': command cards use reported 
         assert.equal(await page.locator('.sc-host-count.state.bad').count(), 1);
         assert.equal(await page.locator('.sc-host-count.state').count(), 1);
         assert.deepEqual(await page.locator('.command-tags .tag').allTextContents(),
-            zh ? ['匹配检测','变量前缀','后台 nohup'] : ['Output matching','Variable prefix','Background (nohup)']);
+            zh ? ['匹配检测','变量前缀','后台 nohup'] : ['Output matching','Output variables','Background (nohup)']);
         assert.equal(await page.locator('.command-tags svg').count(),0);
         const run = page.locator('.command-card .btn-exec').first();
         const runColumn = () => page.locator('.command-card .btn-exec').evaluateAll(buttons =>
