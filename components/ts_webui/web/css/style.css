@@ -222,7 +222,7 @@ footer.foot{flex:none;padding:20px 12px 24px;display:flex;flex-direction:column;
 .main{margin:calc(76px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) 0 max(16px,env(safe-area-inset-left,0px))}
 }
 @media (max-width:719px){
-.header{position:static;top:auto;left:auto;right:auto;margin:calc(12px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 0 max(12px,env(safe-area-inset-left,0px));height:40px;display:flex;align-items:center;justify-content:space-between;gap:12px;pointer-events:auto}
+.header{position:static;top:auto;left:auto;right:auto;margin:calc(12px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 0 max(12px,env(safe-area-inset-left,0px));height:40px;display:flex;align-items:center;justify-content:space-between;gap:8px;pointer-events:auto}
 .brand{height:40px;margin-left:2px}
 .brand .wm{display:none}
 html.is-scrolled .brand{opacity:1;transform:none;pointer-events:auto}
@@ -232,7 +232,7 @@ html.is-scrolled .brand{opacity:1;transform:none;pointer-events:auto}
 .user-menu #ws-status:not(.connected):not(:empty){padding:0 5px 0 7px}
 .user-menu #theme-toggle,.user-menu #lang-switch .btn.sm{width:28px;height:28px}
 .user-auth{margin-left:6px}
-.user-menu #login-btn{padding:0 12px}
+.user-menu #login-btn{padding:0 9px}
 .user-menu #login-btn.is-logout{min-width:30px;padding:0 6px}
 .nav{position:fixed;left:50%;bottom:calc(12px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:110;width:fit-content;max-width:calc(100vw - 20px);height:46px;padding:4px;gap:1px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;background:var(--nav-mobile-bg);-webkit-backdrop-filter:blur(20px) saturate(1.55) brightness(1.04);backdrop-filter:blur(20px) saturate(1.55) brightness(1.04);border:1px solid rgba(255,255,255,.88);box-shadow:var(--glass-spec),0 0 0 .5px rgba(15,28,48,.08),0 10px 30px rgba(15,28,48,.18),0 2px 6px rgba(15,28,48,.08)}
 html[data-theme="dark"] .nav{background:var(--nav-mobile-bg);border-color:rgba(255,255,255,.18);box-shadow:var(--glass-spec),0 0 0 .5px rgba(255,255,255,.08),0 12px 34px rgba(0,0,0,.58)}
@@ -434,7 +434,7 @@ code,pre,kbd,samp{font-family:var(--mono)}
 .btn:disabled{opacity:.42;box-shadow:none;transform:none}
 .btn.is-busy{pointer-events:none;opacity:.88}
 .btn.is-busy::after{content:"";width:12px;height:12px;border-radius:50%;border:2px solid currentColor;border-top-color:transparent;animation:spin .7s linear infinite}
-.btn-group{display:inline-flex;align-items:center;height:var(--h-md);border-radius:var(--r-ctl);background:var(--btn-bg);border:1px solid var(--btn-border);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.95),0 1px 3px rgba(15,28,48,.05);overflow:hidden}
+.btn-group{display:inline-flex;align-items:center;max-width:100%;min-width:0;height:var(--h-md);border-radius:var(--r-ctl);background:var(--btn-bg);border:1px solid var(--btn-border);box-shadow:inset 0 1.5px 0 rgba(255,255,255,.95),0 1px 3px rgba(15,28,48,.05);overflow:hidden}
 .btn-group.sm{height:var(--h-sm);border-radius:var(--r-ctl-sm)}
 /* 浮在壁纸上的页面顶部工具栏按钮与按钮组统一使用克制通透的石英玻璃，避免高饱和取色感 */
 .sec-h .btn:not(.primary):not(.quiet),.sec-h .btn-group,.ota-head .btn:not(.primary),.page-terminal>.acts .btn:not(.primary),.page-terminal>.acts .btn-group,.page-automation>.between .btn:not(.primary),.page-automation>.between .btn-group{background:var(--glass-btn-bg);-webkit-backdrop-filter:blur(12px) saturate(1.22);backdrop-filter:blur(12px) saturate(1.22);border-color:rgba(255,255,255,.84);box-shadow:var(--glass-spec),0 3px 12px rgba(20,40,68,.07),0 0 0 .5px rgba(15,28,48,.06)}
@@ -445,15 +445,19 @@ code,pre,kbd,samp{font-family:var(--mono)}
 .btn.icon.reveal{width:auto;min-width:var(--h-md);padding:0 11px;gap:0}
 .btn.icon.sm.reveal{width:auto;min-width:var(--h-sm);padding:0 8px;gap:0}
 .btn-group>.btn.icon.sm.reveal{width:auto;min-width:calc(var(--h-sm) - 2px);padding:0 7px}
+.btn-group>.btn.reveal>.btn-lbl{min-width:0}
+.btn-group>.btn.reveal>.btn-lbl>span{text-overflow:ellipsis}
 .btn.reveal>.btn-lbl{display:grid;grid-template-columns:0fr;opacity:0;margin-left:0;transition:grid-template-columns .24s var(--spring),opacity .16s ease,margin-left .24s var(--spring)}
 .btn.reveal>.btn-lbl>span{display:block;overflow:hidden;white-space:nowrap}
 @media (hover:hover) and (pointer:fine){
 .btn.icon.reveal:hover:not(:disabled),.btn.icon.reveal:focus-visible:not(:disabled){padding-inline:12px}
 .btn.icon.sm.reveal:hover:not(:disabled),.btn.icon.sm.reveal:focus-visible:not(:disabled),.btn-group>.btn.icon.sm.reveal:hover:not(:disabled),.btn-group>.btn.icon.sm.reveal:focus-visible:not(:disabled){padding-inline:10px}
+.btn-group>.btn.icon.sm.reveal:hover:not(:disabled),.btn-group>.btn.icon.sm.reveal:focus-visible:not(:disabled){flex:0 1 auto;overflow:hidden}
 .btn.reveal:hover:not(:disabled)>.btn-lbl,.btn.reveal:focus-visible:not(:disabled)>.btn-lbl{grid-template-columns:1fr;opacity:1;margin-left:5px}
 }
 @media not ((hover:hover) and (pointer:fine)){
 .btn.icon.sm.reveal:focus-visible:not(:disabled),.btn-group>.btn.icon.sm.reveal:focus-visible:not(:disabled){padding-inline:10px}
+.btn-group>.btn.icon.sm.reveal:focus-visible:not(:disabled){flex:0 1 auto;overflow:hidden}
 .btn.reveal:focus-visible:not(:disabled)>.btn-lbl{grid-template-columns:1fr;opacity:1;margin-left:5px}
 }
 /* P2-2：立体悬浮液态玻璃挂角胶囊（独立挂载于按钮右上角，不撑宽按钮本体） */
@@ -887,7 +891,7 @@ html[data-theme="dark"] .theme-pack-item.active{background:color-mix(in srgb,var
 .led-br{display:flex;align-items:center;gap:12px}
 .led-br>.i{color:var(--ink-3)}
 .led-br>.t-value{width:44px;text-align:right}
-.led-f{padding:10px 16px;display:flex;align-items:center;gap:8px}
+.led-f{padding:10px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px}
 
 /* ===== 页面：网络 ===== */
 .net-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
@@ -1762,7 +1766,7 @@ html[data-theme="dark"] .modal:has(~ .modal:not(.hidden):not([style*="display:no
 .rk-box{color:var(--ink);display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 15px;border-radius:var(--r-inner);background:var(--panel-2);border:1px solid var(--hair-strong);margin:10px 0}
 #rk-value{min-width:0;overflow-wrap:anywhere;font-family:var(--mono);font-size:14.5px;line-height:22px;letter-spacing:.04em;font-weight:600}
 #rk-value.masked{color:var(--ink-3);font-size:clamp(11px,3.25vw,14px);letter-spacing:0;white-space:nowrap}
-.rk-actions{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px;flex:none}
+.rk-actions{display:flex;align-items:center;gap:8px;flex:none}
 .ack-row{display:flex;align-items:flex-start;gap:10px;padding:11px 14px;border-radius:var(--r-inner);background:var(--fill);border:1px solid var(--hair);margin-top:12px;cursor:pointer;font-size:13px;line-height:19px;color:var(--ink)}
 .lg-slide.is-disabled{opacity:.42;pointer-events:none}
 .dl-dot-label.accent{color:var(--accent-text)}
@@ -1820,7 +1824,6 @@ html[data-theme="dark"] .page-security .switch.on.lock-on{background:var(--accen
  #dl-card-body>.acts>.btn{padding-inline:10px}
 }
 @media(max-width:540px){
- .rk-actions .btn{padding-inline:8px}
  #sec-https>summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px}
  #sec-https .sec-summary-right{display:contents}
  #sec-https .account-security-chevron{grid-area:1/2/3/3}

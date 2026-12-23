@@ -8162,7 +8162,6 @@ function generateLedDeviceCard(dev) {
                     ${icoBtn('ri-play-line', t('ledPage.moreEffects'), `openLedModal('${dev.name}', 'effect')`, 'led-quick-effect')}
                     ${matrixBtns}
                 </span>
-                <span style="flex:1"></span>
                 <button type="button" class="btn sm icon reveal" onclick="saveLedConfig('${dev.name}')" aria-label="${escapeHtml(t('led.saveConfig'))}"><svg class="i"><use href="#ri-save-line"/></svg>${revealLbl(t('led.saveConfig'))}</button>
             </div>
         </div>
@@ -13153,7 +13152,7 @@ async function loadCommandsPage() {
                     <span class="t-section">${t('sshPage.execResult')}</span>
                     <div class="acts wrap">
                         <button type="button" class="btn sm icon reveal" onclick="clearExecResult()" aria-label="${t('common.clear')}"><svg class="i"><use href="#ri-delete-bin-line"/></svg>${revealLbl(t('common.clear'))}</button>
-                        <button id="cancel-exec-btn" class="btn sm dg" onclick="cancelExecution()" style="display:none"><svg class="i" aria-hidden="true"><use href="#ri-close-circle-line"/></svg>${t('common.cancel')} (Esc)</button>
+                        <button id="cancel-exec-btn" class="btn sm dg" onclick="cancelExecution()" style="display:none"><svg class="i" aria-hidden="true"><use href="#ri-close-circle-line"/></svg><span>${t('sshPage.cancelEsc')}</span></button>
                         <!-- nohup 快捷操作按钮 -->
                         <div id="nohup-actions" class="acts wrap" style="display:none">
                             <span class="vsep"></span>
@@ -13556,8 +13555,7 @@ function showAddCommandModal() {
     if (advDetails) advDetails.open = false;
     
     // 重置图标选中状态
-    document.querySelectorAll('.icon-btn').forEach(btn => btn.classList.remove('selected'));
-    document.querySelector('.icon-btn')?.classList.add('selected');
+    selectCmdIcon('ri-rocket-line');
     
     document.getElementById('command-modal').classList.remove('hidden');
     bindConfigurationEditor(document.getElementById('command-modal'), 'commands');
@@ -13748,17 +13746,16 @@ function updateCmdIconPreview(path) {
  * 清除图标图片
  */
 function clearCmdIconImage() {
-    document.getElementById('cmd-icon').value = 'ri-rocket-line';
     document.getElementById('cmd-icon-path').value = '';
-    document.getElementById('cmd-icon-type').value = 'emoji';
     updateCmdIconPreview(null);
+    selectCmdIcon('ri-rocket-line');
     switchCmdIconType('emoji');
 }
 
 function selectCmdIcon(icon) {
     document.getElementById('cmd-icon').value = icon;
     document.getElementById('cmd-icon-type').value = 'emoji';
-    document.querySelectorAll('.icon-btn').forEach(btn => {
+    document.querySelectorAll('#command-modal .icon-btn').forEach(btn => {
         btn.classList.toggle('selected', btn.getAttribute('data-icon') === icon);
     });
 }
@@ -13926,7 +13923,7 @@ function editCommand(idx) {
     
     // 更新图标选中状态
     const currentIconVal = cmd.icon || 'ri-rocket-line';
-    document.querySelectorAll('.icon-btn').forEach(btn => {
+    document.querySelectorAll('#command-modal .icon-btn').forEach(btn => {
         btn.classList.toggle('selected', btn.getAttribute('data-icon') === currentIconVal);
     });
     
@@ -14021,6 +14018,12 @@ function pollExecResult(owner) {
         else owner.element.textContent+='\n'+t('promptRepair.sshQueryPaused')+'\n';
     },2000);
 }
+function setCancelExecBtn(visible, cancelling = false) {
+    const btn = document.getElementById('cancel-exec-btn');
+    btn.style.display = visible ? '' : 'none';
+    btn.disabled = cancelling;
+    if (visible) btn.innerHTML = `<svg class="i" aria-hidden="true"><use href="#ri-close-circle-line"/></svg><span>${escapeHtml(cancelling ? t('ui.cancelling') : t('sshPage.cancelEsc'))}</span>`;
+}
 function restoreExecResult() {
     let receipt;try {receipt=JSON.parse(sessionStorage.getItem(SSH_PENDING_RESULT));} catch (_) {return;}
     const element=document.getElementById('exec-result');
@@ -14028,7 +14031,7 @@ function restoreExecResult() {
     const owner=claimExecDisplay('ssh',element);rememberExecReceipt(owner,receipt);
     if (!owner.receipt) return;
     document.getElementById('exec-result-section').style.display='';
-    document.getElementById('cancel-exec-btn').style.display='';
+    setCancelExecBtn(true);
     owner.sessionId=receipt.session_id;currentExecSessionId=receipt.session_id;
     element.textContent=t('promptRepair.sshRecovering')+'\n';pollExecResult(owner);
 }
@@ -14089,7 +14092,7 @@ async function executeCommand(idx) {
     }
     const section = document.getElementById('exec-result-section'), output = document.getElementById('exec-result');
     const cancel = document.getElementById('cancel-exec-btn');
-    section.style.display='';cancel.style.display=cmd.nohup?'none':'';cancel.disabled=false;
+    section.style.display='';setCancelExecBtn(!cmd.nohup);
     document.getElementById('nohup-actions').style.display=cmd.nohup?'flex':'none';
     if (cmd.nohup) {
         try {await executeManagedService(cmd,output,host);}
@@ -14167,9 +14170,7 @@ async function cancelExecution() {
     
     const owner = execDisplayOwner;
     const sessionId = currentExecSessionId;
-    const cancelBtn = document.getElementById('cancel-exec-btn');
-    cancelBtn.disabled = true;
-    cancelBtn.textContent = typeof t === 'function' ? t('ui.cancelling') : '取消中...';
+    setCancelExecBtn(true, true);
     
     try {
         requireApiSuccess(await api.call('ssh.cancel', { session_id: sessionId }, 'POST'), 'ssh.cancel');
@@ -14178,8 +14179,7 @@ async function cancelExecution() {
     } catch (e) {
         if (!ownsExecDisplay(owner)) return;
         reportFailure({ op: 'ssh.cancel', error: e, endpoint: 'ssh.cancel', write: true });
-        cancelBtn.disabled = false;
-        cancelBtn.innerHTML = '<svg class="i"><use href="#ri-stop-line"/></svg> ' + (typeof t === 'function' ? t('sshPage.cancelEsc') : '取消 (Esc)');
+        setCancelExecBtn(true, false);
     }
 }
 
@@ -14858,8 +14858,8 @@ function recoveryDialog(host, response, identity) {
             <div class="t-note">${txt('disclaimer')}</div>
             <div class="rk-box"><span id="rk-value"></span>
                 <div class="rk-actions">
-                    <button class="btn sm hidden" id="rk-show">${secIcon('eye')}${txt('showKey')}</button>
-                    <button class="btn sm" id="rk-copy">${secIcon('file-copy')}${txt('copy')}</button>
+                    <button type="button" class="btn sm icon reveal hidden" id="rk-show" aria-label="${escapeHtml(txt('showKey'))}">${secIcon('eye')}${revealLbl(txt('showKey'))}</button>
+                    <button type="button" class="btn sm icon reveal" id="rk-copy" aria-label="${escapeHtml(txt('copy'))}">${secIcon('file-copy')}${revealLbl(txt('copy'))}</button>
                 </div>
             </div>
             <div class="acts wrap"><button class="btn sm" id="rk-dl">${secIcon('download')}${txt('download')}</button>
@@ -17326,6 +17326,7 @@ function updateTerminalLanguage() {
     const label = t('terminal.disconnect');
     disconnect.setAttribute('aria-label', label);
     disconnect.querySelector('.btn-lbl span').textContent = label;
+    content.querySelector('#terminal-clear').setAttribute('aria-label', t('terminal.clearScreen'));
     content.querySelector('.terminal-help span').innerHTML = t('terminal.terminalHintBrief');
     for (const input of content.querySelectorAll('#terminal-logs-modal [data-i18n-placeholder]')) {
         input.setAttribute('aria-label', t(input.dataset.i18nPlaceholder));
@@ -17348,7 +17349,7 @@ async function loadTerminalPage() {
             <div class="acts" style="gap:12px">
                 <span class="btn-group sm">
                     <button class="btn sm" onclick="window.showTerminalLogsModal();"><svg class="i"><use href="#ri-file-text-line"/></svg><span data-i18n="terminal.systemLogsButton"></span></button>
-                    <button type="button" class="btn sm icon reveal" onclick="terminalClear()" aria-label="${escapeHtml(t('terminal.clearScreen'))}"><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg><span class="btn-lbl"><span data-i18n="terminal.clearScreen"></span></span></button>
+                    <button type="button" class="btn sm icon reveal" id="terminal-clear" onclick="terminalClear()" aria-label="${escapeHtml(t('terminal.clearScreen'))}"><svg class="i" aria-hidden="true"><use href="#ri-delete-bin-line"/></svg><span class="btn-lbl"><span data-i18n="terminal.clearScreen"></span></span></button>
                 </span>
                 <button type="button" class="btn sm icon reveal dg" onclick="terminalDisconnect()" id="terminal-disconnect"><svg class="i"><use href="#ri-plug-line"/></svg>${revealLbl('')}</button>
             </div>

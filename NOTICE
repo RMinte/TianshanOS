@@ -48,7 +48,7 @@ governed by their own respective licenses:
   - `espressif/zlib`: zlib License
 - **`components/ch405labs_esp_libssh2`**: BSD-3-Clause (`libssh2/COPYING`)
 - **`components/linenoise`**: BSD-2-Clause (`components/linenoise/linenoise.c`)
-- **Solar Icons** (480 Design, embedded Broken-style SVG icon set in `components/ts_webui/web/index.html`): CC BY 4.0 (<https://creativecommons.org/licenses/by/4.0/>)
+- **Solar Icons** (480 Design, <https://www.figma.com/community/file/1166831539721848736>; embedded Broken-style SVG icon set in `components/ts_webui/web/index.html`, modified with rounded coordinates, CSS-inherited 1.5px stroke, and custom hardware composite glyphs): CC BY 4.0 (<https://creativecommons.org/licenses/by/4.0/>)
 
 ---
 
@@ -59,4 +59,4 @@ governed by their own respective licenses:
 1. **补充授权范围**：在 `LICENSE`（PolyForm Noncommercial License 1.0.0）授予的权限之外，RMinte 向合法拥有或运营正版 RMinte 硬件（含 RM-01）的任何个人或组织（含商业实体）授予非排他、不可转让、不可转授权的著作权与专利许可，允许其在商业或生产环境中阅读、审计、编译、验证、修改 TianshanOS（及其修改版本），并在该等正版 RMinte 硬件上运行，但仅限用于操作、维护、加固或审计该正版 RMinte 硬件。
 2. **限制与商业禁令**：本补充授权**不允许**在非 RMinte 硬件上使用、移植、捆绑、分发或集成 TianshanOS（或其任何衍生作品），也不允许将其作为任何商业产品或服务的一部分对外提供。在正版 RMinte 硬件范围之外的任何商业使用、分发或集成，均需另行获得 RMinte（<https://www.rminte.com>）的书面商业授权。
 3. **声明与终止**：在 `LICENSE` 允许的分发情形下，必须保留顶部的 `Required Notice:` 声明并随附或引用 `LICENSE` 与本 `NOTICE`。违反本声明或 `LICENSE` 任意条款时，本补充授权按 `LICENSE` 中 **Violations** 条款的相同规则终止。
-4. **第三方组件**：本仓库包含或拉取的第三方组件（包括 `dependencies.lock` 中的 ESP-IDF 及乐鑫组件、`components/ch405labs_esp_libssh2`、`components/linenoise`，以及 WebUI 内嵌的 Solar Icons（480 Design，CC BY 4.0）图标集）仍各自适用其原有许可证。
+4. **第三方组件**：本仓库包含或拉取的第三方组件（包括 `dependencies.lock` 中的 ESP-IDF 及乐鑫组件、`components/ch405labs_esp_libssh2`、`components/linenoise`，以及 WebUI 内嵌的 Solar Icons（480 Design，CC BY 4.0，源自 <https://www.figma.com/community/file/1166831539721848736>，经坐标精简、描边继承与部分硬件组合补绘）图标集）仍各自适用其原有许可证。

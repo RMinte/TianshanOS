@@ -491,7 +491,7 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    assert(geometry.within,'command action buttons stay within card bounds');
    assert.equal(geometry.buttons.length,6);
    assert.equal(new Set(geometry.buttons.map(x=>x.center)).size,1,'icons share the same vertical center');
-   const headingLines=await page.locator('.page-commands .seg .on').evaluate(e=>{const r=document.createRange();r.selectNodeContents(e);return r.getClientRects().length;});assert.equal(headingLines,1,'host heading remains on one line');
+   const headingLayout=await page.locator('.page-commands .seg .on').evaluate(e=>{const text=[...e.childNodes].find(n=>n.nodeType===3&&n.textContent.trim()),r=document.createRange();r.selectNodeContents(text);const rects=r.getClientRects(),icon=e.querySelector('svg').getBoundingClientRect();return {lines:rects.length,sameRow:icon.bottom>rects[0].top&&icon.top<rects[0].bottom};});assert.equal(headingLayout.lines,1,'host heading remains on one line');assert(headingLayout.sameRow,'host heading icon shares line with text');
    assert.equal(new Set(geometry.buttons.map(x=>x.y)).size,1,'action buttons share one horizontal row');
    assert.equal(new Set(geometry.buttons.map(x=>x.h)).size,1,'action buttons share uniform height');
    assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');await page.screenshot({path:path.join(out,`commands-${lang}-${width}.png`)});
