@@ -66,7 +66,7 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
                 return {parent:e.parentElement.tagName,hit:e.contains(document.elementFromPoint(r.x+8,r.y+8)),focus:e.contains(document.activeElement),icons:[...e.querySelectorAll('#icon-emoji-picker button')].map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y}))};
             });
             assert.equal(modal.parent,'BODY');assert(modal.hit,'title is above header');assert(modal.focus,'focus starts in modal');
-            assert.equal(new Set(modal.icons.map(e=>e.y)).size,2);assert.equal(new Set(modal.icons.map(e=>e.x)).size,6);
+            assert.equal(new Set(modal.icons.map(e=>e.y)).size,4);assert.equal(new Set(modal.icons.map(e=>e.x)).size,6);
             if(width===390||width===1440)await shot('command-'+width);
             await page.keyboard.press('Escape');await page.locator('#command-modal').waitFor({state:'hidden'});
             await page.locator('a[href="#/automation"]').click();await page.locator('#rules-list').waitFor();
