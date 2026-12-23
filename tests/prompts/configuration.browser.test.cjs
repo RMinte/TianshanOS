@@ -390,6 +390,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: unloaded configuration shows 
  },async({page,errors})=>{
   await page.evaluate(()=>loadAutomationPage());
   const wording=await page.evaluate(()=>({notLoaded:configText('notLoaded'),usingSd:configText('usingSd'),reason:t('failure.reasons.storage_unavailable.why')}));
+  assert.equal(await page.locator('#automation-status .state.ok').count(),0);
   assert((await page.locator('#automation-config-summary').innerText()).includes(wording.notLoaded));
   assert(!(await page.locator('#automation-config-summary').innerText()).includes(wording.usingSd));
   assert((await page.locator('#rules-list').innerText()).includes(wording.reason));
@@ -492,12 +493,23 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    assert.match(await card.locator('.cmd-code').innerText(),/\n.*second-line/);assert.equal(await card.locator('.cmd-code script').count(),0);
    await page.screenshot({path:path.join(out,`commands-expanded-${lang}-${width}.png`)});
    await card.locator('.command-toggle').click();assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');
+   const height=width===390?844:720;
+   await page.setViewportSize({width,height});
    await automation(page);await page.evaluate(()=>showAutomationConfig());await page.locator('.config-operation').first().waitFor();
    assert.equal(await page.locator('.config-operation').count(),5);
-   const operations=await page.locator('.config-operation').evaluateAll(es=>es.map(e=>{const b=e.querySelector('button').getBoundingClientRect(),d=e.querySelector('.t-note').getBoundingClientRect();return {gap:innerWidth<=600?b.top-d.bottom:b.left-d.right}}));
-   assert(operations.every(x=>x.gap>=11.9),'each operation is separated from its explanation');
-   const sheet=await page.locator('#automation-config-modal .sheet').boundingBox();assert(sheet.x>=0&&sheet.x+sheet.width<=width);
+   const operations=await page.locator('.config-operation').evaluateAll(rows=>rows.map(row=>{
+    const b=row.querySelector('button').getBoundingClientRect(),title=row.querySelector('h3').getBoundingClientRect();
+    const note=row.querySelector('.t-note').getBoundingClientRect();
+    return {gap:b.left-title.right,noteClear:innerWidth<=600?note.top>=b.bottom:b.left-note.right>=12,height:b.height};
+   }));
+   assert(operations.every(x=>x.gap>=12 && x.noteClear && x.height>=32),'clear labels and full-size actions');
+   const sheet=await page.locator('#automation-config-modal .sheet').boundingBox();
+   assert(sheet.x>=0 && sheet.x+sheet.width<=width);
+   assert(sheet.y>=0 && sheet.y+sheet.height<=height,'sheet stays within the viewport');
+   assert(await page.locator('#automation-config-modal .sb').evaluate(e=>e.scrollHeight<=e.clientHeight && e.scrollWidth<=e.clientWidth),
+    'all five operations fit a 390×844 phone or a 720p desktop without scrolling');
    await page.screenshot({path:path.join(out,`backup-${lang}-${width}.png`)});await page.keyboard.press('Escape');await page.locator('#automation-config-modal').waitFor({state:'detached'});
+   await page.setViewportSize({width,height:1000});
    await page.evaluate(()=>deleteAction('act'));await page.locator('#configuration-delete-replacement').waitFor();
    const gaps=await page.locator('#configuration-delete-modal').evaluate(e=>{let r=s=>e.querySelector(s).getBoundingClientRect();return {impact:r('.delete-impact').top-r('.delete-method').bottom,note:r('.delete-service-note').top-r('.delete-impact').bottom,foot:r('.sf').top-r('.delete-service-note').bottom};});
    assert(gaps.impact>=23.9&&gaps.note>=19.9&&gaps.foot>=23.9,'delete mode, references, note and footer have independent spacing');
@@ -1997,6 +2009,32 @@ test('SSH data sources watch an existing prefix without running a command or cop
     });
 });
 
+test('automation status requires both enabled configuration and a running engine', async () => {
+    const d = fixture();
+    let engine = 'running';
+    await kit.withPage('zh-CN', call => call.endpoint === 'automation/status'
+        ? {code:0, data:{state:engine}} : d.respond(call), async ({page}) => {
+        await automation(page);
+        const status = page.locator('#automation-status .state');
+        const toggle = page.locator('#automation-status .switch');
+        assert.equal(await status.innerText(), '自动化运行中');
+        await page.evaluate(() => showAutomationConfig());
+        await page.evaluate(() => automationConfigOperation('disable'));
+        assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+        assert.equal(await status.innerText(), '自动化已停用');
+        assert.equal(await page.locator('#automation-status .state.ok').count(), 0);
+
+        engine = 'paused';
+        await page.evaluate(() => automationConfigOperation('enable'));
+        assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+        assert.equal(await status.innerText(), '已暂停');
+        engine = 'running';
+        await page.evaluate(() => refreshAutomationStatus());
+        assert.equal(await status.innerText(), '自动化运行中');
+        assert.equal(await page.locator('#automation-status .state.ok').count(), 1);
+    });
+});
+
 test('legacy commands route, tabs, engine switch and root access stay coordinated',async()=>{
     const d=fixture();
     await kit.withPage('en-US',call=>call.endpoint==='auth/status'?{code:0,data:{valid:true}}:d.respond(call),async({page,calls})=>{
@@ -2019,7 +2057,8 @@ test('legacy commands route, tabs, engine switch and root access stay coordinate
         await page.click('#automation-status .switch');
         await page.waitForFunction(()=>document.querySelector('#automation-status .switch')?.getAttribute('aria-checked')==='false');
         assert.deepEqual(calls.filter(c=>c.endpoint==='automation/config/enable').map(c=>c.params),[{active_version:version(1),enabled:false}]);
-        assert.match(await page.innerText('#automation-status'),/running/i);
+        assert.equal(await page.innerText('#automation-status .state'),'Automation disabled');
+        assert.equal(await page.locator('#automation-status .state.ok').count(),0);
         await page.click('.auto-bar .seg button:last-of-type');
         await page.waitForSelector('.page-commands');
         assert.equal(await page.locator('#command-modal').count(),1);
