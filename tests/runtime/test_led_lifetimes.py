@@ -102,9 +102,9 @@ static ssize_t ts_storage_read_file(const char *path,void *out,size_t n) {FILE *
 static esp_err_t load_png(const uint8_t *data,size_t n,ts_led_image_t *out) {(void)data;(void)n;(void)out;return ESP_ERR_NOT_SUPPORTED;}
 static esp_err_t load_jpg(const uint8_t *data,size_t n,ts_led_image_t *out) {(void)data;(void)n;(void)out;return ESP_ERR_NOT_SUPPORTED;}
 '''
-for name in ['detect_format', 'load_bmp', 'lzw_decode', 'load_gif', 'ts_led_image_load',
+for name in ['detect_format', 'load_bmp', 'lzw_decode', 'get_scaled_pixel_area', 'load_gif', 'load_file','ts_led_image_load',
              'ts_led_image_load_mem', 'ts_led_image_create', 'ts_led_image_free', 'ts_led_image_get_info',
-             'ts_led_image_get_pixel', 'get_content_bounds', 'get_scaled_pixel_bilinear', 'get_scaled_pixel_area',
+             'ts_led_image_get_pixel', 'get_content_bounds', 'get_scaled_pixel_bilinear',
              'ts_led_image_display', 'ts_led_image_display_frame']:
     code += body(LED / 'ts_led_image.c', name).replace('esp_err_t ts_led_image_display_frame(', 'static esp_err_t production_display_frame(', 1)
 code += r'''
@@ -115,16 +115,18 @@ esp_err_t ts_led_image_display_frame(ts_led_layer_t layer,ts_led_image_t image,u
     int result=production_display_frame(layer,image,frame,options);if(current_task&&current_task->fn==render_task)++gif_frames;return result;
 }
 '''
-for name in ['gif_animation_effect', 'ts_led_image_animate_start', 'ts_led_image_release_animation',
+for name in ['gif_animation_effect', 'ts_led_image_animate_start','ts_led_image_play_file', 'ts_led_image_release_animation',
              'ts_led_image_animate_stop', 'ts_led_image_is_playing']:
     code += body(LED / 'ts_led_image.c', name)
-code += 'static void anim_rain(ts_led_layer_t layer,uint32_t time,void *data) {(void)layer;(void)time;(void)data;}\n'
-for name in ['anim_solid', 'anim_breathing', 'ts_led_animation_start', 'ts_led_animation_stop',
-             'ts_led_animation_is_running', 'ts_led_animation_get_state']:
-    code += body(LED / 'ts_led_animation.c', name)
+code += 'static uint32_t esp_random(void) {return 12345;}\n'
+code += whole(LED / 'ts_led_animation.c')
 code += r'''
-static ts_led_image_t s_current_image,s_api_current_image;
-static ts_led_layer_t s_current_image_layer;
+static ts_led_image_t playing_image(ts_led_layer_t layer) {
+    assert(ts_led_image_is_playing(layer));
+    ts_led_anim_ctx_t *ctx=layer->anim_data;
+    assert(ctx->owns_image);
+    return ctx->image;
+}
 static ts_font_t *s_current_font,*s_api_current_font;
 static char s_current_font_name[32],s_api_font_name[32];
 static int ts_console_error(const char *format,...) {(void)format;return 0;}
@@ -173,7 +175,7 @@ static void font_failure(bool cli) {
 }
 static void *image_request(void *replace) {operation_started=true;operation_result=replace?do_led_image("matrix","/sdcard/images/movie.gif",NULL):do_led_clear("matrix");operation_done=true;return NULL;}
 static void image_handoff(bool replace,ts_led_layer_t layer) {
-    int image_resource=watch(s_current_image),ctx_resource=watch(((ts_led_layer_impl_t *)layer)->anim_data);
+    int image_resource=watch(playing_image(layer)),ctx_resource=watch(((ts_led_layer_impl_t *)layer)->anim_data);
     hold_frame=true;assert(xSemaphoreTake(frame_entered,portMAX_DELAY));watched_mutex=((ts_led_layer_impl_t *)layer)->device->mutex;int before=mutex_waits;
     operation_done=operation_started=false;pthread_t request;assert(!pthread_create(&request,NULL,image_request,replace?(void *)1:NULL));
     WAIT_UNTIL(mutex_waits>before||operation_done);assert(!operation_done&&watched[image_resource].frees==0&&watched[ctx_resource].frees==0);
@@ -204,8 +206,8 @@ int main(void) {
     xSemaphoreTake(s_led.mutex,portMAX_DELAY);ts_led_layer_impl_t *overlay=s_overlays[0].overlay_layer;assert(overlay->buffer[2].r==255&&overlay->buffer[0].r==0);xSemaphoreGive(s_led.mutex);
     cJSON_AddStringToObject(text,"scroll","left");cJSON_AddBoolToObject(text,"loop",true);cJSON_AddNumberToObject(text,"speed",100);assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);cJSON_Delete(text);WAIT_UNTIL(scroll_position()<8);
     /* GIF on matrix survives off/clear of other devices and still advances frames. */
-    assert(do_led_image("matrix","/sdcard/images/movie.gif",NULL)==0);assert(s_current_image->frame_count==2);
-    int image_resource=watch(s_current_image),ctx_resource=watch(((ts_led_layer_impl_t *)matrix)->anim_data);
+    assert(do_led_image("matrix","/sdcard/images/movie.gif",NULL)==0);assert(playing_image(matrix)->frame_count==2);
+    int image_resource=watch(playing_image(matrix)),ctx_resource=watch(((ts_led_layer_impl_t *)matrix)->anim_data);
     hold_frame=true;assert(xSemaphoreTake(frame_entered,portMAX_DELAY));assert(do_led_off("touch")==0&&do_led_clear("board")==0);
     if(watched[image_resource].frees||watched[ctx_resource].frees)fprintf(stderr,"Cross-layer ownership failure: image frees=%d context frees=%d while matrix frame is paused\n",(int)watched[image_resource].frees,(int)watched[ctx_resource].frees);
     assert(watched[image_resource].frees==0&&watched[ctx_resource].frees==0);int frames=gif_frames;xSemaphoreGive(frame_release);WAIT_UNTIL(gif_frames>frames);assert(ts_led_image_is_playing(matrix));
@@ -217,7 +219,7 @@ int main(void) {
     assert(ts_led_animation_start(touch,&animation)==ESP_OK);assert(ts_led_animation_get_state(touch)==TS_LED_ANIMATION_PLAYING&&!ts_led_image_is_playing(touch));animation.func=anim_breathing;assert(ts_led_animation_start(touch,&animation)==ESP_OK);assert(ts_led_animation_stop(touch)==ESP_OK);assert(ts_led_animation_get_state(touch)==TS_LED_ANIMATION_STOPPED);
     animation.func=anim_solid;assert(ts_led_animation_start(board,&animation)==ESP_OK);assert(ts_led_animation_stop(board)==ESP_OK);assert(color.r==25&&color.g==40&&color.b==55);
     /* Remove the first watch pair before watching the same live allocation again. */
-    watched_count-=2;image_handoff(true,matrix);image_handoff(false,matrix);assert(!s_current_image&&!s_current_image_layer);
+    watched_count-=2;image_handoff(true,matrix);image_handoff(false,matrix);assert(!matrix->anim_data);
     /* The same public file-load output slot follows the API/CLI NULL contract. */
     ts_led_image_t reusable=NULL;
     assert(ts_led_image_load("/sdcard/images/movie.gif",TS_LED_IMG_FMT_AUTO,&reusable)==ESP_OK);
@@ -230,12 +232,12 @@ int main(void) {
     xSemaphoreGive(((ts_led_layer_impl_t*)matrix)->device->mutex);assert(red>0);
     assert(ts_led_image_free(reusable)==ESP_OK);reusable=NULL;
     ts_led_rgb_t static_pixels[4]={{255,0,0},{0,255,0},{0,0,255},{255,255,0}};
-    assert(ts_led_image_create(static_pixels,2,2,&s_current_image)==ESP_OK);s_current_image_layer=matrix;
-    assert(ts_led_image_display(matrix,s_current_image,NULL)==ESP_OK&&!ts_led_image_is_playing(matrix));assert(do_led_clear("matrix")==0);
+    assert(ts_led_image_create(static_pixels,2,2,&reusable)==ESP_OK);
+    assert(ts_led_image_display(matrix,reusable,NULL)==ESP_OK&&!ts_led_image_is_playing(matrix));assert(do_led_clear("matrix")==0);assert(ts_led_image_free(reusable)==ESP_OK);
     assert(api_image()==ESP_OK&&ts_led_image_is_playing(matrix));
-    int api_resource=watch(s_api_current_image);assert(do_led_off("touch")==0&&watched[api_resource].frees==0&&ts_led_image_is_playing(matrix));
+    int api_resource=watch(playing_image(matrix));assert(do_led_off("touch")==0&&watched[api_resource].frees==0&&ts_led_image_is_playing(matrix));
     assert(api_image()==ESP_OK&&watched[api_resource].frees==1&&ts_led_image_is_playing(matrix));
-    assert(ts_led_image_animate_stop(matrix)==ESP_OK);assert(ts_led_image_free(s_api_current_image)==ESP_OK);s_api_current_image=NULL;
+    int last_image=watch(playing_image(matrix));assert(ts_led_image_animate_stop(matrix)==ESP_OK&&watched[last_image].frees==1);
     assert(ts_led_text_overlay_is_active("matrix"));assert(ts_led_text_overlay_stop("matrix")==ESP_OK);
     if(s_api_current_font){ts_font_unload(s_api_current_font);s_api_current_font=NULL;}if(s_current_font){ts_font_unload(s_current_font);s_current_font=NULL;}
     s_led.render_running=false;join_tasks();assert(caps_created>0&&caps_created==caps_deleted);

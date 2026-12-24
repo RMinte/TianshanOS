@@ -55,7 +55,6 @@ static void render_device(ts_led_device_impl_t *dev, uint32_t now)
                     ? now - dt % l->anim_interval : now;
             }
         }
-        if (!j && l->dirty) ++dev->base_version;
         dev->dirty |= l->dirty;
         l->dirty = false;
     }
@@ -73,7 +72,11 @@ static void render_device(ts_led_device_impl_t *dev, uint32_t now)
         if (j) {
             for (unsigned k = 0; k < count; ++k) {
                 ts_led_rgb_t c = l->buffer[k];
-                if (c.r || c.g || c.b) dev->framebuffer[k] = c;
+                if (!(c.r || c.g || c.b)) continue;
+                ts_led_rgb_t bg = dev->framebuffer[k];
+                if (l->invert_on_overlap && bg.r + bg.g + bg.b >= 30)
+                    c = (ts_led_rgb_t){255 - bg.r, 255 - bg.g, 255 - bg.b};
+                dev->framebuffer[k] = c;
             }
         }
         if (l->post_effect.type != TS_LED_EFFECT_NONE) {

@@ -904,9 +904,6 @@ static esp_err_t api_led_filter_stop(const cJSON *params, ts_api_result_t *resul
 /*                          Image API                                         */
 /*===========================================================================*/
 
-/* 静态存储当前图像 */
-static ts_led_image_t s_api_current_image = NULL;
-
 /**
  * @brief led.image - Display image on matrix
  * @param device: device name (must be "matrix")
@@ -948,50 +945,16 @@ static esp_err_t api_led_image(const cJSON *params, ts_api_result_t *result)
         return ESP_FAIL;
     }
     
-    // 停止当前动画
-    ts_led_image_animate_stop(layer);
-    ts_led_animation_stop(layer);
-    
-    // 释放之前的图像
-    if (s_api_current_image) {
-        ts_led_image_free(s_api_current_image);
-        s_api_current_image = NULL;
-    }
-    
-    // 加载图像
-    esp_err_t ret = ts_led_image_load(path_param->valuestring, TS_LED_IMG_FMT_AUTO, &s_api_current_image);
-    if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Failed to load image");
-        return ret;
-    }
-    
+    ts_led_image_center_t center = TS_LED_IMG_CENTER_CONTENT;
+    if (cJSON_IsString(center_param) && strcmp(center_param->valuestring, "content") != 0)
+        center = TS_LED_IMG_CENTER_IMAGE;
     ts_led_image_info_t info;
-    ts_led_image_get_info(s_api_current_image, &info);
-    
-    // 配置显示选项
-    ts_led_image_options_t opts = TS_LED_IMAGE_DEFAULT_OPTIONS();
-    opts.scale = TS_LED_IMG_SCALE_FIT;
-    
-    if (center_param && cJSON_IsString(center_param)) {
-        if (strcmp(center_param->valuestring, "content") == 0) {
-            opts.center = TS_LED_IMG_CENTER_CONTENT;
-        } else {
-            opts.center = TS_LED_IMG_CENTER_IMAGE;
-        }
-    }
-    
-    // 显示图像
-    if (info.frame_count > 1) {
-        ret = ts_led_image_animate_start(layer, s_api_current_image, &opts);
-    } else {
-        ret = ts_led_image_display(layer, s_api_current_image, &opts);
-    }
-    
+    esp_err_t ret = ts_led_image_play_file(layer, path_param->valuestring, center, &info);
     if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to display image");
+        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Failed to load or display image");
         return ret;
     }
-    
+
     // 记录图像路径，清除其他内容
     ts_led_preset_set_current_image(device_name, path_param->valuestring);
     ts_led_preset_set_current_effect(device_name, NULL, 0);

@@ -295,12 +295,5 @@ esp_err_t ts_led_qrcode_show_on_device(const char *device_name,
         return ESP_ERR_NOT_FOUND;
     }
     
-    esp_err_t err = ts_led_qrcode_show(layer, config, result);
-    
-    // Refresh device to display changes
-    if (err == ESP_OK) {
-        ts_led_device_refresh(device);
-    }
-    
-    return err;
+    return ts_led_qrcode_show(layer, config, result);
 }

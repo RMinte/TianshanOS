@@ -36,7 +36,6 @@ typedef struct ts_led_device {
     uint8_t brightness;
     bool enabled;
     bool dirty;  // includes in-flight retry, brightness and color changes
-    uint32_t base_version;
     led_strip_handle_t strip_handle;
     bool used;
     SemaphoreHandle_t mutex;
@@ -53,6 +52,7 @@ typedef struct ts_led_layer {
     ts_led_blend_t blend_mode;
     uint8_t opacity;
     bool visible;
+    bool invert_on_overlap;
     bool dirty;
     
     /* Animation state (procedural animations, formerly "effects") */

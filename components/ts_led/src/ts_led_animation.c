@@ -30,6 +30,9 @@
 
 /* 动画状态结构体 - 集中管理所有动画需要的静态数据 */
 typedef struct {
+    /* Plasma is symmetric about x = y. One pair per position in the lower triangle. */
+    int16_t plasma[32 * 33 / 2][2];
+
     /* Fire 动画 */
     uint8_t fire_heat[1024];    // 32x32 max
     
@@ -239,8 +242,8 @@ static void anim_breathe_wave(ts_led_layer_t layer, uint32_t time_ms, void *data
 static void anim_fire(ts_led_layer_t layer, uint32_t time_ms, void *data)
 {
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    uint16_t width = l->device->config.width > 0 ? l->device->config.width : 32;
-    uint16_t height = l->device->config.height > 0 ? l->device->config.height : 32;
+    uint16_t width = l->device->config.width;
+    uint16_t height = l->device->config.height;
     
     anim_state_t *state = get_anim_state();
     if (!state) return;
@@ -287,8 +290,8 @@ static void anim_fire(ts_led_layer_t layer, uint32_t time_ms, void *data)
 static void anim_rain(ts_led_layer_t layer, uint32_t time_ms, void *data)
 {
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    uint16_t width = l->device->config.width > 0 ? l->device->config.width : 32;
-    uint16_t height = l->device->config.height > 0 ? l->device->config.height : 32;
+    uint16_t width = l->device->config.width;
+    uint16_t height = l->device->config.height;
     
     anim_state_t *state = get_anim_state();
     if (!state) return;
@@ -356,8 +359,8 @@ static void anim_rain(ts_led_layer_t layer, uint32_t time_ms, void *data)
 static void anim_coderain(ts_led_layer_t layer, uint32_t time_ms, void *data)
 {
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    uint16_t width = l->device->config.width > 0 ? l->device->config.width : 32;
-    uint16_t height = l->device->config.height > 0 ? l->device->config.height : 32;
+    uint16_t width = l->device->config.width;
+    uint16_t height = l->device->config.height;
     
     anim_state_t *state = get_anim_state();
     if (!state) return;
@@ -447,20 +450,36 @@ static void anim_coderain(ts_led_layer_t layer, uint32_t time_ms, void *data)
 static void anim_plasma(ts_led_layer_t layer, uint32_t time_ms, void *data)
 {
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    uint16_t width = l->device->config.width > 0 ? l->device->config.width : 32;
-    uint16_t height = l->device->config.height > 0 ? l->device->config.height : 32;
+    uint16_t width = l->device->config.width;
+    uint16_t height = l->device->config.height;
     float t = time_ms / 1000.0f;
-    
-    for (int y = 0; y < height; y++) {
-        for (int x = 0; x < width; x++) {
-            float v = sinf(x / 4.0f + t);
-            v += sinf(y / 4.0f + t);
-            v += sinf((x + y) / 4.0f + t);
-            v += sinf(sqrtf(x * x + y * y) / 4.0f + t);
-            
-            uint8_t color_idx = (uint8_t)((v + 4) * 32) & 0xFF;
-            ts_led_rgb_t c = ts_led_color_wheel(color_idx);
-            ts_led_plot(layer, y * width + x, c);
+    float st = sinf(t), ct = cosf(t);
+    anim_state_t *state = get_anim_state();
+    if (!state) return;
+
+    // Factor sin(angle + t) into two coefficients that stay constant across frames.
+    if (!state->plasma[0][1]) {
+        for (int y = 0; y < 32; ++y) {
+            for (int x = 0; x <= y; ++x) {
+                float a = x * .25f, b = y * .25f, r = sqrtf(a * a + b * b);
+                int16_t *p = state->plasma[y * (y + 1) / 2 + x];
+                p[0] = (sinf(a) + sinf(b) + sinf(a + b) + sinf(r)) * 4096;
+                p[1] = (cosf(a) + cosf(b) + cosf(a + b) + cosf(r)) * 4096;
+            }
+        }
+    }
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            int hi = x > y ? x : y, lo = x > y ? y : x;
+            float v;
+            if (hi < 32) {
+                const int16_t *p = state->plasma[hi * (hi + 1) / 2 + lo];
+                v = (p[0] * ct + p[1] * st) / 4096;
+            } else {
+                v = sinf(x * .25f + t) + sinf(y * .25f + t) + sinf((x + y) * .25f + t)
+                    + sinf(sqrtf(x * x + y * y) * .25f + t);
+            }
+            ts_led_plot(layer, y * width + x, ts_led_color_wheel((int)((v + 4) * 32)));
         }
     }
 }
@@ -469,8 +488,8 @@ static void anim_plasma(ts_led_layer_t layer, uint32_t time_ms, void *data)
 static void anim_ripple(ts_led_layer_t layer, uint32_t time_ms, void *data)
 {
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    uint16_t width = l->device->config.width > 0 ? l->device->config.width : 32;
-    uint16_t height = l->device->config.height > 0 ? l->device->config.height : 32;
+    uint16_t width = l->device->config.width;
+    uint16_t height = l->device->config.height;
     float cx = width / 2.0f;
     float cy = height / 2.0f;
     float radius = (time_ms % 2000) / 50.0f;
@@ -612,6 +631,15 @@ esp_err_t ts_led_animation_start(ts_led_layer_t layer, const ts_led_animation_de
     if (!layer || !animation) return ESP_ERR_INVALID_ARG;
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
     
+    const ts_led_config_t *cfg = &l->device->config;
+    if (animation->func == anim_fire && (size_t)cfg->width * cfg->height > sizeof(s_anim_state->fire_heat))
+        return ESP_ERR_INVALID_ARG;
+    if (cfg->layout != TS_LED_LAYOUT_MATRIX || !cfg->width || !cfg->height ||
+        (size_t)cfg->width * cfg->height > l->size) {
+        for (const ts_led_animation_entry_t *entry = s_animation_registry; entry->def.name; ++entry)
+            if (entry->device_types == ANIM_MATRIX && animation->func == entry->def.func)
+                return ESP_ERR_INVALID_ARG;
+    }
     ts_led_lock(l->device);
     ts_led_image_release_animation(layer);
     l->anim_fn = animation->func;

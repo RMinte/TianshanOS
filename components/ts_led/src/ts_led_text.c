@@ -363,13 +363,7 @@ esp_err_t ts_led_text_draw_on_device(const char *device_name, const char *text,
         opts.y_offset = (layer_height - font_height) / 2;
     }
     
-    esp_err_t err = ts_led_text_draw(layer, text, 0, 0, font, &opts);
-    
-    if (err == ESP_OK) {
-        ts_led_device_refresh(device);
-    }
-    
-    return err;
+    return ts_led_text_draw(layer, text, 0, 0, font, &opts);
 }
 
 int ts_led_text_chars_in_width(const char *text, ts_font_t *font, 
@@ -426,7 +420,6 @@ typedef struct {
     int16_t text_height;         /**< 预计算的文本高度 */
     ts_led_device_t device;
     uint32_t last_scroll_time;
-    uint32_t base_version;
     bool redraw;
     ts_led_layer_t overlay_layer; /**< 覆盖层句柄（layer 1） */
 } ts_text_overlay_state_t;
@@ -457,94 +450,10 @@ static int get_overlay_index(const char *device_name)
     return -1;
 }
 
-/**
- * @brief 反转颜色
- */
-static inline ts_led_rgb_t invert_color(ts_led_rgb_t c)
-{
-    return (ts_led_rgb_t){255 - c.r, 255 - c.g, 255 - c.b};
-}
-
-/**
- * @brief 检测像素是否为"黑色"（亮度阈值）
- */
-static inline bool is_dark_pixel(ts_led_rgb_t c)
-{
-    // 如果总亮度 < 30，认为是暗色
-    return (c.r + c.g + c.b) < 30;
-}
-
-/**
- * @brief 获取基础图层像素（用于判断是否需要反色）
- */
-static ts_led_rgb_t get_base_pixel(ts_led_layer_impl_t *layer, int16_t x, int16_t y)
-{
-    if (!layer || !layer->buffer) return TS_LED_BLACK;
-    
-    uint16_t w = layer->device->config.width;
-    uint16_t h = layer->device->config.height;
-    
-    if (x < 0 || x >= w || y < 0 || y >= h) return TS_LED_BLACK;
-    
-    // 计算索引（与 ts_led_set_pixel_xy 相同的逻辑）
-    ts_led_device_impl_t *dev = layer->device;
-    uint16_t tx = x, ty = y;
-    
-    switch (dev->config.origin) {
-        case TS_LED_ORIGIN_TOP_RIGHT:
-            tx = w - 1 - x;
-            break;
-        case TS_LED_ORIGIN_BOTTOM_LEFT:
-            ty = h - 1 - y;
-            break;
-        case TS_LED_ORIGIN_BOTTOM_RIGHT:
-            tx = w - 1 - x;
-            ty = h - 1 - y;
-            break;
-        case TS_LED_ORIGIN_TOP_LEFT:
-        default:
-            break;
-    }
-    
-    uint16_t index;
-    switch (dev->config.scan) {
-        case TS_LED_SCAN_ZIGZAG_ROWS:
-            if (ty % 2 == 0) {
-                index = ty * w + tx;
-            } else {
-                index = ty * w + (w - 1 - tx);
-            }
-            break;
-        case TS_LED_SCAN_COLUMNS:
-            index = tx * h + ty;
-            break;
-        case TS_LED_SCAN_ZIGZAG_COLS:
-            if (tx % 2 == 0) {
-                index = tx * h + ty;
-            } else {
-                index = tx * h + (h - 1 - ty);
-            }
-            break;
-        case TS_LED_SCAN_ROWS:
-        default:
-            index = ty * w + tx;
-            break;
-    }
-    
-    if (index >= layer->size) return TS_LED_BLACK;
-    return layer->buffer[index];
-}
-
-/**
- * @brief 绘制带反色混合的字形
- * 
- * @param overlay_layer 覆盖层（用于绘制）
- * @param base_layer 基础层（用于反色计算，可为 NULL）
- */
-static void draw_glyph_overlay(ts_led_layer_t overlay_layer, ts_led_layer_t base_layer,
+static void draw_glyph_overlay(ts_led_layer_t overlay_layer,
                                 const uint8_t *bitmap,
                                 int16_t x, int16_t y, uint8_t width, uint8_t height,
-                                ts_led_rgb_t color, bool invert_on_overlap,
+                                ts_led_rgb_t color,
                                 uint16_t layer_width, uint16_t layer_height)
 {
     int bit_idx = 0;
@@ -565,28 +474,7 @@ static void draw_glyph_overlay(ts_led_layer_t overlay_layer, ts_led_layer_t base
             int bit_pos = 7 - (bit_idx % 8);
             bool pixel_on = (bitmap[byte_idx] >> bit_pos) & 1;
             
-            if (pixel_on) {
-                ts_led_rgb_t final_color;
-                
-                if (invert_on_overlap && base_layer) {
-                    // 从基础层获取像素
-                    ts_led_layer_impl_t *bl = (ts_led_layer_impl_t *)base_layer;
-                    ts_led_rgb_t base = get_base_pixel(bl, px, py);
-                    
-                    if (is_dark_pixel(base)) {
-                        // 暗色背景：使用原色
-                        final_color = color;
-                    } else {
-                        // 亮色背景：反色显示
-                        final_color = invert_color(base);
-                    }
-                } else {
-                    final_color = color;
-                }
-                
-                ts_led_plot_xy(overlay_layer, px, py, final_color);
-            }
-            
+            if (pixel_on) ts_led_plot_xy(overlay_layer, px, py, color);
             bit_idx++;
         }
     }
@@ -630,9 +518,7 @@ static void render_overlay_text(ts_text_overlay_state_t *state)
     int16_t draw_x = aligned_x + state->scroll_x;
     int16_t draw_y = state->base_y + state->scroll_y;
     
-    // 获取 layer 0 用于反色计算
-    ts_led_layer_t base_layer = ts_led_layer_get(state->device, 0);
-    
+    state->overlay_layer->invert_on_overlap = state->invert_on_overlap;
     // 字间距（与 TS_TEXT_DEFAULT_OPTIONS 保持一致）
     const uint8_t spacing = 1;
     
@@ -663,9 +549,9 @@ static void render_overlay_text(ts_text_overlay_state_t *state)
         
         // 绘制字形
         if (err == ESP_OK) {
-            draw_glyph_overlay(state->overlay_layer, base_layer, bitmap, draw_x, draw_y,
+            draw_glyph_overlay(state->overlay_layer, bitmap, draw_x, draw_y,
                                state->font->header.width, state->font->header.height,
-                               state->color, state->invert_on_overlap,
+                               state->color,
                                layer_width, layer_height);
         }
         
@@ -734,10 +620,8 @@ static void overlay_render_task(void *arg)
             update_scroll(state, now);
             ts_led_device_t dev = state->device;
             ts_led_lock(dev);
-            if (dev->enabled && (state->redraw ||
-                    (state->invert_on_overlap && state->base_version != dev->base_version))) {
+            if (dev->enabled && state->redraw) {
                 render_overlay_text(state);
-                state->base_version = dev->base_version;
                 state->redraw = false;
             }
             ts_led_unlock(dev);

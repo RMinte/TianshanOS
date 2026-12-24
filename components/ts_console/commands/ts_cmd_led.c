@@ -108,10 +108,6 @@ static struct {
     struct arg_end *end;
 } s_led_args;
 
-/* 当前加载的图像（用于持续显示） */
-static ts_led_image_t s_current_image = NULL;
-static ts_led_layer_t s_current_image_layer = NULL;
-
 /*===========================================================================*/
 /*                          Command: led --status                             */
 /*===========================================================================*/
@@ -262,33 +258,17 @@ static int do_led_clear(const char *device_name)
     ts_led_layer_t layer = ts_led_layer_get(dev, 0);
     if (layer) {
         ts_led_animation_stop(layer);
-        ts_led_image_animate_stop(layer);
         /* Clear layer buffer too */
         ts_led_layer_clear(layer);
-    }
-    
-    /* Free current image if any */
-    if (s_current_image && s_current_image_layer == layer) {
-        ts_led_image_free(s_current_image);
-        s_current_image = NULL;
-        s_current_image_layer = NULL;
     }
     
     /* Clear image path record */
     ts_led_preset_clear_current_image(device_name);
     
-    esp_err_t ret = ts_led_device_clear(dev);
-    if (ret != ESP_OK) {
-        ts_console_error("Failed to clear device\n");
+    if (!layer) {
+        ts_console_error("Failed to get layer\n");
         return 1;
     }
-    
-    ret = ts_led_device_refresh(dev);
-    if (ret != ESP_OK) {
-        ts_console_error("Failed to refresh device\n");
-        return 1;
-    }
-    
     ts_console_success("Device '%s' cleared\n", device_name);
     return 0;
 }
@@ -765,15 +745,6 @@ static int do_led_on(const char *device_name, const char *color_str)
     ts_led_preset_set_current_animation(device_name, "solid", 50);
     ts_led_preset_set_current_color(device_name, color);
     ts_led_device_set_enabled(dev, true);
-    // Preserve the immediate refresh as well as the persistent layer content.
-    ts_led_device_fill(dev, color);
-    // 立即刷新到硬件
-    ret = ts_led_device_refresh(dev);
-    if (ret != ESP_OK) {
-        ts_console_error("Failed to refresh LED\n");
-        return 1;
-    }
-    
     ts_console_success("LED '%s' on: #%02X%02X%02X\n", 
         device_name, color.r, color.g, color.b);
     return 0;
@@ -1143,7 +1114,6 @@ static int do_led_test(const char *device_name, int mode)
     }
     
     ts_led_device_set_enabled(dev, true);
-    ts_led_device_refresh(dev);
     
     const char *mode_desc[] = {
         "渐变: 左上红->右上粉->左下紫->右下蓝",
@@ -1185,46 +1155,15 @@ static int do_led_image(const char *device_name, const char *file_path, const ch
         return 1;
     }
     
-    // 获取 layer 并停止当前动画/特效（必须在释放图像前！）
     ts_led_layer_t layer = ts_led_layer_get(dev, 0);
-    if (layer) {
-        ts_led_image_animate_stop(layer);
-        ts_led_animation_stop(layer);
-    }
-    
-    // 释放之前的图像（现在安全了，动画已停止）
-    if (s_current_image) {
-        ts_led_image_free(s_current_image);
-        s_current_image = NULL;
-        s_current_image_layer = NULL;
-    }
-    
-    // 加载图像
-    ts_console_printf("Loading image: %s\n", file_path);
-    esp_err_t ret = ts_led_image_load(file_path, TS_LED_IMG_FMT_AUTO, &s_current_image);
-    if (ret != ESP_OK) {
-        ts_console_error("Failed to load image: %s\n", esp_err_to_name(ret));
-        return 1;
-    }
-    
-    s_current_image_layer = layer;
-
-    // 获取图像信息
-    ts_led_image_info_t info;
-    ts_led_image_get_info(s_current_image, &info);
-    ts_console_printf("Image: %ux%u, %d frame(s)\n", info.width, info.height, info.frame_count);
-    
-    // 显示图像
-    ts_led_image_options_t opts = TS_LED_IMAGE_DEFAULT_OPTIONS();
-    opts.scale = TS_LED_IMG_SCALE_FIT;
-    
+    ts_led_image_center_t center = TS_LED_IMG_CENTER_CONTENT;
     // 解析居中模式
     if (center_mode) {
         if (strcmp(center_mode, "image") == 0 || strcmp(center_mode, "img") == 0) {
-            opts.center = TS_LED_IMG_CENTER_IMAGE;
+            center = TS_LED_IMG_CENTER_IMAGE;
             ts_console_printf("Center mode: image\n");
         } else if (strcmp(center_mode, "content") == 0 || strcmp(center_mode, "auto") == 0) {
-            opts.center = TS_LED_IMG_CENTER_CONTENT;
+            center = TS_LED_IMG_CENTER_CONTENT;
             ts_console_printf("Center mode: content\n");
         } else {
             ts_console_error("Unknown center mode: %s (use 'image' or 'content')\n", center_mode);
@@ -1232,24 +1171,16 @@ static int do_led_image(const char *device_name, const char *file_path, const ch
         }
     }
     
-    if (info.frame_count > 1) {
-        // GIF 动画
-        ret = ts_led_image_animate_start(layer, s_current_image, &opts);
-        if (ret != ESP_OK) {
-            ts_console_error("Failed to start animation: %s\n", esp_err_to_name(ret));
-            return 1;
-        }
-        ts_console_success("Animation started on '%s'\n", device_name);
-    } else {
-        // 静态图像
-        ret = ts_led_image_display(layer, s_current_image, &opts);
-        if (ret != ESP_OK) {
-            ts_console_error("Failed to display image: %s\n", esp_err_to_name(ret));
-            return 1;
-        }
-        ts_console_success("Image displayed on '%s'\n", device_name);
+    ts_led_image_info_t info;
+    esp_err_t ret = ts_led_image_play_file(layer, file_path, center, &info);
+    if (ret != ESP_OK) {
+        ts_console_error("Failed to load or display image: %s\n", esp_err_to_name(ret));
+        return 1;
     }
-    
+    ts_console_printf("Image: %ux%u, %d frame(s)\n", info.width, info.height, info.frame_count);
+    ts_console_success("%s on '%s'\n", info.frame_count > 1 ? "Animation started" : "Image displayed",
+                       device_name);
+
     // 记录当前图像路径（供 --save 使用）
     ts_led_preset_set_current_image(device_name, file_path);
     ts_led_device_set_enabled(dev, true);

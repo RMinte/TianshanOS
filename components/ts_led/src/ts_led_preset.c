@@ -212,7 +212,6 @@ static ts_led_effect_config_t s_current_filter_config[3] = {0};
 static esp_timer_handle_t s_delayed_image_timer = NULL;
 static char s_delayed_image_path[128] = {0};
 static int s_delayed_device_idx = -1;
-static uint8_t s_delayed_brightness = 128;
 
 /**
  * @brief 根据 filter 名称和保存的参数应用后处理效果到 layer
@@ -313,50 +312,24 @@ static void delayed_image_load_callback(void *arg)
     
     // 检查文件是否存在
     struct stat st;
-    if (stat(s_delayed_image_path, &st) != 0) {
+    if (strcmp(s_current_image_path[s_delayed_device_idx], s_delayed_image_path) != 0 ||
+        stat(s_delayed_image_path, &st) != 0) {
         TS_LOGW(TAG, "Delayed load: file still not available: %s", s_delayed_image_path);
         s_delayed_image_path[0] = '\0';
         s_delayed_device_idx = -1;
         return;
     }
     
-    // 加载图像
-    ts_led_image_t image = NULL;
-    esp_err_t ret = ts_led_image_load(s_delayed_image_path, TS_LED_IMG_FMT_AUTO, &image);
-    if (ret == ESP_OK && image) {
-        ts_led_layer_t layer = ts_led_layer_get(dev, 0);
-        if (layer) {
-            ts_led_image_options_t opts = TS_LED_IMAGE_DEFAULT_OPTIONS();
-            opts.scale = TS_LED_IMG_SCALE_FIT;
-            opts.center = TS_LED_IMG_CENTER_IMAGE;
-            
-            ts_led_image_info_t info;
-            ts_led_image_get_info(image, &info);
-            
-            if (info.frame_count > 1) {
-                ts_led_image_animate_start(layer, image, &opts);
-                TS_LOGI(TAG, "Delayed restored %s: animation=%s (%d frames)",
-                        device_name, s_delayed_image_path, info.frame_count);
-            } else {
-                ts_led_image_display(layer, image, &opts);
-                TS_LOGI(TAG, "Delayed restored %s: image=%s", device_name, s_delayed_image_path);
-            }
-            
-            ts_led_preset_set_current_image(device_name, s_delayed_image_path);
-            
-            // 应用之前保存的 filter（如果有）
-            if (s_current_filter[s_delayed_device_idx][0]) {
-                apply_filter_to_layer_with_params(layer, s_current_filter[s_delayed_device_idx], s_delayed_device_idx);
-                TS_LOGI(TAG, "Applied filter '%s' to %s", 
-                        s_current_filter[s_delayed_device_idx], device_name);
-            }
-        } else {
-            ts_led_image_free(image);
-        }
+    ts_led_layer_t layer = ts_led_layer_get(dev, 0);
+    esp_err_t ret = ts_led_image_play_file(layer, s_delayed_image_path, TS_LED_IMG_CENTER_IMAGE, NULL);
+    if (ret == ESP_OK) {
+        ts_led_preset_set_current_image(device_name, s_delayed_image_path);
+        if (s_current_filter[s_delayed_device_idx][0])
+            apply_filter_to_layer_with_params(layer, s_current_filter[s_delayed_device_idx], s_delayed_device_idx);
     } else {
         TS_LOGW(TAG, "Delayed load failed: %s", esp_err_to_name(ret));
     }
-    
+
     s_delayed_image_path[0] = '\0';
     s_delayed_device_idx = -1;
 }
@@ -916,7 +889,7 @@ esp_err_t ts_led_load_boot_config(const char *device_name)
             // 保存延迟加载信息（包括 filter）
             strncpy(s_delayed_image_path, image_path, sizeof(s_delayed_image_path) - 1);
             s_delayed_device_idx = idx;
-            s_delayed_brightness = brightness;
+            ts_led_preset_set_current_image(device_name, image_path);
             if (has_filter) {
                 strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
             }
@@ -936,44 +909,16 @@ esp_err_t ts_led_load_boot_config(const char *device_name)
             return ESP_OK;
         }
         
-        // 加载并显示图像
-        ts_led_image_t image = NULL;
-        esp_err_t img_ret = ts_led_image_load(image_path, TS_LED_IMG_FMT_AUTO, &image);
-        if (img_ret == ESP_OK && image) {
-            ts_led_layer_t layer = ts_led_layer_get(dev, 0);
-            if (layer) {
-                ts_led_image_options_t opts = TS_LED_IMAGE_DEFAULT_OPTIONS();
-                opts.scale = TS_LED_IMG_SCALE_FIT;
-                opts.center = TS_LED_IMG_CENTER_IMAGE;
-                
-                ts_led_image_info_t info;
-                ts_led_image_get_info(image, &info);
-                
-                if (info.frame_count > 1) {
-                    ts_led_image_animate_start(layer, image, &opts);
-                    TS_LOGI(TAG, "Restored %s: animation=%s (%d frames), brightness=%d",
-                            device_name, image_path, info.frame_count, (int)brightness);
-                } else {
-                    ts_led_image_display(layer, image, &opts);
-                    TS_LOGI(TAG, "Restored %s: image=%s, brightness=%d",
-                            device_name, image_path, (int)brightness);
-                }
-                
-                // 记录当前图像路径
-                ts_led_preset_set_current_image(device_name, image_path);
-                
-                // 应用 filter（如果有）
-                if (has_filter) {
-                    strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
-                    apply_filter_to_layer_with_params(layer, filter, idx);
-                    TS_LOGI(TAG, "Applied filter '%s' to %s", filter, device_name);
-                }
-            } else {
-                ts_led_image_free(image);
-                TS_LOGW(TAG, "Failed to get layer for %s", device_name);
+        ts_led_layer_t layer = ts_led_layer_get(dev, 0);
+        esp_err_t img_ret = ts_led_image_play_file(layer, image_path, TS_LED_IMG_CENTER_IMAGE, NULL);
+        if (img_ret == ESP_OK) {
+            ts_led_preset_set_current_image(device_name, image_path);
+            if (has_filter) {
+                strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
+                apply_filter_to_layer_with_params(layer, filter, idx);
             }
         } else {
-            TS_LOGW(TAG, "Failed to load image '%s' for %s: %s", 
+            TS_LOGW(TAG, "Failed to load image '%s' for %s: %s",
                     image_path, device_name, esp_err_to_name(img_ret));
         }
         return ESP_OK;
@@ -1031,7 +976,8 @@ esp_err_t ts_led_load_boot_config(const char *device_name)
                 if (has_color) {
                     modified.user_data = &s_current_color[idx];
                 }
-                ts_led_animation_start(layer, &modified);
+                esp_err_t ret = ts_led_animation_start(layer, &modified);
+                if (ret != ESP_OK) return ret;
                 
                 // 记录当前动画
                 ts_led_preset_set_current_animation(device_name, animation, speed);
