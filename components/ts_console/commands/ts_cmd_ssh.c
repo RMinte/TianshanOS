@@ -15,7 +15,7 @@
  * @date 2026-01-18
  */
 
-#include "ts_sd_usage.h"
+#include "ts_file_usage.h"
 #include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_console.h"
@@ -717,8 +717,8 @@ static esp_err_t load_public_key(const char *path, char **pubkey_data)
     if (snprintf(pub_path, sizeof(pub_path), "%s.pub", path) >= (int)sizeof(pub_path))
         return ESP_ERR_INVALID_SIZE;
 
-    TS_SD_GUARD(sd_in_use);
-    if (!ts_sd_use_begin(pub_path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
+    TS_FILE_GUARD(sd_in_use);
+    if (!ts_file_use_begin(pub_path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     FILE *fp = fopen(pub_path, "r");
     if (!fp) {
         ts_console_printf("Error: Cannot open public key file: %s\n", pub_path);
@@ -1074,8 +1074,8 @@ static int do_ssh_revoke(const char *host, int port, const char *user,
         
         ts_console_printf("Reading public key from %s... ", pubkey_path);
         
-        TS_SD_GUARD(sd_in_use);
-        if (!ts_sd_use_begin(pubkey_path, &sd_in_use)) return 1;
+        TS_FILE_GUARD(sd_in_use);
+        if (!ts_file_use_begin(pubkey_path, &sd_in_use)) return 1;
         FILE *f = fopen(pubkey_path, "r");
         if (!f) {
             ts_console_printf("FAILED\n");

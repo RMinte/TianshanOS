@@ -9,7 +9,7 @@
  */
 
 #include "ts_led_font.h"
-#include "ts_sd_usage.h"
+#include "ts_file_usage.h"
 #include "ts_led_text.h"
 #include "ts_core.h"  /* TS_MALLOC_PSRAM, TS_CALLOC_PSRAM */
 #include "esp_log.h"
@@ -192,9 +192,9 @@ ts_font_t *ts_font_load(const char *path, const ts_font_config_t *config)
     strncpy(font->path, path, TS_FONT_PATH_MAX - 1);
     
     // Open file
-    if (ts_sd_use_begin(path, &font->sd_in_use)) font->fp = fopen(path, "rb");
+    if (ts_file_use_begin(path, &font->sd_in_use)) font->fp = fopen(path, "rb");
     if (!font->fp) {
-        ts_sd_use_end(&font->sd_in_use);
+        ts_file_use_end(&font->sd_in_use);
         ESP_LOGE(TAG, "Failed to open font file: %s", path);
         free(font);
         return NULL;
@@ -204,7 +204,7 @@ ts_font_t *ts_font_load(const char *path, const ts_font_config_t *config)
     if (fread(&font->header, sizeof(ts_font_header_t), 1, font->fp) != 1) {
         ESP_LOGE(TAG, "Failed to read font header");
         fclose(font->fp);
-        ts_sd_use_end(&font->sd_in_use);
+        ts_file_use_end(&font->sd_in_use);
         free(font);
         return NULL;
     }
@@ -213,7 +213,7 @@ ts_font_t *ts_font_load(const char *path, const ts_font_config_t *config)
     if (memcmp(font->header.magic, TS_FONT_MAGIC, 4) != 0) {
         ESP_LOGE(TAG, "Invalid font magic (not a .fnt file)");
         fclose(font->fp);
-        ts_sd_use_end(&font->sd_in_use);
+        ts_file_use_end(&font->sd_in_use);
         free(font);
         return NULL;
     }
@@ -224,7 +224,7 @@ ts_font_t *ts_font_load(const char *path, const ts_font_config_t *config)
         ESP_LOGE(TAG, "Font too large: %dx%d (max %d)", 
                  font->header.width, font->header.height, TS_FONT_MAX_SIZE);
         fclose(font->fp);
-        ts_sd_use_end(&font->sd_in_use);
+        ts_file_use_end(&font->sd_in_use);
         free(font);
         return NULL;
     }
@@ -259,7 +259,7 @@ void ts_font_unload(ts_font_t *font)
     
     if (font->fp) {
         fclose(font->fp);
-        ts_sd_use_end(&font->sd_in_use);
+        ts_file_use_end(&font->sd_in_use);
     }
     
     if (font->ascii_index) {

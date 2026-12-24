@@ -24,6 +24,7 @@ code=code.replace('esp_err_t ts_security_validate_session(uint32_t sid,ts_sessio
 function=ns['function'];IDF=ns['IDF']
 code+=r"""
 #include "ts_storage.h"
+#include "ts_file_usage.h"
 #include "ts_config_partitions.h"
 #define api_storage_status readonly
 #define api_storage_mount mutation

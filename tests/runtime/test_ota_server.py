@@ -52,10 +52,10 @@ static void nvs_close(nvs_handle_t h) {}
 typedef int BaseType_t;
 static bool s_www_ota_running, s_www_ota_abort_requested;
 #include <sys/stat.h>
-#define TS_SD_GUARD(held) bool held=false
-static bool ts_sd_use_begin(const char *p,bool *held){abort();}
+#define TS_FILE_GUARD(held) bool held=false
+static bool ts_file_use_begin(const char *p,bool *held){abort();}
 bool ts_ota_claim(ts_ota_job_t job){if(s_www_ota_running)return false;s_www_ota_running=true;return true;}
-void ts_ota_release(void){s_www_ota_running=false;}
+void ts_ota_release(ts_ota_job_t job){assert(job==TS_OTA_JOB_WWW);s_www_ota_running=false;}
 static unsigned www_task_starts;
 #define pdPASS 1
 /* Capture task creation without running the downloader. */

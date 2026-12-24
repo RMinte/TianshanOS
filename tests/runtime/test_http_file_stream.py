@@ -8,8 +8,8 @@ def sender_body(path,name):
     return body(Path(override)/path if override and (Path(override)/path).exists() else path,name)
 
 code = r'''
-#define TS_SD_GUARD(name) bool name=false
-#define ts_sd_use_begin(path,held) ((void)(path),(void)(held),true)
+#define TS_FILE_GUARD(name) bool name=false
+#define ts_file_use_begin(path,held) ((void)(path),(void)(held),true)
 #define _DARWIN_C_SOURCE
 #define _GNU_SOURCE
 #include <assert.h>
@@ -106,13 +106,6 @@ code += body('components/ts_net/src/ts_http_server.c', 'http_handler_wrapper')
 code += sender_body('components/ts_net/src/ts_http_server.c','ts_http_send_response')
 code += sender_body('components/ts_net/src/ts_http_server.c','ts_http_send_json')
 code += body('components/ts_net/src/ts_http_server.c','ts_http_send_error')
-code += '''
-static int reading;
-static bool updating;
-static bool ts_ota_www_read_begin(void){if(updating)return false;++reading;return true;}
-static void ts_ota_www_read_end(void){assert(reading==1);--reading;}
-'''
-code += body('components/ts_webui/src/ts_webui.c','serve_asset')
 code += body('components/ts_webui/src/ts_webui.c','static_file_handler')
 code += r'''
 static int route_file(ts_http_request_t *r,void *p){return ts_http_send_file(r,p);}
@@ -125,7 +118,7 @@ static int asset(const char *uri,const char *header){
  reset();accept_gzip=false;accept_header=header;
  ts_http_route_t route={static_file_handler,NULL};
  httpd_req_t raw={.user_ctx=&route,.uri=uri,.method=HTTP_GET};
- int result=http_handler_wrapper(&raw);assert(!reading);return result;
+ return http_handler_wrapper(&raw);
 }
 
 static void test_static_routes(void){

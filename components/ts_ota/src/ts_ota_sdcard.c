@@ -3,7 +3,7 @@
  * @brief TianShanOS OTA SD Card Implementation
  */
 
-#include "ts_sd_usage.h"
+#include "ts_file_usage.h"
 #include <string.h>
 #include <sys/stat.h>
 #include <dirent.h>
@@ -40,8 +40,8 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
     }
 
     /* Acquire before stat and transfer ownership to the worker on success. */
-    TS_SD_GUARD(held);
-    if (!ts_sd_use_begin(config->url, &held)) return ESP_ERR_INVALID_STATE;
+    TS_FILE_GUARD(held);
+    if (!ts_file_use_begin(config->url, &held)) return ESP_ERR_INVALID_STATE;
     // Check if file exists
     struct stat st;
     if (stat(config->url, &st) != 0) {
@@ -84,7 +84,7 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
         free(s_ota_url);
         s_ota_url = NULL;
         s_ota_config.url = NULL;
-        ts_ota_release();
+        ts_ota_release(TS_OTA_JOB_SD);
         return ESP_ERR_NO_MEM;
     }
 
@@ -116,8 +116,8 @@ esp_err_t ts_ota_flash_file_sync(const char *filepath,
         return ESP_ERR_INVALID_ARG;
     }
 
-    TS_SD_GUARD(held);
-    if (!ts_sd_use_begin(filepath, &held)) return ESP_ERR_INVALID_STATE;
+    TS_FILE_GUARD(held);
+    if (!ts_file_use_begin(filepath, &held)) return ESP_ERR_INVALID_STATE;
     struct stat st;
     if (stat(filepath, &st) != 0) {
         ESP_LOGE(TAG, "Firmware file not found: %s", filepath);
@@ -317,7 +317,7 @@ cleanup:
         esp_ota_abort(ota_handle);
     }
 
-    ts_ota_release();
+    ts_ota_release(TS_OTA_JOB_SD);
     return ret;
 }
 
@@ -566,9 +566,9 @@ cleanup:
         s_ota_url = NULL;
         s_ota_config.url = NULL;
     }
-    bool held = arg != NULL;
-    ts_sd_use_end(&held);
-    ts_ota_release();
+    uint8_t held = (uintptr_t)arg;
+    ts_file_use_end(&held);
+    ts_ota_release(TS_OTA_JOB_SD);
     vTaskDelete(NULL);
 }
 
@@ -586,8 +586,8 @@ esp_err_t ts_ota_list_sdcard_firmwares(const char *dir_path,
 
     *count = 0;
 
-    TS_SD_GUARD(sd_in_use);
-    if (!ts_sd_use_begin(dir_path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
+    TS_FILE_GUARD(sd_in_use);
+    if (!ts_file_use_begin(dir_path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     DIR *dir = opendir(dir_path);
     if (!dir) {
         ESP_LOGE(TAG, "Failed to open directory: %s", dir_path);

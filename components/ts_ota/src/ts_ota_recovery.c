@@ -30,7 +30,7 @@
  */
 
 #include <stdio.h>
-#include "ts_sd_usage.h"
+#include "ts_file_usage.h"
 #include <errno.h>
 #include <string.h>
 #include <stdlib.h>
@@ -309,92 +309,6 @@ cleanup:
 }
 
 /**
- * @brief 执行 WebUI (www) 恢复
- */
-static esp_err_t do_www_recovery(const char *www_path)
-{
-    esp_err_t ret;
-    FILE *f = NULL;
-    uint8_t *buffer = NULL;
-    const esp_partition_t *www_partition = NULL;
-
-    ESP_LOGI(TAG, "Starting WebUI recovery from: %s", www_path);
-
-    // 查找 www 分区
-    www_partition = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "www");
-    if (!www_partition) {
-        ESP_LOGW(TAG, "No www partition found, skipping WebUI recovery");
-        return ESP_OK;  // 不是错误，只是没有 www 分区
-    }
-
-    // 打开文件
-    f = fopen(www_path, "rb");
-    if (!f) {
-        ESP_LOGW(TAG, "WebUI file not found: %s", www_path);
-        return ESP_OK;  // 可选文件，不存在不是错误
-    }
-
-    // 获取文件大小
-    fseek(f, 0, SEEK_END);
-    size_t file_size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-
-    if (file_size > www_partition->size) {
-        ESP_LOGE(TAG, "WebUI file too large: %zu > %lu", file_size, www_partition->size);
-        fclose(f);
-        return ESP_ERR_INVALID_SIZE;
-    }
-
-    ESP_LOGI(TAG, "WebUI size: %zu bytes, partition size: %lu", file_size, www_partition->size);
-
-    // 分配缓冲区
-    buffer = RECOVERY_MALLOC(RECOVERY_BUFFER_SIZE);
-    if (!buffer) {
-        fclose(f);
-        return ESP_ERR_NO_MEM;
-    }
-
-    // 擦除分区
-    ESP_LOGI(TAG, "Erasing www partition...");
-    ret = esp_partition_erase_range(www_partition, 0, www_partition->size);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to erase www partition: %s", esp_err_to_name(ret));
-        goto cleanup;
-    }
-
-    // 写入数据
-    size_t written = 0;
-    while (written < file_size) {
-        size_t read_len = fread(buffer, 1, RECOVERY_BUFFER_SIZE, f);
-        if (read_len == 0) break;
-
-        ret = esp_partition_write(www_partition, written, buffer, read_len);
-        if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to write www partition: %s", esp_err_to_name(ret));
-            goto cleanup;
-        }
-
-        written += read_len;
-
-        // 每 10% 打印进度
-        int percent = (written * 100) / file_size;
-        static int last_percent_www = -1;
-        if (percent / 10 != last_percent_www / 10) {
-            ESP_LOGI(TAG, "WebUI recovery progress: %d%%", percent);
-            last_percent_www = percent;
-        }
-    }
-
-    ESP_LOGI(TAG, "✅ WebUI recovery completed successfully!");
-    ret = ESP_OK;
-
-cleanup:
-    if (f) fclose(f);
-    if (buffer) free(buffer);
-    return ret;
-}
-
-/**
  * @brief 删除 recovery 文件
  */
 static void cleanup_recovery_files(const recovery_manifest_t *manifest)
@@ -461,13 +375,11 @@ static void recovery_result(const char *version, const char *message)
 
 static esp_err_t check_recovery(void)
 {
-    TS_SD_GUARD(held);
-    if (!ts_sd_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
+    TS_FILE_GUARD(held);
+    if (!ts_file_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     struct stat st;
     recovery_manifest_t manifest;
     esp_err_t ret;
-    bool firmware_done = false;
-    bool www_done = false;
 
     ESP_LOGI(TAG, "Checking for SD card recovery...");
 
@@ -526,15 +438,14 @@ static esp_err_t check_recovery(void)
         return ESP_ERR_NOT_FOUND;
     }
 
-    /* Boot-time recovery is a complete package path. Validate the WebUI image
-     * before changing the boot partition so a partial SD card package cannot
-     * leave the device with a new app but no usable /www UI.
-     */
-    if (manifest.www[0] && stat(www_path, &st) != 0) {
-        recovery_result(manifest.version, "缺少网页文件，尚未写入固件。请补齐 www.bin。\r\nNo firmware written. Add the matching www.bin.");
-        ESP_LOGE(TAG, "WebUI file required for recovery but not found: %s", www_path);
-        ESP_LOGE(TAG, "Copy www.bin next to TianShanOS.bin or set manifest www to an empty string for app-only recovery");
-        return ESP_ERR_NOT_FOUND;
+    /* Reject an unusable companion before selecting a new boot partition. */
+    if (manifest.www[0]) {
+        const esp_partition_t *www = esp_partition_find_first(
+            ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "www");
+        if (!www || stat(www_path, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > www->size) {
+            recovery_result(manifest.version, "网页文件缺失或大小不符，尚未写入主固件。请重新复制配套的 www.bin。\r\nFirmware unchanged. Copy the matching www.bin and retry.");
+            return ESP_ERR_INVALID_SIZE;
+        }
     }
 
     // 执行固件恢复
@@ -545,35 +456,31 @@ static esp_err_t check_recovery(void)
         ESP_LOGE(TAG, "❌ Firmware recovery failed: %s", esp_err_to_name(ret));
         return ret;
     }
-    firmware_done = true;
+    ts_ota_set_completed("主固件已写入，等待重启");
 
     // 执行 WebUI 恢复
     if (manifest.www[0]) {
-        ret = do_www_recovery(www_path);
+        ret = ts_ota_www_restore_file(www_path);
         if (ret != ESP_OK) {
             recovery_result(manifest.version, "主固件已写入，网页恢复失败。请重新准备配套文件。\r\nFirmware written. WebUI recovery failed. Copy a matching pair and retry.");
             ESP_LOGE(TAG, "❌ WebUI recovery failed: %s", esp_err_to_name(ret));
             return ret;
         }
-        www_done = true;
     }
 
     // 清理 recovery 文件
-    if (manifest.delete_after && firmware_done) {
+    if (manifest.delete_after) {
         ESP_LOGI(TAG, "Cleaning up recovery files...");
         cleanup_recovery_files(&manifest);
     }
 
-    recovery_result(manifest.version, www_done ?
+    recovery_result(manifest.version, manifest.www[0] ?
         "主固件和网页已写入。重启后请核对版本。\r\nFirmware and WebUI written. Check the version after restart." :
         "已写入主固件，未更新网页。重启后请核对版本。\r\nFirmware written. WebUI unchanged. Check the version after restart.");
 
     // 重启
     ESP_LOGW(TAG, "===========================================");
     ESP_LOGW(TAG, "  RECOVERY COMPLETE - REBOOTING IN 3s");
-    ESP_LOGW(TAG, "  Firmware: %s, WebUI: %s",
-             firmware_done ? "✅" : "❌",
-             www_done ? "✅" : "⏭️");
     ESP_LOGW(TAG, "===========================================");
 
     vTaskDelay(pdMS_TO_TICKS(3000));
@@ -586,7 +493,7 @@ esp_err_t ts_ota_check_recovery(void)
 {
     if (!ts_ota_claim(TS_OTA_JOB_RECOVERY)) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = check_recovery();
-    ts_ota_release();
+    ts_ota_release(TS_OTA_JOB_RECOVERY);
     return ret;
 }
 
@@ -601,8 +508,8 @@ esp_err_t ts_ota_check_recovery(void)
  */
 esp_err_t ts_ota_create_recovery_manifest(const char *version, bool force)
 {
-    TS_SD_GUARD(held);
-    if (!ts_sd_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
+    TS_FILE_GUARD(held);
+    if (!ts_file_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     // 创建 recovery 目录
     mkdir(RECOVERY_DIR, 0755);
 

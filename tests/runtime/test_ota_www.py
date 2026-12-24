@@ -23,11 +23,16 @@ typedef void *esp_http_client_handle_t;
 static uint8_t source[8192], flash[sizeof source];
 static const esp_partition_t part_fixture={sizeof flash};
 #define esp_partition_find_first(...) (&part_fixture)
-static bool mounted=true,s_www_ota_abort_requested,chunked;
+static bool mounted=true,s_www_ota_abort_requested,chunked,updating;
+static bool ts_www_begin_update(void){assert(!updating);updating=true;return true;}
+static void ts_www_end_update(void){assert(updating);updating=false;}
 static size_t sent,events,erasures;
 static ts_ota_state_t outcome;
-static struct { bool from_sdcard;const char *url; } s_www_config={false,"image.bin"};
-enum {OK,UNMOUNT,ERASE,WRITE,VERIFY,MOUNT,ENTRY,SHORT};
+static struct { bool from_sdcard;char url[256];ts_ota_progress_cb_t progress_cb;void *user_data; } s_www_config={false,"image.bin"};
+static ts_ota_job_t job;
+ts_ota_job_t ts_ota_job(void){return job;}
+esp_err_t ts_ota_www_init(void){return ESP_OK;}
+enum {OK,UNMOUNT,ERASE,WRITE,VERIFY,MOUNT,ENTRY,SHORT,LATE_ABORT};
 static int fault;
 static int esp_spiffs_mounted(const char *name){return mounted;}
 static int esp_vfs_spiffs_unregister(const char *name){
@@ -36,20 +41,21 @@ static int esp_vfs_spiffs_unregister(const char *name){
 }
 static int esp_vfs_spiffs_register(const esp_vfs_spiffs_conf_t *c){
     assert(!mounted && !c->format_if_mount_failed);
-    if(fault==MOUNT)return ESP_FAIL;
+    if(fault==MOUNT || fault==LATE_ABORT)return ESP_FAIL;
     mounted=true;return ESP_OK;
 }
 static int esp_partition_erase_range(const esp_partition_t *p,size_t off,size_t n){
-    assert(!mounted && off+n<=sizeof flash);++erasures;
+    assert(updating && !mounted && off+n<=sizeof flash);++erasures;
+    if(fault==LATE_ABORT)s_www_ota_abort_requested=true;
     memset(flash+off,255,n);return fault==ERASE?ESP_FAIL:ESP_OK;
 }
 static int esp_partition_write(const esp_partition_t *p,size_t off,const void *data,size_t n){
-    assert(!mounted && off+n<=sizeof flash);
+    assert(updating && !mounted && off+n<=sizeof flash);
     if(fault==WRITE)return ESP_FAIL;
     memcpy(flash+off,data,n);return ESP_OK;
 }
 static int esp_partition_read(const esp_partition_t *p,size_t off,uint8_t *data,size_t n){
-    assert(!mounted && off+n<=sizeof flash);
+    assert(updating && !mounted && off+n<=sizeof flash);
     memcpy(data,flash+off,n);if(fault==VERIFY)data[0]^=1;return ESP_OK;
 }
 static int mock_stat(const char *name,struct stat *out){
@@ -68,12 +74,12 @@ static int esp_http_client_read(void *c,char *dest,size_t n){
 #define esp_http_client_cleanup(c) ((void)0)
 static void www_ota_update_progress(ts_ota_state_t state,size_t done,size_t size,const char *msg){outcome=state;}
 '''
-code += body(www,'remount_www') + body(www,'install_www')
+code += body(www,'remount_www') + body(www,'install_www') + body(www,'install_file') + body(www,'ts_ota_www_restore_file')
 code += r'''
 int main(void){
     for(unsigned i=0;i<sizeof source;i++)source[i]=(uint8_t)(i*13);
     FILE *f=fopen("image.bin","wb");assert(f && fwrite(source,1,sizeof source,f)==sizeof source && !fclose(f));
-    const char *names[]={NULL,"webui_unmount","webui_erase","webui_write","webui_verify","webui_mount","webui_entry","webui_write"};
+    const char *names[]={NULL,"webui_unmount","webui_erase","webui_write","webui_verify","webui_mount","webui_entry","webui_transfer"};
     for(int mode=0;mode<4;mode++){
         s_www_config.from_sdcard=mode==1;
         chunked=mode==3;
@@ -81,13 +87,24 @@ int main(void){
             const char *stage=NULL;
             mounted=true;events=erasures=0;
             int rc=install_www(mode==0?source:NULL,mode==0?sizeof source:0,&stage);
-            assert(mounted==(fault!=MOUNT) && erasures==(fault!=UNMOUNT));
+            assert(!updating && mounted==(fault!=MOUNT) && erasures==(fault!=UNMOUNT));
             if(fault==OK){
                 assert(!rc && outcome==TS_OTA_STATE_PENDING_REBOOT && events==1 && !memcmp(source,flash,sizeof flash));
             } else assert(rc && !events && outcome==TS_OTA_STATE_ERROR && !strcmp(stage,names[fault]));
         }
     }
-    puts("PASS WebUI installer: browser, SD, HTTP, chunked, short transfer, detach/write/verify/remount errors");
+    fault=OK;mounted=false;erasures=events=0;
+    assert(ts_ota_www_restore_file("image.bin")==ESP_ERR_INVALID_STATE && !erasures);
+    job=TS_OTA_JOB_RECOVERY;
+    assert(ts_ota_www_restore_file("image.bin")==ESP_OK && mounted && !updating && events==1);
+    fault=VERIFY;mounted=false;
+    assert(ts_ota_www_restore_file("image.bin")!=ESP_OK && !updating && outcome==TS_OTA_STATE_ERROR);
+    fault=LATE_ABORT;
+    const char *stage=NULL;mounted=true;events=erasures=0;
+    assert(install_www(source,sizeof source,&stage)!=ESP_OK);
+    assert(!mounted && !updating && erasures==1 && !events && outcome==TS_OTA_STATE_ERROR);
+    assert(!strcmp(stage,"webui_mount"));
+    puts("PASS WebUI installer: browser, SD, boot recovery, HTTP, chunked, short transfer, detach/write/verify/remount errors");
 }
 '''
 run_native(code,extra_include_dirs=[Path('components/ts_ota/include'),Path('components/ts_core/ts_event/include')])

@@ -575,7 +575,7 @@ test('SD card OTA skips factory images when selecting firmware from a directory'
     assert.equal(paths.www, '/sdcard/www.bin');
 });
 
-for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','timeout','pending-recovery','wrong-size','unknown-recovery','web-erase','web-timeout','web-busy']) {
+for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','timeout','pending-recovery','wrong-size','unknown-recovery','web-erase','web-timeout','web-busy','locked','recovery_pending','recovery_unknown','pending-boot']) {
     test('proxy upgrade: '+option, async()=>{
         const d=await device();
         const {state,h}=d;
@@ -587,7 +587,7 @@ for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','
         h.ctx.apiCall=async(endpoint,params)=>{
             const reply=await d.apiCall(endpoint,params);
             if(endpoint==='ota.partitions')Object.assign(reply.data,{
-                direct_upload:true,www_capacity:option==='wrong-size'?32:16,sd_mounted:!['no-card','cancel'].includes(option),
+                direct_upload:true,reboot_pending:option==='pending-boot',www_capacity:option==='wrong-size'?32:16,sd_mounted:!['no-card','cancel'].includes(option),
                 recovery_pending:option==='unknown-recovery'?null:option==='pending-recovery',boot:option==='no-boot'?null:state.firmwareWritten?state.next:state.running
             });
             return reply;
@@ -601,6 +601,8 @@ for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','
                 uploads.push(url);
                 if(option==='timeout')return answer({error:'Request body timed out'},408);
                 const app=url.includes('/firmware?');
+                if (!app && option==='locked')return answer({error:'maintenance_locked'},403);
+                if (!app && option.startsWith('recovery_'))return answer({error:option},409);
                 if (!app && option==='web-timeout')return answer({error:'Request body timed out'},408);
                 if (!app && option==='web-busy')return answer({error:'OTA upload busy'},409);
                 if (!app && option==='web-erase')return answer({error:'ESP_FAIL',stage:'webui_erase'},500);
@@ -612,9 +614,16 @@ for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','
             return fetch(url);
         };
         await h.run("upgradeViaProxy('https://ota.fixture.invalid')");
-        assert.equal(!retry.hidden,option.startsWith('web-'));
+        const refused=option==='locked'||option.startsWith('recovery_');
+        assert.equal(!retry.hidden,option.startsWith('web-')||refused);
+        if(refused){
+            assert.equal(h.run('otaUpgrade.rows[1]'),'notWritten');
+            assert.equal(h.el('ota-state-text').textContent,h.ctx.t('otaFlow.webNotWritten'));
+            const key=option==='locked'?'locked':option==='recovery_pending'?'rescuePending':'rescueUnknown';
+            assert.equal(h.el('ota-message').textContent,h.ctx.t('otaFlow.'+key));
+        }
         if(option==='no-card'||option==='cancel')assert.equal(confirmations,1);
-        if(['cancel','bad-hash','pending-recovery','wrong-size','unknown-recovery'].includes(option))assert.equal(uploads.length,0);
+        if(['cancel','bad-hash','pending-recovery','wrong-size','unknown-recovery','pending-boot'].includes(option))assert.equal(uploads.length,0);
         else if(option==='timeout') {
             assert.equal(uploads.length,1);
             assert.equal(h.el('ota-state-text').textContent,h.ctx.t('otaFlow.uploadTimeoutTitle'));

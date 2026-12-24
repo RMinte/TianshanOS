@@ -56,7 +56,7 @@ static int ts_console_exec(const char *cmd,void *out) { assert(strlen(cmd)<128);
 code += r'''
 static FILE *resource_open(const char *path,const char *mode) {const char *root=getenv("RESOURCE_DIR");assert(root&&!strncmp(path,"/sdcard/",8));char full[512];snprintf(full,sizeof(full),"%s%s",root,path+7);return fopen(full,mode);}
 '''
-code += '#define TS_SD_GUARD(name) bool name=false\n#define ts_sd_use_begin(path,held) ((void)(path),(void)(held),true)\n#define fopen resource_open\n' + extract(Path('components/ts_storage/src/ts_storage.c'),'ts_storage_read_file') + '\n#undef fopen\n'
+code += '#define TS_FILE_GUARD(name) bool name=false\n#define ts_file_use_begin(path,held) ((void)(path),(void)(held),true)\n#define fopen resource_open\n' + extract(Path('components/ts_storage/src/ts_storage.c'),'ts_storage_read_file') + '\n#undef fopen\n'
 code += extract(manager,'require_action_resource')
 code += extract(manager,'append_led_cli_argument')
 code += extract(led_api, 'filter_name_to_type')

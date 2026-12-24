@@ -6,7 +6,7 @@
  * @version 1.0.0
  */
 
-#include "ts_sd_usage.h"
+#include "ts_file_usage.h"
 #include "ts_api.h"
 #include "ts_api_sd.h"
 #include "ts_storage.h"
@@ -120,8 +120,8 @@ static esp_err_t api_storage_list(const cJSON *params, ts_api_result_t *result)
         // }
     }
     
-    TS_SD_GUARD(sd);
-    if (!ts_sd_use_begin(path, &sd)) return sd_access_error(result);
+    TS_FILE_GUARD(sd);
+    if (!ts_file_use_begin(path, &sd)) return sd_access_error(result);
     DIR *dir = opendir(path);
     if (!dir) {
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Directory not found");
@@ -362,8 +362,8 @@ static esp_err_t api_storage_read(const cJSON *params, ts_api_result_t *result)
     
     const char *path = path_param->valuestring;
     
-    TS_SD_GUARD(sd);
-    if (!ts_sd_use_begin(path, &sd)) return sd_access_error(result);
+    TS_FILE_GUARD(sd);
+    if (!ts_file_use_begin(path, &sd)) return sd_access_error(result);
     // 检查文件是否存在
     if (!ts_storage_exists(path)) {
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "File not found");

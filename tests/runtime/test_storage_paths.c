@@ -157,8 +157,6 @@ esp_err_t ts_api_sd_inspect(const cJSON *p,uint32_t sid,ts_api_result_t *r){retu
 #undef closedir
 
 bool ts_storage_sd_try_lock(void) { return pthread_mutex_trylock(&gate)==0; }
-bool ts_storage_write_lock(void) { return ts_storage_sd_try_lock(); }
-void ts_storage_write_unlock(void) { ts_storage_sd_unlock(); }
 void ts_storage_sd_unlock(void) { assert(!pthread_mutex_unlock(&gate)); }
 bool ts_storage_sd_name_is(const char *path, const char *name)
 {

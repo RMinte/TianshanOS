@@ -62,8 +62,8 @@ static int ts_ota_job(void){return upgrading;}
 static int ts_storage_sd_begin_maintenance(void){return in_use?ESP_ERR_INVALID_STATE:ESP_OK;}
 static bool ts_storage_sd_try_lock(void){return true;}
 static void ts_storage_sd_unlock(void){}
-#define ts_storage_write_lock ts_storage_sd_try_lock
-#define ts_storage_write_unlock ts_storage_sd_unlock
+#define TS_FILE_GUARD(name) uint8_t name=0
+#define ts_file_write_begin(path,held) ((void)(held), true)
 static bool ts_storage_sd_mounted(void){return !missing;}
 static const char *ts_ota_recovery_notice(void){return NULL;}
 static int ts_storage_sd_stats(ts_storage_stats_t *s){s->used_bytes=1;s->free_bytes=1000000;return ESP_OK;}

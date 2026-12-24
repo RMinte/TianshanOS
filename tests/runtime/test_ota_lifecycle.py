@@ -72,7 +72,7 @@ static int create_sd_task(void (*fn)(void*),const char *name,unsigned stack,void
 core=Path(CORE).read_text()
 from sd_access_fixture import admission
 # Run the production ownership transfer on the fixture file, never a real mount.
-code+=admission.replace('strncmp(path, "/sdcard", 7) || (path[7] && path[7] != \'/\')','strcmp(path,"normal.bin")')
+code+=admission.replace('on_volume(path, "/sdcard")','(path && !strcmp(path,"normal.bin"))')
 code+=core[core.index('static bool s_initialized'):core.index('// Rollback timer')]
 for name in ['ota_set_state','ts_ota_get_progress','ota_notify_progress','ts_ota_update_progress','ts_ota_set_error','ts_ota_set_completed','ts_ota_abort']:
     code+=function(CORE,name)
@@ -109,25 +109,31 @@ static void refused_without_mutation(void) {
 static void start_from_api(void) {cJSON *params=cJSON_Parse("{\"file\":\"normal.bin\",\"no_reboot\":true}");ts_api_result_t r={0};assert(api_ota_start_file(params,&r)==ESP_OK&&r.code==TS_API_OK&&cJSON_IsTrue(cJSON_GetObjectItem(r.data,"started")));cJSON_Delete(params);ts_api_result_free(&r);}
 static void complete_worker(void) {join_tasks();assert(ts_ota_job()==TS_OTA_JOB_NONE&&!s_ota_task_handle&&!s_ota_url&&s_ota_config.url==NULL);assert(s_state==TS_OTA_STATE_PENDING_REBOOT&&s_error==TS_OTA_ERR_NONE);assert(begin_calls==1&&end_calls==1&&boot_choices==1&&!flash_aborts&&written_size==sizeof(firmware)&&!memcmp(written_bytes,firmware,sizeof(firmware)));assert(!ota_events[TS_EVENT_OTA_ABORTED]);}
 int main(void) {
+    ts_ota_set_completed("recovery");
+    assert(ts_ota_reboot_pending() && !ts_ota_claim(TS_OTA_JOB_SD));
+    s_state=TS_OTA_STATE_IDLE;
     s_ota_mutex=xSemaphoreCreateMutex();paused=xSemaphoreCreateBinary();resume_worker=xSemaphoreCreateBinary();ota_event_hook=event_pause;make_firmware();
-    assert(ts_ota_www_read_begin());
-    assert(!ts_ota_claim(TS_OTA_JOB_WWW) && ts_ota_job()==TS_OTA_JOB_NONE);
-    ts_ota_www_read_end();
     for(int job=TS_OTA_JOB_HTTPS;job<=TS_OTA_JOB_RECOVERY;job++){
         assert(ts_ota_claim(job));
         for(int other=TS_OTA_JOB_HTTPS;other<=TS_OTA_JOB_RECOVERY;other++)assert(!ts_ota_claim(other));
-        if(job==TS_OTA_JOB_WWW)assert(!ts_ota_www_read_begin());
-        ts_ota_release();
+        ts_ota_release(job==TS_OTA_JOB_WWW?TS_OTA_JOB_SD:TS_OTA_JOB_WWW);
+        assert(ts_ota_job()==job);
+        ts_ota_release(job);
     }
     assert(ts_ota_claim(TS_OTA_JOB_BROWSER));
     assert(ts_ota_abort()==ESP_ERR_NOT_SUPPORTED && ts_ota_job()==TS_OTA_JOB_BROWSER);
-    ts_ota_release();
+    ts_ota_release(TS_OTA_JOB_BROWSER);
     reset_fixture();
     assert(ts_ota_upload_begin(0)==ESP_ERR_INVALID_SIZE && ts_ota_job()==TS_OTA_JOB_NONE);
     assert(ts_ota_upload_begin(sizeof firmware)==ESP_OK && !ts_ota_claim(TS_OTA_JOB_BROWSER));
     assert(ts_ota_upload_end(false)==ESP_ERR_INVALID_SIZE && ts_ota_job()==TS_OTA_JOB_UPLOAD);
     assert(ts_ota_upload_write(firmware,sizeof firmware)==ESP_OK);
     assert(ts_ota_upload_end(false)==ESP_OK && ts_ota_job()==TS_OTA_JOB_NONE && boot_choices==1);
+    for(int job=TS_OTA_JOB_HTTPS;job<=TS_OTA_JOB_RECOVERY;job++){
+        bool companion=job==TS_OTA_JOB_WWW || job==TS_OTA_JOB_WWW_UPLOAD;
+        assert(ts_ota_claim(job)==companion);
+        if(companion)ts_ota_release(job);
+    }
     reset_fixture();
     assert(ts_ota_claim(TS_OTA_JOB_BROWSER));
     assert(upload_begin(sizeof firmware)==ESP_OK);
@@ -139,7 +145,7 @@ int main(void) {
     assert(ts_ota_flash_image(firmware,sizeof firmware,&step)==ESP_ERR_OTA_VALIDATE_FAILED);
     assert(!strcmp(step,"firmware_verify") && s_error==TS_OTA_ERR_VERIFY_FAILED && !boot_choices);
     assert(ts_ota_job()==TS_OTA_JOB_BROWSER);
-    ts_ota_release();verify_error=false;
+    ts_ota_release(TS_OTA_JOB_BROWSER);verify_error=false;
     for(int stage=PAUSE_QUEUED;stage<=PAUSE_COMPLETED;stage++) {
         reset_fixture();pause_stage=stage;pause_once=true;start_from_api();assert(xSemaphoreTake(paused,portMAX_DELAY));assert(ts_ota_sdcard_is_running() && s_users==1);assert(!ts_ota_claim(TS_OTA_JOB_BROWSER));refused_without_mutation();xSemaphoreGive(resume_worker);complete_worker();assert(!restarts && !s_users);refused_without_mutation();
     }

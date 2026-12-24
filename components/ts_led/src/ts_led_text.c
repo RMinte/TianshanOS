@@ -7,6 +7,7 @@
  */
 
 #include "ts_led_text.h"
+#include "ts_file_usage.h"
 #include "esp_attr.h"
 #include "ts_led.h"
 #include "ts_led_font.h"
@@ -865,7 +866,7 @@ bool ts_led_text_uses_sd(void)
     if (!led->initialized || xSemaphoreTake(led->mutex, 0) != pdTRUE) return false;
     bool active = false;
     for (int i = 0; i < MAX_OVERLAY_DEVICES; ++i) {
-        if (s_overlays[i].font && s_overlays[i].font->sd_in_use) active = true;
+        if (s_overlays[i].font && s_overlays[i].font->sd_in_use == TS_USE_SD) active = true;
     }
     xSemaphoreGive(led->mutex);
     return active;

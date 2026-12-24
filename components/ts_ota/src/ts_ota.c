@@ -27,45 +27,36 @@ static const char *TAG = "ts_ota";
 
 static bool s_initialized = false;
 static _Atomic ts_ota_job_t s_job;
-static _Atomic unsigned s_www_readers;
-
-bool ts_ota_www_read_begin(void)
-{
-    ++s_www_readers;
-    if (s_job != TS_OTA_JOB_WWW) return true;
-    --s_www_readers;
-    return false;
-}
-
-void ts_ota_www_read_end(void)
-{
-    --s_www_readers;
-}
+static _Atomic ts_ota_state_t s_state = TS_OTA_STATE_IDLE;
 
 ts_ota_job_t ts_ota_job(void)
 {
     return s_job;
 }
 
+bool ts_ota_reboot_pending(void)
+{
+    return s_state == TS_OTA_STATE_PENDING_REBOOT;
+}
+
 bool ts_ota_claim(ts_ota_job_t job)
 {
     ts_ota_job_t idle = TS_OTA_JOB_NONE;
     if (!atomic_compare_exchange_strong(&s_job, &idle, job)) return false;
-    /* New requests now yield. Never unmount SPIFFS beneath an existing read. */
-    if (job == TS_OTA_JOB_WWW && s_www_readers) {
-        ts_ota_release();
+    if (ts_ota_reboot_pending() &&
+        job != TS_OTA_JOB_WWW && job != TS_OTA_JOB_WWW_UPLOAD) {
+        ts_ota_release(job);
         return false;
     }
     return true;
 }
 
-void ts_ota_release(void)
+void ts_ota_release(ts_ota_job_t owner)
 {
-    s_job = TS_OTA_JOB_NONE;
+    atomic_compare_exchange_strong(&s_job, &owner, TS_OTA_JOB_NONE);
 }
 
 static SemaphoreHandle_t s_ota_mutex = NULL;
-static ts_ota_state_t s_state = TS_OTA_STATE_IDLE;
 static ts_ota_error_t s_error = TS_OTA_ERR_NONE;
 static ts_ota_progress_cb_t s_progress_cb = NULL;
 static void *s_user_data = NULL;
@@ -263,7 +254,7 @@ esp_err_t ts_ota_abort(void)
     if (job == TS_OTA_JOB_UPLOAD && s_upload_handle) {
         esp_ota_abort(s_upload_handle);
         s_upload_handle = 0;
-        ts_ota_release();
+        ts_ota_release(TS_OTA_JOB_UPLOAD);
     }
 
     ota_set_state(TS_OTA_STATE_IDLE, "已中止");
@@ -404,12 +395,6 @@ static esp_err_t upload_begin(size_t total_size)
 
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
 
-    if (s_state != TS_OTA_STATE_IDLE && s_state != TS_OTA_STATE_ERROR) {
-        xSemaphoreGive(s_ota_mutex);
-        ESP_LOGE(TAG, "OTA already in progress");
-        return ESP_ERR_INVALID_STATE;
-    }
-
     // Get next update partition
     s_upload_partition = esp_ota_get_next_update_partition(NULL);
     if (!s_upload_partition) {
@@ -452,7 +437,7 @@ esp_err_t ts_ota_upload_begin(size_t total_size)
 {
     if (!ts_ota_claim(TS_OTA_JOB_UPLOAD)) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = upload_begin(total_size);
-    if (ret != ESP_OK) ts_ota_release();
+    if (ret != ESP_OK) ts_ota_release(TS_OTA_JOB_UPLOAD);
     return ret;
 }
 
@@ -530,7 +515,7 @@ static esp_err_t upload_end(bool auto_reboot, ts_ota_job_t owner)
     } else {
         ota_set_error(TS_OTA_ERR_INTERNAL, "完成失败");
     }
-    if (owner == TS_OTA_JOB_UPLOAD) ts_ota_release();
+    if (owner == TS_OTA_JOB_UPLOAD) ts_ota_release(TS_OTA_JOB_UPLOAD);
     xSemaphoreGive(s_ota_mutex);
     if (ret != ESP_OK) return ret;
 
@@ -594,7 +579,7 @@ static esp_err_t upload_abort(ts_ota_job_t owner)
     esp_ota_abort(s_upload_handle);
     s_upload_handle = 0;
     if (s_state != TS_OTA_STATE_ERROR) ota_set_state(TS_OTA_STATE_IDLE, "已取消");
-    if (owner == TS_OTA_JOB_UPLOAD) ts_ota_release();
+    if (owner == TS_OTA_JOB_UPLOAD) ts_ota_release(TS_OTA_JOB_UPLOAD);
     
     xSemaphoreGive(s_ota_mutex);
 
@@ -689,7 +674,11 @@ void ts_ota_set_error(ts_ota_error_t error, const char *msg)
 
 void ts_ota_set_completed(const char *msg)
 {
-    if (!s_ota_mutex) return;
+    /* SD recovery selects the boot image before normal OTA initialization. */
+    if (!s_ota_mutex) {
+        s_state = TS_OTA_STATE_PENDING_REBOOT;
+        return;
+    }
     
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
     

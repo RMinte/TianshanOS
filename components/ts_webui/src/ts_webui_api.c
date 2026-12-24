@@ -669,10 +669,11 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
     esp_err_t reboot_param = ts_http_get_query_param(req, "auto_reboot", reboot, sizeof(reboot));
     bool auto_reboot = firmware && (reboot_param == ESP_ERR_NOT_FOUND ||
                                   (reboot_param == ESP_OK && !strcmp(reboot, "true")));
-    if (!ts_ota_claim(firmware ? TS_OTA_JOB_BROWSER : TS_OTA_JOB_WWW))
-        return ts_http_send_error(req, 409, "OTA upload busy");
+    ts_ota_job_t job = firmware ? TS_OTA_JOB_BROWSER : TS_OTA_JOB_WWW_UPLOAD;
+    if (!ts_ota_claim(job))
+        return ts_http_send_error(req, 409, firmware && ts_ota_reboot_pending() ? "ota_pending_reboot" : "OTA upload busy");
     if (!ts_storage_sd_try_lock()) {
-        ts_ota_release();
+        ts_ota_release(job);
         return ts_http_send_error(req, 409, "storage_busy");
     }
     const char *notice = ts_storage_sd_mounted() ? ts_ota_recovery_notice() : NULL;
@@ -680,7 +681,7 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
     bool unknown = notice && !strcmp(notice, "unknown");
     ts_storage_sd_unlock();
     if (unknown || conflict || ts_maintenance_locked()) {
-        ts_ota_release();
+        ts_ota_release(job);
         return ts_http_send_error(req, 409, unknown ? "recovery_unknown" : conflict ? "recovery_pending" : "maintenance_locked");
     }
     const char *stage = firmware ? "firmware_begin" : "webui_prepare";
@@ -688,7 +689,8 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
                                ts_ota_www_flash_image(req->body, req->body_len, &stage);
     char json[320];
     if (ret != ESP_OK) {
-        ts_ota_release();
+        ts_ota_release(job);
+        if (!strcmp(stage, "webui_busy")) return ts_http_send_error(req, 409, "webui_busy");
         snprintf(json, sizeof(json),
             "{\"status\":\"failed\",\"stage\":\"%s\",\"error\":\"%s\"}", stage, esp_err_to_name(ret));
         return ts_http_send_json(req, ret == ESP_ERR_INVALID_STATE ? 409 :
@@ -706,7 +708,7 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
         firmware ? "true" : "false", auto_reboot ? "true" : "false",
         partial ? ",\"error\":\"backup_failed\"" : "");
     ret = ts_http_send_json(req, partial ? 409 : 200, json);
-    ts_ota_release();
+    ts_ota_release(job);
     if (ret == ESP_OK && auto_reboot && !partial) schedule_reboot_after_response(OTA_UPLOAD_REBOOT_DELAY_MS);
     return ret;
 }

@@ -353,6 +353,7 @@ static bool ts_storage_sd_try_lock(void){return true;}
 static bool ts_storage_sd_mounted(void){return false;}
 static void ts_storage_sd_unlock(void){}
 static const char *ts_ota_recovery_notice(void){return NULL;}
+static bool ts_ota_reboot_pending(void){return true;}
 static bool ts_ota_can_rollback(void) {++ota_rollback_reads;return true;}
 '''
 code += extract('ts_security_check_permission', Path('components/ts_security/src/ts_security.c').read_text())
@@ -397,7 +398,7 @@ int main(void) {
       cJSON_Delete(reply);
     }
     ts_api_result_t ota_result={0};ts_api_call_for_session("ota.partitions",NULL,4,&ota_result);assert(ota_result.code==0&&cJSON_GetArraySize(ota_result.data)==1);ts_api_result_free(&ota_result);
-    ts_api_result_init(&ota_result);api_ota_partitions(NULL,&ota_result);assert(cJSON_GetObjectItem(ota_result.data,"next"));ts_api_result_free(&ota_result);
+    ts_api_result_init(&ota_result);api_ota_partitions(NULL,&ota_result);assert(cJSON_GetObjectItem(ota_result.data,"next") && cJSON_IsTrue(cJSON_GetObjectItem(ota_result.data,"reboot_pending")));ts_api_result_free(&ota_result);
     session_live=false;api_method("/api/v1/ota/partitions",NULL,"root",200,TS_HTTP_GET);
     unsigned before_unauthorized=calls;api_method("/api/v1/ota/progress",NULL,"root",401,TS_HTTP_GET);api("/api/v1/system/reboot","{}","root",401);assert(calls==before_unauthorized);session_live=true;
     ota_running_error=true;api_method("/api/v1/ota/partitions",NULL,NULL,200,TS_HTTP_GET);assert(strstr(response,"Partition information unavailable"));ota_running_error=false;

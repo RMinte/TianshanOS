@@ -368,11 +368,30 @@ for (const language of ['zh-CN', 'en-US']) {
             const writes = endpoint => calls.filter(c=>c.endpoint===endpoint).length;
             assert.equal(writes('system/reboot'),0);
             state.firmwareWritten=false;
+            const targetCheck=deferred(),requested=deferred();
+            await page.route('**/api/v1/ota/partitions',async route=>{
+                requested.resolve();
+                await targetCheck.promise;
+                await route.continue();
+            },{times:1});
             await retry.click();
+            await requested.promise;
+            try {assert(await retry.isDisabled());} finally {targetCheck.resolve();}
             await page.waitForFunction(()=>otaUpgrade.phase==='done');
             assert.equal(writes('ota/www'),1);
+            assert(await retry.isEnabled());
             state.firmwareWritten=true;
+            const sent=deferred(),release=deferred();
+            await page.route('**/api/v1/ota/www*',async route=>{
+                sent.resolve(new URL(route.request().url()).searchParams.has('pair'));
+                await release.promise;
+                await route.continue();
+            },{times:1});
             await retry.click();
+            try {
+                assert(await sent.promise);
+                assert.equal(await page.evaluate(()=>otaUpgrade.rows[2]),'pending');
+            } finally { release.resolve(); }
             await page.waitForFunction(()=>document.getElementById('ota-state-text').textContent===t('ui.allUpgradeComplete'));
             assert.equal(writes('ota/firmware'),1);
             assert.equal(writes('ota/www'),2);

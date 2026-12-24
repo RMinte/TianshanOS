@@ -8,7 +8,8 @@
  */
 
 #include "ts_storage.h"
-#include "ts_sd_usage.h"
+#include "ts_file_usage.h"
+#include <stdatomic.h>
 #include "ts_log.h"
 #include "ts_event.h"
 #include "esp_vfs_fat.h"
@@ -57,79 +58,77 @@ static char s_mount_point[32] = "";
 static sdmmc_card_t *s_card = NULL;
 static StaticSemaphore_t s_gate_storage;
 static SemaphoreHandle_t s_gate;
-static StaticSemaphore_t s_writer_storage;
-static SemaphoreHandle_t s_writer;
 static _Atomic uint32_t s_generation;
-static _Atomic bool s_maintenance;
 static bool s_user_ejected;
-static _Atomic unsigned s_users;
 
-bool ts_sd_use_begin(const char *path, bool *held)
+/* Nonnegative counts admit ordinary files. -1 reserves the volume exclusively.
+ * Writers and maintenance share one recursive gate. Reads never wait on it. */
+static _Atomic int s_users, s_www_users;
+
+static bool on_volume(const char *path, const char *root)
 {
-    *held = false;
-    if (!path || strncmp(path, "/sdcard", 7) || (path[7] && path[7] != '/')) return true;
-    if (s_maintenance || !ts_storage_sd_try_lock()) return false;
-    if (s_card) {
-        *held = true;
-        ++s_users;
+    size_t n = strlen(root);
+    return path && !strncmp(path, root, n) && (!path[n] || path[n] == '/');
+}
+
+static bool reserve_volume(_Atomic int *users)
+{
+    int idle = 0;
+    return atomic_compare_exchange_strong(users, &idle, -1);
+}
+
+bool ts_www_begin_update(void) { return reserve_volume(&s_www_users); }
+void ts_www_end_update(void) { s_www_users = 0; }
+
+bool ts_file_use_begin(const char *path, uint8_t *held)
+{
+    *held = TS_USE_NONE;
+    bool sd = on_volume(path, "/sdcard");
+    if (!sd && !on_volume(path, "/www")) return true;
+    _Atomic int *users = sd ? &s_users : &s_www_users;
+    int count = *users;
+    do {
+        if (count < 0) return false;
+    } while (!atomic_compare_exchange_weak(users, &count, count + 1));
+    if (sd && !ts_storage_sd_mounted()) {
+        --s_users;
+        return false;
     }
-    ts_storage_sd_unlock();
-    return *held;
+    *held = sd ? TS_USE_SD : TS_USE_WWW;
+    return true;
 }
 
-void ts_sd_use_end(bool *held)
+void ts_file_use_end(uint8_t *held)
 {
-    if (!*held) return;
-    --s_users;
-    *held = false;
+    if (*held == TS_USE_SD) --s_users;
+    else if (*held == TS_USE_WWW) --s_www_users;
+    else if (*held == TS_WRITE_SD) ts_storage_sd_unlock();
+    *held = TS_USE_NONE;
 }
 
-/* Ordinary transactions serialize briefly. Maintenance never queues behind
- * another owner, and a caller inside maintenance may re-enter its own gate. */
 bool ts_storage_sd_try_lock(void)
 {
     if (!s_gate) s_gate = xSemaphoreCreateRecursiveMutexStatic(&s_gate_storage);
-    const TickType_t wait = s_maintenance ? 0 : pdMS_TO_TICKS(250);
+    const TickType_t wait = s_users < 0 ? 0 : pdMS_TO_TICKS(250);
     return s_gate && xSemaphoreTakeRecursive(s_gate, wait) == pdTRUE;
 }
 
-/* Serialize mutations, including a backup publishing its READY file. Count
- * queued writers as users, but never hold the mount gate across a transfer. */
-bool ts_storage_write_lock(void)
+bool ts_file_write_begin(const char *path, uint8_t *held)
 {
+    if (!on_volume(path, "/sdcard")) return ts_file_use_begin(path, held);
     if (!ts_storage_sd_try_lock()) return false;
-    if (!s_writer) s_writer = xSemaphoreCreateRecursiveMutexStatic(&s_writer_storage);
-    ++s_users;
-    ts_storage_sd_unlock();
-    if (s_writer && xSemaphoreTakeRecursive(s_writer, pdMS_TO_TICKS(250)) == pdTRUE) return true;
-    --s_users;
-    return false;
-}
-
-void ts_storage_write_unlock(void)
-{
-    xSemaphoreGiveRecursive(s_writer);
-    --s_users;
-}
-
-static esp_err_t release_idle_users(void)
-{
-    if (!s_users) return ESP_OK;
-    esp_err_t ret = ts_log_close_sd_file();
-    return ret == ESP_OK && s_users ? ESP_ERR_INVALID_STATE : ret;
+    *held = TS_WRITE_SD;
+    return true;
 }
 
 esp_err_t ts_storage_sd_begin_maintenance(void)
 {
-    if (s_maintenance || !s_gate || xSemaphoreTakeRecursive(s_gate, 0) != pdTRUE)
+    if (!s_gate || xSemaphoreTakeRecursive(s_gate, 0) != pdTRUE)
         return ESP_ERR_INVALID_STATE;
-    s_maintenance = true;
-    esp_err_t ret = release_idle_users();
-    if (ret != ESP_OK) {
-        s_maintenance = false;
-        ts_storage_sd_unlock();
-    }
-    return ret;
+    esp_err_t ret = s_users > 0 ? ts_log_close_sd_file() : ESP_OK;
+    if (ret == ESP_OK && reserve_volume(&s_users)) return ESP_OK;
+    ts_storage_sd_unlock();
+    return ret == ESP_OK ? ESP_ERR_INVALID_STATE : ret;
 }
 
 void ts_storage_sd_unlock(void) { xSemaphoreGiveRecursive(s_gate); }
@@ -373,7 +372,7 @@ static esp_err_t unmount_sd_locked(void)
         return ESP_OK;
     }
 
-    if (s_users) return ESP_ERR_INVALID_STATE;
+    if (s_users != -1) return ESP_ERR_INVALID_STATE;
     if (ff_diskio_get_pdrv_card(s_card) == 0xff) return ESP_ERR_INVALID_STATE;
     /* IDF releases the card before unregistering the path, even on a late error. */
     sdmmc_card_t *card = s_card;
@@ -392,7 +391,7 @@ void ts_storage_sd_finish_change(uint64_t before)
     bool mounted = s_card != NULL;
     char path[sizeof s_mount_point];
     if (changed) memcpy(path, s_mount_point, sizeof path);
-    s_maintenance = false;
+    if (s_users == -1) s_users = 0;
     ts_storage_sd_unlock();
     if (changed) ts_event_post(TS_EVENT_BASE_STORAGE,
         mounted ? TS_EVT_STORAGE_SD_MOUNTED : TS_EVT_STORAGE_SD_UNMOUNTED,
@@ -524,8 +523,7 @@ esp_err_t ts_storage_sd_inspect(ts_sd_media_t *media, bool probe)
     esp_err_t ret = ESP_OK;
     if (s_card) {
         media->mounted = true;
-        ret = sdmmc_get_status(s_card);
-        if (ret == ESP_OK) ret = describe_card(s_card, media);
+        ret = describe_card(s_card, media);
         if (ret == ESP_OK) {
             BYTE drive = ff_diskio_get_pdrv_card(s_card);
             const char volume[] = { '0' + drive, ':', 0 };
@@ -628,26 +626,27 @@ esp_err_t ts_storage_sd_info(uint64_t *capacity,size_t *sector_size)
 }
 esp_err_t ts_storage_sd_refresh(void)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
-    if (s_user_ejected && !s_card) {
-        ts_storage_sd_unlock();
-        return ESP_ERR_NOT_FOUND;
-    }
+    /* Never issue a raw status command alongside active filesystem I/O. */
+    esp_err_t ret = ts_storage_sd_begin_maintenance();
+    if (ret != ESP_OK) return ts_storage_sd_mounted() ? ESP_OK : ret;
     uint64_t before = s_generation;
-    esp_err_t ret=s_card ? sdmmc_get_status(s_card) : ESP_ERR_NOT_FOUND;
-    if(ret!=ESP_OK){
-        ret = release_idle_users();
-        if (s_card && ret == ESP_OK) ret = unmount_sd_locked();
-        if(ret==ESP_OK)ret=mount_sd_locked(NULL);
+    if (s_user_ejected && !s_card) ret = ESP_ERR_NOT_FOUND;
+    else if (!s_card || sdmmc_get_status(s_card) != ESP_OK) {
+        if (s_card) ret = unmount_sd_locked();
+        if (ret == ESP_OK) ret = mount_sd_locked(NULL);
     }
-    ts_storage_sd_finish_change(before);return ret;
+    ts_storage_sd_finish_change(before);
+    return ret;
 }
 
 /* Resolve the actual FAT name; distinguish absence from I/O/driver failure. */
 esp_err_t ts_storage_sd_resolve_name(const char *path, char *name, size_t capacity)
 {
     if (!path || !name || !capacity) return ESP_ERR_INVALID_ARG;
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    TS_FILE_GUARD(access);
+    /* The directory pass during initialization already owns the SD gate. */
+    if (!ts_file_use_begin(path, &access) && !ts_file_write_begin(path, &access))
+        return ESP_ERR_INVALID_STATE;
     esp_err_t ret = ESP_FAIL;
     size_t mount_length = strlen(s_mount_point);
     if (s_card && mount_length && !strncmp(path, s_mount_point, mount_length) && path[mount_length] == '/') {
@@ -667,6 +666,6 @@ esp_err_t ts_storage_sd_resolve_name(const char *path, char *name, size_t capaci
             }
         }
     }
-    ts_storage_sd_unlock();
+
     return ret;
 }

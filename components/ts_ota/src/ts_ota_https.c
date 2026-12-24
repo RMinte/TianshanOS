@@ -44,7 +44,7 @@ esp_err_t ts_ota_start_https(const ts_ota_config_t *config)
     s_ota_abort_requested = false;
     s_ota_url = OTA_STRDUP(config->url);
     if (!s_ota_url) {
-        ts_ota_release();
+        ts_ota_release(TS_OTA_JOB_HTTPS);
         ESP_LOGE(TAG, "Failed to allocate URL buffer");
         return ESP_ERR_NO_MEM;
     }
@@ -67,7 +67,7 @@ esp_err_t ts_ota_start_https(const ts_ota_config_t *config)
         free(s_ota_url);
         s_ota_url = NULL;
         s_ota_config.url = NULL;
-        ts_ota_release();
+        ts_ota_release(TS_OTA_JOB_HTTPS);
         ESP_LOGE(TAG, "Failed to create OTA task");
         return ESP_ERR_NO_MEM;
     }
@@ -426,7 +426,7 @@ task_exit:
     s_ota_config.url = NULL;
     s_ota_abort_requested = false;  // Reset abort flag
     s_ota_task_handle = NULL;
-    ts_ota_release();
+    ts_ota_release(TS_OTA_JOB_HTTPS);
     vTaskDelete(NULL);
 }
 

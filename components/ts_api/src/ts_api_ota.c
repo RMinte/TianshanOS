@@ -378,6 +378,7 @@ static esp_err_t api_ota_partitions(const cJSON *params, ts_api_result_t *result
     }
     const esp_partition_t *www = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "www");
     cJSON_AddNumberToObject(json, "www_capacity", www ? www->size : 0);
+    cJSON_AddBoolToObject(json, "reboot_pending", ts_ota_reboot_pending());
     bool locked = ts_storage_sd_try_lock();
     bool mounted = ts_storage_sd_mounted();
     cJSON_AddBoolToObject(json, "sd_mounted", mounted);
@@ -479,7 +480,9 @@ static esp_err_t api_ota_start_url(const cJSON *params, ts_api_result_t *result)
 
     esp_err_t ret = ts_ota_start(&config);
     if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "启动 OTA 失败");
+        if (ret == ESP_ERR_INVALID_STATE && ts_ota_reboot_pending())
+            ts_api_result_error(result, TS_API_ERR_BUSY, "ota_pending_reboot");
+        else ts_api_result_error(result, TS_API_ERR_INTERNAL, "启动 OTA 失败");
         return ret;
     }
 
@@ -548,7 +551,9 @@ static esp_err_t api_ota_start_file(const cJSON *params, ts_api_result_t *result
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "文件不存在");
         return ret;
     } else if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "启动 OTA 失败");
+        if (ret == ESP_ERR_INVALID_STATE && ts_ota_reboot_pending())
+            ts_api_result_error(result, TS_API_ERR_BUSY, "ota_pending_reboot");
+        else ts_api_result_error(result, TS_API_ERR_INTERNAL, "启动 OTA 失败");
         return ret;
     }
 
@@ -832,7 +837,9 @@ static esp_err_t api_ota_www_progress(const cJSON *params, ts_api_result_t *resu
     cJSON_AddNumberToObject(json, "total", progress.total_size);
     cJSON_AddNumberToObject(json, "percent", progress.progress_percent);
     cJSON_AddStringToObject(json, "message", progress.status_msg);
-    cJSON_AddBoolToObject(json, "running", ts_ota_www_is_running());
+    bool running = ts_ota_www_is_running();
+    cJSON_AddBoolToObject(json, "running", running);
+    cJSON_AddBoolToObject(json, "can_abort", running && progress.state == TS_OTA_STATE_DOWNLOADING);
 
     ts_api_result_ok(result, json);
     return ESP_OK;
@@ -848,7 +855,7 @@ static esp_err_t api_ota_www_abort(const cJSON *params, ts_api_result_t *result)
     
     esp_err_t ret = ts_ota_www_abort();
     if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "中止 WWW OTA 失败");
+        ts_api_result_error(result, TS_API_ERR_BUSY, "webui_abort_unavailable");
         return ret;
     }
 

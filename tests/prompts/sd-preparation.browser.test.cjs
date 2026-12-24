@@ -143,6 +143,25 @@ for (const lang of ['zh-CN','en-US']) {
             assert.equal(writes().length,0);
         });
     });
+    test(lang+' closing a slow inspection permits an immediate new request',async()=>{
+        await files(lang,'root',{media:'mounted'},async(p,writes)=>{
+            let resume;
+            const wait=new Promise(done=>{resume=done;});
+            await p.route('**/storage/sd/inspect',async route=>{await wait;await route.continue();},{times:1});
+            await p.click('#sd-manage-btn');
+            const pending=p.waitForRequest('**/storage/sd/inspect');
+            await p.click('[data-sd-action=fill]');
+            await pending;
+            await p.keyboard.press('Escape');
+            try {
+                await p.click('#sd-manage-btn');
+                await p.click('[data-sd-action=format]');
+                await p.waitForSelector('#sd-format-ack',{state:'attached'});
+            } finally {resume();}
+            assert.equal(await p.locator('#sd-format-dialog').count(),1);
+            assert.equal(writes().length,0);
+        });
+    });
     test(lang+' Root confirms one erase, disconnection only checks that operation', async()=>{
         await files(lang,'root',{media:'filesystem_unavailable'},async(p,writes)=>{
             await p.setViewportSize({width:390,height:844});

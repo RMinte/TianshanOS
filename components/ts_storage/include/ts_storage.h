@@ -117,7 +117,7 @@ typedef struct {
  */
 typedef struct {
     void *handle;
-    bool sd_in_use;
+    uint8_t sd_in_use;
     char base_path[TS_STORAGE_MAX_PATH];
 } ts_dir_iterator_t;
 
@@ -221,9 +221,6 @@ esp_err_t ts_storage_format_spiffs(void);
  * Acquire the automation writer before this gate when both are needed. */
 bool ts_storage_sd_try_lock(void);
 void ts_storage_sd_unlock(void);
-/* Writers serialize with other file changes, independently of ordinary reads. */
-bool ts_storage_write_lock(void);
-void ts_storage_write_unlock(void);
 /* Successful maintenance owns the gate until finish_change. */
 esp_err_t ts_storage_sd_begin_maintenance(void);
 uint64_t ts_storage_sd_generation(void);

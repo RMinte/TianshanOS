@@ -10435,7 +10435,7 @@ const sdInitUI = (() => {
 
     const uiState = {
         inspect: null,
-        inspectLoading: false,
+        inspecting: null,
         inspectUnsupported: false,
         pollTimer: null,
         formatView: 'confirm', // 'confirm' | 'running' | 'result' | 'disconnected'
@@ -10470,7 +10470,7 @@ const sdInitUI = (() => {
         stopPolling();
         uiState.inspect = null;
         uiState.fillBusy = false;
-        uiState.inspectLoading = false;
+        uiState.inspecting = null;
         document.querySelectorAll('.sd-dialog').forEach(closeCardDialog);
     }
     function legacy() {
@@ -10621,7 +10621,7 @@ const sdInitUI = (() => {
         if (!listContainer) return;
         const info = uiState.inspect;
 
-        if (uiState.inspectLoading) {
+        if (uiState.inspecting) {
             listContainer.innerHTML = `
                 <div class="files-empty sd-empty-state">
                     <div class="files-empty-ico"><span class="spin" aria-hidden="true"></span></div>
@@ -10690,71 +10690,75 @@ const sdInitUI = (() => {
             </div>`;
     }
 
-    // All three entry points consume the same inspection. Only the requested
-    // action (or an already running format) can open a sheet.
-    async function openCard(action) {
-        if (uiState.inspectUnsupported || uiState.inspectLoading) return;
+    // The requesting element owns the reply. Closing it discards the read.
+    async function inspectCard(view) {
         const owner = filesSessionToken;
-        const inspect = action === 'inspect';
-        const list = inspect && document.getElementById('file-list');
-        const render = action === 'fill' ? renderFillDialogContent : renderFormatDialogContent;
-        let dlg = inspect ? null : cardDialog('sd-' + action + '-dialog');
-        uiState.inspectLoading = true;
-        uiState.inspect = uiState.fillResult = uiState.lastError = null;
-        uiState.fillBusy = false;
-        uiState.formatView = 'confirm';
-        if (dlg) render(dlg);
-        else renderEnhancedUnmounted(list);
+        uiState.inspecting = view;
         try {
             const reply = await api.call('storage.sd.inspect', sdMountState.mounted ? null : {probe:1}, 'GET');
-            const info = requireApiSuccess(reply, 'storage.sd.inspect').data;
-            if (owner !== filesSessionToken || (dlg && !dlg.isConnected)) return;
-            uiState.inspect = info;
+            if (owner !== filesSessionToken || uiState.inspecting !== view) return;
+            return requireApiSuccess(reply, 'storage.sd.inspect').data;
         } catch (err) {
-            if (owner !== filesSessionToken || (dlg && !dlg.isConnected)) return;
-            if (isEndpointNotFoundError(err)) { legacy(); return; }
-            if (dlg) closeCardDialog(dlg);
-            showToast(err.message || t('common.error'), 'error');
-            return;
+            if (owner !== filesSessionToken || uiState.inspecting !== view) return;
+            if (isEndpointNotFoundError(err)) legacy();
+            else showToast(err.message || t('common.error'), 'error');
         } finally {
-            if (owner === filesSessionToken) {
-                uiState.inspectLoading = false;
-                if (list?.isConnected && !uiState.inspectUnsupported) {
-                    renderEnhancedUnmounted(list);
-                    enhanceStorageControls();
-                }
-            }
+            if (uiState.inspecting === view) uiState.inspecting = null;
         }
+    }
 
-        const info = uiState.inspect;
-        const op = info.operation;
-        if (op?.running && op.mode === 'format') {
-            if (dlg) closeCardDialog(dlg);
-            dlg = cardDialog('sd-format-dialog');
+    function showInspection(info, action, dlg) {
+        if (info.operation?.running && info.operation.mode === 'format') {
+            const sheet = dlg || cardDialog('sd-format-dialog');
+            sheet.id = 'sd-format-dialog';
             uiState.formatView = 'running';
-            renderFormatDialogContent(dlg);
-            beginFormatPolling(dlg);
+            renderFormatDialogContent(sheet);
+            beginFormatPolling(sheet);
             return;
         }
-        if (dlg && !op?.running && info.actions?.[action]) {
-            render(dlg);
+        if (dlg && info.actions?.[action]) {
+            if (action === 'fill') renderFillDialogContent(dlg);
+            else renderFormatDialogContent(dlg);
             (dlg.querySelector('#sd-fill-submit:not(:disabled)') || dlg.querySelector('#sd-fmt-cancel, #sd-fill-cancel'))?.focus();
             return;
         }
         if (dlg) closeCardDialog(dlg);
-        const state = op?.running ? 'busy' : info.media_state;
+        const state = info.operation?.running ? 'busy' : info.media_state;
         if (state === 'mountable') return showToast(st('mountable'), 'info');
         if (!['mounted','filesystem_unavailable','no_response','unmounted'].includes(state))
             return showToast(reason(state), 'warning');
-        if (inspect) {
-            if (state === 'mounted') await refreshFilesPage();
+        if (action === 'inspect') {
+            if (state === 'mounted') return refreshFilesPage();
             return;
         }
         showToast(st(action === 'fill' ? 'reason_not_mounted' :
             info.maintenance_locked ? 'menuLockedHint' : 'cannotFormat'), 'warning');
     }
 
+    async function openCard(action) {
+        if (uiState.inspectUnsupported || uiState.inspecting) return;
+        uiState.inspect = uiState.fillResult = uiState.lastError = null;
+        uiState.fillBusy = false;
+        uiState.formatView = 'confirm';
+        const dlg = action === 'inspect' ? null : cardDialog('sd-' + action + '-dialog');
+        const view = dlg || document.getElementById('file-list');
+        const pending = inspectCard(view);
+        if (!dlg) renderEnhancedUnmounted(view);
+        else if (action === 'fill') renderFillDialogContent(dlg);
+        else renderFormatDialogContent(dlg);
+        const info = await pending;
+        if (!view.isConnected || uiState.inspectUnsupported) return;
+        uiState.inspect = info;
+        if (!dlg) {
+            renderEnhancedUnmounted(view);
+            enhanceStorageControls();
+        }
+        if (info) return showInspection(info, action, dlg);
+        if (dlg) closeCardDialog(dlg);
+    }
+
     function closeCardDialog(dlg) {
+        if (uiState.inspecting === dlg) uiState.inspecting = null;
         stopPolling();
         closeFilesModalLayer(dlg);
         dlg.remove();
@@ -10785,7 +10789,7 @@ const sdInitUI = (() => {
 
     function renderFillDialogContent(dlg) {
         const info = uiState.inspect;
-        const loading = uiState.inspectLoading || !info;
+        const loading = !info;
         let body = '';
         let foot = `<button type="button" class="btn lg" id="sd-fill-cancel">${escapeHtml(t('common.cancel'))}</button>`;
 
@@ -10942,7 +10946,7 @@ const sdInitUI = (() => {
         let body = '';
         let foot = '';
 
-        if (uiState.inspectLoading && !info) {
+        if (uiState.inspecting && !info) {
             body = `<div class="loading" style="padding:36px 0"><span class="spin"></span><span>${escapeHtml(st('checkingCard'))}</span></div>`;
             foot = `<button type="button" class="btn lg" id="sd-fmt-cancel">${escapeHtml(t('common.cancel'))}</button>`;
         } else if (uiState.formatView === 'running') {
@@ -18973,15 +18977,15 @@ async function refreshOtaProgress() {
                 
                 // 更新进度条
                 document.getElementById('ota-progress-bar').style.width = percent + '%';
-                document.getElementById('ota-progress-percent').textContent = percent + '%';
-                document.getElementById('ota-progress-size').textContent = 
-                    `${formatSize(received)} / ${formatSize(total)}`;
+                document.getElementById('ota-progress-percent').textContent = total ? percent + '%' : '';
+                document.getElementById('ota-progress-size').textContent = total
+                    ? `${formatSize(received)} / ${formatSize(total)}` : formatSize(received);
                 
                 // 更新消息
                 document.getElementById('ota-message').textContent = message;
                 
                 // 显示中止按钮（除非已完成或出错）
-                if (state !== 'pending_reboot' && state !== 'completed' && state !== 'error') {
+                if (!completed && state !== 'error' && data.can_abort !== false) {
                     abortBtn.style.display = '';
                 } else {
                     abortBtn.style.display = 'none';
@@ -19003,7 +19007,12 @@ async function refreshOtaProgress() {
                     await completeOtaUpgrade(upgrade);
                 } else if (state === 'error') {
                     const failure = { op: step === 'www' ? 'ota.upgradewww' : 'ota.upgrade', token: 'ota_failed', result: { code: 7, data: { detail: message } }, endpoint: step === 'www' ? 'ota.www.progress' : 'ota.progress', write: true };
-                    if (upgrade) showOtaUpgradeFailure(upgrade, failure);
+                    const reason = step === 'www' && message.startsWith('webui_') && i18n.complete('otaFlow.' + message, {}) ? t('otaFlow.' + message) : null;
+                    if (upgrade) {
+                        showOtaUpgradeFailure(upgrade, failure);
+                        if (reason) document.getElementById('ota-message').textContent =
+                            message === 'webui_busy' ? reason : t('otaFlow.stageFailed', {stage:reason});
+                    }
                     else reportFailure(failure);
                 }
             } else {
@@ -19870,6 +19879,7 @@ async function upgradeViaProxy(serverUrl) {
         const info = requireApiSuccess(await api.call('ota.partitions', null, 'GET'),'ota.partitions').data;
         upgrade.direct = info.direct_upload === true;
         upgrade.slot = info.next?.label;
+        if (info.reboot_pending) return stop('blocked', t('otaFlow.pendingReboot'), true);
         if (info.sd_busy) return stop('blocked', t('sdCard.reason_busy'), true);
         if (info.recovery_pending) return stop('blocked', t('otaFlow.rescuePending'));
         if (upgrade.direct && info.sd_mounted && info.recovery_pending !== false)
@@ -19922,17 +19932,21 @@ async function upgradeViaProxy(serverUrl) {
     async function retryWeb() {
         if (otaUpgrade !== upgrade || upgrade.phase !== 'done') return;
         upgrade.phase = 'www';
+        this.disabled = true;
         try {
             await readOtaTarget(upgrade);
         } catch {
             finishOtaUpgrade(upgrade);
             showToast(t('otaFlow.retryCheckFailed'), 'warning');
             return;
+        } finally {
+            this.disabled = false;
         }
         if (otaUpgrade !== upgrade || !currentPage()) return finishOtaUpgrade(upgrade);
         this.hidden = true;
         this.onclick = null;
         document.getElementById('ota-read-status').hidden = true;
+        if (backup && rows[2] !== 'backupFailed') rows[2] = 'pending';
         await upload(1);
     }
 
@@ -19959,20 +19973,23 @@ async function upgradeViaProxy(serverUrl) {
             const timedOut = error.httpStatus === 408 && error.rawMessage === 'Request body timed out';
             const failed = error.data?.stage;
             const unknown = !timedOut && (error.uncertain || !error.httpStatus || (!failed && error.httpStatus >= 500));
-            const busy = ['OTA upload busy', 'storage_busy'].includes(error.rawMessage);
-            rows[web ? 1 : 0] = unknown ? 'unconfirmed' : (timedOut || busy) ? 'notWritten' : 'failed';
+            const blocked = {
+                'OTA upload busy':'busy', storage_busy:'busy', webui_busy:'webui_busy',
+                maintenance_locked:'locked', recovery_unknown:'rescueUnknown', recovery_pending:'rescuePending',
+                ota_pending_reboot:'pendingReboot'
+            }[error.rawMessage];
+            const beforeWrite = timedOut || blocked || failed === 'webui_prepare' || failed === 'webui_unmount';
+            rows[web ? 1 : 0] = unknown ? 'unconfirmed' : beforeWrite ? 'notWritten' : 'failed';
             if (unknown) return stop('stateUnknownTitle', t('otaFlow.stateUnknownBody'), true);
-            const interrupted = /^webui_(prepare|unmount|erase|write|verify|mount|entry)$/.test(failed);
-            if (web && upgrade.direct && currentPage() && (interrupted || timedOut || busy)) {
+            const interrupted = /^webui_(erase|write|verify|mount|entry)$/.test(failed);
+            if (web && upgrade.direct && currentPage() && (interrupted || beforeWrite)) {
                 const retry = document.getElementById('ota-retry-web');
                 retry.hidden = false;
                 retry.onclick = retryWeb;
             }
             if (timedOut) return stop(web ? 'webTimeout' : 'uploadTimeoutTitle', t('otaFlow.uploadTimeoutBody'), true);
-            if (busy) return stop(web ? 'webuiInterruptedTitle' : 'blocked', t('otaFlow.busy'), true);
-            if (error.rawMessage === 'recovery_unknown') return stop(web ? 'webuiInterruptedTitle' : 'blocked', t('otaFlow.rescueUnknown'), true);
-            if (error.rawMessage === 'recovery_pending') return stop(web ? 'webuiInterruptedTitle' : 'blocked', t('otaFlow.rescuePending'), true);
-            if (web) return stop('webuiInterruptedTitle', interrupted
+            if (blocked) return stop(web ? 'webNotWritten' : 'blocked', t('otaFlow.' + blocked), true);
+            if (web) return stop(beforeWrite ? 'webNotWritten' : 'webuiInterruptedTitle', interrupted || beforeWrite
                 ? t('otaFlow.webStopped', {version:upgrade.expected, stage:t('otaFlow.' + failed)})
                 : t('otaFlow.webuiInterruptedBody'), true);
             stop('failed', failed === 'firmware_verify' ? t('otaFlow.invalidApp') : t('otaFlow.writeFailed'), true);
