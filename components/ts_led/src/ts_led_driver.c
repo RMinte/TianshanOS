@@ -182,10 +182,12 @@ static void limit_matrix(ts_led_rgb_t *pixels, unsigned sum)
     // add up to less than one code, so the frame can never exceed budget.
     unsigned gain = ((uint64_t)budget << 24) / sum;
     unsigned r = 0x555555, g = r, b = r;
+    // Visit column x ^ y on row y so a repeating carry doesn't line up in columns.
     for (unsigned i = 0; i < PT18_PIXELS; ++i) {
-        pixels[i].r = scale_channel(pixels[i].r, gain, &r);
-        pixels[i].g = scale_channel(pixels[i].g, gain, &g);
-        pixels[i].b = scale_channel(pixels[i].b, gain, &b);
+        ts_led_rgb_t *p = &pixels[i ^ (i / 32)];
+        p->r = scale_channel(p->r, gain, &r);
+        p->g = scale_channel(p->g, gain, &g);
+        p->b = scale_channel(p->b, gain, &b);
     }
 }
 

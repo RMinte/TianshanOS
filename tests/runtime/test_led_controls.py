@@ -68,6 +68,7 @@ static void private_absent(const char *secret){
 #define MALLOC_CAP_DMA 4
 #define portTICK_PERIOD_MS 1
 #define CONFIG_TS_LED_TASK_PRIORITY 5
+#define CONFIG_TS_STORAGE_SD_MOUNT_POINT "/sdcard"
 #define TS_MALLOC_PSRAM malloc
 #define TS_CALLOC_PSRAM calloc
 #define LED_NVS_NAMESPACE "led_boot"
@@ -474,6 +475,23 @@ static void check_pt18_spi(void) {
         for (int i=1024;i<2048;i++)
             assert(frame[i].r==49 && frame[i].g==49 && frame[i].b==49);
     }
+    // Yellow and cyan split the 147-code budget evenly, including across columns.
+    const ts_led_rgb_t mixes[]={{255,255,0},{0,255,255}};
+    for (int k=0;k<2;++k) {
+        ts_led_device_fill(&dev,mixes[k]);
+        assert(ts_led_device_refresh(&dev)==ESP_OK);
+        for (unsigned y=0;y<32;++y) {
+            unsigned row=0,col=0;
+            for (unsigned x=0;x<32;++x) {
+                ts_led_rgb_t p=frame[1024+y*32+x];
+                assert(p.g==73 || p.g==74);
+                assert(p.r==(mixes[k].r?p.g:0) && p.b==(mixes[k].b?p.g:0));
+                row+=p.g;
+                col+=frame[1024+x*32+y].g;
+            }
+            assert(row==16*147 && col==row);
+        }
+    }
     for (unsigned n=1;n<=1024;n+=7) {
         for (unsigned i=0;i<1024;++i)
             frame[i]=i<n ? (ts_led_rgb_t){254,i,i*31} : TS_LED_BLACK;
@@ -771,6 +789,13 @@ int main(void) {
     assert(rename("images/not-ready.bmp","images/normal.bmp")==0);
     join_tasks();
     assert(pending->dirty && !pending->image_readers && !memcmp(&pending->post_effect,&filter,sizeof(filter)));
+    // Missing files outside the SD mount must never reach the PSRAM retry task.
+    const char *non_sd[]={"/spiffs/images/missing.bmp","/sdcard-old/images/missing.bmp"};
+    for (int i=0;i<2;++i) {
+        assert(nvs_set_str(1,"led.mat.img",non_sd[i])==ESP_OK);
+        assert(ts_led_load_boot_config("matrix")==ESP_ERR_NOT_FOUND);
+        assert(!task_count && !pending->image_readers);
+    }
     ts_led_preset_set_current_animation("touch","pulse",50);
     ts_led_preset_set_current_animation("board","comet",50);
     assert(ts_led_get_current_state("touch",&state)==ESP_OK && !state.image_path[0] && !state.qrcode_text[0]);

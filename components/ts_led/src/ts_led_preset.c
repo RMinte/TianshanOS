@@ -774,7 +774,13 @@ esp_err_t ts_led_load_boot_config(const char *device_name)
         image.request = ++layer->source_id;
         ++layer->image_readers;
         ts_led_unlock(dev);
-        return restore_image(&image, true);
+        // Only SD can mount late. The retry task's PSRAM stack cannot access internal flash.
+        bool retry_sd = false;
+#ifdef CONFIG_TS_STORAGE_SD_MOUNT_POINT
+        static const char sd_root[] = CONFIG_TS_STORAGE_SD_MOUNT_POINT "/";
+        retry_sd = strncmp(image.path, sd_root, sizeof(sd_root) - 1) == 0;
+#endif
+        return restore_image(&image, retry_sd);
     } else if (cfg.animation[0]) {
         const ts_led_animation_def_t *effect = ts_led_animation_get_builtin(cfg.animation);
         if (!effect) return ESP_ERR_NOT_FOUND;
