@@ -5,14 +5,11 @@
 
 #include "ts_led_private.h"
 #include "ts_log.h"
-#include "esp_heap_caps.h"
+#include "ts_core.h"
 #include <stdlib.h>
 #include <string.h>
 
 #define TAG "led_layer"
-
-/* PSRAM 优先分配宏 */
-#define TS_LAYER_CALLOC(n, size) ({ void *p = heap_caps_calloc((n), (size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); p ? p : calloc((n), (size)); })
 
 static esp_err_t create_layer(ts_led_device_t device,
                                const ts_led_layer_config_t *config,
@@ -23,17 +20,10 @@ static esp_err_t create_layer(ts_led_device_t device,
     
     if (dev->layer_count >= TS_LED_MAX_LAYERS) return ESP_ERR_NO_MEM;
     
-    ts_led_layer_impl_t *l = TS_LAYER_CALLOC(1, sizeof(ts_led_layer_impl_t));
+    ts_led_layer_impl_t *l = TS_CALLOC_PSRAM(1, sizeof(ts_led_layer_impl_t));
     if (!l) return ESP_ERR_NO_MEM;
     
-    /* 优先使用 PSRAM，如果没有则退回 DMA 内存 */
-    l->buffer = heap_caps_calloc(dev->config.led_count, sizeof(ts_led_rgb_t),
-                                  MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!l->buffer) {
-        /* PSRAM 不可用，使用 DMA 内存 */
-        l->buffer = heap_caps_calloc(dev->config.led_count, sizeof(ts_led_rgb_t),
-                                      MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
-    }
+    l->buffer = TS_CALLOC_PSRAM(dev->config.led_count, sizeof(*l->buffer));
     if (!l->buffer) {
         free(l);
         return ESP_ERR_NO_MEM;
@@ -42,6 +32,7 @@ static esp_err_t create_layer(ts_led_device_t device,
     l->device = dev;
     l->dirty = true;
     l->size = dev->config.led_count;
+    l->anim_gain = TS_LED_UNITY;
     if (config) {
         l->blend_mode = config->blend_mode;
         l->opacity = config->opacity;
@@ -96,7 +87,8 @@ esp_err_t ts_led_layer_destroy(ts_led_layer_t layer)
         dev->dirty = true;
         break;
     }
-    ts_led_image_release_animation(layer);
+    ts_led_animation_stop(layer);
+    free(layer->effect_state);
     free(layer->buffer);
     free(layer);
     ts_led_unlock(dev);
@@ -143,6 +135,7 @@ esp_err_t ts_led_layer_clear(ts_led_layer_t layer)
     ts_led_lock(l->device);
     memset(l->buffer, 0, l->device->config.led_count * sizeof(ts_led_rgb_t));
     l->smooth = false;
+    l->invert_on_overlap = l->black_ink = false;
     l->dirty = true;
     ts_led_unlock(l->device);
     return ESP_OK;
@@ -158,7 +151,20 @@ esp_err_t ts_led_layer_set_effect(ts_led_layer_t layer, const ts_led_effect_conf
     ts_led_layer_impl_t *l = layer;
     ts_led_lock(l->device);
     
-    /* Copy effect configuration */
+    if (config->type != l->post_effect.type) {
+        size_t bytes = 0;
+        const ts_led_config_t *dev = &l->device->config;
+        if (config->type == TS_LED_EFFECT_SPARKLE) bytes = l->size * sizeof(ts_led_sparkle_t);
+        if (config->type == TS_LED_EFFECT_PLASMA && dev->width && dev->height)
+            bytes = (2 * dev->width + dev->height - 1) * sizeof(float);
+        void *state = bytes ? TS_CALLOC_PSRAM(1, bytes) : NULL;
+        if (bytes && !state) {
+            ts_led_unlock(l->device);
+            return ESP_ERR_NO_MEM;
+        }
+        free(l->effect_state);
+        l->effect_state = state;
+    }
     l->post_effect = *config;
     l->effect_start_time = xTaskGetTickCount() * portTICK_PERIOD_MS;
     l->dirty = true;
@@ -169,17 +175,8 @@ esp_err_t ts_led_layer_set_effect(ts_led_layer_t layer, const ts_led_effect_conf
 
 esp_err_t ts_led_layer_clear_effect(ts_led_layer_t layer)
 {
-    if (!layer) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = layer;
-    ts_led_lock(l->device);
-    
-    memset(&l->post_effect, 0, sizeof(l->post_effect));
-    l->post_effect.type = TS_LED_EFFECT_NONE;
-    l->effect_start_time = 0;
-    l->dirty = true;
-    ts_led_unlock(l->device);
-    TS_LOGI(TAG, "Layer effect cleared");
-    return ESP_OK;
+    const ts_led_effect_config_t none = {.type = TS_LED_EFFECT_NONE};
+    return ts_led_layer_set_effect(layer, &none);
 }
 
 bool ts_led_layer_has_effect(ts_led_layer_t layer)

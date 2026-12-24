@@ -7,7 +7,7 @@
 #include "ts_led_color_correction.h"
 #include "ts_log.h"
 #include "freertos/task.h"
-#include "esp_heap_caps.h"
+#include "ts_core.h"
 #include <string.h>
 #include <stdlib.h>
 
@@ -18,22 +18,6 @@ static ts_led_state_t s_led = {0};
 ts_led_state_t *ts_led_get_state(void)
 {
     return &s_led;
-}
-
-static bool animated_filter(ts_led_layer_t layer, uint32_t now)
-{
-    switch (layer->post_effect.type) {
-    case TS_LED_EFFECT_FADE_IN: case TS_LED_EFFECT_FADE_OUT:
-        return now - layer->effect_start_time < layer->post_effect.params.fade.duration_ms;
-    case TS_LED_EFFECT_PULSE: case TS_LED_EFFECT_BLINK:
-    case TS_LED_EFFECT_BREATHING: case TS_LED_EFFECT_COLOR_SHIFT:
-    case TS_LED_EFFECT_SCANLINE: case TS_LED_EFFECT_WAVE:
-    case TS_LED_EFFECT_GLITCH: case TS_LED_EFFECT_NOISE: case TS_LED_EFFECT_STROBE:
-    case TS_LED_EFFECT_RAINBOW: case TS_LED_EFFECT_SPARKLE: case TS_LED_EFFECT_PLASMA:
-        return true;
-    default:
-        return false;
-    }
 }
 
 /* Device lock held. GIF callbacks only dirty the layer on an actual frame change. */
@@ -61,6 +45,7 @@ static void render_device(ts_led_device_impl_t *dev, uint32_t now)
     if (!dev->dirty) return;
 
     size_t count = dev->config.led_count;
+    dev->frame_gain = TS_LED_UNITY;
     if (dev->layer_count) {
         ts_led_layer_t base = dev->layers[0];
         if (base->visible) memcpy(dev->framebuffer, base->buffer, count * sizeof(ts_led_rgb_t));
@@ -73,17 +58,25 @@ static void render_device(ts_led_device_impl_t *dev, uint32_t now)
             for (unsigned k = 0; k < count; ++k) {
                 ts_led_rgb_t c = l->buffer[k];
                 if (!(c.r || c.g || c.b)) continue;
+                if (l->black_ink) c = TS_LED_BLACK;
                 ts_led_rgb_t bg = dev->framebuffer[k];
                 if (l->invert_on_overlap && bg.r + bg.g + bg.b >= 30)
                     c = (ts_led_rgb_t){255 - bg.r, 255 - bg.g, 255 - bg.b};
                 dev->framebuffer[k] = c;
             }
         }
-        if (l->post_effect.type != TS_LED_EFFECT_NONE) {
-            ts_led_effect_process(l, dev->framebuffer, count, dev->config.width,
-                                  dev->config.height, now - l->effect_start_time);
-            // A self-removing fade exposes the underlying image on the next tick.
-            l->dirty = l->post_effect.type == TS_LED_EFFECT_NONE || animated_filter(l, now);
+        uint32_t elapsed = now - l->effect_start_time;
+        bool filtered = l->post_effect.type != TS_LED_EFFECT_NONE;
+        int gain = filtered ? ts_led_effect_gain(l, elapsed) : (int)TS_LED_UNITY;
+        if (gain < 0) {
+            ts_led_apply_gain(dev->framebuffer, count, l->anim_gain);
+            ts_led_effect_process(l, dev->framebuffer, count, dev->config.width, dev->config.height, elapsed);
+        } else {
+            unsigned combined = (l->anim_gain * (unsigned)gain + 16384) >> 15;
+            if (!j && (dev->layer_count == 1 || (dev->layer_count == 2 && !dev->layers[1]->visible)))
+                dev->frame_gain = combined;
+            else
+                ts_led_apply_gain(dev->framebuffer, count, combined);
         }
     }
     dev->dirty = ts_led_driver_send(dev, false) != ESP_OK;
@@ -200,16 +193,11 @@ esp_err_t ts_led_device_create(const ts_led_config_t *config, ts_led_device_t *d
     dev->config = *config;
     strncpy(dev->name, config->name ? config->name : "led", TS_LED_MAX_NAME - 1);
     dev->brightness = config->brightness;
+    dev->frame_gain = TS_LED_UNITY;
     dev->enabled = true;
     
     /* Composited input followed by quantized RGB. Reused for every transmission. */
-    dev->framebuffer = heap_caps_calloc(2 * config->led_count, sizeof(ts_led_rgb_t),
-                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!dev->framebuffer) {
-        /* PSRAM 不可用，使用 DMA 内存 */
-        dev->framebuffer = heap_caps_calloc(2 * config->led_count, sizeof(ts_led_rgb_t),
-                                            MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
-    }
+    dev->framebuffer = TS_CALLOC_PSRAM(2 * config->led_count, sizeof(*dev->framebuffer));
     if (!dev->framebuffer) {
         xSemaphoreGive(s_led.mutex);
         return ESP_ERR_NO_MEM;
@@ -331,6 +319,7 @@ esp_err_t ts_led_device_clear(ts_led_device_t device)
     ts_led_device_impl_t *dev = (ts_led_device_impl_t *)device;
     
     ts_led_lock(dev);
+    dev->frame_gain = TS_LED_UNITY;
     memset(dev->framebuffer, 0, dev->config.led_count * sizeof(ts_led_rgb_t));
     ts_led_unlock(dev);
     return ESP_OK;
@@ -342,6 +331,7 @@ esp_err_t ts_led_device_fill(ts_led_device_t device, ts_led_rgb_t color)
     ts_led_device_impl_t *dev = (ts_led_device_impl_t *)device;
     
     ts_led_lock(dev);
+    dev->frame_gain = TS_LED_UNITY;
     for (uint16_t i = 0; i < dev->config.led_count; i++) {
         dev->framebuffer[i] = color;
     }
@@ -357,6 +347,8 @@ esp_err_t ts_led_device_set_pixel(ts_led_device_t device, uint16_t index, ts_led
     if (index >= dev->config.led_count) return ESP_ERR_INVALID_ARG;
     
     ts_led_lock(dev);
+    ts_led_apply_gain(dev->framebuffer, dev->config.led_count, dev->frame_gain);
+    dev->frame_gain = TS_LED_UNITY;
     dev->framebuffer[index] = color;
     ts_led_unlock(dev);
     return ESP_OK;

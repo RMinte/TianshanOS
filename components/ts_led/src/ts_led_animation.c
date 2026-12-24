@@ -18,7 +18,8 @@
 #include "ts_led_animation.h"
 #include "esp_timer.h"
 #include "esp_random.h"
-#include "esp_heap_caps.h"
+#include "ts_core.h"
+#include <stdlib.h>
 #include <string.h>
 #include <math.h>
 
@@ -28,51 +29,8 @@
 /*                     动画状态缓冲区 (分配到 PSRAM)                           */
 /*===========================================================================*/
 
-/* 动画状态结构体 - 集中管理所有动画需要的静态数据 */
-typedef struct {
-    /* Plasma is symmetric about x = y. One pair per position in the lower triangle. */
-    int16_t plasma[32 * 33 / 2][2];
-
-    /* Fire 动画 */
-    uint8_t fire_heat[1024];    // 32x32 max
-    
-    /* Rain 动画 */
-    uint8_t rain_drop_y[32];
-    uint8_t rain_drop_life[32];
-    bool rain_drop_active[32];
-    ts_led_rgb_t rain_color;
-    
-    /* Coderain 动画 */
-    int8_t code_drop_y[64];
-    uint8_t code_drop_len[64];
-    uint8_t code_drop_wait[64];
-    uint8_t code_drop_speed[64];
-    uint8_t code_drop_life[64];
-    bool code_initialized;
-} anim_state_t;
-
-static anim_state_t *s_anim_state = NULL;
-
-/* 初始化动画状态（分配到 PSRAM） */
-static anim_state_t *get_anim_state(void)
-{
-    if (!s_anim_state) {
-        /* 优先使用 PSRAM */
-        s_anim_state = heap_caps_calloc(1, sizeof(anim_state_t), 
-                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!s_anim_state) {
-            /* 回退到普通内存 */
-            s_anim_state = calloc(1, sizeof(anim_state_t));
-        }
-        if (s_anim_state) {
-            /* 初始化 coderain */
-            for (int i = 0; i < 64; i++) {
-                s_anim_state->code_drop_y[i] = -1;
-            }
-        }
-    }
-    return s_anim_state;
-}
+typedef struct { uint8_t y, life, len, wait, speed; } rain_drop_t;
+typedef int16_t plasma_pair_t[2];
 
 /*===========================================================================*/
 /*                       通用动画 (所有设备)                                   */
@@ -103,8 +61,9 @@ static void anim_breathing(ts_led_layer_t layer, uint32_t time_ms, void *data)
     ts_led_rgb_t c = color ? *color : TS_LED_WHITE;
     
     float phase = (time_ms % 2000) / 2000.0f * 3.14159f * 2;
-    float level = (sinf(phase) + 1) * .5f;
-    ts_led_fill(layer, (ts_led_rgb_t){c.r * level + .5f, c.g * level + .5f, c.b * level + .5f});
+    if (!layer->anim_last_time) ts_led_fill(layer, c);
+    layer->anim_gain = (uint16_t)((sinf(phase) + 1) * (TS_LED_UNITY / 2) + .5f);
+    layer->dirty = true;
 }
 
 /* Animation: Solid Color - 纯色填充 */
@@ -176,7 +135,7 @@ static void anim_chase(ts_led_layer_t layer, uint32_t time_ms, void *data)
     uint16_t count = l->device->config.led_count;
     uint16_t pos = (time_ms / 50) % count;
     
-    ts_led_fill(layer, TS_LED_BLACK);
+    ts_led_layer_clear(layer);
     
     // 拖尾效果
     for (int i = 0; i < 5; i++) {
@@ -248,10 +207,8 @@ static void anim_fire(ts_led_layer_t layer, uint32_t time_ms, void *data)
     uint16_t width = l->device->config.width;
     uint16_t height = l->device->config.height;
     
-    anim_state_t *state = get_anim_state();
-    if (!state) return;
-    uint8_t *heat = state->fire_heat;
-    
+    uint8_t *heat = l->anim_state;
+
     // 冷却
     for (int i = 0; i < width * height; i++) {
         heat[i] = (heat[i] > 20) ? heat[i] - (esp_random() & 15) - 5 : 0;
@@ -296,131 +253,47 @@ static void anim_rain(ts_led_layer_t layer, uint32_t time_ms, void *data)
     uint16_t width = l->device->config.width;
     uint16_t height = l->device->config.height;
     
-    anim_state_t *state = get_anim_state();
-    if (!state) return;
-    
-    // 使用 PSRAM 中的状态
-    uint8_t *drop_y = state->rain_drop_y;
-    uint8_t *drop_life = state->rain_drop_life;
-    bool *drop_active = state->rain_drop_active;
-    
-    // 检测动画刚启动（anim_last_time == 0 表示刚启动）
-    if (l->anim_last_time == 0) {
-        // 重置状态
-        for (int i = 0; i < 32; i++) {
-            drop_active[i] = false;
-            drop_y[i] = 0;
-        }
-        // 清空画布
-        memset(l->buffer, 0, width * height * sizeof(ts_led_rgb_t));
-        
-        // 确定雨滴颜色
-        if (data != NULL) {
-            // 使用传入的颜色（通过 --color 参数）
-            state->rain_color = *(ts_led_rgb_t *)data;
-        } else {
-            // 默认淡蓝色
-            state->rain_color = TS_LED_RGB(100, 150, 255);
-        }
-    }
-    
+    rain_drop_t *drops = l->anim_state;
+    ts_led_rgb_t color = data ? *(ts_led_rgb_t *)data : TS_LED_RGB(100, 150, 255);
     l->dirty = true;
-    // 衰减背景（余晖）
-    for (int i = 0; i < width * height; i++) {
-        l->buffer[i] = decay(l->buffer[i], 160);
-    }
-    
-    // 更新每列
-    for (int x = 0; x < width && x < 32; x++) {
-        if (drop_active[x]) {
-            drop_y[x]++;
-            drop_life[x]--;
-            
-            // 寿命耗尽或到达底部则消失
-            if (drop_life[x] == 0 || drop_y[x] >= height) {
-                drop_active[x] = false;
-            }
+    for (int i = 0; i < width * height; ++i) l->buffer[i] = decay(l->buffer[i], 160);
+    for (int x = 0; x < width; ++x) {
+        rain_drop_t *drop = &drops[x];
+        if (drop->life) {
+            --drop->life;
+            if (++drop->y >= height) drop->life = 0;
         }
-        
-        // 随机激活（降低密度：1/80 概率）
-        if (!drop_active[x] && (esp_random() % 80) == 0) {
-            drop_active[x] = true;
-            drop_y[x] = 0;
-            // 随机寿命：8-28步，有些落不到底
-            drop_life[x] = 8 + (esp_random() % 21);
+        if (!drop->life && esp_random() % 80 == 0) {
+            drop->y = 0;
+            drop->life = 8 + esp_random() % 21;
         }
-        
-        // 绘制雨滴
-        if (drop_active[x] && drop_y[x] < height) {
-            int idx = drop_y[x] * width + x;
-            ts_led_plot(layer, idx, state->rain_color);
-        }
+        if (drop->life) ts_led_plot(l, drop->y * width + x, color);
     }
 }
 
-/* Animation: Coderain - 黑客帝国代码雨效果 */
-static void anim_coderain(ts_led_layer_t layer, uint32_t time_ms, void *data)
+static void anim_coderain(ts_led_layer_t l, uint32_t time_ms, void *data)
 {
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    uint16_t width = l->device->config.width;
-    uint16_t height = l->device->config.height;
-    
-    anim_state_t *state = get_anim_state();
-    if (!state) return;
-    
-    // 使用 PSRAM 中的状态
-    int8_t *drop_y = state->code_drop_y;
-    uint8_t *drop_len = state->code_drop_len;
-    uint8_t *drop_wait = state->code_drop_wait;
-    uint8_t *drop_speed = state->code_drop_speed;
-    uint8_t *drop_life = state->code_drop_life;
-    
-    if (!state->code_initialized) {
-        for (int i = 0; i < 64; i++) {
-            drop_y[i] = -1;
-            drop_wait[i] = 0;
-        }
-        state->code_initialized = true;
-    }
-    
+    int width = l->device->config.width, height = l->device->config.height;
+    rain_drop_t *drops = l->anim_state;
     l->dirty = true;
-    // 余晖衰减
-    for (int i = 0; i < width * height; i++) {
-        l->buffer[i] = decay(l->buffer[i], 120);  // 保留47%
-    }
-    
-    // 更新并绘制每列（隔列，降低横向密度）
-    for (int x = 0; x < width && x < 64; x += 2) {
-        // 速度控制
-        if (drop_y[x] >= 0) {
-            drop_wait[x]++;
-            if (drop_wait[x] >= drop_speed[x]) {
-                drop_wait[x] = 0;
-                drop_y[x]++;
-                drop_life[x]--;
-                
-                // 寿命耗尽或离开屏幕则消失
-                if (drop_life[x] == 0 || drop_y[x] > height + drop_len[x]) {
-                    drop_y[x] = -1;
-                }
-            }
+    for (int i = 0; i < width * height; ++i) l->buffer[i] = decay(l->buffer[i], 120);
+    for (int x = 0; x < width; x += 2) {
+        rain_drop_t *drop = &drops[x / 2];
+        if (drop->life && ++drop->wait >= drop->speed) {
+            drop->wait = 0;
+            --drop->life;
+            if (++drop->y > height + drop->len) drop->life = 0;
         }
-        
-        // 随机激活新雨滴
-        if (drop_y[x] < 0) {
-            if ((esp_random() % 180) < 1) {
-                drop_y[x] = 0;
-                drop_len[x] = 2 + (esp_random() % 4);    // 2-5 长度
-                drop_speed[x] = 2 + (esp_random() % 2);  // 2-3 帧/步
-                drop_life[x] = 10 + (esp_random() % 25); // 10-34步寿命
-                drop_wait[x] = 0;
+        if (!drop->life) {
+            if (esp_random() % 180 == 0) {
+                drop->y = drop->wait = 0;
+                drop->len = 2 + esp_random() % 4;
+                drop->speed = 2 + esp_random() % 2;
+                drop->life = 10 + esp_random() % 25;
             }
             continue;
         }
-        
-        // 绘制雨滴
-        int head_y = drop_y[x];
-        
+        int head_y = drop->y;
         // 计算下落衰减系数（越往下越暗）
         float fall_fade = 1.0f - ((float)head_y / (float)height) * 0.6f;
         
@@ -430,20 +303,20 @@ static void anim_coderain(ts_led_layer_t layer, uint32_t time_ms, void *data)
             uint8_t head_g = (uint8_t)(100 * fall_fade);
             uint8_t head_r = (uint8_t)(25 * fall_fade);
             uint8_t head_b = (uint8_t)(35 * fall_fade);
-            ts_led_plot(layer, idx, TS_LED_RGB(head_r, head_g, head_b));
+            ts_led_plot(l, idx, TS_LED_RGB(head_r, head_g, head_b));
         }
         
         // 短尾巴
-        for (int i = 1; i <= drop_len[x]; i++) {
+        for (int i = 1; i <= drop->len; i++) {
             int y = head_y - i;
             if (y >= 0 && y < height) {
                 int idx = y * width + x;
-                float ratio = 1.0f - ((float)i / drop_len[x]);
+                float ratio = 1.0f - ((float)i / drop->len);
                 float tail_fade = 1.0f - ((float)y / (float)height) * 0.6f;
                 uint8_t g = (uint8_t)((15 + ratio * 45) * tail_fade);
                 uint8_t r = (uint8_t)(ratio * 8 * tail_fade);
                 uint8_t b = (uint8_t)(ratio * 10 * tail_fade);
-                ts_led_plot(layer, idx, TS_LED_RGB(r, g, b));
+                ts_led_plot(l, idx, TS_LED_RGB(r, g, b));
             }
         }
     }
@@ -457,15 +330,14 @@ static void anim_plasma(ts_led_layer_t layer, uint32_t time_ms, void *data)
     uint16_t height = l->device->config.height;
     float t = time_ms / 1000.0f;
     float st = sinf(t), ct = cosf(t);
-    anim_state_t *state = get_anim_state();
-    if (!state) return;
+    plasma_pair_t *plasma = l->anim_state;
 
     // Factor sin(angle + t) into two coefficients that stay constant across frames.
-    if (!state->plasma[0][1]) {
+    if (!plasma[0][1]) {
         for (int y = 0; y < 32; ++y) {
             for (int x = 0; x <= y; ++x) {
                 float a = x * .25f, b = y * .25f, r = sqrtf(a * a + b * b);
-                int16_t *p = state->plasma[y * (y + 1) / 2 + x];
+                int16_t *p = plasma[y * (y + 1) / 2 + x];
                 p[0] = (sinf(a) + sinf(b) + sinf(a + b) + sinf(r)) * 4096;
                 p[1] = (cosf(a) + cosf(b) + cosf(a + b) + cosf(r)) * 4096;
             }
@@ -476,7 +348,7 @@ static void anim_plasma(ts_led_layer_t layer, uint32_t time_ms, void *data)
             int hi = x > y ? x : y, lo = x > y ? y : x;
             float v;
             if (hi < 32) {
-                const int16_t *p = state->plasma[hi * (hi + 1) / 2 + lo];
+                const int16_t *p = plasma[hi * (hi + 1) / 2 + lo];
                 v = (p[0] * ct + p[1] * st) / 4096;
             } else {
                 v = sinf(x * .25f + t) + sinf(y * .25f + t) + sinf((x + y) * .25f + t)
@@ -497,7 +369,7 @@ static void anim_ripple(ts_led_layer_t layer, uint32_t time_ms, void *data)
     float cy = height / 2.0f;
     float radius = (time_ms % 2000) / 50.0f;
     
-    ts_led_fill(layer, TS_LED_BLACK);
+    ts_led_layer_clear(layer);
     
     for (int y = 0; y < height; y++) {
         for (int x = 0; x < width; x++) {
@@ -635,36 +507,63 @@ esp_err_t ts_led_animation_start(ts_led_layer_t layer, const ts_led_animation_de
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
     
     const ts_led_config_t *cfg = &l->device->config;
-    if (animation->func == anim_fire && (size_t)cfg->width * cfg->height > sizeof(s_anim_state->fire_heat))
-        return ESP_ERR_INVALID_ARG;
-    if (cfg->layout != TS_LED_LAYOUT_MATRIX || !cfg->width || !cfg->height ||
-        (size_t)cfg->width * cfg->height > l->size) {
-        for (const ts_led_animation_entry_t *entry = s_animation_registry; entry->def.name; ++entry)
-            if (entry->device_types == ANIM_MATRIX && animation->func == entry->def.func)
-                return ESP_ERR_INVALID_ARG;
-    }
+    ts_led_animation_fn_t fn = animation->func;
+    const ts_led_animation_entry_t *entry = s_animation_registry;
+    while (entry->def.name && entry->def.func != fn) ++entry;
+    if (entry->device_types == ANIM_MATRIX &&
+        (cfg->layout != TS_LED_LAYOUT_MATRIX || !cfg->width || !cfg->height ||
+         (size_t)cfg->width * cfg->height > l->size)) return ESP_ERR_INVALID_ARG;
+
     ts_led_lock(l->device);
+    bool same = entry->def.name && l->anim_fn == fn;
+    if (!same) {
+        size_t bytes = 0;
+        if (fn == anim_fire) bytes = l->size;
+        if (fn == anim_rain) bytes = cfg->width * sizeof(rain_drop_t);
+        if (fn == anim_coderain) bytes = ((cfg->width + 1) / 2) * sizeof(rain_drop_t);
+        if (fn == anim_plasma) bytes = 32 * 33 / 2 * sizeof(plasma_pair_t);
+        void *scratch = bytes ? TS_CALLOC_PSRAM(1, bytes) : NULL;
+        if (bytes && !scratch) {
+            ts_led_unlock(l->device);
+            return ESP_ERR_NO_MEM;
+        }
+        free(l->anim_state);
+        l->anim_state = scratch;
+        if (fn == anim_rain || fn == anim_coderain) ts_led_layer_clear(l);
+        ts_led_apply_gain(l->buffer, l->size, l->anim_gain);
+        l->anim_gain = TS_LED_UNITY;
+    }
     ++l->source_id;
-    ts_led_image_release_animation(layer);
-    l->smooth = true;
-    l->anim_fn = animation->func;
+    ts_led_image_release_animation(l);
+    l->smooth = fn == anim_rainbow || fn == anim_breathing || fn == anim_plasma;
+    l->anim_fn = fn;
     l->anim_data = animation->user_data;
     if (animation->user_data && (animation->func == anim_breathing ||
         animation->func == anim_solid || animation->func == anim_rain)) {
         l->anim_color = *(const ts_led_rgb_t *)animation->user_data;
         l->anim_data = &l->anim_color;
     }
-    l->anim_start = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    unsigned speed = animation->speed > 100 ? 100 : animation->speed;
+    unsigned rate = speed && !animation->frame_interval_ms ? speed : 50;
+    // Re-anchor elapsed time at the old phase when a slider changes the rate.
+    // A GIF or a custom callback with new data always gets a fresh timeline.
+    if (same && !entry->def.frame_interval_ms && fn != anim_solid) {
+        unsigned previous = l->anim_speed ? l->anim_speed : 50;
+        l->anim_start = now - (uint64_t)(now - l->anim_start) * previous / rate;
+    } else {
+        l->anim_start = now;
+    }
     l->anim_last_time = 0;
+    l->anim_speed = rate == 50 ? 0 : rate;
     l->anim_interval = animation->frame_interval_ms;
-    l->anim_speed = 0;
-    if (animation->func == anim_solid) {
-        anim_solid(layer, 0, l->anim_data);
-        l->anim_interval = UINT32_MAX; // Retain the selected animation without redrawing it.
-    } else if (animation->speed) {
-        unsigned speed = animation->speed > 100 ? 100 : animation->speed;
-        if (l->anim_interval) l->anim_interval = 200 - (speed - 1) * 195 / 99;
-        else l->anim_speed = speed;
+    if (fn == anim_solid) {
+        anim_solid(l, 0, l->anim_data);
+        l->anim_interval = UINT32_MAX;
+    } else if (speed && l->anim_interval) {
+        // Preserve normal speed while using the whole slider up to one step per tick.
+        l->anim_interval = speed <= 50 ? 200 - (speed - 1) * 96 / 49
+                                       : 104 - (speed - 50) * 71 / 50;
     }
     ts_led_unlock(l->device);
     
@@ -677,7 +576,11 @@ esp_err_t ts_led_animation_stop(ts_led_layer_t layer)
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
     ts_led_lock(l->device);
     ++l->source_id;
+    ts_led_apply_gain(l->buffer, l->size, l->anim_gain);
+    l->anim_gain = TS_LED_UNITY;
     ts_led_image_release_animation(layer);
+    free(l->anim_state);
+    l->anim_state = NULL;
     l->anim_fn = NULL;
     l->anim_data = NULL;
     ts_led_unlock(l->device);

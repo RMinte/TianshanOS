@@ -200,7 +200,8 @@ esp_err_t ts_led_driver_send(ts_led_device_t dev, bool sync)
     ts_led_layer_t overlay = dev->layer_count > 1 ? dev->layers[1] : NULL;
     unsigned sum = 0;
     if (brightness) {
-        sum = ts_led_cc_render(dev->framebuffer, out, count, brightness, dither,
+        sum = ts_led_cc_render(dev->framebuffer, out, count, brightness,
+                               dev->layer_count ? dev->frame_gain : TS_LED_UNITY, dither,
                                overlay && overlay->visible ? overlay->buffer : NULL);
     } else {
         memset(out, 0, count * sizeof(*out));

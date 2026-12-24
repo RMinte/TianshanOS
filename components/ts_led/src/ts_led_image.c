@@ -778,7 +778,7 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out,
         canvas[p] = gct[bg_index];
     }
     
-    ts_led_rgb_t *lct = NULL;
+    ts_led_rgb_t *lct = NULL, *restore = NULL;
     uint8_t *indices = NULL;
     esp_err_t error = ESP_ERR_INVALID_SIZE;
     while (ptr < end && current_frame < frame_count) {
@@ -823,14 +823,17 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out,
             int decoded = lzw_decode(data, size, &ptr, indices, pixel_count, lzw_min);
             if (decoded < 0) { error = -decoded; goto invalid_gif; }
             if ((size_t)decoded != pixel_count) goto invalid_gif;
-            /* Handle disposal of previous frame */
-            if (current_frame > 0 && disposal == 2) {
-                /* Restore to background */
-                for (size_t p = 0; p < orig_canvas_size; p++) {
-                    canvas[p] = gct[bg_index];
-                }
+            // Dispose the current rectangle only after its displayed frame has been captured.
+            int rw = (int)orig_width - left, rh = (int)orig_height - top;
+            if (rw > img_width) rw = img_width;
+            if (rh > img_height) rh = img_height;
+            bool dispose = current_frame + 1 < frame_count && rw > 0 && rh > 0;
+            if (dispose && disposal == 3) {
+                restore = TS_MALLOC_PSRAM((size_t)rw * rh * sizeof(*restore));
+                if (!restore) { error = ESP_ERR_NO_MEM; goto invalid_gif; }
+                for (int y = 0; y < rh; ++y)
+                    memcpy(restore + y * rw, canvas + (top + y) * orig_width + left, rw * sizeof(*restore));
             }
-            /* disposal == 1: leave in place, disposal == 3: restore to previous (not impl) */
 
             /* Decode indices to canvas (original size) */
             bool interlaced = (img_flags & 0x40) != 0;
@@ -869,6 +872,15 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out,
                     for (int x = 0; x < width; ++x)
                         frame[y * width + x] = get_scaled_pixel_area(canvas, orig_width, orig_height,
                                                                      x / sx, y / sy, sx, sy);
+            }
+            if (dispose && (disposal == 2 || restore)) {
+                for (int y = 0; y < rh; ++y) {
+                    ts_led_rgb_t *row = canvas + (top + y) * orig_width + left;
+                    if (restore) memcpy(row, restore + y * rw, rw * sizeof(*restore));
+                    else for (int x = 0; x < rw; ++x) row[x] = gct[bg_index];
+                }
+                free(restore);
+                restore = NULL;
             }
             img->frame_delays[current_frame] = delay_cs ? delay_cs * 10 : 100;
             free(indices);
@@ -921,6 +933,7 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out,
             img->has_alpha ? " (with transparency)" : "");
     return ESP_OK;
 invalid_gif:
+    free(restore);
     free(lct);
     free(indices);
     free(canvas);
@@ -1234,7 +1247,7 @@ esp_err_t ts_led_image_display(ts_led_layer_t layer, ts_led_image_t image,
     uint16_t dev_h = l->device->config.height;
     
     ts_led_lock(l->device);
-    l->smooth = true;
+    l->smooth = image->frame_count <= 1;
     if (!image->has_alpha && image->width == dev_w && image->height == dev_h &&
         !opts.x && !opts.y && opts.brightness == 255 && l->size == (size_t)dev_w * dev_h &&
         l->device->config.origin == TS_LED_ORIGIN_TOP_LEFT && l->device->config.scan == TS_LED_SCAN_ROWS) {
@@ -1507,10 +1520,20 @@ esp_err_t ts_led_image_animate_start(ts_led_layer_t layer, ts_led_image_t image,
 esp_err_t ts_led_image_play_file(ts_led_layer_t layer, const char *path,
                                   ts_led_image_center_t center, ts_led_image_info_t *info)
 {
+    return ts_led_image_play_reserved(layer, path, center, info, 0);
+}
+
+esp_err_t ts_led_image_play_reserved(ts_led_layer_t layer, const char *path,
+                                     ts_led_image_center_t center, ts_led_image_info_t *info,
+                                     uint32_t request)
+{
     if (!layer || !path) return ESP_ERR_INVALID_ARG;
     ts_led_lock(layer->device);
-    uint32_t request = ++layer->source_id;
+    if (!request) request = ++layer->source_id;
+    bool current = request == layer->source_id;
     ts_led_unlock(layer->device);
+    if (!current) return ESP_ERR_INVALID_STATE;
+
     ts_led_image_t image = NULL;
     esp_err_t ret = load_file(path, TS_LED_IMG_FMT_AUTO, &image, layer, info);
     if (ret != ESP_OK) return ret;

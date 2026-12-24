@@ -472,8 +472,18 @@ static inline void adjust_saturation(unsigned *r, unsigned *g, unsigned *b, unsi
     *b = (2 * (int)*b * (int)factor + offset) >> 9;
 }
 
+static inline unsigned scaled_code(unsigned channel, unsigned value, unsigned gain, bool cc)
+{
+    if (gain == 32768) return cc ? g_curve[channel][value] : value << 8;
+    unsigned q = (value * gain + 64) >> 7;
+    if (!cc) return q;
+    unsigned i = q >> 8, fraction = q & 255;
+    if (!fraction) return g_curve[channel][i];
+    return (g_curve[channel][i] * (256 - fraction) + g_curve[channel][i + 1] * fraction + 128) >> 8;
+}
+
 uint32_t ts_led_cc_render(const ts_led_rgb_t *src, ts_led_rgb_t *out, size_t count,
-                           unsigned brightness, bool dither, const ts_led_rgb_t *overlay)
+                           unsigned brightness, unsigned input_gain, bool dither, const ts_led_rgb_t *overlay)
 {
     // Centered 4x4 Bayer thresholds. All channels use the same phase to keep grays neutral.
     static const uint8_t bayer[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
@@ -487,9 +497,9 @@ uint32_t ts_led_cc_render(const ts_led_rgb_t *src, ts_led_rgb_t *out, size_t cou
     unsigned saturation = cc ? g_live_saturation : 256;
     for (unsigned i = 0; i < count; ++i) {
         ts_led_rgb_t c = src[i];
-        unsigned r = cc ? g_curve[0][c.r] : c.r << 8;
-        unsigned g = cc ? g_curve[1][c.g] : c.g << 8;
-        unsigned b = cc ? g_curve[2][c.b] : c.b << 8;
+        unsigned r = scaled_code(0, c.r, input_gain, cc);
+        unsigned g = scaled_code(1, c.g, input_gain, cc);
+        unsigned b = scaled_code(2, c.b, input_gain, cc);
         if (saturation != 256) adjust_saturation(&r, &g, &b, saturation);
         unsigned bias = 1u << 23;
         if (dither && !(overlay && (overlay[i].r || overlay[i].g || overlay[i].b))) {
@@ -515,7 +525,7 @@ esp_err_t ts_led_cc_apply_array(const ts_led_rgb_t *input, ts_led_rgb_t *output,
 {
     if (!g_initialized) return ESP_ERR_INVALID_STATE;
     if (!input || !output || !count) return ESP_ERR_INVALID_ARG;
-    ts_led_cc_render(input, output, count, 256, false, NULL);
+    ts_led_cc_render(input, output, count, 256, 32768, false, NULL);
     return ESP_OK;
 }
 

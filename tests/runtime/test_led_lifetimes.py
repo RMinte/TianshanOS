@@ -66,6 +66,7 @@ static int ts_led_cc_init(void) {return ESP_OK;}
 esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev) {(void)dev;return ESP_OK;}
 void ts_led_driver_deinit(ts_led_device_impl_t *dev) {(void)dev;}
 esp_err_t ts_led_driver_send(ts_led_device_t dev, bool sync) {(void)sync;for(int i=0;i<dev->config.led_count;i++)if(dev->framebuffer[i].r||dev->framebuffer[i].g||dev->framebuffer[i].b){++lit_frames;break;}return ESP_OK;}
+int ts_led_effect_gain(ts_led_layer_t layer,uint32_t ms) {(void)layer;(void)ms;return -1;}
 void ts_led_effect_process(ts_led_layer_t layer,ts_led_rgb_t *pixels,size_t count,uint16_t width,uint16_t height,uint32_t time) {(void)layer;(void)pixels;(void)count;(void)width;(void)height;(void)time;}
 #define free tracked_free
 #define fopen media_open
@@ -99,8 +100,13 @@ code += image[gif_start:image.index('static int lzw_decode')]
 code += r'''
 static void gif_animation_effect(ts_led_layer_t,uint32_t,void *);
 static ssize_t ts_storage_size(const char *path) {FILE *file=fopen(path,"rb");if(!file)return -1;fseek(file,0,SEEK_END);long n=ftell(file);fclose(file);return n;}
-static ts_led_layer_t clear_during_load;
+static ts_led_layer_t clear_during_load, delayed_layer;
+static uint32_t delayed_ticket;
 static ssize_t ts_storage_read_file(const char *path,void *out,size_t n) {
+    if(delayed_layer){
+        ts_led_layer_t stale=delayed_layer;delayed_layer=NULL;
+        assert(ts_led_image_play_reserved(stale,"/missing.gif",TS_LED_IMG_CENTER_IMAGE,NULL,delayed_ticket)==ESP_ERR_INVALID_STATE);
+    }
     if(clear_during_load) {
         ts_led_animation_stop(clear_during_load);
         ts_led_layer_clear(clear_during_load);
@@ -123,7 +129,7 @@ esp_err_t ts_led_image_display_frame(ts_led_layer_t layer,ts_led_image_t image,u
     int result=production_display_frame(layer,image,frame,options);if(current_task&&current_task->fn==render_task)++gif_frames;return result;
 }
 '''
-for name in ['gif_animation_effect', 'ts_led_image_animate_start','ts_led_image_play_file', 'ts_led_image_release_animation',
+for name in ['gif_animation_effect', 'ts_led_image_animate_start','ts_led_image_play_file','ts_led_image_play_reserved', 'ts_led_image_release_animation',
              'ts_led_image_animate_stop', 'ts_led_image_is_playing']:
     code += body(LED / 'ts_led_image.c', name)
 code += 'static uint32_t esp_random(void) {return 12345;}\n'
@@ -169,12 +175,20 @@ static int api_image(void) {
     cJSON *params=cJSON_CreateObject();cJSON_AddStringToObject(params,"path","/sdcard/images/movie.gif");
     ts_api_result_t result={0};int ret=api_led_image(params,&result);cJSON_Delete(params);cJSON_Delete(result.data);return ret;
 }
+static bool static_text_ready(void) {
+    xSemaphoreTake(s_led.mutex,portMAX_DELAY);
+    bool ready=!s_overlay_task && s_overlays[0].active && !s_overlays[0].redraw;
+    xSemaphoreGive(s_led.mutex);
+    return ready;
+}
 static int scroll_position(void) {xSemaphoreTake(s_led.mutex,portMAX_DELAY);int x=s_overlays[0].scroll_x;xSemaphoreGive(s_led.mutex);return x;}
 static int cli_text(const char *font) {return do_led_draw_text("matrix","A中",font,"red","left",NULL,"none",1,2,false,false,30);}
 static void *font_request(void *mode) {operation_started=true;operation_result=mode?cli_text("missing"):api_text("missing");operation_done=true;return NULL;}
 static void font_failure(bool cli) {
     assert(ts_led_text_overlay_stop("matrix")==ESP_OK);
     hold_glyph=true;assert((cli?cli_text("C"):api_text("A"))==ESP_OK);assert(xSemaphoreTake(glyph_entered,portMAX_DELAY));
+    // Reader is paused inside glyph fetch. The renderer must still own its frame independently.
+    assert(xSemaphoreTakeRecursive(s_led.devices[0].mutex,100));ts_led_unlock(&s_led.devices[0]);
     ts_font_t *font=cli?s_current_font:s_api_current_font;int resource=watch(font);watched_mutex=s_led.mutex;watched_device=s_led.devices[0].mutex;int before=mutex_waits;
     operation_done=operation_started=false;pthread_t request;assert(!pthread_create(&request,NULL,font_request,cli?(void *)1:NULL));
     WAIT_UNTIL(mutex_waits>before||operation_done);if(operation_done)fprintf(stderr,"Font ownership failure: %d frees while glyph reader is paused\n",(int)watched[resource].frees);assert(!operation_done&&watched[resource].frees==0);
@@ -210,13 +224,24 @@ int main(void) {
     assert(ts_led_text_overlay_update("matrix","中A")==ESP_OK);assert(ts_led_text_overlay_set_position("matrix",2,3)==ESP_OK);
     /* Existing alignment, manual coordinates, and scroll still use the real renderer. */
     cJSON *text=cJSON_CreateObject();cJSON_AddStringToObject(text,"text","A");cJSON_AddStringToObject(text,"font","B");cJSON_AddStringToObject(text,"align","center");
-    int reads=glyph_reads;ts_api_result_t result={0};assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);WAIT_UNTIL(glyph_reads>reads);
+    int reads=glyph_reads;ts_api_result_t result={0};assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);WAIT_UNTIL(glyph_reads>reads && static_text_ready());
     xSemaphoreTake(s_led.mutex,portMAX_DELAY);ts_led_layer_impl_t *overlay=s_overlays[0].overlay_layer;assert(overlay->buffer[2].r==255&&overlay->buffer[0].r==0);xSemaphoreGive(s_led.mutex);
+    ts_led_fill(matrix,TS_LED_RED);
+    cJSON_AddStringToObject(text,"color","black");cJSON_AddBoolToObject(text,"invert",true);
+    assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);WAIT_UNTIL(static_text_ready());
+    ts_led_lock(devices[0]); render_device(devices[0],xTaskGetTickCount());
+    ts_led_rgb_t fg=devices[0]->framebuffer[2];
+    assert(!fg.r&&fg.g==255&&fg.b==255&&devices[0]->framebuffer[0].r==255);
+    ts_led_unlock(devices[0]);
     cJSON_AddStringToObject(text,"scroll","left");cJSON_AddBoolToObject(text,"loop",true);cJSON_AddNumberToObject(text,"speed",100);assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);cJSON_Delete(text);WAIT_UNTIL(scroll_position()<8);
     /* A user clearing the layer during an SD read wins over late boot restoration. */
     clear_during_load=matrix;
     assert(ts_led_image_play_file(matrix,"/sdcard/images/movie.gif",TS_LED_IMG_CENTER_IMAGE,NULL)==ESP_ERR_INVALID_STATE);
     assert(!clear_during_load&&!ts_led_image_is_playing(matrix));
+    // A delayed boot request wakes during the next user's read, even if its file is missing.
+    delayed_layer=matrix;delayed_ticket=++matrix->source_id;
+    assert(ts_led_image_play_file(matrix,"/sdcard/images/movie.gif",TS_LED_IMG_CENTER_IMAGE,NULL)==ESP_OK);
+    assert(!delayed_layer&&ts_led_image_is_playing(matrix));
     /* GIF on matrix survives off/clear of other devices and still advances frames. */
     assert(do_led_image("matrix","/sdcard/images/movie.gif",NULL)==0);assert(playing_image(matrix)->frame_count==2);
     int image_resource=watch(playing_image(matrix)),ctx_resource=watch(((ts_led_layer_impl_t *)matrix)->anim_data);

@@ -5,7 +5,8 @@
 
 #include "ts_led_preset.h"
 #include "esp_attr.h"
-#include "ts_led.h"
+#include "ts_led_private.h"
+#include "ts_core.h"
 #include "ts_led_effect.h"
 #include "ts_led_image.h"
 #include "ts_led_qrcode.h"
@@ -287,20 +288,24 @@ static void apply_filter_to_layer_with_params(ts_led_layer_t layer, const char *
     }
 }
 
-/* Keep SD I/O and GIF scaling out of the shared ESP timer task. */
+typedef struct {
+    ts_led_device_t dev;
+    uint32_t request;
+    char path[sizeof(s_current_image_path[0])];
+} delayed_image_t;
+
 static void delayed_image_load(void *arg)
 {
-    int idx = (intptr_t)arg;
-    const char *names[] = {TS_LED_TOUCH_NAME, TS_LED_BOARD_NAME, TS_LED_MATRIX_NAME};
+    delayed_image_t *job = arg;
     vTaskDelay(pdMS_TO_TICKS(1000));
-    ts_led_device_t dev = ts_led_device_get(names[idx]);
-    if (dev && s_current_image_path[idx][0]) {
-        ts_led_layer_t layer = ts_led_layer_get(dev, 0);
-        esp_err_t ret = ts_led_image_play_file(layer, s_current_image_path[idx], TS_LED_IMG_CENTER_IMAGE, NULL);
-        if (ret != ESP_OK) TS_LOGW(TAG, "Delayed image load failed: %s", esp_err_to_name(ret));
-        else if (s_current_filter[idx][0])
-            apply_filter_to_layer_with_params(layer, s_current_filter[idx], idx);
+    if (job->dev->used) {
+        ts_led_layer_t layer = ts_led_layer_get(job->dev, 0);
+        esp_err_t ret = ts_led_image_play_reserved(layer, job->path, TS_LED_IMG_CENTER_IMAGE,
+                                                  NULL, job->request);
+        if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE)
+            TS_LOGW(TAG, "Delayed image load failed: %s", esp_err_to_name(ret));
     }
+    free(job);
     vTaskDeleteWithCaps(NULL);
 }
 
@@ -850,31 +855,31 @@ esp_err_t ts_led_load_boot_config(const char *device_name)
         
         nvs_close(nvs);
         
-        // 检查文件是否存在（SD卡可能还未挂载）
+        ts_led_layer_t layer = ts_led_layer_get(dev, 0);
+        if (!layer) return ESP_ERR_NO_MEM;
         struct stat st;
         if (stat(image_path, &st) != 0) {
-            // 文件不存在，可能SD卡还未挂载，延迟加载
-            TS_LOGI(TAG, "Image file not ready, scheduling delayed load: %s", image_path);
-            
-            // 保存延迟加载信息（包括 filter）
-            ts_led_preset_set_current_image(device_name, image_path);
-            if (has_filter) strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
-            BaseType_t ok = xTaskCreateWithCaps(delayed_image_load, "led_img_delay", 6144,
-                                                (void *)(intptr_t)idx, 3, NULL, MALLOC_CAP_SPIRAM);
-            return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
-        }
-        
-        ts_led_layer_t layer = ts_led_layer_get(dev, 0);
-        esp_err_t img_ret = ts_led_image_play_file(layer, image_path, TS_LED_IMG_CENTER_IMAGE, NULL);
-        if (img_ret == ESP_OK) {
-            ts_led_preset_set_current_image(device_name, image_path);
-            if (has_filter) {
-                strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
-                apply_filter_to_layer_with_params(layer, filter, idx);
+            // Reserve the selection now. Waking later must not override newer user input.
+            delayed_image_t *job = TS_MALLOC_PSRAM(sizeof(*job));
+            if (!job) return ESP_ERR_NO_MEM;
+            job->dev = dev;
+            memcpy(job->path, image_path, sizeof(job->path));
+            ts_led_lock(dev);
+            job->request = ++layer->source_id;
+            ts_led_unlock(dev);
+            if (xTaskCreateWithCaps(delayed_image_load, "led_img_delay", 6144, job, 3, NULL,
+                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+                free(job);
+                return ESP_ERR_NO_MEM;
             }
         } else {
-            TS_LOGW(TAG, "Failed to load image '%s' for %s: %s",
-                    image_path, device_name, esp_err_to_name(img_ret));
+            esp_err_t ret = ts_led_image_play_file(layer, image_path, TS_LED_IMG_CENTER_IMAGE, NULL);
+            if (ret != ESP_OK) return ret;
+        }
+        ts_led_preset_set_current_image(device_name, image_path);
+        if (has_filter) {
+            strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
+            apply_filter_to_layer_with_params(layer, filter, idx);
         }
         return ESP_OK;
     }

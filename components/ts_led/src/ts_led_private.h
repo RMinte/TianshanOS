@@ -11,6 +11,7 @@
 
 #include "ts_led.h"
 #include "ts_led_animation.h"
+#include "ts_led_image.h"
 #include "ts_led_effect.h"
 #include "led_strip.h"
 #include "freertos/FreeRTOS.h"
@@ -34,6 +35,7 @@ typedef struct ts_led_device {
     ts_led_layer_t layers[TS_LED_MAX_LAYERS];
     uint8_t layer_count;
     uint8_t brightness;
+    uint16_t frame_gain;
     bool enabled;
     bool dirty;  // includes in-flight retry, brightness and color changes
     led_strip_handle_t strip_handle;
@@ -41,6 +43,10 @@ typedef struct ts_led_device {
     bool used;
     SemaphoreHandle_t mutex;
 } ts_led_device_impl_t;
+
+typedef struct {
+    uint8_t brightness, phase, target, fade_speed;
+} ts_led_sparkle_t;
 
 /**
  * @brief LED layer implementation structure
@@ -54,19 +60,23 @@ typedef struct ts_led_layer {
     uint8_t opacity;
     bool visible;
     bool invert_on_overlap;
+    bool black_ink;
     bool smooth;
     bool dirty;
     
     /* Animation state (procedural animations, formerly "effects") */
     ts_led_animation_fn_t anim_fn;
     void *anim_data;
+    void *anim_state;  // scratch for the active built-in only
     ts_led_rgb_t anim_color;             /**< Owned colour for the three RGB built-ins. */
     uint8_t anim_speed;
+    uint16_t anim_gain;
     uint32_t anim_start;
     uint32_t anim_interval;
     uint32_t anim_last_time;
     
     /* Post-processing effect state */
+    void *effect_state;
     ts_led_effect_config_t post_effect;    /**< Current post-processing effect */
     uint32_t effect_start_time;            /**< Effect start time (for fade, etc.) */
     
@@ -117,12 +127,28 @@ extern ts_led_state_t *ts_led_get_state(void);
 
 /* Release only GIF-owned callback data; caller holds the layer device mutex. */
 void ts_led_image_release_animation(ts_led_layer_t layer);
+esp_err_t ts_led_image_play_reserved(ts_led_layer_t layer, const char *path,
+                                     ts_led_image_center_t center, ts_led_image_info_t *info,
+                                     uint32_t request);
 
 void ts_led_text_shutdown(void);
 
+// Q15 gain keeps fractional levels until the final RGB conversion.
+#define TS_LED_UNITY 32768u
+int ts_led_effect_gain(ts_led_layer_t layer, uint32_t time_ms);
+static inline void ts_led_apply_gain(ts_led_rgb_t *pixels, size_t count, unsigned gain)
+{
+    if (gain == TS_LED_UNITY) return;
+    for (size_t i = 0; i < count; ++i) {
+        pixels[i].r = (pixels[i].r * gain + 16384) >> 15;
+        pixels[i].g = (pixels[i].g * gain + 16384) >> 15;
+        pixels[i].b = (pixels[i].b * gain + 16384) >> 15;
+    }
+}
+
 /* Calibrate and quantize one frame. Returns the sum of the output channel codes. */
 uint32_t ts_led_cc_render(const ts_led_rgb_t *src, ts_led_rgb_t *out, size_t count,
-                           unsigned brightness, bool dither, const ts_led_rgb_t *overlay);
+                           unsigned brightness, unsigned input_gain, bool dither, const ts_led_rgb_t *overlay);
 
 /* Driver functions */
 esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev);
