@@ -316,6 +316,7 @@ esp_err_t ts_led_device_refresh(ts_led_device_t device)
     
     ts_led_lock(dev);
     esp_err_t ret = ts_led_driver_send(dev);
+    if (ret == ESP_OK) ret = ts_led_driver_wait(dev);
     ts_led_unlock(dev);
     return ret;
 }

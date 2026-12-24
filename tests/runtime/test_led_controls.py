@@ -74,7 +74,38 @@ typedef struct {ts_led_rgb_t pixels[1024];unsigned frames,lit_frames;} fake_stri
 static int led_strip_set_pixel(void *p,unsigned i,unsigned r,unsigned g,unsigned b) {assert(i<1024);((fake_strip*)p)->pixels[i]=(ts_led_rgb_t){r,g,b};return ESP_OK;}
 static int led_strip_refresh(void *p) {fake_strip *s=p;++s->frames;for(int i=0;i<1024;i++)if(s->pixels[i].r||s->pixels[i].g||s->pixels[i].b){++s->lit_frames;break;}return ESP_OK;}
 esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev) {dev->strip_handle=calloc(1,sizeof(fake_strip));return dev->strip_handle?ESP_OK:ESP_ERR_NO_MEM;}
-void ts_led_driver_deinit(ts_led_device_impl_t *dev) {free(dev->strip_handle);dev->strip_handle=NULL;}
+static void led_strip_del(led_strip_handle_t strip) {free(strip);}
+/* A queued transaction retains the pointer until get_result. Any early rewrite fails. */
+#define SPI2_HOST 2
+#define SPI_DMA_CH_AUTO 3
+#define MALLOC_CAP_INTERNAL 8
+typedef void *spi_device_handle_t;
+typedef struct {size_t length;const void *tx_buffer;} spi_transaction_t;
+typedef struct {int mosi_io_num,miso_io_num,sclk_io_num,quadwp_io_num,quadhd_io_num,max_transfer_sz;} spi_bus_config_t;
+typedef struct {int clock_speed_hz,spics_io_num,queue_size;} spi_device_interface_config_t;
+static uint8_t wire_copy[12448];
+static spi_transaction_t *in_flight;
+static bool bus_live,spi_fail;
+static int spi_khz=3200;
+static int spi_bus_initialize(int host,spi_bus_config_t *cfg,int dma) {
+    assert(host==2 && dma==SPI_DMA_CH_AUTO && cfg->mosi_io_num==9 && cfg->max_transfer_sz==sizeof(wire_copy));
+    assert(!bus_live);bus_live=true;return ESP_OK;
+}
+static int spi_bus_add_device(int host,spi_device_interface_config_t *cfg,void **out) {
+    assert(bus_live && cfg->clock_speed_hz==3200000 && cfg->queue_size==1);*out=wire_copy;return ESP_OK;
+}
+static int spi_device_get_actual_freq(void *handle,int *out) {*out=spi_khz;return ESP_OK;}
+static int spi_device_queue_trans(void *handle,spi_transaction_t *tx,unsigned wait) {
+    assert(!in_flight&&tx->length==sizeof(wire_copy)*8&&!((uintptr_t)tx->tx_buffer%4));
+    if(spi_fail)return ESP_FAIL;
+    in_flight=tx;memcpy(wire_copy,tx->tx_buffer,sizeof(wire_copy));return ESP_OK;
+}
+static int spi_device_get_trans_result(void *handle,spi_transaction_t **out,unsigned wait) {
+    assert(in_flight && !memcmp(wire_copy,in_flight->tx_buffer,sizeof(wire_copy)));
+    *out=in_flight;in_flight=NULL;return ESP_OK;
+}
+static int spi_bus_remove_device(void *handle) {assert(!in_flight);return ESP_OK;}
+static int spi_bus_free(int host) {assert(!in_flight && bus_live);bus_live=false;return ESP_OK;}
 static int xTaskCreateWithCaps(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,TaskHandle_t *task,unsigned caps) {(void)caps;return xTaskCreate(fn,name,stack,arg,priority,task);}
 static void vTaskDeleteWithCaps(TaskHandle_t task) {vTaskDelete(task);}
 static uint32_t esp_log_timestamp(void) {return esp_timer_get_time()/1000;}
@@ -118,7 +149,10 @@ for name in ['clamp_float','validate_config','publish_config','ts_led_cc_rgb_to_
              'ts_led_cc_get_default_config','ts_led_cc_get_config','ts_led_cc_is_enabled','ts_led_cc_preview',
              'quantize','ts_led_cc_render','ts_led_cc_apply_pixel','ts_led_cc_apply_array','ts_led_cc_register_change_callback']:
     code += body(LED / 'ts_led_color_correction.c', name)
+driver = (LED / 'ts_led_driver.c').read_text()
+code += driver[driver.index('enum { PT18_PIXELS'):driver.index('esp_err_t ts_led_driver_init(')]
 code += body(LED / 'ts_led_driver.c', 'ts_led_driver_send')
+code += body(LED / 'ts_led_driver.c', 'ts_led_driver_deinit')
 for name in ['ts_led.c','ts_led_layer.c','ts_led_color.c','ts_led_effect.c']:
     code += whole(LED / name).replace('vTaskDelayUntil(&wake, interval);', '++rounds; vTaskDelayUntil(&wake, interval);')
 # Retain the real image representation, BMP/GIF decoder and render ownership.
@@ -391,6 +425,35 @@ static void check_single_led_api(void) {
     puts("PASS F25 actual led.set: range pixels, repeated edits, aliases/colors, animation handoff/restart, other device/text/filter preservation, invalid no mutation, off/brightness/fill and whole-group NVS round trip");
 }
 
+static void check_pt18_spi(void) {
+    static ts_led_rgb_t frame[2048];
+    ts_led_device_impl_t dev={.framebuffer=frame,.enabled=true,.brightness=50,
+        .config={.gpio_pin=9,.width=32,.height=32,.led_count=1024},.mutex=xSemaphoreCreateRecursiveMutex()};
+    spi_khz=2500;
+    assert(init_matrix(&dev)==ESP_ERR_NOT_SUPPORTED&&!bus_live&&!dev.spi);
+    spi_khz=3200;
+    assert(init_matrix(&dev)==ESP_OK&&!in_flight);
+    for(int i=0;i<sizeof(wire_copy);i++)
+        assert(wire_copy[i]==((i<32||i>=sizeof(wire_copy)-128)?0:0x88));
+    for(unsigned i=0;i<1024;++i)frame[i]=(ts_led_rgb_t){i,255-i,17*i};
+    assert(send_matrix(&dev,frame)==ESP_OK&&in_flight);
+    for(unsigned i=0;i<1024;++i) {
+        uint8_t bytes[]={frame[i].g,frame[i].r,frame[i].b};
+        for(int bit=0;bit<24;bit++){
+            int nybble=(wire_copy[32+i*12+bit/2]>>(bit%2?0:4))&15;
+            assert(nybble==((bytes[bit/8]&(128>>(bit%8)))?12:8));
+        }
+    }
+    assert(ts_led_device_set_enabled(&dev,false)==ESP_OK&&!in_flight);
+    for(int i=32;i<sizeof(wire_copy)-128;++i)assert(wire_copy[i]==0x88);
+    assert(ts_led_device_set_enabled(&dev,true)==ESP_OK);
+    spi_fail=true;render_device(&dev,1);assert(dev.dirty&&!in_flight);
+    spi_fail=false;render_device(&dev,34);assert(!dev.dirty&&in_flight);
+    assert(ts_led_device_refresh(&dev)==ESP_OK&&!in_flight);
+    assert(ts_led_driver_send(&dev)==ESP_OK&&in_flight);
+    ts_led_driver_deinit(&dev);assert(!bus_live&&!in_flight);vSemaphoreDelete(dev.mutex);
+    puts("PASS PT18 SPI: 3.2 MHz, all GRB symbols, padding, reset, ownership, off, retry, drain");
+}
 static void check_pt18_output(void) {
     fresh();stop_render();
     ts_led_cc_config_t saved=g_config, config;
@@ -433,7 +496,7 @@ static void check_pt18_output(void) {
 
 int main(void) {
     mkdir("images",0700);mkdir("fonts",0700);make_bmp();make_font();FILE *gif_file=fopen("images/normal.gif","wb");assert(gif_file);fwrite(gif_fixture,sizeof(gif_fixture),1,gif_file);fclose(gif_file);action_context.stats_mutex=xSemaphoreCreateMutex();assert(ts_led_cc_get_default_config(&g_config)==ESP_OK);g_config.enabled=true;g_config.white_point.enabled=true;g_config.white_point.red_scale=0.75f;g_config.gamma.enabled=true;g_config.gamma.gamma=1.4f;g_config.saturation.enabled=true;g_config.saturation.factor=0.7f;publish_config(&g_config);
-    check_pt18_output();check_single_led_api();fresh();ts_led_layer_t layers[3]={ts_led_layer_get(s_touch,0),ts_led_layer_get(s_board,0),ts_led_layer_get(s_matrix,0)};
+    check_pt18_spi();check_pt18_output();check_single_led_api();fresh();ts_led_layer_t layers[3]={ts_led_layer_get(s_touch,0),ts_led_layer_get(s_board,0),ts_led_layer_get(s_matrix,0)};
     stop_render();assert(do_led_effect("touch","breathing",50,"red")==0);assert(do_led_effect("board","breathing",50,"blue")==0);assert(do_led_effect("matrix","breathing",50,"green")==0);
     for(int i=0;i<3;i++){ts_led_layer_impl_t *l=layers[i];assert(l->anim_data==&l->anim_color);l->anim_fn(l,500,l->anim_data);assert((l->buffer[0].r>0)==(i==0)&&(l->buffer[0].b>0)==(i==1)&&(l->buffer[0].g>0)==(i==2));}
     assert(do_led_effect("board","solid",50,"white")==0);assert(((ts_led_layer_impl_t*)layers[0])->anim_color.r==255&&((ts_led_layer_impl_t*)layers[2])->anim_color.g==255);

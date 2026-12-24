@@ -11,9 +11,92 @@
 #include "ts_log.h"
 #include "led_strip.h"
 #include "driver/spi_master.h"
+#include "esp_heap_caps.h"
 #include <string.h>
 
 #define TAG "led_driver"
+
+// WS2812C-2020-V1. One 3.2 MHz SPI symbol is 312.5 ns. The trailing
+// 128 zero bytes provide 320 us low even if transactions are back to back.
+enum { PT18_PIXELS = 32 * 32, LEAD_BYTES = 32, RESET_BYTES = 128 };
+
+struct pt18_spi {
+    spi_device_handle_t handle;
+    spi_transaction_t tx;
+    bool pending;
+    _Alignas(4) uint8_t wire[LEAD_BYTES + PT18_PIXELS * 12 + RESET_BYTES];
+};
+
+esp_err_t ts_led_driver_wait(ts_led_device_t dev)
+{
+    struct pt18_spi *s = dev->spi;
+    if (!s || !s->pending) return ESP_OK;
+    spi_transaction_t *done;
+    esp_err_t ret = spi_device_get_trans_result(s->handle, &done, portMAX_DELAY);
+    if (ret == ESP_OK) s->pending = false;
+    return ret;
+}
+
+static inline uint8_t *encode_byte(uint8_t *dst, uint8_t value)
+{
+    // MSB first, 0 -> 1000, 1 -> 1100. Two symbols fit in a byte.
+    static const uint8_t pair[] = {0x88, 0x8c, 0xc8, 0xcc};
+    *dst++ = pair[value >> 6];
+    *dst++ = pair[(value >> 4) & 3];
+    *dst++ = pair[(value >> 2) & 3];
+    *dst++ = pair[value & 3];
+    return dst;
+}
+
+static esp_err_t send_matrix(ts_led_device_t dev, const ts_led_rgb_t *pixels)
+{
+    // Only the wire buffer belongs to DMA. Composition and calibration can
+    // proceed during the previous transfer, but encoding must wait for it.
+    esp_err_t ret = ts_led_driver_wait(dev);
+    if (ret != ESP_OK) return ret;
+    struct pt18_spi *s = dev->spi;
+    uint8_t *dst = s->wire + LEAD_BYTES;
+    for (unsigned i = 0; i < PT18_PIXELS; ++i) {
+        dst = encode_byte(dst, pixels[i].g);
+        dst = encode_byte(dst, pixels[i].r);
+        dst = encode_byte(dst, pixels[i].b);
+    }
+    ret = spi_device_queue_trans(s->handle, &s->tx, portMAX_DELAY);
+    if (ret != ESP_OK) return ret;
+    s->pending = true;
+    return dev->enabled ? ESP_OK : ts_led_driver_wait(dev);
+}
+
+static esp_err_t init_matrix(ts_led_device_t dev)
+{
+    struct pt18_spi *s = heap_caps_calloc(1, sizeof(*s), MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+    if (!s) return ESP_ERR_NO_MEM;
+    spi_bus_config_t bus = {
+        .mosi_io_num = dev->config.gpio_pin, .miso_io_num = -1, .sclk_io_num = -1,
+        .quadwp_io_num = -1, .quadhd_io_num = -1, .max_transfer_sz = sizeof(s->wire),
+    };
+    esp_err_t ret = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
+    if (ret != ESP_OK) {
+        free(s);
+        return ret;
+    }
+    dev->spi = s;
+    spi_device_interface_config_t cfg = {
+        .clock_speed_hz = 3200000, .spics_io_num = -1, .queue_size = 1,
+    };
+    ret = spi_bus_add_device(SPI2_HOST, &cfg, &s->handle);
+    if (ret == ESP_OK) {
+        int khz = 0;
+        ret = spi_device_get_actual_freq(s->handle, &khz);
+        if (ret == ESP_OK && khz != 3200) ret = ESP_ERR_NOT_SUPPORTED;
+    }
+    s->tx.length = sizeof(s->wire) * 8;
+    s->tx.tx_buffer = s->wire;
+    if (ret == ESP_OK) ret = send_matrix(dev, dev->framebuffer); // initial black
+    if (ret == ESP_OK) ret = ts_led_driver_wait(dev);
+    if (ret != ESP_OK) ts_led_driver_deinit(dev);
+    return ret;
+}
 
 esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev)
 {
@@ -21,6 +104,8 @@ esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev)
     
     int gpio = dev->config.gpio_pin;
     int count = dev->config.led_count;
+    if (count == PT18_PIXELS && dev->config.width == 32 && dev->config.height == 32)
+        return init_matrix(dev);
     
     led_strip_config_t strip_config = {
         .strip_gpio_num = gpio,
@@ -73,7 +158,7 @@ esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev)
 
 esp_err_t ts_led_driver_send(ts_led_device_impl_t *dev)
 {
-    if (!dev || !dev->strip_handle) return ESP_ERR_INVALID_STATE;
+    if (!dev || (!dev->strip_handle && !dev->spi)) return ESP_ERR_INVALID_STATE;
     
     led_strip_handle_t strip = dev->strip_handle;
     uint8_t brightness = dev->enabled ? dev->brightness : 0;
@@ -84,6 +169,7 @@ esp_err_t ts_led_driver_send(ts_led_device_impl_t *dev)
     ts_led_layer_t overlay = dev->layer_count > 1 ? dev->layers[1] : NULL;
     ts_led_cc_render(dev->framebuffer, out, count, brightness, dither,
                      overlay && overlay->visible ? overlay->buffer : NULL);
+    if (dev->spi) return send_matrix(dev, out);
     for (unsigned i = 0; i < count; ++i)
         led_strip_set_pixel(strip, i, out[i].r, out[i].g, out[i].b);
     return led_strip_refresh(strip);
@@ -91,7 +177,13 @@ esp_err_t ts_led_driver_send(ts_led_device_impl_t *dev)
 
 void ts_led_driver_deinit(ts_led_device_impl_t *dev)
 {
-    if (dev && dev->strip_handle) {
+    if (dev->spi) {
+        if (ts_led_driver_wait(dev) != ESP_OK) return;
+        if (dev->spi->handle) spi_bus_remove_device(dev->spi->handle);
+        spi_bus_free(SPI2_HOST);
+        free(dev->spi);
+        dev->spi = NULL;
+    } else if (dev->strip_handle) {
         led_strip_del(dev->strip_handle);
         dev->strip_handle = NULL;
     }

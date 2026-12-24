@@ -37,6 +37,7 @@ typedef struct ts_led_device {
     bool enabled;
     bool dirty;  // includes in-flight retry, brightness and color changes
     led_strip_handle_t strip_handle;
+    struct pt18_spi *spi;
     bool used;
     SemaphoreHandle_t mutex;
 } ts_led_device_impl_t;
@@ -126,6 +127,7 @@ uint32_t ts_led_cc_render(const ts_led_rgb_t *src, ts_led_rgb_t *out, size_t cou
 /* Driver functions */
 esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev);
 esp_err_t ts_led_driver_send(ts_led_device_impl_t *dev);
+esp_err_t ts_led_driver_wait(ts_led_device_t dev);
 void ts_led_driver_deinit(ts_led_device_impl_t *dev);
 
 #ifdef __cplusplus
