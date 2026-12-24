@@ -104,8 +104,11 @@ esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev)
     
     int gpio = dev->config.gpio_pin;
     int count = dev->config.led_count;
-    if (count == PT18_PIXELS && dev->config.width == 32 && dev->config.height == 32)
-        return init_matrix(dev);
+    if (count == PT18_PIXELS && dev->config.width == 32 && dev->config.height == 32) {
+        esp_err_t ret = init_matrix(dev);
+        if (ret != ESP_OK) TS_LOGE(TAG, "PT-18 SPI2 init failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
     
     led_strip_config_t strip_config = {
         .strip_gpio_num = gpio,
@@ -156,6 +159,28 @@ esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev)
     return ESP_OK;
 }
 
+// Bound total PWM duty by the existing default full-white frame (brightness 50).
+// A common gain preserves hue. Carry fractions within this frame only.
+static inline uint8_t scale_channel(unsigned value, unsigned gain, unsigned *fraction)
+{
+    unsigned scaled = value * gain + *fraction;
+    *fraction = scaled & 0xffff;
+    return scaled >> 16;
+}
+
+static void limit_matrix(ts_led_rgb_t *pixels, unsigned sum)
+{
+    const unsigned budget = PT18_PIXELS * 3 * 49;
+    if (sum <= budget) return;
+    unsigned gain = ((uint64_t)budget << 16) / sum;
+    unsigned r = 0, g = 0, b = 0;
+    for (unsigned i = 0; i < PT18_PIXELS; ++i) {
+        pixels[i].r = scale_channel(pixels[i].r, gain, &r);
+        pixels[i].g = scale_channel(pixels[i].g, gain, &g);
+        pixels[i].b = scale_channel(pixels[i].b, gain, &b);
+    }
+}
+
 esp_err_t ts_led_driver_send(ts_led_device_impl_t *dev)
 {
     if (!dev || (!dev->strip_handle && !dev->spi)) return ESP_ERR_INVALID_STATE;
@@ -167,9 +192,17 @@ esp_err_t ts_led_driver_send(ts_led_device_impl_t *dev)
     ts_led_rgb_t *out = dev->framebuffer + count;
     bool dither = dev->config.width == 32 && dev->layer_count && dev->layers[0]->smooth;
     ts_led_layer_t overlay = dev->layer_count > 1 ? dev->layers[1] : NULL;
-    ts_led_cc_render(dev->framebuffer, out, count, brightness, dither,
-                     overlay && overlay->visible ? overlay->buffer : NULL);
-    if (dev->spi) return send_matrix(dev, out);
+    unsigned sum = 0;
+    if (brightness) {
+        sum = ts_led_cc_render(dev->framebuffer, out, count, brightness, dither,
+                               overlay && overlay->visible ? overlay->buffer : NULL);
+    } else {
+        memset(out, 0, count * sizeof(*out));
+    }
+    if (dev->spi) {
+        limit_matrix(out, sum);
+        return send_matrix(dev, out);
+    }
     for (unsigned i = 0; i < count; ++i)
         led_strip_set_pixel(strip, i, out[i].r, out[i].g, out[i].b);
     return led_strip_refresh(strip);

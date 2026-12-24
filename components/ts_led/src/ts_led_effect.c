@@ -83,72 +83,6 @@ static inline uint32_t effect_random(void)
     return (s_random_state >> 16) & 0xFFFF;
 }
 
-/**
- * @brief Convert RGB to HSV
- */
-static void rgb_to_hsv(ts_led_rgb_t rgb, uint16_t *h, uint8_t *s, uint8_t *v)
-{
-    uint8_t max = rgb.r > rgb.g ? (rgb.r > rgb.b ? rgb.r : rgb.b) 
-                                : (rgb.g > rgb.b ? rgb.g : rgb.b);
-    uint8_t min = rgb.r < rgb.g ? (rgb.r < rgb.b ? rgb.r : rgb.b) 
-                                : (rgb.g < rgb.b ? rgb.g : rgb.b);
-    uint8_t delta = max - min;
-    
-    *v = max;
-    
-    if (max == 0) {
-        *s = 0;
-        *h = 0;
-        return;
-    }
-    
-    *s = (uint8_t)((delta * 255) / max);
-    
-    if (delta == 0) {
-        *h = 0;
-        return;
-    }
-    
-    int16_t hue;
-    if (max == rgb.r) {
-        hue = 60 * ((rgb.g - rgb.b) * 256 / delta) / 256;
-    } else if (max == rgb.g) {
-        hue = 120 + 60 * ((rgb.b - rgb.r) * 256 / delta) / 256;
-    } else {
-        hue = 240 + 60 * ((rgb.r - rgb.g) * 256 / delta) / 256;
-    }
-    
-    if (hue < 0) hue += 360;
-    *h = (uint16_t)hue;
-}
-
-/**
- * @brief Convert HSV to RGB
- */
-static ts_led_rgb_t hsv_to_rgb(uint16_t h, uint8_t s, uint8_t v)
-{
-    if (s == 0) {
-        return (ts_led_rgb_t){v, v, v};
-    }
-    
-    h = h % 360;
-    uint8_t region = h / 60;
-    uint8_t remainder = (h % 60) * 255 / 60;
-    
-    uint8_t p = (v * (255 - s)) >> 8;
-    uint8_t q = (v * (255 - ((s * remainder) >> 8))) >> 8;
-    uint8_t t = (v * (255 - ((s * (255 - remainder)) >> 8))) >> 8;
-    
-    switch (region) {
-        case 0: return (ts_led_rgb_t){v, t, p};
-        case 1: return (ts_led_rgb_t){q, v, p};
-        case 2: return (ts_led_rgb_t){p, v, t};
-        case 3: return (ts_led_rgb_t){p, q, v};
-        case 4: return (ts_led_rgb_t){t, p, v};
-        default: return (ts_led_rgb_t){v, p, q};
-    }
-}
-
 /*===========================================================================*/
 /*                              Effect Processors                             */
 /*===========================================================================*/
@@ -280,16 +214,13 @@ static void process_color_shift(ts_led_rgb_t *buffer, size_t count,
     int16_t static_shift = config->params.color_shift.static_shift;
     float speed = config->params.color_shift.speed;
     
-    // Calculate total hue shift
-    int16_t shift = static_shift + (int16_t)(speed * time_ms / 1000.0f);
-    shift = ((shift % 360) + 360) % 360; // Normalize to 0-359
-    
-    for (size_t i = 0; i < count; i++) {
-        uint16_t h;
-        uint8_t s, v;
-        rgb_to_hsv(buffer[i], &h, &s, &v);
-        h = (h + shift) % 360;
-        buffer[i] = hsv_to_rgb(h, s, v);
+    int shift = static_shift + (int)fmodf(speed * time_ms / 1000.0f, 360.0f);
+    shift = (shift % 360 + 360) % 360;
+    if (!shift) return;
+    for (size_t i = 0; i < count; ++i) {
+        ts_led_hsv_t hsv = ts_led_rgb_to_hsv(buffer[i]);
+        hsv.h = (hsv.h + shift) % 360;
+        buffer[i] = ts_led_hsv_to_rgb(hsv);
     }
 }
 
@@ -303,15 +234,10 @@ static void process_saturation(ts_led_rgb_t *buffer, size_t count,
     float level = config->params.saturation.level;
     
     for (size_t i = 0; i < count; i++) {
-        uint16_t h;
-        uint8_t s, v;
-        rgb_to_hsv(buffer[i], &h, &s, &v);
-        
-        float new_s = s * level;
-        if (new_s > 255) new_s = 255;
-        if (new_s < 0) new_s = 0;
-        
-        buffer[i] = hsv_to_rgb(h, (uint8_t)new_s, v);
+        ts_led_hsv_t hsv = ts_led_rgb_to_hsv(buffer[i]);
+        float sat = hsv.s * level;
+        hsv.s = sat > 255 ? 255 : sat < 0 ? 0 : sat + .5f;
+        buffer[i] = ts_led_hsv_to_rgb(hsv);
     }
 }
 
@@ -601,20 +527,10 @@ static void process_rainbow(ts_led_rgb_t *buffer, size_t count,
     float hue_offset = fmodf(speed * time_ms / 1000.0f, 360.0f);
     
     for (size_t i = 0; i < count; i++) {
-        // Convert to HSV
-        uint16_t h;
-        uint8_t s, v;
-        rgb_to_hsv(buffer[i], &h, &s, &v);
-        
-        // Shift hue
-        h = (uint16_t)((h + (int)hue_offset)) % 360;
-        
-        // Boost saturation: blend original with full saturation
-        // sat_boost=255 means full saturation, sat_boost=0 means keep original
-        s = s + (((255 - s) * sat_boost) >> 8);
-        
-        // Convert back to RGB
-        buffer[i] = hsv_to_rgb(h, s, v);
+        ts_led_hsv_t hsv = ts_led_rgb_to_hsv(buffer[i]);
+        hsv.h = (hsv.h + (int)hue_offset + 360) % 360;
+        hsv.s += ((255 - hsv.s) * sat_boost + 127) / 255;
+        buffer[i] = ts_led_hsv_to_rgb(hsv);
     }
 }
 

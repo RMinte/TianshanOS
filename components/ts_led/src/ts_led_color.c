@@ -18,13 +18,13 @@ ts_led_rgb_t ts_led_hsv_to_rgb(ts_led_hsv_t hsv)
         return rgb;
     }
     
-    region = hsv.h / 60;
-    remainder = (hsv.h - (region * 60)) * 255 / 60;
-    
-    p = (hsv.v * (255 - hsv.s)) >> 8;
-    q = (hsv.v * (255 - ((hsv.s * remainder) >> 8))) >> 8;
-    t = (hsv.v * (255 - ((hsv.s * (255 - remainder)) >> 8))) >> 8;
-    
+    unsigned hue = hsv.h % 360;
+    region = hue / 60;
+    remainder = ((hue % 60) * 255 + 30) / 60;
+    p = (hsv.v * (255 - hsv.s) + 127) / 255;
+    q = (hsv.v * (65025 - hsv.s * remainder) + 32512) / 65025;
+    t = (hsv.v * (65025 - hsv.s * (255 - remainder)) + 32512) / 65025;
+
     switch (region) {
         case 0:  rgb.r = hsv.v; rgb.g = t; rgb.b = p; break;
         case 1:  rgb.r = q; rgb.g = hsv.v; rgb.b = p; break;

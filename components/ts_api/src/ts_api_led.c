@@ -449,11 +449,10 @@ static esp_err_t api_led_effect_start(const cJSON *params, ts_api_result_t *resu
     // 处理速度参数 (1-100, 默认 50)
     uint8_t speed = 50;
     if (speed_param && cJSON_IsNumber(speed_param)) {
-        speed = (uint8_t)cJSON_GetNumberValue(speed_param);
-        if (speed < 1) speed = 1;
-        if (speed > 100) speed = 100;
-        modified.speed = speed;
+        int value = speed_param->valueint;
+        speed = value < 1 ? 1 : value > 100 ? 100 : value;
     }
+    modified.speed = speed;
     
     // 处理颜色参数（用于支持自定义颜色的动画）
     ts_led_rgb_t color;

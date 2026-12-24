@@ -39,7 +39,7 @@ static bool animated_filter(ts_led_layer_t layer, uint32_t now)
 /* Device lock held. GIF callbacks only dirty the layer on an actual frame change. */
 static void render_device(ts_led_device_impl_t *dev, uint32_t now)
 {
-    if (!dev->enabled) {
+    if (!dev->enabled || !dev->brightness) {
         if (dev->dirty) dev->dirty = ts_led_driver_send(dev) != ESP_OK;
         return;
     }
@@ -119,7 +119,7 @@ static void color_changed(void)
         ts_led_device_t dev = &s_led.devices[i];
         if (!dev->used) continue;
         ts_led_lock(dev);
-        if (dev->enabled) dev->dirty = true;
+        if (dev->enabled && dev->brightness) dev->dirty = true;
         ts_led_unlock(dev);
     }
 }
@@ -283,6 +283,10 @@ esp_err_t ts_led_device_set_enabled(ts_led_device_t device, bool enabled)
     if (!device) return ESP_ERR_INVALID_ARG;
     ts_led_device_impl_t *dev = (ts_led_device_impl_t *)device;
     ts_led_lock(dev);
+    if (!enabled && !dev->enabled && !dev->dirty) {
+        ts_led_unlock(dev);
+        return ESP_OK;
+    }
     if (enabled && !dev->enabled) dev->dirty = true;
     dev->enabled = enabled;
     /* Off is immediate. On lets the next normal render send the newly selected
@@ -317,6 +321,7 @@ esp_err_t ts_led_device_refresh(ts_led_device_t device)
     ts_led_lock(dev);
     esp_err_t ret = ts_led_driver_send(dev);
     if (ret == ESP_OK) ret = ts_led_driver_wait(dev);
+    if (ret != ESP_OK) dev->dirty = true;
     ts_led_unlock(dev);
     return ret;
 }

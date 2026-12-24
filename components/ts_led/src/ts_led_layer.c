@@ -271,16 +271,7 @@ esp_err_t ts_led_plot_xy(ts_led_layer_t layer, uint16_t x, uint16_t y, ts_led_rg
 
 esp_err_t ts_led_fill(ts_led_layer_t layer, ts_led_rgb_t color)
 {
-    if (!layer) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = layer;
-    ts_led_lock(l->device);
-    for (int i = 0; i < l->device->config.led_count; i++) {
-        l->buffer[i] = color;
-    }
-    l->smooth = true;
-    l->dirty = true;
-    ts_led_unlock(l->device);
-    return ESP_OK;
+    return ts_led_fill_range(layer, 0, layer ? layer->size : 0, color);
 }
 
 esp_err_t ts_led_fill_range(ts_led_layer_t layer, uint16_t start, uint16_t count, ts_led_rgb_t color)
@@ -291,6 +282,7 @@ esp_err_t ts_led_fill_range(ts_led_layer_t layer, uint16_t start, uint16_t count
     unsigned end = (unsigned)start + count;
     if (end > l->device->config.led_count) end = l->device->config.led_count;
     
+    l->smooth = start == 0 && end == l->size;
     for (uint16_t i = start; i < end; i++) {
         l->buffer[i] = color;
     }

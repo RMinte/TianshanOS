@@ -8354,6 +8354,7 @@ let selectedModalFilter = null;
 
 // 打开 LED 模态框（矩阵屏有 5 个标签，其它设备只有程序动画）
 function openLedModal(device, type) {
+    clearTimeout(ccPreviewDebounce);
     const prevDevice = currentLedModal.device;
     currentLedModal = { device, type };
     selectedModalFilter = null;
@@ -8409,6 +8410,7 @@ function openLedModal(device, type) {
 
 // 关闭 LED 模态框
 function closeLedModal() {
+    clearTimeout(ccPreviewDebounce);
     const modal = document.getElementById('led-modal');
     modal.classList.add('hidden');
     currentLedModal = { device: null, type: null };
@@ -8816,6 +8818,7 @@ function updateCcSliderValue(elementId, value) {
 
 // 实时预览色彩校正（不保存到 NVS）
 async function previewColorCorrection() {
+    clearTimeout(ccPreviewDebounce);
     const config = buildCcConfigFromUI();
     try {
         requireApiSuccess(await api.ledColorCorrectionSet({ ...config, preview: true }), 'ledColorCorrectionSet');
@@ -8967,6 +8970,7 @@ async function ccExport() {
 
 // 从 SD 卡导入色彩校正配置
 async function ccImport() {
+    clearTimeout(ccPreviewDebounce);
     try {
         const result = await api.ledColorCorrectionImport();
         if (result.code === 0) {

@@ -35,6 +35,8 @@ static ts_led_cc_change_callback_t g_change_callback = NULL;
 /* One Q8.8 transfer curve per channel. Hold the lock only for curve updates
  * and frame preparation, never across storage or a physical transfer. */
 static uint16_t g_curve[3][256] EXT_RAM_BSS_ATTR;
+static bool g_live_enabled;
+static unsigned g_live_saturation;
 static pthread_mutex_t g_curve_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /*===========================================================================*/
@@ -89,14 +91,18 @@ static bool validate_config(const ts_led_cc_config_t *config)
     return true;
 }
 
-static void publish_config(const ts_led_cc_config_t *config)
+static void publish_config(const ts_led_cc_config_t *config, bool saved)
 {
     const ts_led_cc_white_point_t *wp = &config->white_point;
     float scales[] = {wp->red_scale, wp->green_scale, wp->blue_scale};
     float gain = config->brightness.enabled ? config->brightness.factor : 1;
     float gamma = config->gamma.enabled ? config->gamma.gamma : 1;
     pthread_mutex_lock(&g_curve_lock);
-    g_config = *config;
+    // A later partial save must merge with the saved configuration, never a preview.
+    if (saved) g_config = *config;
+    g_live_enabled = config->enabled;
+    g_live_saturation = config->enabled && config->saturation.enabled
+        ? (unsigned)(config->saturation.factor * 256 + .5f) : 256;
     if (config->enabled) {
         for (unsigned ch = 0; ch < 3; ++ch) {
             float scale = wp->enabled ? scales[ch] : 1;
@@ -266,7 +272,7 @@ esp_err_t ts_led_cc_init(void)
     if (ret != ESP_OK) return ret;
     TS_LOGI(TAG, "Loaded color correction from system NVS");
 
-    publish_config(&g_config);
+    publish_config(&g_config, true);
     g_initialized = true;
     TS_LOGI(TAG, "Color correction initialized (enabled=%s)", 
             g_config.enabled ? "true" : "false");
@@ -315,7 +321,7 @@ esp_err_t ts_led_cc_preview(const ts_led_cc_config_t *config)
 {
     if (!g_initialized) return ESP_ERR_INVALID_STATE;
     if (!validate_config(config)) return ESP_ERR_INVALID_ARG;
-    publish_config(config);
+    publish_config(config, false);
     return ESP_OK;
 }
 
@@ -324,7 +330,7 @@ esp_err_t ts_led_cc_set_config(const ts_led_cc_config_t *config)
     if (!g_initialized) return ESP_ERR_INVALID_STATE;
     if (!validate_config(config)) return ESP_ERR_INVALID_ARG;
     esp_err_t ret = store_config(config);
-    if (ret == ESP_OK) publish_config(config);
+    if (ret == ESP_OK) publish_config(config, true);
     return ret;
 }
 
@@ -449,10 +455,21 @@ esp_err_t ts_led_cc_set_saturation(bool enabled, float factor)
 /*                      Color Correction Application                          */
 /*===========================================================================*/
 
-static inline uint8_t quantize(unsigned code, unsigned brightness, unsigned bias, unsigned peak)
+// HSL saturation scales each channel's distance from lightness. Clamp the
+// shared scale to the available gamut before quantizing, including at low light.
+static inline void adjust_saturation(unsigned *r, unsigned *g, unsigned *b, unsigned factor)
 {
-    unsigned value = (code * brightness + bias) >> 16;
-    return value < peak ? value : peak;
+    unsigned lo = *r < *g ? *r : *g, hi = *r > *g ? *r : *g;
+    if (*b < lo) lo = *b;
+    if (*b > hi) hi = *b;
+    if (lo == hi) return;
+    int mid = lo + hi; // twice the lightness
+    unsigned range = mid < 65280 ? mid : 130560 - mid;
+    if (factor * (hi - lo) > range * 256) factor = range * 256 / (hi - lo);
+    int offset = mid * (256 - (int)factor) + 256;
+    *r = (2 * (int)*r * (int)factor + offset) >> 9;
+    *g = (2 * (int)*g * (int)factor + offset) >> 9;
+    *b = (2 * (int)*b * (int)factor + offset) >> 9;
 }
 
 uint32_t ts_led_cc_render(const ts_led_rgb_t *src, ts_led_rgb_t *out, size_t count,
@@ -460,34 +477,28 @@ uint32_t ts_led_cc_render(const ts_led_rgb_t *src, ts_led_rgb_t *out, size_t cou
 {
     // Centered 4x4 Bayer thresholds. All channels use the same phase to keep grays neutral.
     static const uint8_t bayer[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
-    unsigned peak = brightness > 1 ? brightness - 1 : brightness;
+    // Preserve the 49/255 default white level without clipping individual channels.
+    // Mapping the lowest 50 steps linearly avoids a dead first step and hue shifts.
+    unsigned gain = brightness <= 50 ? (brightness * 49 * 65536 + 6375) / (50 * 255)
+                                      : ((brightness - 1) * 65536 + 127) / 255;
     uint32_t sum = 0;
     pthread_mutex_lock(&g_curve_lock);
-    bool cc = g_initialized && g_config.enabled;
-    bool saturate = cc && g_config.saturation.enabled && g_config.saturation.factor != 1;
+    bool cc = g_initialized && g_live_enabled;
+    unsigned saturation = cc ? g_live_saturation : 256;
     for (unsigned i = 0; i < count; ++i) {
         ts_led_rgb_t c = src[i];
         unsigned r = cc ? g_curve[0][c.r] : c.r << 8;
         unsigned g = cc ? g_curve[1][c.g] : c.g << 8;
         unsigned b = cc ? g_curve[2][c.b] : c.b << 8;
-        if (saturate) {
-            ts_led_cc_hsl_t hsl;
-            c = (ts_led_rgb_t){(r + 128) >> 8, (g + 128) >> 8, (b + 128) >> 8};
-            ts_led_cc_rgb_to_hsl(&c, &hsl);
-            hsl.s = clamp_float(hsl.s * g_config.saturation.factor);
-            ts_led_cc_hsl_to_rgb(&hsl, &c);
-            r = c.r << 8;
-            g = c.g << 8;
-            b = c.b << 8;
-        }
-        unsigned bias = 32768;
+        if (saturation != 256) adjust_saturation(&r, &g, &b, saturation);
+        unsigned bias = 1u << 23;
         if (dither && !(overlay && (overlay[i].r || overlay[i].g || overlay[i].b))) {
             unsigned pos = ((i >> 3) & 12) | (i & 3); // 32-pixel rows
-            bias = bayer[pos] * 4096 + 2048;
+            bias = (2 * bayer[pos] + 1) << 19;
         }
-        c.r = quantize(r, brightness, bias, peak);
-        c.g = quantize(g, brightness, bias, peak);
-        c.b = quantize(b, brightness, bias, peak);
+        c.r = (r * gain + bias) >> 24;
+        c.g = (g * gain + bias) >> 24;
+        c.b = (b * gain + bias) >> 24;
         out[i] = c;
         sum += c.r + c.g + c.b;
     }
@@ -571,7 +582,7 @@ esp_err_t ts_led_cc_load_from_nvs(void)
         return ESP_ERR_INVALID_ARG;
     }
     
-    if (g_initialized) publish_config(&config);
+    if (g_initialized) publish_config(&config, true);
     else g_config = config;
     return ESP_OK;
 }

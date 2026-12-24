@@ -15,7 +15,9 @@
 #include "ts_config.h"
 #include "nvs_flash.h"
 #include "nvs.h"
-#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include <string.h>
 #include <sys/stat.h>
 
@@ -208,11 +210,6 @@ static char s_current_text[3][64] = {{0}, {0}, {0}};
 /* 滤镜配置存储（每设备一个） */
 static ts_led_effect_config_t s_current_filter_config[3] = {0};
 
-/* 延迟加载图像的定时器 */
-static esp_timer_handle_t s_delayed_image_timer = NULL;
-static char s_delayed_image_path[128] = {0};
-static int s_delayed_device_idx = -1;
-
 /**
  * @brief 根据 filter 名称和保存的参数应用后处理效果到 layer
  */
@@ -290,48 +287,21 @@ static void apply_filter_to_layer_with_params(ts_led_layer_t layer, const char *
     }
 }
 
-/* 延迟加载图像的回调 */
-static void delayed_image_load_callback(void *arg)
+/* Keep SD I/O and GIF scaling out of the shared ESP timer task. */
+static void delayed_image_load(void *arg)
 {
-    (void)arg;
-    
-    if (s_delayed_device_idx < 0 || !s_delayed_image_path[0]) {
-        return;
+    int idx = (intptr_t)arg;
+    const char *names[] = {TS_LED_TOUCH_NAME, TS_LED_BOARD_NAME, TS_LED_MATRIX_NAME};
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    ts_led_device_t dev = ts_led_device_get(names[idx]);
+    if (dev && s_current_image_path[idx][0]) {
+        ts_led_layer_t layer = ts_led_layer_get(dev, 0);
+        esp_err_t ret = ts_led_image_play_file(layer, s_current_image_path[idx], TS_LED_IMG_CENTER_IMAGE, NULL);
+        if (ret != ESP_OK) TS_LOGW(TAG, "Delayed image load failed: %s", esp_err_to_name(ret));
+        else if (s_current_filter[idx][0])
+            apply_filter_to_layer_with_params(layer, s_current_filter[idx], idx);
     }
-    
-    ts_led_device_t dev = NULL;
-    const char *device_name = NULL;
-    switch (s_delayed_device_idx) {
-        case 0: dev = s_touch; device_name = "touch"; break;
-        case 1: dev = s_board; device_name = "board"; break;
-        case 2: dev = s_matrix; device_name = "matrix"; break;
-        default: return;
-    }
-    
-    if (!dev) return;
-    
-    // 检查文件是否存在
-    struct stat st;
-    if (strcmp(s_current_image_path[s_delayed_device_idx], s_delayed_image_path) != 0 ||
-        stat(s_delayed_image_path, &st) != 0) {
-        TS_LOGW(TAG, "Delayed load: file still not available: %s", s_delayed_image_path);
-        s_delayed_image_path[0] = '\0';
-        s_delayed_device_idx = -1;
-        return;
-    }
-    
-    ts_led_layer_t layer = ts_led_layer_get(dev, 0);
-    esp_err_t ret = ts_led_image_play_file(layer, s_delayed_image_path, TS_LED_IMG_CENTER_IMAGE, NULL);
-    if (ret == ESP_OK) {
-        ts_led_preset_set_current_image(device_name, s_delayed_image_path);
-        if (s_current_filter[s_delayed_device_idx][0])
-            apply_filter_to_layer_with_params(layer, s_current_filter[s_delayed_device_idx], s_delayed_device_idx);
-    } else {
-        TS_LOGW(TAG, "Delayed load failed: %s", esp_err_to_name(ret));
-    }
-
-    s_delayed_image_path[0] = '\0';
-    s_delayed_device_idx = -1;
+    vTaskDeleteWithCaps(NULL);
 }
 
 /* 设备名称到索引的映射 */
@@ -887,26 +857,11 @@ esp_err_t ts_led_load_boot_config(const char *device_name)
             TS_LOGI(TAG, "Image file not ready, scheduling delayed load: %s", image_path);
             
             // 保存延迟加载信息（包括 filter）
-            strncpy(s_delayed_image_path, image_path, sizeof(s_delayed_image_path) - 1);
-            s_delayed_device_idx = idx;
             ts_led_preset_set_current_image(device_name, image_path);
-            if (has_filter) {
-                strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
-            }
-            
-            // 创建一次性定时器，1秒后尝试加载
-            if (s_delayed_image_timer == NULL) {
-                esp_timer_create_args_t timer_args = {
-                    .callback = delayed_image_load_callback,
-                    .arg = NULL,
-                    .dispatch_method = ESP_TIMER_TASK,
-                    .name = "led_img_delay"
-                };
-                esp_timer_create(&timer_args, &s_delayed_image_timer);
-            }
-            esp_timer_start_once(s_delayed_image_timer, 1000000);  // 1秒后
-            
-            return ESP_OK;
+            if (has_filter) strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
+            BaseType_t ok = xTaskCreateWithCaps(delayed_image_load, "led_img_delay", 6144,
+                                                (void *)(intptr_t)idx, 3, NULL, MALLOC_CAP_SPIRAM);
+            return ok == pdPASS ? ESP_OK : ESP_ERR_NO_MEM;
         }
         
         ts_led_layer_t layer = ts_led_layer_get(dev, 0);
