@@ -103,6 +103,16 @@ static void advance(unsigned polls) {
 static void run_cycle(void) {
     timeouts = waiting = created = deleted = executed = completed = 0;
     producers = seen = 0;
+    ts_auto_action_t a = {.delay_ms=20};
+    ts_action_result_t r = {0};
+    const char *reason = NULL;
+    /* The context can exist before the manager's mutex and queue do. */
+    action_manager_ctx_t starting = {0};
+    s_ctx = &starting;
+    assert(ts_action_manager_execute(&a, &r) == ESP_ERR_INVALID_STATE);
+    assert(direct_service_admit(&reason) == ESP_ERR_INVALID_STATE);
+    assert(!strcmp(reason, "service_controls_unavailable") && !created);
+    s_ctx = NULL;
     fail_next_create = true;
     assert(ts_action_manager_init() == ESP_ERR_NO_MEM && !s_ctx);
     assert(ts_action_manager_init() == ESP_OK);
@@ -112,7 +122,7 @@ static void run_cycle(void) {
     advance(ACTION_IDLE_POLLS);
     assert(!deleted && s_ctx->pending == 2);
     action_finished(); action_finished();
-    const char *reason = NULL;
+    reason = NULL;
     assert(direct_service_admit(&reason) == ESP_OK);
     advance(ACTION_IDLE_POLLS);
     assert(!deleted && s_ctx->direct_pending == 2);
@@ -124,8 +134,6 @@ static void run_cycle(void) {
     WAIT_UNTIL(deleted == 1);
     assert(idle() && !s_ctx->executor_task);
     /* Fail before publication. No leased item, semaphore or reservation. */
-    ts_auto_action_t a = {.delay_ms=20};
-    ts_action_result_t r = {0};
     fail_next_create = true;
     assert(ts_action_manager_execute(&a, &r) == ESP_ERR_NO_MEM);
     fail_next_create = true;

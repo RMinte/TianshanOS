@@ -443,7 +443,7 @@ static void action_finished(void) {
     xSemaphoreGive(s_ctx->stats_mutex);
 }
 static esp_err_t direct_service_admit(const char **reason) {
-    if (!s_ctx) {*reason="service_controls_unavailable";return ESP_ERR_INVALID_STATE;}
+    if (!s_ctx || !s_ctx->running) {*reason="service_controls_unavailable";return ESP_ERR_INVALID_STATE;}
     xSemaphoreTake(s_ctx->stats_mutex,portMAX_DELAY);
     esp_err_t ret = ESP_ERR_INVALID_STATE;
     if (s_ctx->running && !s_ctx->direct_closed && !s_ctx->direct_pending) {
@@ -502,7 +502,9 @@ static esp_err_t prepare_action_entry(const ts_auto_action_t *action,
 
 static esp_err_t action_manager_execute(const ts_auto_action_t *action,
                                         ts_action_result_t *result, bool delay_handled, bool service_check) {
-    if (!s_ctx || !action)
+    /* running guards the init/stop boundary. An idle manager can have no
+     * worker and still admit work under stats_mutex. */
+    if (!s_ctx || !action || !s_ctx->running)
         return ESP_ERR_INVALID_STATE;
     esp_err_t ret = action_admit();
     if (ret != ESP_OK) return ret;
