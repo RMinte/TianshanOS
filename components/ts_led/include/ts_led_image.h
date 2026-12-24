@@ -111,6 +111,11 @@ typedef struct {
 esp_err_t ts_led_image_load(const char *path, ts_led_image_format_t format,
                              ts_led_image_t *image);
 
+/** Play a file on this layer. Static images are released after drawing and GIFs
+ * on replacement/stop. Optional info reports source dimensions without borrowed pointers. */
+esp_err_t ts_led_image_play_file(ts_led_layer_t layer, const char *path,
+                                  ts_led_image_center_t center, ts_led_image_info_t *info);
+
 /**
  * @brief Load image from memory
  * 
