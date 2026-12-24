@@ -212,13 +212,13 @@ esp_err_t ts_storage_open_write(const char *path, FILE **file)
 {
     if (!file) return ESP_ERR_INVALID_ARG;
     *file = NULL;
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = ts_storage_check_write_path(path, false);
     if (ret == ESP_OK) {
         *file = fopen(path, "wb");
         if (!*file) ret = ESP_FAIL;
     }
-    ts_storage_sd_unlock();
+    ts_storage_write_unlock();
     return ret;
 }
 
@@ -247,10 +247,10 @@ static esp_err_t write_file_unchecked(const char *path, const void *data, size_t
 
 esp_err_t ts_storage_write_file(const char *path, const void *data, size_t size)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret=ts_storage_check_write_path(path,false);
     if(ret==ESP_OK)ret=write_file_unchecked(path, data, size);
-    ts_storage_sd_unlock();return ret;
+    ts_storage_write_unlock();return ret;
 }
 
 esp_err_t ts_storage_replace_file(const char *path, const void *data, size_t size)
@@ -262,7 +262,7 @@ esp_err_t ts_storage_replace_file(const char *path, const void *data, size_t siz
         esp_err_t checked = ts_storage_check_external_write_path(path, false);
         return checked == ESP_OK ? ts_storage_write_file(path, data, size) : checked;
     }
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = ts_storage_check_external_write_path(path, false);
     if (ret != ESP_OK) goto done;
     /* Preserve the real long filename when a caller used a FAT short alias.
@@ -303,7 +303,7 @@ esp_err_t ts_storage_replace_file(const char *path, const void *data, size_t siz
         break;
     }
 done:
-    ts_storage_sd_unlock();
+    ts_storage_write_unlock();
     return ret;
 }
 
@@ -339,10 +339,10 @@ static esp_err_t append_unchecked(const char *path, const void *data, size_t siz
 
 esp_err_t ts_storage_append(const char *path, const void *data, size_t size)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret=ts_storage_check_write_path(path,false);
     if(ret==ESP_OK)ret=append_unchecked(path,data,size);
-    ts_storage_sd_unlock();return ret;
+    ts_storage_write_unlock();return ret;
 }
 
 static esp_err_t delete_unchecked(const char *path)
@@ -361,10 +361,10 @@ static esp_err_t delete_unchecked(const char *path)
 
 esp_err_t ts_storage_delete(const char *path)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret=ts_storage_check_write_path(path,true);
     if(ret==ESP_OK)ret=delete_unchecked(path);
-    ts_storage_sd_unlock();return ret;
+    ts_storage_write_unlock();return ret;
 }
 
 static esp_err_t rename_unchecked(const char *old_path, const char *new_path)
@@ -383,11 +383,11 @@ static esp_err_t rename_unchecked(const char *old_path, const char *new_path)
 
 esp_err_t ts_storage_rename(const char *old_path, const char *new_path)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret=ts_storage_check_write_path(old_path,true);
     if(ret==ESP_OK)ret=ts_storage_check_write_path(new_path,true);
     if(ret==ESP_OK)ret=rename_unchecked(old_path, new_path);
-    ts_storage_sd_unlock();return ret;
+    ts_storage_write_unlock();return ret;
 }
 
 static esp_err_t copy_unchecked(const char *src_path, const char *dst_path)
@@ -431,10 +431,10 @@ static esp_err_t copy_unchecked(const char *src_path, const char *dst_path)
 
 esp_err_t ts_storage_copy(const char *src_path, const char *dst_path)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret=ts_storage_check_write_path(dst_path,false);
     if(ret==ESP_OK)ret=copy_unchecked(src_path, dst_path);
-    ts_storage_sd_unlock();return ret;
+    ts_storage_write_unlock();return ret;
 }
 
 /*===========================================================================*/
@@ -460,10 +460,10 @@ static esp_err_t mkdir_unchecked(const char *path)
 
 esp_err_t ts_storage_mkdir(const char *path)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret=ts_storage_check_write_path(path,false);
     if(ret==ESP_OK)ret=mkdir_unchecked(path);
-    ts_storage_sd_unlock();return ret;
+    ts_storage_write_unlock();return ret;
 }
 
 static esp_err_t mkdir_p_unchecked(const char *path)
@@ -507,10 +507,10 @@ static esp_err_t mkdir_p_unchecked(const char *path)
 
 esp_err_t ts_storage_mkdir_p(const char *path)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret=ts_storage_check_write_path(path,false);
     if(ret==ESP_OK)ret=mkdir_p_unchecked(path);
-    ts_storage_sd_unlock();return ret;
+    ts_storage_write_unlock();return ret;
 }
 
 static esp_err_t rmdir_unchecked(const char *path)
@@ -529,10 +529,10 @@ static esp_err_t rmdir_unchecked(const char *path)
 
 esp_err_t ts_storage_rmdir(const char *path)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret=ts_storage_check_write_path(path,true);
     if(ret==ESP_OK)ret=rmdir_unchecked(path);
-    ts_storage_sd_unlock();return ret;
+    ts_storage_write_unlock();return ret;
 }
 
 static esp_err_t rmdir_r_unchecked(const char *path)
@@ -577,10 +577,10 @@ static esp_err_t rmdir_r_unchecked(const char *path)
 
 esp_err_t ts_storage_rmdir_r(const char *path)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret=ts_storage_check_write_path(path,true);
     if(ret==ESP_OK)ret=rmdir_r_unchecked(path);
-    ts_storage_sd_unlock();return ret;
+    ts_storage_write_unlock();return ret;
 }
 
 esp_err_t ts_storage_dir_open(ts_dir_iterator_t *iter, const char *path)

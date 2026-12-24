@@ -44,6 +44,10 @@ async function otaPage(language, mode, run) {
                 return {status: 'success'};
             case 'ota/www':
                 if (mode === 'upload-drop') return kit.DROP;
+                if (mode === 'retry-web' && !state.failedWeb) {
+                    state.failedWeb = true;
+                    return {status:'failed', stage:'webui_write', error:'ESP_FAIL'};
+                }
                 if (state.wwwBusy) return {status: 'error', error: 'OTA already in progress'};
                 state.wwwWritten = true;
                 return {status: 'success'};
@@ -357,11 +361,31 @@ for (const language of ['zh-CN', 'en-US']) {
         });
     });
 
+    test(`${language}: retry targets only the failed WebUI and verifies the boot choice`,async()=>{
+        await otaPage(language,'retry-web',async({page,calls,state})=>{
+            const retry = page.locator('#ota-retry-web');
+            await retry.waitFor();
+            const writes = endpoint => calls.filter(c=>c.endpoint===endpoint).length;
+            assert.equal(writes('system/reboot'),0);
+            state.firmwareWritten=false;
+            await retry.click();
+            await page.waitForFunction(()=>otaUpgrade.phase==='done');
+            assert.equal(writes('ota/www'),1);
+            state.firmwareWritten=true;
+            await retry.click();
+            await page.waitForFunction(()=>document.getElementById('ota-state-text').textContent===t('ui.allUpgradeComplete'));
+            assert.equal(writes('ota/firmware'),1);
+            assert.equal(writes('ota/www'),2);
+            assert.equal(writes('system/reboot'),1);
+        });
+    });
+
     test(`${language}: a lost WWW upload answer shows partial, unconfirmed success without reboot`, async () => {
         await otaPage(language, 'upload-drop', async ({page, calls, state}) => {
             await page.waitForFunction(() => document.getElementById('ota-state-text').textContent === t('otaFlow.stateUnknownTitle'));
             assert.equal(state.firmwareWritten, true);
             assert.equal(state.wwwWritten, false);
+            assert(await page.isHidden('#ota-retry-web'));
             assert.equal(calls.filter(call => call.endpoint === 'system/reboot').length, 0);
             assert(await page.locator('#ota-read-status').isVisible());
         });

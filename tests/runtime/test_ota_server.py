@@ -51,7 +51,11 @@ static esp_err_t nvs_commit(nvs_handle_t h) { commits++; return fail_commit ? ES
 static void nvs_close(nvs_handle_t h) {}
 typedef int BaseType_t;
 static bool s_www_ota_running, s_www_ota_abort_requested;
-static bool s_www_progress_mutex = true;
+#include <sys/stat.h>
+#define TS_SD_GUARD(held) bool held=false
+static bool ts_sd_use_begin(const char *p,bool *held){abort();}
+bool ts_ota_claim(ts_ota_job_t job){if(s_www_ota_running)return false;s_www_ota_running=true;return true;}
+void ts_ota_release(void){s_www_ota_running=false;}
 static unsigned www_task_starts;
 #define pdPASS 1
 /* Capture task creation without running the downloader. */
@@ -62,7 +66,7 @@ www_source = Path('components/ts_ota/src/ts_ota_www.c')
 www_text = www_source.read_text()
 code += www_text[www_text.index('// Configuration for current www OTA'):
                  www_text.index('// WWW OTA progress tracking')]
-code += body(www_source, 'ts_ota_www_start')
+code += body(www_source, 'start_www') + body(www_source, 'ts_ota_www_start')
 code += f'#define CONFIG_TS_OTA_DEFAULT_URL "{default}"\n'
 source_text = source.read_text()
 code += source_text[source_text.index('#define NVS_NAMESPACE_OTA'):source_text.index('static esp_err_t api_ota_status')]

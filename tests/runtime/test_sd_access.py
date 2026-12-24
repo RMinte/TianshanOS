@@ -12,7 +12,9 @@ static TickType_t wait_ticks;
 static bool s_user_ejected;
 #define pdMS_TO_TICKS(n) (n)
 #define pdTRUE 1
-static pthread_mutex_t *s_gate=&sd_gate_fixture;
+#define xSemaphoreGiveRecursive(m) pthread_mutex_unlock(m)
+static pthread_mutex_t writer=PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t *s_gate=&sd_gate_fixture, *s_writer=&writer;
 #define xSemaphoreCreateRecursiveMutexStatic(dummy) (&sd_gate_fixture)
 #define xSemaphoreTakeRecursive(g,t) (wait_ticks=(t), !pthread_mutex_trylock(g))
 """
@@ -59,7 +61,8 @@ static void ts_event_post(int base,int id,const char *path,int len,int timeout){
 '''
 for fn in ('sd_access_error','api_storage_list','api_storage_read'):
     code += body(api,fn)
-for fn in ('ts_storage_sd_begin_maintenance','ts_storage_sd_finish_change',
+for fn in ('ts_storage_write_lock','ts_storage_write_unlock','release_idle_users',
+           'ts_storage_sd_begin_maintenance','ts_storage_sd_finish_change',
            'ts_storage_mount_sd','ts_storage_unmount_sd','ts_storage_sd_refresh'):
     code += body(driver,fn)
 code += r'''
@@ -83,6 +86,13 @@ int main(void){
     assert(api_storage_read(params,&result)==ESP_ERR_NOT_FOUND && result==404 && s_users==0);
     cJSON_Delete(params);
     bool held;
+    assert(ts_storage_write_lock() && s_users==1);
+    assert(ts_sd_use_begin("/sdcard/other",&held) && held && s_users==2);
+    ts_sd_use_end(&held);
+    assert(!ts_storage_write_lock() && s_users==1);
+    assert(ts_storage_unmount_sd()==ESP_ERR_INVALID_STATE);
+    ts_storage_write_unlock();
+    assert(!s_users);
     assert(ts_sd_use_begin("/sdcard/a",&held) && held && s_users==1);
     assert(wait_ticks>0);
     assert(ts_storage_unmount_sd()==ESP_ERR_INVALID_STATE && !wait_ticks && !s_maintenance && s_card);

@@ -19,7 +19,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
     },
     otaFlow: {
         reload: 'Reload page',
-        webStopped: 'Firmware {version} is selected for the next startup. The web update stopped at “{stage}”. Keep the device powered on. Don’t restart or refresh the page yet.',
+        webStopped: 'Firmware {version} is set for the next boot. “{stage}” didn’t finish. Keep the device on. Don’t restart it or refresh the page.',
         webui_unmount: 'Unmount web files',
         webui_prepare: 'Prepare web update',
         webui_erase: 'Erase web partition',
@@ -73,6 +73,9 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         stateUnknownTitle: 'No response from the device',
         stateUnknownBody: 'The device may still be writing the update. Keep it powered on and check the update status before restarting or trying again.',
         checkStatus: 'Check update status',
+        busy: 'The device is busy. This file hasn’t been written. Try again shortly.',
+        retryWeb: 'Retry WebUI only',
+        retryCheckFailed: 'Couldn’t confirm the next boot target. No WebUI data was sent. Check the update status first.',
         webuiInterruptedTitle: 'WebUI write was interrupted',
         webuiInterruptedBody: 'The firmware was written, but the web interface may be incomplete. Keep power on, don’t refresh or power off, and don’t reflash the firmware.',
         versionMismatchTitle: 'Running version doesn’t match the target',

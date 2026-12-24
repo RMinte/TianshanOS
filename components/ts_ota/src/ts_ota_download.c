@@ -63,7 +63,7 @@ esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, cons
                               const char *sha256)
 {
     if (!pair || strlen(pair) != 64 || !sha256 || strlen(sha256) != 64) return ESP_ERR_INVALID_ARG;
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_write_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = ESP_FAIL;
     if (!ts_storage_sd_mounted() || ts_storage_mkdir_p(BACKUPS) != ESP_OK) goto done;
     const char *path = firmware ? NEXT_APP : NEXT_WWW;
@@ -100,7 +100,7 @@ done:
         unlink(NEXT_APP);
         unlink(NEXT_WWW);
     }
-    ts_storage_sd_unlock();
+    ts_storage_write_unlock();
     return ret;
 }
 
@@ -135,7 +135,6 @@ typedef struct {
 } download_ctx_t;
 
 static download_ctx_t s_download_ctx = {0};
-static bool s_download_running = false;
 
 /* Forward declarations */
 static void download_task(void *arg);
@@ -229,14 +228,11 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
         return ESP_ERR_INVALID_ARG;
     }
     
-    if (s_download_running) {
-        ESP_LOGE(TAG, "Download already in progress");
-        return ESP_ERR_INVALID_STATE;
-    }
-    
+    if (!ts_ota_claim(TS_OTA_JOB_DOWNLOAD)) return ESP_ERR_INVALID_STATE;
     // 确保 recovery 目录存在
     esp_err_t ret = ensure_recovery_dir();
     if (ret != ESP_OK) {
+        ts_ota_release();
         return ret;
     }
     
@@ -245,6 +241,7 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
     
     s_download_ctx.url = OTA_MALLOC(strlen(url) + 1);
     if (!s_download_ctx.url) {
+        ts_ota_release();
         return ESP_ERR_NO_MEM;
     }
     strcpy(s_download_ctx.url, url);
@@ -256,7 +253,6 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
     s_download_ctx.is_firmware = true;
     
     // 创建下载任务
-    s_download_running = true;
     BaseType_t xret = xTaskCreate(
         download_task,
         "ota_download",
@@ -267,9 +263,9 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
     );
     
     if (xret != pdPASS) {
-        s_download_running = false;
         OTA_FREE(s_download_ctx.url);
         s_download_ctx.url = NULL;
+        ts_ota_release();
         return ESP_ERR_NO_MEM;
     }
     
@@ -487,7 +483,7 @@ esp_err_t ts_ota_clean_recovery(void)
  */
 void ts_ota_download_abort(void)
 {
-    if (s_download_running) {
+    if (ts_ota_download_is_running()) {
         s_download_ctx.abort_requested = true;
         ESP_LOGI(TAG, "Download abort requested");
     }
@@ -498,7 +494,7 @@ void ts_ota_download_abort(void)
  */
 bool ts_ota_download_is_running(void)
 {
-    return s_download_running;
+    return ts_ota_job() == TS_OTA_JOB_DOWNLOAD;
 }
 
 /*===========================================================================*/
@@ -552,27 +548,16 @@ static void download_task(void *arg)
     
     ts_ota_update_progress(TS_OTA_STATE_IDLE, file_size, file_size, "下载完成");
     
-    // 自动刷入
-    if (auto_flash && s_download_ctx.is_firmware) {
-        ESP_LOGI(TAG, "Auto-flashing firmware...");
-        ret = ts_ota_flash_from_recovery(true);
-        if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "Auto-flash failed: %s", esp_err_to_name(ret));
-        }
-        // 如果自动刷入成功，会重启，不会执行到这里
-    }
-    
 cleanup:
-    // 清理
-    if (s_download_ctx.url) {
-        OTA_FREE(s_download_ctx.url);
-        s_download_ctx.url = NULL;
-    }
-    
-    bool held = true; /* RECOVERY_DIR is always on SD. */
-    ts_sd_use_end(&held);
+    OTA_FREE(s_download_ctx.url);
+    s_download_ctx.url = NULL;
     s_download_ctx.task_handle = NULL;
-    s_download_running = false;
+    ts_ota_release();
+    /* The next worker claims SD OTA normally. Keep the card in use across handoff. */
+    if (auto_flash && ret == ESP_OK && ts_ota_flash_from_recovery(true) != ESP_OK)
+        ESP_LOGE(TAG, "Auto-flash could not start");
+    bool held = true;
+    ts_sd_use_end(&held);
     vTaskDelete(NULL);
 }
 

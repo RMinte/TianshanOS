@@ -19,7 +19,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     },
     otaFlow: {
         reload: '重新加载页面',
-        webStopped: '已为下次启动选择固件 {version}。网页更新在“{stage}”这一步中断。请保持供电，暂时不要重启或刷新页面。',
+        webStopped: '下次启动将使用固件 {version}。“{stage}”未完成。请保持供电，不要重启或刷新页面。',
         webui_unmount: '关闭当前网页文件系统',
         webui_prepare: '准备写入网页',
         webui_erase: '清空网页分区',
@@ -73,6 +73,9 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         stateUnknownTitle: '设备暂时没有回应',
         stateUnknownBody: '设备可能仍在写入。请保持供电，先查看升级状态，暂时不要重启或再次升级。',
         checkStatus: '查看升级状态',
+        busy: '设备正在执行其他操作，这个文件尚未写入。请稍后再试。',
+        retryWeb: '仅重试 WebUI',
+        retryCheckFailed: '暂时无法确认下次启动的固件，未写入 WebUI。请先查看升级状态。',
         webuiInterruptedTitle: 'WebUI 写入中断',
         webuiInterruptedBody: '主固件已写入，网页文件可能不完整。请保持供电，不要刷新页面或断电，也不要重刷主固件。',
         versionMismatchTitle: '重启后版本与目标不一致',

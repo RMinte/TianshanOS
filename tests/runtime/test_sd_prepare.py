@@ -52,24 +52,23 @@ typedef cJSON* ts_api_result_t;
 typedef struct {unsigned level;} ts_session_t;
 typedef struct {char id[10]; uint64_t bytes; const char *filesystem; bool mounted,can_format;} ts_sd_media_t;
 typedef struct {uint64_t used_bytes,free_bytes;} ts_storage_stats_t;
-static unsigned formats, random_id;
+static unsigned formats, random_id, probes;
 static bool locked, in_use, missing, remount_failed;
 static unsigned esp_random(void){return ++random_id;}
 static bool ts_maintenance_locked(void){return locked;}
 static int ts_security_validate_session(uint32_t uid,ts_session_t *u){u->level=uid;return ESP_OK;}
-static bool ts_ota_browser_busy(void){return upgrading;}
-#define ts_ota_www_is_running ts_ota_browser_busy
-#define ts_ota_sdcard_is_running ts_ota_browser_busy
-#define ts_ota_https_is_running ts_ota_browser_busy
-#define ts_ota_download_is_running ts_ota_browser_busy
+#define TS_OTA_JOB_NONE 0
+static int ts_ota_job(void){return upgrading;}
 static int ts_storage_sd_begin_maintenance(void){return in_use?ESP_ERR_INVALID_STATE:ESP_OK;}
 static bool ts_storage_sd_try_lock(void){return true;}
 static void ts_storage_sd_unlock(void){}
+#define ts_storage_write_lock ts_storage_sd_try_lock
+#define ts_storage_write_unlock ts_storage_sd_unlock
 static bool ts_storage_sd_mounted(void){return !missing;}
 static const char *ts_ota_recovery_notice(void){return NULL;}
 static int ts_storage_sd_stats(ts_storage_stats_t *s){s->used_bytes=1;s->free_bytes=1000000;return ESP_OK;}
 static int ts_storage_sd_inspect(ts_sd_media_t *m,bool probe){
-    (void)probe;
+    if(probe)++probes;
     *m=(ts_sd_media_t){"ABCD-1234",32000000000ULL,"FAT32",!missing,true};
     return missing?ESP_FAIL:ESP_OK;
 }
@@ -120,6 +119,15 @@ int main(void){
  assert(!ts_api_sd_eject(NULL,4,&out));cJSON_Delete(out);cJSON_Delete(fake);
  assert(mkdir("card",0700)==0);
  const char *id="ABCD-1234";
+ cJSON *params=cJSON_Parse("{\"probe\":false,\"status\":0}"),*info=NULL;
+ assert(!ts_api_sd_inspect(params,3,&info)&&!probes&&cJSON_HasObjectItem(info,"media_state"));
+ cJSON_Delete(info);cJSON_Delete(params);
+ params=cJSON_Parse("{\"probe\":1,\"status\":\"false\"}");
+ assert(!ts_api_sd_inspect(params,3,&info)&&probes==1);cJSON_Delete(info);
+ upgrading=true;
+ assert(!ts_api_sd_inspect(params,3,&info)&&!strcmp(cJSON_GetObjectItem(info,"media_state")->valuestring,"busy"));
+ assert(cJSON_IsTrue(cJSON_GetObjectItem(info,"mounted"))&&probes==1);
+ cJSON_Delete(info);cJSON_Delete(params);upgrading=false;
  assert(submit(1,"fill",id,true)!=ESP_OK);
  assert(submit(3,"format",id,true)!=ESP_OK);
  assert(submit(4,"format",id,false)!=ESP_OK);

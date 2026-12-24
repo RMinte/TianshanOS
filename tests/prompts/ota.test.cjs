@@ -575,12 +575,14 @@ test('SD card OTA skips factory images when selecting firmware from a directory'
     assert.equal(paths.www, '/sdcard/www.bin');
 });
 
-for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','timeout','pending-recovery','wrong-size','unknown-recovery','web-erase']) {
+for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','timeout','pending-recovery','wrong-size','unknown-recovery','web-erase','web-timeout','web-busy']) {
     test('proxy upgrade: '+option, async()=>{
         const d=await device();
         const {state,h}=d;
         let confirmations=0;
         h.ctx.confirmAction=async()=>{confirmations++;return option!=='cancel';};
+        const retry=h.el('ota-retry-web');
+        h.el('ota-read-status');
         h.el('ota-save-backup').checked=option!=='skip';
         h.ctx.apiCall=async(endpoint,params)=>{
             const reply=await d.apiCall(endpoint,params);
@@ -599,6 +601,8 @@ for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','
                 uploads.push(url);
                 if(option==='timeout')return answer({error:'Request body timed out'},408);
                 const app=url.includes('/firmware?');
+                if (!app && option==='web-timeout')return answer({error:'Request body timed out'},408);
+                if (!app && option==='web-busy')return answer({error:'OTA upload busy'},409);
                 if (!app && option==='web-erase')return answer({error:'ESP_FAIL',stage:'webui_erase'},500);
                 if (app) state.firmwareWritten=true;
                 else state.wwwWritten=true;
@@ -608,6 +612,7 @@ for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','
             return fetch(url);
         };
         await h.run("upgradeViaProxy('https://ota.fixture.invalid')");
+        assert.equal(!retry.hidden,option.startsWith('web-'));
         if(option==='no-card'||option==='cancel')assert.equal(confirmations,1);
         if(['cancel','bad-hash','pending-recovery','wrong-size','unknown-recovery'].includes(option))assert.equal(uploads.length,0);
         else if(option==='timeout') {

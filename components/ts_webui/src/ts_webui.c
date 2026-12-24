@@ -4,6 +4,7 @@
  */
 
 #include "ts_webui.h"
+#include "ts_ota.h"
 #include "ts_web_security.h"
 #include "ts_maintenance.h"
 #include "ts_http_server.h"
@@ -20,7 +21,7 @@ extern esp_err_t ts_webui_ws_init(void);
 static bool s_initialized = false;
 static bool s_running = false;
 
-static esp_err_t static_file_handler(ts_http_request_t *req, void *user_data)
+static esp_err_t serve_asset(ts_http_request_t *req)
 {
     const char *uri = req->uri;
     size_t len = strcspn(uri, "?");
@@ -50,6 +51,14 @@ static esp_err_t static_file_handler(ts_http_request_t *req, void *user_data)
 
     snprintf(filepath, sizeof(filepath), "%s/index.html", static_path);
     return ts_http_send_file(req, filepath);
+}
+
+static esp_err_t static_file_handler(ts_http_request_t *req, void *user_data)
+{
+    if (!ts_ota_www_read_begin()) return ts_http_send_error(req, 503, "WebUI update in progress");
+    esp_err_t ret = serve_asset(req);
+    ts_ota_www_read_end();
+    return ret;
 }
 
 esp_err_t ts_webui_init(void)

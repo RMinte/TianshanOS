@@ -23,7 +23,6 @@
 #include "esp_ota_ops.h"
 #include "mbedtls/sha256.h"
 #include "esp_app_format.h"
-#include <stdatomic.h>
 #include "esp_timer.h"
 #include <string.h>
 #include <stdint.h>
@@ -72,25 +71,6 @@ static void schedule_reboot_after_response(uint32_t delay_ms)
     if (ret != pdPASS) {
         TS_LOGE(TAG, "Failed to create OTA reboot task");
     }
-}
-
-
-
-
-
-static atomic_bool browser_flashing;
-
-bool ts_ota_browser_busy(void)
-{
-    return atomic_load(&browser_flashing);
-}
-
-static bool is_browser_ota_busy(void)
-{
-    return ts_ota_sdcard_is_running()
-        || ts_ota_https_is_running()
-        || ts_ota_download_is_running()
-        || ts_ota_www_is_running();
 }
 
 /**
@@ -677,7 +657,6 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
             app.magic_word != ESP_APP_DESC_MAGIC_WORD)
             return ts_http_send_error(req, 400, "Invalid firmware image");
     }
-    if (is_browser_ota_busy()) return ts_http_send_error(req, 409, "OTA already in progress");
     char sha[65] = "", pair[65] = "", reboot[8] = "";
     esp_err_t got_sha = ts_http_get_query_param(req, "sha256", sha, sizeof(sha));
     esp_err_t got_pair = ts_http_get_query_param(req, "pair", pair, sizeof(pair));
@@ -690,10 +669,10 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
     esp_err_t reboot_param = ts_http_get_query_param(req, "auto_reboot", reboot, sizeof(reboot));
     bool auto_reboot = firmware && (reboot_param == ESP_ERR_NOT_FOUND ||
                                   (reboot_param == ESP_OK && !strcmp(reboot, "true")));
-    if (atomic_exchange(&browser_flashing, true))
+    if (!ts_ota_claim(firmware ? TS_OTA_JOB_BROWSER : TS_OTA_JOB_WWW))
         return ts_http_send_error(req, 409, "OTA upload busy");
     if (!ts_storage_sd_try_lock()) {
-        atomic_store(&browser_flashing, false);
+        ts_ota_release();
         return ts_http_send_error(req, 409, "storage_busy");
     }
     const char *notice = ts_storage_sd_mounted() ? ts_ota_recovery_notice() : NULL;
@@ -701,7 +680,7 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
     bool unknown = notice && !strcmp(notice, "unknown");
     ts_storage_sd_unlock();
     if (unknown || conflict || ts_maintenance_locked()) {
-        atomic_store(&browser_flashing, false);
+        ts_ota_release();
         return ts_http_send_error(req, 409, unknown ? "recovery_unknown" : conflict ? "recovery_pending" : "maintenance_locked");
     }
     const char *stage = firmware ? "firmware_begin" : "webui_prepare";
@@ -709,7 +688,7 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
                                ts_ota_www_flash_image(req->body, req->body_len, &stage);
     char json[320];
     if (ret != ESP_OK) {
-        atomic_store(&browser_flashing, false);
+        ts_ota_release();
         snprintf(json, sizeof(json),
             "{\"status\":\"failed\",\"stage\":\"%s\",\"error\":\"%s\"}", stage, esp_err_to_name(ret));
         return ts_http_send_json(req, ret == ESP_ERR_INVALID_STATE ? 409 :
@@ -727,7 +706,7 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
         firmware ? "true" : "false", auto_reboot ? "true" : "false",
         partial ? ",\"error\":\"backup_failed\"" : "");
     ret = ts_http_send_json(req, partial ? 409 : 200, json);
-    atomic_store(&browser_flashing, false);
+    ts_ota_release();
     if (ret == ESP_OK && auto_reboot && !partial) schedule_reboot_after_response(OTA_UPLOAD_REBOOT_DELAY_MS);
     return ret;
 }

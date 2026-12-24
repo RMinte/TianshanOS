@@ -24,7 +24,7 @@ code=RTOS+r"""
 static bool locked;
 #define ts_maintenance_locked() locked
 static bool busy,no_reboot,send_failure,deny_auth,cache_failure,backup,card,conflict,hash_valid;
-static atomic_bool browser_flashing;
+static ts_ota_job_t job;
 static unsigned installs,reboots,status,checks,backups;
 static esp_err_t install_result;
 static char response[512];
@@ -34,7 +34,8 @@ typedef struct {raw_request_t *req;void *body;size_t body_len;} ts_http_request_
 static esp_err_t check_auth(ts_http_request_t *r,uint32_t *sid,ts_perm_level_t level){(void)r;assert(level==TS_PERM_ADMIN);*sid=11;return deny_auth?ESP_ERR_NOT_ALLOWED:ESP_OK;}
 static const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *p){assert(!p);return &target;}
 static const esp_partition_t *esp_partition_find_first(int type,int subtype,const char *label){assert(type==1&&subtype==0x82&&!strcmp(label,"www"));return &target;}
-static bool is_browser_ota_busy(void){return busy;}
+bool ts_ota_claim(ts_ota_job_t mode){if(busy||job)return false;job=mode;return true;}
+void ts_ota_release(void){assert(job);job=TS_OTA_JOB_NONE;}
 static esp_err_t ts_http_get_query_param(ts_http_request_t *r,const char *key,char *out,size_t n){
  (void)r;
  if(!strcmp(key,"auto_reboot"))snprintf(out,n,"%s",no_reboot?"false":"true");
@@ -57,7 +58,7 @@ esp_err_t ts_ota_www_flash_image(const void *bytes,size_t n,const char **stage){
  assert(bytes&&n==1024);*stage="webui_write";installs++;return install_result;
 }
 esp_err_t ts_ota_backup_image(const void *bytes,size_t n,bool firmware,const char *pair,const char *sha){
- (void)firmware;assert(bytes&&n==1024&&strlen(pair)==64&&!strcmp(pair,sha));backups++;
+ assert(job==(firmware?TS_OTA_JOB_BROWSER:TS_OTA_JOB_WWW));assert(bytes&&n==1024&&strlen(pair)==64&&!strcmp(pair,sha));backups++;
  return !card||cache_failure?ESP_FAIL:ESP_OK;
 }
 """
@@ -68,7 +69,7 @@ static void check(bool ok,const char *why){checks++;if(!ok){fprintf(stderr,"FAIL
 static void reset(void){
  busy=no_reboot=send_failure=deny_auth=cache_failure=backup=card=conflict=locked=false;
  hash_valid=true;installs=reboots=status=backups=0;install_result=ESP_OK;response[0]=0;
- check(!atomic_load(&browser_flashing),"gate released on every exit");
+ check(!job,"gate released on every exit");
 }
 int main(void){
  uint8_t bytes[1024]={ESP_IMAGE_HEADER_MAGIC};esp_app_desc_t app={.magic_word=ESP_APP_DESC_MAGIC_WORD};memcpy(bytes+sizeof(esp_image_header_t)+sizeof(esp_image_segment_header_t),&app,sizeof(app));

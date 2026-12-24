@@ -25,8 +25,7 @@ static const char *TAG = "ts_ota_https";
 static TaskHandle_t s_ota_task_handle = NULL;
 static ts_ota_config_t s_ota_config;
 static char *s_ota_url = NULL;  // Deep copy of URL
-static bool s_ota_running = false;
-static bool s_ota_abort_requested = false;  // Abort flag
+static _Atomic bool s_ota_abort_requested;  // Abort flag
 
 // Forward declarations
 static void https_ota_task(void *arg);
@@ -41,20 +40,11 @@ esp_err_t ts_ota_start_https(const ts_ota_config_t *config)
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (s_ota_running) {
-        ESP_LOGE(TAG, "OTA already running");
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    // Reset abort flag
+    if (!ts_ota_claim(TS_OTA_JOB_HTTPS)) return ESP_ERR_INVALID_STATE;
     s_ota_abort_requested = false;
-
-    // Deep copy URL (caller's buffer may be on stack)
-    if (s_ota_url) {
-        free(s_ota_url);
-    }
     s_ota_url = OTA_STRDUP(config->url);
     if (!s_ota_url) {
+        ts_ota_release();
         ESP_LOGE(TAG, "Failed to allocate URL buffer");
         return ESP_ERR_NO_MEM;
     }
@@ -74,11 +64,14 @@ esp_err_t ts_ota_start_https(const ts_ota_config_t *config)
     );
 
     if (ret != pdPASS) {
+        free(s_ota_url);
+        s_ota_url = NULL;
+        s_ota_config.url = NULL;
+        ts_ota_release();
         ESP_LOGE(TAG, "Failed to create OTA task");
         return ESP_ERR_NO_MEM;
     }
 
-    s_ota_running = true;
     return ESP_OK;
 }
 
@@ -428,9 +421,12 @@ cleanup_aborted:
     }
 
 task_exit:
-    s_ota_running = false;
+    free(s_ota_url);
+    s_ota_url = NULL;
+    s_ota_config.url = NULL;
     s_ota_abort_requested = false;  // Reset abort flag
     s_ota_task_handle = NULL;
+    ts_ota_release();
     vTaskDelete(NULL);
 }
 
@@ -494,5 +490,5 @@ void ts_ota_abort_https(void)
  */
 bool ts_ota_https_is_running(void)
 {
-    return s_ota_running;
+    return ts_ota_job() == TS_OTA_JOB_HTTPS;
 }

@@ -527,7 +527,16 @@ esp_err_t ts_ota_www_get_progress(ts_ota_progress_t *progress);
  */
 esp_err_t ts_ota_check_recovery(void);
 const char *ts_ota_recovery_notice(void);
-bool ts_ota_browser_busy(void);
+/* A single owner from admission until worker cleanup, independent of progress. */
+typedef enum {
+    TS_OTA_JOB_NONE, TS_OTA_JOB_HTTPS, TS_OTA_JOB_SD, TS_OTA_JOB_DOWNLOAD,
+    TS_OTA_JOB_UPLOAD, TS_OTA_JOB_BROWSER, TS_OTA_JOB_WWW, TS_OTA_JOB_RECOVERY
+} ts_ota_job_t;
+ts_ota_job_t ts_ota_job(void);
+bool ts_ota_claim(ts_ota_job_t job);
+void ts_ota_release(void);
+bool ts_ota_www_read_begin(void);
+void ts_ota_www_read_end(void);
 esp_err_t ts_ota_www_flash_image(const void *data, size_t size, const char **stage);
 esp_err_t ts_ota_flash_image(const void *data, size_t size, const char **stage);
 esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, const char *pair,

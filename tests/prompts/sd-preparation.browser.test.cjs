@@ -22,6 +22,8 @@ async function files(lang, role, state, run) {
         if (endpoint === 'storage/list') return ok({entries:params.path==='/sdcard/config'
             ? [{type:'dir',name:'automation'}] : []});
         if (endpoint === 'storage/sd/inspect') {
+            if (state.blocked) return ok({media_state:'busy',mounted:true,actions:{fill:false,format:false}});
+            if (state.running) return ok({operation:{mode:'format',phase:'format',running:true,seq:17,card_id:card}});
             if (operation) {
                 state.media = state.failed==='mount'?'mountable':'mounted';
                 operation = {...operation, running:false, phase:'done',result:'success',
@@ -120,6 +122,24 @@ for (const lang of ['zh-CN','en-US']) {
             assert.match(await nav.and(p.locator('.on')).getAttribute('onclick'),/\/config'/);
             assert.equal(await p.locator('#file-list .btn-empty-upload').count(),0);
             assert(!(await p.locator('#file-list').innerText()).includes(await p.evaluate(()=>t('filePage.emptyDropHint'))));
+            assert.equal(writes().length,0);
+        });
+    });
+    test(lang+' busy inspection has one explanation and never claims a missing card', async()=>{
+        await files(lang,'admin',{media:'mounted',blocked:true},async(p,writes)=>{
+            await p.click('#sd-manage-btn');
+            await p.click('[data-sd-action=fill]');
+            await p.waitForFunction(()=>document.body.innerText.includes(t('sdCard.reason_busy')));
+            assert(!await p.evaluate(()=>document.body.innerText.includes(t('sdCard.reason_not_mounted'))));
+            assert.equal(writes().length,0);
+        });
+    });
+    test(lang+' reopen active format from unmounted view without another write',async()=>{
+        await files(lang,'root',{media:'unmounted',running:true},async(p,writes)=>{
+            for(let i=0;i<2;i++){
+                await p.click('#file-list [onclick*=triggerUnmountedInspect]');
+                await p.click('#sd-fmt-hide');
+            }
             assert.equal(writes().length,0);
         });
     });

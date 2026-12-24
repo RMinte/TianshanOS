@@ -65,6 +65,7 @@ python3 tests/runtime/test_sd_access.py
 python3 tests/runtime/test_sd_media.py
 python3 tests/runtime/test_ota_upload_handlers.py
 python3 tests/runtime/test_ota_lifecycle.py
+python3 tests/runtime/test_ota_www.py
 python3 tests/runtime/test_ota_server.py
 python3 tests/runtime/test_source_sampling.py
 python3 tests/runtime/test_dhcp_bindings.py

@@ -57,12 +57,6 @@ static bool permitted(uint32_t session, bool format)
         user.level >= (format ? TS_PERM_ROOT : TS_PERM_ADMIN) && (!format || !ts_maintenance_locked());
 }
 
-static bool sd_busy(void)
-{
-    return ts_ota_sdcard_is_running() || ts_ota_https_is_running() ||
-        ts_ota_download_is_running() || ts_ota_www_is_running() || ts_ota_browser_busy();
-}
-
 /* The same short directory list drives inspection, add-only fill and verification. */
 static const char *check_entries(sd_job_t *job, cJSON *data)
 {
@@ -116,7 +110,7 @@ static const char *check_entries(sd_job_t *job, cJSON *data)
 static const char *prepare_card(sd_job_t *job, uint32_t session, void *buf)
 {
     ts_sd_media_t media;
-    if (sd_busy()) return "busy";
+    if (ts_ota_job() != TS_OTA_JOB_NONE) return "busy";
     if (!permitted(session, job->format)) return "permission_denied";
     if (job->format) {
         /* The driver re-reads the physical card ID immediately before writing. */
@@ -216,7 +210,7 @@ esp_err_t ts_api_sd_eject(const cJSON *params, uint32_t session, ts_api_result_t
     if (session && (ts_security_validate_session(session, &user) != ESP_OK || user.level < TS_PERM_ADMIN))
         return denied(result, "permission_denied");
     bool preparing = snapshot().running;
-    bool upgrading = sd_busy();
+    bool upgrading = ts_ota_job() != TS_OTA_JOB_NONE;
     esp_err_t ret = preparing || upgrading ? ESP_ERR_INVALID_STATE :
                     ts_auto_config_eject_sd(session && user.level >= TS_PERM_ROOT);
     if (ret == ESP_ERR_NOT_ALLOWED) return denied(result, "sd_automation_protected");
@@ -241,6 +235,14 @@ esp_err_t ts_api_sd_eject(const cJSON *params, uint32_t session, ts_api_result_t
     return ESP_OK;
 }
 
+/* HTTP queries decode 1 as a number and true as a string. */
+static bool requested(const cJSON *params, const char *name)
+{
+    const cJSON *value = cJSON_GetObjectItem(params, name);
+    return cJSON_IsTrue(value) || (cJSON_IsNumber(value) && value->valuedouble == 1) ||
+           (cJSON_IsString(value) && !strcmp(value->valuestring, "true"));
+}
+
 esp_err_t ts_api_sd_inspect(const cJSON *params, uint32_t session, ts_api_result_t *result)
 {
     if (!permitted(session, false)) return denied(result, "permission_denied");
@@ -248,14 +250,14 @@ esp_err_t ts_api_sd_inspect(const cJSON *params, uint32_t session, ts_api_result
     if (!data) return ESP_ERR_NO_MEM;
     sd_job_t job = snapshot();
     add_operation(data, &job);
-    if (job.running || cJSON_GetObjectItem(params, "status")) {
+    if (job.running || requested(params, "status")) {
         ts_api_result_ok(result, data);
         return ESP_OK;
     }
     ts_sd_media_t media = {0};
     const char *state = "busy";
-    if (!sd_busy() && ts_storage_sd_try_lock()) {
-        esp_err_t ret = ts_storage_sd_inspect(&media, cJSON_GetObjectItem(params, "probe") != NULL);
+    if (ts_ota_job() == TS_OTA_JOB_NONE && ts_storage_sd_try_lock()) {
+        esp_err_t ret = ts_storage_sd_inspect(&media, requested(params, "probe"));
         if (ret != ESP_OK) {
             state = ret == ESP_ERR_TIMEOUT || ret == ESP_ERR_NOT_FOUND ? "no_response" :
                 ret == ESP_ERR_NOT_SUPPORTED ? "unsupported_card" : "io_error";
@@ -277,7 +279,7 @@ esp_err_t ts_api_sd_inspect(const cJSON *params, uint32_t session, ts_api_result
         ts_storage_sd_unlock();
     }
     cJSON_AddStringToObject(data, "media_state", state);
-    cJSON_AddBoolToObject(data, "mounted", media.mounted);
+    cJSON_AddBoolToObject(data, "mounted", ts_storage_sd_mounted());
     if (media.id[0]) {
         cJSON_AddStringToObject(data, "card_id", media.id);
         cJSON_AddNumberToObject(data, "capacity_bytes", media.bytes);
@@ -306,7 +308,7 @@ esp_err_t ts_api_sd_prepare(const cJSON *params, uint32_t session, ts_api_result
         return ESP_ERR_INVALID_ARG;
     }
     if (!permitted(session, format)) return denied(result, format && ts_maintenance_locked() ? "maintenance_locked" : "permission_denied");
-    if (sd_busy()) {
+    if (ts_ota_job() != TS_OTA_JOB_NONE) {
         ts_api_result_error(result, TS_API_ERR_BUSY, "busy");
         return ESP_ERR_INVALID_STATE;
     }

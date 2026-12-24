@@ -459,7 +459,7 @@ static void recovery_result(const char *version, const char *message)
     if (fclose(f) || n < 0) ESP_LOGW(TAG, "Could not save recovery result");
 }
 
-esp_err_t ts_ota_check_recovery(void)
+static esp_err_t check_recovery(void)
 {
     TS_SD_GUARD(held);
     if (!ts_sd_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
@@ -582,6 +582,14 @@ esp_err_t ts_ota_check_recovery(void)
     return ESP_OK;  // 不会执行到这里
 }
 
+esp_err_t ts_ota_check_recovery(void)
+{
+    if (!ts_ota_claim(TS_OTA_JOB_RECOVERY)) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = check_recovery();
+    ts_ota_release();
+    return ret;
+}
+
 /**
  * @brief 创建 recovery 清单文件
  *
@@ -593,6 +601,8 @@ esp_err_t ts_ota_check_recovery(void)
  */
 esp_err_t ts_ota_create_recovery_manifest(const char *version, bool force)
 {
+    TS_SD_GUARD(held);
+    if (!ts_sd_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     // 创建 recovery 目录
     mkdir(RECOVERY_DIR, 0755);
 

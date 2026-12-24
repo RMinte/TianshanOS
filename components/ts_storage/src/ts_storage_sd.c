@@ -57,6 +57,8 @@ static char s_mount_point[32] = "";
 static sdmmc_card_t *s_card = NULL;
 static StaticSemaphore_t s_gate_storage;
 static SemaphoreHandle_t s_gate;
+static StaticSemaphore_t s_writer_storage;
+static SemaphoreHandle_t s_writer;
 static _Atomic uint32_t s_generation;
 static _Atomic bool s_maintenance;
 static bool s_user_ejected;
@@ -91,14 +93,38 @@ bool ts_storage_sd_try_lock(void)
     return s_gate && xSemaphoreTakeRecursive(s_gate, wait) == pdTRUE;
 }
 
+/* Serialize mutations, including a backup publishing its READY file. Count
+ * queued writers as users, but never hold the mount gate across a transfer. */
+bool ts_storage_write_lock(void)
+{
+    if (!ts_storage_sd_try_lock()) return false;
+    if (!s_writer) s_writer = xSemaphoreCreateRecursiveMutexStatic(&s_writer_storage);
+    ++s_users;
+    ts_storage_sd_unlock();
+    if (s_writer && xSemaphoreTakeRecursive(s_writer, pdMS_TO_TICKS(250)) == pdTRUE) return true;
+    --s_users;
+    return false;
+}
+
+void ts_storage_write_unlock(void)
+{
+    xSemaphoreGiveRecursive(s_writer);
+    --s_users;
+}
+
+static esp_err_t release_idle_users(void)
+{
+    if (!s_users) return ESP_OK;
+    esp_err_t ret = ts_log_close_sd_file();
+    return ret == ESP_OK && s_users ? ESP_ERR_INVALID_STATE : ret;
+}
+
 esp_err_t ts_storage_sd_begin_maintenance(void)
 {
     if (s_maintenance || !s_gate || xSemaphoreTakeRecursive(s_gate, 0) != pdTRUE)
         return ESP_ERR_INVALID_STATE;
     s_maintenance = true;
-    esp_err_t ret = ESP_OK;
-    if (s_users) ret = ts_log_close_sd_file();
-    if (ret == ESP_OK && s_users) ret = ESP_ERR_INVALID_STATE;
+    esp_err_t ret = release_idle_users();
     if (ret != ESP_OK) {
         s_maintenance = false;
         ts_storage_sd_unlock();
@@ -501,10 +527,11 @@ esp_err_t ts_storage_sd_inspect(ts_sd_media_t *media, bool probe)
         ret = sdmmc_get_status(s_card);
         if (ret == ESP_OK) ret = describe_card(s_card, media);
         if (ret == ESP_OK) {
-            const char volume[] = { '0' + ff_diskio_get_pdrv_card(s_card), ':', 0 };
+            BYTE drive = ff_diskio_get_pdrv_card(s_card);
+            const char volume[] = { '0' + drive, ':', 0 };
             FATFS *fs;
             DWORD free_clusters;
-            if (f_getfree(volume, &free_clusters, &fs) != FR_OK) ret = ESP_FAIL;
+            if (drive == 0xff || f_getfree(volume, &free_clusters, &fs) != FR_OK) ret = ESP_FAIL;
             else {
                 media->filesystem = fat_name(fs->fs_type);
                 uint64_t end = fs->database + (uint64_t)(fs->n_fatent - 2) * fs->csize;
@@ -609,8 +636,8 @@ esp_err_t ts_storage_sd_refresh(void)
     uint64_t before = s_generation;
     esp_err_t ret=s_card ? sdmmc_get_status(s_card) : ESP_ERR_NOT_FOUND;
     if(ret!=ESP_OK){
-        if(s_card)ret=unmount_sd_locked();
-        else ret=ESP_OK;
+        ret = release_idle_users();
+        if (s_card && ret == ESP_OK) ret = unmount_sd_locked();
         if(ret==ESP_OK)ret=mount_sd_locked(NULL);
     }
     ts_storage_sd_finish_change(before);return ret;
