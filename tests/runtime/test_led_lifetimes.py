@@ -64,9 +64,8 @@ static void vTaskDeleteWithCaps(TaskHandle_t task) {++caps_deleted;vTaskDelete(t
 static void ts_led_cc_register_change_callback(void (*callback)(void)) {(void)callback;}
 static int ts_led_cc_init(void) {return ESP_OK;}
 esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev) {(void)dev;return ESP_OK;}
-esp_err_t ts_led_driver_wait(ts_led_device_t dev) {(void)dev;return ESP_OK;}
 void ts_led_driver_deinit(ts_led_device_impl_t *dev) {(void)dev;}
-esp_err_t ts_led_driver_send(ts_led_device_impl_t *dev) {for(int i=0;i<dev->config.led_count;i++)if(dev->framebuffer[i].r||dev->framebuffer[i].g||dev->framebuffer[i].b){++lit_frames;break;}return ESP_OK;}
+esp_err_t ts_led_driver_send(ts_led_device_t dev, bool sync) {(void)sync;for(int i=0;i<dev->config.led_count;i++)if(dev->framebuffer[i].r||dev->framebuffer[i].g||dev->framebuffer[i].b){++lit_frames;break;}return ESP_OK;}
 void ts_led_effect_process(ts_led_layer_t layer,ts_led_rgb_t *pixels,size_t count,uint16_t width,uint16_t height,uint32_t time) {(void)layer;(void)pixels;(void)count;(void)width;(void)height;(void)time;}
 #define free tracked_free
 #define fopen media_open

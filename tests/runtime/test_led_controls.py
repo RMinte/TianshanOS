@@ -433,7 +433,7 @@ static void check_pt18_spi(void) {
     for(int i=0;i<sizeof(wire_copy);i++)
         assert(wire_copy[i]==((i<32||i>=sizeof(wire_copy)-128)?0:0x88));
     for(unsigned i=0;i<1024;++i)frame[i]=(ts_led_rgb_t){i,255-i,17*i};
-    assert(send_matrix(&dev,frame)==ESP_OK&&in_flight);
+    assert(send_matrix(&dev,frame,false)==ESP_OK&&in_flight);
     for(unsigned i=0;i<1024;++i) {
         uint8_t bytes[]={frame[i].g,frame[i].r,frame[i].b};
         for(int bit=0;bit<24;bit++){
@@ -446,6 +446,7 @@ static void check_pt18_spi(void) {
     assert(ts_led_device_set_enabled(&dev,true)==ESP_OK);
     spi_fail=true;render_device(&dev,1);assert(dev.dirty&&!in_flight);
     spi_fail=false;render_device(&dev,34);assert(!dev.dirty&&in_flight);
+    assert(ts_led_driver_send(&dev,false)==ESP_OK&&!in_flight);
     assert(ts_led_device_refresh(&dev)==ESP_OK&&!in_flight);
     ts_led_cc_config_t saved=g_config, config;
     ts_led_cc_get_default_config(&config);
@@ -454,7 +455,7 @@ static void check_pt18_spi(void) {
     memset(frame,0,sizeof(frame));frame[0]=TS_LED_WHITE;
     assert(ts_led_device_refresh(&dev)==ESP_OK&&frame[1024].r==254);
     ts_led_device_fill(&dev,TS_LED_WHITE);
-    assert(ts_led_driver_send(&dev)==ESP_OK&&in_flight);
+    assert(ts_led_driver_send(&dev,false)==ESP_OK&&in_flight);
     unsigned sum=0;
     for(int i=1024;i<2048;i++){
         ts_led_rgb_t c=frame[i];assert(c.r==c.g&&c.g==c.b);

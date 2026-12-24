@@ -40,7 +40,7 @@ static bool animated_filter(ts_led_layer_t layer, uint32_t now)
 static void render_device(ts_led_device_impl_t *dev, uint32_t now)
 {
     if (!dev->enabled || !dev->brightness) {
-        if (dev->dirty) dev->dirty = ts_led_driver_send(dev) != ESP_OK;
+        if (dev->dirty) dev->dirty = ts_led_driver_send(dev, false) != ESP_OK;
         return;
     }
     for (unsigned j = 0; j < dev->layer_count; ++j) {
@@ -86,7 +86,7 @@ static void render_device(ts_led_device_impl_t *dev, uint32_t now)
             l->dirty = l->post_effect.type == TS_LED_EFFECT_NONE || animated_filter(l, now);
         }
     }
-    dev->dirty = ts_led_driver_send(dev) != ESP_OK;
+    dev->dirty = ts_led_driver_send(dev, false) != ESP_OK;
 }
 
 static void render_task(void *arg)
@@ -291,7 +291,7 @@ esp_err_t ts_led_device_set_enabled(ts_led_device_t device, bool enabled)
     dev->enabled = enabled;
     /* Off is immediate. On lets the next normal render send the newly selected
      * content, rather than replaying the previous framebuffer. */
-    esp_err_t ret = enabled ? ESP_OK : ts_led_driver_send(dev);
+    esp_err_t ret = enabled ? ESP_OK : ts_led_driver_send(dev, true);
     if (!enabled) dev->dirty = ret != ESP_OK;
     ts_led_unlock(dev);
     return ret;
@@ -319,8 +319,7 @@ esp_err_t ts_led_device_refresh(ts_led_device_t device)
     ts_led_device_impl_t *dev = (ts_led_device_impl_t *)device;
     
     ts_led_lock(dev);
-    esp_err_t ret = ts_led_driver_send(dev);
-    if (ret == ESP_OK) ret = ts_led_driver_wait(dev);
+    esp_err_t ret = ts_led_driver_send(dev, true);
     if (ret != ESP_OK) dev->dirty = true;
     ts_led_unlock(dev);
     return ret;

@@ -24,10 +24,11 @@ struct pt18_spi {
     spi_device_handle_t handle;
     spi_transaction_t tx;
     bool pending;
-    _Alignas(4) uint8_t wire[LEAD_BYTES + PT18_PIXELS * 12 + RESET_BYTES];
+    bool valid;
+    uint32_t wire[(LEAD_BYTES + PT18_PIXELS * 12 + RESET_BYTES) / 4];
 };
 
-esp_err_t ts_led_driver_wait(ts_led_device_t dev)
+static esp_err_t ts_led_driver_wait(ts_led_device_t dev)
 {
     struct pt18_spi *s = dev->spi;
     if (!s || !s->pending) return ESP_OK;
@@ -37,34 +38,40 @@ esp_err_t ts_led_driver_wait(ts_led_device_t dev)
     return ret;
 }
 
-static inline uint8_t *encode_byte(uint8_t *dst, uint8_t value)
+static inline uint32_t encode_byte(uint8_t value)
 {
-    // MSB first, 0 -> 1000, 1 -> 1100. Two symbols fit in a byte.
-    static const uint8_t pair[] = {0x88, 0x8c, 0xc8, 0xcc};
-    *dst++ = pair[value >> 6];
-    *dst++ = pair[(value >> 4) & 3];
-    *dst++ = pair[(value >> 2) & 3];
-    *dst++ = pair[value & 3];
-    return dst;
+    // Four MSB-first symbols per halfword, in ESP32-S3 little-endian memory order.
+    // Each input bit is 1000 (zero) or 1100 (one).
+    static const uint16_t nibble[] = {
+        0x8888,0x8c88,0xc888,0xcc88, 0x888c,0x8c8c,0xc88c,0xcc8c,
+        0x88c8,0x8cc8,0xc8c8,0xccc8, 0x88cc,0x8ccc,0xc8cc,0xcccc,
+    };
+    return nibble[value >> 4] | ((uint32_t)nibble[value & 15] << 16);
 }
 
-static esp_err_t send_matrix(ts_led_device_t dev, const ts_led_rgb_t *pixels)
+static esp_err_t send_matrix(ts_led_device_t dev, const ts_led_rgb_t *pixels, bool sync)
 {
-    // Only the wire buffer belongs to DMA. Composition and calibration can
-    // proceed during the previous transfer, but encoding must wait for it.
+    // Composition can overlap DMA. Reclaim its only buffer before encoding,
+    // then use the previous wire values to drop identical quantized frames.
     esp_err_t ret = ts_led_driver_wait(dev);
     if (ret != ESP_OK) return ret;
     struct pt18_spi *s = dev->spi;
-    uint8_t *dst = s->wire + LEAD_BYTES;
-    for (unsigned i = 0; i < PT18_PIXELS; ++i) {
-        dst = encode_byte(dst, pixels[i].g);
-        dst = encode_byte(dst, pixels[i].r);
-        dst = encode_byte(dst, pixels[i].b);
+    uint32_t *dst = s->wire + LEAD_BYTES / 4;
+    bool same = !sync && s->valid;
+    for (unsigned i = 0; i < PT18_PIXELS; ++i, dst += 3) {
+        uint32_t g = encode_byte(pixels[i].g);
+        uint32_t r = encode_byte(pixels[i].r);
+        uint32_t b = encode_byte(pixels[i].b);
+        if (same && dst[0] == g && dst[1] == r && dst[2] == b) continue;
+        same = false;
+        dst[0] = g;
+        dst[1] = r;
+        dst[2] = b;
     }
+    if (same) return ESP_OK;
     ret = spi_device_queue_trans(s->handle, &s->tx, portMAX_DELAY);
-    if (ret != ESP_OK) return ret;
-    s->pending = true;
-    return dev->enabled ? ESP_OK : ts_led_driver_wait(dev);
+    s->valid = s->pending = ret == ESP_OK;
+    return sync && ret == ESP_OK ? ts_led_driver_wait(dev) : ret;
 }
 
 static esp_err_t init_matrix(ts_led_device_t dev)
@@ -92,8 +99,7 @@ static esp_err_t init_matrix(ts_led_device_t dev)
     }
     s->tx.length = sizeof(s->wire) * 8;
     s->tx.tx_buffer = s->wire;
-    if (ret == ESP_OK) ret = send_matrix(dev, dev->framebuffer); // initial black
-    if (ret == ESP_OK) ret = ts_led_driver_wait(dev);
+    if (ret == ESP_OK) ret = send_matrix(dev, dev->framebuffer, true); // initial black
     if (ret != ESP_OK) ts_led_driver_deinit(dev);
     return ret;
 }
@@ -181,7 +187,7 @@ static void limit_matrix(ts_led_rgb_t *pixels, unsigned sum)
     }
 }
 
-esp_err_t ts_led_driver_send(ts_led_device_impl_t *dev)
+esp_err_t ts_led_driver_send(ts_led_device_t dev, bool sync)
 {
     if (!dev || (!dev->strip_handle && !dev->spi)) return ESP_ERR_INVALID_STATE;
     
@@ -201,7 +207,7 @@ esp_err_t ts_led_driver_send(ts_led_device_impl_t *dev)
     }
     if (dev->spi) {
         limit_matrix(out, sum);
-        return send_matrix(dev, out);
+        return send_matrix(dev, out, sync);
     }
     for (unsigned i = 0; i < count; ++i)
         led_strip_set_pixel(strip, i, out[i].r, out[i].g, out[i].b);
