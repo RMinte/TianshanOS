@@ -15,7 +15,7 @@ async function files(lang, role, state, run) {
             state.ejects = (state.ejects || 0) + 1;
             if (state.busy) return {code:7,error:'sd_font_in_use'};
             state.media='mountable';
-            return ok({status:'unmounted'});
+            return state.ejectError || ok({status:'unmounted'});
         }
         if (endpoint === 'storage/status') return ok({sd:{mounted:mounted()}});
         if (endpoint === 'storage/mount') {state.mounts=(state.mounts||0)+1;state.media='mounted';return ok({});}
@@ -48,7 +48,7 @@ async function files(lang, role, state, run) {
             closeLoginModal();router.navigate('/files');
         },role);
         await page.waitForSelector('#file-list');
-        await run(page,()=>calls.filter(c=>c.endpoint==='storage/sd/prepare'));
+        await run(page,()=>calls.filter(c=>c.endpoint==='storage/sd/prepare'),calls);
         assert.deepEqual(errors,[]);
     });
 }
@@ -73,6 +73,22 @@ for (const lang of ['zh-CN','en-US']) {
             assert.equal(state.ejects,1);
         });
     });
+    for (const ejectError of [{code:2,error:'SD card not mounted'}, {code:7,error:'result_unknown'}]) {
+        test(lang+' rechecks an unconfirmed eject without replaying it: '+ejectError.error,async()=>{
+            const state={media:'mounted',ejectError};
+            await files(lang,'admin',state,async(p,_,calls)=>{
+                await p.click(eject);
+                await p.click(confirm);
+                await p.waitForSelector('#file-list [onclick*=triggerUnmountedInspect]');
+                const after=calls.slice(calls.findIndex(c=>c.endpoint==='storage/unmount'));
+                assert.equal(state.ejects,1);
+                assert.equal(after.filter(c=>c.endpoint==='storage/status').length,1);
+                assert(!state.mounts);
+                assert(await p.evaluate(()=>document.body.innerText.includes(t('failure.ops.file.unmountsd.unknown')) &&
+                    !document.body.innerText.includes(t('filePage.unmountSdSuccess'))));
+            });
+        });
+    }
     test(lang+' Admin can eject with internal settings, never override active use',async()=>{
         const state={media:'mounted',source:'sd',busy:true};
         await files(lang,'admin',state,async p=>{

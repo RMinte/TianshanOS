@@ -12624,8 +12624,10 @@ async function unmountSdCard() {
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         sdMountState.busy = false;
         applySdMountState(sdMountState.mounted, { force: true, updateListIfUnmounted: false });
-        reportFailure({ op: 'file.unmountsd', error: e, write: true });
-        if (e.uncertain || ['sd_eject_failed','sd_automation_unconfirmed'].includes(e.rawMessage))
+        // A lost reply can leave us seeing only "not mounted" on a transport retry.
+        const failure = reportFailure({ op: 'file.unmountsd', error: e, write: true,
+            token: e.rawMessage === 'SD card not mounted' ? 'result_unknown' : null });
+        if (failure.uncertain || ['sd_eject_failed','sd_automation_unconfirmed'].includes(failure.token))
             void loadStorageStatus();
     } finally {
         releasePause();

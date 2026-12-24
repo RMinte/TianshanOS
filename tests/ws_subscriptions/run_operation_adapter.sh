@@ -28,7 +28,7 @@ for auth in enabled disabled; do
  auth_flags=()
  if [[ "$auth" == enabled ]]; then auth_flags=(-DCONFIG_TS_WEBUI_AUTH_REQUIRED=1); fi
  "${CC:-cc}" -std=gnu11 -g -Wno-deprecated-declarations -fsanitize=address,undefined -fno-sanitize-recover=all "${auth_flags[@]}" \
-  -I"$build" -Itests/ws_subscriptions/stubs -Icomponents/ts_net/include -Icomponents/ts_net/src -Icomponents/ts_security/include -I"$cjson" \
+  -I"$build" -Itests/ws_subscriptions/stubs -Icomponents/ts_net/include -Icomponents/ts_net/src -Icomponents/ts_security/include -I"$cjson" -Itests/runtime/storage_stubs \
   tests/ws_subscriptions/test_http_auth.c "$cjson/cJSON.c" -o "$build/http_auth"
  "$build/http_auth"
 done
