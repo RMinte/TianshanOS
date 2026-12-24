@@ -27,9 +27,26 @@ static void *xSemaphoreCreateBinary(void){++sem_live;return malloc(1);}
 static void vSemaphoreDelete(void *p){--sem_live;free(p);}
 static void *heap_caps_calloc(size_t n,size_t s,int caps){return calloc(n,s);}
 static ts_action_queue_entry_t queued;
-static int xQueueSend(void*q,void*p,unsigned timeout){if(mode==2)return 0;assert(!has_queue);queued=*(ts_action_queue_entry_t*)p;has_queue=true;return 1;}
-static int xQueueReceive(void *queue,void *out,unsigned timeout){(void)queue;assert(!timeout);if(!has_queue)return 0;*(ts_action_queue_entry_t*)out=queued;has_queue=false;return 1;}
-static unsigned uxQueueMessagesWaiting(void *queue){(void)queue;return has_queue;}
+static ts_action_queue_entry_t fifo[TS_ACTION_QUEUE_SIZE];
+static unsigned head, count, callbacks;
+static int xQueueSend(void*q,void*p,unsigned timeout){
+ if(mode==2)return 0;
+ if(mode==3){
+    if(count==TS_ACTION_QUEUE_SIZE)return 0;
+    fifo[(head+count++)%TS_ACTION_QUEUE_SIZE]=*(ts_action_queue_entry_t*)p;
+    return 1;
+ }
+ assert(!has_queue);queued=*(ts_action_queue_entry_t*)p;has_queue=true;return 1;
+}
+static int xQueueReceive(void *queue,void *out,unsigned timeout){
+ if(mode==3){
+    assert(timeout==1000 && count);
+    *(ts_action_queue_entry_t*)out=fifo[head++%TS_ACTION_QUEUE_SIZE];
+    --count;return 1;
+ }
+ assert(!timeout);if(!has_queue)return 0;*(ts_action_queue_entry_t*)out=queued;has_queue=false;return 1;
+}
+static unsigned uxQueueMessagesWaiting(void *queue){return mode==3?count:has_queue;}
 static int xSemaphoreGive(void*s){return 1;}
 static int xSemaphoreTake(void*s,unsigned timeout){if(s==(void*)2)return 1;if(mode==1){queued.result_ptr->status=TS_ACTION_STATUS_SUCCESS;return 1;}return 0;}
 void ts_ssh_binding_lock(void){}
@@ -42,6 +59,27 @@ static void callback(const ts_auto_action_t *action,const ts_action_result_t *re
 static struct {int running,accepting;unsigned pending,direct_pending;ts_action_stats_t stats;void*executor_task;void*action_queue;void*stats_mutex;} context={.running=1,.accepting=1,.executor_task=(void*)1,.action_queue=(void*)1,.stats_mutex=(void*)2},*s_ctx=&context;
 typedef struct {atomic_uint refs;SemaphoreHandle_t semaphore;ts_action_result_t result;} action_completion_t;
 '''+'\n'.join(function(n) for n in ['completion_release','action_admit','action_finished','direct_service_finished','entry_finished','ts_action_manager_quiesce','ts_action_manager_resume','prepare_action_entry','action_manager_execute','ts_action_manager_execute','action_queue','ts_action_queue','ts_action_submit_prepared','ts_action_cancel_all'])+r'''
+#define EXT_RAM_BSS_ATTR
+#define vTaskDeleteWithCaps(task) assert(!(task))
+static esp_err_t execute_entry(const ts_action_queue_entry_t *e,ts_action_result_t *r){
+    assert(e->action.delay_ms==callbacks && e->action.runtime_binding==(void*)3);
+    assert(!r->status && !r->reason && !r->exit_code && !r->output[0] && !r->timestamp);
+    r->status=TS_ACTION_STATUS_SUCCESS;r->reason="previous";r->exit_code=7;
+    strcpy(r->output,"done");r->timestamp=123;
+    return ESP_OK;
+}
+static void refill(const ts_auto_action_t *a,const ts_action_result_t *r,void *arg){
+    assert(a->delay_ms==callbacks && !strcmp(r->output,"done"));
+    if(!callbacks){
+        /* Reuse the just-popped queue slot while the consumer holds a lease. */
+        ts_auto_action_t more=*a;
+        more.delay_ms=TS_ACTION_QUEUE_SIZE;
+        assert(ts_action_queue(&more,refill,NULL,1)==ESP_OK);
+        assert(count==TS_ACTION_QUEUE_SIZE && a->delay_ms==0 && !strcmp(r->output,"done"));
+    }
+    if(++callbacks==TS_ACTION_QUEUE_SIZE+1)s_ctx->running=false;
+}
+'''+function('action_executor_task')+r'''
 int main(void){
  ts_auto_action_t a={.type=TS_AUTO_ACT_LOG};ts_action_result_t result;
  assert(ts_action_manager_execute(&a,&result)==ESP_ERR_TIMEOUT&&result.status==TS_ACTION_STATUS_TIMEOUT&&sem_live==1);
@@ -62,6 +100,17 @@ int main(void){
  assert(ts_action_queue(&a,callback,(void*)4,3)==ESP_OK&&binding_refs==2&&queued.callback==callback&&queued.user_data==(void*)4&&queued.priority==3&&queued.action.delay_ms==75);
  assert(ts_action_cancel_all()==ESP_OK&&binding_refs==1&&!has_queue&&!s_ctx->pending);
  mode=2;assert(ts_action_submit_prepared(&a)==ESP_ERR_NO_MEM&&binding_refs==1&&!s_ctx->pending);
+ mode=3;
+ for(unsigned i=0;i<TS_ACTION_QUEUE_SIZE;i++){
+    a.delay_ms=i;
+    assert(ts_action_queue(&a,refill,NULL,1)==ESP_OK);
+ }
+ assert(ts_action_queue(&a,refill,NULL,1)==ESP_ERR_NO_MEM);
+ assert(s_ctx->pending==TS_ACTION_QUEUE_SIZE && binding_refs==TS_ACTION_QUEUE_SIZE+1);
+ action_executor_task(NULL);
+ assert(callbacks==TS_ACTION_QUEUE_SIZE+1 && !count && !s_ctx->pending && binding_refs==1);
+ assert(s_ctx->stats.total_success==callbacks && !s_ctx->executor_task);
+ puts("PASS real executor: 16 queued, 17th rejected, callback refill, FIFO, clean results and balanced leases");
  puts("PASS production sync/async action completion: prepared leases, metadata, cancellation without callbacks, timeout/late results and queue rejection;  timeout then late result, success, queue rejection; semaphore lifetime balanced");
 }
 '''

@@ -72,9 +72,10 @@ static const char *TAG = "ts_action_mgr";
  * CRITICAL: Must use DRAM stack (not PSRAM) because this task performs
  * NVS/Flash operations. SPI Flash operations disable cache, and accessing
  * PSRAM with cache disabled causes a crash.
- * NOTE: SSH execution requires ~12KB stack (libssh2 + mbedTLS), so 16KB is safe.
+ * Reclaim only the space removed from the common executor frame. Keep
+ * the extra headroom gained on SSH paths. See tests/performance/phase2.
  */
-#define ACTION_TASK_STACK_SIZE      16384
+#define ACTION_TASK_STACK_SIZE      (16384 - 1280)
 
 /** Action executor task priority */
 #define ACTION_TASK_PRIORITY        5
@@ -1601,20 +1602,22 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
     int64_t start_time = esp_timer_get_time();
     result->status = TS_ACTION_STATUS_RUNNING;
     
-    const ts_ssh_command_config_t cmd_config=binding->command;
+    /* The queue owns this snapshot through the callback, even if the
+     * waiter times out or a replacement configuration is published. */
+    const ts_ssh_command_config_t *cmd_config = &binding->command;
     esp_err_t ret=ESP_OK;
-    if (!cmd_config.enabled) {
+    if (!cmd_config->enabled) {
         snprintf(result->output, sizeof(result->output), 
                  "SSH command '%s' is disabled", ssh_ref->cmd_id);
         result->status = TS_ACTION_STATUS_FAILED;
         return ESP_ERR_INVALID_STATE;
     }
 
-    ESP_LOGI(TAG, "SSH ref [%s]: host=%s, command_bytes=%u", ssh_ref->cmd_id, cmd_config.host_id,
-             (unsigned)strlen(cmd_config.command));
-    ESP_LOGI(TAG, "SSH service options: nohup=%d, service_mode=%d, has_ready_pattern=%d", cmd_config.nohup, cmd_config.service_mode, cmd_config.ready_pattern[0] != 0);
+    ESP_LOGI(TAG, "SSH ref [%s]: host=%s, command_bytes=%u", ssh_ref->cmd_id, cmd_config->host_id,
+             (unsigned)strlen(cmd_config->command));
+    ESP_LOGI(TAG, "SSH service options: nohup=%d, service_mode=%d, has_ready_pattern=%d", cmd_config->nohup, cmd_config->service_mode, cmd_config->ready_pattern[0] != 0);
     
-    const ts_action_ssh_host_t host=binding->host;
+    const ts_action_ssh_host_t *host = &binding->host;
 
     /* Expand variables in command
      * Use heap allocation to avoid stack overflow with large commands (up to 1024 bytes)
@@ -1629,9 +1632,9 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
         return ESP_ERR_NO_MEM;
     }
     /* Direct commands retain their literal text; only automation expands variables. */
-    int expanded_length = binding && binding->control_id
-        ? snprintf(expanded_cmd, TS_SSH_CMD_COMMAND_MAX, "%s", cmd_config.command)
-        : ts_action_expand_variables(cmd_config.command, expanded_cmd, TS_SSH_CMD_COMMAND_MAX);
+    int expanded_length = binding->control_id
+        ? snprintf(expanded_cmd, TS_SSH_CMD_COMMAND_MAX, "%s", cmd_config->command)
+        : ts_action_expand_variables(cmd_config->command, expanded_cmd, TS_SSH_CMD_COMMAND_MAX);
     if (expanded_length < 0 || expanded_length >= TS_SSH_CMD_COMMAND_MAX) {
         free(expanded_cmd);
         result->status = TS_ACTION_STATUS_FAILED;
@@ -1639,29 +1642,32 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
         return ESP_ERR_INVALID_SIZE;
     }
     
-    /* Handle nohup mode: wrap command for background execution */
-    char *nohup_cmd =
-        heap_caps_malloc(TS_SSH_CMD_COMMAND_MAX * 5 + 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!nohup_cmd) {
-        nohup_cmd = malloc(TS_SSH_CMD_COMMAND_MAX * 5 + 1024);
-    }
-    if (!nohup_cmd) {
-        free(expanded_cmd);
-        result->status = TS_ACTION_STATUS_FAILED;
-        snprintf(result->output, sizeof(result->output), "Out of memory");
-        return ESP_ERR_NO_MEM;
-    }
-    if (cmd_config.nohup && !ts_ssh_service_launch_command(run_id,expanded_cmd,nohup_cmd,TS_SSH_CMD_COMMAND_MAX*5+1024)) {
-        free(expanded_cmd);free(nohup_cmd);result->status=TS_ACTION_STATUS_FAILED;return ESP_ERR_INVALID_SIZE;
+    char *nohup_cmd = NULL;
+    if (cmd_config->nohup) {
+        const size_t capacity = TS_SSH_CMD_COMMAND_MAX * 5 + 1024;
+        nohup_cmd = heap_caps_malloc(capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!nohup_cmd) nohup_cmd = malloc(capacity);
+        if (!nohup_cmd) {
+            free(expanded_cmd);
+            result->status = TS_ACTION_STATUS_FAILED;
+            snprintf(result->output, sizeof(result->output), "Out of memory");
+            return ESP_ERR_NO_MEM;
+        }
+        if (!ts_ssh_service_launch_command(run_id, expanded_cmd, nohup_cmd, capacity)) {
+            free(expanded_cmd);
+            free(nohup_cmd);
+            result->status = TS_ACTION_STATUS_FAILED;
+            return ESP_ERR_INVALID_SIZE;
+        }
     }
 
     /* Create SSH session */
     ts_ssh_config_t config = TS_SSH_DEFAULT_CONFIG();
     config.origin = ssh_origin(origin);
-    config.host = host.host;
-    config.port = host.port;
-    config.username = host.username;
-    config.timeout_ms = cmd_config.timeout_sec > 0 ? cmd_config.timeout_sec * 1000 : TS_ACTION_SSH_TIMEOUT_MS;
+    config.host = host->host;
+    config.port = host->port;
+    config.username = host->username;
+    config.timeout_ms = cmd_config->timeout_sec > 0 ? cmd_config->timeout_sec * 1000 : TS_ACTION_SSH_TIMEOUT_MS;
     if (origin->runtime_deadline_ms) {
         config.cancelled=automatic_start_expired;config.cancel_context=(void *)origin;
         int64_t remaining=origin->runtime_deadline_ms-esp_timer_get_time()/1000;
@@ -1672,9 +1678,9 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
     /* Load SSH key from keystore if using key auth */
     char *key_data = NULL;
     size_t key_len = 0;
-    if (host.use_key_auth && host.key_path[0]) {
-        /* host.key_path actually contains the keyid */
-        const char *keyid = host.key_path;
+    if (host->use_key_auth && host->key_path[0]) {
+        /* host->key_path actually contains the keyid */
+        const char *keyid = host->key_path;
         
         /* Try to load from keystore first */
         ret = ts_keystore_load_private_key(keyid, &key_data, &key_len);
@@ -1685,7 +1691,7 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
             config.auth.key.private_key_path = NULL;
             ESP_LOGI(TAG, "Loaded SSH key from keystore (%zu bytes)", key_len);
         } else {
-            if(cmd_config.nohup)ts_ssh_service_set_operation_reason(run_id,launch_id,"ssh_key_unavailable");
+            if(cmd_config->nohup)ts_ssh_service_set_operation_reason(run_id,launch_id,"ssh_key_unavailable");
             free(key_data);free(expanded_cmd);free(nohup_cmd);
             result->reason="ssh_key_unavailable";result->status=TS_ACTION_STATUS_FAILED;
             snprintf(result->output,sizeof(result->output),"SSH key unavailable");
@@ -1693,13 +1699,13 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
         }
     } else {
         config.auth_method = TS_SSH_AUTH_PASSWORD;
-        config.auth.password = host.password;
+        config.auth.password = host->password;
     }
     
     ts_ssh_session_t session = NULL;
     ret = ts_ssh_session_create(&config, &session);
     if (ret != ESP_OK) {
-        if(cmd_config.nohup)ts_ssh_service_set_operation_reason(run_id,launch_id,ret==ESP_ERR_NO_MEM?"out_of_memory":"ssh_connect_failed");
+        if(cmd_config->nohup)ts_ssh_service_set_operation_reason(run_id,launch_id,ret==ESP_ERR_NO_MEM?"out_of_memory":"ssh_connect_failed");
         snprintf(result->output, sizeof(result->output), 
                  "SSH session create failed: %s", esp_err_to_name(ret));
         result->status = TS_ACTION_STATUS_FAILED;
@@ -1715,7 +1721,7 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
         const char *stage;
         result->reason=ret==TS_SSH_ERR_HOST_UNKNOWN?"ssh_host_key_unknown":
             ret==TS_SSH_ERR_HOST_CHANGED?"ssh_host_key_changed":ts_ssh_connect_reason(session,&stage);
-        if(cmd_config.nohup)ts_ssh_service_set_operation_reason(run_id,launch_id,result->reason);
+        if(cmd_config->nohup)ts_ssh_service_set_operation_reason(run_id,launch_id,result->reason);
         snprintf(result->output, sizeof(result->output), 
                  "SSH connect failed: %s", esp_err_to_name(ret));
         result->status = TS_ACTION_STATUS_FAILED;
@@ -1727,7 +1733,7 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
     }
 
     uint32_t run_generation = 0;
-    if (cmd_config.nohup) {
+    if (cmd_config->nohup) {
         ret = ts_ssh_service_begin_reserved(run_id, session, launch_id, &run_generation,&result->reason);
         if (ret != ESP_OK) {
             result->status = TS_ACTION_STATUS_FAILED;
@@ -1743,11 +1749,11 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
     }
     /* Execute command */
     ts_ssh_exec_result_t exec_result = {0};
-    const char *cmd_to_exec = cmd_config.nohup ? nohup_cmd : expanded_cmd;
+    const char *cmd_to_exec = cmd_config->nohup ? nohup_cmd : expanded_cmd;
     ESP_LOGD(TAG, "SSH execution: command=%s, bytes=%u", ssh_ref->cmd_id,
              (unsigned)strlen(cmd_to_exec));
-    if(!cmd_config.nohup &&
-       (cmd_config.expect_pattern[0] || cmd_config.fail_pattern[0] || cmd_config.extract_pattern[0])){
+    if(!cmd_config->nohup &&
+       (cmd_config->expect_pattern[0] || cmd_config->fail_pattern[0] || cmd_config->extract_pattern[0])){
         ret=exec_ssh_advanced(session,cmd_to_exec,binding,origin,result);
     } else {
     ret = ts_ssh_exec(session, cmd_to_exec, &exec_result);
@@ -1779,40 +1785,40 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
                        : TS_ACTION_STATUS_FAILED;
         
         /* Update variables if var_name is configured */
-        if (cmd_config.var_name[0] && (!run_generation || !cmd_config.service_mode) && action_result_begin(origin)) {
+        if (cmd_config->var_name[0] && (!run_generation || !cmd_config->service_mode) && action_result_begin(origin)) {
             char var_full[64];
             
             /* Set exit_code variable */
-            snprintf(var_full, sizeof(var_full), "%s.exit_code", cmd_config.var_name);
+            snprintf(var_full, sizeof(var_full), "%s.exit_code", cmd_config->var_name);
             ts_variable_set_int(var_full, exec_result.exit_code);
             
             /* Set status variable */
             if (!run_generation) {
-                snprintf(var_full, sizeof(var_full), "%s.status", cmd_config.var_name);
+                snprintf(var_full, sizeof(var_full), "%s.status", cmd_config->var_name);
                 ts_variable_set_string(var_full, exec_result.exit_code == 0 ? "success" : "failed");
             }
             
             /* Set timestamp variable */
-            snprintf(var_full, sizeof(var_full), "%s.timestamp", cmd_config.var_name);
+            snprintf(var_full, sizeof(var_full), "%s.timestamp", cmd_config->var_name);
             ts_variable_set_int(var_full, (int32_t)(esp_timer_get_time() / 1000000));
             
             action_result_end();
         }
 
         /* Handle service mode: start log watching for nohup commands */
-        if (exec_result.exit_code == 0 && cmd_config.nohup && cmd_config.service_mode &&
-            cmd_config.ready_pattern[0]) {
+        if (exec_result.exit_code == 0 && cmd_config->nohup && cmd_config->service_mode &&
+            cmd_config->ready_pattern[0]) {
 
             ts_ssh_log_watch_config_t watch_config = {
-                .timeout_sec = cmd_config.ready_timeout_sec > 0 ? cmd_config.ready_timeout_sec : 60,
-                .check_interval_ms = cmd_config.ready_check_interval_ms > 0 ? cmd_config.ready_check_interval_ms : 3000
+                .timeout_sec = cmd_config->ready_timeout_sec > 0 ? cmd_config->ready_timeout_sec : 60,
+                .check_interval_ms = cmd_config->ready_check_interval_ms > 0 ? cmd_config->ready_check_interval_ms : 3000
             };
             watch_config.source = config.origin;
             watch_config.run_generation = run_generation;
             strcpy(watch_config.run_id, run_id);
-            strncpy(watch_config.ready_pattern, cmd_config.ready_pattern, sizeof(watch_config.ready_pattern) - 1);
-            strncpy(watch_config.fail_pattern, cmd_config.service_fail_pattern, sizeof(watch_config.fail_pattern) - 1);
-            strncpy(watch_config.var_name, cmd_config.var_name, sizeof(watch_config.var_name) - 1);
+            strncpy(watch_config.ready_pattern, cmd_config->ready_pattern, sizeof(watch_config.ready_pattern) - 1);
+            strncpy(watch_config.fail_pattern, cmd_config->service_fail_pattern, sizeof(watch_config.fail_pattern) - 1);
+            strncpy(watch_config.var_name, cmd_config->var_name, sizeof(watch_config.var_name) - 1);
             
             esp_err_t watch_ret = ts_ssh_log_watch_start(&watch_config, NULL);
             if (watch_ret != ESP_OK)
@@ -1849,7 +1855,7 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
     result->timestamp = esp_timer_get_time() / 1000;
     
     /* Update command execution time */
-    if(action_result_begin(origin)){ts_ssh_commands_config_update_exec_time(&cmd_config);action_result_end();}
+    if(action_result_begin(origin)){ts_ssh_commands_config_update_exec_time(cmd_config);action_result_end();}
     
     /* Update statistics */
     xSemaphoreTake(s_ctx->stats_mutex, portMAX_DELAY);
@@ -2151,7 +2157,11 @@ static void action_executor_task(void *arg)
 {
     ESP_LOGI(TAG, "Action executor task started (DRAM stack)");
     
-    ts_action_queue_entry_t entry;
+    /* One consumer per static queue. Producers and cancellation use their
+     * own entries. Do not reuse this slot until the callback has returned
+     * and all completion and binding references have been released. */
+    static ts_action_queue_entry_t entry EXT_RAM_BSS_ATTR;
+    static ts_action_result_t local_result EXT_RAM_BSS_ATTR;
     
     while (s_ctx->running) {
         if (xQueueReceive(s_ctx->action_queue, &entry, pdMS_TO_TICKS(1000)) == pdTRUE) {
@@ -2166,7 +2176,7 @@ static void action_executor_task(void *arg)
                 break;
             }
 
-            ts_action_result_t local_result = {0};
+            if (!entry.result_ptr) memset(&local_result, 0, sizeof(local_result));
             ts_action_result_t *result = entry.result_ptr ? entry.result_ptr : &local_result;
             
             esp_err_t execution_error=execute_entry(&entry,result);
@@ -2199,6 +2209,8 @@ static void action_executor_task(void *arg)
         }
     }
     
+    memset(&entry, 0, sizeof(entry));
+    memset(&local_result, 0, sizeof(local_result));
     ESP_LOGI(TAG, "Action executor task exiting");
     xSemaphoreTake(s_ctx->stats_mutex, portMAX_DELAY);
     s_ctx->executor_task = NULL;

@@ -294,6 +294,7 @@ static void completion_release(void *completion) {(void)completion;assert(false)
 static void entry_finished(ts_action_queue_entry_t *entry,esp_err_t ret) {(void)entry;(void)ret;assert(false);}
 static esp_err_t execute_entry(ts_action_queue_entry_t *entry,ts_action_result_t *result) {(void)entry;(void)result;assert(false);return ESP_FAIL;}
 '''
+code += re.search(r'^#define ACTION_TASK_STACK_SIZE.*$',action_source,re.M).group(0) + '\n#define EXT_RAM_BSS_ATTR\n'
 code += body('components/ts_automation/src/ts_action_manager.c','action_executor_task')
 code += r'''
 #undef vTaskDelay
@@ -313,7 +314,7 @@ static void other_caps_exits(const char *kind) {
     }
     if(!kind||!strcmp(kind,"cap_action")) {
         memset(&action_ctx,0,sizeof(action_ctx));action_ctx.running=true;action_ctx.action_queue=(void*)1;action_ctx.stats_mutex=xSemaphoreCreateMutex();
-        assert(create_caps(action_executor_task,"action_exec",16384,NULL,5,&action_ctx.executor_task,MALLOC_CAP_8BIT)==pdPASS);
+        assert(create_caps(action_executor_task,"action_exec",ACTION_TASK_STACK_SIZE,NULL,5,&action_ctx.executor_task,MALLOC_CAP_8BIT)==pdPASS);
         join_tasks();assert(!action_ctx.executor_task&&caps_created==caps_deleted);vSemaphoreDelete(action_ctx.stats_mutex);
     }
     puts("PASS actual DHCP link/no-link, LPMU online/boot/timeout and idle action-executor task exits reclaim their WithCaps stack allocations");
