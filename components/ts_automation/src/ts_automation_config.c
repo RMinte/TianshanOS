@@ -601,8 +601,12 @@ static esp_err_t save_prepared(ts_auto_config_view_t *view, prepared_runtime_t *
                                 ts_auto_config_source_t source, bool force_pause, bool resume,
                                 ts_auto_config_error_t *error)
 {
+    if (source == TS_AUTO_CONFIG_SD && !ts_storage_sd_try_lock()) {
+        discard_runtime(runtime);
+        free_view(view);
+        return fail(error, "storage_busy", ESP_ERR_INVALID_STATE);
+    }
     char *bytes = cJSON_PrintUnformatted(view->json);
-    if(source==TS_AUTO_CONFIG_SD)ts_storage_sd_lock();
     bool changed=source==TS_AUTO_CONFIG_SD && s_config.current && s_config.source==source &&
                  s_config.sd_generation!=ts_storage_sd_generation();
     bool unavailable=source==TS_AUTO_CONFIG_SD ? !ts_storage_sd_mounted() : !ts_storage_auto_mounted();
@@ -674,13 +678,21 @@ static esp_err_t commit(cJSON *json, bool force_pause, bool resume, ts_auto_conf
     return save_prepared(view, &runtime, s_config.source, force_pause, resume, error);
 }
 
+/* Lock order is writer then SD. Never park the event loop behind SD maintenance. */
+static bool begin_writer(bool sd)
+{
+    xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
+    if (!sd || ts_storage_sd_try_lock()) return true;
+    xSemaphoreGiveRecursive(s_config.writer);
+    return false;
+}
+
 esp_err_t ts_auto_config_install(ts_auto_config_source_t source, const cJSON *json,
                                 ts_auto_config_error_t *error)
 {
     if ((unsigned)source > TS_AUTO_CONFIG_INTERNAL || !cJSON_IsObject(json)) return ESP_ERR_INVALID_ARG;
     initialize();
-    xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
-    if(source==TS_AUTO_CONFIG_SD)ts_storage_sd_lock();
+    if (!begin_writer(source == TS_AUTO_CONFIG_SD)) return fail(error, "storage_busy", ESP_ERR_INVALID_STATE);
     esp_err_t ret=load_control(error);
     if(ret==ESP_OK && s_config.closing)ret=fail(error,"configuration_unavailable",ESP_ERR_INVALID_STATE);
     cJSON *copy = ret==ESP_OK ? cJSON_Duplicate(json, true) : NULL;
@@ -699,8 +711,7 @@ esp_err_t ts_auto_config_open(ts_auto_config_source_t source, ts_auto_config_err
     if ((unsigned)source > TS_AUTO_CONFIG_INTERNAL) return ESP_ERR_INVALID_ARG;
     if(error)*error=(ts_auto_config_error_t){0};
     initialize();
-    xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
-    if(source==TS_AUTO_CONFIG_SD)ts_storage_sd_lock();
+    if (!begin_writer(source == TS_AUTO_CONFIG_SD)) return fail(error, "storage_busy", ESP_ERR_INVALID_STATE);
     char *bytes = NULL;
     esp_err_t ret=load_control(error);
     if(ret==ESP_OK && s_config.closing)ret=fail(error,"configuration_unavailable",ESP_ERR_INVALID_STATE);
@@ -987,7 +998,8 @@ static esp_err_t refresh_mode_locked(bool probe,ts_auto_config_error_t *error)
 
 esp_err_t ts_auto_config_startup(ts_auto_config_error_t *error)
 {
-    initialize();xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);ts_storage_sd_lock();
+    initialize();
+    if (!begin_writer(true)) return fail(error, "storage_busy", ESP_ERR_INVALID_STATE);
     s_config.closing=false;
     esp_err_t ret=load_control(error);bool installed=false;
     bool sd=ts_storage_sd_mounted();
@@ -1016,24 +1028,42 @@ esp_err_t ts_auto_config_startup(ts_auto_config_error_t *error)
 esp_err_t ts_auto_config_refresh(ts_auto_config_error_t *error)
 {
     if(!s_config.writer)return ESP_ERR_INVALID_STATE;
-    xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);ts_storage_sd_lock();
+    if (!begin_writer(true)) return fail(error, "storage_busy", ESP_ERR_INVALID_STATE);
     esp_err_t ret=refresh_mode_locked(true,error);
     ts_storage_sd_unlock();xSemaphoreGiveRecursive(s_config.writer);return ret;
 }
 
 esp_err_t ts_auto_config_storage_changed(ts_auto_config_error_t *error)
 {
-    if(!s_config.writer)return ESP_OK;
-    xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);ts_storage_sd_lock();
-    esp_err_t ret=refresh_mode_locked(false,error);
-    ts_storage_sd_unlock();xSemaphoreGiveRecursive(s_config.writer);return ret;
+    if (!s_config.writer) return ESP_OK;
+    /* This event only observes the committed mount flag and generation.
+     * It must not lose a source transition because a file transfer owns SD. */
+    xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
+    esp_err_t ret = refresh_mode_locked(false, error);
+    xSemaphoreGiveRecursive(s_config.writer);
+    return ret;
+}
+
+esp_err_t ts_auto_config_eject_sd(bool root)
+{
+    if (!s_config.writer) return ts_storage_unmount_sd();
+    xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
+    bool changing = s_config.source == TS_AUTO_CONFIG_SD;
+    esp_err_t ret = changing && (!root || ts_maintenance_locked())
+        ? ESP_ERR_NOT_ALLOWED : ts_storage_unmount_sd();
+    if (ret == ESP_OK && changing) {
+        ts_auto_config_error_t error = {0};
+        if (refresh_mode_locked(false, &error) != ESP_OK) ret = ESP_ERR_NOT_FINISHED;
+    }
+    xSemaphoreGiveRecursive(s_config.writer);
+    return ret;
 }
 
 esp_err_t ts_auto_config_reload(ts_auto_config_error_t *error)
 {
     if (ts_maintenance_locked()) return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
     if(!s_config.writer)return ESP_ERR_INVALID_STATE;
-    xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);ts_storage_sd_lock();
+    if (!begin_writer(true)) return fail(error, "storage_busy", ESP_ERR_INVALID_STATE);
     ts_auto_config_source_t source=s_config.source;
     esp_err_t ret=refresh_mode_locked(true,error);
     if(ret==ESP_OK && source==s_config.source)ret=ts_auto_config_open(source,error);
@@ -1051,7 +1081,7 @@ esp_err_t ts_auto_config_backup(const char *version,ts_auto_config_error_t *erro
 {
     if (ts_maintenance_locked()) return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
     if(!s_config.writer)return ESP_ERR_INVALID_STATE;
-    xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);ts_storage_sd_lock();
+    if (!begin_writer(true)) return fail(error, "storage_busy", ESP_ERR_INVALID_STATE);
     esp_err_t ret=refresh_mode_locked(true,error);
     if(ret==ESP_OK)ret=mode_version(version,error);
     if(ret==ESP_OK)ret=check_version(version,error);
@@ -1194,7 +1224,8 @@ failed:cJSON_Delete(diff);return NULL;
 esp_err_t ts_auto_config_preview(ts_auto_config_operation_t operation,cJSON **out,ts_auto_config_error_t *error)
 {
     if(!out||!s_config.writer)return ESP_ERR_INVALID_ARG;
-    *out=NULL;xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);ts_storage_sd_lock();
+    *out = NULL;
+    if (!begin_writer(true)) return fail(error, "storage_busy", ESP_ERR_INVALID_STATE);
     esp_err_t ret=refresh_mode_locked(true,error);mode_input_t input={0};
     if(ret==ESP_OK)ret=mode_input(operation,true,&input,error);
     if(ret==ESP_OK){
@@ -1222,7 +1253,7 @@ esp_err_t ts_auto_config_apply(ts_auto_config_operation_t operation,const char *
 {
     if (ts_maintenance_locked()) return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
     if(!s_config.writer)return ESP_ERR_INVALID_STATE;
-    xSemaphoreTakeRecursive(s_config.writer,portMAX_DELAY);ts_storage_sd_lock();
+    if (!begin_writer(true)) return fail(error, "storage_busy", ESP_ERR_INVALID_STATE);
     esp_err_t ret=refresh_mode_locked(true,error);
     if(ret==ESP_OK)ret=mode_version(version,error);
     mode_input_t input={0};prepared_runtime_t runtime={0};ts_auto_config_view_t *view=NULL;

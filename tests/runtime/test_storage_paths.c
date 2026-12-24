@@ -136,6 +136,11 @@ static int test_closedir(DIR *dir) { ++dirs_closed;return closedir(dir); }
 #include "../../components/ts_storage/src/ts_storage_paths.c"
 #undef TAG
 #include "../../components/ts_api/src/ts_api_storage.c"
+/* The SD preparation handlers are exercised separately with simulated media. */
+esp_err_t ts_api_sd_no_session(const cJSON *p, ts_api_result_t *r){(void)p;(void)r;return ESP_FAIL;}
+esp_err_t ts_api_sd_prepare(const cJSON *p,uint32_t sid,ts_api_result_t *r){(void)sid;return ts_api_sd_no_session(p,r);}
+esp_err_t ts_api_sd_eject(const cJSON *p,uint32_t sid,ts_api_result_t *r){return ts_api_sd_prepare(p,sid,r);}
+esp_err_t ts_api_sd_inspect(const cJSON *p,uint32_t sid,ts_api_result_t *r){return ts_api_sd_prepare(p,sid,r);}
 #undef fopen
 #undef fwrite
 #undef fread
@@ -151,7 +156,7 @@ static int test_closedir(DIR *dir) { ++dirs_closed;return closedir(dir); }
 #undef readdir
 #undef closedir
 
-void ts_storage_sd_lock(void) { assert(!pthread_mutex_lock(&gate)); }
+bool ts_storage_sd_try_lock(void) { return pthread_mutex_trylock(&gate)==0; }
 void ts_storage_sd_unlock(void) { assert(!pthread_mutex_unlock(&gate)); }
 bool ts_storage_sd_name_is(const char *path, const char *name)
 {
@@ -175,7 +180,7 @@ esp_err_t ts_storage_unmount_spiffs(void) { return ESP_OK; }
 esp_err_t ts_storage_unmount_sd(void) { return ESP_OK; }
 esp_err_t ts_storage_mount_sd(const ts_sd_config_t *config) { (void)config;return ESP_OK; }
 bool ts_storage_spiffs_mounted(void) { return false; }
-bool ts_storage_sd_mounted(void) { return true; }
+
 void ts_api_result_ok(ts_api_result_t *result, cJSON *data) { result->code=TS_API_OK;result->data=data; }
 void ts_api_result_error(ts_api_result_t *result, ts_api_result_code_t code, const char *message)
 { result->code=code;result->message=(char *)message; }

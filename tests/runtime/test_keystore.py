@@ -38,6 +38,8 @@ prefix=r'''
 #include <ctype.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#define TS_SD_GUARD(name) bool name=false
+#define ts_sd_use_begin(path,held) ((void)(path),(void)(held),true)
 #define TS_LOGI(...) ((void)0)
 #define TS_LOGE(...) ((void)0)
 #define TS_LOGD(...) ((void)0)
@@ -269,8 +271,16 @@ int main(int argc,char **argv){
   for(unsigned i=0;i<2;++i){set("one_pub",bad_bytes[i],bad_sizes[i]);assert(ts_keystore_read_public_record("one",true,&info,&pub,&size)==ESP_ERR_INVALID_RESPONSE&&!pub&&!size);}
   const char *bad_index[]={"one,","one,,two","12345678901234567890123456789012","a,b,c,d,e,f,g,h,i"};
   for(unsigned i=0;i<sizeof bad_index/sizeof *bad_index;++i){set("_index",bad_index[i],strlen(bad_index[i])+1);count=1;assert(ts_keystore_list_keys_ex(bounded.info,&count,false)!=ESP_OK&&!count);}
-  ts_keystore_gen_opts_t opts={0};char escaped[64];memset(escaped,'\n',63);escaped[63]=0;opts.comment=opts.alias=escaped;
+  ts_keystore_gen_opts_t opts={0};char escaped[64];memset(escaped,'"',63);escaped[63]=0;opts.comment=opts.alias=escaped;
   reset();ts_keystore_keypair_t pair={"PRIVATE",8,"PUBLIC",7};assert(STORE_OPTS("escaped",&pair,TS_KEYSTORE_TYPE_UNKNOWN,&opts)==ESP_OK);assert(ts_keystore_get_key_info("escaped",&info)==ESP_OK&&!strcmp(info.comment,escaped));
+  char han[76]={0}; for(int i=0;i<24;++i) strcat(han,"山");
+  opts.alias=opts.comment=han;
+  reset();assert(STORE_OPTS("cn",&pair,TS_KEYSTORE_TYPE_UNKNOWN,&opts)==ESP_OK);
+  assert(ts_keystore_get_key_info("cn",&info)==ESP_OK&&!strcmp(info.comment,han)&&!strcmp(info.alias,han));
+  strcat(han,"峰");assert(STORE_OPTS("too-long",&pair,TS_KEYSTORE_TYPE_UNKNOWN,&opts)==ESP_ERR_INVALID_ARG);
+  opts.alias="ok";assert(STORE_OPTS("too-long",&pair,TS_KEYSTORE_TYPE_UNKNOWN,&opts)==ESP_ERR_INVALID_ARG);
+  opts.comment="a\nb";assert(STORE_OPTS("lines",&pair,TS_KEYSTORE_TYPE_UNKNOWN,&opts)==ESP_ERR_INVALID_ARG);
+  opts.comment="\xe5\xb1";assert(STORE_OPTS("invalid",&pair,TS_KEYSTORE_TYPE_UNKNOWN,&opts)==ESP_ERR_INVALID_ARG);
  }
  if(!strcmp(argv[1],"read_snapshot")){
   for(int private=0;private<2;++private){

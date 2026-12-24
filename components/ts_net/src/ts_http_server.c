@@ -5,6 +5,7 @@
  * 请求体和响应缓冲区优先分配到 PSRAM
  */
 
+#include "ts_sd_usage.h"
 #include "ts_http_server.h"
 #include "ts_https_server.h"
 #include "esp_attr.h"
@@ -506,6 +507,8 @@ static esp_err_t send_file(ts_http_request_t *req, const char *filepath, bool pr
     }
     
     /* 对于大文件，使用分块传输（chunked transfer） */
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(actual_filepath, &sd_in_use)) return ts_http_send_error(req, 503, "storage_busy");
     FILE *f = fopen(actual_filepath, "r");
     if (!f) {
         if (errno == EBUSY) return ts_http_send_error(req, 503, "WebUI update in progress");

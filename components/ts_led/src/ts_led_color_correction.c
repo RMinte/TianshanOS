@@ -8,6 +8,7 @@
  * - 系统 NVS 持久化；SD 卡仅用于一次迁移及显式导入／导出
  */
 
+#include "ts_sd_usage.h"
 #include "ts_led_color_correction.h"
 #include "ts_log.h"
 #include "ts_storage.h"
@@ -664,6 +665,8 @@ static esp_err_t read_config_file(const char *path, ts_led_cc_config_t *out)
 {
     const char *file_path = path;
     
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(path ? path : TS_LED_CC_SDCARD_JSON_PATH, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     /* Auto-detect if no path specified */
     if (!file_path) {
         struct stat st;

@@ -1397,6 +1397,18 @@
     14,
     -1
   ],
+  "storage.sd.inspect": [
+    4,
+    3,
+    3,
+    -1
+  ],
+  "storage.sd.prepare": [
+    4,
+    3,
+    2,
+    -1
+  ],
   "storage.status": [
     1,
     0,

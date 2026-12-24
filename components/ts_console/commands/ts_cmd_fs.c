@@ -17,6 +17,7 @@
  * @date 2026-01-15
  */
 
+#include "ts_sd_usage.h"
 #include "ts_console.h"
 #include "ts_cmd_help.h"
 #include "ts_storage.h"
@@ -155,6 +156,8 @@ static int cmd_ls(int argc, char **argv)
         return 0;
     }
     
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(resolved, &sd_in_use)) return 1;
     DIR *dir = opendir(resolved);
     if (!dir) {
         ts_console_error("ls: cannot access '%s': %s\n", resolved, strerror(errno));
@@ -249,6 +252,8 @@ static int cmd_cat(int argc, char **argv)
     char resolved[256];
     resolve_path(s_cat_args.file->sval[0], resolved, sizeof(resolved));
     
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(resolved, &sd_in_use)) return 1;
     FILE *f = fopen(resolved, "r");
     if (!f) {
         ts_console_error("cat: %s: %s\n", resolved, strerror(errno));
@@ -545,6 +550,8 @@ static int cmd_hexdump(int argc, char **argv)
     char resolved[256];
     resolve_path(s_hexdump_args.file->sval[0], resolved, sizeof(resolved));
     
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(resolved, &sd_in_use)) return 1;
     FILE *f = fopen(resolved, "rb");
     if (!f) {
         ts_console_error("hexdump: %s: %s\n", resolved, strerror(errno));

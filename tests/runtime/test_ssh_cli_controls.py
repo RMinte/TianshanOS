@@ -25,7 +25,8 @@ def function(path, name):
     return body(candidate if candidate.exists() else path, name)
 
 
-code = RTOS + r'''
+from sd_access_fixture import admission
+code = RTOS + admission + r'''
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <errno.h>

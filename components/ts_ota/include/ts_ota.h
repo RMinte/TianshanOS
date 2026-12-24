@@ -526,6 +526,12 @@ esp_err_t ts_ota_www_get_progress(ts_ota_progress_t *progress);
  *   - Other: Recovery failed
  */
 esp_err_t ts_ota_check_recovery(void);
+const char *ts_ota_recovery_notice(void);
+bool ts_ota_browser_busy(void);
+esp_err_t ts_ota_www_flash_image(const void *data, size_t size, const char **stage);
+esp_err_t ts_ota_flash_image(const void *data, size_t size, const char **stage);
+esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, const char *pair,
+                              const char *sha256);
 
 /**
  * @brief Create recovery manifest file
@@ -576,7 +582,7 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
 /**
  * @brief Save uploaded firmware/www data to recovery directory
  *
- * Used by WebUI upload handlers. Data is saved to /sdcard/recovery/
+ * Legacy recovery staging only. Data is saved to /sdcard/recovery/
  * then optionally flashed.
  *
  * @param data Binary data

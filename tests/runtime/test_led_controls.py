@@ -1,5 +1,6 @@
 """Actual LED composition/driver, explicit controls and NVS round trips; local HAL only."""
 from pathlib import Path
+from sd_access_fixture import admission
 import re
 import os
 from zipfile import ZipFile
@@ -60,6 +61,7 @@ static void private_absent(const char *secret){
 #include "ts_led_color_correction.h"
 #include "ts_api.h"
 #include "ts_led_font.h"
+''' + admission + r'''
 #include "ts_led_text.h"
 #include "ts_automation_types.h"
 #include "qrcodegen.h"
@@ -151,8 +153,6 @@ code += preset[preset.index('static ts_led_device_t s_touch'):preset.index('/* S
 code += preset[preset.index('/* 当前运行的动画'):]
 code += r'''
 static ts_led_image_t s_current_image;
-static ts_font_t *s_current_font;
-static char s_current_font_name[32];
 static const char *private_raw_command;
 static const char *ts_console_get_raw_cmdline(void) {return private_raw_command;}
 static ts_led_layer_t s_current_image_layer;
@@ -207,8 +207,8 @@ static void frames(ts_led_device_t device,unsigned count,bool black) {
 static void stop_render(void) {s_led.render_running=false;join_tasks();}
 static void start_render(void) {s_led.render_running=true;assert(xTaskCreate(render_task,"render",4096,NULL,1,&s_led.render_task)==pdPASS);}
 static void teardown(void) {
-    assert(ts_led_text_overlay_stop("matrix")==ESP_OK);stop_render();if(s_current_font){ts_font_unload(s_current_font);s_current_font=NULL;}if(s_current_image){ts_led_image_free(s_current_image);s_current_image=NULL;s_current_image_layer=NULL;}for(int i=0;i<CONFIG_TS_LED_MAX_DEVICES;i++){ts_led_device_impl_t *dev=&s_led.devices[i];if(!dev->used)continue;for(int j=0;j<dev->layer_count;j++){ts_led_animation_stop(dev->layers[j]);assert(ts_led_layer_destroy(dev->layers[j])==ESP_OK);}assert(ts_led_device_destroy(dev)==ESP_OK);}
-    for(int i=0;i<32;i++)if(loaded_images[i])assert(ts_led_image_free(loaded_images[i])==ESP_OK);vSemaphoreDelete(s_led.mutex);memset(&s_led,0,sizeof(s_led));memset(s_overlays,0,sizeof(s_overlays));s_touch=s_board=s_matrix=NULL;s_status_layer=NULL;memset(s_current_font_name,0,sizeof(s_current_font_name));free(s_delayed_image_timer);s_delayed_image_timer=NULL;s_delayed_brightness=128;
+    assert(ts_led_text_overlay_stop("matrix")==ESP_OK);stop_render();if(s_current_image){ts_led_image_free(s_current_image);s_current_image=NULL;s_current_image_layer=NULL;}for(int i=0;i<CONFIG_TS_LED_MAX_DEVICES;i++){ts_led_device_impl_t *dev=&s_led.devices[i];if(!dev->used)continue;for(int j=0;j<dev->layer_count;j++){ts_led_animation_stop(dev->layers[j]);assert(ts_led_layer_destroy(dev->layers[j])==ESP_OK);}assert(ts_led_device_destroy(dev)==ESP_OK);}
+    for(int i=0;i<32;i++)if(loaded_images[i])assert(ts_led_image_free(loaded_images[i])==ESP_OK);vSemaphoreDelete(s_led.mutex);memset(&s_led,0,sizeof(s_led));memset(s_overlays,0,sizeof(s_overlays));s_touch=s_board=s_matrix=NULL;s_status_layer=NULL;free(s_delayed_image_timer);s_delayed_image_timer=NULL;s_delayed_brightness=128;
     free(s_anim_state);s_anim_state=NULL;memset(s_current_animation,0,sizeof(s_current_animation));memset(s_current_filter,0,sizeof(s_current_filter));memset(s_current_speed,0,sizeof(s_current_speed));memset(s_current_color,0,sizeof(s_current_color));memset(s_current_color_valid,0,sizeof(s_current_color_valid));memset(s_current_image_path,0,sizeof(s_current_image_path));memset(s_current_qrcode,0,sizeof(s_current_qrcode));memset(s_current_qrcode_bg,0,sizeof(s_current_qrcode_bg));memset(s_current_text,0,sizeof(s_current_text));memset(s_current_filter_config,0,sizeof(s_current_filter_config));memset(s_current_filter_speed,50,sizeof(s_current_filter_speed));memset(s_delayed_image_path,0,sizeof(s_delayed_image_path));s_delayed_device_idx=-1;
 }
 static void fresh(void) {assert(ts_led_init()==ESP_OK);assert(ts_led_preset_init_all()==ESP_OK);}

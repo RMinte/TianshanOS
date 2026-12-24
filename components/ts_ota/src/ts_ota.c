@@ -11,6 +11,7 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_ota_ops.h"
+#include "esp_heap_caps.h"
 #include "esp_partition.h"
 #include "esp_app_format.h"
 #include "esp_timer.h"
@@ -523,6 +524,31 @@ esp_err_t ts_ota_upload_end(bool auto_reboot)
     return ESP_OK;
 }
 
+esp_err_t ts_ota_flash_image(const void *data, size_t size, const char **stage)
+{
+    *stage = "firmware_begin";
+    uint8_t *chunk = heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!chunk) return ESP_ERR_NO_MEM;
+    esp_err_t ret = ts_ota_upload_begin(size);
+    if (ret == ESP_OK) {
+        *stage = "firmware_write";
+        for (size_t pos = 0; pos < size; pos += 4096) {
+            size_t len = size - pos < 4096 ? size - pos : 4096;
+            memcpy(chunk, (const uint8_t *)data + pos, len);
+            ret = ts_ota_upload_write(chunk, len);
+            if (ret != ESP_OK) break;
+            if (pos % 65536 == 0) vTaskDelay(1);
+        }
+        if (ret == ESP_OK) {
+            *stage = "firmware_verify";
+            ret = ts_ota_upload_end(false);
+        }
+        if (ret != ESP_OK) ts_ota_upload_abort();
+    }
+    free(chunk);
+    return ret;
+}
+
 esp_err_t ts_ota_upload_abort(void)
 {
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
@@ -534,7 +560,7 @@ esp_err_t ts_ota_upload_abort(void)
         ESP_LOGI(TAG, "OTA upload aborted");
     }
 
-    ota_set_state(TS_OTA_STATE_IDLE, "已取消");
+    if (s_state != TS_OTA_STATE_ERROR) ota_set_state(TS_OTA_STATE_IDLE, "已取消");
     
     xSemaphoreGive(s_ota_mutex);
 

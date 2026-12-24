@@ -6,7 +6,9 @@
  * @version 1.0.0
  */
 
+#include "ts_sd_usage.h"
 #include "ts_api.h"
+#include "ts_api_sd.h"
 #include "ts_storage.h"
 #include "ts_security.h"
 #include "ts_log.h"
@@ -24,6 +26,19 @@
 /**
  * @brief storage.status - Get storage status
  */
+static esp_err_t sd_access_error(ts_api_result_t *result)
+{
+    if (!ts_storage_sd_try_lock()) {
+        ts_api_result_error(result, TS_API_ERR_BUSY, "storage_busy");
+        return ESP_ERR_INVALID_STATE;
+    }
+    bool mounted = ts_storage_sd_mounted();
+    ts_storage_sd_unlock();
+    ts_api_result_error(result, mounted ? TS_API_ERR_BUSY : TS_API_ERR_NOT_FOUND,
+        mounted ? "storage_busy" : "SD card not mounted");
+    return mounted ? ESP_ERR_INVALID_STATE : ESP_ERR_NOT_FOUND;
+}
+
 static esp_err_t api_storage_status(const cJSON *params, ts_api_result_t *result)
 {
     cJSON *data = cJSON_CreateObject();
@@ -60,6 +75,7 @@ static esp_err_t api_storage_mount(const cJSON *params, ts_api_result_t *result)
     }
     
     esp_err_t ret = ts_storage_mount_sd(NULL);
+    if (ret == ESP_ERR_INVALID_STATE) return sd_access_error(result);
     if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to mount SD card");
         return ret;
@@ -78,22 +94,8 @@ static esp_err_t api_storage_mount(const cJSON *params, ts_api_result_t *result)
  */
 static esp_err_t api_storage_unmount(const cJSON *params, ts_api_result_t *result)
 {
-    if (!ts_storage_sd_mounted()) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "SD card not mounted");
-        return ESP_ERR_INVALID_STATE;
-    }
-    
-    esp_err_t ret = ts_storage_unmount_sd();
-    if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "Failed to unmount SD card");
-        return ret;
-    }
-    
-    cJSON *data = cJSON_CreateObject();
-    cJSON_AddStringToObject(data, "status", "unmounted");
-    
-    ts_api_result_ok(result, data);
-    return ESP_OK;
+    /* Local console has no authenticated Root session. */
+    return ts_api_sd_eject(params, 0, result);
 }
 
 /**
@@ -118,13 +120,10 @@ static esp_err_t api_storage_list(const cJSON *params, ts_api_result_t *result)
         // }
     }
     
+    TS_SD_GUARD(sd);
+    if (!ts_sd_use_begin(path, &sd)) return sd_access_error(result);
     DIR *dir = opendir(path);
     if (!dir) {
-        // 检查是否是 SD 卡未挂载
-        if (strncmp(path, "/sdcard", 7) == 0 && !ts_storage_sd_mounted()) {
-            ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "SD card not mounted");
-            return ESP_ERR_NOT_FOUND;
-        }
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Directory not found");
         return ESP_ERR_NOT_FOUND;
     }
@@ -175,6 +174,7 @@ static esp_err_t api_storage_list(const cJSON *params, ts_api_result_t *result)
  */
 static esp_err_t storage_mutation_failure(ts_api_result_t *result, esp_err_t ret, const char *message)
 {
+    if (ret == ESP_ERR_INVALID_STATE) return sd_access_error(result);
     if (ret == ESP_ERR_NOT_ALLOWED) {
         ts_api_result_error(result, TS_API_ERR_NO_PERMISSION, "automation_configuration_managed");
     } else if (ret == ESP_ERR_INVALID_ARG) {
@@ -362,6 +362,8 @@ static esp_err_t api_storage_read(const cJSON *params, ts_api_result_t *result)
     
     const char *path = path_param->valuestring;
     
+    TS_SD_GUARD(sd);
+    if (!ts_sd_use_begin(path, &sd)) return sd_access_error(result);
     // 检查文件是否存在
     if (!ts_storage_exists(path)) {
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "File not found");
@@ -489,6 +491,18 @@ static esp_err_t storage_file_for_session(const cJSON *params, uint32_t session,
 
 static const ts_api_endpoint_t s_storage_endpoints[] = {
     {
+        .name = "storage.sd.inspect", .description = "Inspect SD card and preparation status",
+        .external_access = TS_API_ACCESS_ADMIN, .allowed_methods = TS_API_METHOD_READ,
+        .category = TS_API_CAT_STORAGE, .requires_auth = true,
+        .handler = ts_api_sd_no_session, .session_handler = ts_api_sd_inspect
+    },
+    {
+        .name = "storage.sd.prepare", .description = "Add missing system directories or initialise SD card",
+        .external_access = TS_API_ACCESS_ADMIN, .allowed_methods = TS_API_METHOD_POST,
+        .category = TS_API_CAT_STORAGE, .requires_auth = true,
+        .handler = ts_api_sd_no_session, .session_handler = ts_api_sd_prepare
+    },
+    {
         .name = "storage.status",
         .external_access = TS_API_ACCESS_PUBLIC,
         .allowed_methods = TS_API_METHOD_READ,
@@ -513,6 +527,7 @@ static const ts_api_endpoint_t s_storage_endpoints[] = {
         .description = "Unmount SD card",
         .category = TS_API_CAT_STORAGE,
         .handler = api_storage_unmount,
+        .session_handler = ts_api_sd_eject,
         .requires_auth = true
     },
     {

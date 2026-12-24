@@ -58,12 +58,12 @@ extern "C" {
 /**
  * @brief Maximum length of a key comment
  */
-#define TS_KEYSTORE_COMMENT_MAX_LEN 64
+#define TS_KEYSTORE_COMMENT_MAX_LEN 73  /* 24 common Chinese characters + NUL */
 
 /**
  * @brief Maximum length of a key alias (display name)
  */
-#define TS_KEYSTORE_ALIAS_MAX_LEN 64
+#define TS_KEYSTORE_ALIAS_MAX_LEN 73  /* 24 common Chinese characters + NUL */
 
 /**
  * @brief Maximum number of keys that can be stored

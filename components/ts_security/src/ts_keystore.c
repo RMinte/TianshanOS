@@ -13,6 +13,7 @@
  *   - _index:    已存储的所有 key ID 列表
  */
 
+#include "ts_sd_usage.h"
 #include "ts_storage.h"
 #include "ts_keystore.h"
 #include "ts_maintenance.h"
@@ -344,10 +345,10 @@ static esp_err_t write_new_key_locked(const char *id,
     };
     strncpy(info.id, id, sizeof(info.id) - 1);
     if (comment) {
-        strncpy(info.comment, comment, sizeof(info.comment) - 1);
+        strcpy(info.comment, comment);
     }
     if (alias) {
-        strncpy(info.alias, alias, sizeof(info.alias) - 1);
+        strcpy(info.alias, alias);
     }
     
     if (detail) detail->failed_stage = "metadata_write";
@@ -431,9 +432,39 @@ static esp_err_t cleanup_new_key(const char *id, const char *old_index,
     return first_error != ESP_OK ? first_error : ret;
 }
 
+/* Metadata is stored as UTF-8 JSON. Reject a broken sequence before any NVS writes. */
+static bool key_text_valid(const char *text, size_t capacity)
+{
+    if (!text) return true;
+    if (strnlen(text, capacity) == capacity) return false;
+    const unsigned char *p = (const unsigned char *)text;
+    while (*p) {
+        unsigned c = *p++;
+        if (c < 0x80) continue;
+        if (c < 0xc2 || c > 0xf4) return false;
+        if ((c == 0xe0 && *p < 0xa0) || (c == 0xed && *p >= 0xa0) ||
+            (c == 0xf0 && *p < 0x90) || (c == 0xf4 && *p >= 0x90)) return false;
+        unsigned n = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
+        while (n--) if ((*p++ & 0xc0) != 0x80) return false;
+    }
+    return true;
+}
+
+static bool valid_key_labels(const ts_keystore_gen_opts_t *opts, ts_keystore_generate_result_t *detail)
+{
+    if (!opts) return true;
+    if (!key_text_valid(opts->alias, TS_KEYSTORE_ALIAS_MAX_LEN)) {
+        detail->failed_stage = "alias";
+    } else if (!key_text_valid(opts->comment, TS_KEYSTORE_COMMENT_MAX_LEN) ||
+               (opts->comment && strpbrk(opts->comment, "\r\n"))) {
+        detail->failed_stage = "comment";
+    } else return true;
+    return false;
+}
+
 static bool valid_key_id(const char *id)
 {
-    return id && *id && strlen(id) <= NVS_KEY_NAME_MAX_SIZE - 1 - 5 && !strchr(id, ',');
+    return id && *id && key_text_valid(id, NVS_KEY_NAME_MAX_SIZE - 5) && !strchr(id, ',');
 }
 
 /* PEM/OpenSSH text may include its final NUL in the stored length. */
@@ -456,7 +487,7 @@ static esp_err_t create_key(const char *id, const ts_keystore_keypair_t *keypair
     if (!detail) detail = &local;
     *detail = (ts_keystore_generate_result_t){.failed_stage="validation", .cleanup_complete=true};
     size_t length;
-    if (!valid_key_id(id) || !keypair ||
+    if (!valid_key_id(id) || !valid_key_labels(opts, detail) || !keypair ||
         !key_text_length(keypair->private_key, keypair->private_key_len, TS_KEYSTORE_PRIVKEY_MAX_LEN, &length) ||
         (keypair->public_key_len && !key_text_length(keypair->public_key, keypair->public_key_len, TS_KEYSTORE_PUBKEY_MAX_LEN, &length)))
         return ESP_ERR_INVALID_ARG;
@@ -761,6 +792,8 @@ esp_err_t ts_keystore_touch_key(const char *id)
 static esp_err_t read_key_file(const char *path, size_t maximum, bool optional, char **bytes, size_t *length)
 {
     *bytes = NULL; *length = 0;
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     FILE *file = fopen(path, "rb");
     if (!file) return optional && errno == ENOENT ? ESP_OK : errno == ENOENT ? ESP_ERR_NOT_FOUND : ESP_FAIL;
     esp_err_t ret = ESP_OK;
@@ -855,6 +888,8 @@ esp_err_t ts_keystore_export_private_key_to_file(const char *id, const char *pat
         return ESP_ERR_INVALID_ARG;
     }
     
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     /* Metadata policy and private bytes are one version under the store owner. */
     ts_keystore_key_info_t info;
     char *priv_key = NULL;
@@ -893,7 +928,7 @@ esp_err_t ts_keystore_generate_key_with_result(const char *id,
         return ESP_ERR_INVALID_STATE;
     }
     
-    if (!valid_key_id(id) || type == TS_KEYSTORE_TYPE_UNKNOWN) {
+    if (!valid_key_id(id) || type == TS_KEYSTORE_TYPE_UNKNOWN || !valid_key_labels(opts, detail)) {
         return ESP_ERR_INVALID_ARG;
     }
     

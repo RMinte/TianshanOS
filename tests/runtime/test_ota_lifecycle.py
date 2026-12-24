@@ -69,6 +69,9 @@ static void sd_proxy(void *p) {struct sd_job job=*(struct sd_job*)p;free(p);mayb
 static int create_sd_task(void (*fn)(void*),const char *name,unsigned stack,void *arg,unsigned priority,TaskHandle_t *out) {struct sd_job *job=malloc(sizeof(*job));*job=(struct sd_job){fn,arg};int result=xTaskCreate(sd_proxy,name,stack,job,priority,out);if(result!=pdPASS)free(job);else if(finish_before_create_returns)WAIT_UNTIL(ota_events[TS_EVENT_OTA_COMPLETED]>0&&!ts_ota_sdcard_is_running());return result;}
 '''
 core=Path(CORE).read_text()
+from sd_access_fixture import admission
+# Run the production ownership transfer on the fixture file, never a real mount.
+code+=admission.replace('strncmp(path, "/sdcard", 7) || (path[7] && path[7] != \'/\')','strcmp(path,"normal.bin")')
 code+=core[core.index('static bool s_initialized'):core.index('// Rollback timer')]
 for name in ['ota_set_state','ts_ota_get_progress','ota_notify_progress','ts_ota_update_progress','ts_ota_set_error','ts_ota_set_completed','ts_ota_abort']:
     code+=function(CORE,name)
@@ -103,11 +106,11 @@ static void complete_worker(void) {join_tasks();assert(!s_ota_running&&!s_ota_ta
 int main(void) {
     s_ota_mutex=xSemaphoreCreateMutex();paused=xSemaphoreCreateBinary();resume_worker=xSemaphoreCreateBinary();ota_event_hook=event_pause;make_firmware();
     for(int stage=PAUSE_QUEUED;stage<=PAUSE_COMPLETED;stage++) {
-        reset_fixture();pause_stage=stage;pause_once=true;start_from_api();assert(xSemaphoreTake(paused,portMAX_DELAY));assert(ts_ota_sdcard_is_running());refused_without_mutation();xSemaphoreGive(resume_worker);complete_worker();assert(!restarts);refused_without_mutation();
+        reset_fixture();pause_stage=stage;pause_once=true;start_from_api();assert(xSemaphoreTake(paused,portMAX_DELAY));assert(ts_ota_sdcard_is_running() && s_users==1);refused_without_mutation();xSemaphoreGive(resume_worker);complete_worker();assert(!restarts && !s_users);refused_without_mutation();
     }
-    reset_fixture();fail_next_create=true;ts_ota_config_t config={.source=TS_OTA_SOURCE_SDCARD,.url="normal.bin",.auto_reboot=false};assert(ts_ota_start(&config)==ESP_ERR_NO_MEM&&!s_ota_running&&!s_ota_url&&!s_ota_config.url);start_from_api();complete_worker();assert(!restarts);
+    reset_fixture();fail_next_create=true;ts_ota_config_t config={.source=TS_OTA_SOURCE_SDCARD,.url="normal.bin",.auto_reboot=false};assert(ts_ota_start(&config)==ESP_ERR_NO_MEM&&!s_users&&!s_ota_running&&!s_ota_url&&!s_ota_config.url);start_from_api();complete_worker();assert(!restarts && !s_users);
     /* A fast worker may finish before xTaskCreate returns. It must stay stopped. */
-    reset_fixture();finish_before_create_returns=true;start_from_api();complete_worker();assert(!restarts);
+    reset_fixture();finish_before_create_returns=true;start_from_api();complete_worker();assert(!restarts && !s_users);
     /* The original CLI-style auto_reboot choice is unchanged after rejection. */
     reset_fixture();pause_stage=PAUSE_WRITE;pause_once=true;config.auto_reboot=true;assert(ts_ota_start(&config)==ESP_OK);assert(xSemaphoreTake(paused,portMAX_DELAY));refused_without_mutation();xSemaphoreGive(resume_worker);complete_worker();assert(restarts==1);
     reset_fixture();assert(ts_ota_abort()==ESP_OK&&s_state==TS_OTA_STATE_IDLE&&!ota_events[TS_EVENT_OTA_ABORTED]);

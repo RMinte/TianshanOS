@@ -34,11 +34,13 @@ static const cJSON *legacy_document;
 static StaticSemaphore_t sd_gate_storage;
 static SemaphoreHandle_t sd_gate;
 static uint64_t sd_generation=1;
-void ts_storage_sd_lock(void){if(!sd_gate)sd_gate=xSemaphoreCreateRecursiveMutexStatic(&sd_gate_storage);xSemaphoreTakeRecursive(sd_gate,portMAX_DELAY);}
+bool ts_storage_sd_try_lock(void){if(!sd_gate)sd_gate=xSemaphoreCreateRecursiveMutexStatic(&sd_gate_storage);return xSemaphoreTakeRecursive(sd_gate,0)==pdTRUE;}
 void ts_storage_sd_unlock(void){xSemaphoreGiveRecursive(sd_gate);}
 uint64_t ts_storage_sd_generation(void){return sd_generation;}
 bool ts_storage_sd_mounted(void){return sd_mounted;}
 bool ts_storage_auto_mounted(void){return internal_mounted;}
+esp_err_t ts_storage_unmount_sd(void)
+{ assert(sd_mounted);sd_mounted=false;++sd_generation;return ESP_OK; }
 esp_err_t ts_storage_sd_refresh(void)
 { ++sd_probes;if(sd_mounted!=sd_present){sd_mounted=sd_present;++sd_generation;}return sd_present?ESP_OK:ESP_ERR_NOT_FOUND; }
 esp_err_t ts_auto_legacy_read(bool sd,cJSON **json,ts_auto_config_error_t *error)

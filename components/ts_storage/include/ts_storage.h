@@ -117,6 +117,7 @@ typedef struct {
  */
 typedef struct {
     void *handle;
+    bool sd_in_use;
     char base_path[TS_STORAGE_MAX_PATH];
 } ts_dir_iterator_t;
 
@@ -218,10 +219,13 @@ esp_err_t ts_storage_format_spiffs(void);
 
 /* Mount, unmount, format and automation commits share this recursive gate.
  * Acquire the automation writer before this gate when both are needed. */
-void ts_storage_sd_lock(void);
+bool ts_storage_sd_try_lock(void);
 void ts_storage_sd_unlock(void);
+/* Successful maintenance owns the gate until finish_change. */
+esp_err_t ts_storage_sd_begin_maintenance(void);
 uint64_t ts_storage_sd_generation(void);
-/* Explicit one-shot driver check / mount. No background card polling. */
+void ts_storage_sd_finish_change(uint64_t before);
+/* One-shot probe. After a user eject, only an explicit mount may reopen the card. */
 esp_err_t ts_storage_sd_refresh(void);
 
 /**
@@ -259,7 +263,18 @@ esp_err_t ts_storage_sd_stats(ts_storage_stats_t *stats);
  * 
  * @return ESP_OK on success
  */
-esp_err_t ts_storage_format_sd(void);
+typedef struct {
+    char id[10];             /* CID + geometry, only used to catch card changes */
+    uint64_t bytes;
+    const char *filesystem;  /* NULL when the device cannot recognise the volume */
+    bool mounted;
+    bool can_format;
+    bool full_partition;      /* The mounted partition reaches the end of the card. */
+} ts_sd_media_t;
+
+esp_err_t ts_storage_sd_inspect(ts_sd_media_t *media, bool probe);
+esp_err_t ts_storage_sd_remount_fat32(ts_sd_media_t *media);
+esp_err_t ts_storage_sd_make_fat32(const char *expected_id, void *work, size_t size);
 
 /**
  * @brief Get SD card info

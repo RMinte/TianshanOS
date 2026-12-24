@@ -163,7 +163,7 @@ for(const lang of ['zh-CN','en-US']) {
  test(`${lang}: background command timeout is unconfirmed and never resubmitted`,async()=>{
     const h=await setup(lang);for(const id of ['exec-result','exec-result-section','cancel-exec-btn','nohup-actions','toast'])h.el(id);
     h.run("recordConfigurationList('commands',{active_version:'shown'},[]);selectedHostId='test';sshCommands={test:[{id:'id',name:'name',command:'echo test',nohup:true}]};window._cmdHostsList=[{id:'test',username:'user',host:'fixture',port:22}];window.calls=0;api.call=async()=>{window.calls++;throw new ApiOperationError({},'ssh.services.start',{kind:'timeout',uncertain:true});};");
-    await h.run('executeCommand(0)');assert.equal(h.ctx.calls,1);assert.match(h.el('exec-result').textContent,/未确认|Could not confirm whether service “name” started/);await h.advance(10000);assert.equal(h.ctx.calls,1);
+    await h.run('executeCommand(0)');assert.equal(h.ctx.calls,1);assert.match(h.el('exec-result').textContent,/无法确认|未确认|Could not confirm whether service “name” started/);await h.advance(10000);assert.equal(h.ctx.calls,1);
     h.run("api.call=async()=>{window.calls++;return {code:5,error:'timeout'};};");await h.run('executeCommand(0)');assert.equal(h.ctx.calls,2);assert(!h.el('toast').classList.contains('toast-success'));
  });
  test(`${lang}: terminal restoration waits for acknowledgement; timeout/failure stay distinct`,async()=>{
@@ -185,8 +185,8 @@ for(const lang of ['zh-CN','en-US']) {
  test(`${lang}: websocket label matches color across language changes and power warnings persist`,async()=>{
     const h=await setup(lang);h.ctx.renderWsStatus(true);assert(h.el('ws-status').classList.contains('connected'));
     h.ctx.renderWsStatus(false);assert.equal(h.el('ws-status').title,h.ctx.t('network.disconnected'));
-    h.ctx.handlePowerEvent({state:'LOW_VOLTAGE',voltage:12.3,countdown:60});assert(!h.el('power-notice').hidden);
-    await h.advance(10000);assert(!h.el('power-notice').hidden);assert(h.el('power-notice').textContent.includes('12.30'));
+    h.ctx.handlePowerEvent({state:'LOW_VOLTAGE',voltage:12.3,countdown:60});assert(!h.run("toastItems.find(x=>x.customId==='power').el").hidden);
+    await h.advance(10000);assert(!h.run("toastItems.find(x=>x.customId==='power').el").hidden);assert(h.run("toastItems.find(x=>x.customId==='power').el").textContent.includes('12.30'));
  });
 }
 for(const lang of ['zh-CN','en-US']) {

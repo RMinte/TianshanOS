@@ -10,6 +10,7 @@
  * 大缓冲区优先分配到 PSRAM
  */
 
+#include "ts_sd_usage.h"
 #include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_sftp.h"
@@ -662,6 +663,8 @@ esp_err_t ts_sftp_get(ts_sftp_session_t sftp, const char *remote_path,
                        const char *local_path, ts_sftp_progress_cb_t progress_cb,
                        void *user_data)
 {
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(local_path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !remote_path || !local_path) {
         return ESP_ERR_INVALID_ARG;
@@ -746,6 +749,8 @@ esp_err_t ts_sftp_put(ts_sftp_session_t sftp, const char *local_path,
                        const char *remote_path, ts_sftp_progress_cb_t progress_cb,
                        void *user_data)
 {
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(local_path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!sftp || !local_path || !remote_path) {
         return ESP_ERR_INVALID_ARG;

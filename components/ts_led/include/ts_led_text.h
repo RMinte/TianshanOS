@@ -102,6 +102,7 @@ typedef struct {
     uint8_t scroll_speed;        /**< Scroll speed 1-100 (pixels per 100ms) */
     bool invert_on_overlap;      /**< Invert text where it overlaps content */
     bool loop_scroll;            /**< Loop scrolling when text goes off screen */
+    const char *font_path;       /**< When font is NULL the overlay owns this file until stop. */
 } ts_text_overlay_config_t;
 
 /** Default overlay config */
@@ -238,6 +239,8 @@ esp_err_t ts_led_text_overlay_stop(const char *device_name);
 
 /** Detach this font from its actual overlays after current glyph readers finish. */
 void ts_led_text_overlay_release_font(ts_font_t *font);
+bool ts_led_text_overlay_font_info(const char *device_name, uint8_t *width, uint8_t *height,
+                                   uint32_t *hits, uint32_t *misses);
 
 /**
  * @brief Update overlay text (for dynamic content)
@@ -257,6 +260,7 @@ esp_err_t ts_led_text_overlay_update(const char *device_name, const char *text);
  * @return true if overlay is running
  */
 bool ts_led_text_overlay_is_active(const char *device_name);
+bool ts_led_text_uses_sd(void);
 
 /**
  * @brief Set overlay scroll position manually

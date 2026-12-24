@@ -31,6 +31,7 @@ extern "C" {
 /*===========================================================================*/
 
 /** Font file magic identifier */
+#define TS_FONT_DEFAULT_NAME "pixel9x9"
 #define TS_FONT_MAGIC           "TFNT"
 
 /** Maximum font dimensions */
@@ -80,6 +81,7 @@ typedef struct {
  * @brief Font handle structure
  */
 typedef struct ts_font {
+    bool sd_in_use;
     FILE *fp;                       /**< File handle */
     ts_font_header_t header;        /**< Font header */
     char path[TS_FONT_PATH_MAX];    /**< File path */

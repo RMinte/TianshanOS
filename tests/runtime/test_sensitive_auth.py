@@ -342,6 +342,17 @@ static esp_err_t ts_ota_get_running_partition_info(ts_ota_partition_info_t *info
 static esp_err_t ts_ota_get_next_partition_info(ts_ota_partition_info_t *info) {
  ++ota_next_reads;ts_ota_get_running_partition_info(info);strcpy(info->label,"ota_0");info->address=0x20000;return ESP_OK;
 }
+static esp_err_t ts_ota_get_boot_partition_info(ts_ota_partition_info_t *info){return ts_ota_get_running_partition_info(info);}
+typedef struct {size_t size;} esp_partition_t;
+enum {ESP_PARTITION_TYPE_DATA=1,ESP_PARTITION_SUBTYPE_DATA_SPIFFS=130};
+static const esp_partition_t *esp_partition_find_first(int type,int subtype,const char *label){
+    static const esp_partition_t www={3145728};
+    return type==1 && subtype==130 && !strcmp(label,"www")?&www:NULL;
+}
+static bool ts_storage_sd_try_lock(void){return true;}
+static bool ts_storage_sd_mounted(void){return false;}
+static void ts_storage_sd_unlock(void){}
+static const char *ts_ota_recovery_notice(void){return NULL;}
 static bool ts_ota_can_rollback(void) {++ota_rollback_reads;return true;}
 '''
 code += extract('ts_security_check_permission', Path('components/ts_security/src/ts_security.c').read_text())

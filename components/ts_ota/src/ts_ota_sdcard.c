@@ -3,6 +3,7 @@
  * @brief TianShanOS OTA SD Card Implementation
  */
 
+#include "ts_sd_usage.h"
 #include <string.h>
 #include <sys/stat.h>
 #include <dirent.h>
@@ -44,6 +45,9 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
         return ESP_ERR_INVALID_STATE;
     }
 
+    /* Acquire before stat and transfer ownership to the worker on success. */
+    TS_SD_GUARD(held);
+    if (!ts_sd_use_begin(config->url, &held)) return ESP_ERR_INVALID_STATE;
     // Check if file exists
     struct stat st;
     if (stat(config->url, &st) != 0) {
@@ -76,7 +80,7 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
         sdcard_ota_task,
         "ota_sdcard",
         CONFIG_TS_OTA_TASK_STACK_SIZE,
-        NULL,
+        (void *)(uintptr_t)held,
         CONFIG_TS_OTA_TASK_PRIORITY,
         &s_ota_task_handle
     );
@@ -90,6 +94,7 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
         return ESP_ERR_NO_MEM;
     }
 
+    held = false;
     return ESP_OK;
 }
 
@@ -122,6 +127,8 @@ esp_err_t ts_ota_flash_file_sync(const char *filepath,
         return ESP_ERR_INVALID_STATE;
     }
 
+    TS_SD_GUARD(held);
+    if (!ts_sd_use_begin(filepath, &held)) return ESP_ERR_INVALID_STATE;
     struct stat st;
     if (stat(filepath, &st) != 0) {
         ESP_LOGE(TAG, "Firmware file not found: %s", filepath);
@@ -564,13 +571,15 @@ cleanup:
         s_ota_config.progress_cb(&progress, s_ota_config.user_data);
     }
 
-    s_ota_running = false;
     s_ota_task_handle = NULL;
     if (s_ota_url) {
         free(s_ota_url);
         s_ota_url = NULL;
         s_ota_config.url = NULL;
     }
+    bool held = arg != NULL;
+    ts_sd_use_end(&held);
+    s_ota_running = false;
     vTaskDelete(NULL);
 }
 
@@ -588,6 +597,8 @@ esp_err_t ts_ota_list_sdcard_firmwares(const char *dir_path,
 
     *count = 0;
 
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(dir_path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     DIR *dir = opendir(dir_path);
     if (!dir) {
         ESP_LOGE(TAG, "Failed to open directory: %s", dir_path);

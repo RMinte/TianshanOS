@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "ts_log.h"
+#include "ts_sd_usage.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -106,6 +107,7 @@ typedef struct {
     ts_log_callback_node_t *callbacks;
     ts_log_ring_buffer_t buffer;
     char file_path[128];
+    bool sd_in_use;
     FILE *log_file;
     size_t file_size;
     int file_index;
@@ -297,8 +299,10 @@ esp_err_t ts_log_deinit(void)
     FILE *file = s_log_ctx.log_file;
     s_log_ctx.log_file = NULL;
     xSemaphoreGive(s_log_ctx.mutex);
-    if (file)
+    if (file) {
         fclose(file);
+        ts_sd_use_end(&s_log_ctx.sd_in_use);
+    }
     xSemaphoreGive(s_log_io_mutex);
     free(entries);
     while (tags) {
@@ -580,6 +584,7 @@ esp_err_t ts_log_set_file_path(const char *path)
     // 关闭当前文件
     if (s_log_ctx.log_file != NULL) {
         fclose(s_log_ctx.log_file);
+        ts_sd_use_end(&s_log_ctx.sd_in_use);
         s_log_ctx.log_file = NULL;
     }
 
@@ -589,6 +594,22 @@ esp_err_t ts_log_set_file_path(const char *path)
 
     xSemaphoreGive(s_log_io_mutex);
     return ESP_OK;
+}
+
+esp_err_t ts_log_close_sd_file(void)
+{
+    if (!s_log_io_mutex) return ESP_OK;
+    if (xSemaphoreTake(s_log_io_mutex, 0) != pdTRUE) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = ESP_OK;
+    if (s_log_ctx.sd_in_use && s_log_ctx.log_file) {
+        /* fclose flushes buffered data. Leave output enabled so the next
+         * message after an explicit mount reopens the log normally. */
+        if (fclose(s_log_ctx.log_file)) ret = ESP_FAIL;
+        s_log_ctx.log_file = NULL;
+        ts_sd_use_end(&s_log_ctx.sd_in_use);
+    }
+    xSemaphoreGive(s_log_io_mutex);
+    return ret;
 }
 
 esp_err_t ts_log_flush(void)
@@ -815,8 +836,10 @@ static void log_output_file(const ts_log_entry_t *entry)
         snprintf(filepath, sizeof(filepath), "%s/tianshan_%d.log",
                  s_log_ctx.file_path, s_log_ctx.file_index);
         
+        if (!ts_sd_use_begin(filepath, &s_log_ctx.sd_in_use)) return;
         s_log_ctx.log_file = fopen(filepath, "a");
         if (s_log_ctx.log_file == NULL) {
+            ts_sd_use_end(&s_log_ctx.sd_in_use);
             // 无法打开文件，禁用文件输出
             s_log_ctx.output_mask &= ~TS_LOG_OUTPUT_FILE;
             return;
@@ -925,6 +948,7 @@ static void rotate_log_file(void)
 {
     if (s_log_ctx.log_file != NULL) {
         fclose(s_log_ctx.log_file);
+        ts_sd_use_end(&s_log_ctx.sd_in_use);
         s_log_ctx.log_file = NULL;
     }
 

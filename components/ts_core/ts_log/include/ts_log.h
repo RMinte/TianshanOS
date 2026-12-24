@@ -304,6 +304,9 @@ esp_err_t ts_log_set_file_path(const char *path);
  */
 esp_err_t ts_log_flush(void);
 
+/* Called under SD maintenance. Never waits for an in-progress log write. */
+esp_err_t ts_log_close_sd_file(void);
+
 /* ============================================================================
  * 日志缓冲区操作
  * ========================================================================== */

@@ -243,10 +243,10 @@ test('locking clears power warnings once and repeated prompts keep the language 
     await page.goto(fixture.origin+'/?state=populated&role=root&lang=en-US#/');
     await page.waitForFunction(() => router.startupStarted);
     await page.evaluate(() => handlePowerEvent({state:'LOW_VOLTAGE',voltage:12.3,countdown:60}));
-    assert(await page.locator('#power-notice').isVisible());
+    assert(await page.locator('.toast-stack .toast[data-power]').isVisible());
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('authExpired')));
     await expectLock(page,true);
-    assert.equal(await page.locator('#power-notice').count(),0);
+    assert.equal(await page.locator('.toast-stack .toast[data-power]').count(),0);
     await page.locator('.auth-tools .lang-btn').click();
     const notices = await page.evaluate(() => {
         const owner = router.navigation, focused = document.activeElement;
@@ -259,7 +259,7 @@ test('locking clears power warnings once and repeated prompts keep the language 
     assert.deepEqual(notices,[[true,true,true],[false,true,true],[true,true,true]]);
     await page.locator('#lang-menu button').first().click();
     await page.waitForFunction(() => getLanguage() === 'zh-CN');
-    assert.equal(await page.locator('#power-notice').count(),0);
+    assert.equal(await page.locator('.toast-stack .toast[data-power]').count(),0);
 });
 
 test('canvas is released without another frame and a new login cancels the previous fade', async t => {

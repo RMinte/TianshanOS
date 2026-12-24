@@ -94,8 +94,17 @@ static void mode_cases(void)
     fail_install=false;assert(apply_preview(TS_AUTO_RESTORE_INTERNAL,preview,&error)==ESP_OK);cJSON_Delete(preview);
     mode_assert_name("Edited without a card");assert(status().backup_matches);
     assert(ts_auto_config_enable(false,NULL,&error)==ESP_OK);
-    unsigned checked=sd_probes;sd_mounted=false;++sd_generation; /* An explicit unmount leaves the physical card inserted. */
+    unsigned checked=sd_probes;
+    assert(ts_auto_config_eject_sd(false)==ESP_ERR_NOT_ALLOWED && sd_mounted);
+    maintenance_locked=true;
+    assert(ts_auto_config_eject_sd(true)==ESP_ERR_NOT_ALLOWED && sd_mounted);
+    maintenance_locked=false;
+    assert(ts_auto_config_eject_sd(true)==ESP_OK && !sd_mounted && status().source==TS_AUTO_CONFIG_INTERNAL);
     assert(ts_auto_config_storage_changed(&error)==ESP_OK&&sd_probes==checked&&status().source==TS_AUTO_CONFIG_INTERNAL&&status().paused);
+    sd_mounted=true;++sd_generation; /* Explicit remount. */
+    assert(ts_auto_config_refresh(&error)==ESP_OK&&status().awaiting_sd_choice);
+    assert(ts_auto_config_eject_sd(false)==ESP_OK && !sd_mounted);
+    sd_mounted=true;++sd_generation;
     assert(ts_auto_config_refresh(&error)==ESP_OK&&status().awaiting_sd_choice);
     assert(ts_auto_config_preview(TS_AUTO_USE_SD,&preview,&error)==ESP_OK&&cJSON_IsTrue(cJSON_GetObjectItem(preview,"will_remain_paused")));
     assert(apply_preview(TS_AUTO_USE_SD,preview,&error)==ESP_OK&&status().paused);cJSON_Delete(preview);

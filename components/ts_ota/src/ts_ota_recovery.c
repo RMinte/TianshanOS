@@ -30,6 +30,8 @@
  */
 
 #include <stdio.h>
+#include "ts_sd_usage.h"
+#include <errno.h>
 #include <string.h>
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -76,14 +78,12 @@ typedef struct {
 static esp_err_t read_manifest(recovery_manifest_t *manifest)
 {
     FILE *f = fopen(RECOVERY_MANIFEST, "r");
-    if (!f) {
-        return ESP_ERR_NOT_FOUND;
+    if (!f) return errno == ENOENT ? ESP_ERR_NOT_FOUND : ESP_FAIL;
+    long size = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
+    if (size < 0 || fseek(f, 0, SEEK_SET)) {
+        fclose(f);
+        return ESP_FAIL;
     }
-
-    // 获取文件大小
-    fseek(f, 0, SEEK_END);
-    long size = ftell(f);
-    fseek(f, 0, SEEK_SET);
 
     if (size > 4096 || size <= 0) {
         fclose(f);
@@ -99,6 +99,10 @@ static esp_err_t read_manifest(recovery_manifest_t *manifest)
 
     size_t read = fread(buffer, 1, size, f);
     fclose(f);
+    if (read != (size_t)size) {
+        free(buffer);
+        return ESP_FAIL;
+    }
     buffer[read] = '\0';
 
     // 解析 JSON
@@ -184,7 +188,7 @@ static bool need_recovery(const recovery_manifest_t *manifest)
 /**
  * @brief 执行固件恢复
  */
-static esp_err_t do_firmware_recovery(const char *firmware_path)
+static esp_err_t do_firmware_recovery(const char *firmware_path, char *version, size_t capacity)
 {
     esp_err_t ret;
     FILE *f = NULL;
@@ -231,6 +235,7 @@ static esp_err_t do_firmware_recovery(const char *firmware_path)
         goto cleanup;
     }
 
+    snprintf(version, capacity, "%.*s", (int)sizeof(app_desc->version), app_desc->version);
     ESP_LOGI(TAG, "Recovery firmware: %s v%s", app_desc->project_name, app_desc->version);
 
     // 获取 OTA 分区
@@ -424,8 +429,40 @@ static void cleanup_recovery_files(const recovery_manifest_t *manifest)
  *   - ESP_ERR_NOT_FOUND: 未找到 recovery 目录
  *   - 其他错误码: 恢复失败
  */
+const char *ts_ota_recovery_notice(void)
+{
+    recovery_manifest_t m;
+    struct stat st;
+    esp_err_t ret = read_manifest(&m);
+    if (ret == ESP_FAIL || ret == ESP_ERR_NO_MEM) return "unknown";
+    if (ret != ESP_OK) {
+        if (stat(RECOVERY_FIRMWARE, &st)) return errno == ENOENT ? NULL : "unknown";
+        if (stat(RECOVERY_WWW, &st)) return errno == ENOENT ? "incomplete" : "unknown";
+        return "armed_or_bare";
+    }
+    if (!m.armed) return "disarmed_ota_cache";
+    if (!need_recovery(&m)) return NULL;
+    char path[128];
+    snprintf(path, sizeof(path), RECOVERY_DIR "/%s", m.firmware);
+    if (stat(path, &st)) return errno == ENOENT ? "incomplete" : "unknown";
+    snprintf(path, sizeof(path), RECOVERY_DIR "/%s", m.www);
+    if (m.www[0] && stat(path, &st)) return errno == ENOENT ? "incomplete" : "unknown";
+    return "armed_or_bare";
+}
+
+/* Write only facts known before the reboot. Never report a successful boot here. */
+static void recovery_result(const char *version, const char *message)
+{
+    FILE *f = fopen(RECOVERY_DIR "/RESULT.txt", "w");
+    if (!f) return;
+    int n = fprintf(f, "RM-01 | %s\r\n%s\r\n", *version ? version : "?", message);
+    if (fclose(f) || n < 0) ESP_LOGW(TAG, "Could not save recovery result");
+}
+
 esp_err_t ts_ota_check_recovery(void)
 {
+    TS_SD_GUARD(held);
+    if (!ts_sd_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     struct stat st;
     recovery_manifest_t manifest;
     esp_err_t ret;
@@ -442,6 +479,7 @@ esp_err_t ts_ota_check_recovery(void)
 
     // 读取 manifest
     ret = read_manifest(&manifest);
+    if (ret == ESP_FAIL || ret == ESP_ERR_NO_MEM) return ret;
     if (ret != ESP_OK) {
         // 没有 manifest，检查是否有固件文件（向后兼容）
         if (stat(RECOVERY_FIRMWARE, &st) == 0) {
@@ -483,6 +521,7 @@ esp_err_t ts_ota_check_recovery(void)
 
     // 检查固件文件
     if (stat(firmware_path, &st) != 0) {
+        recovery_result(manifest.version, "未找到主固件，请重新复制配套文件。\r\nFirmware missing. Copy both files again.");
         ESP_LOGE(TAG, "Firmware file not found: %s", firmware_path);
         return ESP_ERR_NOT_FOUND;
     }
@@ -492,14 +531,17 @@ esp_err_t ts_ota_check_recovery(void)
      * leave the device with a new app but no usable /www UI.
      */
     if (manifest.www[0] && stat(www_path, &st) != 0) {
+        recovery_result(manifest.version, "缺少网页文件，尚未写入固件。请补齐 www.bin。\r\nNo firmware written. Add the matching www.bin.");
         ESP_LOGE(TAG, "WebUI file required for recovery but not found: %s", www_path);
         ESP_LOGE(TAG, "Copy www.bin next to TianShanOS.bin or set manifest www to an empty string for app-only recovery");
         return ESP_ERR_NOT_FOUND;
     }
 
     // 执行固件恢复
-    ret = do_firmware_recovery(firmware_path);
+    recovery_result(manifest.version, "已开始恢复，尚未确认完成。\r\nRecovery started. Completion has not been confirmed.");
+    ret = do_firmware_recovery(firmware_path, manifest.version, sizeof(manifest.version));
     if (ret != ESP_OK) {
+        recovery_result(manifest.version, "主固件恢复失败。请检查卡及固件版本。\r\nFirmware recovery failed. Check the card and image version.");
         ESP_LOGE(TAG, "❌ Firmware recovery failed: %s", esp_err_to_name(ret));
         return ret;
     }
@@ -509,6 +551,7 @@ esp_err_t ts_ota_check_recovery(void)
     if (manifest.www[0]) {
         ret = do_www_recovery(www_path);
         if (ret != ESP_OK) {
+            recovery_result(manifest.version, "主固件已写入，网页恢复失败。请重新准备配套文件。\r\nFirmware written. WebUI recovery failed. Copy a matching pair and retry.");
             ESP_LOGE(TAG, "❌ WebUI recovery failed: %s", esp_err_to_name(ret));
             return ret;
         }
@@ -520,6 +563,10 @@ esp_err_t ts_ota_check_recovery(void)
         ESP_LOGI(TAG, "Cleaning up recovery files...");
         cleanup_recovery_files(&manifest);
     }
+
+    recovery_result(manifest.version, www_done ?
+        "主固件和网页已写入。重启后请核对版本。\r\nFirmware and WebUI written. Check the version after restart." :
+        "已写入主固件，未更新网页。重启后请核对版本。\r\nFirmware written. WebUI unchanged. Check the version after restart.");
 
     // 重启
     ESP_LOGW(TAG, "===========================================");

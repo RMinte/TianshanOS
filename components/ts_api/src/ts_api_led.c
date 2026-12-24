@@ -1126,15 +1126,11 @@ static esp_err_t api_led_qrcode(const cJSON *params, ts_api_result_t *result)
 /*                          Text API                                          */
 /*===========================================================================*/
 
-/* 静态存储当前字体 */
-static ts_font_t *s_api_current_font = NULL;
-static char s_api_font_name[32] = {0};
-
 /**
  * @brief led.text - Display text on matrix
  * @param device: device name (must be "matrix")
  * @param text: text to display
- * @param font: font name (default: "cjk")
+ * @param font: font name (default: "pixel9x9")
  * @param color: text color
  * @param align: alignment (left/center/right)
  * @param scroll: scroll direction (none/left/right/up/down)
@@ -1172,33 +1168,21 @@ static esp_err_t api_led_text(const cJSON *params, ts_api_result_t *result)
     }
     
     // 字体
-    const char *font_name = "cjk";
+    const char *font_name = TS_FONT_DEFAULT_NAME;
     if (font_param && cJSON_IsString(font_param)) {
-        // "default" 使用默认字体 cjk
+        // "default" 使用默认字体 pixel9x9
         if (strcmp(font_param->valuestring, "default") != 0) {
             font_name = font_param->valuestring;
         }
     }
     
-    // 加载字体
-    if (!s_api_current_font || strcmp(s_api_font_name, font_name) != 0) {
-        if (s_api_current_font) {
-            ts_font_unload(s_api_current_font);
-            s_api_current_font = NULL;
-        }
-        
-        char font_path[64];
-        snprintf(font_path, sizeof(font_path), "/sdcard/fonts/%s.fnt", font_name);
-        
-        ts_font_config_t font_cfg = TS_FONT_DEFAULT_CONFIG();
-        s_api_current_font = ts_font_load(font_path, &font_cfg);
-        if (!s_api_current_font) {
-            ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Font not found");
-            return ESP_ERR_NOT_FOUND;
-        }
-        strncpy(s_api_font_name, font_name, sizeof(s_api_font_name) - 1);
+    char font_path[64];
+    int n = snprintf(font_path, sizeof(font_path), "/sdcard/fonts/%s.fnt", font_name);
+    if (n < 0 || n >= sizeof(font_path)) {
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid font name");
+        return ESP_ERR_INVALID_ARG;
     }
-    
+
     // 颜色
     ts_led_rgb_t color = TS_LED_WHITE;
     parse_color_param(params, "color", &color);
@@ -1222,7 +1206,7 @@ static esp_err_t api_led_text(const cJSON *params, ts_api_result_t *result)
     // 配置覆盖层
     ts_text_overlay_config_t overlay_cfg = TS_TEXT_OVERLAY_DEFAULT_CONFIG();
     overlay_cfg.text = text_param->valuestring;
-    overlay_cfg.font = s_api_current_font;
+    overlay_cfg.font_path = font_path;
     overlay_cfg.color = color;
     overlay_cfg.align = align;
     overlay_cfg.scroll = scroll;
@@ -1247,7 +1231,9 @@ static esp_err_t api_led_text(const cJSON *params, ts_api_result_t *result)
     
     esp_err_t ret = ts_led_text_overlay_start(device_name, &overlay_cfg);
     if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to display text");
+        if (ret == ESP_ERR_NOT_FOUND)
+            ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Font not found");
+        else ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to display text");
         return ret;
     }
     

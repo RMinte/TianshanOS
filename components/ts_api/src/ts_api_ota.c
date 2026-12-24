@@ -13,9 +13,11 @@
 #include "ts_http_url.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_partition.h"
 #include "cJSON.h"
 #include "ts_api.h"
 #include "ts_ota.h"
+#include "ts_storage.h"
 #include "ts_security.h"
 #include "nvs_flash.h"
 #include "nvs.h"
@@ -361,15 +363,30 @@ static esp_err_t api_ota_partitions(const cJSON *params, ts_api_result_t *result
         ts_api_result_error(result, TS_API_ERR_INTERNAL, "Partition information unavailable");
         return ret;
     }
+    ts_ota_partition_info_t boot = {0};
+    bool has_boot = ts_ota_get_boot_partition_info(&boot) == ESP_OK;
     cJSON *json = cJSON_CreateObject();
     bool complete = json && ota_partition_json(json, "running", &running) &&
         ota_partition_json(json, "next", &next) &&
+        (!has_boot || ota_partition_json(json, "boot", &boot)) &&
+        cJSON_AddBoolToObject(json, "direct_upload", true) &&
         cJSON_AddBoolToObject(json, "can_rollback", ts_ota_can_rollback());
     if (!complete) {
         cJSON_Delete(json);
         ts_api_result_error(result, TS_API_ERR_NO_MEM, "Out of memory");
         return ESP_ERR_NO_MEM;
     }
+    const esp_partition_t *www = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "www");
+    cJSON_AddNumberToObject(json, "www_capacity", www ? www->size : 0);
+    bool locked = ts_storage_sd_try_lock();
+    bool mounted = ts_storage_sd_mounted();
+    cJSON_AddBoolToObject(json, "sd_mounted", mounted);
+    const char *notice = locked && mounted ? ts_ota_recovery_notice() : NULL;
+    if (!locked || (notice && !strcmp(notice, "unknown")))
+        cJSON_AddNullToObject(json, "recovery_pending");
+    else cJSON_AddBoolToObject(json, "recovery_pending", notice && !strcmp(notice, "armed_or_bare"));
+    if (!locked) cJSON_AddBoolToObject(json, "sd_busy", true);
+    else ts_storage_sd_unlock();
     ts_api_result_ok(result, json);
     return ESP_OK;
 }

@@ -840,12 +840,13 @@ window.addEventListener('authChanged', () => {
         ws?.disconnect();
         window.destroyWebTerminal?.();
         lastPowerEvent = null;
-        document.getElementById('power-notice')?.remove();
+        clearAllToasts();
     } else if (ws && !ws.shouldReconnect && router.canNavigate()) {
         ws.connect();
     }
     restoringSession = null;
     activationSession = null;
+    keyGenerationUnconfirmed = false;
     deviceLicense = null;
     document.getElementById('act-banner-wrap').hidden = true;
     document.getElementById('act-modal').close();
@@ -1180,9 +1181,11 @@ const loginScreen = (() => {
 
     window.addEventListener('languageChanged', translate);
     toggle.addEventListener('click', () => {
+        const {selectionStart, selectionEnd} = password;
         password.type = password.type === 'password' ? 'text' : 'password';
         translate();
         password.focus();
+        password.setSelectionRange(selectionStart, selectionEnd);
     });
     user.addEventListener('keydown', event => {
         if (event.key === 'Enter' && !event.isComposing && user.value.trim() && !password.value) {
@@ -1480,33 +1483,34 @@ function handleEvent(msg) {
 // 处理电压保护事件
 let lastPowerEvent = null;
 function renderPowerNotice(msg) {
-    let notice = document.getElementById('power-notice');
-    if (!notice) {
-        notice = document.createElement('div'); notice.id = 'power-notice';
-        notice.setAttribute('role', 'alert');
-        notice.className = 'm-float power-notice';
-        document.body.appendChild(notice);
+    const stage = { LOW_VOLTAGE:'lowVoltage', SHUTDOWN:'shutdownStarted',
+        PROTECTED:'protected', RECOVERY:'recovering', NORMAL:'restored' }[msg.state];
+    const item = toastItems.find(x => x.customId === 'power');
+    const restored = msg.state === 'NORMAL';
+    if (!stage || (restored && !item)) return;
+    const voltage = Number.isFinite(msg.voltage) ? msg.voltage.toFixed(2) : '—';
+    const text = t('powerNotice.' + stage, {voltage, countdown: msg.countdown ?? '—'});
+    const type = restored ? 'success' : msg.state === 'LOW_VOLTAGE' ? 'warning' : 'error';
+    if (item?.text === text && item.stage === stage) return;
+    const el = item?.el || document.createElement('div');
+    el.className = 'toast toast-' + type + (item ? ' show' : '');
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', item?.stage === stage ? 'off' : 'polite');
+    el.textContent = text;
+    el.dataset.power = stage;
+    const current = item || {el, customId:'power'};
+    Object.assign(current, {stage, text, type, priority: restored ? 0 : 3, pinned:!restored, duration:restored ? 4000 : 0});
+    if (!item) pushToastItem(current, 0);
+    else {
+        layoutToastStack();
+        armToastItem(current, current.duration);
     }
-    const key = msg.state === 'PROTECTED' ? 'toast.voltageProtectionTriggered' : msg.state === 'RECOVERY' ? 'toast.voltageRecovering' : 'toast.lowVoltageWarning';
-    notice.textContent = t(key, {voltage: msg.voltage?.toFixed(2) || '?', countdown: msg.countdown || 0});
-    notice.hidden = !['LOW_VOLTAGE', 'SHUTDOWN', 'PROTECTED', 'RECOVERY'].includes(msg.state);
 }
 
 function handlePowerEvent(msg) {
-    lastPowerEvent = msg;
+    if (msg.state === 'NORMAL' && !lastPowerEvent) return;
+    lastPowerEvent = msg.state === 'NORMAL' ? null : msg;
     renderPowerNotice(msg);
-    const state = msg.state;
-    const voltage = msg.voltage?.toFixed(2) || '?';
-    const countdown = msg.countdown || 0;
-
-    // 显示警告
-    if (state === 'LOW_VOLTAGE' || state === 'SHUTDOWN') {
-        showToast(typeof t === 'function' ? t('toast.lowVoltageWarning', { voltage, countdown }) : `低电压警告: ${voltage}V (${countdown}s)`, 'warning', 5000);
-    } else if (state === 'PROTECTED') {
-        showToast(typeof t === 'function' ? t('toast.voltageProtectionTriggered') : '电压保护已触发', 'error', 10000);
-    } else if (state === 'RECOVERY') {
-        showToast(typeof t === 'function' ? t('toast.voltageRecovering', { voltage }) : `电压恢复中: ${voltage}V`, 'info', 3000);
-    }
 }
 
 // =========================================================================
@@ -1596,7 +1600,10 @@ const gridTable = (columns, rows) => `<div class="data-table" style="--cols:${co
 const grp = (rows, style = '') => `<div class="grp"${style ? ` style="${style}"` : ''}>${rows}</div>`;
 const row = (label, ctl, note = '', tip = '') => `<div class="row"><div class="rl"${tip ? ` title="${escapeHtml(tip)}"` : ''}>${label}${note ? `<small>${note}</small>` : ''}</div><div class="rc">${ctl}</div></div>`;
 // 行内输入框：宽度按稿；cls 里 mono 用于标识符/命令/地址；extra 追加属性（type、min、max、value…）
-const inp = (id, w, ph = '', cls = '', extra = '') => `<input class="field${cls ? ' ' + cls : ''}" id="${id}"${ph ? ` placeholder="${ph}" aria-label="${ph}"` : ''} style="width:${w}px"${extra ? ' ' + extra : ''}>`;
+const inp = (id, w, ph = '', cls = '', extra = '') => {
+    const input = `<input class="field${cls ? ' ' + cls : ''}" id="${id}"${ph ? ` placeholder="${ph}" aria-label="${ph}"` : ''} style="width:${w}px"${extra ? ' ' + extra : ''}>`;
+    return extra.includes('type="password"') ? passwordField(input, id, w + 'px') : input;
+};
 const unit = u => `<span class="t-note" style="min-width:22px">${u}</span>`;
 const swc = (id, on = false, extra = '') => `<input type="checkbox" class="switch" role="switch" id="${id}"${on ? ' checked' : ''}${extra ? ' ' + extra : ''}>`;
 
@@ -4227,8 +4234,9 @@ async function setFanMode(id, mode, ttiEnabled = undefined) {
         return;
     }
     if (fanModeBusy(id)) return;
-    if (mode === 'auto' && ttiEnabled && fanAcceptedFans.get(id)?.tti_licensed === false) {
-        router.navigate('/security?focus=license');
+    const tti = mode === 'auto' && ttiEnabled === true;
+    if (tti && fanAcceptedFans.get(id)?.tti_licensed !== true) {
+        await explainTtiLicense(id);
         return;
     }
     try {
@@ -4239,7 +4247,34 @@ async function setFanMode(id, mode, ttiEnabled = undefined) {
             const label = t({ off: 'common.disabled', manual: 'common.manual', auto: 'fanPage.modeSmart', curve: 'fan.curve' }[mode]);
             showToast(t('fan.modeSwitch', { id, mode: label }), 'success');
         }
-    } catch (e) { reportFanModeFailure(e); }
+    } catch (e) {
+        if (tti && (e.rawMessage || e.message) === 'tti_license_required') await explainTtiLicense(id);
+        else reportFanModeFailure(e);
+    }
+}
+
+async function explainTtiLicense(id) {
+    const current = capturePageValidity();
+    const trigger = document.activeElement;
+    let status;
+    try {
+        const info = await licenseRequest('status');
+        status = info.identity?.status;
+    } catch (_) { /* A read error is not proof of a missing license. */ }
+    if (!current()) return;
+    const known = fanAcceptedFans.get(id)?.tti_licensed === false;
+    const message = !known || !['registered','unregistered'].includes(status) ? 'ttiStatusFailed' :
+        status === 'registered' ? 'ttiUnlicensed' : 'ttiDeviceInactive';
+    const retry = message === 'ttiStatusFailed';
+    const proceed = await confirmAction(t('fanPage.' + message + 'Body'), {
+        title: t('fanPage.' + message + 'Title'),
+        primary: t(retry ? 'fanPage.ttiStatusRecheck' : 'fanPage.ttiUnlicensedGo'),
+        trapFocus: true
+    });
+    if (!current()) return;
+    if (!proceed) trigger?.focus({preventScroll:true});
+    else if (retry) await refreshFans();
+    else router.navigate('/security?focus=license');
 }
 
 async function writeFanMode(id, mode, ttiEnabled = undefined) {
@@ -10384,12 +10419,774 @@ const spiffsState = {
     loading: false
 };
 
+const sdInitUI = (() => {
+    const PHASES = ['prepare', 'format', 'mount', 'fill', 'verify'];
+
+    const uiState = {
+        inspect: null,
+        inspectLoading: false,
+        inspectUnsupported: false,
+        pollTimer: null,
+        formatView: 'confirm', // 'confirm' | 'running' | 'result' | 'disconnected'
+        fillBusy: false,
+        fillResult: null,
+        lastError: null
+    };
+
+    const st = (key, vars) => t('sdCard.' + key, vars);
+    function fmtCapacity(bytes) {
+        if (!Number.isFinite(bytes) || bytes < 0) return '—';
+        if (bytes >= 1e9) return (bytes / 1e9).toFixed(1) + ' GB';
+        if (bytes >= 1e6) return (bytes / 1e6).toFixed(1) + ' MB';
+        if (bytes >= 1e3) return (bytes / 1e3).toFixed(1) + ' KB';
+        return bytes + ' B';
+    }
+
+    function stopPolling() {
+        if (uiState.pollTimer) {
+            clearTimeout(uiState.pollTimer);
+            uiState.pollTimer = null;
+        }
+    }
+
+    function isEndpointNotFoundError(err) {
+        if (!err) return false;
+        return err.httpStatus === 404 || (err.code === 2 && /not found/i.test(err.rawMessage || err.message || ''));
+    }
+
+
+    function dispose() {
+        stopPolling();
+        uiState.inspect = null;
+        uiState.fillBusy = false;
+        uiState.inspectLoading = false;
+        document.querySelectorAll('.sd-dialog').forEach(closeCardDialog);
+    }
+    function legacy() {
+        uiState.inspectUnsupported = true;
+        dispose();
+        applySdMountState(sdMountState.mounted, {force:true});
+        renderFilesSidebar();
+    }
+    async function callInspect(probe = false) {
+        const owner = filesSessionToken;
+        uiState.inspectLoading = true;
+        try {
+            const result = await api.call('storage.sd.inspect', probe ? {probe:1} : null, 'GET');
+            const info = requireApiSuccess(result, 'storage.sd.inspect').data;
+            if (owner !== filesSessionToken) return null;
+            uiState.inspect = info;
+            if (info.operation?.running) return info;
+            if (info.media_state === 'mountable') showToast(st('mountable'), 'info');
+            else if (!['mounted','filesystem_unavailable','no_response','unmounted'].includes(info.media_state))
+                showToast(reason(info.media_state), 'error');
+            return info;
+        } catch (err) {
+            if (owner !== filesSessionToken) return null;
+            if (isEndpointNotFoundError(err)) { legacy(); return null; }
+            throw err;
+        } finally {
+            if (owner === filesSessionToken) uiState.inspectLoading = false;
+        }
+    }
+
+    function reason(code) {
+        return i18n.complete('sdCard.reason_' + code, {}) ? st('reason_' + code) : st('reason_io_error');
+    }
+
+    function positionPopoverFallback(trigger, menu) {
+        if (typeof CSS !== 'undefined' && CSS.supports && CSS.supports('position-area', 'block-end')) return;
+        const r = trigger.getBoundingClientRect();
+        const mw = menu.offsetWidth || 220;
+        const mh = menu.offsetHeight || 130;
+        let left = r.right - mw;
+        if (left < 12) left = Math.max(12, r.left);
+        if (left + mw > window.innerWidth - 12) left = window.innerWidth - mw - 12;
+        let top = r.bottom + 6;
+        if (top + mh > window.innerHeight - 12) top = Math.max(12, r.top - mh - 6);
+        menu.style.left = `${Math.round(left)}px`;
+        menu.style.top = `${Math.round(top)}px`;
+    }
+
+    function buildManageMenuMarkup(mounted) {
+        const info = uiState.inspect;
+        const locked = maintenanceLocked || !!info?.maintenance_locked;
+        const capText = info && info.capacity_bytes ? fmtCapacity(info.capacity_bytes) : null;
+        const metaLine = capText
+            ? `<div class="sd-menu-meta">${escapeHtml(mounted
+                ? st('menuCardMeta', { fs: info.filesystem || 'FAT32', cap: capText })
+                : st('menuCardUnmounted', { cap: capText }))}</div><hr class="sd-menu-sep" aria-hidden="true">`
+            : '';
+
+        const items = [];
+        if (mounted) {
+            items.push(`<button type="button" class="sd-menu-item" data-sd-action="fill"><svg class="i" aria-hidden="true"><use href="#ri-folder-add-line"/></svg><span>${escapeHtml(st('menuFill'))}</span></button>`);
+        } else {
+            items.push(`<button type="button" class="sd-menu-item" data-sd-action="inspect"><svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg><span>${escapeHtml(st('menuInspect'))}</span></button>`);
+        }
+        if (api.isRoot() && (mounted || info?.media_state === 'filesystem_unavailable')) {
+            items.push('<hr class="sd-menu-sep" aria-hidden="true">');
+            const canFormatMenu = !locked && (mounted || info?.actions?.format);
+            items.push(`<button type="button" class="sd-menu-item danger" data-sd-action="format"${canFormatMenu ? '' : ' disabled'} title="${locked ? escapeHtml(st('menuLockedHint')) : ''}"><svg class="i" aria-hidden="true"><use href="#ri-eraser-line"/></svg><span>${escapeHtml(st('menuFormat'))}</span></button>`);
+
+        }
+        return `<div class="sd-menu-list" focusgroup="menu nomemory" role="menu" aria-labelledby="sd-manage-btn">${metaLine}${items.join('')}</div>`;
+    }
+
+    function wireManageMenu(trigger, menu) {
+        if (!trigger || !menu) return;
+        const focusItems = () => Array.from(menu.querySelectorAll('.sd-menu-item:not(:disabled)'));
+
+        trigger.addEventListener('click', () => {
+            if (typeof menu.togglePopover === 'function') {
+                menu.togglePopover({ source: trigger });
+            } else {
+                const open = menu.classList.toggle('fallback-open');
+                menu.style.display = open ? 'block' : 'none';
+                trigger.setAttribute('aria-expanded', String(open));
+                if (open) positionPopoverFallback(trigger, menu);
+            }
+        });
+
+        trigger.addEventListener('keydown', (e) => {
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (typeof menu.showPopover === 'function' && !menu.matches(':popover-open')) {
+                    menu.showPopover({ source: trigger });
+                }
+                const first = focusItems()[0];
+                if (first) first.focus();
+            }
+        });
+
+        menu.addEventListener('toggle', (e) => {
+            const isOpen = e.newState === 'open';
+            trigger.setAttribute('aria-expanded', String(isOpen));
+            if (isOpen) {
+                positionPopoverFallback(trigger, menu);
+                const first = focusItems()[0];
+                if (document.activeElement === trigger && first && trigger.matches(':focus-visible')) {
+                    first.focus();
+                }
+            }
+        });
+
+        menu.addEventListener('keydown', (e) => {
+            const items = focusItems();
+            if (!items.length) return;
+            const idx = items.indexOf(document.activeElement);
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                items[(idx + 1 + items.length) % items.length].focus();
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                items[(idx - 1 + items.length) % items.length].focus();
+            } else if (e.key === 'Home') {
+                e.preventDefault();
+                items[0].focus();
+            } else if (e.key === 'End') {
+                e.preventDefault();
+                items[items.length - 1].focus();
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                if (typeof menu.hidePopover === 'function') menu.hidePopover();
+                trigger.focus();
+            } else if (e.key === 'Tab') {
+                if (typeof menu.hidePopover === 'function') menu.hidePopover();
+            }
+        });
+
+        menu.addEventListener('click', (e) => {
+            const btn = e.target.closest('.sd-menu-item');
+            if (!btn || btn.disabled) return;
+            const action = btn.dataset.sdAction;
+            if (typeof menu.hidePopover === 'function') menu.hidePopover();
+            if (action === 'fill') openFillDialog();
+            else if (action === 'format') openFormatDialog();
+            else if (action === 'inspect') triggerUnmountedInspect();
+        });
+    }
+
+    function enhanceStorageControls() {
+        const host = document.getElementById('storage-controls');
+        if (!host || !api.isAdmin() || uiState.inspectUnsupported) return;
+        const mounted = typeof sdMountState !== 'undefined' ? sdMountState.mounted : null;
+        const busy = typeof sdMountState !== 'undefined' ? !!sdMountState.busy : false;
+        const dis = busy ? ' disabled' : '';
+
+        let primaryBtn = '';
+        if (mounted === true) {
+            primaryBtn = `<button type="button" class="btn sm icon dg" onclick="unmountSdCard()" title="${escapeHtml(t('filePage.unmountSdCard'))}" aria-label="${escapeHtml(t('filePage.unmountSdCard'))}"${dis}><svg class="i" aria-hidden="true"><use href="#ri-eject-line"/></svg></button>`;
+        } else if (mounted === false) {
+            primaryBtn = `<button type="button" class="btn sm icon" onclick="mountSdCard()" title="${escapeHtml(t('filePage.mountSdCard'))}" aria-label="${escapeHtml(t('filePage.mountSdCard'))}"${dis}><svg class="i" aria-hidden="true"><use href="#ri-sd-card-line"/></svg></button>`;
+        } else {
+            primaryBtn = `<button type="button" class="btn sm icon" onclick="refreshFilesPage()" title="${escapeHtml(t('files.retry'))}" aria-label="${escapeHtml(t('files.retry'))}"><svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg></button>`;
+        }
+
+        const moreBtn = `<button type="button" class="btn sm icon" id="sd-manage-btn" aria-haspopup="menu" aria-expanded="false" aria-label="${escapeHtml(st('manageSd'))}" title="${escapeHtml(st('manageSd'))}"${dis}><svg class="i" aria-hidden="true"><use href="#ri-more-line"/></svg></button>`;
+        const popover = `<div id="sd-manage-menu" class="sd-menu-pop" popover="auto">${buildManageMenuMarkup(mounted === true)}</div>`;
+
+        host.innerHTML = `<span class="btn-group sm sd-ctrl-group">${primaryBtn}${moreBtn}</span>${popover}`;
+        wireManageMenu(document.getElementById('sd-manage-btn'), document.getElementById('sd-manage-menu'));
+    }
+
+    function renderEnhancedUnmounted(listContainer) {
+        if (!listContainer) return;
+        const info = uiState.inspect;
+
+        if (uiState.inspectLoading) {
+            listContainer.innerHTML = `
+                <div class="files-empty sd-empty-state">
+                    <div class="files-empty-ico"><span class="spin" aria-hidden="true"></span></div>
+                    <div class="files-empty-title">${escapeHtml(st('checkingCard'))}</div>
+                </div>`;
+            return;
+        }
+
+        if (info && info.media_state === 'filesystem_unavailable') {
+            const cap = fmtCapacity(info.capacity_bytes);
+            const lockedNote = !api.isRoot() ? `<div class="sd-empty-subnote">${escapeHtml(st("reason_permission_denied"))}</div>` : info.maintenance_locked
+                ? `<div class="sec-inline-note warn" style="max-width:440px;margin-top:4px;text-align:left"><svg class="i" aria-hidden="true"><use href="#ri-lock-line"/></svg><span>${escapeHtml(st('formatLockedBanner'))}</span></div>`
+                : '';
+            listContainer.innerHTML = `
+                <div class="files-empty sd-empty-state">
+                    <div class="files-empty-ico warn"><svg class="i" aria-hidden="true"><use href="#ri-sd-card-line"/></svg></div>
+                    <div class="files-empty-title">${escapeHtml(st('blankTitle'))}</div>
+                    <div class="sd-hw-pill">
+                        <span class="sd-hw-chip">${escapeHtml(st('hwCapacity', { cap }))}</span>
+                        <span class="sd-hw-chip">${escapeHtml(st('hwFsUnknown'))}</span>
+                        ${info.card_id ? `<span class="sd-hw-chip mono">${escapeHtml(st('hwId', { id: info.card_id }))}</span>` : ''}
+                    </div>
+                    <div class="files-empty-desc">${escapeHtml(st('blankDesc'))}</div>
+                    ${lockedNote}
+                    <div class="sd-empty-acts">
+                        <button type="button" class="btn primary sm" id="sd-unmounted-format-btn" onclick="sdInitUI.openFormatDialog()"${!info.actions?.format ? ' disabled' : ''}>
+                            <svg class="i" aria-hidden="true"><use href="#ri-eraser-line"/></svg>${escapeHtml(st('blankFormatBtn'))}
+                        </button>
+                        <button type="button" class="btn sm" onclick="sdInitUI.triggerUnmountedInspect()">
+                            <svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg>${escapeHtml(st('recheckBtn'))}
+                        </button>
+                    </div>
+                </div>`;
+            return;
+        }
+
+        if (info && info.media_state === 'no_response') {
+            listContainer.innerHTML = `
+                <div class="files-empty sd-empty-state">
+                    <div class="files-empty-ico bad"><svg class="i" aria-hidden="true"><use href="#ri-error-warning-line"/></svg></div>
+                    <div class="files-empty-title">${escapeHtml(st('noCardTitle'))}</div>
+                    <div class="files-empty-desc">${escapeHtml(st('noCardDesc'))}</div>
+                    <div class="sd-empty-acts">
+                        <button type="button" class="btn sm" onclick="sdInitUI.triggerUnmountedInspect()">
+                            <svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg>${escapeHtml(st('recheckBtn'))}
+                        </button>
+                    </div>
+                </div>`;
+            return;
+        }
+
+        // Default initial unmounted view (hardware not probed yet)
+        listContainer.innerHTML = `
+            <div class="files-empty sd-empty-state">
+                <div class="files-empty-ico"><svg class="i" aria-hidden="true"><use href="#ri-hard-drive-line"/></svg></div>
+                <div class="files-empty-title">${escapeHtml(t('filePage.sdCardNotMounted'))}</div>
+                <div class="files-empty-desc">${escapeHtml(t('filePage.sdUnmountedDesc'))}</div>
+                <div class="sd-empty-acts">
+                    <button type="button" class="btn primary sm" onclick="mountSdCard()">
+                        <svg class="i" aria-hidden="true"><use href="#ri-sd-card-line"/></svg>${escapeHtml(t('filePage.mountSdCard'))}
+                    </button>
+                    <button type="button" class="btn sm" onclick="sdInitUI.triggerUnmountedInspect()">
+                        <svg class="i" aria-hidden="true"><use href="#ri-tools-line"/></svg>${escapeHtml(st('unmountedCheckBtn'))}
+                    </button>
+                </div>
+            </div>`;
+    }
+
+    async function triggerUnmountedInspect() {
+        const listContainer = document.getElementById('file-list');
+        if (uiState.inspectUnsupported) {
+            if (listContainer) renderEnhancedUnmounted(listContainer);
+            return;
+        }
+        uiState.inspect = null;
+        uiState.inspectLoading = true;
+        if (listContainer) renderEnhancedUnmounted(listContainer);
+        try {
+            const data = await callInspect(true);
+            if (!data || uiState.inspectUnsupported) return;
+            if (data.operation?.running) { showToast(st('reason_busy'),'info'); return; }
+            if (data.mounted) {
+                showToast(t('filePage.mountSdSuccess'), 'success');
+                await refreshFilesPage();
+                return;
+            }
+            if (listContainer) renderEnhancedUnmounted(listContainer);
+            enhanceStorageControls();
+        } catch (err) {
+            showToast(err.message || t('common.error'), 'error');
+            if (listContainer) renderEnhancedUnmounted(listContainer);
+        }
+    }
+    function closeCardDialog(dlg) {
+        stopPolling();
+        closeFilesModalLayer(dlg);
+        dlg.remove();
+        relayoutToasts();
+    }
+
+    function cardDialog(id) {
+        const dlg = document.createElement('div');
+        dlg.id = id;
+        dlg.className = 'modal sd-dialog';
+        dlg.setAttribute('role', 'dialog');
+        dlg.setAttribute('aria-modal', 'true');
+        dlg.onkeydown = e => {
+            if (e.key !== 'Escape') return;
+            e.stopPropagation();
+            if (!uiState.fillBusy) closeCardDialog(dlg);
+        };
+        document.body.appendChild(dlg);
+        return dlg;
+    }
+
+    function renderCardSheet(dlg, title, body, foot) {
+        dlg.setAttribute('aria-label', title);
+        dlg.innerHTML = sheet(548, escapeHtml(title), body, foot);
+        openFilesModalLayer(dlg, { initialFocus: '[autofocus],#sd-fmt-cancel' });
+        relayoutToasts();
+    }
+
+    function renderFillDialogContent(dlg) {
+        const info = uiState.inspect;
+        const loading = uiState.inspectLoading || !info;
+        let body = '';
+        let foot = `<button type="button" class="btn lg" id="sd-fill-cancel">${escapeHtml(t('common.cancel'))}</button>`;
+
+        if (loading) {
+            body = `<div class="loading" style="padding:36px 0"><span class="spin"></span><span>${escapeHtml(st('checkingCard'))}</span></div>`;
+        } else if (uiState.fillResult) {
+            const res = uiState.fillResult;
+            const hasConflicts = !!(res.reason || res.conflicts?.length);
+            const items = ['created', 'kept', 'conflicts'].flatMap(status =>
+                (res[status] || []).map(path => ({path, status:status === 'conflicts' ? 'conflict' : status})));
+            body = `
+                <div class="sd-result-head ${hasConflicts ? 'warn' : 'ok'}">
+                    <span class="sd-result-ico"><svg class="i" aria-hidden="true"><use href="#${hasConflicts ? 'ri-alert-line' : 'ri-check-line'}"/></svg></span>
+                    <div>
+                        <div class="sd-result-title">${escapeHtml(st(res.reason ? 'fillFailed' : hasConflicts ? 'fillDoneConflictTitle' : 'fillDoneTitle'))}</div>
+                        <div class="sd-result-desc">${escapeHtml(st(res.conflicts?.length ? 'fillDoneConflictDesc' : 'fillDoneDesc', {
+                            created: (res.created || []).length,
+                            kept: (res.kept || []).length,
+                            conflicts: (res.conflicts || []).length
+                        }))}</div>
+                    </div>
+                </div>
+                ${res.reason ? `<div class="sec-inline-note warn">${escapeHtml(res.failed_item ?
+                    st('failedItemDetail',{item:res.failed_item, reason:reason(res.reason)}) : reason(res.reason))}</div>` : ''}
+                ${renderManifestListMarkup(items)}`;
+            foot = `<button type="button" class="btn lg primary" id="sd-fill-done" autofocus>${escapeHtml(t('common.close'))}</button>`;
+        } else {
+            const items = info.manifest || [];
+            const missingCount = info.missing_count || 0;
+            const recoveryBanner = info.recovery_notice === 'armed_or_bare'
+                ? `<div class="sec-inline-note warn"><svg class="i" aria-hidden="true"><use href="#ri-alert-line"/></svg><span>${escapeHtml(st('recoveryWarnArmed'))}</span></div>`
+                : info.recovery_notice === 'unknown' ? `<div class="sec-inline-note warn">${escapeHtml(st('recoveryUnknown'))}</div>`
+                : info.recovery_notice === 'incomplete' ? `<div class="sec-inline-note warn">${escapeHtml(st('incomplete'))}</div>`
+                : info.recovery_notice === 'disarmed_ota_cache'
+                    ? `<div class="sec-inline-note info"><svg class="i" aria-hidden="true"><use href="#ri-information-line"/></svg><span>${escapeHtml(st('recoveryInfoCache'))}</span></div>`
+                    : '';
+            const readyBanner = missingCount === 0 && !info.conflict_count
+                ? `<div class="sec-inline-note info"><svg class="i" aria-hidden="true"><use href="#ri-check-circle-line"/></svg><span>${escapeHtml(st('fillAllReady'))}</span></div>`
+                : '';
+
+            body = `
+                <p class="t-body" style="color:var(--ink-2)">${escapeHtml(st('fillIntro'))}</p>
+                <div class="sd-kv-group">
+                    <div class="sd-kv-row"><span>${escapeHtml(st('fillMediaLabel'))}</span><span>${escapeHtml(info.filesystem || 'FAT32')} · <span class="mono">${escapeHtml(info.card_id || '—')}</span></span></div>
+                    <div class="sd-kv-row"><span>${escapeHtml(st('fillSpaceLabel'))}</span><span>${escapeHtml(st('fillSpaceVal', { total: fmtCapacity(info.capacity_bytes), free: fmtCapacity(info.free_bytes) }))}</span></div>
+                </div>
+                ${readyBanner}
+                ${recoveryBanner}
+                <div class="sd-section-head">
+                    <span>${escapeHtml(st('fillManifestTitle', { count: items.length }))}</span>
+                    <span>${escapeHtml(missingCount > 0 ? st('fillSummaryNeed', { n: missingCount }) : st('fillSummaryReady'))}</span>
+                </div>
+                ${renderManifestListMarkup(items)}
+                ${uiState.fillBusy ? `<div class="sec-inline-note info" role="status"><span class="spin" style="width:14px;height:14px"></span><span>${escapeHtml(st('fillRunning'))}</span></div>` : ''}`;
+
+            foot = `<button type="button" class="btn lg" id="sd-fill-cancel"${uiState.fillBusy ? ' disabled' : ''}>${escapeHtml(t('common.cancel'))}</button>` +
+                `<button type="button" class="btn lg primary" id="sd-fill-submit"${(missingCount === 0 || uiState.fillBusy) ? ' disabled' : ''}>${escapeHtml(missingCount > 0 ? st('fillAction', { n: missingCount }) : st('fillSummaryReady'))}</button>`;
+        }
+
+        renderCardSheet(dlg, st('fillTitle'), body, foot);
+
+        dlg.querySelector('#sd-fill-cancel')?.addEventListener('click', () => closeCardDialog(dlg));
+        dlg.querySelector('#sd-fill-done')?.addEventListener('click', async () => {
+            closeCardDialog(dlg);
+            await refreshFilesPage();
+        });
+        dlg.querySelector('#sd-fill-submit')?.addEventListener('click', () => runFillOperation(dlg));
+    }
+
+    function renderManifestListMarkup(items) {
+        const badgeMap = {
+            missing: ['create', st('badgeCreate')],
+            kept: ['keep', st('badgeKeep')],
+            created: ['keep', st('badgeCreated')],
+            conflict: ['conflict', st('badgeConflict')]
+        };
+        return `<ul class="sd-manifest-list">${items.map(it => {
+            const [cls, lbl] = badgeMap[it.status] || ['keep', st('badgeKeep')];
+            return `<li class="sd-manifest-item">
+                <span class="sd-manifest-left">
+                    <svg class="i" aria-hidden="true"><use href="#ri-folder-line"/></svg>
+                    <span class="sd-manifest-path">${escapeHtml(it.path)}</span>
+                </span>
+                <span class="sd-badge ${cls}">${escapeHtml(lbl)}</span>
+            </li>`;
+        }).join('')}</ul>`;
+    }
+
+    async function openFillDialog() {
+        if (uiState.inspectUnsupported) return;
+        const dlg = cardDialog('sd-fill-dialog');
+        uiState.fillBusy = false;
+        uiState.fillResult = null;
+        uiState.inspect = null;
+        uiState.inspectLoading = true;
+        renderFillDialogContent(dlg);
+        try {
+            const data = await callInspect();
+            if (!dlg.isConnected) return;
+            if (data && !data.actions?.fill) showToast(st(data.operation?.running ? 'reason_busy' : 'reason_not_mounted'), 'warning');
+            if (!data?.actions?.fill || uiState.inspectUnsupported) {
+                if (dlg.isConnected) closeCardDialog(dlg);
+                return;
+            }
+        } catch (err) {
+            showToast(err.message || t('common.error'), 'error');
+            if (dlg.isConnected) closeCardDialog(dlg);
+            return;
+        }
+        renderFillDialogContent(dlg);
+        const target = dlg.querySelector('#sd-fill-submit:not(:disabled)') || dlg.querySelector('#sd-fill-cancel');
+        target?.focus();
+    }
+
+    async function runFillOperation(dlg) {
+        if (uiState.fillBusy || !uiState.inspect?.actions?.fill) return;
+        uiState.fillBusy = true;
+        renderFillDialogContent(dlg);
+        try {
+            const id = uiState.inspect.card_id;
+            const reply = await api.call('storage.sd.prepare', {mode:'fill', card_id:id}, 'POST');
+            const op = requireApiSuccess(reply, 'storage.sd.prepare').data.operation;
+            if (!dlg.isConnected) return;
+            if (!op?.seq || op.running || op.card_id !== id || op.mode !== 'fill')
+                throw new Error(st('unknown'));
+            uiState.fillResult = op;
+        } catch (err) {
+            if (isEndpointNotFoundError(err)) { legacy(); return; }
+            if (dlg.isConnected) { closeCardDialog(dlg); showToast(err.uncertain ? st('unknown') : err.message, 'error'); }
+        } finally {
+            if (dlg.isConnected) {
+                uiState.fillBusy = false;
+                renderFillDialogContent(dlg);
+            }
+        }
+    }
+
+    function renderStepperMarkup(op, opts = {}) {
+        const completed = new Set(op?.completed_phases || []);
+        const activePhase = op?.running ? op.phase : null;
+        const failedPhase = op?.failed_phase || null;
+        const disconnected = !!opts.disconnected;
+
+        return `<ol class="sd-stepper">${PHASES.map(phase => {
+            let cls = 'pending';
+            let ico = '';
+            let detail = '';
+            if (failedPhase === phase) {
+                cls = 'failed';
+                ico = '<svg class="i" aria-hidden="true"><use href="#ri-close-line"/></svg>';
+                const localizedReason = reason(op.reason);
+                detail = op.failed_item
+                    ? st('failedItemDetail', { item: op.failed_item, reason: localizedReason })
+                    : localizedReason;
+            } else if (completed.has(phase)) {
+                cls = 'done';
+                ico = '<svg class="i" aria-hidden="true"><use href="#ri-check-line"/></svg>';
+            } else if (disconnected && activePhase === phase) {
+                cls = 'pending';
+                detail = st('disconnectedStepNote');
+            } else if (activePhase === phase) {
+                cls = 'active';
+                ico = '<span class="spin" aria-hidden="true"></span>';
+                if (phase === 'format') detail = st('phaseDetailFormat');
+            }
+            return `<li class="sd-step ${cls}">
+                <span class="sd-step-ico" aria-hidden="true">${ico}</span>
+                <span class="sd-step-body">
+                    <span class="sd-step-title">${escapeHtml(st('phase_' + phase))}</span>
+                    ${detail ? `<span class="sd-step-detail">${escapeHtml(detail)}</span>` : ''}
+                </span>
+            </li>`;
+        }).join('')}</ol>`;
+    }
+
+    function renderFormatDialogContent(dlg) {
+        const info = uiState.inspect;
+        const op = info?.operation || null;
+        let title = st('formatTitle');
+        let body = '';
+        let foot = '';
+
+        if (uiState.inspectLoading && !info) {
+            body = `<div class="loading" style="padding:36px 0"><span class="spin"></span><span>${escapeHtml(st('checkingCard'))}</span></div>`;
+            foot = `<button type="button" class="btn lg" id="sd-fmt-cancel">${escapeHtml(t('common.cancel'))}</button>`;
+        } else if (uiState.formatView === 'running') {
+            const steps = dlg.querySelector('.sd-stepper');
+            if (steps && dlg.querySelector('#sd-fmt-hide')) {
+                steps.outerHTML = renderStepperMarkup(op);
+                return;
+            }
+            title = st('progressTitle');
+            body = `
+                <p class="t-note" style="font-size:13px;line-height:19px;color:var(--ink-2)">${escapeHtml(st('progressHint'))}</p>
+                ${renderStepperMarkup(op)}`;
+            foot = `<button type="button" class="btn lg" id="sd-fmt-hide">${escapeHtml(st('hideWindow'))}</button>`;
+        } else if (uiState.formatView === 'disconnected') {
+            title = st('disconnectedModalTitle');
+            body = `
+                <div class="sd-result-head warn">
+                    <span class="sd-result-ico"><svg class="i" aria-hidden="true"><use href="#ri-wifi-off-line"/></svg></span>
+                    <div>
+                        <div class="sd-result-title">${escapeHtml(st('disconnectedTitle'))}</div>
+                        <div class="sd-result-desc">${escapeHtml(st('disconnectedDesc'))}</div>
+                    </div>
+                </div>
+                ${renderStepperMarkup(op, { disconnected: true })}`;
+            foot = `<button type="button" class="btn lg" id="sd-fmt-cancel">${escapeHtml(t('common.close'))}</button>` +
+                `<button type="button" class="btn lg primary" id="sd-fmt-recheck">${escapeHtml(st('checkStatusBtn'))}</button>`;
+        } else if (uiState.formatView === 'result') {
+            const isSuccess = op && op.result === 'success';
+            const isPartial = op?.result === 'partial';
+            const mountFailed = op?.failed_phase === 'mount';
+            const cap = fmtCapacity(info?.capacity_bytes);
+            if (isSuccess) {
+                body = `
+                    <div class="sd-result-head ok">
+                        <span class="sd-result-ico"><svg class="i" aria-hidden="true"><use href="#ri-check-line"/></svg></span>
+                        <div>
+                            <div class="sd-result-title">${escapeHtml(st('resultSuccessTitle'))}</div>
+                            <div class="sd-result-desc">${escapeHtml(st('resultSuccessDesc', { cap, n: (op.created || []).length + (op.kept || []).length }))}</div>
+                        </div>
+                    </div>
+                    ${renderStepperMarkup(op)}`;
+                foot = `<button type="button" class="btn lg primary" id="sd-fmt-open-root" autofocus>${escapeHtml(st('viewRootBtn'))}</button>`;
+            } else if (isPartial) {
+                body = `
+                    <div class="sd-result-head warn">
+                        <span class="sd-result-ico"><svg class="i" aria-hidden="true"><use href="#ri-alert-line"/></svg></span>
+                        <div>
+                            <div class="sd-result-title">${escapeHtml(st(mountFailed ? 'mountFailed' : 'resultPartialTitle'))}</div>
+                            <div class="sd-result-desc">${escapeHtml(st(mountFailed ? 'reason_mount_failed' : 'resultPartialDesc'))}</div>
+                        </div>
+                    </div>
+                    ${renderStepperMarkup(op)}`;
+                foot = `<button type="button" class="btn lg" id="sd-fmt-cancel">${escapeHtml(t('common.close'))}</button>` +
+                    `<button type="button" class="btn lg primary" id="sd-fmt-go-fill" autofocus>${escapeHtml(st(mountFailed ? 'mountAgain' : 'fillNowBtn'))}</button>`;
+            } else {
+                body = `
+                    <div class="sd-result-head bad">
+                        <span class="sd-result-ico"><svg class="i" aria-hidden="true"><use href="#ri-close-circle-line"/></svg></span>
+                        <div>
+                            <div class="sd-result-title">${escapeHtml(t('common.error'))}</div>
+                            <div class="sd-result-desc">${escapeHtml(op?.reason ? reason(op.reason) : uiState.lastError || st('unknown'))}</div>
+                        </div>
+                    </div>
+                    ${renderStepperMarkup(op)}`;
+                foot = `<button type="button" class="btn lg primary" id="sd-fmt-cancel" autofocus>${escapeHtml(t('common.close'))}</button>`;
+            }
+        } else {
+            // Confirm view
+            const cap = fmtCapacity(info?.capacity_bytes);
+            const cid = info?.card_id || '—';
+            const locked = !!info?.maintenance_locked;
+            const curState = info?.mounted
+                ? st('formatStateMounted', { fs: info.filesystem || 'FAT32', used: fmtCapacity(info.used_bytes) })
+                : st('formatStateUnmounted');
+
+            body = `
+                <div class="sd-kv-group">
+                    <div class="sd-kv-row"><span>${escapeHtml(st('formatMediaLabel'))}</span><span>${escapeHtml(cap)} · <span class="mono">${escapeHtml(cid)}</span></span></div>
+                    <div class="sd-kv-row"><span>${escapeHtml(st('formatStateLabel'))}</span><span>${escapeHtml(curState)}</span></div>
+                    <div class="sd-kv-row"><span>${escapeHtml(st('formatTargetLabel'))}</span><span>${escapeHtml(st('formatTargetVal'))}</span></div>
+                </div>
+                <div class="sd-impact-box danger">
+                    <svg class="i" aria-hidden="true"><use href="#ri-alert-line"/></svg>
+                    <div class="sd-impact-copy">
+                        <div class="sd-impact-title">${escapeHtml(st('formatEraseTitle'))}</div>
+                        <div>${escapeHtml(st('formatEraseDesc'))}</div>
+                    </div>
+                </div>
+                <div class="sd-impact-box safe">
+                    <svg class="i" aria-hidden="true"><use href="#ri-shield-check-line"/></svg>
+                    <div class="sd-impact-copy">
+                        <div class="sd-impact-title">${escapeHtml(st('formatSafeTitle'))}</div>
+                        <div>${escapeHtml(st('formatSafeDesc'))}</div>
+                    </div>
+                </div>
+                ${locked
+                    ? `<div class="sec-inline-note warn"><svg class="i" aria-hidden="true"><use href="#ri-lock-line"/></svg><span>${escapeHtml(st('formatLockedBanner'))}</span></div>`
+                    : `<label class="sd-ack-label" for="sd-format-ack"><input type="checkbox" id="sd-format-ack"><span>${escapeHtml(st('formatAck', { cap, id: cid }))}</span></label>`}`;
+
+            foot = `<button type="button" class="btn lg" id="sd-fmt-cancel" autofocus>${escapeHtml(t('common.cancel'))}</button>` +
+                `<button type="button" class="btn lg primary bad" id="sd-fmt-submit" disabled>${escapeHtml(st('formatSubmit'))}</button>`;
+        }
+
+        renderCardSheet(dlg, title, body, foot);
+
+        const ack = dlg.querySelector('#sd-format-ack');
+        const submitBtn = dlg.querySelector('#sd-fmt-submit');
+        if (ack && submitBtn) {
+            ack.addEventListener('change', () => {
+                submitBtn.disabled = !ack.checked;
+            });
+            submitBtn.addEventListener('click', () => startFormatOperation(dlg));
+        }
+        dlg.querySelector('#sd-fmt-cancel')?.addEventListener('click', () => closeCardDialog(dlg));
+        dlg.querySelector('#sd-fmt-hide')?.addEventListener('click', () => {
+            stopPolling();
+            closeCardDialog(dlg);
+        });
+        dlg.querySelector('#sd-fmt-open-root')?.addEventListener('click', async () => {
+            closeCardDialog(dlg);
+            await navigateToPath('/sdcard');
+        });
+        dlg.querySelector('#sd-fmt-go-fill')?.addEventListener('click', async () => {
+            closeCardDialog(dlg);
+            if (op?.failed_phase === 'mount') {
+                await mountSdCard();
+                return;
+            }
+            await refreshFilesPage();
+            openFillDialog();
+        });
+        dlg.querySelector('#sd-fmt-recheck')?.addEventListener('click', () => checkFormat(dlg));
+    }
+
+    async function openFormatDialog() {
+        if (uiState.inspectUnsupported) return;
+        const dlg = cardDialog('sd-format-dialog');
+        uiState.formatView = 'confirm';
+        uiState.inspect = null;
+        uiState.inspectLoading = true;
+        renderFormatDialogContent(dlg);
+
+        try {
+            const data = await callInspect(!sdMountState.mounted);
+            if (!data || uiState.inspectUnsupported) {
+                if (dlg.isConnected) closeCardDialog(dlg);
+                return;
+            }
+            if (!dlg.isConnected) return;
+            if (data.operation?.running && data.operation.mode === 'format') {
+                data.card_id = data.operation.card_id;
+                uiState.formatView = 'running';
+                renderFormatDialogContent(dlg);
+                beginFormatPolling(dlg);
+                return;
+            }
+            if (!data.actions?.format) {
+                closeCardDialog(dlg);
+                showToast(st(data.maintenance_locked ? 'menuLockedHint' : data.operation?.running ? 'reason_busy' :
+                    !api.isRoot() ? 'reason_permission_denied' : 'cannotFormat'), 'warning');
+                return;
+            }
+        } catch (err) {
+            showToast(err.message || t('common.error'), 'error');
+            if (dlg.isConnected) closeCardDialog(dlg);
+            return;
+        }
+        renderFormatDialogContent(dlg);
+        dlg.querySelector('#sd-fmt-cancel')?.focus();
+    }
+
+    async function startFormatOperation(dlg) {
+        const info = uiState.inspect;
+        if (!info?.actions?.format || uiState.formatView !== 'confirm') return;
+        const card_id = info.card_id;
+        uiState.formatView = 'running';
+        info.operation = null;
+        renderFormatDialogContent(dlg);
+        try {
+            const reply = await api.call('storage.sd.prepare', { mode:'format', card_id, confirm_erase:true }, 'POST');
+            const op = requireApiSuccess(reply,'storage.sd.prepare').data.operation;
+            if (!dlg.isConnected || uiState.inspect !== info) return;
+            if (!op?.seq || op.card_id !== card_id || op.mode !== 'format') throw new Error(st('unknown'));
+            info.operation = op;
+            renderFormatDialogContent(dlg);
+            beginFormatPolling(dlg);
+        } catch (err) {
+            if (!dlg.isConnected) return;
+            if (isEndpointNotFoundError(err)) { legacy(); return; }
+            uiState.lastError = err.message;
+            uiState.formatView = err.uncertain || !err.httpStatus ? 'disconnected' : 'result';
+            renderFormatDialogContent(dlg);
+        }
+    }
+
+    async function checkFormat(dlg) {
+        const info = uiState.inspect;
+        const seq = info?.operation?.seq;
+        try {
+            const response = await api.call('storage.sd.inspect', {status:1}, 'GET');
+            const op = requireApiSuccess(response,'storage.sd.inspect').data.operation;
+            if (!dlg.isConnected || uiState.inspect !== info) return;
+            if (!op || (seq ? op.seq !== seq : !op.running) || op.card_id !== info.card_id || op.mode !== 'format') {
+                closeCardDialog(dlg);
+                await refreshFilesPage();
+                showToast(st('unknown'), 'warning');
+                return;
+            }
+            if (op.running && uiState.formatView === 'running' && op.phase === info.operation?.phase) {
+                beginFormatPolling(dlg);
+                return;
+            }
+            info.operation = op;
+            uiState.formatView = op.running ? 'running' : 'result';
+            if (op.running) beginFormatPolling(dlg);
+            else {
+                sdMountState.epoch++;
+                selectedFiles.clear();
+                refreshCandidateSelection = null;
+                revokeAllFileThumbUrls();
+                void refreshFilesPage();
+            }
+        } catch (err) {
+            if (!dlg.isConnected || uiState.inspect !== info) return;
+            if (isEndpointNotFoundError(err)) { legacy(); return; }
+            uiState.formatView = 'disconnected';
+        }
+        renderFormatDialogContent(dlg);
+    }
+    function beginFormatPolling(dlg) {
+        stopPolling();
+        if (dlg.isConnected) uiState.pollTimer = setTimeout(() => checkFormat(dlg), 1000);
+    }
+    return {enhanceStorageControls, renderEnhancedUnmounted, triggerUnmountedInspect,
+        openFillDialog, openFormatDialog, dispose, legacyMode: () => uiState.inspectUnsupported};
+})();
+
 const FILES_QUICK_DIRS = [
     { path: '/sdcard/images', icon: 'ri-image-line', label: () => t('files.dirImages'), desc: () => t('filePage.dirImagesDesc') },
     { path: '/sdcard/fonts', icon: 'ri-text', label: () => t('files.dirFonts'), desc: () => t('filePage.dirFontsDesc') },
     { path: '/sdcard/config', icon: 'ri-settings-line', label: () => t('files.dirConfig'), desc: () => t('filePage.dirConfigDesc') },
     { path: '/sdcard/logs', icon: 'ri-file-list-line', label: () => t('files.dirLogs'), desc: () => t('filePage.dirLogsDesc') },
-    { path: '/sdcard/recovery', icon: 'ri-box-3-line', label: () => t('files.dirRecovery'), desc: () => t('filePage.dirRecoveryDesc') }
+    { path: '/sdcard/backups', icon:'ri-backup-line', label:()=>t('sdCard.dirBackups'), desc:()=>t('sdCard.dirBackupsDesc') },
+    { path: '/sdcard/recovery', icon: 'ri-box-3-line', label: () => t('sdCard.dirRecoveryNewLabel'), desc: () => t('sdCard.dirRecoveryNewDesc') }
 ];
 
 function normalizeFilePath(path) {
@@ -10836,6 +11633,7 @@ function resetFilesSessionState(clearViewDom = true) {
     filesMkdirSession = null;
     filesRenameSession = null;
     if (clearViewDom) filesLanguageReloadState = null;
+    sdInitUI.dispose();
     sdMountState.statusGen++;
     sdMountState.busy = false;
     sdMountState.mounted = null;
@@ -11060,7 +11858,9 @@ function applySdMountState(mounted, { gen = null, force = false, updateListIfUnm
 
     const controlsContainer = document.getElementById('storage-controls');
     if (controlsContainer) {
-        if (!api.isAdmin()) {
+        if (api.isAdmin() && !sdInitUI.legacyMode()) {
+            sdInitUI.enhanceStorageControls();
+        } else if (!api.isAdmin()) {
             controlsContainer.innerHTML = '';
         } else if (mounted === true) {
             const dis = sdMountState.busy ? ' disabled' : '';
@@ -11798,31 +12598,35 @@ async function unmountSdCard() {
     }
     const pageCurrent = capturePageValidity();
     const sessionToken = filesSessionToken;
-    if (!await confirmFilesAction(typeof t === 'function' ? t('filePage.confirmUnmountSd') : '确定要卸载 SD 卡吗？\n\n卸载后将无法访问 SD 卡上的文件。', { primary: t('ui.unmount'), tone: 'neutral' })) {
-        return;
-    }
-    if (sessionToken !== filesSessionToken || !pageCurrent()) return;
-    if (filesBatchDeleteToken || filesUploadBusyToken || sdInflightWriteCount > 0) {
-        showToast(t('filePage.unmountBlockedBusy'), 'warning');
-        return;
-    }
-
     const gen = ++sdMountState.statusGen;
     sdMountState.busy = true;
     const releasePause = pauseThumbQueue();
-    applySdMountState(sdMountState.mounted, { force: true, updateListIfUnmounted: false });
+    syncFilesWriteControls();
     try {
-        showToast(typeof t === 'function' ? t('filePage.unmountingSd') : '正在卸载 SD 卡...', 'info');
+        const status = await api.call('automation.config.status', {}, 'GET').catch(() => null);
+        if (sessionToken !== filesSessionToken || !pageCurrent() || !sdMountState.mounted) return;
+        const config = status?.code === 0 ? status.data : null;
+        if (config?.source === 'sd' && (!api.isRoot() || config.maintenance_locked)) {
+            showToast(t('filePage.ejectDenied'), 'warning');
+            return;
+        }
+        const message = config?.source === 'sd' ? 'ejectAutomation' :
+            config?.source === 'internal' ? 'confirmUnmountSd' : 'ejectUnknown';
+        if (!await confirmFilesAction(t('filePage.' + message), { primary: t('ui.unmount'), tone: 'neutral' })) return;
+        if (sessionToken !== filesSessionToken || !pageCurrent() || !sdMountState.mounted) return;
+        showToast(t('filePage.unmountingSd'), 'info');
         requireApiSuccess(await api.storageUnmount(), 'storageUnmount');
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         sdMountState.busy = false;
         applySdMountState(false, { gen, force: true, updateListIfUnmounted: true });
-        showToast(typeof t === 'function' ? t('filePage.unmountSdSuccess') : 'SD 卡已卸载', 'success');
+        showToast(t('filePage.unmountSdSuccess'), 'success');
     } catch (e) {
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         sdMountState.busy = false;
         applySdMountState(sdMountState.mounted, { force: true, updateListIfUnmounted: false });
         reportFailure({ op: 'file.unmountsd', error: e, write: true });
+        if (e.uncertain || ['sd_eject_failed','sd_automation_unconfirmed'].includes(e.rawMessage))
+            void loadStorageStatus();
     } finally {
         releasePause();
         if (sessionToken === filesSessionToken) {
@@ -11935,6 +12739,7 @@ function renderSdListMarkup(path, entries, writable, isAdmin, { omitSelectAll = 
 }
 
 function renderSdUnmountedNotice(listContainer) {
+    if (api.isAdmin() && !sdInitUI.legacyMode()) return sdInitUI.renderEnhancedUnmounted(listContainer);
     const mountBtn = api.isAdmin()
         ? `<button type="button" class="btn primary sm" style="margin-top:6px" onclick="mountSdCard()"><svg class="i" aria-hidden="true"><use href="#ri-sd-card-line"/></svg>${escapeHtml(t('filePage.mountSdCard'))}</button>`
         : '';
@@ -11956,8 +12761,11 @@ function renderSdEmptyOrMissing(listContainer, path, isMissing) {
     const title = isMissing ? t('filePage.dirNotExist') : t('filePage.emptyFolder');
     const desc = isMissing
         ? t('filePage.dirNotCreated')
-        : (quick ? quick.desc() : t('filePage.emptyDropHint'));
+        : quick?.desc() || (showWriteCtrls ? t('filePage.emptyDropHint') : '');
     const actions = [];
+    if (isMissing && showWriteCtrls && quick && !sdInitUI.legacyMode()) {
+        actions.push(`<button type="button" class="btn sm quiet btn-fill-shortcut" onclick="sdInitUI.openFillDialog()"${writeDis}>${escapeHtml(t('sdCard.missingFillShortcut'))}</button>`);
+    }
     if (isMissing && showWriteCtrls) {
         actions.push(`<button type="button" class="btn sm btn-create-missing" data-path="${escapeHtml(path)}" onclick="createMissingDirectory(this.dataset.path)"${writeDis}><svg class="i" aria-hidden="true"><use href="#ri-folder-add-line"/></svg>${escapeHtml(t('filePage.createDir'))}</button>`);
     }
@@ -11968,7 +12776,7 @@ function renderSdEmptyOrMissing(listContainer, path, isMissing) {
         <div class="files-empty">
             <div class="files-empty-ico"><svg class="i" aria-hidden="true"><use href="#${icon}"/></svg></div>
             <div class="files-empty-title">${escapeHtml(title)}</div>
-            <div class="files-empty-desc">${escapeHtml(desc)}</div>
+            ${desc ? `<div class="files-empty-desc">${escapeHtml(desc)}</div>` : ''}
             ${actions.length ? `<div class="acts" style="margin-top:6px">${actions.join('')}</div>` : ''}
         </div>
     `;
@@ -13459,7 +14267,7 @@ function refreshCommandsList() {
             <div class="cmd-code-wrap" id="command-code-${idx}" aria-hidden="true" inert>
                 <div class="cmd-code-inner">
                     <pre class="cmd-code">${escapeHtml(cleanCmd)}</pre>
-                    <button type="button" class="cmd-copy-btn" title="${t('common.copy') || '复制'}" aria-label="${t('common.copy') || '复制'}"><svg class="i"><use href="#ri-file-copy-line"/></svg></button>
+                    <button type="button" class="cmd-copy-btn" title="${t('common.copy')}" aria-label="${t('common.copy')}"><svg class="i"><use href="#ri-file-copy-line"/></svg></button>
                 </div>
             </div>
         </div>
@@ -14475,8 +15283,8 @@ async function submitRootPasswordSet() {
     try {
         const result = await api.setRootPassword(newPwd);
         if (result.success || result.code === 0 || result.code === 'OK') {
-            if (newPwdEl) newPwdEl.value = '';
-            if (confirmPwdEl) confirmPwdEl.value = '';
+            clearPassword(newPwdEl);
+            clearPassword(confirmPwdEl);
             api.passwordChanged = true;
             showToast(typeof t === 'function' ? t('securityPage.rootPasswordSetSuccess') : 'root 密码已更新', 'success');
         } else {
@@ -14516,8 +15324,8 @@ async function submitAdminPasswordSet() {
     try {
         const result = await api.setAdminPassword(newPwd);
         if (result.success || result.code === 0 || result.code === 'OK') {
-            if (newPwdEl) newPwdEl.value = '';
-            if (confirmPwdEl) confirmPwdEl.value = '';
+            clearPassword(newPwdEl);
+            clearPassword(confirmPwdEl);
             showToast(typeof t === 'function' ? t('securityPage.adminPasswordSetSuccess') : 'admin 密码已更新', 'success');
         } else {
             errorEl.textContent = failureText({ op: 'account.setadmin', result, endpoint: 'auth.admin.set_password', write: true });
@@ -14548,22 +15356,51 @@ async function resetAdminPasswordToDefault() {
     }
 }
 
+function passwordField(input, id, width = '100%') {
+    const title = t('password.show');
+    return `<div class="pwf" style="width:${width}">${input}
+        <button type="button" class="pwt" aria-controls="${id}" aria-pressed="false" title="${title}" aria-label="${title}" onclick="toggleAccountPasswordVisibility('${id}',this)">
+        <svg class="i" aria-hidden="true"><use href="#ri-eye-line"/></svg></button></div>`;
+}
+
 function toggleAccountPasswordVisibility(inputId, button) {
     const input = document.getElementById(inputId);
-    if (!input || !button) return;
-
-    const showPassword = input.type === 'password';
-    input.type = showPassword ? 'text' : 'password';
-
-    const label = showPassword
-        ? (typeof t === 'function' ? t('securityPage.hidePassword') : '隐藏密码')
-        : (typeof t === 'function' ? t('securityPage.showPassword') : '显示密码');
-    const icon = button.querySelector('i');
-    if (icon) icon.className = 'ri-eye-line';
-    button.classList.toggle('active', showPassword);
-    button.title = label;
-    button.setAttribute('aria-label', label);
+    const {selectionStart, selectionEnd} = input;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    button.querySelector('use').setAttribute('href', show ? '#ri-eye-off-line' : '#ri-eye-line');
+    button.title = t(show ? 'password.hide' : 'password.show');
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-pressed', String(show));
+    input.focus({preventScroll:true});
+    input.setSelectionRange(selectionStart, selectionEnd);
 }
+
+function clearPassword(input) {
+    if (!input) return;
+    input.value = '';
+    const field = input.closest('.pwf');
+    field?.classList.remove('caps-on');
+    if (input.type !== 'password' && field) {
+        input.type = 'password';
+        const button = field.querySelector('.pwt');
+        button.querySelector('use').setAttribute('href', '#ri-eye-line');
+        button.title = t('password.show');
+        button.setAttribute('aria-label', button.title);
+        button.setAttribute('aria-pressed', 'false');
+    }
+}
+
+function syncCapsLock(event) {
+    const field = event.target.closest?.('.pwf');
+    if (!field) return;
+    const on = event.getModifierState?.('CapsLock') === true;
+    if (on && !field.querySelector('.pw-caps')) {
+        field.insertAdjacentHTML('beforeend', `<span class="pw-caps" role="img" aria-label="${t('password.capsLockOn')}" title="${t('password.capsLockOn')}"><svg class="i" aria-hidden="true"><use href="#ri-arrow-up-circle-line"/></svg></span>`);
+    }
+    field.classList.toggle('caps-on', on);
+}
+for (const event of ['keydown','keyup','focusout']) document.addEventListener(event, syncCapsLock, true);
 
 const securityHosts = ['jetson', 'n305'];
 const hostLabel = host => computerDisplayName(host === 'jetson' ? 'agx' : 'lpmu');
@@ -14869,7 +15706,7 @@ function recoveryDialog(host, response, identity) {
             `<div class="lg-slide is-disabled" id="rk-slide" aria-disabled="true"><div class="lg-slide-fill"></div>
             <span class="lg-slide-label">${txt('slide')}</span><div class="lg-slide-thumb" role="slider" tabindex="-1" aria-label="${txt('slide')}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7" stroke="currentColor" fill="none" stroke-width="2"/></svg></div></div>`));
         modal.id='recovery-dialog';
-        const behind = [...document.body.children].filter(el => el !== modal && !el.inert && !el.matches('script,style'));
+        const behind = [...document.body.children].filter(el => el !== modal && !el.inert && !el.matches('script,style,#toast-stack'));
         behind.forEach(el => el.inert=true);
         const el=id=>modal.querySelector('#rk-'+id);
         const badge=document.createElement('span');
@@ -15078,7 +15915,7 @@ async function setLock(v, password) {
 }
 function askUnlock(v) {
     const modal=securityPopup(v,460,secText('unlock'),`<div class="t-note" style="margin-bottom:12px">${secText('unlockNote')}</div>`+grp(row(`<label for="u-pwd">${secText('password')}</label>`,
-        `<input id="u-pwd" class="field" type="password" autocomplete="current-password" placeholder="${secText('enter')}">`)),
+        passwordField(`<input id="u-pwd" class="field" type="password" autocomplete="current-password" placeholder="${secText('enter')}">`,'u-pwd'))),
         `<button class="btn lg" data-close>${t('common.cancel')}</button><button class="btn lg primary" id="confirm-unlock">${secIcon('lock')}${secText('confirmUnlock')}</button>`);
     const pwd=modal.querySelector('#u-pwd'),btn=modal.querySelector('#confirm-unlock');
     pwd.focus();
@@ -15313,15 +16150,16 @@ async function loadSecurityPage() {
             <!-- 生成密钥弹窗 -->
             <div class="modal hidden" id="keygen-modal">${sheet(560, t('securityPage.generateNewKey'),
                 grp(
-                    row(t('securityPage.keyId'), inp('keygen-id', 200, t('securityPage.keyIdPlaceholder'), 'mono', 'required')) +
+                    row(t('securityPage.keyName'), inp('keygen-alias', 230, t('securityPage.aliasPlaceholder')), t('securityPage.keyNameLimitHint')) +
+                    row(t('securityPage.keyId'), inp('keygen-id', 155, t('securityPage.keyIdPlaceholder'), 'mono', 'required') +
+                        `<button type="button" class="btn sm" onclick="suggestKeyId()" title="${t('securityPage.regenerateKeyId')}" aria-label="${t('securityPage.regenerateKeyId')}"><svg class="i"><use href="#ri-refresh-line"/></svg></button>`, t('securityPage.keyIdUsageHint')) +
                     `<div class="row"><div class="rl">${t('securityPage.keysTableType')}<small id="keygen-ec-warn" class="hidden">${t('securityPage.ecdsaWarning')}</small></div><div class="rc"><select class="field" id="keygen-type" style="width:200px" onchange="document.getElementById('keygen-ec-warn').classList.toggle('hidden', this.value.indexOf('ec') !== 0)">
                         <option value="rsa2048" selected>${t('securityPage.rsaRecommended')}</option>
                         <option value="rsa4096">RSA 4096-bit</option>
                         <option value="ec256">ECDSA P-256</option>
                         <option value="ec384">ECDSA P-384</option>
                     </select></div></div>` +
-                    row(t('securityPage.keysTableComment'), inp('keygen-comment', 200, t('securityPage.commentPlaceholder'))) +
-                    row(t('sshPage.keyAlias'), inp('keygen-alias', 200, t('securityPage.aliasPlaceholder')), '', t('securityPage.aliasHint')) +
+                    row(t('securityPage.keysTableComment'), inp('keygen-comment', 230, t('securityPage.commentPlaceholder')), t('securityPage.keyNameLimitHint')) +
                     row(t('securityPage.keysTableExportable'), swc('keygen-exportable'), '', t('securityPage.allowExportPrivateKey')) +
                     row(t('securityPage.hideShort'), swc('keygen-hidden'), '', t('securityPage.hideKeyIdHint'))) +
                 `<div id="keygen-status" class="t-note" role="status" aria-live="polite" style="white-space:pre-wrap;margin-top:12px"></div>`,
@@ -15675,7 +16513,7 @@ async function previewDeviceLicense() {
             rowsHtml += payload.features.map(f => {
                 const change = env.changes[f.id];
                 const label = change === 'relax'
-                    ? dlText(`最低系统版本降至 v${f.min_os_version}`, `Minimum OS lowered to v${f.min_os_version}`)
+                    ? t('securityPage.dlMinOsLowered',{version:f.min_os_version})
                     : change === 'add' ? t('securityPage.dlDiffAdd') : t('securityPage.dlDiffOwned');
                 return row(
                     escapeHtml(licenseFeatureLabel(f)),
@@ -15702,8 +16540,8 @@ async function confirmDeviceLicense() {
     try {
         const { result } = await licenseRequest('import', licenseFileContents.get(input) ?? input.value);
         const message = result === 'TS_LIC_OK_ALREADY_OWNED' ? t('securityPage.dlNoChanges')
-            : result === 'TS_LIC_OK_PENDING_UPGRADE' ? dlText('已保存，部分功能需升级系统。', 'Saved. Some features require an OS upgrade.')
-            : dlText('授权文件已导入。', 'License imported.');
+            : result === 'TS_LIC_OK_PENDING_UPGRADE' ? t('securityPage.dlSavedNeedsUpgrade')
+            : t('securityPage.dlImported');
         showToast(message, 'success');
     } catch (e) {
         button.disabled = false;
@@ -15733,6 +16571,9 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
         if (!Array.isArray(keys.data?.keys)) throw new Error(t('promptRepair.invalidResponse'));
         keysLoaded = true;
         if (!pageCurrent()) return;
+        if (tbody && keysVersion === securityKeysLoadVersion) {
+            tbody.keyLabels = new Map(keys.data.keys.map(key => [key.id, key.alias || (key.hidden ? t('securityPage.keyHiddenMask') : key.id)]));
+        }
         const sshKeySelect = document.getElementById('ssh-keyid');
         
         // 更新 SSH 测试的密钥下拉列表
@@ -15742,8 +16583,8 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
                 keys.data.keys.forEach(key => {
                     const option = document.createElement('option');
                     option.value = key.id;
-                    // 隐藏密钥显示别名或掩码 ID，否则显示真实 ID
-                    const displayName = (key.hidden && key.alias) ? key.alias : key.id;
+
+                    const displayName = key.alias || (key.hidden ? t('securityPage.keyHiddenMask') : key.id);
                     option.textContent = `${key.hidden ? t('promptRepair.hiddenPrefix') : ''}${displayName} (${key.type_desc || key.type})`;
                     sshKeySelect.appendChild(option);
                 });
@@ -15752,15 +16593,15 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
         
         if (keys.data?.keys && keys.data.keys.length > 0) {
             allKeysHtml += keys.data.keys.map(key => {
-                // 隐藏密钥显示别名，否则显示真实 ID
-                const displayId = (key.hidden && key.alias) ? key.alias : key.id;
+
+                const displayId = key.alias || (key.hidden ? t('securityPage.keyHiddenMask') : key.id);
                 const hiddenIcon = key.hidden ? '<svg class="i"><use href="#ri-lock-line"/></svg> ' : '';
                 
                 return `
                 <div class="tr cols-keys">
                     <div>
                         <span class="mono">${hiddenIcon}${escapeHtml(displayId)}</span>
-                        ${key.alias && !key.hidden ? `<div class="t-note">${escapeHtml(key.alias)}</div>` : ''}
+                        ${key.alias && !key.hidden ? `<div class="t-note">${escapeHtml(key.id)}</div>` : ''}
                         <div class="t-note">SSH ${escapeHtml(key.type_desc || key.type)} · ${secText(key.exportable?'exportable':'localOnly')}</div>
                     </div>
                     <div>
@@ -15769,8 +16610,8 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
                     </div>
                     <div class="act act-split">
                         <span class="btn-group sm">
-                            <button class="btn sm" onclick="${configurationHandler('exportKey', key.id)}" ${key.has_pubkey ? '' : 'disabled'}><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.publicKey')}</button>
                             <button class="btn sm" onclick="${configurationHandler('showDeployKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.deployToServer')}"><svg class="i"><use href="#ri-upload-line"/></svg>${t('securityPage.deploy')}</button>
+                            <button class="btn sm" onclick="${configurationHandler('exportKey', key.id)}" ${key.has_pubkey ? '' : 'disabled'}><svg class="i"><use href="#ri-download-line"/></svg>${t('securityPage.publicKey')}</button>
                         </span>
                         <span class="btn-group sm">
                             <button class="btn sm dg" onclick="${configurationHandler('showRevokeKeyModal', key.id)}" ${key.has_pubkey ? '' : 'disabled'} title="${t('securityPage.revokeFromServer')}"><svg class="i" aria-hidden="true"><use href="#ri-cut-line"/></svg>${t('securityPage.revoke')}</button>
@@ -16083,7 +16924,7 @@ function revokeKeyFromHost(index) {
     }
 
     modal.innerHTML = sheet(560, t('securityPage.revokeKeyFromHost'),
-        `<div class="t-note" style="margin-bottom:8px">${t('securityPage.revokeKeyFromHostDesc', {host: escapeHtml(host.username) + '@' + escapeHtml(host.host) + ':' + host.port, keyid: escapeHtml(host.keyid || 'default')})}</div>` +
+        `<div class="t-note" style="margin-bottom:8px">${t('securityPage.revokeKeyFromHostDesc', {host: escapeHtml(host.username) + '@' + escapeHtml(host.host) + ':' + host.port, keyid: escapeHtml(keyDisplayLabel(host.keyid || 'default'))})}</div>` +
         grp(row(t('securityPage.serverPassword'), inp('revoke-host-password', 210, t('securityPage.serverPasswordPlaceholder'), '', 'type="password"'))) +
         `<div id="revoke-host-result" class="result-box hidden" style="margin-top:12px"></div>`,
         `<button class="btn lg" onclick="hideRevokeHostModal()">${t('common.cancel')}</button><button class="btn lg primary bad" id="revoke-host-btn" onclick="doRevokeFromHost()" title="${escapeHtml(t('securityPage.revokeHostHint'))}">${configText('revokeRemoteKey')}</button>`);
@@ -16095,6 +16936,7 @@ function revokeKeyFromHost(index) {
 }
 
 function hideRevokeHostModal() {
+    clearPassword(document.getElementById('revoke-host-password'));
     const modal = document.getElementById('revoke-host-modal');
     if (modal) modal.classList.add('hidden');
 }
@@ -16105,7 +16947,7 @@ async function doRevokeFromHost() {
     if (!host || !context?.current() || context.busy) return;
     const password = modal.querySelector('#revoke-host-password').value;
     if (!password) {fieldError('revoke-host-password', t('securityPage.enterPassword'));return;}
-    const params = {host: `${host.username}@${host.host}:${host.port}`, key: host.keyid || 'default', name: host.id, user: host.username, port: host.port};
+    const params = {host: `${host.username}@${host.host}:${host.port}`, key: keyDisplayLabel(host.keyid || 'default'), name: host.id, user: host.username, port: host.port};
     const box = modal.querySelector('#revoke-host-result'), button = modal.querySelector('#revoke-host-btn');
     const openDelete = () => {
         if (!context.current()) return;
@@ -16118,7 +16960,7 @@ async function doRevokeFromHost() {
     try {
         const result = requireApiSuccess(await api.sshRevoke(host.host, host.username, password, host.keyid || 'default', host.port), 'ssh.revoke');
         if (!context.current()) return;
-        modal.querySelector('#revoke-host-password').value = '';
+        clearPassword(modal.querySelector('#revoke-host-password'));
         if (result.data?.revoked === true) {
             showToast(configText('remoteKeyRevoked'), 'success');openDelete();
         } else if (result.data?.found === false) {
@@ -16236,15 +17078,15 @@ async function deleteKey(id) {
     let details = null;
     try {details = requireApiSuccess(await api.call('key.delete', {id, preview: true}, 'POST'), 'key.delete').data;} catch (_) { /* The final user decision remains available when the impact cannot be read. */ }
     if (!current()) return;
-    const lines = [t('ui.confirmDeleteKey', {id}), configText('keyDeleteImpact')];
+    const lines = [t('ui.confirmDeleteKey', {id:keyDisplayLabel(id)}), configText('keyDeleteImpact')];
     if (!details?.complete) lines.push(configText('keyImpactUnknown'));
     if (details?.hosts?.length) lines.push(configText('kind_hosts') + ': ' + details.hosts.join('、'));
     if (details?.runs?.length) lines.push(serviceRunText('title') + ': ' + details.runs.map(run => (run.name || run.id) + ' · ' + run.host).join('、'));
     if (!await confirmAction(lines.join('\n\n'), {primary: t('common.delete'), tone: 'danger'}) || !current()) return;
     try {
         requireApiSuccess(await api.keyDelete(id), 'key.delete');
-        showToast(t('failure.ops.key.delete.done', {name:id}), 'success');await refreshSecurityPage();
-    } catch (error) {if (current()) reportFailure({op: 'key.delete', params:{name:id}, error, endpoint:'key.delete', write:true});}
+        showToast(t('failure.ops.key.delete.done', {name:keyDisplayLabel(id)}), 'success');await refreshSecurityPage();
+    } catch (error) {if (current()) reportFailure({op: 'key.delete', params:{name:keyDisplayLabel(id)}, error, endpoint:'key.delete', write:true});}
 }
 
 async function exportKey(id) {
@@ -16252,12 +17094,12 @@ async function exportKey(id) {
         const result = await api.keyExport(id);
         if (result.data?.public_key) {
             // 显示公钥弹窗
-            showPubkeyModal(id, result.data.public_key, result.data.type, result.data.comment);
+            showPubkeyModal(keyDisplayLabel(id), result.data.public_key, result.data.type, result.data.comment);
         } else {
-            reportFailure({ op: 'key.exportPublic', params: { name: id }, result, token: result.code === 0 ? 'invalid_response' : undefined, endpoint: 'key.export', write: false });
+            reportFailure({ op: 'key.exportPublic', params: { name: keyDisplayLabel(id) }, result, token: result.code === 0 ? 'invalid_response' : undefined, endpoint: 'key.export', write: false });
         }
     } catch (e) {
-        reportFailure({ op: 'key.exportPublic', params: { name: id }, error: e, endpoint: 'key.export', write: false });
+        reportFailure({ op: 'key.exportPublic', params: { name: keyDisplayLabel(id) }, error: e, endpoint: 'key.export', write: false });
     }
 }
 
@@ -16313,12 +17155,16 @@ function downloadPubkey(id) {
 // ====== 部署密钥功能 ======
 
 
+function keyDisplayLabel(keyId) {
+    return document.getElementById('keys-table-body')?.keyLabels?.get(keyId) || keyId;
+}
+
 function showDeployKeyModal(keyId) {
-    document.getElementById('deploy-key-id').textContent = keyId;
+    document.getElementById('deploy-key-id').textContent = keyDisplayLabel(keyId);
     document.getElementById('deploy-host').value = '';
     document.getElementById('deploy-user').value = 'root';
     document.getElementById('deploy-port').value = '22';
-    document.getElementById('deploy-password').value = '';
+    clearPassword(document.getElementById('deploy-password'));
     const resultBox = document.getElementById('deploy-result');
     resultBox.classList.add('hidden');
     resultBox.textContent = '';
@@ -16329,7 +17175,7 @@ function showDeployKeyModal(keyId) {
 
 function hideDeployKeyModal() {
     document.getElementById('deploy-key-modal').classList.add('hidden');
-    document.getElementById('deploy-password').value='';
+    clearPassword(document.getElementById('deploy-password'));
 }
 
 async function deployKey() {
@@ -16353,12 +17199,12 @@ async function deployKey() {
         if(!context.current())return;
         const data=result.data;
         if(data?.deployed!==true){requireApiSuccess(result,'ssh.copyid');throw pageFailure('result_unknown');}
-        context.remoteDeployed=true;modal.querySelector('#deploy-password').value='';
+        context.remoteDeployed=true;clearPassword(modal.querySelector('#deploy-password'));
         const registered=data.registered===true,target=`${user}@${host}:${port}`;
         let summary;
-        if(registered)summary=t(data.verified===true?'promptRepair.keyVerified':'promptRepair.keyUnverified',{id:keyId,target});
+        if(registered)summary=t(data.verified===true?'promptRepair.keyVerified':'promptRepair.keyUnverified',{id:keyDisplayLabel(keyId),target});
         else if(data.registered===false)summary=configText('hostNotSaved');
-        else summary=t('promptRepair.keyRegistrationUnconfirmed',{id:keyId,target});
+        else summary=t('promptRepair.keyRegistrationUnconfirmed',{id:keyDisplayLabel(keyId),target});
         box.textContent=summary;
         if(data.registered===false){
             box.insertAdjacentHTML('beforeend',`<p>${failureNote({token:data.registration_error,write:true})}</p>`);
@@ -16371,7 +17217,7 @@ async function deployKey() {
         if(!refreshed){box.appendChild(document.createTextNode('\n'+t('promptRepair.deployedHostsRefreshFailed')));tone='warning';}
         box.classList.add(tone);showToast(registered?summary:box.innerText,tone,6000);
     } catch(error){
-        if(context.current())showKeyFailure(box,{op:'key.deploy',params:{host:`${user}@${host}:${port}`,key:keyId,user,port},error,endpoint:'ssh.copyid',write:true});
+        if(context.current())showKeyFailure(box,{op:'key.deploy',params:{host:`${user}@${host}:${port}`,key:keyDisplayLabel(keyId),user,port},error,endpoint:'ssh.copyid',write:true});
     } finally {
         context.busy=false;if(context.current())button.disabled=context.remoteDeployed||!context.version;
     }
@@ -16383,11 +17229,11 @@ let currentRevokeKeyId = null;
 
 function showRevokeKeyModal(keyId) {
     currentRevokeKeyId = keyId;
-    document.getElementById('revoke-key-id').textContent = keyId;
+    document.getElementById('revoke-key-id').textContent = keyDisplayLabel(keyId);
     document.getElementById('revoke-host').value = '';
     document.getElementById('revoke-user').value = 'root';
     document.getElementById('revoke-port').value = '22';
-    document.getElementById('revoke-password').value = '';
+    clearPassword(document.getElementById('revoke-password'));
     const resultBox = document.getElementById('revoke-result');
     resultBox.classList.add('hidden');
     resultBox.textContent = '';
@@ -16396,6 +17242,7 @@ function showRevokeKeyModal(keyId) {
 }
 
 function hideRevokeKeyModal() {
+    clearPassword(document.getElementById('revoke-password'));
     document.getElementById('revoke-key-modal').classList.add('hidden');
     currentRevokeKeyId = null;
 }
@@ -16436,10 +17283,10 @@ async function revokeKey() {
             resultBox.classList.add('warning');
             showToast((typeof t === 'function' ? t('toast.publicKeyNotFound') : '公钥未找到'), 'warning');
         } else {
-            showKeyFailure(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: revokeKeyId, user, port }, token: 'invalid_response', endpoint: 'ssh.revoke' });
+            showKeyFailure(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: keyDisplayLabel(revokeKeyId), user, port }, token: 'invalid_response', endpoint: 'ssh.revoke' });
         }
     } catch (e) {
-        showKeyFailure(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: currentRevokeKeyId, user, port }, error: e, endpoint: 'ssh.revoke', write: true });
+        showKeyFailure(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: keyDisplayLabel(currentRevokeKeyId), user, port }, error: e, endpoint: 'ssh.revoke', write: true });
     } finally {
         revokeBtn.disabled = false;
     }
@@ -16455,6 +17302,7 @@ function formatBytes(bytes) {
 }
 
 let keyGenerationOperation = null;
+let keyGenerationUnconfirmed = false;
 let keyGenerationModalVersion = 0;
 let keyGenerationOperationSequence = 0;
 
@@ -16463,10 +17311,15 @@ function setKeyGenerationStatus(message) {
     if (status) status.textContent = message;
 }
 
+function suggestKeyId() {
+    // A public identifier only. The keystore still checks uniqueness.
+    document.getElementById('keygen-id').value = 'k' + Math.random().toString(36).slice(2, 10);
+}
+
 function showGenerateKeyModal() {
     ++keyGenerationModalVersion;
     document.getElementById('keygen-modal').classList.remove('hidden');
-    document.getElementById('keygen-id').value = '';
+    suggestKeyId();
     document.getElementById('keygen-type').value = 'rsa2048';
     document.getElementById('keygen-comment').value = '';
     document.getElementById('keygen-alias').value = '';
@@ -16496,15 +17349,25 @@ async function generateKey() {
     const alias = document.getElementById('keygen-alias').value.trim();
     const exportable = document.getElementById('keygen-exportable').checked;
     const hidden = document.getElementById('keygen-hidden').checked;
-    if (!id) { showToast(t('toast.enterKeyId'), 'error'); return; }
-    if (new TextEncoder().encode(id).length > 10 || id.includes(',')) {
-        setKeyGenerationStatus(t('keyGeneration.invalidId'));
-        return;
+    const invalid = (field, message) => {
+        setKeyGenerationStatus(t(message));
+        document.getElementById('keygen-' + field)?.focus();
+    };
+    if (utf8ByteLength(alias) > 72) return invalid('alias', 'securityPage.keyNameTooLong');
+    if (!id || utf8ByteLength(id) > 10 || id.includes(',')) return invalid('id', 'keyGeneration.invalidId');
+    if (/[\r\n]/.test(comment)) return invalid('comment', 'securityPage.keyCommentInvalid');
+    if (utf8ByteLength(comment) > 72) return invalid('comment', 'securityPage.keyCommentTooLong');
+    if (keyGenerationUnconfirmed) {
+        const version = keyGenerationModalVersion;
+        if (!await confirmAction(t('keyGeneration.checkAgain'), {primary:t('keyGeneration.newKey')}) ||
+            version !== keyGenerationModalVersion || keyGenerationOperation) return;
+        keyGenerationUnconfirmed = false;
     }
     const pageCurrent = capturePageValidity();
     const modal = document.getElementById('keygen-modal');
     const version = keyGenerationModalVersion;
-    const operation = {id, sequence: ++keyGenerationOperationSequence};
+    const name = alias || (hidden ? t('securityPage.keyHiddenMask') : id);
+    const operation = {id:name, sequence: ++keyGenerationOperationSequence};
     keyGenerationOperation = operation;
     const ownsModal = () => pageCurrent() && version === keyGenerationModalVersion && document.getElementById('keygen-modal') === modal;
     const button = document.getElementById('keygen-submit');
@@ -16514,7 +17377,7 @@ async function generateKey() {
     }
     const close = document.getElementById('keygen-close');
     if (close) close.textContent = t('keyGeneration.closeRunning');
-    setKeyGenerationStatus(t('keyGeneration.running', {id}));
+    setKeyGenerationStatus(t('keyGeneration.running', {id:name}));
     let requestId;
     const trace = (stage, fields) => api.recordKeyGeneration(stage, fields, requestId);
     try {
@@ -16526,8 +17389,13 @@ async function generateKey() {
             const detail = result.data;
             const reason = typeof result.rawMessage === 'string' ? result.rawMessage : apiErrorReason(result);
             if (reason === 'key_response_failed' || (!reason && !detail?.failed_stage)) throw new ApiOperationError(result, 'keyGenerate', {kind: 'format', uncertain: true});
+            if (ownsModal()) {
+                if (reason === 'key_invalid_alias') return invalid('alias', 'securityPage.keyNameTooLong');
+                if (reason === 'key_invalid_comment') return invalid('comment', 'securityPage.keyCommentInvalid');
+                if (reason === 'key_id_occupied') return invalid('id', 'securityPage.keyIdConflict');
+            }
             trace('business_failed', {stage: detail?.failed_stage, cleanupComplete: detail?.cleanup_complete});
-            const spec = { op: 'key.generate', params: { id }, endpoint: 'key.generate', write: true, result: {...result, data: {...detail,
+            const spec = { op: 'key.generate', params: { id:name }, endpoint: 'key.generate', write: true, result: {...result, data: {...detail,
                 stage: detail?.failed_stage ? detail.failed_stage + (detail.esp_error ? ' · ' + detail.esp_error : '') : undefined,
                 detail: detail?.cleanup_complete === false ? t('keyGeneration.cleanupFailed', {error: detail.cleanup_error || ''}) : undefined}} };
             const lines = [failureText(spec),
@@ -16546,7 +17414,7 @@ async function generateKey() {
             hideGenerateKeyModal();
             notificationVersion = keyGenerationModalVersion;
             trace('modal_closed', {hidden: modal.classList.contains('hidden')});
-            showToast(t('toast.keyGenerated', {name: alias || id}), 'success', 3000, {isCurrent: pageCurrent});
+            showToast(t('toast.keyGenerated', {name}), 'success', 3000, {isCurrent: pageCurrent});
             trace('toast_shown', {visible: document.getElementById('toast')?.classList.contains('show') === true});
         }
         trace('list_start');
@@ -16561,11 +17429,13 @@ async function generateKey() {
     } catch (e) {
         trace('result_unknown', {kind: e.kind || e.name});
         if (!pageCurrent()) return;
+        keyGenerationUnconfirmed = true;
         if (ownsModal()) setKeyGenerationStatus(t('keyGeneration.unknown'));
         // One read-only check is evidence of a current record, never a retry or proof of this POST.
         try {
             const info = await api.keyInfo(id);
             const found = info?.code === 0 && info.data?.id === id;
+            if (found && pageCurrent()) keyGenerationUnconfirmed = false;
             trace('record_checked', {found});
             if (ownsModal()) setKeyGenerationStatus(t(found ? 'keyGeneration.recordFound' : 'keyGeneration.unknown'));
         } catch (_) { trace('record_check_failed'); }
@@ -16787,7 +17657,7 @@ function confirmSheet({ title, body = '', bodyHtml = '', primary, tone = 'neutra
             resolve(v);
         };
         const onKey = e => {
-            if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+            if (e.key === 'Escape' && !e.target.closest?.('.toast-stack')) { e.preventDefault(); e.stopPropagation(); finish(false); }
             else if (e.key === 'Enter' && tone !== 'danger' && !slide && e.target.tagName !== 'BUTTON') { e.preventDefault(); finish(true); }
         };
         const primaryLabel = primary || t('common.confirm');
@@ -16871,7 +17741,7 @@ function bindToastHover(el) {
     el.addEventListener('mouseleave', () => setToastInside(false));
 }
 function getToastStack() {
-    if (!toastStackEl || (toastStackEl.isConnected === false)) {
+    if (!toastStackEl) {
         toastStackEl = document.getElementById('toast-stack');
         if (!toastStackEl) {
             toastStackEl = document.createElement('div');
@@ -16888,7 +17758,7 @@ function getToastStack() {
                     if (e.key === 'Escape') {
                         const target = e.target?.closest ? e.target.closest('.toast') : null;
                         const item = toastItems.find(x => x.el === target) || toastItems[0];
-                        if (item) { e.preventDefault(); e.stopPropagation(); dismissToastItem(item); }
+                        if (item && !item.pinned) { e.preventDefault(); e.stopPropagation(); dismissToastItem(item); }
                     }
                 });
             }
@@ -16931,101 +17801,80 @@ function getTopVisibleModal() {
     return null;
 }
 
+// Fullscreen content owns the notification layer.
 function layoutToastStack() {
     const stack = getToastStack();
-    const topModal = getTopVisibleModal();
-    const isTop = !!topModal;
-    stack.classList.toggle('is-top', isTop);
-    const active = toastItems.slice(0, TOAST_MAX_VISIBLE);
-    const expandedIdx = active.findIndex(x => x.expanded);
-    const anyRichExpanded = expandedIdx >= 0;
-    const expanded = toastStackInside && !anyRichExpanded && active.length > 1;
-    stack.classList.toggle('expanded', expanded);
-
-    const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800;
-    let topBudget = Math.max(120, vh - 32);
-    if (isTop) {
-        // 寻找当前实际可见的 .sheet（跳过导入预览时被 hidden 的原 .sheet）
-        let visibleSheet = null;
-        if (typeof topModal.querySelectorAll === 'function') {
-            const sheets = Array.from(topModal.querySelectorAll('.sheet'));
-            for (let i = sheets.length - 1; i >= 0; i--) {
-                const s = sheets[i];
-                if (s.hidden) continue;
-                if (typeof getComputedStyle === 'function' && getComputedStyle(s).display === 'none') continue;
-                visibleSheet = s;
-                break;
-            }
-        }
-        const sf = visibleSheet?.querySelector?.('.sf');
-        if (sf && typeof sf.getBoundingClientRect === 'function') {
-            const sfRect = sf.getBoundingClientRect();
-            if (sfRect.height > 0 && sfRect.top > 40) {
-                topBudget = Math.max(56, Math.min(vh - 32, Math.floor(sfRect.top - 24)));
-            }
-        }
-        setElVar(stack, '--toast-top-available', `${topBudget}px`);
-    } else if (stack.style && typeof stack.style.removeProperty === 'function') {
-        stack.style.removeProperty('--toast-top-available');
+    if (!toastItems.length) {
+        stack.style.height = '0px';
+        if (stack.hidePopover && stack.matches(':popover-open')) stack.hidePopover();
+        return;
     }
-
-    if (!active.length) { stack.style.height = '0px'; return; }
-    const bottomGap = vh < 480 ? 24 : 64;
-    const maxBudget = isTop ? topBudget : Math.max(120, vh - bottomGap - 16);
-    const dir = isTop ? 1 : -1;
-    let offset = 0;
-    let visibleCount = 0;
-    active.forEach((item, idx) => {
+    const host = document.fullscreenElement || document.body;
+    if (stack.parentElement !== host && host?.appendChild) host.appendChild(stack);
+    if (stack.showPopover && !stack.matches(':popover-open')) {
+        stack.popover = 'manual';
+        stack.showPopover();
+    }
+    const vv = window.visualViewport;
+    const height = vv?.height || window.innerHeight || 800;
+    const inset = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+    const footer = getTopVisibleModal()?.querySelector?.('.sf')?.getBoundingClientRect?.();
+    // Keep the bottom position when the sheet leaves space below its buttons.
+    const base = height < 480 ? 10 : 72;
+    const below = footer ? window.innerHeight - inset - footer.bottom - base - 24 : 0;
+    const above = footer?.height && footer.top > 80 && below < 128;
+    const bottom = above ? Math.max(8, Math.ceil(window.innerHeight - inset - footer.top) + 24) : base;
+    const limit = below >= 128 ? below : Math.max(64, height - bottom - 16);
+    setElVar(stack, '--toast-bottom', `${inset + bottom}px`);
+    const open = toastItems.find(item => item.expanded);
+    const active = [...toastItems].sort((a,b) => Number(!!b.pinned) - Number(!!a.pinned));
+    const expand = toastStackInside && !open && active.length > 1;
+    stack.classList.toggle('expanded', expand);
+    let offset = 0, deck = 0, used = 0;
+    for (const item of active) {
         const el = item.el;
+        const flat = item.pinned || expand || open;
+        const target = item.pinned || !open || open === item;
+        setElVar(el, '--toast-room', `${Math.max(48,limit-offset)}px`);
         const h = el.offsetHeight || 44;
-        const isTarget = anyRichExpanded ? idx === expandedIdx : true;
-        el.style.zIndex = String(anyRichExpanded && isTarget ? 20 : (10 - idx));
-        if (anyRichExpanded) {
-            setElVar(el, '--ty', '0px');
-            setElVar(el, '--sc', isTarget ? '1' : '0.92');
-            setElVar(el, '--op', isTarget ? '1' : '0');
-            if ('inert' in el) el.inert = !isTarget;
-            el.style.pointerEvents = isTarget ? '' : 'none';
-        } else if (expanded) {
-            // 第一条始终展示；其余通知仅在严格不超可用高度预算且不重叠时展开，否则收起并设为 inert
-            const fits = idx === 0 || (offset + h <= maxBudget);
-            if (fits) {
-                if ('inert' in el) el.inert = false;
-                el.style.pointerEvents = '';
-                setElVar(el, '--ty', `${dir * offset}px`);
-                setElVar(el, '--sc', '1');
-                setElVar(el, '--op', '1');
-                offset += h + 8;
-                visibleCount += 1;
-            } else {
-                setElVar(el, '--ty', '0px');
-                setElVar(el, '--sc', '0.92');
-                setElVar(el, '--op', '0');
-                if ('inert' in el) el.inert = true;
-                el.style.pointerEvents = 'none';
-            }
-        } else {
-            const deckShift = idx * 10;
-            const fitsDeck = idx === 0 || !isTop || (deckShift + h <= maxBudget);
-            if (fitsDeck) {
-                if ('inert' in el) el.inert = false;
-                el.style.pointerEvents = '';
-                setElVar(el, '--ty', `${dir * deckShift}px`);
-                setElVar(el, '--sc', String(Math.max(0.86, 1 - idx * 0.055)));
-                setElVar(el, '--op', String(Math.max(0.55, 1 - idx * 0.18)));
-                visibleCount += 1;
-            } else {
-                setElVar(el, '--ty', '0px');
-                setElVar(el, '--sc', '0.92');
-                setElVar(el, '--op', '0');
-                if ('inert' in el) el.inert = true;
-                el.style.pointerEvents = 'none';
-            }
-        }
-    });
-    const frontH = (anyRichExpanded ? active[expandedIdx].el.offsetHeight : active[0].el.offsetHeight) || 44;
-    stack.style.height = (expanded ? Math.min(Math.max(frontH, offset - 8), maxBudget) : Math.min(frontH + Math.max(0, visibleCount - 1) * 10, maxBudget)) + 'px';
+        const shift = offset + (flat ? 0 : deck * 10);
+        const visible = !!target && shift + h <= limit + 1;
+        el.style.zIndex = String(10 - deck);
+        el.inert = !visible;
+        el.style.pointerEvents = visible ? '' : 'none';
+        setElVar(el, '--ty', `${-shift}px`);
+        setElVar(el, '--sc', String(flat ? 1 : 1 - deck * .055));
+        setElVar(el, '--op', String(!visible ? 0 : flat ? 1 : 1 - deck * .18));
+        if (!visible) continue;
+        used = Math.max(used, shift + h);
+        if (flat) offset += h + 8;
+        else deck++;
+    }
+    stack.style.height = used + 'px';
 }
+function relayoutToasts() {
+    if (toastItems.length) layoutToastStack();
+}
+document.addEventListener('fullscreenchange', relayoutToasts);
+document.addEventListener('animationend', e => {
+    if (toastItems.length && e.target.matches?.('.sheet,.modal')) layoutToastStack();
+});
+window.visualViewport?.addEventListener('resize', relayoutToasts);
+window.visualViewport?.addEventListener('scroll', relayoutToasts);
+
+function languageToast(box, show, failed = true) {
+    const prev = toastItems.find(x => x.customId === 'language');
+    if (prev) dismissToastItem(prev, true);
+    if (!show) return;
+    const el = document.createElement('div');
+    const type = failed ? 'error' : 'info';
+    el.className = 'toast toast-' + type;
+    el.appendChild(box);
+    box.className = 'language-retry';
+    box.hidden = false;
+    pushToastItem({el, type, priority:failed ? 3 : 1, pinned:true, customId:'language', duration:0},0);
+}
+
 function armToastItem(item, ms) {
     clearTimeout(item.timer);
     item.timer = null;
@@ -17063,7 +17912,7 @@ function dismissToastItem(item, immediate = false) {
     item.timer = null;
     const idx = toastItems.indexOf(item);
     if (idx >= 0) toastItems.splice(idx, 1);
-    const keepIdleId = item.el.id === 'toast' && toastItems.length === 0;
+    const keepIdleId = item.el.id === 'toast' && toastItems.length === 0 && !item.customId;
     // Identity-first exit: strip id="toast" immediately whenever another toast exists so DOM never has two #toast nodes.
     if (!keepIdleId && item.el.id === 'toast') clearElId(item.el);
     item.el.inert = true;
@@ -17101,7 +17950,7 @@ window.addEventListener('resize', () => { if (toastItems.length) layoutToastStac
 function supersedeProgressToast(isTerminal) {
     if (!isTerminal) return;
     const front = toastItems[0];
-    if (front && !front.rich && front.type === 'info' && !front.customId) {
+    if (front && !front.pinned && !front.rich && front.type === 'info' && !front.customId) {
         dismissToastItem(front, true);
     }
 }
@@ -17113,7 +17962,14 @@ function pushToastItem(item, duration) {
     bindToastHover(item.el);
     toastItems.unshift(item);
     stack.appendChild(item.el);
-    while (toastItems.length > TOAST_MAX_VISIBLE) dismissToastItem(toastItems[toastItems.length - 1], true);
+    if (toastItems.length > TOAST_MAX_VISIBLE) {
+        const candidates = toastItems.filter(x => x !== item && !x.pinned && !x.expanded);
+        const oldest = candidates.reverse().sort((a,b) => a.priority - b.priority)[0] || (!item.pinned ? item : null);
+        if (oldest) {
+            dismissToastItem(oldest, true);
+            if (oldest === item) return;
+        }
+    }
     syncToastFrontMeta();
     void item.el.offsetWidth;
     item.el.inert = false;
@@ -17127,7 +17983,7 @@ function showToast(message, type = 'info', duration = 3000, attempt = null, opts
     const priority = type === 'error' ? 2 : type === 'warning' ? 1 : 0;
     const front = toastItems[0];
     // A routine success must not erase an active long warning.
-    if (!attempt && front && Date.now() < toastDeadline && toastPriority > priority && toastDeadline - Date.now() > duration) return;
+    if (!attempt && front && !front.pinned && Date.now() < toastDeadline && toastPriority > priority && toastDeadline - Date.now() > duration) return;
     const text = String(message ?? '');
     const customId = opts && opts.id ? String(opts.id) : null;
     const existing = customId ? toastItems.find(x => x.customId === customId)
@@ -17167,7 +18023,7 @@ function showFailureToast(message, details = '', {type = 'error', duration = 800
     if (attempt && !attempt.isCurrent()) return;
     const priority = type === 'error' ? 2 : type === 'warning' ? 1 : 0;
     const front = toastItems[0];
-    if (!attempt && front && Date.now() < toastDeadline && toastPriority > priority && toastDeadline - Date.now() > duration) return;
+    if (!attempt && front && !front.pinned && Date.now() < toastDeadline && toastPriority > priority && toastDeadline - Date.now() > duration) return;
     const ui = (key, fallback) => (typeof i18n !== 'undefined' && i18n.complete(key, {}) ? t(key) : fallback);
     const customId = id ? String(id) : null;
     if (customId) {
@@ -17189,8 +18045,8 @@ function showFailureToast(message, details = '', {type = 'error', duration = 800
     text.textContent = String(message ?? '');
     header.appendChild(text);
     const item = { el, type, priority, text: String(message ?? ''), duration, remaining: duration, armedAt: Date.now(), held: false, timer: null, rich: true, expanded: false, dismissed: false, customId };
-    let detailBox = null;
     if (details) {
+        const copy = document.createElement('button');
         const more = document.createElement('button');
         const pre = document.createElement('pre');
         more.type = 'button';
@@ -17206,13 +18062,22 @@ function showFailureToast(message, details = '', {type = 'error', duration = 800
         more.onclick = () => {
             item.expanded = !item.expanded;
             pre.hidden = !item.expanded;
+            if (item.expanded) el.appendChild(copy);
+            else copy.remove();
             more.setAttribute('aria-expanded', String(item.expanded));
             more.textContent = item.expanded ? ui('failure.details.hide', 'Hide') : ui('failure.details.show', 'Details');
             syncToastTimers();
             layoutToastStack();
         };
         header.appendChild(more);
-        detailBox = pre;
+        copy.className = 'btn sm';
+        copy.type = 'button';
+        copy.textContent = t('common.copy');
+        copy.onclick = async () => {
+            try { await copyTextToClipboard(details); copy.textContent = t('toast.copiedDetails'); }
+            catch (_) { copy.textContent = t('toast.copyFallback'); pre.focus(); }
+        };
+        el.appendChild(pre);
     }
     const close = document.createElement('button');
     close.type = 'button';
@@ -17221,7 +18086,6 @@ function showFailureToast(message, details = '', {type = 'error', duration = 800
     close.setAttribute('aria-label', ui('failure.details.close', 'Close'));
     close.onclick = () => dismissToastItem(item);
     header.appendChild(close);
-    if (detailBox) el.appendChild(detailBox);
     el.setAttribute('role', priority ? 'alert' : 'status');
     el.className = `toast toast-${type} rich`;
     pushToastItem(item, duration);
@@ -17799,6 +18663,8 @@ async function loadOtaPage() {
                     <button class="btn sm dg" id="ota-abort-btn" onclick="abortOta()"><svg class="i"><use href="#ri-stop-line"/></svg>${t('ota.abort')}</button>
                 </div>
                 <div class="t-note ota-prog-note"><span id="ota-state-text">${t('ota.preparing')}</span> · <span id="ota-progress-size">0 / 0</span> <span id="ota-message"></span></div>
+                <div id="ota-outcome" class="ota-outcome" hidden></div>
+                <button type="button" id="ota-read-status" class="btn sm" hidden onclick="readOtaOutcome()">${t('otaFlow.checkStatus')}</button>
             </div>
             
             <!-- 核心信息区：版本 + OTA 服务器 -->
@@ -17809,6 +18675,7 @@ async function loadOtaPage() {
                 </div>
                 <div class="t-note" style="margin-top:4px" id="ota-version-meta">${t('common.loading')}</div>
                 <hr class="sep" style="margin:16px 0">
+                <label class="ota-opts" id="ota-backup-choice" hidden><input id="ota-save-backup" type="checkbox" checked> ${t('otaFlow.keepBackup')}</label>
                 <div class="ota-server">
                     <span class="t-label">${t('ota.serverUrl')}</span>
                     <input type="text" id="ota-server-input" class="field" style="flex:1" placeholder="http://192.168.1.100:57807" aria-label="${t('ota.serverUrl')}" oninput="resetOtaCheckResult()">
@@ -17894,6 +18761,13 @@ async function loadOtaData() {
         if (!pageCurrent()) return;
         if (partResult?.code === 0 && partResult.data?.next) {
             displayPartitionsCompact(partResult.data);
+            const opts = document.getElementById('ota-backup-choice');
+            const include = document.getElementById('ota-url-include-www');
+            if (opts && include) {
+                const sync = () => { opts.hidden = !include.checked || !partResult.data.direct_upload || !partResult.data.sd_mounted; };
+                include.onchange = sync;
+                sync();
+            }
         }
         
         // 4. 检查当前升级状态
@@ -17923,18 +18797,18 @@ function displayPartitionsCompact(data) {
     if (data.running) {
         const p = data.running;
         html += tile(p, `<span class="state ok">${t('ota.partitionRunning')}</span>`, p.version || '—',
-            `<button class="btn sm" onclick="validateOta()"><svg class="i" aria-hidden="true"><use href="#ri-shield-check-line"/></svg>${t('ota.markValid')}</button>`, t('ota.disableRollbackDesc'));
+            `<button class="btn sm" onclick="validateOta()"><svg class="i" aria-hidden="true"><use href="#ri-shield-check-line"/></svg>${t('ota.markValid')}</button>`, data.boot?.label === p.label ? t('otaFlow.nextBoot') : t('ota.disableRollbackDesc'));
     }
     
     // 备用分区
     if (data.next) {
         const p = data.next;
         const hasVersion = p.is_bootable && p.version;
-        const canRollback = data.can_rollback;  // 使用 API 返回的实际可回滚状态
+        const canRollback = data.can_rollback && data.boot?.label !== p.label;  // 使用 API 返回的实际可回滚状态
         html += tile(p, `<span class="state${p.is_bootable ? ' warn' : ''}">${p.is_bootable ? t('ota.partitionBootable') : t('ota.partitionIdle')}</span>`,
             hasVersion ? p.version : (p.is_bootable ? t('otaPage.prevVersion') : t('otaPage.noFirmware')),
             canRollback ? `<button class="btn sm dg" onclick="confirmRollback()"><svg class="i" aria-hidden="true"><use href="#ri-rollback-line"/></svg>${t('ota.rollbackToThis')}</button>` : '',
-            canRollback ? t('ota.loadAfterReboot') : (p.is_bootable ? t('otaPage.cannotRollback') : t('otaPage.partitionEmpty')));
+            data.boot?.label === p.label ? t('otaFlow.nextBoot') : t('otaFlow.writable'));
     }
     
     container.innerHTML = html || '<p class="t-note">' + t('otaPage.noPartitionInfo') + '</p>';
@@ -17964,6 +18838,10 @@ function beginOtaUpgrade(mode) {
     clearInterval(rebootCheckInterval);
     rebootCheckInterval = null;
     otaStep = 'idle';
+    for (const id of ['ota-read-status','ota-outcome']) {
+        const el = document.getElementById(id);
+        if (el) el.hidden = true;
+    }
     otaUpgrade = { mode, phase: 'app', firmwareWritten: false, target: null };
     return otaUpgrade;
 }
@@ -17980,7 +18858,7 @@ function finishOtaUpgrade(upgrade) {
 
 function showOtaUpgradeFailure(upgrade, spec, title = '') {
     if (otaUpgrade !== upgrade || upgrade.phase === 'done') return;
-    const failure = reportFailure(spec);
+    const failure = describeFailure(spec);
     const www = upgrade.firmwareWritten && (spec.op === 'ota.upgradewww' || spec.op === 'ota.startwww');
     const stateEl = document.getElementById('ota-state-text');
     if (stateEl) stateEl.textContent = title || (failure.uncertain
@@ -17988,6 +18866,8 @@ function showOtaUpgradeFailure(upgrade, spec, title = '') {
         : (www ? t('failure.ops.ota.upgradewww.failed') : t('ui.upgradeFailed')));
     const messageEl = document.getElementById('ota-message');
     if (messageEl) messageEl.textContent = failure.message;
+    const check = document.getElementById('ota-read-status');
+    if (check) check.hidden = false;
     const abortBtn = document.getElementById('ota-abort-btn');
     if (abortBtn) abortBtn.style.display = 'none';
     finishOtaUpgrade(upgrade);
@@ -18260,9 +19140,16 @@ async function completeOtaUpgrade(upgrade) {
     // The written inactive partition is the target for every source, including
     // local files, downgrades and same-version reflashes. No server metadata is needed.
     try {
-        const result = requireApiSuccess(await api.call('ota.partitions', null, 'GET'), 'ota.partitions');
+        const readTarget = async () => requireApiSuccess(await api.call('ota.partitions', null, 'GET'), 'ota.partitions');
+        let result = await readTarget();
+        if (result.data?.sd_busy && otaUpgrade === upgrade && upgrade.phase === 'reboot') result = await readTarget();
         if (otaUpgrade !== upgrade || upgrade.phase !== 'reboot') return;
-        const next = result.data?.next;
+        if (result.data?.sd_busy) throw pageFailure('storage_busy');
+        const next = result.data?.direct_upload ? result.data?.boot : result.data?.next;
+        if (result.data?.direct_upload && (result.data.recovery_pending !== false ||
+            (upgrade.direct && (next?.label !== upgrade.slot || next?.version !== upgrade.expected)))) {
+            throw pageFailure('ota_target_unavailable');
+        }
         if (!next?.is_bootable || !next.version || !next.label || next.label === result.data?.running?.label) {
             throw pageFailure('ota_target_unavailable');
         }
@@ -18346,9 +19233,21 @@ function startRebootDetection(upgrade) {
                 <br><span class="t-note">${t('ota.currentVersion')}: ${escapeHtml(running.version)}</span>
             `;
             const stateEl = document.getElementById('ota-state-text');
-            if (stateEl) stateEl.textContent = t('ui.allUpgradeComplete');
-            showToast(t('toast.otaUpgradeSuccess', { version: running.version }), 'success', 3000, { isCurrent: current });
+            if (upgrade.rows) {
+                upgrade.rows[0] = 'running';
+                renderOtaOutcome(upgrade);
+            }
+            const backupFailed = upgrade.rows?.[2] === 'backupFailed';
+            if (stateEl) stateEl.textContent = t(backupFailed ? 'otaFlow.recoveryFailedTitle' : 'ui.allUpgradeComplete');
+            showToast(backupFailed ? t('otaFlow.backupFailedNote') : t('toast.otaUpgradeSuccess', { version: running.version }),
+                backupFailed ? 'warning' : 'success', 3000, { isCurrent: current });
             finishOtaUpgrade(upgrade);
+            if (backupFailed) {
+                const message = document.getElementById('ota-message');
+                message.innerHTML = `${escapeHtml(t('otaFlow.recoveryFailedBody'))}
+                    <button class="btn sm" onclick="window.location.reload()">${escapeHtml(t('otaFlow.reload'))}</button>`;
+                return;
+            }
             setTimeout(() => {
                 if (otaUpgrade === upgrade) window.location.reload();
             }, 3000);
@@ -18718,6 +19617,7 @@ function setOtaUpdateHint(info) {
     syncSysOtaBadge();
 }
 function resetOtaCheckResult() {
+    checkedRelease = null;
     otaCheckSeq++;
     const checkBtn = document.getElementById('ota-check-btn');
     if (checkBtn) {
@@ -18765,6 +19665,7 @@ function syncSysOtaBadge(currentInfo) {
     }
 }
 
+let checkedRelease = null;
 async function checkForUpdates() {
     const pageCurrent = capturePageValidity();
     const serverUrl = document.getElementById('ota-server-input').value.trim();
@@ -18784,37 +19685,11 @@ async function checkForUpdates() {
     statusDiv.innerHTML = '<span class="t-label">' + t('otaPage.checking') + '</span>';
     
     try {
-        // 尝试通过设备测试连接（如果 API 存在）
-        try {
-            console.log('Testing device connectivity to:', serverUrl);
-            const testResult = await api.call('ota.test_connection', { url: serverUrl }, 'POST');
-            if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
-            if (testResult && testResult.data) {
-                const testData = testResult.data;
-                console.log('Device connection test result:', testData);
-                
-                if (!testData.dns_ok) {
-                    throw new Error(t('promptRepair.dnsFailed', {host: testData.host}));
-                }
-                if (!testData.tcp_ok) {
-                    throw new Error(t('promptRepair.tcpFailed', {host: testData.resolved_ip, port: testData.port}));
-                }
-                if (!testData.http_ok) {
-                    throw new Error(t('promptRepair.httpFailed', {message: testData.http_error || t('common.noResponse')}));
-                }
-                console.log(`Device connectivity OK: DNS=${testData.dns_time_ms}ms, TCP=${testData.tcp_time_ms}ms, HTTP=${testData.http_time_ms}ms`);
-            }
-        } catch (testError) {
-            if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
-            // 连接测试 API 可能不存在（旧固件），跳过测试继续检查版本
-            console.warn('Device connection test skipped:', testError.message);
-        }
-        
         // 获取服务器版本信息（从浏览器获取）
         const versionUrl = serverUrl.replace(/\/$/, '') + '/version';
         console.log('Checking for updates:', versionUrl);
         
-        const response = await fetch(versionUrl).catch(() => { throw pageFailure('ota_server_unreachable'); });
+        const response = await fetch(versionUrl, {cache:'no-store'}).catch(() => { throw pageFailure('ota_server_unreachable'); });
         if (isStale()) { if (seq === otaCheckSeq) setActionBtnState(checkBtn, 'idle'); return; }
         if (!response.ok) {
             throw pageFailure('ota_server_http', {status: response.status});
@@ -18833,6 +19708,7 @@ async function checkForUpdates() {
             }
         }
         
+        checkedRelease = {url:serverUrl, info:serverInfo};
         // 比较版本
         const localVersion = currentFirmwareVersion?.version || '0.0.0';
         const serverVersion = serverInfo.version || '0.0.0';
@@ -18953,127 +19829,166 @@ async function upgradeFromServer() {
  * 浏览器从 OTA 服务器下载固件，然后转发给 ESP32
  * 优势：ESP32 无需上网，只需要浏览器能访问 OTA 服务器
  */
+function renderOtaOutcome(upgrade) {
+    const box = document.getElementById('ota-outcome');
+    if (!box || !upgrade.rows || upgrade !== otaUpgrade) return;
+    box.hidden = false;
+    box.innerHTML = ['rowFirmware','rowWebui','rowRecovery'].map((key, i) =>
+        `<div class="ota-row"><span class="ota-part">${escapeHtml(t('otaFlow.' + key))}</span><span class="ota-res">${escapeHtml(t('otaFlow.' + upgrade.rows[i]))}</span></div>`
+    ).join('');
+}
+
+async function readOtaOutcome() {
+    const upgrade = otaUpgrade;
+    try {
+        const {data} = requireApiSuccess(await api.call('ota.partitions', null, 'GET'), 'ota.partitions');
+        if (upgrade !== otaUpgrade) return;
+        const running = data.running?.version || '—';
+        const boot = data.boot?.version || '—';
+        document.getElementById('ota-message').textContent = t('otaFlow.status', {running, boot});
+        if (data.next) displayPartitionsCompact(data);
+    } catch (_) { showToast(t('otaFlow.stateUnknownBody'), 'warning'); }
+}
+
+async function imageHash(bytes) {
+    if (globalThis.crypto?.subtle) {
+        const digest = await crypto.subtle.digest('SHA-256', bytes);
+        return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,'0')).join('');
+    }
+    // On plain LAN HTTP Web Crypto may be unavailable. Load the bundled library only then.
+    if (!window.sha256) await new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = '/vendor/sha/sha256.min.js?v=' + window.TS_ASSET_VERSION;
+        script.onload = resolve;
+        script.onerror = reject;
+        document.head.appendChild(script);
+    });
+    return window.sha256(bytes);
+}
+
 async function upgradeViaProxy(serverUrl) {
     const upgrade = beginOtaUpgrade('proxy');
     if (!upgrade) return;
     const includeWww = document.getElementById('ota-url-include-www')?.checked ?? true;
-    
-    // 获取进度区域元素（已在 upgradeFromServer 中显示）
-    const progressSection = document.getElementById('ota-progress-section');
     const stateEl = document.getElementById('ota-state-text');
-    const progressBar = document.getElementById('ota-progress-bar');
-    const progressPercent = document.getElementById('ota-progress-percent');
-    const progressSize = document.getElementById('ota-progress-size');
-    const messageEl = document.getElementById('ota-message');
-    const abortBtn = document.getElementById('ota-abort-btn');
-    
-    // 计算总步骤数
-    const totalSteps = includeWww ? 4 : 2;  // 下载固件、上传固件、[下载WebUI、上传WebUI]
-    let currentStep = 0;
-    
-    const updateStep = (step, desc) => {
-        currentStep = step;
-        const prefix = `[${step}/${totalSteps}] `;
-        stateEl.textContent = prefix + desc;
+    const bar = document.getElementById('ota-progress-bar');
+    const percent = document.getElementById('ota-progress-percent');
+    const size = document.getElementById('ota-progress-size');
+    const message = document.getElementById('ota-message');
+    const base = serverUrl.replace(/\/$/, '');
+    const currentPage = capturePageValidity();
+    const rows = upgrade.rows = ['pending',includeWww ? 'pending' : 'notSelected','notSavedThisTime'];
+    const stage = label => {
+        stateEl.textContent = t(label);
+        percent.textContent = size.textContent = message.textContent = '';
+        bar.style.width = '0%';
+        renderOtaOutcome(upgrade);
     };
-    
+    function stop(title, body, check = false) {
+        if (otaUpgrade !== upgrade) return;
+        if (rows[2] === 'pending') rows[2] = 'notSavedThisTime';
+        stage('otaFlow.' + title);
+        message.textContent = body;
+        const button = document.getElementById('ota-read-status');
+        if (button) button.hidden = !check;
+        finishOtaUpgrade(upgrade);
+    }
+    let uploading = false, web = false;
     try {
-        // ===== 第一步：浏览器下载固件 =====
-        updateStep(1, t('promptRepair.firmwareDownloading'));
-        const firmwareUrl = serverUrl.replace(/\/$/, '') + '/firmware';
-        messageEl.textContent = typeof t === 'function' ? t('ui.downloadingFromServer') : '从 OTA 服务器下载';
-        progressBar.style.width = '0%';
-        progressPercent.textContent = '0%';
-        progressSize.textContent = typeof t === 'function' ? t('ui.connectingServer') : '正在连接服务器...';
-        abortBtn.style.display = 'none';  // 浏览器下载阶段暂不支持中止
-        
-        console.log('Proxy OTA: Downloading firmware from', firmwareUrl);
-        
-        // 使用 fetch 下载固件（带进度）
-        const firmwareData = await downloadWithProgress(firmwareUrl, (loaded, total) => {
-            const percent = total > 0 ? Math.round((loaded / total) * 100) : 0;
-            progressBar.style.width = percent + '%';
-            progressPercent.textContent = percent + '%';
-            progressSize.textContent = `${formatSize(loaded)} / ${formatSize(total)}`;
-        });
-        
-        console.log('Proxy OTA: Firmware downloaded,', firmwareData.byteLength, 'bytes');
-        showToast(typeof t === 'function' ? t('ota.firmwareDownloadComplete', { size: formatSize(firmwareData.byteLength) }) : `固件下载完成 (${formatSize(firmwareData.byteLength)})`, 'success');
-        
-        // ===== 第二步：上传固件到 ESP32 =====
-        updateStep(2, t('otaPage.uploadingFirmware'));
-        messageEl.textContent = typeof t === 'function' ? t('ui.firmwareSize') + ': ' + formatSize(firmwareData.byteLength) : `固件大小: ${formatSize(firmwareData.byteLength)}`;
-        progressBar.style.width = '0%';
-        progressPercent.textContent = '';
-        progressSize.textContent = typeof t === 'function' ? t('otaPage.writingFlash') : '正在写入 Flash（这可能需要1-2分钟）...';
-        
-        // 调用 ESP32 上传接口（复用现有的 /api/v1/ota/firmware）
-        // 注意：不自动重启，等 www 也完成后再重启
-        await uploadFirmwareToDevice(firmwareData, false);
-        upgrade.firmwareWritten = true;
-        
-        console.log('Proxy OTA: Firmware uploaded to device');
-        showToast(typeof t === 'function' ? t('toast.firmwareWriteComplete') : '固件写入完成！', 'success');
-        progressBar.style.width = '100%';
-        progressPercent.textContent = '';
-        
-        // ===== 第三步：处理 WebUI（如果启用）=====
-        if (includeWww) {
-            upgrade.phase = 'www';
-            updateStep(3, t('otaPage.downloadingWebUI'));
-            const wwwUrl = serverUrl.replace(/\/$/, '') + '/www.bin';
-            messageEl.textContent = typeof t === 'function' ? t('ui.downloadingFromServer') : '从 OTA 服务器下载';
-            progressBar.style.width = '0%';
-            progressPercent.textContent = '0%';
-            progressSize.textContent = typeof t === 'function' ? t('otaPage.connecting') : '正在连接...';
-            
-            try {
-                // 下载 www.bin
-                const wwwData = await downloadWithProgress(wwwUrl, (loaded, total) => {
-                    const percent = total > 0 ? Math.round((loaded / total) * 100) : 0;
-                    progressBar.style.width = percent + '%';
-                    progressPercent.textContent = percent + '%';
-                    progressSize.textContent = `${formatSize(loaded)} / ${formatSize(total)}`;
-                });
-                
-                console.log('Proxy OTA: WWW downloaded,', wwwData.byteLength, 'bytes');
-                showToast(typeof t === 'function' ? t('ota.webuiDownloadComplete', { size: formatSize(wwwData.byteLength) }) : `WebUI 下载完成 (${formatSize(wwwData.byteLength)})`, 'success');
-                
-                // 上传 www.bin
-                updateStep(4, t('otaPage.uploadingWebUI'));
-                messageEl.textContent = typeof t === 'function' ? t('ui.webuiSize') + ': ' + formatSize(wwwData.byteLength) : `WebUI 大小: ${formatSize(wwwData.byteLength)}`;
-                progressBar.style.width = '0%';
-                progressPercent.textContent = '';
-                progressSize.textContent = typeof t === 'function' ? t('ui.writingSpiffs') : '正在写入 SPIFFS...';
-                
-                await uploadWwwToDevice(wwwData);
-
-                console.log('Proxy OTA: WWW uploaded to device');
-                showToast(typeof t === 'function' ? t('toast.webuiWriteComplete') : 'WebUI 写入完成！', 'success');
-                progressBar.style.width = '100%';
-                progressPercent.textContent = '';
-            } catch (wwwError) {
-                console.warn('WWW download/upload failed:', wwwError);
-                wwwError.otaStage = 'www';
-                throw wwwError;
-            }
+        stage('otaFlow.preflight');
+        const info = requireApiSuccess(await api.call('ota.partitions', null, 'GET'),'ota.partitions').data;
+        upgrade.direct = info.direct_upload === true;
+        upgrade.slot = info.next?.label;
+        if (info.sd_busy) return stop('blocked', t('sdCard.reason_busy'), true);
+        if (info.recovery_pending) return stop('blocked', t('otaFlow.rescuePending'));
+        if (upgrade.direct && info.sd_mounted && info.recovery_pending !== false)
+            return stop('blocked', t('otaFlow.rescueUnknown'), true);
+        const mounted = upgrade.direct ? info.sd_mounted :
+            requireApiSuccess(await api.call('storage.status', null, 'GET'),'storage.status').data?.sd?.mounted;
+        if (typeof mounted !== 'boolean') return stop('blocked', t('otaFlow.sdUnknown'), true);
+        if (!mounted) {
+            if (!upgrade.direct) return stop('legacySdRequiredTitle',t('otaFlow.legacySdRequiredBody'));
+            if (!await confirmAction(t('otaFlow.noCardBody'), {title:t('otaFlow.noCardTitle'),
+                primary:t('otaFlow.continueUpgrade'),trapFocus:true})) return stop('cancelled', t('otaFlow.noChange'));
         }
-        
+        if (upgrade !== otaUpgrade || !currentPage()) { finishOtaUpgrade(upgrade); return; }
+        const backup = upgrade.direct && mounted && includeWww && (document.getElementById('ota-save-backup')?.checked ?? true);
+        rows[2] = backup ? 'pending' : !upgrade.direct ? 'legacyBackup' : mounted && includeWww ? 'skippedBackupDone' : 'notSavedThisTime';
+        const release = checkedRelease?.url === serverUrl ? checkedRelease.info :
+            await (await fetch(base + '/version', {cache:'no-store'})).json();
+        const valid = (size, sha) => Number.isSafeInteger(size) && size > 0 && size <= 3 * 1024 * 1024 && /^[a-f0-9]{64}$/i.test(sha);
+        if (!release.version || !valid(release.size, release.sha256) ||
+            (includeWww && !valid(release.www_size, release.www_sha256)))
+            return stop('blocked', t('otaFlow.badManifest'));
+        if (includeWww && upgrade.direct && release.www_size !== info.www_capacity)
+            return stop('blocked', t('otaFlow.badWebSize'));
+        upgrade.expected = release.version;
+        const hashes = [release.sha256.toLowerCase(), release.www_sha256?.toLowerCase()];
+        const images = [];
+        for (let i = 0; i < (includeWww ? 2 : 1); i++) {
+            web = i === 1;
+            const length = web ? release.www_size : release.size;
+            rows[i] = 'downloading';
+            stage(web ? 'otaPage.downloadingWebUI' : 'promptRepair.firmwareDownloading');
+            const bytes = await downloadWithProgress(base + (web ? '/www.bin' : '/firmware'), loaded => {
+                const value = Math.min(100, Math.round(loaded * 100 / length)) + '%';
+                percent.textContent = bar.style.width = value;
+                size.textContent = `${formatSize(loaded)} / ${formatSize(length)}`;
+            },length);
+            if (bytes.byteLength !== length || await imageHash(bytes) !== hashes[i]) {
+                rows[i] = 'mismatch';
+                return stop('blocked', t('otaFlow.hashMismatch'));
+            }
+            images.push(bytes);
+            rows[i] = 'checked';
+        }
+        if (!currentPage()) { finishOtaUpgrade(upgrade); return; }
+        for (let i = 0; i < images.length; i++) {
+            if (upgrade !== otaUpgrade) return;
+            web = i === 1;
+            rows[i] = 'uploading';
+            stage(web ? 'otaPage.uploadingWebUI' : 'otaPage.uploadingFirmware');
+            message.textContent = t('otaFlow.keepPower');
+            uploading = true;
+            const args = upgrade.direct ? 'sha256=' + hashes[i] + (backup && rows[2] !== 'backupFailed' ? '&pair=' + hashes[0] : '') : '';
+            const response = web ? await uploadWwwToDevice(images[i],args) : await uploadFirmwareToDevice(images[i],false,args);
+            images[i] = null;
+            rows[i] = 'written';
+            if (response.data.backup === 'failed' || response.data.status === 'partial') rows[2] = 'backupFailed';
+            else if (web && backup && response.data.backup === 'saved') rows[2] = 'saved';
+            if (web) upgrade.wwwWritten = true;
+            else upgrade.firmwareWritten = true;
+            renderOtaOutcome(upgrade);
+        }
         await completeOtaUpgrade(upgrade);
-        
     } catch (error) {
-        console.error('Proxy OTA failed:', error);
-        const failure = { op: error.otaStage === 'www' ? 'ota.upgradewww' : 'ota.upgrade', error, endpoint: 'ota.proxy', write: true };
-        progressPercent.textContent = '';
-        showOtaUpgradeFailure(upgrade, failure);
+        if (!uploading) {
+            rows[web ? 1 : 0] = 'notWritten';
+            return stop('blocked', t('otaFlow.fetchFailed'));
+        }
+        const timedOut = error.httpStatus === 408 && error.rawMessage === 'Request body timed out';
+        const unknown = !timedOut && (error.uncertain || !error.httpStatus || (!error.data?.stage && error.httpStatus >= 500));
+        rows[web ? 1 : 0] = unknown ? 'unconfirmed' : timedOut ? 'notWritten' : 'failed';
+        if (unknown) return stop('stateUnknownTitle', t('otaFlow.stateUnknownBody'), true);
+        if (timedOut) return stop(web ? 'webTimeout' : 'uploadTimeoutTitle', t('otaFlow.uploadTimeoutBody'), true);
+        if (error.rawMessage === 'recovery_unknown') return stop('blocked', t('otaFlow.rescueUnknown'), true);
+        if (web) {
+            const failed = error.data?.stage;
+            const detail = upgrade.direct && /^webui_(prepare|unmount|erase|write|verify|mount|entry)$/.test(failed)
+                ? t('otaFlow.webStopped', {version:upgrade.expected, stage:t('otaFlow.' + failed)})
+                : t('otaFlow.webuiInterruptedBody');
+            return stop('webuiInterruptedTitle', detail, true);
+        }
+        stop('failed', error.rawMessage === 'recovery_pending' ? t('otaFlow.rescuePending') :
+            error.data?.stage === 'firmware_verify' ? t('otaFlow.invalidApp') : t('otaFlow.writeFailed'), true);
     }
 }
 
 /**
  * 带进度的文件下载
  */
-async function downloadWithProgress(url, onProgress) {
-    const response = await fetch(url).catch(() => { throw pageFailure('ota_server_unreachable'); });
+async function downloadWithProgress(url, onProgress, limit = 3 * 1024 * 1024) {
+    const response = await fetch(url, {cache:'no-store'}).catch(() => { throw pageFailure('ota_server_unreachable'); });
     if (!response.ok) {
         throw pageFailure('ota_server_http', {status: response.status});
     }
@@ -19089,6 +20004,10 @@ async function downloadWithProgress(url, onProgress) {
         const { done, value } = await reader.read().catch(() => { throw pageFailure('ota_download_interrupted'); });
         if (done) break;
         
+        if (loaded + value.length > limit) {
+            await reader.cancel();
+            throw pageFailure('ota_download_interrupted');
+        }
         chunks.push(value);
         loaded += value.length;
         
@@ -19111,15 +20030,15 @@ async function downloadWithProgress(url, onProgress) {
 /**
  * 上传固件到设备
  */
-async function uploadFirmwareToDevice(firmwareData, autoReboot = false) {
-    return uploadImageToDevice(getApiUrl(`/ota/firmware?auto_reboot=${autoReboot}`), firmwareData, 'ota.firmware');
+async function uploadFirmwareToDevice(firmwareData, autoReboot = false, args = '') {
+    return uploadImageToDevice(getApiUrl(`/ota/firmware?auto_reboot=${autoReboot}${args ? '&' + args : ''}`), firmwareData, 'ota.firmware');
 }
 
 /**
  * 上传 WebUI 到设备
  */
-async function uploadWwwToDevice(wwwData) {
-    return uploadImageToDevice(getApiUrl('/ota/www'), wwwData, 'ota.www');
+async function uploadWwwToDevice(wwwData, args = '') {
+    return uploadImageToDevice(getApiUrl('/ota/www' + (args ? '?' + args : '')), wwwData, 'ota.www');
 }
 
 // Sends an image to the device. Throws an ApiOperationError: with the device's own words when it did not take the image,
@@ -19132,8 +20051,9 @@ async function uploadImageToDevice(url, body, operation) {
             body
         });
         const result = await response.json();
-        if (response.ok && result.status === 'success') return { success: true, data: result };
-        throw Object.assign(new ApiOperationError({ code: 7, message: result?.message || result?.error || '' }, operation), { failureToken: 'ota_failed' });
+        if ((response.ok && result.status === 'success') ||
+            (result.status === 'partial' && result.flash_written === true)) return { success: true, data: result };
+        throw new ApiOperationError({code:7, message:result?.message || result?.error || '', data:result}, operation, {httpStatus:response.status});
     } catch (error) {
         if (error instanceof ApiOperationError) throw error;
         throw new ApiOperationError({ code: 10 }, operation, { kind: 'network', uncertain: true });

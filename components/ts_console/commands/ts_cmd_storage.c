@@ -15,6 +15,7 @@
  * @date 2026-01-15
  */
 
+#include "ts_sd_usage.h"
 #include "ts_console.h"
 #include "ts_cmd_help.h"
 #include "ts_storage.h"
@@ -145,13 +146,18 @@ static int do_storage_unmount(void)
     
     ts_console_printf("Unmounting SD card...\n");
     
-    esp_err_t ret = ts_storage_unmount_sd();
-    if (ret != ESP_OK) {
-        ts_console_error("Failed to unmount SD card: %s\n", esp_err_to_name(ret));
+    ts_api_result_t result = {0};
+    esp_err_t ret = ts_api_call("storage.unmount", NULL, &result);
+    if (ret != ESP_OK || result.code != TS_API_OK) {
+        ts_console_error("SD card: %s\n", ret == ESP_ERR_NOT_ALLOWED ?
+            "SD automation requires Root in the unlocked WebUI" :
+            result.message ? result.message : esp_err_to_name(ret));
+        ts_api_result_free(&result);
         return 1;
     }
     
-    ts_console_success("SD card unmounted\n");
+    ts_api_result_free(&result);
+    ts_console_success("SD card safely ejected. You can now remove it.\n");
     return 0;
 }
 
@@ -161,6 +167,8 @@ static int do_storage_unmount(void)
 
 static int list_directory(const char *path, bool recursive, int depth, bool json, bool *first)
 {
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(path, &sd_in_use)) return 1;
     DIR *dir = opendir(path);
     if (!dir) {
         if (!json) {
@@ -266,6 +274,8 @@ static int do_storage_list(const char *path, bool recursive, bool json)
 
 static int do_storage_read(const char *filepath)
 {
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(filepath, &sd_in_use)) return 1;
     FILE *f = fopen(filepath, "r");
     if (!f) {
         ts_console_error("Cannot open file: %s\n", filepath);

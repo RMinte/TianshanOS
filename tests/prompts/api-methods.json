@@ -247,6 +247,8 @@
     "storage.mount": 14,
     "storage.read": 3,
     "storage.rename": 14,
+    "storage.sd.inspect": 3,
+    "storage.sd.prepare": 2,
     "storage.status": 3,
     "storage.unmount": 14,
     "system.apis": 3,

@@ -9,6 +9,7 @@
  * @version 0.1.0
  */
 
+#include "ts_sd_usage.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -209,6 +210,8 @@ static esp_err_t parse_json_object(const char *prefix, cJSON *obj)
  */
 static char *read_file_content(const char *filepath, size_t *size)
 {
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(filepath, &sd_in_use)) return NULL;
     FILE *fp = fopen(filepath, "r");
     if (fp == NULL) {
         return NULL;
@@ -254,6 +257,8 @@ static char *read_file_content(const char *filepath, size_t *size)
  */
 static esp_err_t write_file_content(const char *filepath, const char *content)
 {
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(filepath, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     FILE *fp = fopen(filepath, "w");
     if (fp == NULL) {
         ESP_LOGE(TAG, "Failed to open file for writing: %s", filepath);

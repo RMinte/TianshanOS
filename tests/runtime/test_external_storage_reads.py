@@ -41,7 +41,7 @@ typedef enum {FR_OK,FR_NO_FILE,FR_NO_PATH,FR_DISK_ERR} FRESULT;
 typedef struct {char fname[256];} FILINFO;
 static char s_mount_point[32]="/sdcard";
 static void *s_card=(void *)1;
-void ts_storage_sd_lock(void){}
+bool ts_storage_sd_try_lock(void){return true;}
 void ts_storage_sd_unlock(void){}
 static BYTE ff_diskio_get_pdrv_card(void *card){(void)card;return 0;}
 static FRESULT f_stat(const char *path,FILINFO *info){
@@ -60,6 +60,12 @@ driver=source('components/ts_storage/src/ts_storage_sd.c')
 if 'esp_err_t ts_storage_sd_resolve_name(' in driver:code+=function(driver,'ts_storage_sd_resolve_name')
 if 'bool ts_storage_sd_name_is(' in driver:code+=function(driver,'ts_storage_sd_name_is')
 code+=source('components/ts_storage/src/ts_storage_paths.c')+'\n'
+code+=r"""
+static esp_err_t ts_api_sd_no_session(const cJSON *p,ts_api_result_t *r){(void)p;(void)r;return ESP_FAIL;}
+static esp_err_t ts_api_sd_inspect(const cJSON *p,uint32_t s,ts_api_result_t *r){(void)s;return ts_api_sd_no_session(p,r);}
+#define ts_api_sd_prepare ts_api_sd_inspect
+#define ts_api_sd_eject ts_api_sd_inspect
+"""
 storage=source('components/ts_api/src/ts_api_storage.c')
 if 'static esp_err_t storage_read_for_session(' in storage:
     for name in ['storage_read_for_session','storage_list_for_session','storage_info_for_session','storage_file_for_session']:code+=function(storage,name)
@@ -90,12 +96,13 @@ static void downloading(const char *path,unsigned identity,bool private_path,boo
  check(status==expected,"dedicated download gives correct login/admin/path status");check(sent_files==before+allowed,"rejected download never reaches private-file sender");if(!valid)check(lookups==stat_before,"anonymous download denied before FAT metadata");
 }
 int main(void){
- check(ts_api_init()==ESP_OK&&ts_api_storage_register()==ESP_OK,"real registry and nine storage names initialize");
+ check(ts_api_init()==ESP_OK&&ts_api_storage_register()==ESP_OK,"real registry and eleven storage names initialize");
 
  const struct {const char *name;unsigned level,methods,mode;} policies[]={
+ {"storage.sd.inspect",3,3,TS_API_ACCESS_ADMIN},{"storage.sd.prepare",3,2,TS_API_ACCESS_ADMIN},
  {"storage.status",0,3,TS_API_ACCESS_PUBLIC},{"storage.mount",3,14,TS_API_ACCESS_ADMIN},{"storage.unmount",3,14,TS_API_ACCESS_ADMIN},{"storage.list",1,3,TS_API_ACCESS_READ},{"storage.delete",3,14,TS_API_ACCESS_ADMIN},{"storage.mkdir",3,14,TS_API_ACCESS_ADMIN},{"storage.rename",3,14,TS_API_ACCESS_ADMIN},{"storage.info",1,3,TS_API_ACCESS_READ},{"storage.read",1,3,TS_API_ACCESS_READ}};
- cJSON *names_all=ts_api_list(TS_API_CAT_MAX);check(cJSON_GetArraySize(names_all)==9,"actual nine storage registrations are complete");cJSON_Delete(names_all);
- for(unsigned i=0;i<9;i++){ts_api_access_t access={0};check(ts_api_get_access(policies[i].name,&access)==ESP_OK,"all storage policies query");check(access.minimum_level==policies[i].level&&access.allowed_methods==policies[i].methods&&access.external_access==policies[i].mode&&access.requires_auth==(policies[i].level>0),"nine independent role/method contracts");}
+ cJSON *names_all=ts_api_list(TS_API_CAT_MAX);check(cJSON_GetArraySize(names_all)==11,"actual eleven storage registrations are complete");cJSON_Delete(names_all);
+ for(unsigned i=0;i<11;i++){ts_api_access_t access={0};check(ts_api_get_access(policies[i].name,&access)==ESP_OK,"all storage policies query");check(access.minimum_level==policies[i].level&&access.allowed_methods==policies[i].methods&&access.external_access==policies[i].mode&&access.requires_auth==(policies[i].level>0),"eleven independent role/method contracts");}
  const char *private_paths[]={"/sdcard/ssh","/sdcard/SSH","/sdcard/ssh/sub/sentinel.txt","/sdcard/foo/../ssh/sentinel.txt","/sdcard/ssh. /sentinel.txt","/sdcard/ssh\\sentinel.txt","/sdcard/SSH_ALIAS/sentinel.txt","/sdcard/config/network.json","/sdcard/CONFIG/ssh_hosts/a","/sdcard/foo/../config/wifi.json","/sdcard/config. /wifi.json","/sdcard/config\\wifi.json","/sdcard/confıg/wifi.json","/sdcard/CONFID~1/wifi.json","/sdcard/pki/ca-chain.crt","/sdcard/PKIPRI~1/ca-chain.crt","/spiffs/keys","/www/js/app.js","/autocfg/state.json"};
  const char *data_paths[]={"/sdcard/ssh-other/sentinel.txt","/sdcard/ssh/../images/pic.png","/sdcard","/sdcard/images/pic.png","/sdcard/自定义/file.txt","/sdcard/logs/sys.log","/sdcard/missing/file.txt","/sdcard/config/../images/pic.png","/sdcard/literal%2Fconfig/file"};
  const char *invalid_paths[]={"/sdcard-other/a","/spiffs-other/a","/unknown/a","relative","/","/sdcard/config\t/a"};

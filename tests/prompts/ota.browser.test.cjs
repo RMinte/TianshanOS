@@ -17,7 +17,12 @@ async function otaPage(language, mode, run) {
         switch (call.endpoint) {
             case 'ota/server/get': return {code: 0, data: {url: 'https://ota.fixture.invalid'}};
             case 'ota/version': return {code: 0, data: {version: state.running.version, project: 'TianShanOS', compile_date: 'Oct 1 2026', compile_time: '00:00:00'}};
-            case 'ota/partitions': return {code: 0, data: {running: state.running, next: target}};
+            case 'ota/partitions':
+                if (mode === 'sd-busy-once' && state.wwwWritten && !state.busySeen) {
+                    state.busySeen = true;
+                    return {code:0, data:{direct_upload:true, sd_busy:true, recovery_pending:null}};
+                }
+                return {code: 0, data: {running: state.running, next: target, boot: state.firmwareWritten ? target : state.running, direct_upload:!mode.startsWith('manual-'),www_capacity:32,sd_mounted:true,recovery_pending:false}};
             case 'ota/test_connection': return {code: 0, data: {dns_ok: true, tcp_ok: true, http_ok: true}};
             case 'ota/progress': return {code: 0, data: {state: state.app, percent: 100}};
             case 'ota/www/start':
@@ -53,7 +58,8 @@ async function otaPage(language, mode, run) {
         await d.page.route('https://ota.fixture.invalid/**', async route => {
             const url = route.request().url();
             if (url.endsWith('/version')) {
-                await route.fulfill({json: {version: target.version, compile_date: 'Oct 13 2026', compile_time: '00:00:00', size: 32}});
+                const hash = require('node:crypto').createHash('sha256').update(Buffer.alloc(32)).digest('hex');
+                await route.fulfill({json: {sha256:hash,www_size:32,www_sha256:hash,version: target.version, compile_date: 'Oct 13 2026', compile_time: '00:00:00', size: 32}});
                 return;
             }
             if (mode === 'download-paused' && url.endsWith('/www.bin')) {
@@ -326,6 +332,7 @@ for (const language of ['zh-CN', 'en-US']) {
     test(`${language}: real OTA page keeps one owner while WWW download is slow`, async () => {
         await otaPage(language, 'download-paused', async ({page, calls, reached, gate, state}) => {
             await reached.promise;
+            assert.equal(state.firmwareWritten, false, 'both images must finish downloading before the first upload');
             assert.equal(await page.locator('#ota-manual').evaluate(section => section.open), false);
             await expectIndependentProgress(page, false);
             await page.waitForTimeout(1500);
@@ -341,13 +348,22 @@ for (const language of ['zh-CN', 'en-US']) {
         });
     });
 
+    test(`${language}: temporary SD contention only rechecks the boot target`, async () => {
+        await otaPage(language, 'sd-busy-once', async ({page,calls,state}) => {
+            await page.waitForFunction(() => document.getElementById('ota-state-text').textContent === t('ui.allUpgradeComplete'));
+            assert.equal(state.busySeen, true);
+            for (const endpoint of ['ota/firmware','ota/www','system/reboot'])
+                assert.equal(calls.filter(c => c.endpoint === endpoint).length, 1);
+        });
+    });
+
     test(`${language}: a lost WWW upload answer shows partial, unconfirmed success without reboot`, async () => {
         await otaPage(language, 'upload-drop', async ({page, calls, state}) => {
-            await page.waitForFunction(() => document.getElementById('ota-state-text').textContent === t('failure.ops.ota.upgradewww.unknown'));
+            await page.waitForFunction(() => document.getElementById('ota-state-text').textContent === t('otaFlow.stateUnknownTitle'));
             assert.equal(state.firmwareWritten, true);
             assert.equal(state.wwwWritten, false);
             assert.equal(calls.filter(call => call.endpoint === 'system/reboot').length, 0);
-            await kit.toastIs(page, 'warning');
+            assert(await page.locator('#ota-read-status').isVisible());
         });
     });
 
@@ -355,7 +371,7 @@ for (const language of ['zh-CN', 'en-US']) {
         await otaPage(language, 'wrong-build', async ({page}) => {
             await page.waitForFunction(() => document.getElementById('ota-state-text').textContent === t('promptRepair.otaRebootMismatch'));
             assert.match(await page.locator('#ota-message').textContent(), /0\.6\.2\+other/);
-            assert.equal(await page.locator('#toast').getAttribute('class'), 'toast toast-error show rich');
+            assert(await page.locator('#ota-read-status').isVisible());
         });
     });
 
@@ -366,7 +382,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.waitForFunction(() => document.getElementById('ota-state-text').textContent === t('promptRepair.otaRebootUnconfirmed'));
             assert.match(await page.locator('#ota-message').textContent(), /0\.6\.2\+target/);
             await page.locator('#ota-message [onclick="window.location.reload()"]', {strict: true}).waitFor();
-            await kit.toastIs(page, 'warning');
+            assert(await page.locator('#ota-read-status').isVisible());
         });
     });
 }

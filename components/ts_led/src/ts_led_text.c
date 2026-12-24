@@ -412,6 +412,7 @@ typedef struct {
     bool active;
     char text[256];              /**< 文本副本 */
     ts_font_t *font;
+    bool owns_font;
     ts_led_rgb_t color;
     int16_t base_x;              /**< 基准 X 位置 */
     int16_t base_y;              /**< 基准 Y 位置 */
@@ -816,7 +817,7 @@ static void ensure_overlay_task(void)
 esp_err_t ts_led_text_overlay_start(const char *device_name, 
                                      const ts_text_overlay_config_t *config)
 {
-    if (!device_name || !config || !config->text || !config->font) {
+    if (!device_name || !config || !config->text || (!config->font && !config->font_path)) {
         return ESP_ERR_INVALID_ARG;
     }
     
@@ -843,15 +844,21 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
     xSemaphoreTake(mutex, portMAX_DELAY);
     ts_text_overlay_state_t *state = &s_overlays[idx];
     
-    // 停止之前的覆盖层
-    if (state->active) {
-        state->active = false;
-        // 隐藏之前的覆盖层
-        if (state->overlay_layer) {
-            ts_led_layer_set_visible(state->overlay_layer, false);
+    /* One active overlay owns one font. Reuse its glyph cache on text updates.
+     * Never hold the renderer mutex while opening a new SD file. */
+    ts_font_t *font = config->font;
+    if (!font) {
+        if (state->owns_font && !strcmp(state->font->path, config->font_path)) {
+            font = state->font;
+        } else {
+            xSemaphoreGive(mutex);
+            font = ts_font_load(config->font_path, NULL);
+            if (!font) return ESP_ERR_NOT_FOUND;
+            xSemaphoreTake(mutex, portMAX_DELAY);
         }
     }
-    
+    ts_font_t *old = state->owns_font && state->font != font ? state->font : NULL;
+
     // 获取或创建覆盖层（layer 1）
     state->overlay_layer = ts_led_layer_get(dev, TEXT_OVERLAY_LAYER_INDEX);
     if (!state->overlay_layer) {
@@ -862,7 +869,9 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
         esp_err_t ret = ts_led_layer_create(dev, &layer_cfg, &state->overlay_layer);
         if (ret != ESP_OK || !state->overlay_layer) {
             ESP_LOGE(TAG, "Failed to create overlay layer");
+            bool discard = !config->font && font != state->font;
             xSemaphoreGive(mutex);
+            if (discard) ts_font_unload(font);
             return ESP_ERR_NO_MEM;
         }
         ESP_LOGI(TAG, "Created overlay layer for text");
@@ -875,7 +884,8 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
     // 初始化状态
     strncpy(state->text, config->text, sizeof(state->text) - 1);
     state->text[sizeof(state->text) - 1] = '\0';
-    state->font = config->font;
+    state->font = font;
+    state->owns_font = !config->font;
     state->color = config->color;
     state->base_x = config->x;
     state->base_y = config->y;
@@ -892,12 +902,12 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
     // 预计算文本尺寸
     ts_text_metrics_t metrics;
     ts_text_options_t opts = TS_TEXT_DEFAULT_OPTIONS();
-    if (ts_led_text_measure(config->text, config->font, &opts, &metrics) == ESP_OK) {
+    if (ts_led_text_measure(config->text, font, &opts, &metrics) == ESP_OK) {
         state->text_width = metrics.width;
         state->text_height = metrics.height;
     } else {
-        state->text_width = strlen(config->text) * config->font->header.width;
-        state->text_height = config->font->header.height;
+        state->text_width = strlen(config->text) * font->header.width;
+        state->text_height = font->header.height;
     }
     
     // 滚动模式初始位置
@@ -915,7 +925,25 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
              device_name, state->text, config->scroll, config->invert_on_overlap);
     
     xSemaphoreGive(mutex);
+    ts_font_unload(old);
     return ESP_OK;
+}
+
+bool ts_led_text_overlay_font_info(const char *device_name, uint8_t *width, uint8_t *height,
+                                   uint32_t *hits, uint32_t *misses)
+{
+    int idx = get_overlay_index(device_name);
+    if (idx < 0) return false;
+    SemaphoreHandle_t mutex = ts_led_get_state()->mutex;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    ts_font_t *font = s_overlays[idx].font;
+    bool active = font != NULL;
+    if (active) {
+        ts_font_get_size(font, width, height);
+        ts_font_get_stats(font, hits, misses);
+    }
+    xSemaphoreGive(mutex);
+    return active;
 }
 
 /* Caller owns the existing LED state mutex, also held for a complete glyph frame. */
@@ -923,6 +951,7 @@ static void stop_overlay(ts_text_overlay_state_t *state)
 {
     state->active = false;
     state->font = NULL;
+    state->owns_font = false;
     if (state->overlay_layer) {
         ts_led_layer_clear(state->overlay_layer);
         ts_led_layer_set_visible(state->overlay_layer, false);
@@ -938,8 +967,10 @@ esp_err_t ts_led_text_overlay_stop(const char *device_name)
     ts_led_state_t *led = ts_led_get_state();
     if (!led->initialized) return ESP_OK;
     xSemaphoreTake(led->mutex, portMAX_DELAY);
+    ts_font_t *old = s_overlays[idx].owns_font ? s_overlays[idx].font : NULL;
     stop_overlay(&s_overlays[idx]);
     xSemaphoreGive(led->mutex);
+    ts_font_unload(old);
     return ESP_OK;
 }
 
@@ -981,6 +1012,18 @@ esp_err_t ts_led_text_overlay_update(const char *device_name, const char *text)
     
     xSemaphoreGive(mutex);
     return ESP_OK;
+}
+
+bool ts_led_text_uses_sd(void)
+{
+    ts_led_state_t *led = ts_led_get_state();
+    if (!led->initialized || xSemaphoreTake(led->mutex, 0) != pdTRUE) return false;
+    bool active = false;
+    for (int i = 0; i < MAX_OVERLAY_DEVICES; ++i) {
+        if (s_overlays[i].font && s_overlays[i].font->sd_in_use) active = true;
+    }
+    xSemaphoreGive(led->mutex);
+    return active;
 }
 
 bool ts_led_text_overlay_is_active(const char *device_name)

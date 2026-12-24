@@ -33,6 +33,9 @@ static char target[256];
 static void check(bool value,const char *why){++checks;if(!value){++failures;fprintf(stderr,"FAIL: %s\n",why);}}
 void ts_api_result_ok(ts_api_result_t *r,cJSON *d){r->code=TS_API_OK;r->data=d;}
 void ts_api_result_error(ts_api_result_t *r,ts_api_result_code_t c,const char *m){r->code=c;r->message=(char *)m;}
+bool ts_storage_sd_try_lock(void){return true;}
+bool ts_storage_sd_mounted(void){return true;}
+void ts_storage_sd_unlock(void){}
 bool ts_storage_sd_name_is(const char *path,const char *name){return !strcmp(name,"automation")&&!strcmp(path,"/sdcard/config/AUTOMA~1");}
 bool ts_storage_exists(const char *p){(void)p;return true;}
 bool ts_storage_is_dir(const char *p){(void)p;return false;}
@@ -50,7 +53,7 @@ code+=r"""
 """
 code+='esp_err_t ts_storage_sd_resolve_name(const char *p,char *n,size_t z){const char *name=!strcmp(p,"/sdcard/config/AUTOMA~1")?"automation":strrchr(p,\'/\')+1;snprintf(n,z,"%s",name);return ESP_OK;}\n'
 code+=source('components/ts_storage/src/ts_storage_paths.c')+'\n'
-for path,names in [('components/ts_api/src/ts_api_storage.c',['storage_mutation_failure','api_storage_delete','api_storage_mkdir','api_storage_rename']),('components/ts_api/src/ts_api_sftp.c',['sftp_connect_error','api_sftp_get']),('components/ts_api/src/ts_api_led.c',['api_led_cc_export'])]:
+for path,names in [('components/ts_api/src/ts_api_storage.c',['sd_access_error','storage_mutation_failure','api_storage_delete','api_storage_mkdir','api_storage_rename']),('components/ts_api/src/ts_api_sftp.c',['sftp_connect_error','api_sftp_get']),('components/ts_api/src/ts_api_led.c',['api_led_cc_export'])]:
     for name in names:code+=body(path,name)
 code+=r"""
 static void call_writer(unsigned which,const char *path,bool allowed){

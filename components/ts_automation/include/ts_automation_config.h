@@ -26,11 +26,14 @@ typedef enum {
 
 /* After SDK variables and empty managers are ready. */
 esp_err_t ts_auto_config_startup(ts_auto_config_error_t *error);
+esp_err_t ts_auto_prepare_sd_directory(void);
 /* Explicit check: inspect the driver once, mount once if needed, and retain
  * internal mode when a card reappears. Periodic status reads do no I/O. */
 esp_err_t ts_auto_config_refresh(ts_auto_config_error_t *error);
 /* Completed mount/unmount notification: no probing or automatic remount. */
 esp_err_t ts_auto_config_storage_changed(ts_auto_config_error_t *error);
+/* Explicit user eject may change the selected automation source. */
+esp_err_t ts_auto_config_eject_sd(bool root);
 esp_err_t ts_auto_config_reload(ts_auto_config_error_t *error);
 void ts_auto_config_shutdown(void);
 esp_err_t ts_auto_config_backup(const char *active_version,ts_auto_config_error_t *error);

@@ -10,6 +10,7 @@
  * @version 1.0.0
  */
 
+#include "ts_sd_usage.h"
 #include <string.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -915,6 +916,8 @@ static esp_err_t ensure_config_dir(void)
 
 static esp_err_t read_json_file(const char *path, cJSON **root)
 {
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     FILE *f = fopen(path, "r");
     if (f == NULL) {
         return TS_CONFIG_ERR_NOT_FOUND;
@@ -959,6 +962,8 @@ static esp_err_t read_json_file(const char *path, cJSON **root)
 
 static esp_err_t write_json_file(const char *path, cJSON *root)
 {
+    TS_SD_GUARD(sd_in_use);
+    if (!ts_sd_use_begin(path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     char *str = cJSON_Print(root);
     if (str == NULL) {
         return ESP_ERR_NO_MEM;
