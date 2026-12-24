@@ -23,11 +23,12 @@
 /*                          API Handlers                                      */
 /*===========================================================================*/
 
-/**
- * @brief storage.status - Get storage status
- */
-static esp_err_t sd_access_error(ts_api_result_t *result)
+static esp_err_t storage_access_error(ts_api_result_t *result, const char *path)
 {
+    if (!strncmp(path, "/www", 4)) {
+        ts_api_result_error(result, TS_API_ERR_BUSY, "webui_updating");
+        return ESP_ERR_INVALID_STATE;
+    }
     if (!ts_storage_sd_try_lock()) {
         ts_api_result_error(result, TS_API_ERR_BUSY, "storage_busy");
         return ESP_ERR_INVALID_STATE;
@@ -75,7 +76,7 @@ static esp_err_t api_storage_mount(const cJSON *params, ts_api_result_t *result)
     }
     
     esp_err_t ret = ts_storage_mount_sd(NULL);
-    if (ret == ESP_ERR_INVALID_STATE) return sd_access_error(result);
+    if (ret == ESP_ERR_INVALID_STATE) return storage_access_error(result, "/sdcard");
     if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to mount SD card");
         return ret;
@@ -121,7 +122,7 @@ static esp_err_t api_storage_list(const cJSON *params, ts_api_result_t *result)
     }
     
     TS_FILE_GUARD(sd);
-    if (!ts_file_use_begin(path, &sd)) return sd_access_error(result);
+    if (!ts_file_use_begin(path, &sd)) return storage_access_error(result, path);
     DIR *dir = opendir(path);
     if (!dir) {
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Directory not found");
@@ -168,14 +169,12 @@ static esp_err_t api_storage_list(const cJSON *params, ts_api_result_t *result)
     return ESP_OK;
 }
 
-/**
- * @brief storage.delete - Delete file or directory
- * @param params { "path": "/sdcard/file.txt" }
- */
-static esp_err_t storage_mutation_failure(ts_api_result_t *result, esp_err_t ret, const char *message)
+static esp_err_t storage_mutation_failure(ts_api_result_t *result, const char *path, esp_err_t ret, const char *message)
 {
-    if (ret == ESP_ERR_INVALID_STATE) return sd_access_error(result);
-    if (ret == ESP_ERR_NOT_ALLOWED) {
+    if (ret == ESP_ERR_INVALID_STATE) return storage_access_error(result, path);
+    if (ret == ESP_ERR_NOT_FOUND) {
+        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "File not found");
+    } else if (ret == ESP_ERR_NOT_ALLOWED) {
         ts_api_result_error(result, TS_API_ERR_NO_PERMISSION, "automation_configuration_managed");
     } else if (ret == ESP_ERR_INVALID_ARG) {
         ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "storage_path_invalid");
@@ -207,22 +206,11 @@ static esp_err_t api_storage_delete(const cJSON *params, ts_api_result_t *result
     }
     
     esp_err_t ret = ts_storage_check_external_write_path(path, true);
-    if (ret != ESP_OK) return storage_mutation_failure(result, ret, "Failed to delete");
-    if (!ts_storage_exists(path)) {
-        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "File not found");
-        return ESP_ERR_NOT_FOUND;
-    }
-    
-    if (ts_storage_is_dir(path)) {
-        ret = ts_storage_rmdir_r(path);
-    } else {
-        ret = ts_storage_delete(path);
-    }
-    
-    if (ret != ESP_OK) {
-        return storage_mutation_failure(result, ret, "Failed to delete");
-    }
-    
+    ts_file_info_t info;
+    if (ret == ESP_OK) ret = ts_storage_stat(path, &info);
+    if (ret == ESP_OK) ret = info.is_directory ? ts_storage_rmdir_r(path) : ts_storage_delete(path);
+    if (ret != ESP_OK) return storage_mutation_failure(result, path, ret, "Failed to delete");
+
     cJSON *data = cJSON_CreateObject();
     cJSON_AddStringToObject(data, "deleted", path);
     
@@ -250,12 +238,9 @@ static esp_err_t api_storage_mkdir(const cJSON *params, ts_api_result_t *result)
     const char *path = path_param->valuestring;
     
     esp_err_t ret = ts_storage_check_external_write_path(path, false);
-    if (ret != ESP_OK) return storage_mutation_failure(result, ret, "Failed to create directory");
-    ret = ts_storage_mkdir_p(path);
-    if (ret != ESP_OK) {
-        return storage_mutation_failure(result, ret, "Failed to create directory");
-    }
-    
+    if (ret == ESP_OK) ret = ts_storage_mkdir_p(path);
+    if (ret != ESP_OK) return storage_mutation_failure(result, path, ret, "Failed to create directory");
+
     cJSON *data = cJSON_CreateObject();
     cJSON_AddStringToObject(data, "created", path);
     
@@ -287,17 +272,11 @@ static esp_err_t api_storage_rename(const cJSON *params, ts_api_result_t *result
     
     esp_err_t ret = ts_storage_check_external_write_path(from, true);
     if (ret == ESP_OK) ret = ts_storage_check_external_write_path(to, true);
-    if (ret != ESP_OK) return storage_mutation_failure(result, ret, "Failed to rename");
-    if (!ts_storage_exists(from)) {
-        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Source file not found");
-        return ESP_ERR_NOT_FOUND;
-    }
-    
-    ret = ts_storage_rename(from, to);
-    if (ret != ESP_OK) {
-        return storage_mutation_failure(result, ret, "Failed to rename");
-    }
-    
+    ts_file_info_t info;
+    if (ret == ESP_OK) ret = ts_storage_stat(from, &info);
+    if (ret == ESP_OK) ret = ts_storage_rename(from, to);
+    if (ret != ESP_OK) return storage_mutation_failure(result, from, ret, "Failed to rename");
+
     cJSON *data = cJSON_CreateObject();
     cJSON_AddStringToObject(data, "from", from);
     cJSON_AddStringToObject(data, "to", to);
@@ -327,6 +306,7 @@ static esp_err_t api_storage_info(const cJSON *params, ts_api_result_t *result)
     
     ts_file_info_t info;
     esp_err_t ret = ts_storage_stat(path, &info);
+    if (ret == ESP_ERR_INVALID_STATE) return storage_access_error(result, path);
     if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "File not found");
         return ret;
@@ -363,7 +343,7 @@ static esp_err_t api_storage_read(const cJSON *params, ts_api_result_t *result)
     const char *path = path_param->valuestring;
     
     TS_FILE_GUARD(sd);
-    if (!ts_file_use_begin(path, &sd)) return sd_access_error(result);
+    if (!ts_file_use_begin(path, &sd)) return storage_access_error(result, path);
     // 检查文件是否存在
     if (!ts_storage_exists(path)) {
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "File not found");

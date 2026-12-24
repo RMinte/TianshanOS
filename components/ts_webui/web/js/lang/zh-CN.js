@@ -3399,6 +3399,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
             sd_font_in_use: { why: '点阵屏正在使用卡上的字体', hint: '请先停止文字显示，再弹出 SD 卡。' },
             sd_automation_unconfirmed: { why: 'SD 卡已卸载，但自动化配置切换未完成', hint: '请先保留卡片，检查自动化设置。' },
             sd_eject_failed: { why: '未能确认 SD 卡已安全弹出', hint: '请先不要拔卡。请检查卡的状态。' },
+            webui_updating: { why: "设备正在更新 WebUI", hint: "请等更新完成后再访问网页文件。" },
             storage_busy: { why: "SD 卡正在使用中", hint: "请等当前操作完成后再试。" },
             storage_unavailable: { why: "当前使用的存储位置不可用", hint: "请检查 SD 卡或设备内部存储，再重新读取配置。" },
             storage_full: { why: "当前存储空间不足", hint: "请删除不需要的配置或文件，腾出空间后再保存。" },

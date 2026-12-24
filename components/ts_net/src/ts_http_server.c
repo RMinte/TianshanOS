@@ -402,7 +402,8 @@ static esp_err_t send_file(ts_http_request_t *req, const char *filepath, bool pr
 {
     if (!req || !filepath) return ESP_ERR_INVALID_ARG;
     TS_FILE_GUARD(access);
-    if (!ts_file_use_begin(filepath, &access)) return ts_http_send_error(req, 503, "storage_busy");
+    if (!ts_file_use_begin(filepath, &access))
+        return ts_http_send_error(req, 503, !strncmp(filepath, "/www/", 5) ? "webui_updating" : "storage_busy");
     /* SDK keeps header value pointers until the response is sent. */
     char disposition[3 * 256 + 80] = "attachment; filename=\"download\"; filename*=UTF-8''";
     /* API downloads must not inherit the public asset cache policy, including

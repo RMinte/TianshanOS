@@ -30,7 +30,8 @@ code = admission.replace('static bool ts_storage_sd_try_lock(void) { return !pth
 typedef int ts_api_result_t;
 typedef struct { size_t size; } ts_file_info_t;
 enum { TS_API_ERR_NOT_FOUND=404, TS_API_ERR_BUSY=409 };
-#define ts_api_result_error(r,c,m) (*(r)=(c))
+static const char *reason;
+#define ts_api_result_error(r,c,m) (reason=(m),*(r)=(c))
 #define ts_api_result_ok(r,d) abort()
 #define ts_storage_exists(p) false
 #define ts_storage_is_dir(p) false
@@ -57,7 +58,7 @@ static void ts_event_post(int base,int id,const char *path,int len,int timeout){
     last_event=id; events++;
 }
 '''
-for fn in ('sd_access_error','api_storage_list','api_storage_read'):
+for fn in ('storage_access_error','api_storage_list','api_storage_read'):
     code += body(api,fn)
 for fn in ('ts_storage_sd_begin_maintenance','ts_storage_sd_finish_change',
            'ts_storage_mount_sd','ts_storage_unmount_sd','ts_storage_sd_refresh'):
@@ -111,6 +112,14 @@ int main(void){
     assert(ts_www_begin_update());
     assert(!ts_file_use_begin("/www",&held) && !ts_file_write_begin("/www/app.js",&held));
     assert(ts_file_write_begin("/spiffs/file",&held) && held==TS_USE_NONE);
+    params=cJSON_CreateObject();
+    cJSON_AddStringToObject(params,"path","/www/index.html");
+    for(int card=0;card<=1;card++){
+        s_card=card?(void*)1:NULL;
+        assert(api_storage_read(params,&result)==ESP_ERR_INVALID_STATE && result==409 && !strcmp(reason,"webui_updating"));
+        assert(api_storage_list(params,&result)==ESP_ERR_INVALID_STATE && result==409 && !strcmp(reason,"webui_updating"));
+    }
+    cJSON_Delete(params);
     ts_www_end_update();
     assert(ts_file_use_begin("/sdcard/a",&held) && held && s_users==1);
     assert(ts_storage_unmount_sd()==ESP_ERR_INVALID_STATE && !wait_ticks && s_users==1 && s_card);

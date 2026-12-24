@@ -3390,6 +3390,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
             sd_font_in_use: { why: 'The display is using a font on this card', hint: 'Stop displaying text before ejecting the card.' },
             sd_automation_unconfirmed: { why: 'The card was unmounted, but automation couldn’t switch settings', hint: 'Leave the card in place and check the automation settings.' },
             sd_eject_failed: { why: 'We couldn’t confirm that it’s safe to remove the card', hint: 'Leave the card in place and check its status.' },
+            webui_updating: { why: "The device is updating the WebUI", hint: "Wait for the update to finish, then try accessing the web files again." },
             storage_busy: { why: "The SD card is busy", hint: "Wait for the current operation to finish, then try again." },
             storage_unavailable: { why: "the current storage location is unavailable", hint: "Check the SD card or internal storage and reload the configuration." },
             storage_full: { why: "there is not enough storage space", hint: "Free space by removing unused configurations or files before saving." },
