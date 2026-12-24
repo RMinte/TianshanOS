@@ -644,6 +644,7 @@ esp_err_t ts_led_animation_start(ts_led_layer_t layer, const ts_led_animation_de
                 return ESP_ERR_INVALID_ARG;
     }
     ts_led_lock(l->device);
+    ++l->source_id;
     ts_led_image_release_animation(layer);
     l->smooth = true;
     l->anim_fn = animation->func;
@@ -675,6 +676,7 @@ esp_err_t ts_led_animation_stop(ts_led_layer_t layer)
     if (!layer) return ESP_ERR_INVALID_ARG;
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
     ts_led_lock(l->device);
+    ++l->source_id;
     ts_led_image_release_animation(layer);
     l->anim_fn = NULL;
     l->anim_data = NULL;

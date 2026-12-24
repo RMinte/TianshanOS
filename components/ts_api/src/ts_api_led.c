@@ -226,6 +226,7 @@ static esp_err_t api_led_clear(const cJSON *params, ts_api_result_t *result)
         }
         ts_led_animation_stop(layer);
         ret = ts_led_layer_clear(layer);
+        ts_led_preset_clear_current_image(device_param->valuestring);
     }
     if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to clear device");
@@ -303,6 +304,7 @@ static esp_err_t api_led_set(const cJSON *params, ts_api_result_t *result)
         ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to set color");
         return ret;
     }
+    ts_led_preset_clear_current_image(device_param->valuestring);
     if (start == 0 && count == total) {
         ts_led_preset_set_current_animation(device_param->valuestring, "solid", 50);
         ts_led_preset_set_current_color(device_param->valuestring, color);

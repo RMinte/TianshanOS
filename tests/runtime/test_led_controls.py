@@ -444,6 +444,9 @@ static void check_pt18_spi(void) {
     assert(ts_led_device_set_enabled(&dev,false)==ESP_OK&&!in_flight);
     for(int i=32;i<sizeof(wire_copy)-128;++i)assert(wire_copy[i]==0x88);
     assert(ts_led_device_set_enabled(&dev,true)==ESP_OK);
+    spi_fail=true;assert(ts_led_device_set_enabled(&dev,false)==ESP_FAIL&&dev.dirty);
+    spi_fail=false;render_device(&dev,0);assert(!dev.dirty&&!in_flight);
+    assert(ts_led_device_set_enabled(&dev,true)==ESP_OK);
     spi_fail=true;render_device(&dev,1);assert(dev.dirty&&!in_flight);
     spi_fail=false;render_device(&dev,34);assert(!dev.dirty&&in_flight);
     assert(ts_led_driver_send(&dev,false)==ESP_OK&&!in_flight);
@@ -482,6 +485,8 @@ static void check_pt18_output(void) {
     unsigned start=strip->frames;
     for(int i=0;i<120;i++)render_device(d,34+i*33);
     assert(strip->frames==start);
+    ts_led_fill_range(l,0,1024,(ts_led_rgb_t){128,128,128});
+    ts_led_fill_range(l,1,1,TS_LED_WHITE);assert(l->smooth);
     config.enabled=config.gamma.enabled=true;config.gamma.gamma=2;
     assert(ts_led_cc_preview(&config)==ESP_OK);
     render_device(d,4050);render_device(d,4084);

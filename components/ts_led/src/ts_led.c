@@ -40,7 +40,7 @@ static bool animated_filter(ts_led_layer_t layer, uint32_t now)
 static void render_device(ts_led_device_impl_t *dev, uint32_t now)
 {
     if (!dev->enabled || !dev->brightness) {
-        if (dev->dirty) dev->dirty = ts_led_driver_send(dev, false) != ESP_OK;
+        if (dev->dirty) dev->dirty = ts_led_driver_send(dev, !dev->enabled) != ESP_OK;
         return;
     }
     for (unsigned j = 0; j < dev->layer_count; ++j) {

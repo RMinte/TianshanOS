@@ -99,7 +99,14 @@ code += image[gif_start:image.index('static int lzw_decode')]
 code += r'''
 static void gif_animation_effect(ts_led_layer_t,uint32_t,void *);
 static ssize_t ts_storage_size(const char *path) {FILE *file=fopen(path,"rb");if(!file)return -1;fseek(file,0,SEEK_END);long n=ftell(file);fclose(file);return n;}
-static ssize_t ts_storage_read_file(const char *path,void *out,size_t n) {FILE *file=fopen(path,"rb");if(!file)return -1;size_t got=fread(out,1,n,file);fclose(file);return got;}
+static ts_led_layer_t clear_during_load;
+static ssize_t ts_storage_read_file(const char *path,void *out,size_t n) {
+    if(clear_during_load) {
+        ts_led_animation_stop(clear_during_load);
+        ts_led_layer_clear(clear_during_load);
+        clear_during_load=NULL;
+    }
+    FILE *file=fopen(path,"rb");if(!file)return -1;size_t got=fread(out,1,n,file);fclose(file);return got;}
 static esp_err_t load_png(const uint8_t *data,size_t n,ts_led_image_t *out) {(void)data;(void)n;(void)out;return ESP_ERR_NOT_SUPPORTED;}
 static esp_err_t load_jpg(const uint8_t *data,size_t n,ts_led_image_t *out) {(void)data;(void)n;(void)out;return ESP_ERR_NOT_SUPPORTED;}
 '''
@@ -206,6 +213,10 @@ int main(void) {
     int reads=glyph_reads;ts_api_result_t result={0};assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);WAIT_UNTIL(glyph_reads>reads);
     xSemaphoreTake(s_led.mutex,portMAX_DELAY);ts_led_layer_impl_t *overlay=s_overlays[0].overlay_layer;assert(overlay->buffer[2].r==255&&overlay->buffer[0].r==0);xSemaphoreGive(s_led.mutex);
     cJSON_AddStringToObject(text,"scroll","left");cJSON_AddBoolToObject(text,"loop",true);cJSON_AddNumberToObject(text,"speed",100);assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);cJSON_Delete(text);WAIT_UNTIL(scroll_position()<8);
+    /* A user clearing the layer during an SD read wins over late boot restoration. */
+    clear_during_load=matrix;
+    assert(ts_led_image_play_file(matrix,"/sdcard/images/movie.gif",TS_LED_IMG_CENTER_IMAGE,NULL)==ESP_ERR_INVALID_STATE);
+    assert(!clear_during_load&&!ts_led_image_is_playing(matrix));
     /* GIF on matrix survives off/clear of other devices and still advances frames. */
     assert(do_led_image("matrix","/sdcard/images/movie.gif",NULL)==0);assert(playing_image(matrix)->frame_count==2);
     int image_resource=watch(playing_image(matrix)),ctx_resource=watch(((ts_led_layer_impl_t *)matrix)->anim_data);

@@ -142,6 +142,7 @@ esp_err_t ts_led_layer_clear(ts_led_layer_t layer)
     ts_led_layer_impl_t *l = layer;
     ts_led_lock(l->device);
     memset(l->buffer, 0, l->device->config.led_count * sizeof(ts_led_rgb_t));
+    l->smooth = false;
     l->dirty = true;
     ts_led_unlock(l->device);
     return ESP_OK;
@@ -200,7 +201,6 @@ esp_err_t ts_led_set_pixel(ts_led_layer_t layer, uint16_t index, ts_led_rgb_t co
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
     ts_led_lock(layer->device);
-    layer->smooth = false;
     esp_err_t ret = ts_led_plot(layer, index, color);
     ts_led_unlock(layer->device);
     return ret;
@@ -210,7 +210,6 @@ esp_err_t ts_led_set_pixel_xy(ts_led_layer_t layer, uint16_t x, uint16_t y, ts_l
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
     ts_led_lock(layer->device);
-    layer->smooth = false;
     esp_err_t ret = ts_led_plot_xy(layer, x, y, color);
     ts_led_unlock(layer->device);
     return ret;
@@ -282,7 +281,7 @@ esp_err_t ts_led_fill_range(ts_led_layer_t layer, uint16_t start, uint16_t count
     unsigned end = (unsigned)start + count;
     if (end > l->device->config.led_count) end = l->device->config.led_count;
     
-    l->smooth = start == 0 && end == l->size;
+    if (start == 0 && end == l->size) l->smooth = true;
     for (uint16_t i = start; i < end; i++) {
         l->buffer[i] = color;
     }

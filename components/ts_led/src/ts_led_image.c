@@ -1508,6 +1508,9 @@ esp_err_t ts_led_image_play_file(ts_led_layer_t layer, const char *path,
                                   ts_led_image_center_t center, ts_led_image_info_t *info)
 {
     if (!layer || !path) return ESP_ERR_INVALID_ARG;
+    ts_led_lock(layer->device);
+    uint32_t request = ++layer->source_id;
+    ts_led_unlock(layer->device);
     ts_led_image_t image = NULL;
     esp_err_t ret = load_file(path, TS_LED_IMG_FMT_AUTO, &image, layer, info);
     if (ret != ESP_OK) return ret;
@@ -1515,6 +1518,11 @@ esp_err_t ts_led_image_play_file(ts_led_layer_t layer, const char *path,
     ts_led_image_options_t opts = TS_LED_IMAGE_DEFAULT_OPTIONS();
     opts.center = center;
     ts_led_lock(layer->device);
+    if (request != layer->source_id) {
+        ts_led_unlock(layer->device);
+        ts_led_image_free(image);
+        return ESP_ERR_INVALID_STATE;
+    }
     ts_led_animation_stop(layer);
     ts_led_layer_clear(layer);
     ret = ts_led_image_animate_start(layer, image, &opts);

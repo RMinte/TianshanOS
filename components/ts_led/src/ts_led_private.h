@@ -46,7 +46,7 @@ typedef struct ts_led_device {
  * @brief LED layer implementation structure
  */
 typedef struct ts_led_layer {
-    int id;                             /**< Layer ID for debugging */
+    uint32_t source_id;  // a newer selection supersedes an in-progress file load
     ts_led_device_impl_t *device;
     ts_led_rgb_t *buffer;
     uint16_t size;
