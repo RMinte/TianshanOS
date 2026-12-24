@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "ts_log.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -125,12 +126,15 @@ typedef struct {
 static ts_log_context_t s_log_ctx = {0};
 static SemaphoreHandle_t s_log_io_mutex;
 static portMUX_TYPE s_capture_lock = portMUX_INITIALIZER_UNLOCKED;
+/* Only the reservation flags are touched in the critical section. Format
+ * the preview in task context, alongside the existing PSRAM log ring. */
+enum { CAPTURE_SLOTS = 2 };
+static bool s_capture_busy[CAPTURE_SLOTS];
 static struct {
-    bool busy;
     char text[512];
     ts_log_entry_t entry;
-} s_capture[2];
-_Static_assert(sizeof(s_capture) <= 2048, "log capture RAM budget");
+} s_capture[CAPTURE_SLOTS] EXT_RAM_BSS_ATTR;
+_Static_assert(sizeof(s_capture) + sizeof(s_capture_busy) <= 2048, "log capture RAM budget");
 
 /* ============================================================================
  * 私有函数声明
@@ -1060,9 +1064,9 @@ static int ts_log_vprintf_hook(const char *fmt, va_list args)
         return result;
     int slot = -1;
     portENTER_CRITICAL(&s_capture_lock);
-    for (unsigned i = 0; i < 2; ++i)
-        if (!s_capture[i].busy) {
-            s_capture[i].busy = true;
+    for (unsigned i = 0; i < CAPTURE_SLOTS; ++i)
+        if (!s_capture_busy[i]) {
+            s_capture_busy[i] = true;
             slot = (int)i;
             break;
         }
@@ -1088,7 +1092,7 @@ static int ts_log_vprintf_hook(const char *fmt, va_list args)
             atomic_fetch_add(&s_log_ctx.capture_dropped, 1);
     }
     portENTER_CRITICAL(&s_capture_lock);
-    s_capture[slot].busy = false;
+    s_capture_busy[slot] = false;
     portEXIT_CRITICAL(&s_capture_lock);
     return result;
 }
