@@ -84,7 +84,7 @@ static void anim_rainbow(ts_led_layer_t layer, uint32_t time_ms, void *data)
     
     for (int i = 0; i < count; i++) {
         ts_led_rgb_t c = ts_led_color_wheel((i * 256 / count + offset) & 0xFF);
-        ts_led_set_pixel(layer, i, c);
+        ts_led_plot(layer, i, c);
     }
 }
 
@@ -176,7 +176,7 @@ static void anim_chase(ts_led_layer_t layer, uint32_t time_ms, void *data)
     for (int i = 0; i < 5; i++) {
         uint16_t idx = (pos + count - i) % count;
         uint8_t fade = 255 - i * 50;
-        ts_led_set_pixel(layer, idx, ts_led_scale_color(TS_LED_CYAN, fade));
+        ts_led_plot(layer, idx, ts_led_scale_color(TS_LED_CYAN, fade));
     }
 }
 
@@ -188,14 +188,15 @@ static void anim_comet(ts_led_layer_t layer, uint32_t time_ms, void *data)
     uint16_t pos = (time_ms / 30) % count;
     
     // 淡化当前画面
+    l->dirty = true;
     for (int i = 0; i < count; i++) {
         l->buffer[i] = ts_led_scale_color(l->buffer[i], 180);
     }
     
     // 画流星头部
-    ts_led_set_pixel(layer, pos, TS_LED_WHITE);
+    ts_led_plot(layer, pos, TS_LED_WHITE);
     if (pos > 0) {
-        ts_led_set_pixel(layer, pos - 1, ts_led_scale_color(TS_LED_CYAN, 200));
+        ts_led_plot(layer, pos - 1, ts_led_scale_color(TS_LED_CYAN, 200));
     }
 }
 
@@ -211,7 +212,7 @@ static void anim_spin(ts_led_layer_t layer, uint32_t time_ms, void *data)
         // 渐变色：一半亮一半暗
         uint8_t brightness = (i < count / 2) ? 255 : 50;
         ts_led_rgb_t c = ts_led_color_wheel(i * 256 / count);
-        ts_led_set_pixel(layer, idx, ts_led_scale_color(c, brightness));
+        ts_led_plot(layer, idx, ts_led_scale_color(c, brightness));
     }
 }
 
@@ -226,7 +227,7 @@ static void anim_breathe_wave(ts_led_layer_t layer, uint32_t time_ms, void *data
         float phase = phase_base + (float)i / count * 3.14159f * 2;
         uint8_t brightness = (uint8_t)((sinf(phase) + 1.0f) * 127);
         ts_led_rgb_t c = ts_led_color_wheel(i * 256 / count);
-        ts_led_set_pixel(layer, i, ts_led_scale_color(c, brightness));
+        ts_led_plot(layer, i, ts_led_scale_color(c, brightness));
     }
 }
 
@@ -277,7 +278,7 @@ static void anim_fire(ts_led_layer_t layer, uint32_t time_ms, void *data)
         } else {
             c = TS_LED_RGB(255, 255, (t - 170) * 3);
         }
-        ts_led_set_pixel(layer, i, c);
+        ts_led_plot(layer, i, c);
     }
 }
 
@@ -317,6 +318,7 @@ static void anim_rain(ts_led_layer_t layer, uint32_t time_ms, void *data)
         }
     }
     
+    l->dirty = true;
     // 衰减背景（余晖）
     for (int i = 0; i < width * height; i++) {
         l->buffer[i] = ts_led_scale_color(l->buffer[i], 160);
@@ -345,7 +347,7 @@ static void anim_rain(ts_led_layer_t layer, uint32_t time_ms, void *data)
         // 绘制雨滴
         if (drop_active[x] && drop_y[x] < height) {
             int idx = drop_y[x] * width + x;
-            ts_led_set_pixel(layer, idx, state->rain_color);
+            ts_led_plot(layer, idx, state->rain_color);
         }
     }
 }
@@ -375,6 +377,7 @@ static void anim_coderain(ts_led_layer_t layer, uint32_t time_ms, void *data)
         state->code_initialized = true;
     }
     
+    l->dirty = true;
     // 余晖衰减
     for (int i = 0; i < width * height; i++) {
         l->buffer[i] = ts_led_scale_color(l->buffer[i], 120);  // 保留47%
@@ -421,7 +424,7 @@ static void anim_coderain(ts_led_layer_t layer, uint32_t time_ms, void *data)
             uint8_t head_g = (uint8_t)(100 * fall_fade);
             uint8_t head_r = (uint8_t)(25 * fall_fade);
             uint8_t head_b = (uint8_t)(35 * fall_fade);
-            ts_led_set_pixel(layer, idx, TS_LED_RGB(head_r, head_g, head_b));
+            ts_led_plot(layer, idx, TS_LED_RGB(head_r, head_g, head_b));
         }
         
         // 短尾巴
@@ -434,7 +437,7 @@ static void anim_coderain(ts_led_layer_t layer, uint32_t time_ms, void *data)
                 uint8_t g = (uint8_t)((15 + ratio * 45) * tail_fade);
                 uint8_t r = (uint8_t)(ratio * 8 * tail_fade);
                 uint8_t b = (uint8_t)(ratio * 10 * tail_fade);
-                ts_led_set_pixel(layer, idx, TS_LED_RGB(r, g, b));
+                ts_led_plot(layer, idx, TS_LED_RGB(r, g, b));
             }
         }
     }
@@ -457,7 +460,7 @@ static void anim_plasma(ts_led_layer_t layer, uint32_t time_ms, void *data)
             
             uint8_t color_idx = (uint8_t)((v + 4) * 32) & 0xFF;
             ts_led_rgb_t c = ts_led_color_wheel(color_idx);
-            ts_led_set_pixel(layer, y * width + x, c);
+            ts_led_plot(layer, y * width + x, c);
         }
     }
 }
@@ -470,7 +473,7 @@ static void anim_ripple(ts_led_layer_t layer, uint32_t time_ms, void *data)
     uint16_t height = l->device->config.height > 0 ? l->device->config.height : 32;
     float cx = width / 2.0f;
     float cy = height / 2.0f;
-    float radius = (time_ms / 50) % 40;
+    float radius = (time_ms % 2000) / 50.0f;
     
     ts_led_fill(layer, TS_LED_BLACK);
     
@@ -480,7 +483,7 @@ static void anim_ripple(ts_led_layer_t layer, uint32_t time_ms, void *data)
             float diff = fabsf(dist - radius);
             if (diff < 3) {
                 uint8_t brightness = 255 - (uint8_t)(diff * 85);
-                ts_led_set_pixel(layer, y * width + x, 
+                ts_led_plot(layer, y * width + x,
                     ts_led_scale_color(TS_LED_BLUE, brightness));
             }
         }
@@ -493,6 +496,7 @@ static void anim_sparkle(ts_led_layer_t layer, uint32_t time_ms, void *data)
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
     uint16_t count = l->device->config.led_count;
     
+    l->dirty = true;
     for (int i = 0; i < count; i++) {
         l->buffer[i] = ts_led_scale_color(l->buffer[i], 200);
     }
@@ -501,7 +505,7 @@ static void anim_sparkle(ts_led_layer_t layer, uint32_t time_ms, void *data)
     int sparkle_chance = (count > 100) ? 0x03 : 0x0F;
     if ((esp_random() & sparkle_chance) == 0) {
         int pos = esp_random() % count;
-        ts_led_set_pixel(layer, pos, TS_LED_WHITE);
+        ts_led_plot(layer, pos, TS_LED_WHITE);
     }
 }
 
@@ -516,39 +520,37 @@ static void anim_sparkle(ts_led_layer_t layer, uint32_t time_ms, void *data)
 #define ANIM_MATRIX   0x04
 
 typedef struct {
-    const char *name;
-    ts_led_animation_fn_t func;
-    uint32_t frame_interval_ms;
-    void *user_data;
-    uint8_t device_types;  // 适用的设备类型
+    ts_led_animation_def_t def;
+    uint8_t device_types;
 } ts_led_animation_entry_t;
 
+// Only stateful simulations advance in discrete steps. Motion uses elapsed time.
 static const ts_led_animation_entry_t s_animation_registry[] = {
     // 通用动画
-    {"rainbow",       anim_rainbow,      20,  NULL, ANIM_ALL},
-    {"breathing",     anim_breathing,    20,  NULL, ANIM_ALL},
-    {"solid",         anim_solid,       100,  NULL, ANIM_ALL},
-    {"sparkle",       anim_sparkle,      30,  NULL, ANIM_ALL},
+    {{"rainbow", anim_rainbow, 0, NULL, 0}, ANIM_ALL},
+    {{"breathing", anim_breathing, 0, NULL, 0}, ANIM_ALL},
+    {{"solid", anim_solid, 0, NULL, 0}, ANIM_ALL},
+    {{"sparkle", anim_sparkle, 30, NULL, 0}, ANIM_ALL},
     
     // Touch 专属 (点光源)
-    {"pulse",         anim_pulse,        20,  NULL, ANIM_TOUCH},
-    {"color_cycle",   anim_color_cycle,  30,  NULL, ANIM_TOUCH},
-    {"heartbeat",     anim_heartbeat,    20,  NULL, ANIM_TOUCH},
+    {{"pulse", anim_pulse, 0, NULL, 0}, ANIM_TOUCH},
+    {{"color_cycle", anim_color_cycle, 0, NULL, 0}, ANIM_TOUCH},
+    {{"heartbeat", anim_heartbeat, 0, NULL, 0}, ANIM_TOUCH},
     
     // Board 专属 (环形)
-    {"chase",         anim_chase,        50,  NULL, ANIM_BOARD},
-    {"comet",         anim_comet,        30,  NULL, ANIM_BOARD},
-    {"spin",          anim_spin,         25,  NULL, ANIM_BOARD},
-    {"breathe_wave",  anim_breathe_wave, 30,  NULL, ANIM_BOARD},
+    {{"chase", anim_chase, 0, NULL, 0}, ANIM_BOARD},
+    {{"comet", anim_comet, 30, NULL, 0}, ANIM_BOARD},
+    {{"spin", anim_spin, 0, NULL, 0}, ANIM_BOARD},
+    {{"breathe_wave", anim_breathe_wave, 0, NULL, 0}, ANIM_BOARD},
     
     // Matrix 专属 (矩阵)
-    {"fire",          anim_fire,         30,  NULL, ANIM_MATRIX},
-    {"rain",          anim_rain,         50,  NULL, ANIM_MATRIX},
-    {"coderain",      anim_coderain,     50,  NULL, ANIM_MATRIX},
-    {"plasma",        anim_plasma,       30,  NULL, ANIM_MATRIX},
-    {"ripple",        anim_ripple,       30,  NULL, ANIM_MATRIX},
+    {{"fire", anim_fire, 30, NULL, 0}, ANIM_MATRIX},
+    {{"rain", anim_rain, 50, NULL, 0}, ANIM_MATRIX},
+    {{"coderain", anim_coderain, 50, NULL, 0}, ANIM_MATRIX},
+    {{"plasma", anim_plasma, 0, NULL, 0}, ANIM_MATRIX},
+    {{"ripple", anim_ripple, 0, NULL, 0}, ANIM_MATRIX},
     
-    {NULL, NULL, 0, NULL, 0}
+    {{0}, 0}
 };
 
 /*===========================================================================*/
@@ -557,15 +559,9 @@ static const ts_led_animation_entry_t s_animation_registry[] = {
 
 const ts_led_animation_def_t *ts_led_animation_get_builtin(const char *name)
 {
-    for (int i = 0; s_animation_registry[i].name; i++) {
-        if (strcmp(s_animation_registry[i].name, name) == 0) {
-            // 返回一个临时的 ts_led_animation_def_t 结构
-            static ts_led_animation_def_t anim;
-            anim.name = s_animation_registry[i].name;
-            anim.func = s_animation_registry[i].func;
-            anim.frame_interval_ms = s_animation_registry[i].frame_interval_ms;
-            anim.user_data = s_animation_registry[i].user_data;
-            return &anim;
+    for (int i = 0; s_animation_registry[i].def.name; i++) {
+        if (strcmp(s_animation_registry[i].def.name, name) == 0) {
+            return &s_animation_registry[i].def;
         }
     }
     return NULL;
@@ -574,8 +570,8 @@ const ts_led_animation_def_t *ts_led_animation_get_builtin(const char *name)
 size_t ts_led_animation_list_builtin(const char **names, size_t max_names)
 {
     size_t count = 0;
-    for (int i = 0; s_animation_registry[i].name && count < max_names; i++) {
-        if (names) names[count] = s_animation_registry[i].name;
+    for (int i = 0; s_animation_registry[i].def.name && count < max_names; i++) {
+        if (names) names[count] = s_animation_registry[i].def.name;
         count++;
     }
     return count;
@@ -602,9 +598,9 @@ size_t ts_led_animation_list_for_device(ts_led_layout_t layout, const char **nam
     }
     
     size_t count = 0;
-    for (int i = 0; s_animation_registry[i].name && count < max_names; i++) {
+    for (int i = 0; s_animation_registry[i].def.name && count < max_names; i++) {
         if (s_animation_registry[i].device_types & type_flag) {
-            if (names) names[count] = s_animation_registry[i].name;
+            if (names) names[count] = s_animation_registry[i].def.name;
             count++;
         }
     }
@@ -616,7 +612,7 @@ esp_err_t ts_led_animation_start(ts_led_layer_t layer, const ts_led_animation_de
     if (!layer || !animation) return ESP_ERR_INVALID_ARG;
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
     
-    xSemaphoreTake(l->device->mutex, portMAX_DELAY);
+    ts_led_lock(l->device);
     ts_led_image_release_animation(layer);
     l->anim_fn = animation->func;
     l->anim_data = animation->user_data;
@@ -625,9 +621,19 @@ esp_err_t ts_led_animation_start(ts_led_layer_t layer, const ts_led_animation_de
         l->anim_color = *(const ts_led_rgb_t *)animation->user_data;
         l->anim_data = &l->anim_color;
     }
-    l->anim_interval = animation->frame_interval_ms;
+    l->anim_start = xTaskGetTickCount() * portTICK_PERIOD_MS;
     l->anim_last_time = 0;
-    xSemaphoreGive(l->device->mutex);
+    l->anim_interval = animation->frame_interval_ms;
+    l->anim_speed = 0;
+    if (animation->func == anim_solid) {
+        anim_solid(layer, 0, l->anim_data);
+        l->anim_interval = UINT32_MAX; // Retain the selected animation without redrawing it.
+    } else if (animation->speed) {
+        unsigned speed = animation->speed > 100 ? 100 : animation->speed;
+        if (l->anim_interval) l->anim_interval = 200 - (speed - 1) * 195 / 99;
+        else l->anim_speed = speed;
+    }
+    ts_led_unlock(l->device);
     
     return ESP_OK;
 }
@@ -636,11 +642,11 @@ esp_err_t ts_led_animation_stop(ts_led_layer_t layer)
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    xSemaphoreTake(l->device->mutex, portMAX_DELAY);
+    ts_led_lock(l->device);
     ts_led_image_release_animation(layer);
     l->anim_fn = NULL;
     l->anim_data = NULL;
-    xSemaphoreGive(l->device->mutex);
+    ts_led_unlock(l->device);
     return ESP_OK;
 }
 
@@ -648,9 +654,9 @@ bool ts_led_animation_is_running(ts_led_layer_t layer)
 {
     if (!layer) return false;
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    xSemaphoreTake(l->device->mutex, portMAX_DELAY);
+    ts_led_lock(l->device);
     bool running = l->anim_fn != NULL;
-    xSemaphoreGive(l->device->mutex);
+    ts_led_unlock(l->device);
     return running;
 }
 

@@ -35,6 +35,7 @@ code = '#define _DEFAULT_SOURCE\n' + RTOS + r'''
 #undef TS_LOGD
 #undef TS_LOGW
 #undef TS_LOGE
+static atomic_uint rounds;
 static bool private_log_capture;
 static char private_log[32768];static size_t private_log_used;static unsigned private_failures;
 static void private_emit(const char *tag,const char *format,...){
@@ -116,7 +117,7 @@ for name in ['clamp_float','clamp_uint8','init_gamma_lut','apply_gamma_lut','ts_
     code += body(LED / 'ts_led_color_correction.c', name)
 code += body(LED / 'ts_led_driver.c', 'ts_led_driver_send')
 for name in ['ts_led.c','ts_led_layer.c','ts_led_color.c','ts_led_effect.c']:
-    code += whole(LED / name)
+    code += whole(LED / name).replace('vTaskDelayUntil(&wake, interval);', '++rounds; vTaskDelayUntil(&wake, interval);')
 # Retain the real image representation, BMP/GIF decoder and render ownership.
 # JPEG/PNG are unused format boundaries in this normal-content fixture.
 image = (LED / 'ts_led_image.c').read_text()
@@ -201,13 +202,19 @@ for name in ['action_resolve_led_device_name','require_action_resource','append_
 code += r'''
 static void frames(ts_led_device_t device,unsigned count,bool black) {
     ts_led_device_impl_t *dev=device;fake_strip *strip=dev->strip_handle;
-    xSemaphoreTake(dev->mutex,portMAX_DELAY);unsigned start=strip->frames,lit=strip->lit_frames;xSemaphoreGive(dev->mutex);
-    for(;;){xSemaphoreTake(dev->mutex,portMAX_DELAY);bool done=strip->frames>=start+count;if(black)assert(strip->lit_frames==lit);xSemaphoreGive(dev->mutex);if(done)break;vTaskDelay(1);}
+    ts_led_lock(dev);
+    unsigned start=rounds, sent=strip->frames, lit=strip->lit_frames;
+    ts_led_unlock(dev);
+    WAIT_UNTIL(rounds >= start + count);
+    ts_led_lock(dev);
+    if (black) assert(strip->lit_frames == lit);
+    if (!dev->enabled) assert(strip->frames == sent);
+    ts_led_unlock(dev);
 }
 static void stop_render(void) {s_led.render_running=false;join_tasks();}
 static void start_render(void) {s_led.render_running=true;assert(xTaskCreate(render_task,"render",4096,NULL,1,&s_led.render_task)==pdPASS);}
 static void teardown(void) {
-    assert(ts_led_text_overlay_stop("matrix")==ESP_OK);stop_render();if(s_current_font){ts_font_unload(s_current_font);s_current_font=NULL;}if(s_current_image){ts_led_image_free(s_current_image);s_current_image=NULL;s_current_image_layer=NULL;}for(int i=0;i<CONFIG_TS_LED_MAX_DEVICES;i++){ts_led_device_impl_t *dev=&s_led.devices[i];if(!dev->used)continue;for(int j=0;j<dev->layer_count;j++){ts_led_animation_stop(dev->layers[j]);assert(ts_led_layer_destroy(dev->layers[j])==ESP_OK);}assert(ts_led_device_destroy(dev)==ESP_OK);}
+    assert(ts_led_text_overlay_stop("matrix")==ESP_OK);stop_render();if(s_current_font){ts_font_unload(s_current_font);s_current_font=NULL;}if(s_current_image){ts_led_image_free(s_current_image);s_current_image=NULL;s_current_image_layer=NULL;}for(int i=0;i<CONFIG_TS_LED_MAX_DEVICES;i++){ts_led_device_impl_t *dev=&s_led.devices[i];if(!dev->used)continue;while(dev->layer_count){int j=dev->layer_count-1;ts_led_animation_stop(dev->layers[j]);assert(ts_led_layer_destroy(dev->layers[j])==ESP_OK);}assert(ts_led_device_destroy(dev)==ESP_OK);}
     for(int i=0;i<32;i++)if(loaded_images[i])assert(ts_led_image_free(loaded_images[i])==ESP_OK);vSemaphoreDelete(s_led.mutex);memset(&s_led,0,sizeof(s_led));memset(s_overlays,0,sizeof(s_overlays));s_touch=s_board=s_matrix=NULL;s_status_layer=NULL;memset(s_current_font_name,0,sizeof(s_current_font_name));free(s_delayed_image_timer);s_delayed_image_timer=NULL;s_delayed_brightness=128;
     free(s_anim_state);s_anim_state=NULL;memset(s_current_animation,0,sizeof(s_current_animation));memset(s_current_filter,0,sizeof(s_current_filter));memset(s_current_speed,0,sizeof(s_current_speed));memset(s_current_color,0,sizeof(s_current_color));memset(s_current_color_valid,0,sizeof(s_current_color_valid));memset(s_current_image_path,0,sizeof(s_current_image_path));memset(s_current_qrcode,0,sizeof(s_current_qrcode));memset(s_current_qrcode_bg,0,sizeof(s_current_qrcode_bg));memset(s_current_text,0,sizeof(s_current_text));memset(s_current_filter_config,0,sizeof(s_current_filter_config));memset(s_current_filter_speed,50,sizeof(s_current_filter_speed));memset(s_delayed_image_path,0,sizeof(s_delayed_image_path));s_delayed_device_idx=-1;
 }

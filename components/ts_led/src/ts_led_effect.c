@@ -206,7 +206,7 @@ static void process_blink(ts_led_rgb_t *buffer, size_t count,
                           const ts_led_effect_config_t *config, uint32_t time_ms)
 {
     uint32_t period = config->params.blink.on_time_ms + config->params.blink.off_time_ms;
-    uint32_t phase = time_ms % period;
+    uint32_t phase = period ? time_ms % period : 0;
     
     if (phase >= config->params.blink.on_time_ms) {
         // Off phase - set all to black
@@ -514,7 +514,7 @@ static void process_strobe(ts_led_rgb_t *buffer, size_t count,
     if (freq == 0) freq = 1;
     
     uint32_t period = 1000 / freq;
-    uint32_t phase = time_ms % period;
+    uint32_t phase = period ? time_ms % period : 0;
     
     // 10% on-time for strobe effect
     if (phase > period / 10) {
@@ -730,10 +730,11 @@ static void process_sparkle(ts_led_rgb_t *buffer, size_t count,
         // Update sparkle lifecycle
         switch (state->phase) {
             case 1: // Fade in
-                state->brightness += state->fade_speed;
-                if (state->brightness >= state->target) {
+                if (state->brightness + state->fade_speed >= state->target) {
                     state->brightness = state->target;
-                    state->phase = 2; // Move to hold phase
+                    state->phase = 2;
+                } else {
+                    state->brightness += state->fade_speed;
                 }
                 break;
                 
@@ -888,25 +889,12 @@ esp_err_t ts_led_effect_apply(ts_led_layer_t layer, const ts_led_effect_config_t
         return ESP_ERR_INVALID_ARG;
     }
     
-    // Copy configuration
-    memcpy(&layer->post_effect, config, sizeof(ts_led_effect_config_t));
-    layer->effect_start_time = esp_log_timestamp();
-    
-    ESP_LOGI(TAG, "Applied effect '%s' to layer %d", 
-             ts_led_effect_type_to_name(config->type), layer->id);
-    
-    return ESP_OK;
+    return ts_led_layer_set_effect(layer, config);
 }
 
 esp_err_t ts_led_effect_remove(ts_led_layer_t layer)
 {
-    if (!layer) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    layer->post_effect.type = TS_LED_EFFECT_NONE;
-    
-    return ESP_OK;
+    return ts_led_layer_clear_effect(layer);
 }
 
 bool ts_led_effect_is_active(ts_led_layer_t layer)

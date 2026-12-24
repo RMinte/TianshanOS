@@ -1025,8 +1025,7 @@ esp_err_t ts_led_load_boot_config(const char *device_name)
             if (layer) {
                 ts_led_animation_def_t modified = *eff;
                 if (speed > 0 && speed <= 100) {
-                    // 速度映射：1->200ms, 100->5ms
-                    modified.frame_interval_ms = 200 - (speed - 1) * 195 / 99;
+                    modified.speed = speed;
                 }
                 // 如果有保存的颜色，传递给动画
                 if (has_color) {

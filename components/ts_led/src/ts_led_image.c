@@ -43,6 +43,7 @@ typedef struct {
     ts_led_image_options_t options;
     uint16_t current_frame;
     uint32_t last_frame_time;
+    uint32_t cycle_ms;
     ts_led_layer_t layer;
 } ts_led_anim_ctx_t;
 
@@ -1242,6 +1243,7 @@ esp_err_t ts_led_image_display(ts_led_layer_t layer, ts_led_image_t image,
     uint16_t dev_w = l->device->config.width;
     uint16_t dev_h = l->device->config.height;
     
+    ts_led_lock(l->device);
     // 如果图像有透明通道，先清空 layer（透明区域显示为黑色）
     if (image->has_alpha) {
         ts_led_fill(layer, (ts_led_rgb_t){0, 0, 0});
@@ -1412,10 +1414,11 @@ esp_err_t ts_led_image_display(ts_led_layer_t layer, ts_led_image_t image,
             if (opts.brightness < 255) {
                 px = ts_led_scale_color(px, opts.brightness);
             }
-            ts_led_set_pixel_xy(layer, px_x, px_y, px);
+            ts_led_plot_xy(layer, px_x, px_y, px);
         }
     }
     
+    ts_led_unlock(l->device);
     return ESP_OK;
 }
 
@@ -1439,30 +1442,25 @@ esp_err_t ts_led_image_display_frame(ts_led_layer_t layer, ts_led_image_t image,
  */
 static void gif_animation_effect(ts_led_layer_t layer, uint32_t time_ms, void *user_data)
 {
-    (void)time_ms;  /* Use our own timing */
-    ts_led_anim_ctx_t *ctx = (ts_led_anim_ctx_t *)user_data;
-    if (!ctx || !ctx->image) return;
-    
+    ts_led_anim_ctx_t *ctx = user_data;
     ts_led_image_t img = ctx->image;
-    
-    /* Get current time */
-    uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
-    
-    /* Check if it's time for next frame */
-    uint32_t delay = img->frame_delays ? img->frame_delays[ctx->current_frame] : 100;
-    if (delay < 50) delay = 100;  /* Minimum delay */
-    
-    if (now - ctx->last_frame_time >= delay) {
-        /* Advance to next frame */
-        ctx->current_frame++;
-        if (ctx->current_frame >= img->frame_count) {
-            ctx->current_frame = 0;  /* Loop */
-        }
-        ctx->last_frame_time = now;
-        
-        /* Display the frame */
-        ts_led_image_display_frame(layer, img, ctx->current_frame, &ctx->options);
+    uint32_t elapsed = time_ms - ctx->last_frame_time;
+    uint16_t previous = ctx->current_frame;
+    if (elapsed < img->frame_delays[previous]) return;
+
+    // Preserve the GIF timeline, including the remainder after a late frame.
+    if (elapsed >= ctx->cycle_ms) {
+        ctx->last_frame_time += elapsed - elapsed % ctx->cycle_ms;
+        elapsed %= ctx->cycle_ms;
     }
+    while (elapsed >= img->frame_delays[ctx->current_frame]) {
+        uint32_t delay = img->frame_delays[ctx->current_frame];
+        elapsed -= delay;
+        ctx->last_frame_time += delay;
+        ctx->current_frame = (ctx->current_frame + 1) % img->frame_count;
+    }
+    if (ctx->current_frame != previous)
+        ts_led_image_display_frame(layer, img, ctx->current_frame, &ctx->options);
 }
 
 esp_err_t ts_led_image_animate_start(ts_led_layer_t layer, ts_led_image_t image,
@@ -1487,7 +1485,7 @@ esp_err_t ts_led_image_animate_start(ts_led_layer_t layer, ts_led_image_t image,
     /* GIF 使用 CENTER_IMAGE 模式，因为帧已经是合成的 */
     ctx->options.center = TS_LED_IMG_CENTER_IMAGE;
     ctx->current_frame = 0;
-    ctx->last_frame_time = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    for (unsigned i = 0; i < image->frame_count; ++i) ctx->cycle_ms += image->frame_delays[i];
     ctx->layer = layer;
     
     
@@ -1499,7 +1497,7 @@ esp_err_t ts_led_image_animate_start(ts_led_layer_t layer, ts_led_image_t image,
         .name = "gif_anim",
         .func = gif_animation_effect,
         .user_data = ctx,
-        .frame_interval_ms = 20,  /* Check every 20ms */
+        .frame_interval_ms = 0,  /* Sample the file timeline each render tick. */
     };
     
     esp_err_t ret = ts_led_animation_start(layer, &anim_def);
@@ -1530,8 +1528,8 @@ bool ts_led_image_is_playing(ts_led_layer_t layer)
 {
     if (!layer) return false;
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    xSemaphoreTake(l->device->mutex, portMAX_DELAY);
+    ts_led_lock(l->device);
     bool playing = l->anim_fn == gif_animation_effect && l->anim_data != NULL;
-    xSemaphoreGive(l->device->mutex);
+    ts_led_unlock(l->device);
     return playing;
 }

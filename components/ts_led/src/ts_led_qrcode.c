@@ -7,7 +7,7 @@
  */
 
 #include "ts_led_qrcode.h"
-#include "ts_led.h"
+#include "ts_led_private.h"
 #include "ts_led_image.h"
 #include "qrcodegen/qrcodegen.h"
 #include "esp_log.h"
@@ -203,6 +203,7 @@ esp_err_t ts_led_qrcode_show(ts_led_layer_t layer,
         ESP_LOGI(TAG, "Using background image: %dx%d", bg_info.width, bg_info.height);
     }
     
+    ts_led_lock(layer->device);
     // Successful QR generation takes over this layer only; overlays are independent.
     ts_led_animation_stop(layer);
     // Clear layer with background color
@@ -251,10 +252,12 @@ esp_err_t ts_led_qrcode_show(ts_led_layer_t layer,
                 color = config->bg_color;
             }
             
-            ts_led_set_pixel_xy(layer, mx, my, color);
+            ts_led_plot_xy(layer, mx, my, color);
         }
     }
     
+    ts_led_unlock(layer->device);
+
     // Fill result if requested
     if (result) {
         result->version = qr_version;

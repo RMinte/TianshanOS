@@ -452,8 +452,7 @@ static esp_err_t api_led_effect_start(const cJSON *params, ts_api_result_t *resu
         speed = (uint8_t)cJSON_GetNumberValue(speed_param);
         if (speed < 1) speed = 1;
         if (speed > 100) speed = 100;
-        // 速度映射：1->200ms, 100->5ms
-        modified.frame_interval_ms = 200 - (speed - 1) * 195 / 99;
+        modified.speed = speed;
     }
     
     // 处理颜色参数（用于支持自定义颜色的动画）

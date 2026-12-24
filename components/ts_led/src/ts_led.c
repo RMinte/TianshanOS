@@ -20,71 +20,93 @@ ts_led_state_t *ts_led_get_state(void)
     return &s_led;
 }
 
+static bool animated_filter(ts_led_layer_t layer, uint32_t now)
+{
+    switch (layer->post_effect.type) {
+    case TS_LED_EFFECT_FADE_IN: case TS_LED_EFFECT_FADE_OUT:
+        return now - layer->effect_start_time < layer->post_effect.params.fade.duration_ms;
+    case TS_LED_EFFECT_PULSE: case TS_LED_EFFECT_BLINK:
+    case TS_LED_EFFECT_BREATHING: case TS_LED_EFFECT_COLOR_SHIFT:
+    case TS_LED_EFFECT_SCANLINE: case TS_LED_EFFECT_WAVE:
+    case TS_LED_EFFECT_GLITCH: case TS_LED_EFFECT_NOISE: case TS_LED_EFFECT_STROBE:
+    case TS_LED_EFFECT_RAINBOW: case TS_LED_EFFECT_SPARKLE: case TS_LED_EFFECT_PLASMA:
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* Device lock held. GIF callbacks only dirty the layer on an actual frame change. */
+static void render_device(ts_led_device_impl_t *dev, uint32_t now)
+{
+    if (!dev->enabled) {
+        if (dev->dirty) dev->dirty = ts_led_driver_send(dev) != ESP_OK;
+        return;
+    }
+    for (unsigned j = 0; j < dev->layer_count; ++j) {
+        ts_led_layer_t l = dev->layers[j];
+        if (l->visible && l->anim_fn && l->anim_interval != UINT32_MAX) {
+            uint32_t dt = now - l->anim_last_time;
+            if (!l->anim_last_time || dt >= l->anim_interval) {
+                uint32_t elapsed = now - l->anim_start;
+                if (l->anim_speed) elapsed = (uint64_t)elapsed * l->anim_speed / 50;
+                l->anim_fn(l, elapsed, l->anim_data);
+                l->anim_last_time = (l->anim_last_time && l->anim_interval)
+                    ? now - dt % l->anim_interval : now;
+            }
+        }
+        if (!j && l->dirty) ++dev->base_version;
+        dev->dirty |= l->dirty;
+        l->dirty = false;
+    }
+    if (!dev->dirty) return;
+
+    size_t count = dev->config.led_count;
+    if (dev->layer_count) {
+        ts_led_layer_t base = dev->layers[0];
+        if (base->visible) memcpy(dev->framebuffer, base->buffer, count * sizeof(ts_led_rgb_t));
+        else memset(dev->framebuffer, 0, count * sizeof(ts_led_rgb_t));
+    }
+    for (unsigned j = 0; j < dev->layer_count; ++j) {
+        ts_led_layer_t l = dev->layers[j];
+        if (!l->visible) continue;
+        if (j) {
+            for (unsigned k = 0; k < count; ++k) {
+                ts_led_rgb_t c = l->buffer[k];
+                if (c.r || c.g || c.b) dev->framebuffer[k] = c;
+            }
+        }
+        if (l->post_effect.type != TS_LED_EFFECT_NONE) {
+            ts_led_effect_process(l, dev->framebuffer, count, dev->config.width,
+                                  dev->config.height, now - l->effect_start_time);
+            // A self-removing fade exposes the underlying image on the next tick.
+            l->dirty = l->post_effect.type == TS_LED_EFFECT_NONE || animated_filter(l, now);
+        }
+    }
+    dev->dirty = ts_led_driver_send(dev) != ESP_OK;
+}
+
 static void render_task(void *arg)
 {
-    TickType_t last_wake = xTaskGetTickCount();
-    const TickType_t interval = pdMS_TO_TICKS(1000 / 60);
-    uint32_t tick_ms = 0;
-    
+    TickType_t wake = xTaskGetTickCount();
+    unsigned phase = 0;
     while (s_led.render_running) {
-        tick_ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
-        
-        for (int i = 0; i < CONFIG_TS_LED_MAX_DEVICES; i++) {
+        for (unsigned i = 0; i < CONFIG_TS_LED_MAX_DEVICES; ++i) {
             ts_led_device_impl_t *dev = &s_led.devices[i];
             if (!dev->used) continue;
-            
-            // 处理每个 layer 的特效
-            for (int j = 0; j < dev->layer_count; j++) {
-                ts_led_layer_impl_t *layer = (ts_led_layer_impl_t *)dev->layers[j];
-                if (layer) {
-                    xSemaphoreTake(dev->mutex, portMAX_DELAY);
-                    if (layer->effect_fn && layer->visible &&
-                        tick_ms - layer->effect_last_time >= layer->effect_interval) {
-                        layer->effect_fn(layer, tick_ms, layer->effect_data);
-                        layer->effect_last_time = tick_ms;
-                        layer->dirty = true;
-                    }
-                    xSemaphoreGive(dev->mutex);
-                }
-            }
-            
-            // 合成 layers 到 framebuffer
-            if (dev->layer_count > 0) {
-                // 清空 framebuffer
-                memset(dev->framebuffer, 0, dev->config.led_count * sizeof(ts_led_rgb_t));
-                
-                // 叠加所有可见 layer
-                for (int j = 0; j < dev->layer_count; j++) {
-                    ts_led_layer_impl_t *layer = (ts_led_layer_impl_t *)dev->layers[j];
-                    if (layer && layer->visible && layer->buffer) {
-                        for (uint16_t k = 0; k < dev->config.led_count; k++) {
-                            // 简单叠加 (后续可添加混合模式)
-                            ts_led_rgb_t *dst = &dev->framebuffer[k];
-                            ts_led_rgb_t *src = &layer->buffer[k];
-                            if (src->r || src->g || src->b) {
-                                dst->r = src->r;
-                                dst->g = src->g;
-                                dst->b = src->b;
-                            }
-                        }
-                        
-                        // 应用后处理效果（如果有）
-                        if (layer->post_effect.type != TS_LED_EFFECT_NONE) {
-                            ts_led_effect_process(layer, 
-                                                  dev->framebuffer,
-                                                  dev->config.led_count,
-                                                  dev->config.width,
-                                                  dev->config.height,
-                                                  tick_ms - layer->effect_start_time);
-                        }
-                    }
-                }
-            }
-            
-            ts_led_device_refresh(dev);
+            ts_led_lock(dev);
+            render_device(dev, xTaskGetTickCount() * portTICK_PERIOD_MS);
+            ts_led_unlock(dev);
         }
-        vTaskDelayUntil(&last_wake, interval);
+        // 33, 33, 34 ms at 1 kHz. Skip missed deadlines instead of catching up in a burst.
+        phase += 1000;
+        TickType_t interval = pdMS_TO_TICKS(phase / 30);
+        phase %= 30;
+        TickType_t now = xTaskGetTickCount();
+        if (now - wake > interval) wake = now - interval;
+        vTaskDelayUntil(&wake, interval);
     }
+    __atomic_store_n(&s_led.render_task, NULL, __ATOMIC_RELEASE);
     vTaskDelete(NULL);
 }
 
@@ -99,7 +121,11 @@ esp_err_t ts_led_init(void)
     s_led.initialized = true;
     
     s_led.render_running = true;
-    xTaskCreate(render_task, "led_render", 2560, NULL, 5, &s_led.render_task);
+    if (xTaskCreate(render_task, "led_render", 2560, NULL, 5, &s_led.render_task) != pdPASS) {
+        vSemaphoreDelete(s_led.mutex);
+        memset(&s_led, 0, sizeof(s_led));
+        return ESP_ERR_NO_MEM;
+    }
     
     /* 初始化色彩校正子系统 */
     esp_err_t cc_ret = ts_led_cc_init();
@@ -121,7 +147,8 @@ esp_err_t ts_led_deinit(void)
     if (!s_led.initialized) return ESP_ERR_INVALID_STATE;
     
     s_led.render_running = false;
-    vTaskDelay(pdMS_TO_TICKS(50));
+    while (__atomic_load_n(&s_led.render_task, __ATOMIC_ACQUIRE)) vTaskDelay(1);
+    ts_led_text_shutdown();
     
     for (int i = 0; i < CONFIG_TS_LED_MAX_DEVICES; i++) {
         if (s_led.devices[i].used) {
@@ -172,7 +199,12 @@ esp_err_t ts_led_device_create(const ts_led_config_t *config, ts_led_device_t *d
         return ESP_ERR_NO_MEM;
     }
     
-    dev->mutex = xSemaphoreCreateMutex();
+    dev->mutex = xSemaphoreCreateRecursiveMutex();
+    if (!dev->mutex) {
+        free(dev->framebuffer);
+        xSemaphoreGive(s_led.mutex);
+        return ESP_ERR_NO_MEM;
+    }
     esp_err_t ret = ts_led_driver_init(dev);
     if (ret != ESP_OK) {
         free(dev->framebuffer);
@@ -194,6 +226,7 @@ esp_err_t ts_led_device_destroy(ts_led_device_t device)
     if (!device) return ESP_ERR_INVALID_ARG;
     ts_led_device_impl_t *dev = (ts_led_device_impl_t *)device;
     
+    while (dev->layer_count) ts_led_layer_destroy(dev->layers[dev->layer_count - 1]);
     ts_led_driver_deinit(dev);
     free(dev->framebuffer);
     vSemaphoreDelete(dev->mutex);
@@ -215,7 +248,12 @@ ts_led_device_t ts_led_device_get(const char *name)
 esp_err_t ts_led_device_set_brightness(ts_led_device_t device, uint8_t brightness)
 {
     if (!device) return ESP_ERR_INVALID_ARG;
-    ((ts_led_device_impl_t *)device)->brightness = brightness;
+    ts_led_lock(device);
+    if (device->brightness != brightness) {
+        device->brightness = brightness;
+        if (device->enabled) device->dirty = true;
+    }
+    ts_led_unlock(device);
     return ESP_OK;
 }
 
@@ -228,12 +266,14 @@ esp_err_t ts_led_device_set_enabled(ts_led_device_t device, bool enabled)
 {
     if (!device) return ESP_ERR_INVALID_ARG;
     ts_led_device_impl_t *dev = (ts_led_device_impl_t *)device;
-    xSemaphoreTake(dev->mutex, portMAX_DELAY);
+    ts_led_lock(dev);
+    if (enabled && !dev->enabled) dev->dirty = true;
     dev->enabled = enabled;
     /* Off is immediate. On lets the next normal render send the newly selected
      * content, rather than replaying the previous framebuffer. */
     esp_err_t ret = enabled ? ESP_OK : ts_led_driver_send(dev);
-    xSemaphoreGive(dev->mutex);
+    if (!enabled) dev->dirty = ret != ESP_OK;
+    ts_led_unlock(dev);
     return ret;
 }
 
@@ -258,9 +298,9 @@ esp_err_t ts_led_device_refresh(ts_led_device_t device)
     if (!device) return ESP_ERR_INVALID_ARG;
     ts_led_device_impl_t *dev = (ts_led_device_impl_t *)device;
     
-    xSemaphoreTake(dev->mutex, portMAX_DELAY);
+    ts_led_lock(dev);
     esp_err_t ret = ts_led_driver_send(dev);
-    xSemaphoreGive(dev->mutex);
+    ts_led_unlock(dev);
     return ret;
 }
 
@@ -269,9 +309,9 @@ esp_err_t ts_led_device_clear(ts_led_device_t device)
     if (!device) return ESP_ERR_INVALID_ARG;
     ts_led_device_impl_t *dev = (ts_led_device_impl_t *)device;
     
-    xSemaphoreTake(dev->mutex, portMAX_DELAY);
+    ts_led_lock(dev);
     memset(dev->framebuffer, 0, dev->config.led_count * sizeof(ts_led_rgb_t));
-    xSemaphoreGive(dev->mutex);
+    ts_led_unlock(dev);
     return ESP_OK;
 }
 
@@ -280,11 +320,11 @@ esp_err_t ts_led_device_fill(ts_led_device_t device, ts_led_rgb_t color)
     if (!device) return ESP_ERR_INVALID_ARG;
     ts_led_device_impl_t *dev = (ts_led_device_impl_t *)device;
     
-    xSemaphoreTake(dev->mutex, portMAX_DELAY);
+    ts_led_lock(dev);
     for (uint16_t i = 0; i < dev->config.led_count; i++) {
         dev->framebuffer[i] = color;
     }
-    xSemaphoreGive(dev->mutex);
+    ts_led_unlock(dev);
     return ESP_OK;
 }
 
@@ -295,8 +335,8 @@ esp_err_t ts_led_device_set_pixel(ts_led_device_t device, uint16_t index, ts_led
     
     if (index >= dev->config.led_count) return ESP_ERR_INVALID_ARG;
     
-    xSemaphoreTake(dev->mutex, portMAX_DELAY);
+    ts_led_lock(dev);
     dev->framebuffer[index] = color;
-    xSemaphoreGive(dev->mutex);
+    ts_led_unlock(dev);
     return ESP_OK;
 }

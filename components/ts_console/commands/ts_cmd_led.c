@@ -348,13 +348,8 @@ static int do_led_effect(const char *device_name, const char *effect_name, int s
     // 创建修改后的动画（速度和/或颜色）
     ts_led_animation_def_t modified_effect = *effect;
     
-    if (speed > 0) {
-        // 速度 1-100 映射到帧间隔：速度1=200ms, 速度100=5ms
-        uint32_t interval = 200 - (speed - 1) * 195 / 99;
-        if (interval < 5) interval = 5;
-        modified_effect.frame_interval_ms = interval;
-    }
-    
+    if (speed > 0) modified_effect.speed = speed > 100 ? 100 : speed;
+
     // 如果有颜色参数，传递给特效
     if (effect_color_valid) {
         modified_effect.user_data = &effect_color;

@@ -24,8 +24,8 @@ for color in [0, 1]:
 gif += b'\x3b'
 
 rtos = RTOS.replace('static _Thread_local TaskHandle_t current_task;',
-                    'static SemaphoreHandle_t watched_mutex;static atomic_int mutex_waits;\nstatic _Thread_local TaskHandle_t current_task;')
-rtos = rtos.replace('while(!s->value){', 'while(!s->value){if(s==watched_mutex)++mutex_waits;')
+                    'static SemaphoreHandle_t watched_mutex,watched_device;static atomic_int mutex_waits;\nstatic _Thread_local TaskHandle_t current_task;')
+rtos = rtos.replace('while(!s->value){', 'while(!s->value){if(s==watched_mutex||s==watched_device)++mutex_waits;')
 code = rtos + r'''
 #include <ctype.h>
 #include <strings.h>
@@ -165,11 +165,11 @@ static void *font_request(void *mode) {operation_started=true;operation_result=m
 static void font_failure(bool cli) {
     assert(ts_led_text_overlay_stop("matrix")==ESP_OK);
     hold_glyph=true;assert((cli?cli_text("C"):api_text("A"))==ESP_OK);assert(xSemaphoreTake(glyph_entered,portMAX_DELAY));
-    ts_font_t *font=cli?s_current_font:s_api_current_font;int resource=watch(font);watched_mutex=s_led.mutex;int before=mutex_waits;
+    ts_font_t *font=cli?s_current_font:s_api_current_font;int resource=watch(font);watched_mutex=s_led.mutex;watched_device=s_led.devices[0].mutex;int before=mutex_waits;
     operation_done=operation_started=false;pthread_t request;assert(!pthread_create(&request,NULL,font_request,cli?(void *)1:NULL));
     WAIT_UNTIL(mutex_waits>before||operation_done);if(operation_done)fprintf(stderr,"Font ownership failure: %d frees while glyph reader is paused\n",(int)watched[resource].frees);assert(!operation_done&&watched[resource].frees==0);
-    xSemaphoreGive(glyph_release);assert(!pthread_join(request,NULL));assert(operation_result==(cli?1:ESP_ERR_NOT_FOUND)&&watched[resource].frees==1);
-    assert(!ts_led_text_overlay_is_active("matrix"));assert((cli?cli_text("B"):api_text("B"))==ESP_OK);int frames=lit_frames;WAIT_UNTIL(lit_frames>frames);
+    xSemaphoreGive(glyph_release);assert(!pthread_join(request,NULL));watched_device=NULL;assert(operation_result==(cli?1:ESP_ERR_NOT_FOUND)&&watched[resource].frees==1);
+    assert(!ts_led_text_overlay_is_active("matrix"));int frames=lit_frames;assert((cli?cli_text("B"):api_text("B"))==ESP_OK);WAIT_UNTIL(lit_frames>frames);
 }
 static void *image_request(void *replace) {operation_started=true;operation_result=replace?do_led_image("matrix","/sdcard/images/movie.gif",NULL):do_led_clear("matrix");operation_done=true;return NULL;}
 static void image_handoff(bool replace,ts_led_layer_t layer) {
@@ -200,7 +200,7 @@ int main(void) {
     assert(ts_led_text_overlay_update("matrix","中A")==ESP_OK);assert(ts_led_text_overlay_set_position("matrix",2,3)==ESP_OK);
     /* Existing alignment, manual coordinates, and scroll still use the real renderer. */
     cJSON *text=cJSON_CreateObject();cJSON_AddStringToObject(text,"text","A");cJSON_AddStringToObject(text,"font","B");cJSON_AddStringToObject(text,"align","center");
-    ts_api_result_t result={0};assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);int reads=glyph_reads;WAIT_UNTIL(glyph_reads>reads+1);
+    int reads=glyph_reads;ts_api_result_t result={0};assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);WAIT_UNTIL(glyph_reads>reads);
     xSemaphoreTake(s_led.mutex,portMAX_DELAY);ts_led_layer_impl_t *overlay=s_overlays[0].overlay_layer;assert(overlay->buffer[2].r==255&&overlay->buffer[0].r==0);xSemaphoreGive(s_led.mutex);
     cJSON_AddStringToObject(text,"scroll","left");cJSON_AddBoolToObject(text,"loop",true);cJSON_AddNumberToObject(text,"speed",100);assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);cJSON_Delete(text);WAIT_UNTIL(scroll_position()<8);
     /* GIF on matrix survives off/clear of other devices and still advances frames. */
@@ -239,7 +239,7 @@ int main(void) {
     assert(ts_led_text_overlay_is_active("matrix"));assert(ts_led_text_overlay_stop("matrix")==ESP_OK);
     if(s_api_current_font){ts_font_unload(s_api_current_font);s_api_current_font=NULL;}if(s_current_font){ts_font_unload(s_current_font);s_current_font=NULL;}
     s_led.render_running=false;join_tasks();assert(caps_created>0&&caps_created==caps_deleted);
-    for(int i=0;i<3;i++){ts_led_device_impl_t *dev=(ts_led_device_impl_t *)devices[i];for(int j=0;j<dev->layer_count;j++)assert(ts_led_layer_destroy(dev->layers[j])==ESP_OK);assert(ts_led_device_destroy(dev)==ESP_OK);}
+    for(int i=0;i<3;i++){ts_led_device_impl_t *dev=(ts_led_device_impl_t *)devices[i];while(dev->layer_count)assert(ts_led_layer_destroy(dev->layers[dev->layer_count-1])==ESP_OK);assert(ts_led_device_destroy(dev)==ESP_OK);}
     vSemaphoreDelete(s_led.mutex);s_led.initialized=false;
     vSemaphoreDelete(glyph_entered);vSemaphoreDelete(glyph_release);vSemaphoreDelete(frame_entered);vSemaphoreDelete(frame_release);
     puts("PASS actual font/API/CLI/overlay/GIF/animation/render: readers join, failed font safely stops, owner matching, cross-device clear, per-layer GIF, caller-owned color, single release and Caps exit");

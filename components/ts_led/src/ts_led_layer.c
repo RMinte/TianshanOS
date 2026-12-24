@@ -14,7 +14,7 @@
 /* PSRAM 优先分配宏 */
 #define TS_LAYER_CALLOC(n, size) ({ void *p = heap_caps_calloc((n), (size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); p ? p : calloc((n), (size)); })
 
-esp_err_t ts_led_layer_create(ts_led_device_t device, 
+static esp_err_t create_layer(ts_led_device_t device,
                                const ts_led_layer_config_t *config,
                                ts_led_layer_t *layer)
 {
@@ -40,6 +40,7 @@ esp_err_t ts_led_layer_create(ts_led_device_t device,
     }
     
     l->device = dev;
+    l->dirty = true;
     l->size = dev->config.led_count;
     if (config) {
         l->blend_mode = config->blend_mode;
@@ -57,67 +58,92 @@ esp_err_t ts_led_layer_create(ts_led_device_t device,
     return ESP_OK;
 }
 
-ts_led_layer_t ts_led_layer_get(ts_led_device_t device, uint8_t index)
+esp_err_t ts_led_layer_create(ts_led_device_t dev, const ts_led_layer_config_t *config,
+                              ts_led_layer_t *layer)
 {
-    if (!device) return NULL;
-    ts_led_device_impl_t *dev = (ts_led_device_impl_t *)device;
-    
-    // Return existing layer if available
-    if (index < dev->layer_count) {
-        return dev->layers[index];
-    }
-    
-    // Auto-create layer 0 if requested and doesn't exist
-    if (index == 0 && dev->layer_count == 0) {
-        ts_led_layer_t layer = NULL;
+    if (!dev || !layer) return ESP_ERR_INVALID_ARG;
+    ts_led_lock(dev);
+    esp_err_t ret = create_layer(dev, config, layer);
+    ts_led_unlock(dev);
+    return ret;
+}
+
+ts_led_layer_t ts_led_layer_get(ts_led_device_t dev, uint8_t index)
+{
+    if (!dev) return NULL;
+    ts_led_lock(dev);
+    ts_led_layer_t layer = index < dev->layer_count ? dev->layers[index] : NULL;
+    if (!layer && !index) {
         ts_led_layer_config_t cfg = TS_LED_LAYER_DEFAULT_CONFIG();
-        if (ts_led_layer_create(device, &cfg, &layer) == ESP_OK) {
-            return layer;
-        }
+        create_layer(dev, &cfg, &layer);
     }
-    
-    return NULL;
+    ts_led_unlock(dev);
+    return layer;
 }
 
 esp_err_t ts_led_layer_destroy(ts_led_layer_t layer)
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    
-    free(l->buffer);
-    free(l);
+    ts_led_device_t dev = layer->device;
+    ts_led_lock(dev);
+    for (unsigned j = 0; j < dev->layer_count; ++j) {
+        if (dev->layers[j] != layer) continue;
+        --dev->layer_count;
+        memmove(&dev->layers[j], &dev->layers[j + 1],
+                (dev->layer_count - j) * sizeof(*dev->layers));
+        dev->layers[dev->layer_count] = NULL;
+        if (!dev->layer_count) memset(dev->framebuffer, 0, layer->size * sizeof(*layer->buffer));
+        dev->dirty = true;
+        break;
+    }
+    ts_led_image_release_animation(layer);
+    free(layer->buffer);
+    free(layer);
+    ts_led_unlock(dev);
     return ESP_OK;
 }
 
 esp_err_t ts_led_layer_set_blend(ts_led_layer_t layer, ts_led_blend_t mode)
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
+    ts_led_layer_impl_t *l = layer;
+    ts_led_lock(l->device);
     l->blend_mode = mode;
+    l->dirty = true;
+    ts_led_unlock(l->device);
     return ESP_OK;
 }
 
 esp_err_t ts_led_layer_set_opacity(ts_led_layer_t layer, uint8_t opacity)
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
+    ts_led_layer_impl_t *l = layer;
+    ts_led_lock(l->device);
     l->opacity = opacity;
+    l->dirty = true;
+    ts_led_unlock(l->device);
     return ESP_OK;
 }
 
 esp_err_t ts_led_layer_set_visible(ts_led_layer_t layer, bool visible)
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
+    ts_led_layer_impl_t *l = layer;
+    ts_led_lock(l->device);
     l->visible = visible;
+    l->dirty = true;
+    ts_led_unlock(l->device);
     return ESP_OK;
 }
 
 esp_err_t ts_led_layer_clear(ts_led_layer_t layer)
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
+    ts_led_layer_impl_t *l = layer;
+    ts_led_lock(l->device);
     memset(l->buffer, 0, l->device->config.led_count * sizeof(ts_led_rgb_t));
+    l->dirty = true;
+    ts_led_unlock(l->device);
     return ESP_OK;
 }
 
@@ -128,12 +154,14 @@ esp_err_t ts_led_layer_clear(ts_led_layer_t layer)
 esp_err_t ts_led_layer_set_effect(ts_led_layer_t layer, const ts_led_effect_config_t *config)
 {
     if (!layer || !config) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
+    ts_led_layer_impl_t *l = layer;
+    ts_led_lock(l->device);
     
     /* Copy effect configuration */
     l->post_effect = *config;
     l->effect_start_time = xTaskGetTickCount() * portTICK_PERIOD_MS;
-    
+    l->dirty = true;
+    ts_led_unlock(l->device);
     TS_LOGI(TAG, "Layer effect set: type=%d", config->type);
     return ESP_OK;
 }
@@ -141,12 +169,14 @@ esp_err_t ts_led_layer_set_effect(ts_led_layer_t layer, const ts_led_effect_conf
 esp_err_t ts_led_layer_clear_effect(ts_led_layer_t layer)
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
+    ts_led_layer_impl_t *l = layer;
+    ts_led_lock(l->device);
     
     memset(&l->post_effect, 0, sizeof(l->post_effect));
     l->post_effect.type = TS_LED_EFFECT_NONE;
     l->effect_start_time = 0;
-    
+    l->dirty = true;
+    ts_led_unlock(l->device);
     TS_LOGI(TAG, "Layer effect cleared");
     return ESP_OK;
 }
@@ -169,15 +199,23 @@ ts_led_effect_type_t ts_led_layer_get_effect_type(ts_led_layer_t layer)
 esp_err_t ts_led_set_pixel(ts_led_layer_t layer, uint16_t index, ts_led_rgb_t color)
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    if (index >= l->device->config.led_count) return ESP_ERR_INVALID_ARG;
-    l->buffer[index] = color;
-    return ESP_OK;
+    ts_led_lock(layer->device);
+    esp_err_t ret = ts_led_plot(layer, index, color);
+    ts_led_unlock(layer->device);
+    return ret;
 }
 
 esp_err_t ts_led_set_pixel_xy(ts_led_layer_t layer, uint16_t x, uint16_t y, ts_led_rgb_t color)
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
+    ts_led_lock(layer->device);
+    esp_err_t ret = ts_led_plot_xy(layer, x, y, color);
+    ts_led_unlock(layer->device);
+    return ret;
+}
+
+esp_err_t ts_led_plot_xy(ts_led_layer_t layer, uint16_t x, uint16_t y, ts_led_rgb_t color)
+{
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
     ts_led_device_impl_t *dev = l->device;
     
@@ -226,29 +264,35 @@ esp_err_t ts_led_set_pixel_xy(ts_led_layer_t layer, uint16_t x, uint16_t y, ts_l
             break;
     }
     
-    return ts_led_set_pixel(layer, index, color);
+    return ts_led_plot(layer, index, color);
 }
 
 esp_err_t ts_led_fill(ts_led_layer_t layer, ts_led_rgb_t color)
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
+    ts_led_layer_impl_t *l = layer;
+    ts_led_lock(l->device);
     for (int i = 0; i < l->device->config.led_count; i++) {
         l->buffer[i] = color;
     }
+    l->dirty = true;
+    ts_led_unlock(l->device);
     return ESP_OK;
 }
 
 esp_err_t ts_led_fill_range(ts_led_layer_t layer, uint16_t start, uint16_t count, ts_led_rgb_t color)
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    uint16_t end = start + count;
+    ts_led_layer_impl_t *l = layer;
+    ts_led_lock(l->device);
+    unsigned end = (unsigned)start + count;
     if (end > l->device->config.led_count) end = l->device->config.led_count;
     
     for (uint16_t i = start; i < end; i++) {
         l->buffer[i] = color;
     }
+    l->dirty = true;
+    ts_led_unlock(l->device);
     return ESP_OK;
 }
 
@@ -308,7 +352,7 @@ esp_err_t ts_led_gradient(ts_led_layer_t layer, uint16_t start, uint16_t count,
     if (!layer || count == 0) return ESP_ERR_INVALID_ARG;
     
     for (uint16_t i = 0; i < count; i++) {
-        uint8_t t = (i * 255) / (count - 1);
+        uint8_t t = count == 1 ? 0 : (i * 255) / (count - 1);
         ts_led_rgb_t c = {
             .r = color1.r + ((color2.r - color1.r) * t) / 255,
             .g = color1.g + ((color2.g - color1.g) * t) / 255,

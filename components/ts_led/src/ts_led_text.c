@@ -426,6 +426,8 @@ typedef struct {
     int16_t text_height;         /**< 预计算的文本高度 */
     ts_led_device_t device;
     uint32_t last_scroll_time;
+    uint32_t base_version;
+    bool redraw;
     ts_led_layer_t overlay_layer; /**< 覆盖层句柄（layer 1） */
 } ts_text_overlay_state_t;
 
@@ -582,7 +584,7 @@ static void draw_glyph_overlay(ts_led_layer_t overlay_layer, ts_led_layer_t base
                     final_color = color;
                 }
                 
-                ts_led_set_pixel_xy(overlay_layer, px, py, final_color);
+                ts_led_plot_xy(overlay_layer, px, py, final_color);
             }
             
             bit_idx++;
@@ -688,63 +690,23 @@ static void update_scroll(ts_text_overlay_state_t *state, uint32_t now_ms)
     
     if (delta < ms_per_pixel) return;
     
-    state->last_scroll_time = now_ms;
-    
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)state->overlay_layer;
-    if (!l) return;
-    
-    uint16_t screen_width = l->device->config.width;
-    uint16_t screen_height = l->device->config.height;
-    
-    switch (state->scroll_dir) {
-        case TS_TEXT_SCROLL_LEFT:
-            state->scroll_x--;
-            // 文本完全滚出屏幕后重置
-            if (state->scroll_x + state->text_width < 0) {
-                if (state->loop_scroll) {
-                    state->scroll_x = screen_width;
-                } else {
-                    state->scroll_x = -state->text_width;
-                }
-            }
-            break;
-            
-        case TS_TEXT_SCROLL_RIGHT:
-            state->scroll_x++;
-            if (state->scroll_x > screen_width) {
-                if (state->loop_scroll) {
-                    state->scroll_x = -state->text_width;
-                } else {
-                    state->scroll_x = screen_width;
-                }
-            }
-            break;
-            
-        case TS_TEXT_SCROLL_UP:
-            state->scroll_y--;
-            if (state->scroll_y + state->text_height < 0) {
-                if (state->loop_scroll) {
-                    state->scroll_y = screen_height;
-                } else {
-                    state->scroll_y = -state->text_height;
-                }
-            }
-            break;
-            
-        case TS_TEXT_SCROLL_DOWN:
-            state->scroll_y++;
-            if (state->scroll_y > screen_height) {
-                if (state->loop_scroll) {
-                    state->scroll_y = -state->text_height;
-                } else {
-                    state->scroll_y = screen_height;
-                }
-            }
-            break;
-            
-        default:
-            break;
+    int steps = delta / ms_per_pixel;
+    state->last_scroll_time += steps * ms_per_pixel;
+
+    bool horizontal = state->scroll_dir == TS_TEXT_SCROLL_LEFT || state->scroll_dir == TS_TEXT_SCROLL_RIGHT;
+    bool backward = state->scroll_dir == TS_TEXT_SCROLL_LEFT || state->scroll_dir == TS_TEXT_SCROLL_UP;
+    int16_t *offset = horizontal ? &state->scroll_x : &state->scroll_y;
+    int start = -(horizontal ? state->text_width : state->text_height);
+    int end = horizontal ? state->device->config.width : state->device->config.height;
+    int pos = *offset + (backward ? -steps : steps);
+    if (state->loop_scroll) {
+        int span = end - start + 1;
+        pos = start + ((pos - start) % span + span) % span;
+    } else {
+        pos = pos < start ? start : pos > end ? end : pos;
     }
+    state->redraw |= *offset != pos;
+    *offset = pos;
 }
 
 /**
@@ -769,19 +731,18 @@ static void overlay_render_task(void *arg)
             
             any_active = true;
             
-            // 更新滚动
             update_scroll(state, now);
-            
-            // 渲染覆盖层（只更新 buffer，不刷新设备）
-            render_overlay_text(state);
-            
-            // 标记 layer 为 dirty，让主渲染任务处理
-            if (state->overlay_layer) {
-                ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)state->overlay_layer;
-                l->dirty = true;
+            ts_led_device_t dev = state->device;
+            ts_led_lock(dev);
+            if (dev->enabled && (state->redraw ||
+                    (state->invert_on_overlap && state->base_version != dev->base_version))) {
+                render_overlay_text(state);
+                state->base_version = dev->base_version;
+                state->redraw = false;
             }
+            ts_led_unlock(dev);
         }
-        
+
         // 如果没有活动的覆盖层，删除任务
         if (!any_active) {
             s_overlay_task = NULL;
@@ -792,7 +753,6 @@ static void overlay_render_task(void *arg)
         
         xSemaphoreGive(mutex);
 
-        // 约 30fps（主渲染是 60fps，覆盖层可以稍慢）
         vTaskDelay(pdMS_TO_TICKS(33));
     }
 }
@@ -852,6 +812,10 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
         }
     }
     
+    if (!ts_led_layer_get(dev, 0)) {
+        xSemaphoreGive(mutex);
+        return ESP_ERR_NO_MEM;
+    }
     // 获取或创建覆盖层（layer 1）
     state->overlay_layer = ts_led_layer_get(dev, TEXT_OVERLAY_LAYER_INDEX);
     if (!state->overlay_layer) {
@@ -873,6 +837,7 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
     ts_led_layer_clear(state->overlay_layer);
     
     // 初始化状态
+    state->redraw = true;
     strncpy(state->text, config->text, sizeof(state->text) - 1);
     state->text[sizeof(state->text) - 1] = '\0';
     state->font = config->font;
@@ -926,8 +891,21 @@ static void stop_overlay(ts_text_overlay_state_t *state)
     if (state->overlay_layer) {
         ts_led_layer_clear(state->overlay_layer);
         ts_led_layer_set_visible(state->overlay_layer, false);
-        ((ts_led_layer_impl_t *)state->overlay_layer)->dirty = true;
+        state->overlay_layer = NULL;
     }
+}
+
+void ts_led_text_shutdown(void)
+{
+    SemaphoreHandle_t mutex = ts_led_get_state()->mutex;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    memset(s_overlays, 0, sizeof(s_overlays));
+    while (s_overlay_task) {
+        xSemaphoreGive(mutex);
+        vTaskDelay(1);
+        xSemaphoreTake(mutex, portMAX_DELAY);
+    }
+    xSemaphoreGive(mutex);
 }
 
 esp_err_t ts_led_text_overlay_stop(const char *device_name)
@@ -968,6 +946,7 @@ esp_err_t ts_led_text_overlay_update(const char *device_name, const char *text)
     }
     
     ts_text_overlay_state_t *state = &s_overlays[idx];
+    state->redraw = true;
     strncpy(state->text, text, sizeof(state->text) - 1);
     state->text[sizeof(state->text) - 1] = '\0';
     
@@ -1012,6 +991,7 @@ esp_err_t ts_led_text_overlay_set_position(const char *device_name,
         return ESP_ERR_INVALID_STATE;
     }
     
+    s_overlays[idx].redraw = true;
     s_overlays[idx].scroll_x = x - s_overlays[idx].base_x;
     s_overlays[idx].scroll_y = y - s_overlays[idx].base_y;
     
