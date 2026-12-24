@@ -40,6 +40,7 @@ code = rtos + r'''
 #define TS_LOGV(...) ((void)0)
 #define MALLOC_CAP_DMA 4
 #define portTICK_PERIOD_MS 1
+#define CONFIG_TS_LED_TASK_PRIORITY 5
 #define TS_MALLOC_PSRAM malloc
 #define TS_CALLOC_PSRAM calloc
 static atomic_int caps_created,caps_deleted,lit_frames,glyph_reads,gif_frames;
@@ -62,6 +63,7 @@ static int xTaskCreateWithCaps(void (*fn)(void *),const char *name,unsigned stac
 }
 static void vTaskDeleteWithCaps(TaskHandle_t task) {++caps_deleted;vTaskDelete(task);}
 static void ts_led_cc_register_change_callback(void (*callback)(void)) {(void)callback;}
+static uint32_t esp_random(void) {return 12345;}
 static int ts_led_cc_init(void) {return ESP_OK;}
 esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev) {(void)dev;return ESP_OK;}
 void ts_led_driver_deinit(ts_led_device_impl_t *dev) {(void)dev;}
@@ -105,7 +107,7 @@ static uint32_t delayed_ticket;
 static ssize_t ts_storage_read_file(const char *path,void *out,size_t n) {
     if(delayed_layer){
         ts_led_layer_t stale=delayed_layer;delayed_layer=NULL;
-        assert(ts_led_image_play_reserved(stale,"/missing.gif",TS_LED_IMG_CENTER_IMAGE,NULL,delayed_ticket)==ESP_ERR_INVALID_STATE);
+        assert(ts_led_image_play_reserved(stale,"/missing.gif",TS_LED_IMG_CENTER_IMAGE,NULL,&delayed_ticket)==ESP_ERR_INVALID_STATE);
     }
     if(clear_during_load) {
         ts_led_animation_stop(clear_during_load);
@@ -132,7 +134,6 @@ esp_err_t ts_led_image_display_frame(ts_led_layer_t layer,ts_led_image_t image,u
 for name in ['gif_animation_effect', 'ts_led_image_animate_start','ts_led_image_play_file','ts_led_image_play_reserved', 'ts_led_image_release_animation',
              'ts_led_image_animate_stop', 'ts_led_image_is_playing']:
     code += body(LED / 'ts_led_image.c', name)
-code += 'static uint32_t esp_random(void) {return 12345;}\n'
 code += whole(LED / 'ts_led_animation.c')
 code += r'''
 static ts_led_image_t playing_image(ts_led_layer_t layer) {
@@ -169,6 +170,7 @@ static void make_font(const char *path,unsigned char glyph) {
 }
 static int api_text(const char *font) {
     cJSON *params=cJSON_CreateObject();cJSON_AddStringToObject(params,"text","A中");cJSON_AddStringToObject(params,"font",font);
+    if(hold_glyph){cJSON_AddStringToObject(params,"scroll","left");cJSON_AddBoolToObject(params,"loop",true);}
     ts_api_result_t result={0};int ret=api_led_text(params,&result);cJSON_Delete(params);cJSON_Delete(result.data);return ret;
 }
 static int api_image(void) {
@@ -186,7 +188,9 @@ static int cli_text(const char *font) {return do_led_draw_text("matrix","A中",f
 static void *font_request(void *mode) {operation_started=true;operation_result=mode?cli_text("missing"):api_text("missing");operation_done=true;return NULL;}
 static void font_failure(bool cli) {
     assert(ts_led_text_overlay_stop("matrix")==ESP_OK);
-    hold_glyph=true;assert((cli?cli_text("C"):api_text("A"))==ESP_OK);assert(xSemaphoreTake(glyph_entered,portMAX_DELAY));
+    hold_glyph=true;
+    assert((cli?do_led_draw_text("matrix","A中","C","red","left",NULL,"left",1,2,false,true,30):api_text("A"))==ESP_OK);
+    assert(xSemaphoreTake(glyph_entered,portMAX_DELAY));
     // Reader is paused inside glyph fetch. The renderer must still own its frame independently.
     assert(xSemaphoreTakeRecursive(s_led.devices[0].mutex,100));ts_led_unlock(&s_led.devices[0]);
     ts_font_t *font=cli?s_current_font:s_api_current_font;int resource=watch(font);watched_mutex=s_led.mutex;watched_device=s_led.devices[0].mutex;int before=mutex_waits;
@@ -224,7 +228,8 @@ int main(void) {
     assert(ts_led_text_overlay_update("matrix","中A")==ESP_OK);assert(ts_led_text_overlay_set_position("matrix",2,3)==ESP_OK);
     /* Existing alignment, manual coordinates, and scroll still use the real renderer. */
     cJSON *text=cJSON_CreateObject();cJSON_AddStringToObject(text,"text","A");cJSON_AddStringToObject(text,"font","B");cJSON_AddStringToObject(text,"align","center");
-    int reads=glyph_reads;ts_api_result_t result={0};assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);WAIT_UNTIL(glyph_reads>reads && static_text_ready());
+    int created=caps_created;ts_api_result_t result={0};assert(api_led_text(text,&result)==ESP_OK);cJSON_Delete(result.data);
+    assert(caps_created==created);WAIT_UNTIL(static_text_ready());
     xSemaphoreTake(s_led.mutex,portMAX_DELAY);ts_led_layer_impl_t *overlay=s_overlays[0].overlay_layer;assert(overlay->buffer[2].r==255&&overlay->buffer[0].r==0);xSemaphoreGive(s_led.mutex);
     ts_led_fill(matrix,TS_LED_RED);
     cJSON_AddStringToObject(text,"color","black");cJSON_AddBoolToObject(text,"invert",true);

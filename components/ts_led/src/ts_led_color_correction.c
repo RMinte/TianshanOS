@@ -491,11 +491,17 @@ uint32_t ts_led_cc_render(const ts_led_rgb_t *src, ts_led_rgb_t *out, size_t cou
     // Mapping the lowest 50 steps linearly avoids a dead first step and hue shifts.
     unsigned gain = brightness <= 50 ? (brightness * 49 * 65536 + 6375) / (50 * 255)
                                       : ((brightness - 1) * 65536 + 127) / 255;
+    // Four rows are a full Bayer period. Reuse the converted rows for
+    // uniform fades and repeated patterns, including their exact PWM sum.
+    enum { period = 4 * 32, panel = 32 * 32 };
+    bool repeat = count == panel && !overlay &&
+                  memcmp(src, src + period, (panel - period) * sizeof(*src)) == 0;
+    size_t samples = repeat ? period : count;
     uint32_t sum = 0;
     pthread_mutex_lock(&g_curve_lock);
     bool cc = g_initialized && g_live_enabled;
     unsigned saturation = cc ? g_live_saturation : 256;
-    for (unsigned i = 0; i < count; ++i) {
+    for (unsigned i = 0; i < samples; ++i) {
         ts_led_rgb_t c = src[i];
         unsigned r = scaled_code(0, c.r, input_gain, cc);
         unsigned g = scaled_code(1, c.g, input_gain, cc);
@@ -513,6 +519,11 @@ uint32_t ts_led_cc_render(const ts_led_rgb_t *src, ts_led_rgb_t *out, size_t cou
         sum += c.r + c.g + c.b;
     }
     pthread_mutex_unlock(&g_curve_lock);
+    if (repeat) {
+        for (unsigned i = period; i < panel; i += period)
+            memcpy(out + i, out, period * sizeof(*out));
+        sum *= panel / period;
+    }
     return sum;
 }
 

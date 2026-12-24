@@ -449,12 +449,11 @@ static esp_err_t api_led_effect_start(const cJSON *params, ts_api_result_t *resu
     ts_led_animation_def_t modified = *effect;
     
     // 处理速度参数 (1-100, 默认 50)
-    uint8_t speed = 50;
-    if (speed_param && cJSON_IsNumber(speed_param)) {
+    modified.speed = 50;
+    if (cJSON_IsNumber(speed_param)) {
         int value = speed_param->valueint;
-        speed = value < 1 ? 1 : value > 100 ? 100 : value;
+        modified.speed = value < 1 ? 1 : value > 100 ? 100 : value;
     }
-    modified.speed = speed;
     
     // 处理颜色参数（用于支持自定义颜色的动画）
     ts_led_rgb_t color;
@@ -470,9 +469,7 @@ static esp_err_t api_led_effect_start(const cJSON *params, ts_api_result_t *resu
     }
     
     // 记录当前状态（供保存用），清除图像和 QR Code
-    ts_led_preset_set_current_animation(device_param->valuestring, effect_param->valuestring, speed);
-    ts_led_preset_clear_current_image(device_param->valuestring);
-    ts_led_preset_set_current_qrcode(device_param->valuestring, NULL);
+    ts_led_preset_set_current_animation(device_param->valuestring, effect_param->valuestring, modified.speed);
     
     // 如果有颜色参数，也记录下来
     if (has_color) {
@@ -485,7 +482,7 @@ static esp_err_t api_led_effect_start(const cJSON *params, ts_api_result_t *resu
     cJSON *data = cJSON_CreateObject();
     cJSON_AddStringToObject(data, "device", device_param->valuestring);
     cJSON_AddStringToObject(data, "effect", effect_param->valuestring);
-    cJSON_AddNumberToObject(data, "speed", speed);
+    cJSON_AddNumberToObject(data, "speed", modified.speed);
     cJSON_AddBoolToObject(data, "started", true);
     
     ts_api_result_ok(result, data);

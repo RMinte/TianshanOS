@@ -170,16 +170,18 @@ esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev)
 static inline uint8_t scale_channel(unsigned value, unsigned gain, unsigned *fraction)
 {
     unsigned scaled = value * gain + *fraction;
-    *fraction = scaled & 0xffff;
-    return scaled >> 16;
+    *fraction = scaled & 0xffffff;
+    return scaled >> 24;
 }
 
 static void limit_matrix(ts_led_rgb_t *pixels, unsigned sum)
 {
     const unsigned budget = PT18_PIXELS * 3 * 49;
     if (sum <= budget) return;
-    unsigned gain = ((uint64_t)budget << 16) / sum;
-    unsigned r = 0, g = 0, b = 0;
+    // Q24 fits exactly in 32 bits for RGB8. The three initial fractions
+    // add up to less than one code, so the frame can never exceed budget.
+    unsigned gain = ((uint64_t)budget << 24) / sum;
+    unsigned r = 0x555555, g = r, b = r;
     for (unsigned i = 0; i < PT18_PIXELS; ++i) {
         pixels[i].r = scale_channel(pixels[i].r, gain, &r);
         pixels[i].g = scale_channel(pixels[i].g, gain, &g);

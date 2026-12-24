@@ -67,6 +67,7 @@ static void private_absent(const char *secret){
 #define TS_LOGV(...) ((void)0)
 #define MALLOC_CAP_DMA 4
 #define portTICK_PERIOD_MS 1
+#define CONFIG_TS_LED_TASK_PRIORITY 5
 #define TS_MALLOC_PSRAM malloc
 #define TS_CALLOC_PSRAM calloc
 #define LED_NVS_NAMESPACE "led_boot"
@@ -109,7 +110,8 @@ static int spi_bus_free(int host) {assert(!in_flight && bus_live);bus_live=false
 static int xTaskCreateWithCaps(void (*fn)(void *),const char *name,unsigned stack,void *arg,unsigned priority,TaskHandle_t *task,unsigned caps) {(void)caps;return xTaskCreate(fn,name,stack,arg,priority,task);}
 static void vTaskDeleteWithCaps(TaskHandle_t task) {vTaskDelete(task);}
 static uint32_t esp_log_timestamp(void) {return esp_timer_get_time()/1000;}
-static uint32_t esp_random(void) {return 12345;}
+static unsigned hardware_reads;
+static uint32_t esp_random(void) {++hardware_reads;return 12345;}
 static ts_led_cc_config_t g_config;
 static bool g_initialized=true;
 static ts_led_cc_change_callback_t g_change_callback;
@@ -138,9 +140,7 @@ static int nvs_get_u8(nvs_handle_t h,const char *key,uint8_t *value) {size_t n=s
 static int nvs_set_u32(nvs_handle_t h,const char *key,uint32_t value) {return nvs_set_blob(h,key,&value,sizeof(value));}
 static int nvs_get_u32(nvs_handle_t h,const char *key,uint32_t *value) {size_t n=sizeof(*value);return nvs_get_blob(h,key,value,&n);}
 static FILE *media_open(const char *path,const char *mode) {return fopen(!strncmp(path,"/sdcard/",8)?path+8:path,mode);}
-static int media_stat(const char *path,struct stat *st) {return stat(!strncmp(path,"/sdcard/",8)?path+8:path,st);}
 #define fopen media_open
-#define stat(path,st) media_stat(path,st)
 '''
 for name in ['clamp_float','validate_config','publish_config','ts_led_cc_rgb_to_hsl','hue_to_rgb','ts_led_cc_hsl_to_rgb',
              'ts_led_cc_get_default_config','ts_led_cc_get_config','ts_led_cc_is_enabled','ts_led_cc_preview',
@@ -194,7 +194,7 @@ cmd = body(CLI,'cmd_led')
 start = cmd.index('    const char *cmdline = ts_console_get_raw_cmdline();')
 stop = cmd.index('    if (nerrors != 0 && cmdline)',start)
 code += '\nstatic void private_command_diagnostic(int nerrors){\n'+cmd[start:stop]+'\n}\n'
-for name in ['resolve_device_name','do_led_on','do_led_off','do_led_effect','do_led_image','do_led_qrcode','parse_text_align','extract_param_from_cmdline','extract_text_from_cmdline','parse_escape_sequences','build_font_path','do_led_draw_text','do_led_clear']:
+for name in ['resolve_device_name','do_led_on','do_led_off','do_led_effect','do_led_test','do_led_image','do_led_qrcode','parse_text_align','extract_param_from_cmdline','extract_text_from_cmdline','parse_escape_sequences','build_font_path','do_led_draw_text','do_led_clear']:
     code += body(CLI,name)
 for name in ['parse_color_param','api_led_set','api_led_fill','api_led_clear','api_led_effect_start','api_led_qrcode','api_led_save']:
     code += body(API,name)
@@ -441,6 +441,9 @@ static void check_pt18_spi(void) {
             assert(nybble==((bytes[bit/8]&(128>>(bit%8)))?12:8));
         }
     }
+    ts_led_device_fill(&dev,TS_LED_RED);
+    assert(dev.dirty);render_device(&dev,0);
+    assert(!dev.dirty && in_flight);
     assert(ts_led_device_set_enabled(&dev,false)==ESP_OK&&!in_flight);
     for(int i=32;i<sizeof(wire_copy)-128;++i)assert(wire_copy[i]==0x88);
     assert(ts_led_device_set_enabled(&dev,true)==ESP_OK);
@@ -464,7 +467,21 @@ static void check_pt18_spi(void) {
         ts_led_rgb_t c=frame[i];assert(c.r==c.g&&c.g==c.b);
         sum+=c.r+c.g+c.b;
     }
-    assert(sum<=1024*3*49&&sum>=1024*3*49-16);
+    assert(sum==1024*3*49 && frame[1024].r==49);
+    for (unsigned b=50;b<=255;b++) {
+        ts_led_device_set_brightness(&dev,b);
+        assert(ts_led_device_refresh(&dev)==ESP_OK);
+        for (int i=1024;i<2048;i++)
+            assert(frame[i].r==49 && frame[i].g==49 && frame[i].b==49);
+    }
+    for (unsigned n=1;n<=1024;n+=7) {
+        for (unsigned i=0;i<1024;++i)
+            frame[i]=i<n ? (ts_led_rgb_t){254,i,i*31} : TS_LED_BLACK;
+        assert(ts_led_device_refresh(&dev)==ESP_OK);
+        unsigned duty=0;
+        for (int i=1024;i<2048;i++) duty+=frame[i].r+frame[i].g+frame[i].b;
+        assert(duty<=1024*3*49);
+    }
     ts_led_cc_preview(&saved);
     printf("PASS PT18 budget: sparse=254, white sum=%u of 150528\n",sum);
     ts_led_driver_deinit(&dev);assert(!bus_live&&!in_flight);vSemaphoreDelete(dev.mutex);
@@ -486,14 +503,44 @@ static void check_pt18_motion(ts_led_layer_t l, fake_strip *strip) {
     ts_led_animation_def_t a=*ts_led_animation_get_builtin("breathing");
     a.speed=50;
     assert(ts_led_animation_start(l,&a)==ESP_OK);
-    l->anim_start=xTaskGetTickCount()-1500;
+    l->anim_last_time=xTaskGetTickCount()-1500;
     render_device(d,xTaskGetTickCount());
     assert(l->anim_gain<500);
     a.speed=75;
     assert(ts_led_animation_start(l,&a)==ESP_OK);
     render_device(d,xTaskGetTickCount());
     assert(l->anim_gain<500); // no jump from the valley to half brightness
+    // Accumulate across a 32-bit tick rollover, then change speed after 12 virtual hours.
+    l->anim_last_time=UINT32_MAX-19;l->anim_time=0;l->anim_fraction=0;
+    ts_led_advance_clock(l,20);assert(l->anim_time==60);
+    l->anim_last_time=xTaskGetTickCount();
+    a.speed=100;
+    assert(ts_led_animation_start(l,&a)==ESP_OK);
+    l->anim_last_time=xTaskGetTickCount()-43200000u;
+    l->anim_time=0;
+    render_device(d,xTaskGetTickCount());
+    unsigned level=l->anim_gain;
+    a.speed=1;
+    assert(ts_led_animation_start(l,&a)==ESP_OK);
+    render_device(d,xTaskGetTickCount());
+    assert(abs((int)level-l->anim_gain)<500);
+    uint32_t previous=l->anim_time, start=l->anim_last_time;
+    for(unsigned i=1;i<=30;i++)render_device(d,start+i*1000/30);
+    assert(l->anim_time-previous==20);
     ts_led_animation_stop(l);
+    a.speed=50;
+    assert(ts_led_animation_start(l,&a)==ESP_OK);
+    render_device(d,l->anim_last_time+1500);assert(l->anim_gain==0);
+    ts_led_image_t movie=NULL;
+    uint8_t gif[sizeof(gif_fixture)];memcpy(gif,gif_fixture,sizeof(gif));
+    assert(gif[23]==10);gif[23]=1;
+    assert(ts_led_image_load_mem(gif,sizeof(gif),TS_LED_IMG_FMT_AUTO,&movie)==ESP_OK);
+    assert(movie->frame_delays[0]==100);
+    assert(ts_led_image_animate_start(l,movie,NULL)==ESP_OK);
+    assert(l->buffer[0].r==255 && l->anim_gain==TS_LED_UNITY);
+    render_device(d,l->anim_last_time+33);
+    assert(strip->pixels[0].r==49);
+    ts_led_animation_stop(l);ts_led_image_free(movie);
 
     ts_led_fill(l,(ts_led_rgb_t){1,1,1});
     ts_led_effect_config_t fade={.type=TS_LED_EFFECT_FADE_IN,.params.fade={.duration_ms=1000}};
@@ -531,14 +578,46 @@ static void check_pt18_motion(ts_led_layer_t l, fake_strip *strip) {
         a.speed=90;
         assert(ts_led_animation_start(l,&a)==ESP_OK && l->anim_state);
         void *state=l->anim_state;
-        unsigned interval=l->anim_interval;
-        render_device(d,l->anim_start+100);
+        render_device(d,l->anim_last_time+100);
         a.speed=100;
         assert(ts_led_animation_start(l,&a)==ESP_OK&&l->anim_state==state);
-        if(k<3)assert(!l->smooth && interval>l->anim_interval && l->anim_interval==33);
+        if(k<3)assert(!l->smooth && l->anim_speed==100 && l->anim_interval==a.frame_interval_ms);
     }
     assert(ts_led_animation_stop(l)==ESP_OK&&!l->anim_state);
-    puts("PASS PT18 moving dots, phase, fractional fade, per-layer memory and Plasma output");
+    unsigned rng=hardware_reads;
+    api(api_led_effect_start,"{\"device\":\"matrix\",\"effect\":\"fire\"}");
+    assert(l->anim_interval==30 && l->anim_speed==50);
+    unsigned sent=strip->frames;
+    start=l->anim_last_time;
+    for(unsigned i=0;i<120;i++)render_device(d,start+i*1000/30);
+    assert(strip->frames==sent+120 && hardware_reads==rng);
+    ts_led_animation_stop(l);
+
+    ts_led_effect_config_t shift={.type=TS_LED_EFFECT_COLOR_SHIFT,.params.color_shift={.static_shift=40}};
+    assert(ts_led_layer_set_effect(l,&shift)==ESP_OK);
+    sent=strip->frames;
+    for(int i=0;i<120;i++)render_device(d,l->effect_start_time+i*33);
+    assert(strip->frames==sent+1 && !l->dirty);
+    ts_led_layer_clear_effect(l);
+    ts_text_overlay_state_t text={.device=d,.overlay_layer=l,.scroll_dir=TS_TEXT_SCROLL_LEFT,
+        .text_width=32,.scroll_speed=50,.scroll_x=32,.last_scroll_time=1000};
+    ts_led_device_set_brightness(d,0);
+    assert(!update_scroll(&text,6000) && text.scroll_x==32);
+    ts_led_device_set_brightness(d,50);
+    assert(!update_scroll(&text,6033) && text.scroll_x==32);
+    assert(update_scroll(&text,6060) && text.scroll_x==31);
+    assert(ts_led_device_get_layout(s_board)==TS_LED_LAYOUT_RING);
+    ts_led_layer_t board=ts_led_layer_get(s_board,0);
+    a=*ts_led_animation_get_builtin("comet");a.speed=50;
+    assert(ts_led_animation_start(board,&a)==ESP_OK);
+    render_device(s_board,board->anim_last_time+133);
+    for(int i=0;i<=4;i++)assert(board->buffer[i].b);
+    ts_led_animation_stop(board);
+    assert(do_led_test("matrix",0)==0 && l->smooth && l->buffer[1023].r==255 && l->buffer[1023].b==255);
+    assert(do_led_test("matrix",1)==0 && !l->smooth && l->buffer[0].r==255 && !l->buffer[96].r);
+    assert(do_led_test("matrix",2)==0 && !l->smooth && l->buffer[33].g==255);
+    assert(do_led_test("matrix",3)==0 && !l->smooth && l->buffer[99].r==255 && !l->buffer[100].r);
+    puts("PASS PT18 phase, dark motion, GIF handoff, fire cadence, static hue, scroll pause and comet");
 }
 
 static void check_pt18_output(void) {
@@ -558,6 +637,7 @@ static void check_pt18_output(void) {
     assert(strip->frames==start);
     ts_led_fill_range(l,0,1024,(ts_led_rgb_t){128,128,128});
     ts_led_fill_range(l,1,1,TS_LED_WHITE);assert(l->smooth);
+    ts_led_set_pixel_xy(l,1,0,TS_LED_WHITE);assert(l->smooth);
     config.enabled=config.gamma.enabled=true;config.gamma.gamma=2;
     assert(ts_led_cc_preview(&config)==ESP_OK);
     render_device(d,4050);render_device(d,4084);
@@ -565,6 +645,15 @@ static void check_pt18_output(void) {
     config.enabled=false;
     assert(ts_led_cc_preview(&config)==ESP_OK);
     assert(ts_led_gradient(l,0,1,TS_LED_WHITE,TS_LED_RED)==ESP_OK && l->buffer[0].g==255);
+    // A repeated tile and the same input through the general overlay path must agree.
+    ts_led_rgb_t tile[1024], full[1024], mask[1024]={0};
+    for(unsigned i=0;i<1024;++i)l->buffer[i]=(ts_led_rgb_t){i%128,i%32,i%64};
+    unsigned duty=ts_led_cc_render(l->buffer,tile,1024,50,27345,true,NULL);
+    assert(duty==ts_led_cc_render(l->buffer,full,1024,50,27345,true,mask));
+    assert(!memcmp(tile,full,sizeof(tile)));
+    l->buffer[1023]=TS_LED_WHITE;
+    ts_led_cc_render(l->buffer,tile,1024,50,27345,true,NULL);
+    assert(memcmp(tile,full,sizeof(tile)));
     double old=0,mean=0;
     for(int v=0;v<=255;v++){
         ts_led_fill(l,(ts_led_rgb_t){v,v,v});render_device(d,4100+v*33);
@@ -665,8 +754,28 @@ int main(void) {
     /* Image and QR selection survive saved off and brightness edits, from RAM loss. */
     assert(do_led_image("matrix","/sdcard/images/normal.bmp",NULL)==0);assert(do_led_off("matrix")==0);assert(ts_led_device_set_brightness(s_matrix,163)==ESP_OK);assert(ts_led_save_boot_config("matrix")==ESP_OK);
     teardown();fresh();assert(ts_led_load_boot_config("matrix")==ESP_OK);frames(s_matrix,4,true);assert(ts_led_get_current_state("matrix",&state)==ESP_OK&&!state.enabled&&!strcmp(state.image_path,"/sdcard/images/normal.bmp")&&!state.animation[0]&&!state.qrcode_text[0]&&state.brightness==163&&state.filter_speed==29);assert(!memcmp(&((ts_led_layer_impl_t*)ts_led_layer_get(s_matrix,0))->post_effect,&filter,sizeof(filter)));
-    /* Delayed image restore is also a low-level operation; its callback cannot open output. */
-    assert(rename("images/normal.bmp","images/not-ready.bmp")==0);teardown();fresh();assert(ts_led_load_boot_config("matrix")==ESP_OK&&s_current_image_path[2][0]);assert(rename("images/not-ready.bmp","images/normal.bmp")==0);stop_render();assert(ts_led_layer_get(s_matrix,0)->dirty);start_render();frames(s_matrix,4,true);assert(ts_led_get_current_state("matrix",&state)==ESP_OK&&!state.enabled&&!strcmp(state.image_path,"/sdcard/images/normal.bmp"));
+    /* Pending or failed media never becomes current. A late file still restores with the saved output gate. */
+    assert(rename("images/normal.bmp","images/not-ready.bmp")==0);
+    teardown();fresh();stop_render();
+    ts_led_layer_t pending=ts_led_layer_get(s_matrix,0);
+    assert(ts_led_load_boot_config("matrix")==ESP_OK);
+    assert(!s_current_image_path[0] && !s_current_filter[2][0]);
+    join_tasks();
+    assert(!s_current_image_path[0] && !pending->image_readers && !ts_led_layer_has_effect(pending));
+    fail_next_create=true;
+    assert(ts_led_load_boot_config("matrix")==ESP_ERR_NO_MEM && !pending->image_readers);
+    assert(ts_led_load_boot_config("matrix")==ESP_OK);
+    assert(ts_led_layer_destroy(pending)==ESP_OK); // no detached reader may outlive its layer
+    join_tasks();pending=ts_led_layer_get(s_matrix,0);
+    assert(ts_led_load_boot_config("matrix")==ESP_OK && !s_current_image_path[0]);
+    assert(rename("images/not-ready.bmp","images/normal.bmp")==0);
+    join_tasks();
+    assert(pending->dirty && !pending->image_readers && !memcmp(&pending->post_effect,&filter,sizeof(filter)));
+    ts_led_preset_set_current_animation("touch","pulse",50);
+    ts_led_preset_set_current_animation("board","comet",50);
+    assert(ts_led_get_current_state("touch",&state)==ESP_OK && !state.image_path[0] && !state.qrcode_text[0]);
+    start_render();frames(s_matrix,4,true);
+    assert(ts_led_get_current_state("matrix",&state)==ESP_OK&&!state.enabled&&!strcmp(state.image_path,"/sdcard/images/normal.bmp"));
     assert(do_led_qrcode("matrix","B07","M",NULL,NULL)==0);assert(do_led_off("matrix")==0);assert(ts_led_device_set_brightness(s_matrix,149)==ESP_OK);assert(ts_led_save_boot_config("matrix")==ESP_OK);
     teardown();fresh();assert(ts_led_load_boot_config("matrix")==ESP_OK);frames(s_matrix,4,true);assert(ts_led_get_current_state("matrix",&state)==ESP_OK&&!state.enabled&&!strcmp(state.qrcode_text,"B07")&&!state.image_path[0]&&!state.animation[0]&&state.brightness==149&&state.filter_speed==29);
     assert(do_led_effect("matrix","solid",50,"red")==0);assert(ts_led_save_boot_config("matrix")==ESP_OK&&nvs_find("led.mat.clr")>=0);assert(do_led_effect("matrix","solid",50,NULL)==0);assert(ts_led_save_boot_config("matrix")==ESP_OK&&nvs_find("led.mat.clr")<0);

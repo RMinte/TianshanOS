@@ -343,11 +343,8 @@ static int do_led_effect(const char *device_name, const char *effect_name, int s
     }
     
     // 记录当前特效（供后续保存使用）
-    ts_led_preset_set_current_effect(device_name, effect_name, speed > 0 ? (uint8_t)speed : 0);
-    
-    // 清除图像路径记录（特效和图像互斥）
-    ts_led_preset_clear_current_image(device_name);
-    
+    ts_led_preset_set_current_effect(device_name, effect_name, modified_effect.speed);
+
     // 记录颜色（如果有）
     if (effect_color_valid) {
         ts_led_preset_set_current_color(device_name, effect_color);
@@ -1070,49 +1067,21 @@ static int do_led_test(const char *device_name, int mode)
     ts_console_printf("Testing %s (%ux%u, %u LEDs), mode=%d\n", 
                       device_name, w, h, count, mode);
     
-    // 测试模式：
-    // mode 0: 渐变（左上角红，右下角蓝）- 检查整体方向
-    // mode 1: 前3行不同颜色 - 检查行方向
-    // mode 2: 前3列不同颜色 - 检查列方向
-    // mode 3: 左上角4x4红块 - 检查原点
-    
-    for (uint16_t y = 0; y < h; y++) {
-        for (uint16_t x = 0; x < w; x++) {
-            ts_led_rgb_t color = {0, 0, 0};
-            
-            switch (mode) {
-                case 0: // 渐变
-                    color.r = (uint8_t)(x * 255 / (w > 1 ? w - 1 : 1));
-                    color.g = 0;
-                    color.b = (uint8_t)(y * 255 / (h > 1 ? h - 1 : 1));
-                    break;
-                    
-                case 1: // 行测试：前3行不同颜色
-                    if (y == 0) color = (ts_led_rgb_t){255, 0, 0};       // 第0行=红
-                    else if (y == 1) color = (ts_led_rgb_t){0, 255, 0};  // 第1行=绿
-                    else if (y == 2) color = (ts_led_rgb_t){0, 0, 255};  // 第2行=蓝
-                    break;
-                    
-                case 2: // 列测试：前3列不同颜色
-                    if (x == 0) color = (ts_led_rgb_t){255, 0, 0};       // 第0列=红
-                    else if (x == 1) color = (ts_led_rgb_t){0, 255, 0};  // 第1列=绿
-                    else if (x == 2) color = (ts_led_rgb_t){0, 0, 255};  // 第2列=蓝
-                    break;
-                    
-                case 3: // 原点测试：左上角4x4红块
-                    if (x < 4 && y < 4) color = (ts_led_rgb_t){255, 0, 0};
-                    break;
-                    
-                default:
-                    color.r = (uint8_t)(x * 255 / (w > 1 ? w - 1 : 1));
-                    color.b = (uint8_t)(y * 255 / (h > 1 ? h - 1 : 1));
-                    break;
-            }
-            
-            ts_led_set_pixel_xy(layer, x, y, color);
+    if (mode < 0 || mode > 3) mode = 0;
+    if (mode == 0) {
+        for (uint16_t y = 0; y < h; ++y) {
+            uint8_t blue = h > 1 ? y * 255 / (h - 1) : 0;
+            ts_led_gradient(layer, y * w, w, TS_LED_RGB(0, 0, blue), TS_LED_RGB(255, 0, blue));
         }
+    } else {
+        const ts_led_rgb_t rgb[] = {TS_LED_RED, TS_LED_GREEN, TS_LED_BLUE};
+        ts_led_layer_clear(layer);
+        unsigned rows = mode == 1 ? 3 : mode == 2 ? h : 4;
+        unsigned cols = mode == 1 ? w : mode == 2 ? 3 : 4;
+        for (unsigned y = 0; y < rows && y < h; ++y)
+            for (unsigned x = 0; x < cols && x < w; ++x)
+                ts_led_set_pixel_xy(layer, x, y, mode == 3 ? TS_LED_RED : rgb[mode == 1 ? y : x]);
     }
-    
     ts_led_device_set_enabled(dev, true);
     
     const char *mode_desc[] = {
@@ -1121,7 +1090,7 @@ static int do_led_test(const char *device_name, int mode)
         "列测试: 左侧3列=红/绿/蓝", 
         "原点: 左上角4x4红块"
     };
-    ts_console_success("Test pattern %d: %s\n", mode, mode_desc[mode % 4]);
+    ts_console_success("Test pattern %d: %s\n", mode, mode_desc[mode]);
     
     return 0;
 }

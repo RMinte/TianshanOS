@@ -140,33 +140,18 @@ static void draw_glyph(ts_led_layer_t layer, const uint8_t *bitmap,
                        ts_led_rgb_t color, ts_led_rgb_t bg_color, 
                        bool transparent_bg, uint16_t layer_width, uint16_t layer_height)
 {
-    int bit_idx = 0;
-    
-    for (int gy = 0; gy < height; gy++) {
-        for (int gx = 0; gx < width; gx++) {
-            int px = x + gx;
-            int py = y + gy;
-            
-            // Bounds check
-            if (px < 0 || px >= layer_width || py < 0 || py >= layer_height) {
-                bit_idx++;
-                continue;
-            }
-            
-            // Get bit value
-            int byte_idx = bit_idx / 8;
-            int bit_pos = 7 - (bit_idx % 8);
-            bool pixel_on = (bitmap[byte_idx] >> bit_pos) & 1;
-            
-            if (pixel_on) {
-                ts_led_set_pixel_xy(layer, px, py, color);
-            } else if (!transparent_bg) {
-                ts_led_set_pixel_xy(layer, px, py, bg_color);
-            }
-            
-            bit_idx++;
+    ts_led_lock(layer->device);
+    layer->smooth = false;
+    for (int gy = 0; gy < height; ++gy) {
+        for (int gx = 0; gx < width; ++gx) {
+            int px = x + gx, py = y + gy;
+            if (px < 0 || px >= layer_width || py < 0 || py >= layer_height) continue;
+            int bit = gy * width + gx;
+            bool ink = bitmap[bit / 8] & (0x80 >> (bit % 8));
+            if (ink || !transparent_bg) ts_led_plot_xy(layer, px, py, ink ? color : bg_color);
         }
     }
+    ts_led_unlock(layer->device);
 }
 
 esp_err_t ts_led_text_draw_char(ts_led_layer_t layer, uint16_t codepoint,
@@ -559,11 +544,13 @@ static void render_overlay_text(ts_text_overlay_state_t *state)
 /**
  * @brief 更新滚动位置
  */
-static void update_scroll(ts_text_overlay_state_t *state, uint32_t now_ms)
+static bool update_scroll(ts_text_overlay_state_t *state, uint32_t now_ms)
 {
-    if (!state || state->scroll_dir == TS_TEXT_SCROLL_NONE) return;
-    if (!state->overlay_layer) return;
-    
+    if (!ts_led_device_is_enabled(state->device) || !ts_led_device_get_brightness(state->device)) {
+        state->last_scroll_time = now_ms;
+        return false;
+    }
+
     // 计算时间差
     uint32_t delta = now_ms - state->last_scroll_time;
     
@@ -571,7 +558,7 @@ static void update_scroll(ts_text_overlay_state_t *state, uint32_t now_ms)
     uint32_t ms_per_pixel = 110 - state->scroll_speed;
     if (ms_per_pixel < 10) ms_per_pixel = 10;
     
-    if (delta < ms_per_pixel) return;
+    if (delta < ms_per_pixel) return state->redraw;
     
     int steps = delta / ms_per_pixel;
     state->last_scroll_time += steps * ms_per_pixel;
@@ -588,8 +575,9 @@ static void update_scroll(ts_text_overlay_state_t *state, uint32_t now_ms)
     } else {
         pos = pos < start ? start : pos > end ? end : pos;
     }
-    state->redraw |= *offset != pos;
+    bool moved = *offset != pos;
     *offset = pos;
+    return moved || state->redraw;
 }
 
 /**
@@ -610,21 +598,14 @@ static void overlay_render_task(void *arg)
         
         for (int i = 0; i < MAX_OVERLAY_DEVICES; i++) {
             ts_text_overlay_state_t *state = &s_overlays[i];
-            if (!state->active) continue;
-            
-            if (state->scroll_dir != TS_TEXT_SCROLL_NONE) {
-                any_active = true;
-                if (!ts_led_device_is_enabled(state->device) || !ts_led_device_get_brightness(state->device))
-                    continue;
-                update_scroll(state, now);
-            }
-            if (state->redraw) {
+            if (!state->active || state->scroll_dir == TS_TEXT_SCROLL_NONE) continue;
+            any_active = true;
+            if (update_scroll(state, now)) {
                 render_overlay_text(state);
                 state->redraw = false;
             }
         }
 
-        // Static text needs no periodic task once its mask has been published.
         if (!any_active) {
             s_overlay_task = NULL;
             xSemaphoreGive(mutex);
@@ -701,14 +682,14 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
         ESP_LOGI(TAG, "Created overlay layer for text");
     }
     
-    if (!ensure_overlay_task()) {
+    if (config->scroll != TS_TEXT_SCROLL_NONE && !ensure_overlay_task()) {
         xSemaphoreGive(mutex);
         return ESP_ERR_NO_MEM;
     }
     ts_led_layer_set_visible(state->overlay_layer, true);
     
     // 初始化状态
-    state->redraw = true;
+    state->redraw = config->scroll != TS_TEXT_SCROLL_NONE;
     strncpy(state->text, config->text, sizeof(state->text) - 1);
     state->text[sizeof(state->text) - 1] = '\0';
     state->font = config->font;
@@ -743,7 +724,7 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
     }
     
     state->active = true;
-    
+    if (state->scroll_dir == TS_TEXT_SCROLL_NONE) render_overlay_text(state);
 
     ESP_LOGI(TAG, "Text overlay started on %s (scroll=%d, invert=%d)",
              device_name, config->scroll, config->invert_on_overlap);
@@ -815,7 +796,6 @@ esp_err_t ts_led_text_overlay_update(const char *device_name, const char *text)
     }
     
     ts_text_overlay_state_t *state = &s_overlays[idx];
-    state->redraw = true;
     strncpy(state->text, text, sizeof(state->text) - 1);
     state->text[sizeof(state->text) - 1] = '\0';
     
@@ -827,9 +807,10 @@ esp_err_t ts_led_text_overlay_update(const char *device_name, const char *text)
         state->text_height = metrics.height;
     }
     
-    bool ready = ensure_overlay_task();
+    state->redraw = state->scroll_dir != TS_TEXT_SCROLL_NONE;
+    if (!state->redraw) render_overlay_text(state);
     xSemaphoreGive(mutex);
-    return ready ? ESP_OK : ESP_ERR_NO_MEM;
+    return ESP_OK;
 }
 
 bool ts_led_text_overlay_is_active(const char *device_name)
@@ -861,10 +842,11 @@ esp_err_t ts_led_text_overlay_set_position(const char *device_name,
         return ESP_ERR_INVALID_STATE;
     }
     
-    s_overlays[idx].redraw = true;
     s_overlays[idx].scroll_x = x - s_overlays[idx].base_x;
     s_overlays[idx].scroll_y = y - s_overlays[idx].base_y;
-    bool ready = ensure_overlay_task();
+    ts_text_overlay_state_t *state = &s_overlays[idx];
+    state->redraw = state->scroll_dir != TS_TEXT_SCROLL_NONE;
+    if (!state->redraw) render_overlay_text(state);
     xSemaphoreGive(mutex);
-    return ready ? ESP_OK : ESP_ERR_NO_MEM;
+    return ESP_OK;
 }

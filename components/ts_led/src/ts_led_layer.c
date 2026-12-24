@@ -6,6 +6,7 @@
 #include "ts_led_private.h"
 #include "ts_log.h"
 #include "ts_core.h"
+#include "freertos/task.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -77,6 +78,12 @@ esp_err_t ts_led_layer_destroy(ts_led_layer_t layer)
     if (!layer) return ESP_ERR_INVALID_ARG;
     ts_led_device_t dev = layer->device;
     ts_led_lock(dev);
+    ++layer->source_id;
+    while (layer->image_readers) {
+        ts_led_unlock(dev);
+        vTaskDelay(1);
+        ts_led_lock(dev);
+    }
     for (unsigned j = 0; j < dev->layer_count; ++j) {
         if (dev->layers[j] != layer) continue;
         --dev->layer_count;

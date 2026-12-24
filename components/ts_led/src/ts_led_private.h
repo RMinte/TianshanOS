@@ -36,11 +36,11 @@ typedef struct ts_led_device {
     uint8_t layer_count;
     uint8_t brightness;
     uint16_t frame_gain;
+    bool used;
     bool enabled;
     bool dirty;  // includes in-flight retry, brightness and color changes
     led_strip_handle_t strip_handle;
     struct pt18_spi *spi;
-    bool used;
     SemaphoreHandle_t mutex;
 } ts_led_device_impl_t;
 
@@ -56,6 +56,7 @@ typedef struct ts_led_layer {
     ts_led_device_impl_t *device;
     ts_led_rgb_t *buffer;
     uint16_t size;
+    uint16_t image_readers; // includes a boot read while it waits for the file
     ts_led_blend_t blend_mode;
     uint8_t opacity;
     bool visible;
@@ -71,7 +72,9 @@ typedef struct ts_led_layer {
     ts_led_rgb_t anim_color;             /**< Owned colour for the three RGB built-ins. */
     uint8_t anim_speed;
     uint16_t anim_gain;
-    uint32_t anim_start;
+    uint8_t anim_fraction;       // 1/50 ms, retained across speed changes
+    bool anim_first;
+    uint32_t anim_time;
     uint32_t anim_interval;
     uint32_t anim_last_time;
     
@@ -82,20 +85,7 @@ typedef struct ts_led_layer {
     
 } ts_led_layer_impl_t;
 
-/**
- * @brief LED animation implementation structure
- */
-typedef struct ts_led_animation {
-    ts_led_effect_t effect;
-    ts_led_anim_state_t state;
-    uint32_t duration_ms;
-    uint32_t elapsed_ms;
-    bool loop;
-    ts_led_rgb_t color1;
-    ts_led_rgb_t color2;
-    uint8_t speed;
-    void *user_data;
-} ts_led_animation_impl_t;
+void ts_led_animation_tick(ts_led_layer_t layer, uint32_t now);
 
 /**
  * @brief Global LED state
@@ -104,6 +94,7 @@ typedef struct {
     bool initialized;
     ts_led_device_impl_t devices[CONFIG_TS_LED_MAX_DEVICES];
     SemaphoreHandle_t mutex;
+    uint32_t random_state;
     TaskHandle_t render_task;
     volatile bool render_running;
 } ts_led_state_t;
@@ -122,6 +113,8 @@ static inline esp_err_t ts_led_plot(ts_led_layer_t layer, uint16_t index, ts_led
 }
 esp_err_t ts_led_plot_xy(ts_led_layer_t layer, uint16_t x, uint16_t y, ts_led_rgb_t color);
 
+uint32_t ts_led_random(void);
+
 /* Global state accessor */
 extern ts_led_state_t *ts_led_get_state(void);
 
@@ -129,7 +122,7 @@ extern ts_led_state_t *ts_led_get_state(void);
 void ts_led_image_release_animation(ts_led_layer_t layer);
 esp_err_t ts_led_image_play_reserved(ts_led_layer_t layer, const char *path,
                                      ts_led_image_center_t center, ts_led_image_info_t *info,
-                                     uint32_t request);
+                                     uint32_t *request);
 
 void ts_led_text_shutdown(void);
 

@@ -17,7 +17,6 @@
 #include "ts_led_private.h"
 #include "ts_led_animation.h"
 #include "esp_timer.h"
-#include "esp_random.h"
 #include "ts_core.h"
 #include <stdlib.h>
 #include <string.h>
@@ -57,11 +56,7 @@ static void anim_rainbow(ts_led_layer_t layer, uint32_t time_ms, void *data)
 /* Animation: Breathing - 呼吸灯 */
 static void anim_breathing(ts_led_layer_t layer, uint32_t time_ms, void *data)
 {
-    ts_led_rgb_t *color = (ts_led_rgb_t *)data;
-    ts_led_rgb_t c = color ? *color : TS_LED_WHITE;
-    
     float phase = (time_ms % 2000) / 2000.0f * 3.14159f * 2;
-    if (!layer->anim_last_time) ts_led_fill(layer, c);
     layer->anim_gain = (uint16_t)((sinf(phase) + 1) * (TS_LED_UNITY / 2) + .5f);
     layer->dirty = true;
 }
@@ -148,20 +143,15 @@ static void anim_chase(ts_led_layer_t layer, uint32_t time_ms, void *data)
 /* Animation: Comet - 流星 (单向快速移动带长拖尾) */
 static void anim_comet(ts_led_layer_t layer, uint32_t time_ms, void *data)
 {
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    uint16_t count = l->device->config.led_count;
-    uint16_t pos = (time_ms / 30) % count;
-    
-    // 淡化当前画面
-    l->dirty = true;
-    for (int i = 0; i < count; i++) {
-        l->buffer[i] = decay(l->buffer[i], 180);
-    }
-    
-    // 画流星头部
+    // Draw the entire tail from position, independent of skipped frames or speed.
+    unsigned count = layer->size;
+    unsigned pos = (time_ms / 30) % count;
+    ts_led_rgb_t tail = ts_led_scale_color(TS_LED_CYAN, 200);
     ts_led_plot(layer, pos, TS_LED_WHITE);
-    if (pos > 0) {
-        ts_led_plot(layer, pos - 1, ts_led_scale_color(TS_LED_CYAN, 200));
+    for (unsigned i = 1; i < count; ++i) {
+        if (!pos) pos = count;
+        ts_led_plot(layer, --pos, tail);
+        tail = decay(tail, 180);
     }
 }
 
@@ -211,7 +201,7 @@ static void anim_fire(ts_led_layer_t layer, uint32_t time_ms, void *data)
 
     // 冷却
     for (int i = 0; i < width * height; i++) {
-        heat[i] = (heat[i] > 20) ? heat[i] - (esp_random() & 15) - 5 : 0;
+        heat[i] = (heat[i] > 20) ? heat[i] - (ts_led_random() & 15) - 5 : 0;
     }
     
     // 热量上升
@@ -225,8 +215,8 @@ static void anim_fire(ts_led_layer_t layer, uint32_t time_ms, void *data)
     
     // 底部点火
     for (int x = 0; x < width; x++) {
-        if ((esp_random() & 0xFF) < 150) {
-            heat[x] = 180 + (esp_random() & 75);
+        if ((ts_led_random() & 0xFF) < 150) {
+            heat[x] = 180 + (ts_led_random() & 75);
         }
     }
     
@@ -252,7 +242,7 @@ static void anim_rain(ts_led_layer_t layer, uint32_t time_ms, void *data)
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
     uint16_t width = l->device->config.width;
     uint16_t height = l->device->config.height;
-    
+
     rain_drop_t *drops = l->anim_state;
     ts_led_rgb_t color = data ? *(ts_led_rgb_t *)data : TS_LED_RGB(100, 150, 255);
     l->dirty = true;
@@ -263,9 +253,9 @@ static void anim_rain(ts_led_layer_t layer, uint32_t time_ms, void *data)
             --drop->life;
             if (++drop->y >= height) drop->life = 0;
         }
-        if (!drop->life && esp_random() % 80 == 0) {
+        if (!drop->life && ts_led_random() % 80 == 0) {
             drop->y = 0;
-            drop->life = 8 + esp_random() % 21;
+            drop->life = 8 + ts_led_random() % 21;
         }
         if (drop->life) ts_led_plot(l, drop->y * width + x, color);
     }
@@ -285,11 +275,11 @@ static void anim_coderain(ts_led_layer_t l, uint32_t time_ms, void *data)
             if (++drop->y > height + drop->len) drop->life = 0;
         }
         if (!drop->life) {
-            if (esp_random() % 180 == 0) {
+            if (ts_led_random() % 180 == 0) {
                 drop->y = drop->wait = 0;
-                drop->len = 2 + esp_random() % 4;
-                drop->speed = 2 + esp_random() % 2;
-                drop->life = 10 + esp_random() % 25;
+                drop->len = 2 + ts_led_random() % 4;
+                drop->speed = 2 + ts_led_random() % 2;
+                drop->life = 10 + ts_led_random() % 25;
             }
             continue;
         }
@@ -397,8 +387,8 @@ static void anim_sparkle(ts_led_layer_t layer, uint32_t time_ms, void *data)
     
     // 根据LED数量调整闪烁频率
     int sparkle_chance = (count > 100) ? 0x03 : 0x0F;
-    if ((esp_random() & sparkle_chance) == 0) {
-        int pos = esp_random() % count;
+    if ((ts_led_random() & sparkle_chance) == 0) {
+        int pos = ts_led_random() % count;
         ts_led_plot(layer, pos, TS_LED_WHITE);
     }
 }
@@ -501,6 +491,38 @@ size_t ts_led_animation_list_for_device(ts_led_layout_t layout, const char **nam
     return count;
 }
 
+// Accumulate elapsed animation time. Changes of speed never rescale the past.
+static inline void ts_led_advance_clock(ts_led_layer_t l, uint32_t now)
+{
+    uint32_t dt = now - l->anim_last_time;
+    l->anim_last_time = now;
+    if (l->anim_speed == 50) {
+        l->anim_time += dt;
+    } else {
+        unsigned fraction = dt % 50 * l->anim_speed + l->anim_fraction;
+        l->anim_time += dt / 50 * l->anim_speed + fraction / 50;
+        l->anim_fraction = fraction % 50;
+    }
+}
+
+// A position is sampled once. Simulations must advance their state at up to
+// twice normal speed, but a late frame must not trigger unbounded catch-up.
+void ts_led_animation_tick(ts_led_layer_t l, uint32_t now)
+{
+    uint32_t previous = l->anim_time;
+    ts_led_advance_clock(l, now);
+    if (l->anim_interval) {
+        unsigned steps = l->anim_time / l->anim_interval - previous / l->anim_interval;
+        if (!steps && !l->anim_first) return;
+        if (steps > 1 && l->anim_speed > 50 &&
+            (l->anim_fn == anim_fire || l->anim_fn == anim_rain ||
+             l->anim_fn == anim_coderain || l->anim_fn == anim_sparkle))
+            l->anim_fn(l, l->anim_time - l->anim_interval, l->anim_data);
+    }
+    l->anim_first = false;
+    l->anim_fn(l, l->anim_time, l->anim_data);
+}
+
 esp_err_t ts_led_animation_start(ts_led_layer_t layer, const ts_led_animation_def_t *animation)
 {
     if (!layer || !animation) return ESP_ERR_INVALID_ARG;
@@ -544,26 +566,26 @@ esp_err_t ts_led_animation_start(ts_led_layer_t layer, const ts_led_animation_de
         l->anim_data = &l->anim_color;
     }
     uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
-    unsigned speed = animation->speed > 100 ? 100 : animation->speed;
-    unsigned rate = speed && !animation->frame_interval_ms ? speed : 50;
-    // Re-anchor elapsed time at the old phase when a slider changes the rate.
-    // A GIF or a custom callback with new data always gets a fresh timeline.
-    if (same && !entry->def.frame_interval_ms && fn != anim_solid) {
-        unsigned previous = l->anim_speed ? l->anim_speed : 50;
-        l->anim_start = now - (uint64_t)(now - l->anim_start) * previous / rate;
+    if (same) {
+        ts_led_advance_clock(l, now);
     } else {
-        l->anim_start = now;
+        l->anim_first = true;
+        l->anim_last_time = now;
+        l->anim_time = 0;
+        l->anim_fraction = 0;
     }
-    l->anim_last_time = 0;
-    l->anim_speed = rate == 50 ? 0 : rate;
+    l->anim_speed = animation->speed ? animation->speed : 50;
+    if (l->anim_speed > 100) l->anim_speed = 100;
     l->anim_interval = animation->frame_interval_ms;
-    if (fn == anim_solid) {
+    // Keep the slow end of stepped animations near the original 5 Hz.
+    // At speed 50 their native frame interval applies without conversion.
+    if (entry->def.frame_interval_ms && l->anim_speed < 50) {
+        unsigned minimum = (entry->def.frame_interval_ms * 50 + 100) / 200;
+        l->anim_speed = minimum + (l->anim_speed - 1) * (50 - minimum) / 49;
+    }
+    if (fn == anim_breathing || fn == anim_solid) {
         anim_solid(l, 0, l->anim_data);
-        l->anim_interval = UINT32_MAX;
-    } else if (speed && l->anim_interval) {
-        // Preserve normal speed while using the whole slider up to one step per tick.
-        l->anim_interval = speed <= 50 ? 200 - (speed - 1) * 96 / 49
-                                       : 104 - (speed - 50) * 71 / 50;
+        if (fn == anim_solid) l->anim_interval = UINT32_MAX;
     }
     ts_led_unlock(l->device);
     

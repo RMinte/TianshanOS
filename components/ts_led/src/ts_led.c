@@ -8,12 +8,20 @@
 #include "ts_log.h"
 #include "freertos/task.h"
 #include "ts_core.h"
+#include "esp_random.h"
 #include <string.h>
 #include <stdlib.h>
 
 #define TAG "ts_led"
 
 static ts_led_state_t s_led = {0};
+
+// Visual noise only. The S3 hardware RNG rate-limits consecutive reads.
+uint32_t ts_led_random(void)
+{
+    s_led.random_state = s_led.random_state * 1103515245u + 12345u;
+    return s_led.random_state >> 16;
+}
 
 ts_led_state_t *ts_led_get_state(void)
 {
@@ -29,16 +37,8 @@ static void render_device(ts_led_device_impl_t *dev, uint32_t now)
     }
     for (unsigned j = 0; j < dev->layer_count; ++j) {
         ts_led_layer_t l = dev->layers[j];
-        if (l->visible && l->anim_fn && l->anim_interval != UINT32_MAX) {
-            uint32_t dt = now - l->anim_last_time;
-            if (!l->anim_last_time || dt >= l->anim_interval) {
-                uint32_t elapsed = now - l->anim_start;
-                if (l->anim_speed) elapsed = (uint64_t)elapsed * l->anim_speed / 50;
-                l->anim_fn(l, elapsed, l->anim_data);
-                l->anim_last_time = (l->anim_last_time && l->anim_interval)
-                    ? now - dt % l->anim_interval : now;
-            }
-        }
+        if (l->visible && l->anim_fn && l->anim_interval != UINT32_MAX)
+            ts_led_animation_tick(l, now);
         dev->dirty |= l->dirty;
         l->dirty = false;
     }
@@ -84,6 +84,7 @@ static void render_device(ts_led_device_impl_t *dev, uint32_t now)
 
 static void render_task(void *arg)
 {
+    s_led.random_state = esp_random();
     TickType_t wake = xTaskGetTickCount();
     unsigned phase = 0;
     while (s_led.render_running) {
@@ -99,7 +100,7 @@ static void render_task(void *arg)
         TickType_t interval = pdMS_TO_TICKS(phase / 30);
         phase %= 30;
         TickType_t now = xTaskGetTickCount();
-        if (now - wake > interval) wake = now - interval;
+        if (now - wake >= interval) wake = now - interval + 1;
         vTaskDelayUntil(&wake, interval);
     }
     __atomic_store_n(&s_led.render_task, NULL, __ATOMIC_RELEASE);
@@ -128,7 +129,8 @@ esp_err_t ts_led_init(void)
     s_led.initialized = true;
     
     s_led.render_running = true;
-    if (xTaskCreate(render_task, "led_render", 2560, NULL, 5, &s_led.render_task) != pdPASS) {
+    if (xTaskCreate(render_task, "led_render", 2560, NULL, CONFIG_TS_LED_TASK_PRIORITY,
+                    &s_led.render_task) != pdPASS) {
         vSemaphoreDelete(s_led.mutex);
         memset(&s_led, 0, sizeof(s_led));
         return ESP_ERR_NO_MEM;
@@ -308,7 +310,7 @@ esp_err_t ts_led_device_refresh(ts_led_device_t device)
     
     ts_led_lock(dev);
     esp_err_t ret = ts_led_driver_send(dev, true);
-    if (ret != ESP_OK) dev->dirty = true;
+    dev->dirty = ret != ESP_OK || (dev->layer_count && dev->dirty);
     ts_led_unlock(dev);
     return ret;
 }
@@ -321,6 +323,7 @@ esp_err_t ts_led_device_clear(ts_led_device_t device)
     ts_led_lock(dev);
     dev->frame_gain = TS_LED_UNITY;
     memset(dev->framebuffer, 0, dev->config.led_count * sizeof(ts_led_rgb_t));
+    if (!dev->layer_count) dev->dirty = true;
     ts_led_unlock(dev);
     return ESP_OK;
 }
@@ -335,6 +338,7 @@ esp_err_t ts_led_device_fill(ts_led_device_t device, ts_led_rgb_t color)
     for (uint16_t i = 0; i < dev->config.led_count; i++) {
         dev->framebuffer[i] = color;
     }
+    if (!dev->layer_count) dev->dirty = true;
     ts_led_unlock(dev);
     return ESP_OK;
 }
@@ -350,6 +354,7 @@ esp_err_t ts_led_device_set_pixel(ts_led_device_t device, uint16_t index, ts_led
     ts_led_apply_gain(dev->framebuffer, dev->config.led_count, dev->frame_gain);
     dev->frame_gain = TS_LED_UNITY;
     dev->framebuffer[index] = color;
+    if (!dev->layer_count) dev->dirty = true;
     ts_led_unlock(dev);
     return ESP_OK;
 }

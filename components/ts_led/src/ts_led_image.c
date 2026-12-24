@@ -427,43 +427,21 @@ static esp_err_t load_jpg(const uint8_t *data, size_t size, ts_led_image_t *out)
     img->format = TS_LED_IMG_FMT_JPG;
     img->frame_count = 1;
     
-    /* Allocate output buffer for RGB888 data */
-    size_t outbuf_size = width * height * 3;
-    uint8_t *outbuf = TS_MALLOC_PSRAM(outbuf_size);
-    if (!outbuf) {
-        free(img);
-        return ESP_ERR_NO_MEM;
-    }
-    
-    img->pixels = TS_CALLOC_PSRAM(width * height, sizeof(ts_led_rgb_t));
+    _Static_assert(sizeof(ts_led_rgb_t) == 3, "JPEG decoder writes packed RGB888");
+    img->pixels = TS_CALLOC_PSRAM((size_t)width * height, sizeof(*img->pixels));
     if (!img->pixels) {
-        free(outbuf);
         free(img);
         return ESP_ERR_NO_MEM;
     }
-    
-    /* Decode JPEG */
-    cfg.outbuf = outbuf;
-    cfg.outbuf_size = outbuf_size;
-    
+    cfg.outbuf = (uint8_t *)img->pixels;
+    cfg.outbuf_size = img_info.output_len;
     ret = esp_jpeg_decode(&cfg, &img_info);
     if (ret != ESP_OK) {
-        free(outbuf);
         free(img->pixels);
         free(img);
-        TS_LOGE(TAG, "Failed to decode JPEG");
         return ret;
     }
-    
-    /* Convert RGB888 to our pixel format */
-    for (uint32_t i = 0; i < width * height; i++) {
-        img->pixels[i].r = outbuf[i * 3];
-        img->pixels[i].g = outbuf[i * 3 + 1];
-        img->pixels[i].b = outbuf[i * 3 + 2];
-    }
-    
-    free(outbuf);
-    
+
     *out = img;
     TS_LOGI(TAG, "JPG loaded: %lux%lu", width, height);
     return ESP_OK;
@@ -882,7 +860,7 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out,
                 free(restore);
                 restore = NULL;
             }
-            img->frame_delays[current_frame] = delay_cs ? delay_cs * 10 : 100;
+            img->frame_delays[current_frame] = delay_cs >= 2 ? delay_cs * 10 : 100;
             free(indices);
             indices = NULL;
             free(lct);
@@ -1480,10 +1458,14 @@ esp_err_t ts_led_image_animate_start(ts_led_layer_t layer, ts_led_image_t image,
 {
     if (!layer || !image) return ESP_ERR_INVALID_ARG;
     if (image->frame_count <= 1) {
-        /* Single frame, just display it */
-        return ts_led_image_display(layer, image, options);
+        ts_led_lock(layer->device);
+        ts_led_animation_stop(layer);
+        ts_led_layer_clear(layer);
+        esp_err_t ret = ts_led_image_display(layer, image, options);
+        ts_led_unlock(layer->device);
+        return ret;
     }
-    
+
     /* Create animation context */
     ts_led_anim_ctx_t *ctx = TS_CALLOC_PSRAM(1, sizeof(ts_led_anim_ctx_t));
     if (!ctx) return ESP_ERR_NO_MEM;
@@ -1496,43 +1478,48 @@ esp_err_t ts_led_image_animate_start(ts_led_layer_t layer, ts_led_image_t image,
     ctx->current_frame = 0;
     for (unsigned i = 0; i < image->frame_count; ++i) ctx->cycle_ms += image->frame_delays[i];
 
-    /* Display first frame */
-    ts_led_image_display_frame(layer, image, 0, &ctx->options);
-    
-    /* Create animation to drive GIF playback */
-    ts_led_animation_def_t anim_def = {
-        .name = "gif_anim",
-        .func = gif_animation_effect,
-        .user_data = ctx,
-        .frame_interval_ms = 0,  /* Sample the file timeline each render tick. */
-    };
-    
-    esp_err_t ret = ts_led_animation_start(layer, &anim_def);
-    if (ret != ESP_OK) {
+    // The old animation owns its gain until it hands off the layer. Install
+    // playback and publish frame zero together before the next render tick.
+    ts_led_animation_def_t anim = {.func = gif_animation_effect, .user_data = ctx};
+    ts_led_lock(layer->device);
+    esp_err_t ret = ts_led_animation_start(layer, &anim);
+    if (ret == ESP_OK) {
+        ts_led_layer_clear(layer);
+        ret = ts_led_image_display_frame(layer, image, 0, &ctx->options);
+        if (ret != ESP_OK) ts_led_animation_stop(layer);
+    } else {
         free(ctx);
-        return ret;
     }
-    
-    TS_LOGI(TAG, "GIF animation started: %d frames", image->frame_count);
-    return ESP_OK;
+    ts_led_unlock(layer->device);
+    return ret;
 }
 
 esp_err_t ts_led_image_play_file(ts_led_layer_t layer, const char *path,
                                   ts_led_image_center_t center, ts_led_image_info_t *info)
 {
-    return ts_led_image_play_reserved(layer, path, center, info, 0);
-}
-
-esp_err_t ts_led_image_play_reserved(ts_led_layer_t layer, const char *path,
-                                     ts_led_image_center_t center, ts_led_image_info_t *info,
-                                     uint32_t request)
-{
     if (!layer || !path) return ESP_ERR_INVALID_ARG;
     ts_led_lock(layer->device);
-    if (!request) request = ++layer->source_id;
-    bool current = request == layer->source_id;
+    uint32_t request = ++layer->source_id;
+    ++layer->image_readers;
     ts_led_unlock(layer->device);
-    if (!current) return ESP_ERR_INVALID_STATE;
+
+    esp_err_t ret = ts_led_image_play_reserved(layer, path, center, info, &request);
+    ts_led_lock(layer->device);
+    --layer->image_readers;
+    ts_led_unlock(layer->device);
+    return ret;
+}
+
+// Read without the render lock. Only the selection that still owns the layer
+// can replace its content. Return its new generation for preset publication.
+esp_err_t ts_led_image_play_reserved(ts_led_layer_t layer, const char *path,
+                                     ts_led_image_center_t center, ts_led_image_info_t *info,
+                                     uint32_t *request)
+{
+    ts_led_lock(layer->device);
+    bool selected = *request == layer->source_id;
+    ts_led_unlock(layer->device);
+    if (!selected) return ESP_ERR_INVALID_STATE;
 
     ts_led_image_t image = NULL;
     esp_err_t ret = load_file(path, TS_LED_IMG_FMT_AUTO, &image, layer, info);
@@ -1541,19 +1528,18 @@ esp_err_t ts_led_image_play_reserved(ts_led_layer_t layer, const char *path,
     ts_led_image_options_t opts = TS_LED_IMAGE_DEFAULT_OPTIONS();
     opts.center = center;
     ts_led_lock(layer->device);
-    if (request != layer->source_id) {
-        ts_led_unlock(layer->device);
-        ts_led_image_free(image);
-        return ESP_ERR_INVALID_STATE;
+    if (*request == layer->source_id) {
+        ret = ts_led_image_animate_start(layer, image, &opts);
+        *request = layer->source_id;
+        if (ret == ESP_OK && image->frame_count > 1) {
+            ((ts_led_anim_ctx_t *)layer->anim_data)->owns_image = true;
+            image = NULL;
+        }
+    } else {
+        ret = ESP_ERR_INVALID_STATE;
     }
-    ts_led_animation_stop(layer);
-    ts_led_layer_clear(layer);
-    ret = ts_led_image_animate_start(layer, image, &opts);
-    if (ret == ESP_OK && image->frame_count > 1)
-        ((ts_led_anim_ctx_t *)layer->anim_data)->owns_image = true;
-    else
-        ts_led_image_free(image);
     ts_led_unlock(layer->device);
+    if (image) ts_led_image_free(image);
     return ret;
 }
 

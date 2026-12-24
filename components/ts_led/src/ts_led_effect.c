@@ -73,16 +73,6 @@ static inline uint8_t clamp_u8(int32_t val)
     return (uint8_t)val;
 }
 
-/**
- * @brief Simple pseudo-random number generator
- */
-static uint32_t s_random_state = 12345;
-static inline uint32_t effect_random(void)
-{
-    s_random_state = s_random_state * 1103515245 + 12345;
-    return (s_random_state >> 16) & 0xFFFF;
-}
-
 /*===========================================================================*/
 /*                              Effect Processors                             */
 /*===========================================================================*/
@@ -91,6 +81,7 @@ static inline uint32_t effect_random(void)
 int ts_led_effect_gain(ts_led_layer_t layer, uint32_t ms)
 {
     const ts_led_effect_config_t *cfg = &layer->post_effect;
+    if (cfg->type == TS_LED_EFFECT_COLOR_SHIFT && !cfg->params.color_shift.speed) return -1;
     if ((unsigned)cfg->type < NUM_EFFECTS && s_effect_names[cfg->type].animated) layer->dirty = true;
     switch (cfg->type) {
     case TS_LED_EFFECT_NONE: return TS_LED_UNITY;
@@ -363,17 +354,17 @@ static void process_noise(ts_led_rgb_t *buffer, size_t count,
     
     for (size_t i = 0; i < count; i++) {
         if (mono) {
-            int8_t noise = (int8_t)((effect_random() & 0xFF) - 128) * amount / 255;
+            int8_t noise = (int8_t)((ts_led_random() & 0xFF) - 128) * amount / 255;
             buffer[i].r = clamp_u8((int32_t)buffer[i].r + noise);
             buffer[i].g = clamp_u8((int32_t)buffer[i].g + noise);
             buffer[i].b = clamp_u8((int32_t)buffer[i].b + noise);
         } else {
             buffer[i].r = clamp_u8((int32_t)buffer[i].r + 
-                                   (int8_t)((effect_random() & 0xFF) - 128) * amount / 255);
+                                   (int8_t)((ts_led_random() & 0xFF) - 128) * amount / 255);
             buffer[i].g = clamp_u8((int32_t)buffer[i].g + 
-                                   (int8_t)((effect_random() & 0xFF) - 128) * amount / 255);
+                                   (int8_t)((ts_led_random() & 0xFF) - 128) * amount / 255);
             buffer[i].b = clamp_u8((int32_t)buffer[i].b + 
-                                   (int8_t)((effect_random() & 0xFF) - 128) * amount / 255);
+                                   (int8_t)((ts_led_random() & 0xFF) - 128) * amount / 255);
         }
     }
 }
@@ -394,24 +385,24 @@ static void process_glitch(ts_led_rgb_t *buffer, size_t count,
     ESP_LOGD(TAG, "Glitch: intensity=%d frequency=%d count=%d", intensity, frequency, count);
     
     // Decide if glitch happens this frame
-    if ((effect_random() & 0xFF) > frequency) return;
+    if ((ts_led_random() & 0xFF) > frequency) return;
     
     if (width == 0 || height == 0) {
         ESP_LOGW(TAG, "Glitch effect: using linear mode (width=%d, height=%d)", width, height);
         // Linear glitch - random block
-        size_t start = (effect_random() * count) >> 16;
-        size_t len = (effect_random() * intensity) >> 16;
+        size_t start = (ts_led_random() * count) >> 16;
+        size_t len = (ts_led_random() * intensity) >> 16;
         if (start + len > count) len = count - start;
         
         // Color shift
-        int16_t shift = (int16_t)(effect_random() & 0xFF) - 128;
+        int16_t shift = (int16_t)(ts_led_random() & 0xFF) - 128;
         for (size_t i = start; i < start + len; i++) {
             buffer[i].r = clamp_u8((int32_t)buffer[i].r + shift);
         }
     } else {
         // Matrix glitch - random row offset
-        uint16_t row = (effect_random() * height) >> 16;
-        int16_t offset = (int16_t)((effect_random() & 0x0F) - 8);
+        uint16_t row = (ts_led_random() * height) >> 16;
+        int16_t offset = (int16_t)((ts_led_random() & 0x0F) - 8);
         
         // Shift row
         ts_led_rgb_t temp[width];
@@ -484,11 +475,11 @@ static void process_sparkle(ts_led_sparkle_t *states, ts_led_rgb_t *buffer, size
         // Try to spawn new sparkle if currently off
         if (state->phase == 0) {
             // Random chance to start sparkling
-            if ((effect_random() & 0xFFFF) < spawn_chance) {
+            if ((ts_led_random() & 0xFFFF) < spawn_chance) {
                 state->phase = 1; // Start fade-in
                 state->brightness = 0;
-                state->target = 200 + (effect_random() & 0x37); // 200-255 random peak
-                state->fade_speed = 15 + (effect_random() & 0x1F); // Random fade speed 15-46
+                state->target = 200 + (ts_led_random() & 0x37); // 200-255 random peak
+                state->fade_speed = 15 + (ts_led_random() & 0x1F); // Random fade speed 15-46
             }
         }
         
@@ -504,7 +495,7 @@ static void process_sparkle(ts_led_sparkle_t *states, ts_led_rgb_t *buffer, size
                 break;
                 
             case 2: // Hold at peak (short duration)
-                if ((effect_random() & 0x7F) < 10) { // ~8% chance per frame
+                if ((ts_led_random() & 0x7F) < 10) { // ~8% chance per frame
                     state->phase = 3; // Start fade out
                 }
                 break;
