@@ -78,6 +78,11 @@ static anim_state_t *get_anim_state(void)
 /*                       通用动画 (所有设备)                                   */
 /*===========================================================================*/
 
+static inline ts_led_rgb_t decay(ts_led_rgb_t c, uint8_t level)
+{
+    return (ts_led_rgb_t){c.r * level >> 8, c.g * level >> 8, c.b * level >> 8};
+}
+
 /* Animation: Rainbow - 彩虹渐变 */
 static void anim_rainbow(ts_led_layer_t layer, uint32_t time_ms, void *data)
 {
@@ -98,10 +103,8 @@ static void anim_breathing(ts_led_layer_t layer, uint32_t time_ms, void *data)
     ts_led_rgb_t c = color ? *color : TS_LED_WHITE;
     
     float phase = (time_ms % 2000) / 2000.0f * 3.14159f * 2;
-    uint8_t brightness = (uint8_t)((sinf(phase) + 1.0f) * 127);
-    
-    ts_led_rgb_t scaled = ts_led_scale_color(c, brightness);
-    ts_led_fill(layer, scaled);
+    float level = (sinf(phase) + 1) * .5f;
+    ts_led_fill(layer, (ts_led_rgb_t){c.r * level + .5f, c.g * level + .5f, c.b * level + .5f});
 }
 
 /* Animation: Solid Color - 纯色填充 */
@@ -193,7 +196,7 @@ static void anim_comet(ts_led_layer_t layer, uint32_t time_ms, void *data)
     // 淡化当前画面
     l->dirty = true;
     for (int i = 0; i < count; i++) {
-        l->buffer[i] = ts_led_scale_color(l->buffer[i], 180);
+        l->buffer[i] = decay(l->buffer[i], 180);
     }
     
     // 画流星头部
@@ -324,7 +327,7 @@ static void anim_rain(ts_led_layer_t layer, uint32_t time_ms, void *data)
     l->dirty = true;
     // 衰减背景（余晖）
     for (int i = 0; i < width * height; i++) {
-        l->buffer[i] = ts_led_scale_color(l->buffer[i], 160);
+        l->buffer[i] = decay(l->buffer[i], 160);
     }
     
     // 更新每列
@@ -383,7 +386,7 @@ static void anim_coderain(ts_led_layer_t layer, uint32_t time_ms, void *data)
     l->dirty = true;
     // 余晖衰减
     for (int i = 0; i < width * height; i++) {
-        l->buffer[i] = ts_led_scale_color(l->buffer[i], 120);  // 保留47%
+        l->buffer[i] = decay(l->buffer[i], 120);  // 保留47%
     }
     
     // 更新并绘制每列（隔列，降低横向密度）
@@ -517,7 +520,7 @@ static void anim_sparkle(ts_led_layer_t layer, uint32_t time_ms, void *data)
     
     l->dirty = true;
     for (int i = 0; i < count; i++) {
-        l->buffer[i] = ts_led_scale_color(l->buffer[i], 200);
+        l->buffer[i] = decay(l->buffer[i], 200);
     }
     
     // 根据LED数量调整闪烁频率
@@ -642,6 +645,7 @@ esp_err_t ts_led_animation_start(ts_led_layer_t layer, const ts_led_animation_de
     }
     ts_led_lock(l->device);
     ts_led_image_release_animation(layer);
+    l->smooth = true;
     l->anim_fn = animation->func;
     l->anim_data = animation->user_data;
     if (animation->user_data && (animation->func == anim_breathing ||

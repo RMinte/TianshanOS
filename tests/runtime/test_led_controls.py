@@ -80,9 +80,10 @@ static void vTaskDeleteWithCaps(TaskHandle_t task) {vTaskDelete(task);}
 static uint32_t esp_log_timestamp(void) {return esp_timer_get_time()/1000;}
 static uint32_t esp_random(void) {return 12345;}
 static ts_led_cc_config_t g_config;
-static bool g_initialized=true,g_gamma_lut_valid;
-static uint8_t g_gamma_lut[256];
-static float g_gamma_lut_value;
+static bool g_initialized=true;
+static ts_led_cc_change_callback_t g_change_callback;
+static uint16_t g_curve[3][256];
+static pthread_mutex_t g_curve_lock=PTHREAD_MUTEX_INITIALIZER;
 esp_err_t ts_led_cc_init(void) {return ESP_OK;}
 typedef int nvs_handle_t;
 #define NVS_READONLY 0
@@ -113,7 +114,9 @@ static int media_stat(const char *path,struct stat *st) {return stat(!strncmp(pa
 #define fopen media_open
 #define stat(path,st) media_stat(path,st)
 '''
-for name in ['clamp_float','clamp_uint8','init_gamma_lut','apply_gamma_lut','ts_led_cc_rgb_to_hsl','hue_to_rgb','ts_led_cc_hsl_to_rgb','ts_led_cc_get_default_config','ts_led_cc_is_enabled','ts_led_cc_apply_pixel']:
+for name in ['clamp_float','validate_config','publish_config','ts_led_cc_rgb_to_hsl','hue_to_rgb','ts_led_cc_hsl_to_rgb',
+             'ts_led_cc_get_default_config','ts_led_cc_get_config','ts_led_cc_is_enabled','ts_led_cc_preview',
+             'quantize','ts_led_cc_render','ts_led_cc_apply_pixel','ts_led_cc_apply_array','ts_led_cc_register_change_callback']:
     code += body(LED / 'ts_led_color_correction.c', name)
 code += body(LED / 'ts_led_driver.c', 'ts_led_driver_send')
 for name in ['ts_led.c','ts_led_layer.c','ts_led_color.c','ts_led_effect.c']:
@@ -388,9 +391,49 @@ static void check_single_led_api(void) {
     puts("PASS F25 actual led.set: range pixels, repeated edits, aliases/colors, animation handoff/restart, other device/text/filter preservation, invalid no mutation, off/brightness/fill and whole-group NVS round trip");
 }
 
+static void check_pt18_output(void) {
+    fresh();stop_render();
+    ts_led_cc_config_t saved=g_config, config;
+    ts_led_cc_get_default_config(&config);
+    assert(ts_led_cc_preview(&config)==ESP_OK);
+    ts_led_device_t d=s_matrix;
+    ts_led_layer_t l=ts_led_layer_get(d,0);
+    fake_strip *strip=d->strip_handle;
+    ts_led_device_set_brightness(d,50);
+    ts_led_fill(l,(ts_led_rgb_t){128,128,128});
+    render_device(d,1);
+    assert(strip->pixels[0].r==25);
+    unsigned start=strip->frames;
+    for(int i=0;i<120;i++)render_device(d,34+i*33);
+    assert(strip->frames==start);
+    config.enabled=config.gamma.enabled=true;config.gamma.gamma=2;
+    assert(ts_led_cc_preview(&config)==ESP_OK);
+    render_device(d,4050);render_device(d,4084);
+    assert(strip->frames==start+1&&strip->pixels[0].r==12);
+    config.enabled=false;
+    assert(ts_led_cc_preview(&config)==ESP_OK);
+    assert(ts_led_gradient(l,0,1,TS_LED_WHITE,TS_LED_RED)==ESP_OK && l->buffer[0].g==255);
+    double old=0,mean=0;
+    for(int v=0;v<=255;v++){
+        ts_led_fill(l,(ts_led_rgb_t){v,v,v});render_device(d,4100+v*33);
+        unsigned total=0;
+        for(int k=0;k<1024;k++){
+            ts_led_rgb_t c=strip->pixels[k];assert(c.r==c.g&&c.g==c.b&&c.r<=49);
+            total+=c.g;
+        }
+        double ideal=fmin(49,v*50.0/256);
+        old+=fabs(ideal-((v*50)>>8));
+        mean+=fabs(ideal-total/1024.0);
+    }
+    assert(mean/256<0.016);
+    printf("PASS PT18: static idle 0/120, live gamma 1 update, gray MAE %.6f -> %.6f\n",old/256,mean/256);
+    assert(ts_led_cc_preview(&saved)==ESP_OK);
+    teardown();
+}
+
 int main(void) {
-    mkdir("images",0700);mkdir("fonts",0700);make_bmp();make_font();FILE *gif_file=fopen("images/normal.gif","wb");assert(gif_file);fwrite(gif_fixture,sizeof(gif_fixture),1,gif_file);fclose(gif_file);action_context.stats_mutex=xSemaphoreCreateMutex();assert(ts_led_cc_get_default_config(&g_config)==ESP_OK);g_config.enabled=true;g_config.white_point.enabled=true;g_config.white_point.red_scale=0.75f;g_config.gamma.enabled=true;g_config.gamma.gamma=1.4f;g_config.saturation.enabled=true;g_config.saturation.factor=0.7f;
-    check_single_led_api();fresh();ts_led_layer_t layers[3]={ts_led_layer_get(s_touch,0),ts_led_layer_get(s_board,0),ts_led_layer_get(s_matrix,0)};
+    mkdir("images",0700);mkdir("fonts",0700);make_bmp();make_font();FILE *gif_file=fopen("images/normal.gif","wb");assert(gif_file);fwrite(gif_fixture,sizeof(gif_fixture),1,gif_file);fclose(gif_file);action_context.stats_mutex=xSemaphoreCreateMutex();assert(ts_led_cc_get_default_config(&g_config)==ESP_OK);g_config.enabled=true;g_config.white_point.enabled=true;g_config.white_point.red_scale=0.75f;g_config.gamma.enabled=true;g_config.gamma.gamma=1.4f;g_config.saturation.enabled=true;g_config.saturation.factor=0.7f;publish_config(&g_config);
+    check_pt18_output();check_single_led_api();fresh();ts_led_layer_t layers[3]={ts_led_layer_get(s_touch,0),ts_led_layer_get(s_board,0),ts_led_layer_get(s_matrix,0)};
     stop_render();assert(do_led_effect("touch","breathing",50,"red")==0);assert(do_led_effect("board","breathing",50,"blue")==0);assert(do_led_effect("matrix","breathing",50,"green")==0);
     for(int i=0;i<3;i++){ts_led_layer_impl_t *l=layers[i];assert(l->anim_data==&l->anim_color);l->anim_fn(l,500,l->anim_data);assert((l->buffer[0].r>0)==(i==0)&&(l->buffer[0].b>0)==(i==1)&&(l->buffer[0].g>0)==(i==2));}
     assert(do_led_effect("board","solid",50,"white")==0);assert(((ts_led_layer_impl_t*)layers[0])->anim_color.r==255&&((ts_led_layer_impl_t*)layers[2])->anim_color.g==255);

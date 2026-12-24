@@ -57,13 +57,13 @@ ts_led_hsv_t ts_led_rgb_to_hsv(ts_led_rgb_t rgb)
     
     if (rgb.r == max) {
         // h 计算结果可能为负，使用有符号计算后转换
-        int h_signed = 60 * (((int)rgb.g - rgb.b) / delta);
+        int h_signed = 60 * ((int)rgb.g - rgb.b) / delta;
         hsv.h = (h_signed < 0) ? (uint16_t)(h_signed + 360) : (uint16_t)h_signed;
     } else if (rgb.g == max) {
-        int h_signed = 60 * (2 + ((int)rgb.b - rgb.r) / delta);
+        int h_signed = 120 + 60 * ((int)rgb.b - rgb.r) / delta;
         hsv.h = (h_signed < 0) ? (uint16_t)(h_signed + 360) : (uint16_t)h_signed;
     } else {
-        int h_signed = 60 * (4 + ((int)rgb.r - rgb.g) / delta);
+        int h_signed = 240 + 60 * ((int)rgb.r - rgb.g) / delta;
         hsv.h = (h_signed < 0) ? (uint16_t)(h_signed + 360) : (uint16_t)h_signed;
     }
     
@@ -73,18 +73,18 @@ ts_led_hsv_t ts_led_rgb_to_hsv(ts_led_rgb_t rgb)
 ts_led_rgb_t ts_led_blend_colors(ts_led_rgb_t c1, ts_led_rgb_t c2, uint8_t amount)
 {
     return (ts_led_rgb_t){
-        .r = c1.r + ((c2.r - c1.r) * amount) / 255,
-        .g = c1.g + ((c2.g - c1.g) * amount) / 255,
-        .b = c1.b + ((c2.b - c1.b) * amount) / 255
+        .r = (c1.r * (255 - amount) + c2.r * amount + 127) / 255,
+        .g = (c1.g * (255 - amount) + c2.g * amount + 127) / 255,
+        .b = (c1.b * (255 - amount) + c2.b * amount + 127) / 255
     };
 }
 
 ts_led_rgb_t ts_led_scale_color(ts_led_rgb_t color, uint8_t scale)
 {
     return (ts_led_rgb_t){
-        .r = (color.r * scale) >> 8,
-        .g = (color.g * scale) >> 8,
-        .b = (color.b * scale) >> 8
+        .r = (color.r * scale + 127) / 255,
+        .g = (color.g * scale + 127) / 255,
+        .b = (color.b * scale + 127) / 255
     };
 }
 

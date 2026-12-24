@@ -206,6 +206,11 @@ static void color_storage(void)
     assert(ts_led_cc_deinit()==ESP_OK && ts_led_cc_init()==ESP_OK);
     assert(file_reads==reads && ts_led_cc_get_config(&config)==ESP_OK && fabsf(config.gamma.gamma-2.4f)<0.001f);
     fail_color_write=true;
+    config.gamma.gamma=1.2f;
+    assert(ts_led_cc_preview(&config)==ESP_OK);
+    assert(ts_led_cc_get_config(&config)==ESP_OK && fabsf(config.gamma.gamma-1.2f)<0.001f);
+    assert(ts_led_cc_deinit()==ESP_OK && ts_led_cc_init()==ESP_OK);
+    assert(ts_led_cc_get_config(&config)==ESP_OK && fabsf(config.gamma.gamma-2.4f)<0.001f);
     assert(ts_led_cc_set_gamma(true,3.1f)==ESP_FAIL);
     assert(ts_led_cc_get_config(&config)==ESP_OK && fabsf(config.gamma.gamma-2.4f)<0.001f);
     fail_color_write=false;

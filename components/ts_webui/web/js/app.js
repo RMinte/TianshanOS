@@ -8818,7 +8818,7 @@ function updateCcSliderValue(elementId, value) {
 async function previewColorCorrection() {
     const config = buildCcConfigFromUI();
     try {
-        requireApiSuccess(await api.ledColorCorrectionSet(config), 'ledColorCorrectionSet');
+        requireApiSuccess(await api.ledColorCorrectionSet({ ...config, preview: true }), 'ledColorCorrectionSet');
     } catch (e) {
         console.warn('Preview failed:', e);
     }
@@ -8910,6 +8910,7 @@ function updateCcSliderNoPreview(sliderId, sliderValue, displayValue) {
 
 // 应用色彩校正配置（保存到 NVS）
 async function applyColorCorrection() {
+    clearTimeout(ccPreviewDebounce);
     const config = buildCcConfigFromUI();
     
     try {
@@ -8929,6 +8930,7 @@ async function applyColorCorrection() {
 
 // 重置色彩校正配置（恢复到进入模态框时的状态）
 async function resetColorCorrection() {
+    clearTimeout(ccPreviewDebounce);
     if (!ccInitialConfig) {
         showToast(t('promptRepair.noInitialColor'), 'error');
         return;
@@ -8938,30 +8940,7 @@ async function resetColorCorrection() {
         // 恢复初始配置到 UI
         applyCcConfigToUI(ccInitialConfig);
         
-        // 发送初始配置到设备
-        const config = {
-            enabled: ccInitialConfig.enabled,
-            white_point: {
-                r: ccInitialConfig.white_point?.red_scale ?? 1.0,
-                g: ccInitialConfig.white_point?.green_scale ?? 1.0,
-                b: ccInitialConfig.white_point?.blue_scale ?? 1.0,
-                enabled: ccInitialConfig.white_point?.enabled ?? true
-            },
-            gamma: {
-                value: ccInitialConfig.gamma?.gamma ?? 1.0,
-                enabled: ccInitialConfig.gamma?.enabled ?? true
-            },
-            brightness: {
-                factor: ccInitialConfig.brightness?.factor ?? 1.0,
-                enabled: ccInitialConfig.brightness?.enabled ?? true
-            },
-            saturation: {
-                factor: ccInitialConfig.saturation?.factor ?? 1.0,
-                enabled: ccInitialConfig.saturation?.enabled ?? true
-            }
-        };
-        
-        const result = await api.ledColorCorrectionSet(config);
+        const result = await api.ledColorCorrectionSet({ ...ccInitialConfig, preview: true });
         if (result.code === 0) {
             showToast(t('ledPage.ccResetSuccess'), 'success');
         } else {

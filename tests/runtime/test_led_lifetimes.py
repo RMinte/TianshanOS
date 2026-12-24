@@ -61,6 +61,7 @@ static int xTaskCreateWithCaps(void (*fn)(void *),const char *name,unsigned stac
     (void)caps;int result=xTaskCreate(fn,name,stack,arg,priority,task);if(result==pdPASS)++caps_created;return result;
 }
 static void vTaskDeleteWithCaps(TaskHandle_t task) {++caps_deleted;vTaskDelete(task);}
+static void ts_led_cc_register_change_callback(void (*callback)(void)) {(void)callback;}
 static int ts_led_cc_init(void) {return ESP_OK;}
 esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev) {(void)dev;return ESP_OK;}
 void ts_led_driver_deinit(ts_led_device_impl_t *dev) {(void)dev;}

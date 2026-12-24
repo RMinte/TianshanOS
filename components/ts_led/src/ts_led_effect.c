@@ -64,18 +64,6 @@ static const struct {
 /*===========================================================================*/
 
 /**
- * @brief Scale RGB color by brightness
- */
-static inline ts_led_rgb_t scale_rgb(ts_led_rgb_t color, uint8_t scale)
-{
-    return (ts_led_rgb_t){
-        .r = (uint8_t)((color.r * scale) >> 8),
-        .g = (uint8_t)((color.g * scale) >> 8),
-        .b = (uint8_t)((color.b * scale) >> 8)
-    };
-}
-
-/**
  * @brief Clamp value to 0-255
  */
 static inline uint8_t clamp_u8(int32_t val)
@@ -175,7 +163,7 @@ static void process_brightness(ts_led_rgb_t *buffer, size_t count,
     uint8_t level = config->params.brightness.level;
     
     for (size_t i = 0; i < count; i++) {
-        buffer[i] = scale_rgb(buffer[i], level);
+        buffer[i] = ts_led_scale_color(buffer[i], level);
     }
 }
 
@@ -195,7 +183,7 @@ static void process_pulse(ts_led_rgb_t *buffer, size_t count,
     uint8_t level = min_level + (uint8_t)(sine * (max_level - min_level));
     
     for (size_t i = 0; i < count; i++) {
-        buffer[i] = scale_rgb(buffer[i], level);
+        buffer[i] = ts_led_scale_color(buffer[i], level);
     }
 }
 
@@ -235,7 +223,7 @@ static void process_fade_in(ts_led_layer_t layer, ts_led_rgb_t *buffer, size_t c
     }
     
     for (size_t i = 0; i < count; i++) {
-        buffer[i] = scale_rgb(buffer[i], level);
+        buffer[i] = ts_led_scale_color(buffer[i], level);
     }
 }
 
@@ -259,7 +247,7 @@ static void process_fade_out(ts_led_layer_t layer, ts_led_rgb_t *buffer, size_t 
     }
     
     for (size_t i = 0; i < count; i++) {
-        buffer[i] = scale_rgb(buffer[i], level);
+        buffer[i] = ts_led_scale_color(buffer[i], level);
     }
 }
 
@@ -279,7 +267,7 @@ static void process_breathing(ts_led_rgb_t *buffer, size_t count,
     uint8_t level = min_level + (uint8_t)(breath * (max_level - min_level));
     
     for (size_t i = 0; i < count; i++) {
-        buffer[i] = scale_rgb(buffer[i], level);
+        buffer[i] = ts_led_scale_color(buffer[i], level);
     }
 }
 
@@ -500,7 +488,7 @@ static void process_wave(ts_led_rgb_t *buffer, size_t count,
         
         // 根据波浪调整亮度
         uint8_t level = 255 - amplitude + (uint8_t)(wave * amplitude);
-        buffer[i] = scale_rgb(buffer[i], level);
+        buffer[i] = ts_led_scale_color(buffer[i], level);
     }
 }
 
@@ -807,7 +795,7 @@ static void process_plasma(ts_led_rgb_t *buffer, size_t count,
         
         // Modulate brightness
         uint8_t level = (uint8_t)(plasma * 255);
-        buffer[i] = scale_rgb(buffer[i], level);
+        buffer[i] = ts_led_scale_color(buffer[i], level);
     }
 }
 

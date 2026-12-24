@@ -256,6 +256,7 @@ esp_err_t ts_led_qrcode_show(ts_led_layer_t layer,
         }
     }
     
+    layer->smooth = false;
     ts_led_unlock(layer->device);
 
     // Fill result if requested

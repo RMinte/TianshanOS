@@ -1445,7 +1445,8 @@ static esp_err_t api_led_cc_set(const cJSON *params, ts_api_result_t *result)
     }
     
     /* Apply configuration */
-    esp_err_t ret = ts_led_cc_set_config(&config);
+    bool preview = cJSON_IsTrue(cJSON_GetObjectItem(params, "preview"));
+    esp_err_t ret = preview ? ts_led_cc_preview(&config) : ts_led_cc_set_config(&config);
     if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid configuration");
         return ESP_OK;

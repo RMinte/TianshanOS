@@ -169,6 +169,9 @@ esp_err_t ts_led_cc_get_config(ts_led_cc_config_t *config);
  */
 esp_err_t ts_led_cc_set_config(const ts_led_cc_config_t *config);
 
+/** Apply a live preview in RAM. Only set_config commits it to NVS. */
+esp_err_t ts_led_cc_preview(const ts_led_cc_config_t *config);
+
 /**
  * @brief Reset configuration to defaults
  * 

@@ -1234,6 +1234,7 @@ esp_err_t ts_led_image_display(ts_led_layer_t layer, ts_led_image_t image,
     uint16_t dev_h = l->device->config.height;
     
     ts_led_lock(l->device);
+    l->smooth = true;
     if (!image->has_alpha && image->width == dev_w && image->height == dev_h &&
         !opts.x && !opts.y && opts.brightness == 255 && l->size == (size_t)dev_w * dev_h &&
         l->device->config.origin == TS_LED_ORIGIN_TOP_LEFT && l->device->config.scan == TS_LED_SCAN_ROWS) {

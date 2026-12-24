@@ -53,6 +53,7 @@ typedef struct ts_led_layer {
     uint8_t opacity;
     bool visible;
     bool invert_on_overlap;
+    bool smooth;
     bool dirty;
     
     /* Animation state (procedural animations, formerly "effects") */
@@ -117,6 +118,10 @@ extern ts_led_state_t *ts_led_get_state(void);
 void ts_led_image_release_animation(ts_led_layer_t layer);
 
 void ts_led_text_shutdown(void);
+
+/* Calibrate and quantize one frame. Returns the sum of the output channel codes. */
+uint32_t ts_led_cc_render(const ts_led_rgb_t *src, ts_led_rgb_t *out, size_t count,
+                           unsigned brightness, bool dither, const ts_led_rgb_t *overlay);
 
 /* Driver functions */
 esp_err_t ts_led_driver_init(ts_led_device_impl_t *dev);

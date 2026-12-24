@@ -113,6 +113,17 @@ static void render_task(void *arg)
     vTaskDelete(NULL);
 }
 
+static void color_changed(void)
+{
+    for (unsigned i = 0; i < CONFIG_TS_LED_MAX_DEVICES; ++i) {
+        ts_led_device_t dev = &s_led.devices[i];
+        if (!dev->used) continue;
+        ts_led_lock(dev);
+        if (dev->enabled) dev->dirty = true;
+        ts_led_unlock(dev);
+    }
+}
+
 esp_err_t ts_led_init(void)
 {
     if (s_led.initialized) return ESP_ERR_INVALID_STATE;
@@ -136,6 +147,7 @@ esp_err_t ts_led_init(void)
         TS_LOGW(TAG, "Color correction init failed: %s (non-fatal)", esp_err_to_name(cc_ret));
     }
     
+    ts_led_cc_register_change_callback(color_changed);
     TS_LOGI(TAG, "LED subsystem initialized");
     return ESP_OK;
 }
@@ -152,6 +164,7 @@ esp_err_t ts_led_deinit(void)
     s_led.render_running = false;
     while (__atomic_load_n(&s_led.render_task, __ATOMIC_ACQUIRE)) vTaskDelay(1);
     ts_led_text_shutdown();
+    ts_led_cc_register_change_callback(NULL);
     
     for (int i = 0; i < CONFIG_TS_LED_MAX_DEVICES; i++) {
         if (s_led.devices[i].used) {
@@ -189,12 +202,12 @@ esp_err_t ts_led_device_create(const ts_led_config_t *config, ts_led_device_t *d
     dev->brightness = config->brightness;
     dev->enabled = true;
     
-    /* 优先使用 PSRAM，如果没有则退回 DMA 内存 */
-    dev->framebuffer = heap_caps_calloc(config->led_count, sizeof(ts_led_rgb_t),
+    /* Composited input followed by quantized RGB. Reused for every transmission. */
+    dev->framebuffer = heap_caps_calloc(2 * config->led_count, sizeof(ts_led_rgb_t),
                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!dev->framebuffer) {
         /* PSRAM 不可用，使用 DMA 内存 */
-        dev->framebuffer = heap_caps_calloc(config->led_count, sizeof(ts_led_rgb_t),
+        dev->framebuffer = heap_caps_calloc(2 * config->led_count, sizeof(ts_led_rgb_t),
                                             MALLOC_CAP_DMA | MALLOC_CAP_8BIT);
     }
     if (!dev->framebuffer) {

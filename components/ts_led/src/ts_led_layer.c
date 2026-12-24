@@ -200,6 +200,7 @@ esp_err_t ts_led_set_pixel(ts_led_layer_t layer, uint16_t index, ts_led_rgb_t co
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
     ts_led_lock(layer->device);
+    layer->smooth = false;
     esp_err_t ret = ts_led_plot(layer, index, color);
     ts_led_unlock(layer->device);
     return ret;
@@ -209,6 +210,7 @@ esp_err_t ts_led_set_pixel_xy(ts_led_layer_t layer, uint16_t x, uint16_t y, ts_l
 {
     if (!layer) return ESP_ERR_INVALID_ARG;
     ts_led_lock(layer->device);
+    layer->smooth = false;
     esp_err_t ret = ts_led_plot_xy(layer, x, y, color);
     ts_led_unlock(layer->device);
     return ret;
@@ -275,6 +277,7 @@ esp_err_t ts_led_fill(ts_led_layer_t layer, ts_led_rgb_t color)
     for (int i = 0; i < l->device->config.led_count; i++) {
         l->buffer[i] = color;
     }
+    l->smooth = true;
     l->dirty = true;
     ts_led_unlock(l->device);
     return ESP_OK;
@@ -351,14 +354,17 @@ esp_err_t ts_led_gradient(ts_led_layer_t layer, uint16_t start, uint16_t count,
 {
     if (!layer || count == 0) return ESP_ERR_INVALID_ARG;
     
-    for (uint16_t i = 0; i < count; i++) {
-        uint8_t t = count == 1 ? 0 : (i * 255) / (count - 1);
+    ts_led_lock(layer->device);
+    uint32_t span = count > 1 ? count - 1 : 1;
+    for (uint32_t i = 0; i < count && start + i < layer->size; ++i) {
         ts_led_rgb_t c = {
-            .r = color1.r + ((color2.r - color1.r) * t) / 255,
-            .g = color1.g + ((color2.g - color1.g) * t) / 255,
-            .b = color1.b + ((color2.b - color1.b) * t) / 255
+            (color1.r * (span-i) + color2.r * i + span/2) / span,
+            (color1.g * (span-i) + color2.g * i + span/2) / span,
+            (color1.b * (span-i) + color2.b * i + span/2) / span,
         };
-        ts_led_set_pixel(layer, start + i, c);
+        ts_led_plot(layer, start + i, c);
     }
+    layer->smooth = true;
+    ts_led_unlock(layer->device);
     return ESP_OK;
 }
