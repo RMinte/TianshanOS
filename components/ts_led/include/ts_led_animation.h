@@ -82,6 +82,7 @@ typedef struct {
     ts_led_animation_fn_t func;       /**< Animation function */
     uint32_t frame_interval_ms;       /**< Frame interval in ms */
     void *user_data;                  /**< User data */
+    uint8_t speed;                     /**< 0 = built-in default, 50 = normal */
 } ts_led_animation_def_t;
 
 /**

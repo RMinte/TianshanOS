@@ -140,33 +140,18 @@ static void draw_glyph(ts_led_layer_t layer, const uint8_t *bitmap,
                        ts_led_rgb_t color, ts_led_rgb_t bg_color, 
                        bool transparent_bg, uint16_t layer_width, uint16_t layer_height)
 {
-    int bit_idx = 0;
-    
-    for (int gy = 0; gy < height; gy++) {
-        for (int gx = 0; gx < width; gx++) {
-            int px = x + gx;
-            int py = y + gy;
-            
-            // Bounds check
-            if (px < 0 || px >= layer_width || py < 0 || py >= layer_height) {
-                bit_idx++;
-                continue;
-            }
-            
-            // Get bit value
-            int byte_idx = bit_idx / 8;
-            int bit_pos = 7 - (bit_idx % 8);
-            bool pixel_on = (bitmap[byte_idx] >> bit_pos) & 1;
-            
-            if (pixel_on) {
-                ts_led_set_pixel_xy(layer, px, py, color);
-            } else if (!transparent_bg) {
-                ts_led_set_pixel_xy(layer, px, py, bg_color);
-            }
-            
-            bit_idx++;
+    ts_led_lock(layer->device);
+    layer->smooth = false;
+    for (int gy = 0; gy < height; ++gy) {
+        for (int gx = 0; gx < width; ++gx) {
+            int px = x + gx, py = y + gy;
+            if (px < 0 || px >= layer_width || py < 0 || py >= layer_height) continue;
+            int bit = gy * width + gx;
+            bool ink = bitmap[bit / 8] & (0x80 >> (bit % 8));
+            if (ink || !transparent_bg) ts_led_plot_xy(layer, px, py, ink ? color : bg_color);
         }
     }
+    ts_led_unlock(layer->device);
 }
 
 esp_err_t ts_led_text_draw_char(ts_led_layer_t layer, uint16_t codepoint,
@@ -363,13 +348,7 @@ esp_err_t ts_led_text_draw_on_device(const char *device_name, const char *text,
         opts.y_offset = (layer_height - font_height) / 2;
     }
     
-    esp_err_t err = ts_led_text_draw(layer, text, 0, 0, font, &opts);
-    
-    if (err == ESP_OK) {
-        ts_led_device_refresh(device);
-    }
-    
-    return err;
+    return ts_led_text_draw(layer, text, 0, 0, font, &opts);
 }
 
 int ts_led_text_chars_in_width(const char *text, ts_font_t *font, 
@@ -426,6 +405,7 @@ typedef struct {
     int16_t text_height;         /**< 预计算的文本高度 */
     ts_led_device_t device;
     uint32_t last_scroll_time;
+    bool redraw;
     ts_led_layer_t overlay_layer; /**< 覆盖层句柄（layer 1） */
 } ts_text_overlay_state_t;
 
@@ -455,137 +435,18 @@ static int get_overlay_index(const char *device_name)
     return -1;
 }
 
-/**
- * @brief 反转颜色
- */
-static inline ts_led_rgb_t invert_color(ts_led_rgb_t c)
+static void draw_glyph_overlay(uint8_t *mask, const uint8_t *bitmap,
+                               int x, int y, int width, int height, int cols, int rows)
 {
-    return (ts_led_rgb_t){255 - c.r, 255 - c.g, 255 - c.b};
-}
-
-/**
- * @brief 检测像素是否为"黑色"（亮度阈值）
- */
-static inline bool is_dark_pixel(ts_led_rgb_t c)
-{
-    // 如果总亮度 < 30，认为是暗色
-    return (c.r + c.g + c.b) < 30;
-}
-
-/**
- * @brief 获取基础图层像素（用于判断是否需要反色）
- */
-static ts_led_rgb_t get_base_pixel(ts_led_layer_impl_t *layer, int16_t x, int16_t y)
-{
-    if (!layer || !layer->buffer) return TS_LED_BLACK;
-    
-    uint16_t w = layer->device->config.width;
-    uint16_t h = layer->device->config.height;
-    
-    if (x < 0 || x >= w || y < 0 || y >= h) return TS_LED_BLACK;
-    
-    // 计算索引（与 ts_led_set_pixel_xy 相同的逻辑）
-    ts_led_device_impl_t *dev = layer->device;
-    uint16_t tx = x, ty = y;
-    
-    switch (dev->config.origin) {
-        case TS_LED_ORIGIN_TOP_RIGHT:
-            tx = w - 1 - x;
-            break;
-        case TS_LED_ORIGIN_BOTTOM_LEFT:
-            ty = h - 1 - y;
-            break;
-        case TS_LED_ORIGIN_BOTTOM_RIGHT:
-            tx = w - 1 - x;
-            ty = h - 1 - y;
-            break;
-        case TS_LED_ORIGIN_TOP_LEFT:
-        default:
-            break;
-    }
-    
-    uint16_t index;
-    switch (dev->config.scan) {
-        case TS_LED_SCAN_ZIGZAG_ROWS:
-            if (ty % 2 == 0) {
-                index = ty * w + tx;
-            } else {
-                index = ty * w + (w - 1 - tx);
+    for (int gy = 0; gy < height; ++gy) {
+        if (y + gy < 0 || y + gy >= rows) continue;
+        for (int gx = 0; gx < width; ++gx) {
+            if (x + gx < 0 || x + gx >= cols) continue;
+            int bit = gy * width + gx;
+            if (bitmap[bit / 8] & (0x80 >> (bit % 8))) {
+                int i = (y + gy) * cols + x + gx;
+                mask[i / 8] |= 1 << (i % 8);
             }
-            break;
-        case TS_LED_SCAN_COLUMNS:
-            index = tx * h + ty;
-            break;
-        case TS_LED_SCAN_ZIGZAG_COLS:
-            if (tx % 2 == 0) {
-                index = tx * h + ty;
-            } else {
-                index = tx * h + (h - 1 - ty);
-            }
-            break;
-        case TS_LED_SCAN_ROWS:
-        default:
-            index = ty * w + tx;
-            break;
-    }
-    
-    if (index >= layer->size) return TS_LED_BLACK;
-    return layer->buffer[index];
-}
-
-/**
- * @brief 绘制带反色混合的字形
- * 
- * @param overlay_layer 覆盖层（用于绘制）
- * @param base_layer 基础层（用于反色计算，可为 NULL）
- */
-static void draw_glyph_overlay(ts_led_layer_t overlay_layer, ts_led_layer_t base_layer,
-                                const uint8_t *bitmap,
-                                int16_t x, int16_t y, uint8_t width, uint8_t height,
-                                ts_led_rgb_t color, bool invert_on_overlap,
-                                uint16_t layer_width, uint16_t layer_height)
-{
-    int bit_idx = 0;
-    
-    for (int gy = 0; gy < height; gy++) {
-        for (int gx = 0; gx < width; gx++) {
-            int px = x + gx;
-            int py = y + gy;
-            
-            // 边界检查
-            if (px < 0 || px >= layer_width || py < 0 || py >= layer_height) {
-                bit_idx++;
-                continue;
-            }
-            
-            // 获取位值
-            int byte_idx = bit_idx / 8;
-            int bit_pos = 7 - (bit_idx % 8);
-            bool pixel_on = (bitmap[byte_idx] >> bit_pos) & 1;
-            
-            if (pixel_on) {
-                ts_led_rgb_t final_color;
-                
-                if (invert_on_overlap && base_layer) {
-                    // 从基础层获取像素
-                    ts_led_layer_impl_t *bl = (ts_led_layer_impl_t *)base_layer;
-                    ts_led_rgb_t base = get_base_pixel(bl, px, py);
-                    
-                    if (is_dark_pixel(base)) {
-                        // 暗色背景：使用原色
-                        final_color = color;
-                    } else {
-                        // 亮色背景：反色显示
-                        final_color = invert_color(base);
-                    }
-                } else {
-                    final_color = color;
-                }
-                
-                ts_led_set_pixel_xy(overlay_layer, px, py, final_color);
-            }
-            
-            bit_idx++;
         }
     }
 }
@@ -604,8 +465,11 @@ static void render_overlay_text(ts_text_overlay_state_t *state)
     uint16_t layer_width = l->device->config.width;
     uint16_t layer_height = l->device->config.height;
     
-    // 清除覆盖层（每帧重绘）
-    ts_led_layer_clear(state->overlay_layer);
+    // Stage coverage while the font is protected, without blocking matrix refresh on SD reads.
+    size_t pixels = (size_t)layer_width * layer_height;
+    if (!pixels || pixels > l->size) return;
+    uint8_t mask[(pixels + 7) / 8]; // 128 bytes for PT-18
+    memset(mask, 0, sizeof(mask));
     
     // 计算基准 X 位置（考虑对齐，仅非滚动模式生效）
     int16_t aligned_x = state->base_x;
@@ -627,9 +491,6 @@ static void render_overlay_text(ts_text_overlay_state_t *state)
     // 计算实际绘制位置
     int16_t draw_x = aligned_x + state->scroll_x;
     int16_t draw_y = state->base_y + state->scroll_y;
-    
-    // 获取 layer 0 用于反色计算
-    ts_led_layer_t base_layer = ts_led_layer_get(state->device, 0);
     
     // 字间距（与 TS_TEXT_DEFAULT_OPTIONS 保持一致）
     const uint8_t spacing = 1;
@@ -661,24 +522,35 @@ static void render_overlay_text(ts_text_overlay_state_t *state)
         
         // 绘制字形
         if (err == ESP_OK) {
-            draw_glyph_overlay(state->overlay_layer, base_layer, bitmap, draw_x, draw_y,
+            draw_glyph_overlay(mask, bitmap, draw_x, draw_y,
                                state->font->header.width, state->font->header.height,
-                               state->color, state->invert_on_overlap,
                                layer_width, layer_height);
         }
         
         draw_x += char_width + spacing;
     }
+
+    ts_led_lock(l->device);
+    ts_led_layer_clear(l);
+    l->invert_on_overlap = state->invert_on_overlap;
+    ts_led_rgb_t ink = state->color;
+    l->black_ink = !(ink.r || ink.g || ink.b);
+    if (l->black_ink) ink = TS_LED_WHITE; // Zero in the overlay means transparent.
+    for (unsigned i = 0; i < pixels; ++i)
+        if (mask[i / 8] & (1 << (i % 8))) ts_led_plot_xy(l, i % layer_width, i / layer_width, ink);
+    ts_led_unlock(l->device);
 }
 
 /**
  * @brief 更新滚动位置
  */
-static void update_scroll(ts_text_overlay_state_t *state, uint32_t now_ms)
+static bool update_scroll(ts_text_overlay_state_t *state, uint32_t now_ms)
 {
-    if (!state || state->scroll_dir == TS_TEXT_SCROLL_NONE) return;
-    if (!state->overlay_layer) return;
-    
+    if (!ts_led_device_is_enabled(state->device) || !ts_led_device_get_brightness(state->device)) {
+        state->last_scroll_time = now_ms;
+        return false;
+    }
+
     // 计算时间差
     uint32_t delta = now_ms - state->last_scroll_time;
     
@@ -686,65 +558,26 @@ static void update_scroll(ts_text_overlay_state_t *state, uint32_t now_ms)
     uint32_t ms_per_pixel = 110 - state->scroll_speed;
     if (ms_per_pixel < 10) ms_per_pixel = 10;
     
-    if (delta < ms_per_pixel) return;
+    if (delta < ms_per_pixel) return state->redraw;
     
-    state->last_scroll_time = now_ms;
-    
-    ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)state->overlay_layer;
-    if (!l) return;
-    
-    uint16_t screen_width = l->device->config.width;
-    uint16_t screen_height = l->device->config.height;
-    
-    switch (state->scroll_dir) {
-        case TS_TEXT_SCROLL_LEFT:
-            state->scroll_x--;
-            // 文本完全滚出屏幕后重置
-            if (state->scroll_x + state->text_width < 0) {
-                if (state->loop_scroll) {
-                    state->scroll_x = screen_width;
-                } else {
-                    state->scroll_x = -state->text_width;
-                }
-            }
-            break;
-            
-        case TS_TEXT_SCROLL_RIGHT:
-            state->scroll_x++;
-            if (state->scroll_x > screen_width) {
-                if (state->loop_scroll) {
-                    state->scroll_x = -state->text_width;
-                } else {
-                    state->scroll_x = screen_width;
-                }
-            }
-            break;
-            
-        case TS_TEXT_SCROLL_UP:
-            state->scroll_y--;
-            if (state->scroll_y + state->text_height < 0) {
-                if (state->loop_scroll) {
-                    state->scroll_y = screen_height;
-                } else {
-                    state->scroll_y = -state->text_height;
-                }
-            }
-            break;
-            
-        case TS_TEXT_SCROLL_DOWN:
-            state->scroll_y++;
-            if (state->scroll_y > screen_height) {
-                if (state->loop_scroll) {
-                    state->scroll_y = -state->text_height;
-                } else {
-                    state->scroll_y = screen_height;
-                }
-            }
-            break;
-            
-        default:
-            break;
+    int steps = delta / ms_per_pixel;
+    state->last_scroll_time += steps * ms_per_pixel;
+
+    bool horizontal = state->scroll_dir == TS_TEXT_SCROLL_LEFT || state->scroll_dir == TS_TEXT_SCROLL_RIGHT;
+    bool backward = state->scroll_dir == TS_TEXT_SCROLL_LEFT || state->scroll_dir == TS_TEXT_SCROLL_UP;
+    int16_t *offset = horizontal ? &state->scroll_x : &state->scroll_y;
+    int start = -(horizontal ? state->text_width : state->text_height);
+    int end = horizontal ? state->device->config.width : state->device->config.height;
+    int pos = *offset + (backward ? -steps : steps);
+    if (state->loop_scroll) {
+        int span = end - start + 1;
+        pos = start + ((pos - start) % span + span) % span;
+    } else {
+        pos = pos < start ? start : pos > end ? end : pos;
     }
+    bool moved = *offset != pos;
+    *offset = pos;
+    return moved || state->redraw;
 }
 
 /**
@@ -765,24 +598,14 @@ static void overlay_render_task(void *arg)
         
         for (int i = 0; i < MAX_OVERLAY_DEVICES; i++) {
             ts_text_overlay_state_t *state = &s_overlays[i];
-            if (!state->active) continue;
-            
+            if (!state->active || state->scroll_dir == TS_TEXT_SCROLL_NONE) continue;
             any_active = true;
-            
-            // 更新滚动
-            update_scroll(state, now);
-            
-            // 渲染覆盖层（只更新 buffer，不刷新设备）
-            render_overlay_text(state);
-            
-            // 标记 layer 为 dirty，让主渲染任务处理
-            if (state->overlay_layer) {
-                ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)state->overlay_layer;
-                l->dirty = true;
+            if (update_scroll(state, now)) {
+                render_overlay_text(state);
+                state->redraw = false;
             }
         }
-        
-        // 如果没有活动的覆盖层，删除任务
+
         if (!any_active) {
             s_overlay_task = NULL;
             xSemaphoreGive(mutex);
@@ -792,7 +615,6 @@ static void overlay_render_task(void *arg)
         
         xSemaphoreGive(mutex);
 
-        // 约 30fps（主渲染是 60fps，覆盖层可以稍慢）
         vTaskDelay(pdMS_TO_TICKS(33));
     }
 }
@@ -800,13 +622,10 @@ static void overlay_render_task(void *arg)
 /**
  * @brief 确保渲染任务运行
  */
-static void ensure_overlay_task(void)
+static bool ensure_overlay_task(void)
 {
-    if (s_overlay_task == NULL) {
-        /* 使用 PSRAM 栈以减少 DRAM 压力（纯 LED 渲染，不涉及 NVS/Flash） */
-        xTaskCreateWithCaps(overlay_render_task, "text_overlay", 4096, NULL, 5, &s_overlay_task,
-                            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    }
+    return s_overlay_task || xTaskCreateWithCaps(overlay_render_task, "text_overlay", 4096,
+        NULL, 5, &s_overlay_task, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS;
 }
 
 /*===========================================================================*/
@@ -843,15 +662,10 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
     xSemaphoreTake(mutex, portMAX_DELAY);
     ts_text_overlay_state_t *state = &s_overlays[idx];
     
-    // 停止之前的覆盖层
-    if (state->active) {
-        state->active = false;
-        // 隐藏之前的覆盖层
-        if (state->overlay_layer) {
-            ts_led_layer_set_visible(state->overlay_layer, false);
-        }
+    if (!ts_led_layer_get(dev, 0)) {
+        xSemaphoreGive(mutex);
+        return ESP_ERR_NO_MEM;
     }
-    
     // 获取或创建覆盖层（layer 1）
     state->overlay_layer = ts_led_layer_get(dev, TEXT_OVERLAY_LAYER_INDEX);
     if (!state->overlay_layer) {
@@ -868,11 +682,14 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
         ESP_LOGI(TAG, "Created overlay layer for text");
     }
     
-    // 确保覆盖层可见并清空
+    if (config->scroll != TS_TEXT_SCROLL_NONE && !ensure_overlay_task()) {
+        xSemaphoreGive(mutex);
+        return ESP_ERR_NO_MEM;
+    }
     ts_led_layer_set_visible(state->overlay_layer, true);
-    ts_led_layer_clear(state->overlay_layer);
     
     // 初始化状态
+    state->redraw = config->scroll != TS_TEXT_SCROLL_NONE;
     strncpy(state->text, config->text, sizeof(state->text) - 1);
     state->text[sizeof(state->text) - 1] = '\0';
     state->font = config->font;
@@ -907,12 +724,10 @@ esp_err_t ts_led_text_overlay_start(const char *device_name,
     }
     
     state->active = true;
-    
-    // 启动渲染任务
-    ensure_overlay_task();
-    
-    ESP_LOGI(TAG, "Text overlay started on '%s': \"%s\" (scroll=%d, invert=%d)",
-             device_name, state->text, config->scroll, config->invert_on_overlap);
+    if (state->scroll_dir == TS_TEXT_SCROLL_NONE) render_overlay_text(state);
+
+    ESP_LOGI(TAG, "Text overlay started on %s (scroll=%d, invert=%d)",
+             device_name, config->scroll, config->invert_on_overlap);
     
     xSemaphoreGive(mutex);
     return ESP_OK;
@@ -926,8 +741,21 @@ static void stop_overlay(ts_text_overlay_state_t *state)
     if (state->overlay_layer) {
         ts_led_layer_clear(state->overlay_layer);
         ts_led_layer_set_visible(state->overlay_layer, false);
-        ((ts_led_layer_impl_t *)state->overlay_layer)->dirty = true;
+        state->overlay_layer = NULL;
     }
+}
+
+void ts_led_text_shutdown(void)
+{
+    SemaphoreHandle_t mutex = ts_led_get_state()->mutex;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    memset(s_overlays, 0, sizeof(s_overlays));
+    while (s_overlay_task) {
+        xSemaphoreGive(mutex);
+        vTaskDelay(1);
+        xSemaphoreTake(mutex, portMAX_DELAY);
+    }
+    xSemaphoreGive(mutex);
 }
 
 esp_err_t ts_led_text_overlay_stop(const char *device_name)
@@ -979,6 +807,8 @@ esp_err_t ts_led_text_overlay_update(const char *device_name, const char *text)
         state->text_height = metrics.height;
     }
     
+    state->redraw = state->scroll_dir != TS_TEXT_SCROLL_NONE;
+    if (!state->redraw) render_overlay_text(state);
     xSemaphoreGive(mutex);
     return ESP_OK;
 }
@@ -1014,7 +844,9 @@ esp_err_t ts_led_text_overlay_set_position(const char *device_name,
     
     s_overlays[idx].scroll_x = x - s_overlays[idx].base_x;
     s_overlays[idx].scroll_y = y - s_overlays[idx].base_y;
-    
+    ts_text_overlay_state_t *state = &s_overlays[idx];
+    state->redraw = state->scroll_dir != TS_TEXT_SCROLL_NONE;
+    if (!state->redraw) render_overlay_text(state);
     xSemaphoreGive(mutex);
     return ESP_OK;
 }

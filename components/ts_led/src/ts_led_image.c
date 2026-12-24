@@ -43,7 +43,8 @@ typedef struct {
     ts_led_image_options_t options;
     uint16_t current_frame;
     uint32_t last_frame_time;
-    ts_led_layer_t layer;
+    uint32_t cycle_ms;
+    bool owns_image;
 } ts_led_anim_ctx_t;
 
 
@@ -426,43 +427,21 @@ static esp_err_t load_jpg(const uint8_t *data, size_t size, ts_led_image_t *out)
     img->format = TS_LED_IMG_FMT_JPG;
     img->frame_count = 1;
     
-    /* Allocate output buffer for RGB888 data */
-    size_t outbuf_size = width * height * 3;
-    uint8_t *outbuf = TS_MALLOC_PSRAM(outbuf_size);
-    if (!outbuf) {
-        free(img);
-        return ESP_ERR_NO_MEM;
-    }
-    
-    img->pixels = TS_CALLOC_PSRAM(width * height, sizeof(ts_led_rgb_t));
+    _Static_assert(sizeof(ts_led_rgb_t) == 3, "JPEG decoder writes packed RGB888");
+    img->pixels = TS_CALLOC_PSRAM((size_t)width * height, sizeof(*img->pixels));
     if (!img->pixels) {
-        free(outbuf);
         free(img);
         return ESP_ERR_NO_MEM;
     }
-    
-    /* Decode JPEG */
-    cfg.outbuf = outbuf;
-    cfg.outbuf_size = outbuf_size;
-    
+    cfg.outbuf = (uint8_t *)img->pixels;
+    cfg.outbuf_size = img_info.output_len;
     ret = esp_jpeg_decode(&cfg, &img_info);
     if (ret != ESP_OK) {
-        free(outbuf);
         free(img->pixels);
         free(img);
-        TS_LOGE(TAG, "Failed to decode JPEG");
         return ret;
     }
-    
-    /* Convert RGB888 to our pixel format */
-    for (uint32_t i = 0; i < width * height; i++) {
-        img->pixels[i].r = outbuf[i * 3];
-        img->pixels[i].g = outbuf[i * 3 + 1];
-        img->pixels[i].b = outbuf[i * 3 + 2];
-    }
-    
-    free(outbuf);
-    
+
     *out = img;
     TS_LOGI(TAG, "JPG loaded: %lux%lu", width, height);
     return ESP_OK;
@@ -629,7 +608,11 @@ invalid:
 #define GIF_MAX_FRAME_MEMORY    (4 * 1024 * 1024)  /* 4MB max for all frames */
 #define GIF_MAX_FRAMES          32                  /* Max frames to keep */
 
-static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out)
+static ts_led_rgb_t get_scaled_pixel_area(const ts_led_rgb_t *, uint16_t, uint16_t,
+                                           float, float, float, float);
+
+static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out,
+                          uint16_t fit_w, uint16_t fit_h)
 {
     /* Verify GIF signature */
     if (size < 13 || (memcmp(data, "GIF87a", 6) != 0 && memcmp(data, "GIF89a", 6) != 0)) {
@@ -697,27 +680,26 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out)
         frame_count = GIF_MAX_FRAMES;
     }
     
-    /* Calculate memory needed and determine scale factor */
-    size_t orig_frame_size = (size_t)orig_width * orig_height * sizeof(ts_led_rgb_t);
-    size_t total_needed = orig_frame_size * frame_count;
-    
-    int scale = 1;
-    while (total_needed / (scale * scale) > GIF_MAX_FRAME_MEMORY && scale < 16) {
-        scale++;
-    }
-    
-    uint16_t width = orig_width / scale;
-    uint16_t height = orig_height / scale;
-    if (width < 1) width = 1;
-    if (height < 1) height = 1;
-    
-    if (scale > 1) {
-        TS_LOGI(TAG, "GIF: %ux%u -> %ux%u (1/%d scale), %d frames", 
-                orig_width, orig_height, width, height, scale, frame_count);
+    /* Composite at source resolution. Only file playback can discard full-size frames. */
+    uint16_t width = orig_width, height = orig_height;
+    if (frame_count > 1 && fit_w && fit_h && (width > fit_w || height > fit_h)) {
+        if ((uint32_t)width * fit_h >= (uint32_t)height * fit_w) {
+            height = (uint32_t)height * fit_w / width;
+            width = fit_w;
+        } else {
+            width = (uint32_t)width * fit_h / height;
+            height = fit_h;
+        }
     } else {
-        TS_LOGI(TAG, "GIF: %ux%u, %d frames detected", width, height, frame_count);
+        uint64_t bytes = (uint64_t)width * height * sizeof(ts_led_rgb_t) * frame_count;
+        unsigned scale = 1;
+        while (bytes / (scale * scale) > GIF_MAX_FRAME_MEMORY && scale < 16) ++scale;
+        width /= scale;
+        height /= scale;
     }
-    
+    if (!width) width = 1;
+    if (!height) height = 1;
+
     /* Create image structure */
     struct ts_led_image *img = TS_CALLOC_PSRAM(1, sizeof(struct ts_led_image));
     if (!img) return ESP_ERR_NO_MEM;
@@ -750,23 +732,8 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out)
             return ESP_ERR_NO_MEM;
         }
         /* Fill with background color */
-        for (size_t p = 0; p < frame_size; p++) {
-            img->frames[i][p] = gct[bg_index];
-        }
-        img->frame_delays[i] = 100;  /* Default 100ms */
     }
-    
-    /* Allocate alpha channel */
-    img->alpha = TS_CALLOC_PSRAM(frame_size, sizeof(uint8_t));
-    if (!img->alpha) {
-        for (int i = 0; i < frame_count; i++) free(img->frames[i]);
-        free(img->frames);
-        free(img->frame_delays);
-        free(img);
-        return ESP_ERR_NO_MEM;
-    }
-    memset(img->alpha, 255, frame_size);
-    
+
     /* Second pass: decode frames */
     int current_frame = 0;
     int transparent_index = -1;
@@ -777,7 +744,6 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out)
     size_t orig_canvas_size = (size_t)orig_width * orig_height;
     ts_led_rgb_t *canvas = TS_CALLOC_PSRAM(orig_canvas_size, sizeof(ts_led_rgb_t));
     if (!canvas) {
-        free(img->alpha);
         for (int i = 0; i < frame_count; i++) free(img->frames[i]);
         free(img->frames);
         free(img->frame_delays);
@@ -790,7 +756,7 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out)
         canvas[p] = gct[bg_index];
     }
     
-    ts_led_rgb_t *lct = NULL;
+    ts_led_rgb_t *lct = NULL, *restore = NULL;
     uint8_t *indices = NULL;
     esp_err_t error = ESP_ERR_INVALID_SIZE;
     while (ptr < end && current_frame < frame_count) {
@@ -835,14 +801,17 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out)
             int decoded = lzw_decode(data, size, &ptr, indices, pixel_count, lzw_min);
             if (decoded < 0) { error = -decoded; goto invalid_gif; }
             if ((size_t)decoded != pixel_count) goto invalid_gif;
-            /* Handle disposal of previous frame */
-            if (current_frame > 0 && disposal == 2) {
-                /* Restore to background */
-                for (size_t p = 0; p < orig_canvas_size; p++) {
-                    canvas[p] = gct[bg_index];
-                }
+            // Dispose the current rectangle only after its displayed frame has been captured.
+            int rw = (int)orig_width - left, rh = (int)orig_height - top;
+            if (rw > img_width) rw = img_width;
+            if (rh > img_height) rh = img_height;
+            bool dispose = current_frame + 1 < frame_count && rw > 0 && rh > 0;
+            if (dispose && disposal == 3) {
+                restore = TS_MALLOC_PSRAM((size_t)rw * rh * sizeof(*restore));
+                if (!restore) { error = ESP_ERR_NO_MEM; goto invalid_gif; }
+                for (int y = 0; y < rh; ++y)
+                    memcpy(restore + y * rw, canvas + (top + y) * orig_width + left, rw * sizeof(*restore));
             }
-            /* disposal == 1: leave in place, disposal == 3: restore to previous (not impl) */
 
             /* Decode indices to canvas (original size) */
             bool interlaced = (img_flags & 0x40) != 0;
@@ -872,30 +841,31 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out)
                 }
             }
 
-            /* Scale canvas to frame (if needed) */
-            if (scale == 1) {
-                memcpy(img->frames[current_frame], canvas, frame_size * sizeof(ts_led_rgb_t));
+            ts_led_rgb_t *frame = img->frames[current_frame];
+            if (width == orig_width && height == orig_height) {
+                memcpy(frame, canvas, frame_size * sizeof(*frame));
             } else {
-                /* Nearest-neighbor downscale */
-                for (int dy = 0; dy < height; dy++) {
-                    for (int dx = 0; dx < width; dx++) {
-                        int sx = dx * scale;
-                        int sy = dy * scale;
-                        img->frames[current_frame][dy * width + dx] = canvas[sy * orig_width + sx];
-                    }
+                float sx = (float)width / orig_width, sy = (float)height / orig_height;
+                for (int y = 0; y < height; ++y)
+                    for (int x = 0; x < width; ++x)
+                        frame[y * width + x] = get_scaled_pixel_area(canvas, orig_width, orig_height,
+                                                                     x / sx, y / sy, sx, sy);
+            }
+            if (dispose && (disposal == 2 || restore)) {
+                for (int y = 0; y < rh; ++y) {
+                    ts_led_rgb_t *row = canvas + (top + y) * orig_width + left;
+                    if (restore) memcpy(row, restore + y * rw, rw * sizeof(*restore));
+                    else for (int x = 0; x < rw; ++x) row[x] = gct[bg_index];
                 }
+                free(restore);
+                restore = NULL;
             }
-            
-            img->frame_delays[current_frame] = delay_cs * 10;  /* Convert to ms */
-            if (img->frame_delays[current_frame] < 20) {
-                img->frame_delays[current_frame] = 100;  /* Min 100ms for very fast GIFs */
-            }
+            img->frame_delays[current_frame] = delay_cs >= 2 ? delay_cs * 10 : 100;
             free(indices);
             indices = NULL;
-
             free(lct);
             lct = NULL;
-            
+
             /* Reset per-frame state */
             transparent_index = -1;
             delay_cs = 10;
@@ -929,28 +899,19 @@ static esp_err_t load_gif(const uint8_t *data, size_t size, ts_led_image_t *out)
         }
     }
     
+    if (current_frame != frame_count) goto invalid_gif;
     free(canvas);
     
     /* Set pixels to first frame */
     img->pixels = img->frames[0];
     img->current_frame = 0;
     
-    /* For multi-frame GIFs, don't use alpha (frames are composited) */
-    if (frame_count > 1) {
-        img->has_alpha = false;
-    }
-    
-    /* Free alpha channel if not used */
-    if (!img->has_alpha) {
-        free(img->alpha);
-        img->alpha = NULL;
-    }
-    
     *out = img;
     TS_LOGI(TAG, "GIF loaded: %ux%u, %d frame(s)%s", width, height, frame_count,
             img->has_alpha ? " (with transparency)" : "");
     return ESP_OK;
 invalid_gif:
+    free(restore);
     free(lct);
     free(indices);
     free(canvas);
@@ -960,8 +921,8 @@ invalid_gif:
 
 #endif /* TS_LED_IMAGE_GIF_SUPPORT */
 
-esp_err_t ts_led_image_load(const char *path, ts_led_image_format_t format,
-                             ts_led_image_t *image)
+static esp_err_t load_file(const char *path, ts_led_image_format_t format, ts_led_image_t *image,
+                           ts_led_layer_t target, ts_led_image_info_t *info)
 {
     if (!path || !image) return ESP_ERR_INVALID_ARG;
     
@@ -977,9 +938,30 @@ esp_err_t ts_led_image_load(const char *path, ts_led_image_format_t format,
         return ESP_FAIL;
     }
     
-    esp_err_t ret = ts_led_image_load_mem(data, size, format, image);
+    esp_err_t ret;
+#if TS_LED_IMAGE_GIF_SUPPORT
+    if (target && detect_format(data, size) == TS_LED_IMG_FMT_GIF) {
+        ret = load_gif(data, size, image, target->device->config.width, target->device->config.height);
+    } else
+#endif
+    {
+        ret = ts_led_image_load_mem(data, size, format, image);
+    }
+    if (ret == ESP_OK && info) {
+        ts_led_image_get_info(*image, info);
+        info->frame_delays = NULL; // Playback owns the storage, callers receive metadata only.
+        if (info->format == TS_LED_IMG_FMT_GIF) {
+            info->width = read_le16(data + 6);
+            info->height = read_le16(data + 8);
+        }
+    }
     free(data);
     return ret;
+}
+
+esp_err_t ts_led_image_load(const char *path, ts_led_image_format_t format, ts_led_image_t *image)
+{
+    return load_file(path, format, image, NULL, NULL);
 }
 
 esp_err_t ts_led_image_load_mem(const void *data, size_t size,
@@ -1005,7 +987,7 @@ esp_err_t ts_led_image_load_mem(const void *data, size_t size,
 #endif
 #if TS_LED_IMAGE_GIF_SUPPORT
         case TS_LED_IMG_FMT_GIF:
-            return load_gif(data, size, image);
+            return load_gif(data, size, image, 0, 0);
 #endif
         default:
             TS_LOGW(TAG, "Format %d not implemented", format);
@@ -1242,6 +1224,16 @@ esp_err_t ts_led_image_display(ts_led_layer_t layer, ts_led_image_t image,
     uint16_t dev_w = l->device->config.width;
     uint16_t dev_h = l->device->config.height;
     
+    ts_led_lock(l->device);
+    l->smooth = image->frame_count <= 1;
+    if (!image->has_alpha && image->width == dev_w && image->height == dev_h &&
+        !opts.x && !opts.y && opts.brightness == 255 && l->size == (size_t)dev_w * dev_h &&
+        l->device->config.origin == TS_LED_ORIGIN_TOP_LEFT && l->device->config.scan == TS_LED_SCAN_ROWS) {
+        memcpy(l->buffer, image->pixels, l->size * sizeof(*l->buffer));
+        l->dirty = true;
+        ts_led_unlock(l->device);
+        return ESP_OK;
+    }
     // 如果图像有透明通道，先清空 layer（透明区域显示为黑色）
     if (image->has_alpha) {
         ts_led_fill(layer, (ts_led_rgb_t){0, 0, 0});
@@ -1412,10 +1404,11 @@ esp_err_t ts_led_image_display(ts_led_layer_t layer, ts_led_image_t image,
             if (opts.brightness < 255) {
                 px = ts_led_scale_color(px, opts.brightness);
             }
-            ts_led_set_pixel_xy(layer, px_x, px_y, px);
+            ts_led_plot_xy(layer, px_x, px_y, px);
         }
     }
     
+    ts_led_unlock(l->device);
     return ESP_OK;
 }
 
@@ -1439,30 +1432,25 @@ esp_err_t ts_led_image_display_frame(ts_led_layer_t layer, ts_led_image_t image,
  */
 static void gif_animation_effect(ts_led_layer_t layer, uint32_t time_ms, void *user_data)
 {
-    (void)time_ms;  /* Use our own timing */
-    ts_led_anim_ctx_t *ctx = (ts_led_anim_ctx_t *)user_data;
-    if (!ctx || !ctx->image) return;
-    
+    ts_led_anim_ctx_t *ctx = user_data;
     ts_led_image_t img = ctx->image;
-    
-    /* Get current time */
-    uint32_t now = xTaskGetTickCount() * portTICK_PERIOD_MS;
-    
-    /* Check if it's time for next frame */
-    uint32_t delay = img->frame_delays ? img->frame_delays[ctx->current_frame] : 100;
-    if (delay < 50) delay = 100;  /* Minimum delay */
-    
-    if (now - ctx->last_frame_time >= delay) {
-        /* Advance to next frame */
-        ctx->current_frame++;
-        if (ctx->current_frame >= img->frame_count) {
-            ctx->current_frame = 0;  /* Loop */
-        }
-        ctx->last_frame_time = now;
-        
-        /* Display the frame */
-        ts_led_image_display_frame(layer, img, ctx->current_frame, &ctx->options);
+    uint32_t elapsed = time_ms - ctx->last_frame_time;
+    uint16_t previous = ctx->current_frame;
+    if (elapsed < img->frame_delays[previous]) return;
+
+    // Preserve the GIF timeline, including the remainder after a late frame.
+    if (elapsed >= ctx->cycle_ms) {
+        ctx->last_frame_time += elapsed - elapsed % ctx->cycle_ms;
+        elapsed %= ctx->cycle_ms;
     }
+    while (elapsed >= img->frame_delays[ctx->current_frame]) {
+        uint32_t delay = img->frame_delays[ctx->current_frame];
+        elapsed -= delay;
+        ctx->last_frame_time += delay;
+        ctx->current_frame = (ctx->current_frame + 1) % img->frame_count;
+    }
+    if (ctx->current_frame != previous)
+        ts_led_image_display_frame(layer, img, ctx->current_frame, &ctx->options);
 }
 
 esp_err_t ts_led_image_animate_start(ts_led_layer_t layer, ts_led_image_t image,
@@ -1470,13 +1458,14 @@ esp_err_t ts_led_image_animate_start(ts_led_layer_t layer, ts_led_image_t image,
 {
     if (!layer || !image) return ESP_ERR_INVALID_ARG;
     if (image->frame_count <= 1) {
-        /* Single frame, just display it */
-        return ts_led_image_display(layer, image, options);
+        ts_led_lock(layer->device);
+        ts_led_animation_stop(layer);
+        ts_led_layer_clear(layer);
+        esp_err_t ret = ts_led_image_display(layer, image, options);
+        ts_led_unlock(layer->device);
+        return ret;
     }
-    
-    /* Stop any existing animation */
-    ts_led_image_animate_stop(layer);
-    
+
     /* Create animation context */
     ts_led_anim_ctx_t *ctx = TS_CALLOC_PSRAM(1, sizeof(ts_led_anim_ctx_t));
     if (!ctx) return ESP_ERR_NO_MEM;
@@ -1487,36 +1476,80 @@ esp_err_t ts_led_image_animate_start(ts_led_layer_t layer, ts_led_image_t image,
     /* GIF 使用 CENTER_IMAGE 模式，因为帧已经是合成的 */
     ctx->options.center = TS_LED_IMG_CENTER_IMAGE;
     ctx->current_frame = 0;
-    ctx->last_frame_time = xTaskGetTickCount() * portTICK_PERIOD_MS;
-    ctx->layer = layer;
-    
-    
-    /* Display first frame */
-    ts_led_image_display_frame(layer, image, 0, &ctx->options);
-    
-    /* Create animation to drive GIF playback */
-    ts_led_animation_def_t anim_def = {
-        .name = "gif_anim",
-        .func = gif_animation_effect,
-        .user_data = ctx,
-        .frame_interval_ms = 20,  /* Check every 20ms */
-    };
-    
-    esp_err_t ret = ts_led_animation_start(layer, &anim_def);
-    if (ret != ESP_OK) {
+    for (unsigned i = 0; i < image->frame_count; ++i) ctx->cycle_ms += image->frame_delays[i];
+
+    // The old animation owns its gain until it hands off the layer. Install
+    // playback and publish frame zero together before the next render tick.
+    ts_led_animation_def_t anim = {.func = gif_animation_effect, .user_data = ctx};
+    ts_led_lock(layer->device);
+    esp_err_t ret = ts_led_animation_start(layer, &anim);
+    if (ret == ESP_OK) {
+        ts_led_layer_clear(layer);
+        ret = ts_led_image_display_frame(layer, image, 0, &ctx->options);
+        if (ret != ESP_OK) ts_led_animation_stop(layer);
+    } else {
         free(ctx);
-        return ret;
     }
-    
-    TS_LOGI(TAG, "GIF animation started: %d frames", image->frame_count);
-    return ESP_OK;
+    ts_led_unlock(layer->device);
+    return ret;
+}
+
+esp_err_t ts_led_image_play_file(ts_led_layer_t layer, const char *path,
+                                  ts_led_image_center_t center, ts_led_image_info_t *info)
+{
+    if (!layer || !path) return ESP_ERR_INVALID_ARG;
+    ts_led_lock(layer->device);
+    uint32_t request = ++layer->source_id;
+    ++layer->image_readers;
+    ts_led_unlock(layer->device);
+
+    esp_err_t ret = ts_led_image_play_reserved(layer, path, center, info, &request);
+    ts_led_lock(layer->device);
+    --layer->image_readers;
+    ts_led_unlock(layer->device);
+    return ret;
+}
+
+// Read without the render lock. Only the selection that still owns the layer
+// can replace its content. Return its new generation for preset publication.
+esp_err_t ts_led_image_play_reserved(ts_led_layer_t layer, const char *path,
+                                     ts_led_image_center_t center, ts_led_image_info_t *info,
+                                     uint32_t *request)
+{
+    ts_led_lock(layer->device);
+    bool selected = *request == layer->source_id;
+    ts_led_unlock(layer->device);
+    if (!selected) return ESP_ERR_INVALID_STATE;
+
+    ts_led_image_t image = NULL;
+    esp_err_t ret = load_file(path, TS_LED_IMG_FMT_AUTO, &image, layer, info);
+    if (ret != ESP_OK) return ret;
+
+    ts_led_image_options_t opts = TS_LED_IMAGE_DEFAULT_OPTIONS();
+    opts.center = center;
+    ts_led_lock(layer->device);
+    if (*request == layer->source_id) {
+        ret = ts_led_image_animate_start(layer, image, &opts);
+        *request = layer->source_id;
+        if (ret == ESP_OK && image->frame_count > 1) {
+            ((ts_led_anim_ctx_t *)layer->anim_data)->owns_image = true;
+            image = NULL;
+        }
+    } else {
+        ret = ESP_ERR_INVALID_STATE;
+    }
+    ts_led_unlock(layer->device);
+    if (image) ts_led_image_free(image);
+    return ret;
 }
 
 void ts_led_image_release_animation(ts_led_layer_t layer)
 {
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
     if (l->anim_fn == gif_animation_effect) {
-        free(l->anim_data);
+        ts_led_anim_ctx_t *ctx = l->anim_data;
+        if (ctx->owns_image) ts_led_image_free(ctx->image);
+        free(ctx);
         l->anim_data = NULL;
     }
 }
@@ -1530,8 +1563,8 @@ bool ts_led_image_is_playing(ts_led_layer_t layer)
 {
     if (!layer) return false;
     ts_led_layer_impl_t *l = (ts_led_layer_impl_t *)layer;
-    xSemaphoreTake(l->device->mutex, portMAX_DELAY);
+    ts_led_lock(l->device);
     bool playing = l->anim_fn == gif_animation_effect && l->anim_data != NULL;
-    xSemaphoreGive(l->device->mutex);
+    ts_led_unlock(l->device);
     return playing;
 }

@@ -8354,6 +8354,7 @@ let selectedModalFilter = null;
 
 // 打开 LED 模态框（矩阵屏有 5 个标签，其它设备只有程序动画）
 function openLedModal(device, type) {
+    endLedPreviews();
     const prevDevice = currentLedModal.device;
     currentLedModal = { device, type };
     selectedModalFilter = null;
@@ -8409,6 +8410,7 @@ function openLedModal(device, type) {
 
 // 关闭 LED 模态框
 function closeLedModal() {
+    endLedPreviews();
     const modal = document.getElementById('led-modal');
     modal.classList.add('hidden');
     currentLedModal = { device: null, type: null };
@@ -8544,6 +8546,7 @@ function resetEffectFromModal(device) {
 
 // 模态框内应用动画
 async function applyEffectFromModal(device) {
+    clearTimeout(effectPreviewDebounce);
     const effect = selectedEffects[device];
     if (!effect) {
         showToast((typeof t === 'function' ? t('toast.selectAnimation') : '请先选择一个动画'), 'warning');
@@ -8571,6 +8574,7 @@ async function applyEffectFromModal(device) {
 
 // 模态框内停止动画
 async function stopEffectFromModal(device) {
+    clearTimeout(effectPreviewDebounce);
     try {
         requireApiSuccess(await api.ledEffectStop(device), 'ledEffectStop');
         delete selectedEffects[device];
@@ -8801,6 +8805,26 @@ let ccInitialConfig = null;
 
 // 防抖定时器
 let ccPreviewDebounce = null;
+let ccPreviewActive = false;
+let ccWrite = Promise.resolve();
+
+// Keep apply/restore behind an in-flight preview, even on slow links.
+function writeColorCorrection(config) {
+    const send = () => api.ledColorCorrectionSet(config);
+    ccWrite = ccWrite.then(send, send);
+    return ccWrite;
+}
+
+function endLedPreviews() {
+    clearTimeout(effectPreviewDebounce);
+    clearTimeout(ccPreviewDebounce);
+    if (!ccPreviewActive) return;
+    ccPreviewActive = false;
+    // The device merges a partial preview with its latest saved config.
+    writeColorCorrection({ preview: true })
+        .then(result => requireApiSuccess(result, 'ledColorCorrectionSet'))
+        .catch(error => reportFailure({ op: 'led.ccreset', error, write: true }));
+}
 
 // 更新滑块值显示并实时预览
 function updateCcSliderValue(elementId, value) {
@@ -8816,9 +8840,11 @@ function updateCcSliderValue(elementId, value) {
 
 // 实时预览色彩校正（不保存到 NVS）
 async function previewColorCorrection() {
+    clearTimeout(ccPreviewDebounce);
     const config = buildCcConfigFromUI();
     try {
-        requireApiSuccess(await api.ledColorCorrectionSet(config), 'ledColorCorrectionSet');
+        ccPreviewActive = true;
+        requireApiSuccess(await writeColorCorrection({ ...config, preview: true }), 'ledColorCorrectionSet');
     } catch (e) {
         console.warn('Preview failed:', e);
     }
@@ -8852,6 +8878,7 @@ function buildCcConfigFromUI() {
 // 加载色彩校正配置
 async function loadColorCorrectionConfig() {
     try {
+        await ccWrite.catch(() => {});
         const result = await api.ledColorCorrectionGet();
         if (result.code === 0 && result.data) {
             const config = result.data;
@@ -8910,12 +8937,15 @@ function updateCcSliderNoPreview(sliderId, sliderValue, displayValue) {
 
 // 应用色彩校正配置（保存到 NVS）
 async function applyColorCorrection() {
+    clearTimeout(ccPreviewDebounce);
     const config = buildCcConfigFromUI();
     
     try {
         // 先应用配置
-        const result = await api.ledColorCorrectionSet(config);
+        const request = writeColorCorrection(config);
+        const result = await request;
         if (result.code === 0) {
+            if (ccWrite === request) ccPreviewActive = false;
             // 更新初始配置为当前配置
             ccInitialConfig = JSON.parse(JSON.stringify(config));
             showToast(t('ledPage.ccApplySuccess'), 'success');
@@ -8929,6 +8959,7 @@ async function applyColorCorrection() {
 
 // 重置色彩校正配置（恢复到进入模态框时的状态）
 async function resetColorCorrection() {
+    clearTimeout(ccPreviewDebounce);
     if (!ccInitialConfig) {
         showToast(t('promptRepair.noInitialColor'), 'error');
         return;
@@ -8938,30 +8969,8 @@ async function resetColorCorrection() {
         // 恢复初始配置到 UI
         applyCcConfigToUI(ccInitialConfig);
         
-        // 发送初始配置到设备
-        const config = {
-            enabled: ccInitialConfig.enabled,
-            white_point: {
-                r: ccInitialConfig.white_point?.red_scale ?? 1.0,
-                g: ccInitialConfig.white_point?.green_scale ?? 1.0,
-                b: ccInitialConfig.white_point?.blue_scale ?? 1.0,
-                enabled: ccInitialConfig.white_point?.enabled ?? true
-            },
-            gamma: {
-                value: ccInitialConfig.gamma?.gamma ?? 1.0,
-                enabled: ccInitialConfig.gamma?.enabled ?? true
-            },
-            brightness: {
-                factor: ccInitialConfig.brightness?.factor ?? 1.0,
-                enabled: ccInitialConfig.brightness?.enabled ?? true
-            },
-            saturation: {
-                factor: ccInitialConfig.saturation?.factor ?? 1.0,
-                enabled: ccInitialConfig.saturation?.enabled ?? true
-            }
-        };
-        
-        const result = await api.ledColorCorrectionSet(config);
+        ccPreviewActive = false;
+        const result = await writeColorCorrection({ preview: true });
         if (result.code === 0) {
             showToast(t('ledPage.ccResetSuccess'), 'success');
         } else {
@@ -8988,6 +8997,8 @@ async function ccExport() {
 
 // 从 SD 卡导入色彩校正配置
 async function ccImport() {
+    endLedPreviews();
+    await ccWrite.catch(() => {});
     try {
         const result = await api.ledColorCorrectionImport();
         if (result.code === 0) {

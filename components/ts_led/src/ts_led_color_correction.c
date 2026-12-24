@@ -15,6 +15,8 @@
 #include "nvs.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
+#include "esp_attr.h"
+#include <pthread.h>
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
@@ -30,10 +32,12 @@ static ts_led_cc_config_t g_config = {0};
 static bool g_initialized = false;
 static ts_led_cc_change_callback_t g_change_callback = NULL;
 
-/* Gamma lookup table for performance */
-static uint8_t g_gamma_lut[256];
-static bool g_gamma_lut_valid = false;
-static float g_gamma_lut_value = 0.0f;
+/* One Q8.8 transfer curve per channel. Hold the lock only for curve updates
+ * and frame preparation, never across storage or a physical transfer. */
+static uint16_t g_curve[3][256] EXT_RAM_BSS_ATTR;
+static bool g_live_enabled;
+static unsigned g_live_saturation;
+static pthread_mutex_t g_curve_lock = PTHREAD_MUTEX_INITIALIZER;
 
 /*===========================================================================*/
 /*                          Internal Helpers                                  */
@@ -47,16 +51,6 @@ static inline float clamp_float(float value)
     if (value < 0.0f) return 0.0f;
     if (value > 1.0f) return 1.0f;
     return value;
-}
-
-/**
- * @brief Clamp int to [0, 255]
- */
-static inline uint8_t clamp_uint8(int value)
-{
-    if (value < 0) return 0;
-    if (value > 255) return 255;
-    return (uint8_t)value;
 }
 
 /**
@@ -97,50 +91,34 @@ static bool validate_config(const ts_led_cc_config_t *config)
     return true;
 }
 
-/**
- * @brief Initialize gamma lookup table
- * 
- * Gamma correction formula: output = input^gamma
- * - gamma = 1.0: passthrough (linear)
- * - gamma > 1.0: increase contrast (midtones darker)
- * - gamma < 1.0: decrease contrast (midtones brighter)
- * 
- * For LED displays showing sRGB content, gamma ≈ 2.2 decodes to linear.
- */
-static void init_gamma_lut(float gamma)
+static void publish_config(const ts_led_cc_config_t *config, bool saved)
 {
-    if (g_gamma_lut_valid && fabsf(g_gamma_lut_value - gamma) < 0.001f) {
-        return;  /* Already initialized with same gamma */
+    const ts_led_cc_white_point_t *wp = &config->white_point;
+    float scales[] = {wp->red_scale, wp->green_scale, wp->blue_scale};
+    float gain = config->brightness.enabled ? config->brightness.factor : 1;
+    float gamma = config->gamma.enabled ? config->gamma.gamma : 1;
+    pthread_mutex_lock(&g_curve_lock);
+    // A later partial save must merge with the saved configuration, never a preview.
+    if (saved) g_config = *config;
+    g_live_enabled = config->enabled;
+    g_live_saturation = config->enabled && config->saturation.enabled
+        ? (unsigned)(config->saturation.factor * 256 + .5f) : 256;
+    if (config->enabled) {
+        for (unsigned ch = 0; ch < 3; ++ch) {
+            float scale = wp->enabled ? scales[ch] : 1;
+            if (ch && (!wp->enabled || scale == scales[0])) {
+                memcpy(g_curve[ch], g_curve[0], sizeof(g_curve[0]));
+                continue;
+            }
+            for (unsigned i = 0; i < 256; ++i) {
+                float v = clamp_float(i * scale / 255.0f);
+                if (gamma != 1) v = powf(v, gamma);
+                g_curve[ch][i] = (uint16_t)(clamp_float(v * gain) * 65280 + .5f);
+            }
+        }
     }
-    
-    for (int i = 0; i < 256; i++) {
-        float normalized = i / 255.0f;
-        /* Standard gamma: output = input^gamma */
-        float corrected = powf(normalized, gamma);
-        g_gamma_lut[i] = (uint8_t)(corrected * 255.0f + 0.5f);
-    }
-    
-    g_gamma_lut_value = gamma;
-    g_gamma_lut_valid = true;
-    TS_LOGD(TAG, "Gamma LUT initialized: gamma=%.2f", gamma);
-}
-
-/**
- * @brief Apply gamma using LUT
- */
-static inline uint8_t apply_gamma_lut(uint8_t value)
-{
-    return g_gamma_lut[value];
-}
-
-/**
- * @brief Notify configuration change
- */
-static void notify_change(void)
-{
-    if (g_change_callback) {
-        g_change_callback();
-    }
+    pthread_mutex_unlock(&g_curve_lock);
+    if (g_change_callback) g_change_callback();
 }
 
 /*===========================================================================*/
@@ -294,11 +272,7 @@ esp_err_t ts_led_cc_init(void)
     if (ret != ESP_OK) return ret;
     TS_LOGI(TAG, "Loaded color correction from system NVS");
 
-    /* Initialize gamma LUT if enabled */
-    if (g_config.gamma.enabled) {
-        init_gamma_lut(g_config.gamma.gamma);
-    }
-    
+    publish_config(&g_config, true);
     g_initialized = true;
     TS_LOGI(TAG, "Color correction initialized (enabled=%s)", 
             g_config.enabled ? "true" : "false");
@@ -313,7 +287,6 @@ esp_err_t ts_led_cc_deinit(void)
     }
     
     g_initialized = false;
-    g_gamma_lut_valid = false;
     g_change_callback = NULL;
     
     TS_LOGI(TAG, "Color correction deinitialized");
@@ -338,33 +311,27 @@ esp_err_t ts_led_cc_get_config(ts_led_cc_config_t *config)
         return ESP_ERR_INVALID_ARG;
     }
     
-    memcpy(config, &g_config, sizeof(ts_led_cc_config_t));
+    pthread_mutex_lock(&g_curve_lock);
+    *config = g_config;
+    pthread_mutex_unlock(&g_curve_lock);
+    return ESP_OK;
+}
+
+esp_err_t ts_led_cc_preview(const ts_led_cc_config_t *config)
+{
+    if (!g_initialized) return ESP_ERR_INVALID_STATE;
+    if (!validate_config(config)) return ESP_ERR_INVALID_ARG;
+    publish_config(config, false);
     return ESP_OK;
 }
 
 esp_err_t ts_led_cc_set_config(const ts_led_cc_config_t *config)
 {
-    if (!g_initialized) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (!config) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    if (!validate_config(config)) {
-        TS_LOGE(TAG, "Invalid configuration");
-        return ESP_ERR_INVALID_ARG;
-    }
-    
+    if (!g_initialized) return ESP_ERR_INVALID_STATE;
+    if (!validate_config(config)) return ESP_ERR_INVALID_ARG;
     esp_err_t ret = store_config(config);
-    if (ret != ESP_OK) return ret;
-    memcpy(&g_config, config, sizeof(ts_led_cc_config_t));
-    if (g_config.gamma.enabled) init_gamma_lut(g_config.gamma.gamma);
-
-    notify_change();
-    TS_LOGI(TAG, "Configuration updated");
-    
-    return ESP_OK;
+    if (ret == ESP_OK) publish_config(config, true);
+    return ret;
 }
 
 esp_err_t ts_led_cc_reset_config(void)
@@ -382,7 +349,8 @@ esp_err_t ts_led_cc_set_enabled(bool enabled)
 {
     if (!g_initialized) return ESP_ERR_INVALID_STATE;
     
-    ts_led_cc_config_t candidate = g_config;
+    ts_led_cc_config_t candidate;
+    ts_led_cc_get_config(&candidate);
     candidate.enabled = enabled;
     esp_err_t ret = ts_led_cc_set_config(&candidate);
     if (ret != ESP_OK) return ret;
@@ -393,7 +361,8 @@ esp_err_t ts_led_cc_set_enabled(bool enabled)
 
 bool ts_led_cc_is_enabled(void)
 {
-    return g_initialized && g_config.enabled;
+    ts_led_cc_config_t config;
+    return ts_led_cc_get_config(&config) == ESP_OK && config.enabled;
 }
 
 esp_err_t ts_led_cc_set_white_point(bool enabled, float red, float green, float blue)
@@ -406,7 +375,8 @@ esp_err_t ts_led_cc_set_white_point(bool enabled, float red, float green, float 
         return ESP_ERR_INVALID_ARG;
     }
     
-    ts_led_cc_config_t candidate = g_config;
+    ts_led_cc_config_t candidate;
+    ts_led_cc_get_config(&candidate);
     candidate.white_point.enabled = enabled;
     candidate.white_point.red_scale = red;
     candidate.white_point.green_scale = green;
@@ -428,7 +398,8 @@ esp_err_t ts_led_cc_set_gamma(bool enabled, float gamma)
         return ESP_ERR_INVALID_ARG;
     }
     
-    ts_led_cc_config_t candidate = g_config;
+    ts_led_cc_config_t candidate;
+    ts_led_cc_get_config(&candidate);
     candidate.gamma.enabled = enabled;
     candidate.gamma.gamma = gamma;
     
@@ -448,7 +419,8 @@ esp_err_t ts_led_cc_set_brightness(bool enabled, float factor)
         return ESP_ERR_INVALID_ARG;
     }
     
-    ts_led_cc_config_t candidate = g_config;
+    ts_led_cc_config_t candidate;
+    ts_led_cc_get_config(&candidate);
     candidate.brightness.enabled = enabled;
     candidate.brightness.factor = factor;
     
@@ -467,7 +439,8 @@ esp_err_t ts_led_cc_set_saturation(bool enabled, float factor)
         return ESP_ERR_INVALID_ARG;
     }
     
-    ts_led_cc_config_t candidate = g_config;
+    ts_led_cc_config_t candidate;
+    ts_led_cc_get_config(&candidate);
     candidate.saturation.enabled = enabled;
     candidate.saturation.factor = factor;
     
@@ -482,86 +455,88 @@ esp_err_t ts_led_cc_set_saturation(bool enabled, float factor)
 /*                      Color Correction Application                          */
 /*===========================================================================*/
 
+// HSL saturation scales each channel's distance from lightness. Clamp the
+// shared scale to the available gamut before quantizing, including at low light.
+static inline void adjust_saturation(unsigned *r, unsigned *g, unsigned *b, unsigned factor)
+{
+    unsigned lo = *r < *g ? *r : *g, hi = *r > *g ? *r : *g;
+    if (*b < lo) lo = *b;
+    if (*b > hi) hi = *b;
+    if (lo == hi) return;
+    int mid = lo + hi; // twice the lightness
+    unsigned range = mid < 65280 ? mid : 130560 - mid;
+    if (factor * (hi - lo) > range * 256) factor = range * 256 / (hi - lo);
+    int offset = mid * (256 - (int)factor) + 256;
+    *r = (2 * (int)*r * (int)factor + offset) >> 9;
+    *g = (2 * (int)*g * (int)factor + offset) >> 9;
+    *b = (2 * (int)*b * (int)factor + offset) >> 9;
+}
+
+static inline unsigned scaled_code(unsigned channel, unsigned value, unsigned gain, bool cc)
+{
+    if (gain == 32768) return cc ? g_curve[channel][value] : value << 8;
+    unsigned q = (value * gain + 64) >> 7;
+    if (!cc) return q;
+    unsigned i = q >> 8, fraction = q & 255;
+    if (!fraction) return g_curve[channel][i];
+    return (g_curve[channel][i] * (256 - fraction) + g_curve[channel][i + 1] * fraction + 128) >> 8;
+}
+
+uint32_t ts_led_cc_render(const ts_led_rgb_t *src, ts_led_rgb_t *out, size_t count,
+                           unsigned brightness, unsigned input_gain, bool dither, const ts_led_rgb_t *overlay)
+{
+    // Centered 4x4 Bayer thresholds. All channels use the same phase to keep grays neutral.
+    static const uint8_t bayer[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
+    // Preserve the 49/255 default white level without clipping individual channels.
+    // Mapping the lowest 50 steps linearly avoids a dead first step and hue shifts.
+    unsigned gain = brightness <= 50 ? (brightness * 49 * 65536 + 6375) / (50 * 255)
+                                      : ((brightness - 1) * 65536 + 127) / 255;
+    // Four rows are a full Bayer period. Reuse the converted rows for
+    // uniform fades and repeated patterns, including their exact PWM sum.
+    enum { period = 4 * 32, panel = 32 * 32 };
+    bool repeat = count == panel && !overlay &&
+                  memcmp(src, src + period, (panel - period) * sizeof(*src)) == 0;
+    size_t samples = repeat ? period : count;
+    uint32_t sum = 0;
+    pthread_mutex_lock(&g_curve_lock);
+    bool cc = g_initialized && g_live_enabled;
+    unsigned saturation = cc ? g_live_saturation : 256;
+    for (unsigned i = 0; i < samples; ++i) {
+        ts_led_rgb_t c = src[i];
+        unsigned r = scaled_code(0, c.r, input_gain, cc);
+        unsigned g = scaled_code(1, c.g, input_gain, cc);
+        unsigned b = scaled_code(2, c.b, input_gain, cc);
+        if (saturation != 256) adjust_saturation(&r, &g, &b, saturation);
+        unsigned bias = 1u << 23;
+        if (dither && !(overlay && (overlay[i].r || overlay[i].g || overlay[i].b))) {
+            unsigned pos = ((i >> 3) & 12) | (i & 3); // 32-pixel rows
+            bias = (2 * bayer[pos] + 1) << 19;
+        }
+        c.r = (r * gain + bias) >> 24;
+        c.g = (g * gain + bias) >> 24;
+        c.b = (b * gain + bias) >> 24;
+        out[i] = c;
+        sum += c.r + c.g + c.b;
+    }
+    pthread_mutex_unlock(&g_curve_lock);
+    if (repeat) {
+        for (unsigned i = period; i < panel; i += period)
+            memcpy(out + i, out, period * sizeof(*out));
+        sum *= panel / period;
+    }
+    return sum;
+}
+
 esp_err_t ts_led_cc_apply_pixel(const ts_led_rgb_t *input, ts_led_rgb_t *output)
 {
-    if (!g_initialized) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (!input || !output) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    /* If disabled, pass through */
-    if (!g_config.enabled) {
-        *output = *input;
-        return ESP_OK;
-    }
-    
-    ts_led_rgb_t working = *input;
-    
-    /* Apply white point correction */
-    if (g_config.white_point.enabled) {
-        float r = working.r * g_config.white_point.red_scale;
-        float g = working.g * g_config.white_point.green_scale;
-        float b = working.b * g_config.white_point.blue_scale;
-        
-        working.r = clamp_uint8((int)(r + 0.5f));
-        working.g = clamp_uint8((int)(g + 0.5f));
-        working.b = clamp_uint8((int)(b + 0.5f));
-    }
-    
-    /* Apply gamma correction */
-    if (g_config.gamma.enabled) {
-        if (!g_gamma_lut_valid || fabsf(g_gamma_lut_value - g_config.gamma.gamma) > 0.001f) {
-            init_gamma_lut(g_config.gamma.gamma);
-        }
-        working.r = apply_gamma_lut(working.r);
-        working.g = apply_gamma_lut(working.g);
-        working.b = apply_gamma_lut(working.b);
-    }
-    
-    /* Apply brightness (direct RGB scaling for better accuracy) */
-    if (g_config.brightness.enabled && fabsf(g_config.brightness.factor - 1.0f) > 0.001f) {
-        float factor = g_config.brightness.factor;
-        working.r = clamp_uint8((int)(working.r * factor + 0.5f));
-        working.g = clamp_uint8((int)(working.g * factor + 0.5f));
-        working.b = clamp_uint8((int)(working.b * factor + 0.5f));
-    }
-    
-    /* Apply saturation (requires HSL conversion) */
-    if (g_config.saturation.enabled && fabsf(g_config.saturation.factor - 1.0f) > 0.001f) {
-        ts_led_cc_hsl_t hsl;
-        ts_led_cc_rgb_to_hsl(&working, &hsl);
-        hsl.s = clamp_float(hsl.s * g_config.saturation.factor);
-        ts_led_cc_hsl_to_rgb(&hsl, &working);
-    }
-    
-    *output = working;
-    return ESP_OK;
+    return ts_led_cc_apply_array(input, output, 1);
 }
 
 esp_err_t ts_led_cc_apply_array(const ts_led_rgb_t *input, ts_led_rgb_t *output, size_t count)
 {
-    if (!g_initialized) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (!input || !output || count == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    /* If disabled, just copy */
-    if (!g_config.enabled) {
-        memcpy(output, input, count * sizeof(ts_led_rgb_t));
-        return ESP_OK;
-    }
-    
-    for (size_t i = 0; i < count; i++) {
-        esp_err_t ret = ts_led_cc_apply_pixel(&input[i], &output[i]);
-        if (ret != ESP_OK) {
-            return ret;
-        }
-    }
-    
+    if (!g_initialized) return ESP_ERR_INVALID_STATE;
+    if (!input || !output || !count) return ESP_ERR_INVALID_ARG;
+    ts_led_cc_render(input, output, count, 256, 32768, false, NULL);
     return ESP_OK;
 }
 
@@ -601,7 +576,9 @@ static esp_err_t store_config(const ts_led_cc_config_t *config)
 }
 esp_err_t ts_led_cc_save_to_nvs(void)
 {
-    return store_config(&g_config);
+    ts_led_cc_config_t config;
+    esp_err_t ret = ts_led_cc_get_config(&config);
+    return ret == ESP_OK ? store_config(&config) : ret;
 }
 
 esp_err_t ts_led_cc_load_from_nvs(void)
@@ -626,7 +603,8 @@ esp_err_t ts_led_cc_load_from_nvs(void)
         return ESP_ERR_INVALID_ARG;
     }
     
-    memcpy(&g_config, &config, sizeof(config));
+    if (g_initialized) publish_config(&config, true);
+    else g_config = config;
     return ESP_OK;
 }
 
@@ -736,6 +714,8 @@ esp_err_t ts_led_cc_load_from_sdcard(const char *path)
 
 cJSON *ts_led_cc_config_to_json(void)
 {
+    ts_led_cc_config_t config;
+    if (ts_led_cc_get_config(&config) != ESP_OK) return NULL;
     cJSON *root = cJSON_CreateObject();
     if (!root) return NULL;
     
@@ -744,39 +724,39 @@ cJSON *ts_led_cc_config_to_json(void)
     cJSON_AddStringToObject(root, "version", "1.0");
     
     /* Global enable */
-    cJSON_AddBoolToObject(root, "enabled", g_config.enabled);
+    cJSON_AddBoolToObject(root, "enabled", config.enabled);
     
     /* White point */
     cJSON *wp = cJSON_CreateObject();
     if (wp) {
-        cJSON_AddBoolToObject(wp, "enabled", g_config.white_point.enabled);
-        cJSON_AddNumberToObject(wp, "red_scale", g_config.white_point.red_scale);
-        cJSON_AddNumberToObject(wp, "green_scale", g_config.white_point.green_scale);
-        cJSON_AddNumberToObject(wp, "blue_scale", g_config.white_point.blue_scale);
+        cJSON_AddBoolToObject(wp, "enabled", config.white_point.enabled);
+        cJSON_AddNumberToObject(wp, "red_scale", config.white_point.red_scale);
+        cJSON_AddNumberToObject(wp, "green_scale", config.white_point.green_scale);
+        cJSON_AddNumberToObject(wp, "blue_scale", config.white_point.blue_scale);
         cJSON_AddItemToObject(root, "white_point", wp);
     }
     
     /* Gamma */
     cJSON *gamma = cJSON_CreateObject();
     if (gamma) {
-        cJSON_AddBoolToObject(gamma, "enabled", g_config.gamma.enabled);
-        cJSON_AddNumberToObject(gamma, "gamma", g_config.gamma.gamma);
+        cJSON_AddBoolToObject(gamma, "enabled", config.gamma.enabled);
+        cJSON_AddNumberToObject(gamma, "gamma", config.gamma.gamma);
         cJSON_AddItemToObject(root, "gamma", gamma);
     }
     
     /* Brightness */
     cJSON *brightness = cJSON_CreateObject();
     if (brightness) {
-        cJSON_AddBoolToObject(brightness, "enabled", g_config.brightness.enabled);
-        cJSON_AddNumberToObject(brightness, "factor", g_config.brightness.factor);
+        cJSON_AddBoolToObject(brightness, "enabled", config.brightness.enabled);
+        cJSON_AddNumberToObject(brightness, "factor", config.brightness.factor);
         cJSON_AddItemToObject(root, "brightness", brightness);
     }
     
     /* Saturation */
     cJSON *saturation = cJSON_CreateObject();
     if (saturation) {
-        cJSON_AddBoolToObject(saturation, "enabled", g_config.saturation.enabled);
-        cJSON_AddNumberToObject(saturation, "factor", g_config.saturation.factor);
+        cJSON_AddBoolToObject(saturation, "enabled", config.saturation.enabled);
+        cJSON_AddNumberToObject(saturation, "factor", config.saturation.factor);
         cJSON_AddItemToObject(root, "saturation", saturation);
     }
     
@@ -788,7 +768,8 @@ static esp_err_t decode_config(const cJSON *json, ts_led_cc_config_t *out)
     if (!cJSON_IsObject(json)) return ESP_ERR_INVALID_ARG;
     
     ts_led_cc_config_t config;
-    memcpy(&config, &g_config, sizeof(config));
+    if (g_initialized) ts_led_cc_get_config(&config);
+    else config = g_config;
     
     /* Validate type */
     const cJSON *type = cJSON_GetObjectItem(json, "type");

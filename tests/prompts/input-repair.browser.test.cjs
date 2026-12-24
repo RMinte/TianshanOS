@@ -550,6 +550,26 @@ for(const language of ['zh-CN','en-US']) {
    assert.deepEqual(f.errors,[]);
   }finally{await f.context.close();}
  });
+ test(`${language}: PT18 slider apply and tab changes cancel old animation previews`,async()=>{
+  const f=await fixture(language);try {
+   const requests=await f.page.evaluate(async()=>{
+    const calls=[];
+    window.ledDevicesCache=[{name:'matrix',layout:'matrix'}];
+    ledStates.matrix=true;selectedEffects.matrix='breathing';
+    api.ledEffectStart=async(device,name,params)=>{calls.push(params.speed);return {code:0};};
+    openLedModal('matrix','effect');
+    document.getElementById('modal-effect-speed-matrix').value='82';
+    updateEffectSliderValue('matrix',82);
+    await applyEffectFromModal('matrix');
+    await new Promise(resolve=>setTimeout(resolve,250));
+    updateEffectSliderValue('matrix',82);
+    openLedModal('matrix','content');
+    await new Promise(resolve=>setTimeout(resolve,250));
+    return calls;
+   });
+   assert.deepEqual(requests,[82]);assert.deepEqual(f.errors,[]);
+  }finally{await f.context.close();}
+ });
  test(`${language}: B09 direct QR uses color; CC apply and explicit SD export report separately`,async()=>{
   const f=await fixture(language);try {
    await f.page.evaluate(()=>{
@@ -564,7 +584,15 @@ for(const language of ['zh-CN','en-US']) {
    await f.page.evaluate(()=>{
     closeLedModal();window.ccSaved={enabled:true,white_point:{r:1,g:1,b:1,enabled:true},gamma:{value:1,enabled:true},brightness:{factor:1,enabled:true},saturation:{factor:1,enabled:true}};window.ccSets=[];window.ccExports=0;window.ccSetFails=false;
     api.ledColorCorrectionGet=async()=>({code:0,data:structuredClone(ccSaved)});
-    api.ledColorCorrectionSet=async config=>{ccSets.push(structuredClone(config));if(ccSetFails)return {code:7,message:'fixture_nvs_failed'};ccSaved=structuredClone(config);return {code:0,data:{success:true}};};
+    window.ccLive=structuredClone(ccSaved);
+    api.ledColorCorrectionSet=async config=>{
+     ccSets.push(structuredClone(config));
+     if(ccSetFails)return {code:7,message:'fixture_nvs_failed'};
+     if(config.preview&&window.holdPreview){window.holdPreview=false;await new Promise(resolve=>window.finishPreview=resolve);}
+     if(!config.preview)ccSaved=structuredClone(config);
+     ccLive={...ccSaved,...config};
+     return {code:0,data:{success:true}};
+    };
     api.ledColorCorrectionExport=async()=>{++ccExports;return {code:7,message:'fixture_sd_unavailable'};};
     openLedModal('matrix','colorcorrection');
    });
@@ -577,6 +605,14 @@ for(const language of ['zh-CN','en-US']) {
    assert.equal(await f.page.locator('#toast').innerText(),await f.page.evaluate(()=>t('ledPage.ccApplySuccess')));
    await f.page.evaluate(()=>{closeLedModal();openLedModal('matrix','colorcorrection');});
    await f.page.waitForFunction(()=>document.getElementById('cc-wp-r')?.value==='130');
+   // Close while preview is pending. The saved white point must win without another NVS write.
+   await f.page.evaluate(()=>{
+    window.holdPreview=true;document.getElementById('cc-wp-r').value='70';previewColorCorrection();
+   });
+   await f.page.waitForFunction(()=>!!window.finishPreview);
+   await f.page.evaluate(()=>{closeLedModal();finishPreview();openLedModal('matrix','colorcorrection');});
+   await f.page.waitForFunction(()=>document.getElementById('cc-wp-r')?.value==='130'&&ccLive.white_point.r===1.3);
+   assert.equal(await f.page.evaluate(()=>ccSets.filter(v=>!v.preview).length),1);
    await f.page.locator('#led-modal [onclick="ccExport()"]').click();
    await f.page.waitForFunction(()=>ccExports===1);
    assert.equal(await f.page.evaluate(()=>ccSaved.white_point.r),1.3);

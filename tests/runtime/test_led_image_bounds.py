@@ -70,7 +70,7 @@ code += r'''
 static esp_err_t load_png(const uint8_t *d,size_t n,ts_led_image_t *out) {(void)d;(void)n;(void)out;return ESP_ERR_NOT_SUPPORTED;}
 static esp_err_t load_jpg(const uint8_t *d,size_t n,ts_led_image_t *out) {(void)d;(void)n;(void)out;return ESP_ERR_NOT_SUPPORTED;}
 '''
-for name in ['detect_format', 'load_bmp', 'lzw_decode', 'load_gif', 'ts_led_image_load_mem', 'ts_led_image_free', 'ts_led_image_get_info', 'ts_led_image_get_pixel']:
+for name in ['detect_format', 'load_bmp', 'lzw_decode', 'get_scaled_pixel_area', 'load_gif', 'ts_led_image_load_mem', 'ts_led_image_free', 'ts_led_image_get_info', 'ts_led_image_get_pixel']:
     body = function(name)
     if name == 'lzw_decode':
         # Coverage counters inside actual production branches, without copying
@@ -96,6 +96,14 @@ first = gif([4, 1, 4, 1, 4, 1, 4, 1, 5])
 # First frame blue; transparent red in the next frame leaves that canvas blue.
 second = b'\x21\xf9\x04\x01\x0f\x00\x00\x00' + single[19:-1]
 code += array('gif_transparent', first[:-1] + second + b'\x3b')
+large = first[:6] + struct.pack('<HH', 128, 128) + first[10:19] + first[19:-1]*32 + b'\x3b'
+code += array('gif_large', large)
+# Full blue background. Clear one blue pixel to red (method 2), temporarily paint
+# another red (method 3), then draw a blue patch that does not overlap either.
+def patch(x, y, color, disposal):
+    return (bytes([0x21,0xf9,4,disposal << 2,4,0,0,0,0x2c]) +
+            struct.pack('<HHHHB',x,y,1,1,0) + bytes([2,2,0x44 | (color << 3),1,0]))
+code += array('gif_disposal', first[:-1] + patch(0,0,1,2) + patch(1,0,0,3) + patch(0,1,1,1) + b'\x3b')
 code += array('gif_min13', gif([0], minimum=13))
 code += array('gif_bad_code', gif([4, 0, 7, 5]))
 code += array('gif_short_pixels', gif([4, 0, 5]))
@@ -161,6 +169,24 @@ int main(int argc,char **argv) {
         rgb(image->pixels[0],255,0,0);rgb(image->pixels[1],0,0,255);release(image);
         image=decode(gif_extra,sizeof(gif_extra));release(image);
         image=decode(gif_no_trailer,sizeof(gif_no_trailer));release(image);
+        image=decode(gif_large,sizeof(gif_large));
+        assert(image->width==128 && image->height==128 && image->frame_count==32);
+        release(image);
+        assert(load_gif(gif_large,sizeof(gif_large),&image,32,32)==ESP_OK);
+        assert(image->width==32 && image->height==32 && image->frame_count==32 && !image->alpha);
+        for(int f=0;f<32;f++) {
+            rgb(image->frames[f][0],191,0,63);
+            rgb(image->frames[f][1023],255,0,0);
+        }
+        release(image);
+        puts("PASS 32-frame 128x128 GIF canvas / 32x32 playback cache and area sampling");
+        image=decode(gif_disposal,sizeof(gif_disposal));
+        assert(image->frame_count==4);
+        for(int f=0;f<4;f++)for(int p=0;p<4;p++){
+            int red=(f>=2&&p==0)||(f==2&&p==1);
+            rgb(image->frames[f][p],red?255:0,0,red?0:255);
+        }
+        release(image);puts("PASS GIF disposal 2/3: previous rectangle, background and restoration");
         image=decode(gif_transparent,sizeof(gif_transparent));assert(image->frame_count==2);
         assert(image->frame_delays[0]==100&&image->frame_delays[1]==150);
         for(int f=0;f<2;f++)for(int p=0;p<4;p++)rgb(image->frames[f][p],0,0,255);

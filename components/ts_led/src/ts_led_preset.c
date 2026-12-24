@@ -5,7 +5,8 @@
 
 #include "ts_led_preset.h"
 #include "esp_attr.h"
-#include "ts_led.h"
+#include "ts_led_private.h"
+#include "ts_core.h"
 #include "ts_led_effect.h"
 #include "ts_led_image.h"
 #include "ts_led_qrcode.h"
@@ -15,9 +16,10 @@
 #include "ts_config.h"
 #include "nvs_flash.h"
 #include "nvs.h"
-#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include <string.h>
-#include <sys/stat.h>
 
 #define TAG "led_preset"
 
@@ -77,8 +79,8 @@ esp_err_t ts_led_board_init(void)
 #else
     cfg.brightness = 60;
 #endif
-    cfg.layout = TS_LED_LAYOUT_STRIP;
-    
+    cfg.layout = TS_LED_LAYOUT_RING;
+
     esp_err_t ret = ts_led_device_create(&cfg, &s_board);
     if (ret == ESP_OK) {
         TS_LOGI(TAG, "Board LED initialized: %d LEDs on GPIO %d", cfg.led_count, gpio);
@@ -200,34 +202,20 @@ static uint8_t s_current_speed[3] = {0, 0, 0};
 static uint8_t s_current_filter_speed[3] = {50, 50, 50};
 static ts_led_rgb_t s_current_color[3] = {{0, 0, 0}, {0, 0, 0}, {0, 0, 0}};
 static bool s_current_color_valid[3] = {false, false, false};
-static char s_current_image_path[3][128] EXT_RAM_BSS_ATTR = {{0}, {0}, {0}};
-static char s_current_qrcode[3][128] EXT_RAM_BSS_ATTR = {{0}, {0}, {0}};
-static char s_current_qrcode_bg[3][128] EXT_RAM_BSS_ATTR = {{0}, {0}, {0}};
+// Only the matrix accepts images and QR codes in LED presets.
+enum { MATRIX = 2 };
+static char s_current_image_path[128] EXT_RAM_BSS_ATTR;
+static char s_current_qrcode[128] EXT_RAM_BSS_ATTR;
+static char s_current_qrcode_bg[128] EXT_RAM_BSS_ATTR;
 static char s_current_text[3][64] = {{0}, {0}, {0}};
 
 /* 滤镜配置存储（每设备一个） */
 static ts_led_effect_config_t s_current_filter_config[3] = {0};
 
-/* 延迟加载图像的定时器 */
-static esp_timer_handle_t s_delayed_image_timer = NULL;
-static char s_delayed_image_path[128] = {0};
-static int s_delayed_device_idx = -1;
-static uint8_t s_delayed_brightness = 128;
-
-/**
- * @brief 根据 filter 名称和保存的参数应用后处理效果到 layer
- */
-static void apply_filter_to_layer_with_params(ts_led_layer_t layer, const char *filter, int dev_idx)
+// Older presets can have a name without a filter parameter blob.
+static ts_led_effect_config_t legacy_filter(const char *filter)
 {
-    if (!layer || !filter || !filter[0] || dev_idx < 0 || dev_idx >= 3) return;
-    
-    ts_led_effect_config_t cfg = s_current_filter_config[dev_idx];  // 使用保存的配置
-    if (cfg.type != TS_LED_EFFECT_NONE) {
-        ts_led_layer_set_effect(layer, &cfg);
-        return;
-    }
-    cfg.type = TS_LED_EFFECT_NONE;  // 先重置 type
-    
+    ts_led_effect_config_t cfg = {0};
     if (strcmp(filter, "pulse") == 0) {
         cfg.type = TS_LED_EFFECT_PULSE;
         cfg.params.pulse.frequency = 0.5f;
@@ -247,118 +235,45 @@ static void apply_filter_to_layer_with_params(ts_led_layer_t layer, const char *
         cfg.params.color_shift.speed = 90.0f;
     } else if (strcmp(filter, "scanline") == 0) {
         cfg.type = TS_LED_EFFECT_SCANLINE;
-        // 使用保存的参数，如果参数为0则使用默认值
-        if (cfg.params.scanline.speed == 0) cfg.params.scanline.speed = 50.0f;
-        if (cfg.params.scanline.width == 0) cfg.params.scanline.width = 3;
-        if (cfg.params.scanline.intensity == 0) cfg.params.scanline.intensity = 200;
+        cfg.params.scanline.speed = 50.0f;
+        cfg.params.scanline.width = 3;
+        cfg.params.scanline.intensity = 200;
     } else if (strcmp(filter, "wave") == 0) {
         cfg.type = TS_LED_EFFECT_WAVE;
-        if (cfg.params.wave.speed == 0) cfg.params.wave.speed = 50.0f;
-        if (cfg.params.wave.wavelength == 0) cfg.params.wave.wavelength = 8.0f;
-        if (cfg.params.wave.amplitude == 0) cfg.params.wave.amplitude = 128;
+        cfg.params.wave.speed = 50.0f;
+        cfg.params.wave.wavelength = 8.0f;
+        cfg.params.wave.amplitude = 128;
     } else if (strcmp(filter, "glitch") == 0) {
         cfg.type = TS_LED_EFFECT_GLITCH;
-        if (cfg.params.glitch.intensity == 0) cfg.params.glitch.intensity = 50;
-        if (cfg.params.glitch.frequency == 0) cfg.params.glitch.frequency = 10;
+        cfg.params.glitch.intensity = 50;
+        cfg.params.glitch.frequency = 10;
     } else if (strcmp(filter, "grayscale") == 0) {
         cfg.type = TS_LED_EFFECT_GRAYSCALE;
     } else if (strcmp(filter, "invert") == 0) {
         cfg.type = TS_LED_EFFECT_INVERT;
     } else if (strcmp(filter, "rainbow") == 0) {
         cfg.type = TS_LED_EFFECT_RAINBOW;
-        if (cfg.params.rainbow.speed == 0) cfg.params.rainbow.speed = 50.0f;
-        if (cfg.params.rainbow.saturation == 0) cfg.params.rainbow.saturation = 255;
+        cfg.params.rainbow.speed = 50.0f;
+        cfg.params.rainbow.saturation = 255;
     } else if (strcmp(filter, "sparkle") == 0) {
         cfg.type = TS_LED_EFFECT_SPARKLE;
-        if (cfg.params.sparkle.density == 0) cfg.params.sparkle.density = 50;
-        if (cfg.params.sparkle.decay == 0) cfg.params.sparkle.decay = 230;
+        cfg.params.sparkle.density = 50;
+        cfg.params.sparkle.decay = 230;
     } else if (strcmp(filter, "plasma") == 0) {
         cfg.type = TS_LED_EFFECT_PLASMA;
-        if (cfg.params.plasma.speed == 0) cfg.params.plasma.speed = 5.0f;
-        if (cfg.params.plasma.scale == 0) cfg.params.plasma.scale = 20;
+        cfg.params.plasma.speed = 5.0f;
+        cfg.params.plasma.scale = 20;
     } else if (strcmp(filter, "sepia") == 0) {
         cfg.type = TS_LED_EFFECT_SEPIA;
     } else if (strcmp(filter, "posterize") == 0) {
         cfg.type = TS_LED_EFFECT_POSTERIZE;
-        if (cfg.params.posterize.levels == 0) cfg.params.posterize.levels = 4;
+        cfg.params.posterize.levels = 4;
     } else if (strcmp(filter, "contrast") == 0) {
         cfg.type = TS_LED_EFFECT_CONTRAST;
-        if (cfg.params.contrast.amount == 0) cfg.params.contrast.amount = 50;
+        cfg.params.contrast.amount = 50;
     }
     
-    if (cfg.type != TS_LED_EFFECT_NONE) {
-        ts_led_layer_set_effect(layer, &cfg);
-    }
-}
-
-/* 延迟加载图像的回调 */
-static void delayed_image_load_callback(void *arg)
-{
-    (void)arg;
-    
-    if (s_delayed_device_idx < 0 || !s_delayed_image_path[0]) {
-        return;
-    }
-    
-    ts_led_device_t dev = NULL;
-    const char *device_name = NULL;
-    switch (s_delayed_device_idx) {
-        case 0: dev = s_touch; device_name = "touch"; break;
-        case 1: dev = s_board; device_name = "board"; break;
-        case 2: dev = s_matrix; device_name = "matrix"; break;
-        default: return;
-    }
-    
-    if (!dev) return;
-    
-    // 检查文件是否存在
-    struct stat st;
-    if (stat(s_delayed_image_path, &st) != 0) {
-        TS_LOGW(TAG, "Delayed load: file still not available: %s", s_delayed_image_path);
-        s_delayed_image_path[0] = '\0';
-        s_delayed_device_idx = -1;
-        return;
-    }
-    
-    // 加载图像
-    ts_led_image_t image = NULL;
-    esp_err_t ret = ts_led_image_load(s_delayed_image_path, TS_LED_IMG_FMT_AUTO, &image);
-    if (ret == ESP_OK && image) {
-        ts_led_layer_t layer = ts_led_layer_get(dev, 0);
-        if (layer) {
-            ts_led_image_options_t opts = TS_LED_IMAGE_DEFAULT_OPTIONS();
-            opts.scale = TS_LED_IMG_SCALE_FIT;
-            opts.center = TS_LED_IMG_CENTER_IMAGE;
-            
-            ts_led_image_info_t info;
-            ts_led_image_get_info(image, &info);
-            
-            if (info.frame_count > 1) {
-                ts_led_image_animate_start(layer, image, &opts);
-                TS_LOGI(TAG, "Delayed restored %s: animation=%s (%d frames)",
-                        device_name, s_delayed_image_path, info.frame_count);
-            } else {
-                ts_led_image_display(layer, image, &opts);
-                TS_LOGI(TAG, "Delayed restored %s: image=%s", device_name, s_delayed_image_path);
-            }
-            
-            ts_led_preset_set_current_image(device_name, s_delayed_image_path);
-            
-            // 应用之前保存的 filter（如果有）
-            if (s_current_filter[s_delayed_device_idx][0]) {
-                apply_filter_to_layer_with_params(layer, s_current_filter[s_delayed_device_idx], s_delayed_device_idx);
-                TS_LOGI(TAG, "Applied filter '%s' to %s", 
-                        s_current_filter[s_delayed_device_idx], device_name);
-            }
-        } else {
-            ts_led_image_free(image);
-        }
-    } else {
-        TS_LOGW(TAG, "Delayed load failed: %s", esp_err_to_name(ret));
-    }
-    
-    s_delayed_image_path[0] = '\0';
-    s_delayed_device_idx = -1;
+    return cfg;
 }
 
 /* 设备名称到索引的映射 */
@@ -367,20 +282,8 @@ static int get_device_index(const char *name)
     if (!name) return -1;
     if (strcmp(name, "touch") == 0 || strcmp(name, TS_LED_TOUCH_NAME) == 0) return 0;
     if (strcmp(name, "board") == 0 || strcmp(name, TS_LED_BOARD_NAME) == 0) return 1;
-    if (strcmp(name, "matrix") == 0 || strcmp(name, TS_LED_MATRIX_NAME) == 0) return 2;
+    if (strcmp(name, "matrix") == 0 || strcmp(name, TS_LED_MATRIX_NAME) == 0) return MATRIX;
     return -1;
-}
-
-/**
- * @brief Get short name for LED device by index
- * @note Reserved for NVS preset keys
- */
-__attribute__((unused))
-static const char *get_device_short_name(int idx)
-{
-    static const char *names[] = {"touch", "board", "matrix"};
-    if (idx >= 0 && idx < 3) return names[idx];
-    return NULL;
 }
 
 /* NVS 键名缩写（最长15字符限制）*/
@@ -408,10 +311,10 @@ void ts_led_preset_set_current_animation(const char *device_name, const char *an
     if (idx >= 0) {
         if (animation) {
             strncpy(s_current_animation[idx], animation, sizeof(s_current_animation[idx]) - 1);
-            if (animation[0]) {
-                s_current_image_path[idx][0] = '\0';
-                s_current_qrcode[idx][0] = '\0';
-                s_current_qrcode_bg[idx][0] = '\0';
+            if (idx == MATRIX && animation[0]) {
+                s_current_image_path[0] = '\0';
+                s_current_qrcode[0] = '\0';
+                s_current_qrcode_bg[0] = '\0';
             }
         } else {
             s_current_animation[idx][0] = '\0';
@@ -449,30 +352,20 @@ void ts_led_preset_set_current_filter_config(const char *device_name, const ts_l
 /* 记录当前显示的 QR 码内容 */
 void ts_led_preset_set_current_qrcode(const char *device_name, const char *text)
 {
-    int idx = get_device_index(device_name);
-    if (idx >= 0) {
-        if (text) {
-            strncpy(s_current_qrcode[idx], text, sizeof(s_current_qrcode[idx]) - 1);
-            s_current_animation[idx][0] = '\0';
-            s_current_image_path[idx][0] = '\0';
-        } else {
-            s_current_qrcode[idx][0] = '\0';
-            s_current_qrcode_bg[idx][0] = '\0';  // 清除 QR Code 时也清除背景图
-        }
+    if (get_device_index(device_name) != MATRIX) return;
+    strncpy(s_current_qrcode, text ? text : "", sizeof(s_current_qrcode) - 1);
+    if (text) {
+        s_current_animation[MATRIX][0] = '\0';
+        s_current_image_path[0] = '\0';
+    } else {
+        s_current_qrcode_bg[0] = '\0';
     }
 }
 
-/* 记录当前 QR 码的背景图 */
 void ts_led_preset_set_current_qrcode_bg(const char *device_name, const char *bg_path)
 {
-    int idx = get_device_index(device_name);
-    if (idx >= 0) {
-        if (bg_path) {
-            strncpy(s_current_qrcode_bg[idx], bg_path, sizeof(s_current_qrcode_bg[idx]) - 1);
-        } else {
-            s_current_qrcode_bg[idx][0] = '\0';
-        }
-    }
+    if (get_device_index(device_name) == MATRIX)
+        strncpy(s_current_qrcode_bg, bg_path ? bg_path : "", sizeof(s_current_qrcode_bg) - 1);
 }
 
 /* 记录当前显示的文本内容 */
@@ -516,28 +409,18 @@ void ts_led_preset_clear_current_color(const char *device_name)
 /* 记录当前图像路径 */
 void ts_led_preset_set_current_image(const char *device_name, const char *path)
 {
-    int idx = get_device_index(device_name);
-    if (idx >= 0) {
-        if (path) {
-            strncpy(s_current_image_path[idx], path, sizeof(s_current_image_path[idx]) - 1);
-            s_current_image_path[idx][sizeof(s_current_image_path[idx]) - 1] = '\0';
-            // 设置图像时清除动画记录
-            s_current_animation[idx][0] = '\0';
-            s_current_qrcode[idx][0] = '\0';
-            s_current_qrcode_bg[idx][0] = '\0';
-        } else {
-            s_current_image_path[idx][0] = '\0';
-        }
+    if (get_device_index(device_name) != MATRIX) return;
+    strncpy(s_current_image_path, path ? path : "", sizeof(s_current_image_path) - 1);
+    if (path) {
+        s_current_animation[MATRIX][0] = '\0';
+        s_current_qrcode[0] = '\0';
+        s_current_qrcode_bg[0] = '\0';
     }
 }
 
-/* 清除当前图像路径记录 */
 void ts_led_preset_clear_current_image(const char *device_name)
 {
-    int idx = get_device_index(device_name);
-    if (idx >= 0) {
-        s_current_image_path[idx][0] = '\0';
-    }
+    if (get_device_index(device_name) == MATRIX) s_current_image_path[0] = '\0';
 }
 
 esp_err_t ts_led_save_boot_config(const char *device_name)
@@ -590,7 +473,7 @@ esp_err_t ts_led_save_boot_config(const char *device_name)
     nvs_set_u8(nvs, key, ts_led_device_is_enabled(dev));
     
     // 旧 QR 配置的 clr 可能是先前动画的颜色；QR 使用独立键，内存仍复用当前颜色。
-    bool qrcode = s_current_qrcode[idx][0] != '\0';
+    bool qrcode = idx == MATRIX && s_current_qrcode[0] != '\0';
     snprintf(key, sizeof(key), "%s.%s", nvs_prefix, qrcode ? "clr" : "qrclr");
     nvs_erase_key(nvs, key);
     snprintf(key, sizeof(key), "%s.%s", nvs_prefix, qrcode ? "qrclr" : "clr");
@@ -605,24 +488,24 @@ esp_err_t ts_led_save_boot_config(const char *device_name)
     
     // 保存图像路径（如果有）
     snprintf(key, sizeof(key), "%s.img", nvs_prefix);
-    if (s_current_image_path[idx][0]) {
-        nvs_set_str(nvs, key, s_current_image_path[idx]);
+    if (idx == MATRIX && s_current_image_path[0]) {
+        nvs_set_str(nvs, key, s_current_image_path);
     } else {
         nvs_erase_key(nvs, key);  // 无图像时删除键
     }
     
     // 保存 QR Code 文本（如果有）
     snprintf(key, sizeof(key), "%s.qr", nvs_prefix);
-    if (s_current_qrcode[idx][0]) {
-        nvs_set_str(nvs, key, s_current_qrcode[idx]);
+    if (qrcode) {
+        nvs_set_str(nvs, key, s_current_qrcode);
     } else {
         nvs_erase_key(nvs, key);  // 无 QR Code 时删除键
     }
     
     // 保存 QR Code 背景图路径（如果有）
     snprintf(key, sizeof(key), "%s.qrbg", nvs_prefix);
-    if (s_current_qrcode_bg[idx][0]) {
-        nvs_set_str(nvs, key, s_current_qrcode_bg[idx]);
+    if (qrcode && s_current_qrcode_bg[0]) {
+        nvs_set_str(nvs, key, s_current_qrcode_bg);
     } else {
         nvs_erase_key(nvs, key);  // 无背景图时删除键
     }
@@ -650,31 +533,7 @@ esp_err_t ts_led_save_boot_config(const char *device_name)
         return ret;
     }
     
-    if (s_current_qrcode[idx][0]) {
-        TS_LOGI(TAG, "Saved boot config for %s: qrcode='%s', filter=%s, brightness=%d",
-                device_name, s_current_qrcode[idx],
-                s_current_filter[idx][0] ? s_current_filter[idx] : "(none)",
-                ts_led_device_get_brightness(dev));
-    } else if (s_current_image_path[idx][0]) {
-        TS_LOGI(TAG, "Saved boot config for %s: image=%s, brightness=%d",
-                device_name, s_current_image_path[idx], ts_led_device_get_brightness(dev));
-    } else if (s_current_color_valid[idx]) {
-        TS_LOGI(TAG, "Saved boot config for %s: animation=%s, filter=%s, speed=%d, brightness=%d, color=#%02X%02X%02X",
-                device_name, 
-                s_current_animation[idx][0] ? s_current_animation[idx] : "(none)",
-                s_current_filter[idx][0] ? s_current_filter[idx] : "(none)",
-                s_current_speed[idx],
-                ts_led_device_get_brightness(dev),
-                s_current_color[idx].r, s_current_color[idx].g, s_current_color[idx].b);
-    } else {
-        TS_LOGI(TAG, "Saved boot config for %s: animation=%s, filter=%s, speed=%d, brightness=%d",
-                device_name, 
-                s_current_animation[idx][0] ? s_current_animation[idx] : "(none)",
-                s_current_filter[idx][0] ? s_current_filter[idx] : "(none)",
-                s_current_speed[idx],
-                ts_led_device_get_brightness(dev));
-    }
-    
+    TS_LOGI(TAG, "Saved LED preset for %s", device_name);
     return ESP_OK;
 }
 
@@ -700,13 +559,12 @@ esp_err_t ts_led_get_current_state(const char *device_name, ts_led_boot_config_t
     // 复制当前 filter
     strncpy(state->filter, s_current_filter[idx], sizeof(state->filter) - 1);
     
-    // 复制当前图像路径
-    strncpy(state->image_path, s_current_image_path[idx], sizeof(state->image_path) - 1);
-    
-    // 复制当前 QR Code 文本和背景图
-    strncpy(state->qrcode_text, s_current_qrcode[idx], sizeof(state->qrcode_text) - 1);
-    strncpy(state->qrcode_bg, s_current_qrcode_bg[idx], sizeof(state->qrcode_bg) - 1);
-    
+    if (idx == MATRIX) {
+        memcpy(state->image_path, s_current_image_path, sizeof(state->image_path));
+        memcpy(state->qrcode_text, s_current_qrcode, sizeof(state->qrcode_text));
+        memcpy(state->qrcode_bg, s_current_qrcode_bg, sizeof(state->qrcode_bg));
+    }
+
     // 速度
     state->speed = s_current_speed[idx];
     state->filter_speed = s_current_filter_speed[idx];
@@ -744,323 +602,198 @@ esp_err_t ts_led_save_all_boot_config(void)
     return ret;
 }
 
+typedef struct {
+    char name[32];
+    uint8_t speed;
+    ts_led_effect_config_t config;
+} boot_filter_t;
+
+static esp_err_t read_boot_config(int idx, ts_led_boot_config_t *cfg, boot_filter_t *filter, bool *has_color)
+{
+    const char *prefix = get_nvs_prefix(idx);
+    char key[16];
+    nvs_handle_t nvs;
+    memset(cfg, 0, sizeof(*cfg));
+    if (nvs_open(LED_NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) return ESP_ERR_NOT_FOUND;
+
+    snprintf(key, sizeof(key), "%s.en", prefix);
+    uint8_t enabled;
+    if (nvs_get_u8(nvs, key, &enabled) != ESP_OK) {
+        nvs_close(nvs);
+        return ESP_ERR_NOT_FOUND;
+    }
+    cfg->enabled = enabled != 0;
+    cfg->brightness = 128;
+    snprintf(key, sizeof(key), "%s.br", prefix);
+    nvs_get_u8(nvs, key, &cfg->brightness);
+    snprintf(key, sizeof(key), "%s.sp", prefix);
+    nvs_get_u8(nvs, key, &cfg->speed);
+    cfg->filter_speed = 50;
+    snprintf(key, sizeof(key), "%s.fsp", prefix);
+    nvs_get_u8(nvs, key, &cfg->filter_speed);
+
+    size_t len = sizeof(cfg->animation);
+    snprintf(key, sizeof(key), "%s.ef", prefix);
+    nvs_get_str(nvs, key, cfg->animation, &len);
+    len = sizeof(cfg->filter);
+    snprintf(key, sizeof(key), "%s.flt", prefix);
+    nvs_get_str(nvs, key, cfg->filter, &len);
+    if (idx == MATRIX) {
+        len = sizeof(cfg->image_path);
+        snprintf(key, sizeof(key), "%s.img", prefix);
+        nvs_get_str(nvs, key, cfg->image_path, &len);
+        len = sizeof(cfg->qrcode_text);
+        snprintf(key, sizeof(key), "%s.qr", prefix);
+        nvs_get_str(nvs, key, cfg->qrcode_text, &len);
+        len = sizeof(cfg->qrcode_bg);
+        snprintf(key, sizeof(key), "%s.qrbg", prefix);
+        nvs_get_str(nvs, key, cfg->qrcode_bg, &len);
+    }
+    uint32_t rgb = cfg->qrcode_text[0] ? 0xffffff : 0;
+    snprintf(key, sizeof(key), "%s.%s", prefix, cfg->qrcode_text[0] ? "qrclr" : "clr");
+    *has_color = nvs_get_u32(nvs, key, &rgb) == ESP_OK;
+    cfg->color = (ts_led_rgb_t){rgb >> 16, rgb >> 8, rgb};
+
+    if (filter && cfg->filter[0]) {
+        memcpy(filter->name, cfg->filter, sizeof(filter->name));
+        filter->speed = cfg->filter_speed;
+        len = sizeof(filter->config);
+        snprintf(key, sizeof(key), "%s.fpm", prefix);
+        if (nvs_get_blob(nvs, key, &filter->config, &len) != ESP_OK ||
+            len != sizeof(filter->config) || filter->config.type == TS_LED_EFFECT_NONE)
+            filter->config = legacy_filter(cfg->filter);
+    }
+    nvs_close(nvs);
+    return ESP_OK;
+}
+
+esp_err_t ts_led_get_boot_config(const char *device_name, ts_led_boot_config_t *cfg)
+{
+    int idx = get_device_index(device_name);
+    if (idx < 0 || !cfg) return ESP_ERR_INVALID_ARG;
+    bool has_color;
+    return read_boot_config(idx, cfg, NULL, &has_color);
+}
+
+static esp_err_t restore_filter(ts_led_layer_t layer, const boot_filter_t *filter)
+{
+    esp_err_t ret = ts_led_layer_set_effect(layer, &filter->config);
+    if (ret == ESP_OK) {
+        const char *name = layer->device->name;
+        ts_led_preset_set_current_filter(name, filter->name[0] ? filter->name : NULL, filter->speed);
+        ts_led_preset_set_current_filter_config(name, &filter->config);
+    }
+    return ret;
+}
+
+typedef struct {
+    ts_led_layer_t layer;
+    uint32_t request;
+    boot_filter_t filter;
+    char path[sizeof(s_current_image_path)];
+} boot_image_t;
+
+static void delayed_image_load(void *arg);
+
+// Publish preset metadata only for the selection that won the SD read.
+static esp_err_t restore_image(boot_image_t *image, bool allow_retry)
+{
+    ts_led_layer_t layer = image->layer;
+    ts_led_device_t dev = layer->device;
+    esp_err_t ret = ts_led_image_play_reserved(layer, image->path, TS_LED_IMG_CENTER_IMAGE,
+                                               NULL, &image->request);
+    if (ret == ESP_ERR_NOT_FOUND && allow_retry) {
+        boot_image_t *job = TS_MALLOC_PSRAM(sizeof(*job));
+        if (job) {
+            *job = *image;
+            if (xTaskCreateWithCaps(delayed_image_load, "led_img_delay", 6144, job, 3, NULL,
+                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) return ESP_OK;
+            free(job);
+        }
+        ret = ESP_ERR_NO_MEM;
+    }
+
+    ts_led_lock(dev);
+    if (ret == ESP_OK && layer->source_id == image->request) {
+        ts_led_preset_set_current_image(dev->name, image->path);
+        ret = restore_filter(layer, &image->filter);
+    }
+    --layer->image_readers;
+    ts_led_unlock(dev);
+    return ret;
+}
+
+static void delayed_image_load(void *arg)
+{
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    esp_err_t ret = restore_image(arg, false);
+    if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE)
+        TS_LOGW(TAG, "Delayed image load failed: %s", esp_err_to_name(ret));
+    free(arg);
+    vTaskDeleteWithCaps(NULL);
+}
+
 esp_err_t ts_led_load_boot_config(const char *device_name)
 {
     int idx = get_device_index(device_name);
-    if (idx < 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
+    if (idx < 0) return ESP_ERR_INVALID_ARG;
     ts_led_device_t dev = get_device_by_index(idx);
-    if (!dev) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    
-    const char *nvs_prefix = get_nvs_prefix(idx);
-    char key[16];  // NVS 最大 15 字符 + null
-    
-    // 直接使用 NVS API 加载
-    nvs_handle_t nvs;
-    esp_err_t ret = nvs_open(LED_NVS_NAMESPACE, NVS_READONLY, &nvs);
-    if (ret != ESP_OK) {
-        TS_LOGD(TAG, "No boot config namespace for LED");
-        return ESP_ERR_NOT_FOUND;
-    }
-    
-    // 检查是否有保存的配置
-    snprintf(key, sizeof(key), "%s.en", nvs_prefix);
-    uint8_t enabled = 0;
-    ret = nvs_get_u8(nvs, key, &enabled);
-    if (ret != ESP_OK) {
-        nvs_close(nvs);
-        TS_LOGD(TAG, "No boot config for %s", device_name);
-        return ESP_ERR_NOT_FOUND;
-    }
-    
-    // A saved off state is valid; low-level restore never re-enables output.
-    ts_led_device_set_enabled(dev, enabled != 0);
+    if (!dev) return ESP_ERR_INVALID_STATE;
 
-    // 加载亮度
-    snprintf(key, sizeof(key), "%s.br", nvs_prefix);
-    uint8_t brightness = 128;
-    if (nvs_get_u8(nvs, key, &brightness) == ESP_OK) {
-        ts_led_device_set_brightness(dev, brightness);
-    }
-    
-    snprintf(key, sizeof(key), "%s.fsp", nvs_prefix);
-    uint8_t filter_speed = 50;
-    nvs_get_u8(nvs, key, &filter_speed);
-    s_current_filter_speed[idx] = filter_speed;
+    ts_led_boot_config_t cfg;
+    boot_filter_t filter = {0};
+    bool has_color;
+    esp_err_t ret = read_boot_config(idx, &cfg, &filter, &has_color);
+    if (ret != ESP_OK) return ret;
 
-    // 首先检查 QR Code（QR Code 优先级最高，仅限 matrix）
-    if (idx == 2) {  // matrix
-        snprintf(key, sizeof(key), "%s.qr", nvs_prefix);
-        char qrcode_text[128] = {0};
-        size_t qr_len = sizeof(qrcode_text);
-        if (nvs_get_str(nvs, key, qrcode_text, &qr_len) == ESP_OK && qrcode_text[0]) {
-            // 读取 QR Code 背景图
-            snprintf(key, sizeof(key), "%s.qrbg", nvs_prefix);
-            char qrcode_bg[128] = {0};
-            size_t qrbg_len = sizeof(qrcode_bg);
-            bool has_bg = (nvs_get_str(nvs, key, qrcode_bg, &qrbg_len) == ESP_OK && qrcode_bg[0]);
-
-            // 没有 QR 专用颜色的旧配置仍按原行为显示白色，不读取残留动画颜色。
-            snprintf(key, sizeof(key), "%s.qrclr", nvs_prefix);
-            uint32_t qr_color = 0xffffff;
-            nvs_get_u32(nvs, key, &qr_color);
-            
-            // 读取 filter
-            snprintf(key, sizeof(key), "%s.flt", nvs_prefix);
-            char filter[32] = {0};
-            size_t flt_len = sizeof(filter);
-            bool has_filter = (nvs_get_str(nvs, key, filter, &flt_len) == ESP_OK && filter[0]);
-            
-            // 读取滤镜配置（如果有）
-            if (has_filter) {
-                snprintf(key, sizeof(key), "%s.fpm", nvs_prefix);
-                size_t config_len = sizeof(ts_led_effect_config_t);
-                esp_err_t blob_ret = nvs_get_blob(nvs, key, &s_current_filter_config[idx], &config_len);
-                if (blob_ret == ESP_OK) {
-                    TS_LOGI(TAG, "Loaded filter config for %s: filter='%s', type=%d, config_len=%d",
-                            device_name, filter, s_current_filter_config[idx].type, config_len);
-                } else {
-                    TS_LOGW(TAG, "Failed to load filter config for %s: %s", device_name, esp_err_to_name(blob_ret));
-                    memset(&s_current_filter_config[idx], 0, sizeof(ts_led_effect_config_t));
-                }
-            }
-            
-            nvs_close(nvs);
-            
-            // 加载背景图（如果有）
-            ts_led_image_t bg_image = NULL;
-            if (has_bg) {
-                esp_err_t img_ret = ts_led_image_load(qrcode_bg, TS_LED_IMG_FMT_AUTO, &bg_image);
-                if (img_ret != ESP_OK) {
-                    TS_LOGW(TAG, "Failed to load QR background image: %s", qrcode_bg);
-                    // 继续，只是没有背景图
-                }
-            }
-            
-            // 生成并显示 QR Code
-            ts_led_qr_config_t qr_cfg = TS_LED_QR_DEFAULT_CONFIG();
-            qr_cfg.text = qrcode_text;
-            qr_cfg.fg_color = (ts_led_rgb_t){(qr_color >> 16) & 0xff, (qr_color >> 8) & 0xff, qr_color & 0xff};
-            qr_cfg.bg_image = bg_image;
-            qr_cfg.version_min = 1;
-            qr_cfg.version_max = 4;
-            qr_cfg.center = true;
-            
-            ts_led_qr_result_t qr_result;
-            esp_err_t qr_ret = ts_led_qrcode_show_on_device(TS_LED_MATRIX_NAME, &qr_cfg, &qr_result);
-            
-            // 释放背景图
-            if (bg_image) {
-                ts_led_image_free(bg_image);
-            }
-            
-            if (qr_ret == ESP_OK) {
-                // 记录当前 QR Code
-                ts_led_preset_set_current_qrcode(device_name, qrcode_text);
-                ts_led_preset_set_current_qrcode_bg(device_name, has_bg ? qrcode_bg : NULL);
-                ts_led_preset_set_current_color(device_name, qr_cfg.fg_color);
-                
-                // 应用 filter（如果有）
-                if (has_filter) {
-                    ts_led_layer_t layer = ts_led_layer_get(dev, 0);
-                    if (layer) {
-                        strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
-                        apply_filter_to_layer_with_params(layer, filter, idx);
-                    }
-                }
-                
-                TS_LOGI(TAG, "Restored %s: qrcode='%s', bg=%s, filter=%s, brightness=%d",
-                        device_name, qrcode_text,
-                        has_bg ? qrcode_bg : "(none)",
-                        has_filter ? filter : "(none)", (int)brightness);
-            } else {
-                TS_LOGW(TAG, "Failed to restore QR code for %s: %s", 
-                        device_name, esp_err_to_name(qr_ret));
-            }
-            return ESP_OK;
-        }
+    ts_led_device_set_enabled(dev, cfg.enabled);
+    ts_led_device_set_brightness(dev, cfg.brightness);
+    if (!cfg.qrcode_text[0] && !cfg.image_path[0] && !cfg.animation[0] && !filter.name[0]) return ESP_OK;
+    ts_led_layer_t layer = ts_led_layer_get(dev, 0);
+    if (!layer) return ESP_ERR_NO_MEM;
+    if (cfg.qrcode_text[0]) {
+        ts_led_qr_config_t qr = TS_LED_QR_DEFAULT_CONFIG();
+        qr.text = cfg.qrcode_text;
+        qr.fg_color = cfg.color;
+        qr.version_min = 1;
+        qr.version_max = 4;
+        qr.center = true;
+        if (cfg.qrcode_bg[0])
+            ts_led_image_load(cfg.qrcode_bg, TS_LED_IMG_FMT_AUTO, &qr.bg_image);
+        ts_led_qr_result_t result;
+        ret = ts_led_qrcode_show_on_device(TS_LED_MATRIX_NAME, &qr, &result);
+        if (qr.bg_image) ts_led_image_free(qr.bg_image);
+        if (ret != ESP_OK) return ret;
+        ts_led_preset_set_current_qrcode(device_name, cfg.qrcode_text);
+        ts_led_preset_set_current_qrcode_bg(device_name, cfg.qrcode_bg);
+        ts_led_preset_set_current_color(device_name, cfg.color);
+    } else if (cfg.image_path[0]) {
+        boot_image_t image = {.layer = layer, .filter = filter};
+        memcpy(image.path, cfg.image_path, sizeof(image.path));
+        ts_led_lock(dev);
+        image.request = ++layer->source_id;
+        ++layer->image_readers;
+        ts_led_unlock(dev);
+        // Only SD can mount late. The retry task's PSRAM stack cannot access internal flash.
+        bool retry_sd = false;
+#ifdef CONFIG_TS_STORAGE_SD_MOUNT_POINT
+        static const char sd_root[] = CONFIG_TS_STORAGE_SD_MOUNT_POINT "/";
+        retry_sd = strncmp(image.path, sd_root, sizeof(sd_root) - 1) == 0;
+#endif
+        return restore_image(&image, retry_sd);
+    } else if (cfg.animation[0]) {
+        const ts_led_animation_def_t *effect = ts_led_animation_get_builtin(cfg.animation);
+        if (!effect) return ESP_ERR_NOT_FOUND;
+        ts_led_animation_def_t anim = *effect;
+        anim.speed = cfg.speed;
+        if (has_color) anim.user_data = &cfg.color;
+        ret = ts_led_animation_start(layer, &anim);
+        if (ret != ESP_OK) return ret;
+        ts_led_preset_set_current_animation(device_name, cfg.animation, cfg.speed);
+        if (has_color) ts_led_preset_set_current_color(device_name, cfg.color);
+        else ts_led_preset_clear_current_color(device_name);
     }
-    
-    // 其次检查图像路径（图像优先于特效）
-    snprintf(key, sizeof(key), "%s.img", nvs_prefix);
-    char image_path[128] = {0};
-    size_t img_len = sizeof(image_path);
-    if (nvs_get_str(nvs, key, image_path, &img_len) == ESP_OK && image_path[0]) {
-        // 在关闭 NVS 之前先读取 filter
-        snprintf(key, sizeof(key), "%s.flt", nvs_prefix);
-        char filter[32] = {0};
-        size_t flt_len = sizeof(filter);
-        bool has_filter = (nvs_get_str(nvs, key, filter, &flt_len) == ESP_OK && filter[0]);
-        
-        // 读取滤镜配置（如果有）
-        if (has_filter) {
-            snprintf(key, sizeof(key), "%s.fpm", nvs_prefix);
-            size_t config_len = sizeof(ts_led_effect_config_t);
-            if (nvs_get_blob(nvs, key, &s_current_filter_config[idx], &config_len) != ESP_OK) {
-                memset(&s_current_filter_config[idx], 0, sizeof(ts_led_effect_config_t));
-            }
-        }
-        
-        nvs_close(nvs);
-        
-        // 检查文件是否存在（SD卡可能还未挂载）
-        struct stat st;
-        if (stat(image_path, &st) != 0) {
-            // 文件不存在，可能SD卡还未挂载，延迟加载
-            TS_LOGI(TAG, "Image file not ready, scheduling delayed load: %s", image_path);
-            
-            // 保存延迟加载信息（包括 filter）
-            strncpy(s_delayed_image_path, image_path, sizeof(s_delayed_image_path) - 1);
-            s_delayed_device_idx = idx;
-            s_delayed_brightness = brightness;
-            if (has_filter) {
-                strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
-            }
-            
-            // 创建一次性定时器，1秒后尝试加载
-            if (s_delayed_image_timer == NULL) {
-                esp_timer_create_args_t timer_args = {
-                    .callback = delayed_image_load_callback,
-                    .arg = NULL,
-                    .dispatch_method = ESP_TIMER_TASK,
-                    .name = "led_img_delay"
-                };
-                esp_timer_create(&timer_args, &s_delayed_image_timer);
-            }
-            esp_timer_start_once(s_delayed_image_timer, 1000000);  // 1秒后
-            
-            return ESP_OK;
-        }
-        
-        // 加载并显示图像
-        ts_led_image_t image = NULL;
-        esp_err_t img_ret = ts_led_image_load(image_path, TS_LED_IMG_FMT_AUTO, &image);
-        if (img_ret == ESP_OK && image) {
-            ts_led_layer_t layer = ts_led_layer_get(dev, 0);
-            if (layer) {
-                ts_led_image_options_t opts = TS_LED_IMAGE_DEFAULT_OPTIONS();
-                opts.scale = TS_LED_IMG_SCALE_FIT;
-                opts.center = TS_LED_IMG_CENTER_IMAGE;
-                
-                ts_led_image_info_t info;
-                ts_led_image_get_info(image, &info);
-                
-                if (info.frame_count > 1) {
-                    ts_led_image_animate_start(layer, image, &opts);
-                    TS_LOGI(TAG, "Restored %s: animation=%s (%d frames), brightness=%d",
-                            device_name, image_path, info.frame_count, (int)brightness);
-                } else {
-                    ts_led_image_display(layer, image, &opts);
-                    TS_LOGI(TAG, "Restored %s: image=%s, brightness=%d",
-                            device_name, image_path, (int)brightness);
-                }
-                
-                // 记录当前图像路径
-                ts_led_preset_set_current_image(device_name, image_path);
-                
-                // 应用 filter（如果有）
-                if (has_filter) {
-                    strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
-                    apply_filter_to_layer_with_params(layer, filter, idx);
-                    TS_LOGI(TAG, "Applied filter '%s' to %s", filter, device_name);
-                }
-            } else {
-                ts_led_image_free(image);
-                TS_LOGW(TAG, "Failed to get layer for %s", device_name);
-            }
-        } else {
-            TS_LOGW(TAG, "Failed to load image '%s' for %s: %s", 
-                    image_path, device_name, esp_err_to_name(img_ret));
-        }
-        return ESP_OK;
-    }
-    
-    // 加载动画
-    snprintf(key, sizeof(key), "%s.ef", nvs_prefix);
-    char animation[32] = {0};
-    size_t len = sizeof(animation);
-    if (nvs_get_str(nvs, key, animation, &len) == ESP_OK && animation[0]) {
-        // 获取速度
-        snprintf(key, sizeof(key), "%s.sp", nvs_prefix);
-        uint8_t speed = 0;
-        nvs_get_u8(nvs, key, &speed);
-        
-        // 获取颜色（如果有）
-        snprintf(key, sizeof(key), "%s.clr", nvs_prefix);
-        uint32_t color_val = 0;
-        bool has_color = (nvs_get_u32(nvs, key, &color_val) == ESP_OK);
-        s_current_color_valid[idx] = has_color;
-        if (has_color) {
-            s_current_color[idx].r = (color_val >> 16) & 0xFF;
-            s_current_color[idx].g = (color_val >> 8) & 0xFF;
-            s_current_color[idx].b = color_val & 0xFF;
-            s_current_color_valid[idx] = true;
-        }
-        
-        // 加载后处理效果（filter）
-        snprintf(key, sizeof(key), "%s.flt", nvs_prefix);
-        char filter[32] = {0};
-        size_t flt_len = sizeof(filter);
-        bool has_filter = (nvs_get_str(nvs, key, filter, &flt_len) == ESP_OK && filter[0]);
-        
-        // 读取滤镜配置（如果有）
-        if (has_filter) {
-            snprintf(key, sizeof(key), "%s.fpm", nvs_prefix);
-            size_t config_len = sizeof(ts_led_effect_config_t);
-            if (nvs_get_blob(nvs, key, &s_current_filter_config[idx], &config_len) != ESP_OK) {
-                memset(&s_current_filter_config[idx], 0, sizeof(ts_led_effect_config_t));
-            }
-        }
-        
-        nvs_close(nvs);
-        
-        // 启动动画
-        const ts_led_animation_def_t *eff = ts_led_animation_get_builtin(animation);
-        if (eff) {
-            ts_led_layer_t layer = ts_led_layer_get(dev, 0);
-            if (layer) {
-                ts_led_animation_def_t modified = *eff;
-                if (speed > 0 && speed <= 100) {
-                    // 速度映射：1->200ms, 100->5ms
-                    modified.frame_interval_ms = 200 - (speed - 1) * 195 / 99;
-                }
-                // 如果有保存的颜色，传递给动画
-                if (has_color) {
-                    modified.user_data = &s_current_color[idx];
-                }
-                ts_led_animation_start(layer, &modified);
-                
-                // 记录当前动画
-                ts_led_preset_set_current_animation(device_name, animation, speed);
-                
-                // 应用后处理效果（如果有）
-                if (has_filter) {
-                    strncpy(s_current_filter[idx], filter, sizeof(s_current_filter[idx]) - 1);
-                    apply_filter_to_layer_with_params(layer, filter, idx);
-                    TS_LOGI(TAG, "Restored %s: animation=%s, filter=%s, speed=%d, brightness=%d",
-                            device_name, animation, filter, (int)speed, (int)brightness);
-                } else if (has_color) {
-                    TS_LOGI(TAG, "Restored %s: animation=%s, speed=%d, brightness=%d, color=#%02X%02X%02X",
-                            device_name, animation, (int)speed, (int)brightness,
-                            s_current_color[idx].r, s_current_color[idx].g, s_current_color[idx].b);
-                } else {
-                    TS_LOGI(TAG, "Restored %s: animation=%s, speed=%d, brightness=%d",
-                            device_name, animation, (int)speed, (int)brightness);
-                }
-            }
-        } else {
-            TS_LOGW(TAG, "Animation '%s' not found for %s", animation, device_name);
-        }
-    } else {
-        nvs_close(nvs);
-        TS_LOGI(TAG, "Restored %s: brightness=%d (no animation)", device_name, (int)brightness);
-    }
-    
-    return ESP_OK;
+    return restore_filter(layer, &filter);
 }
 
 esp_err_t ts_led_load_all_boot_config(void)
@@ -1116,62 +849,5 @@ esp_err_t ts_led_clear_boot_config(const char *device_name)
         ts_led_clear_boot_config("matrix");
     }
     
-    return ESP_OK;
-}
-
-esp_err_t ts_led_get_boot_config(const char *device_name, ts_led_boot_config_t *config)
-{
-    if (!config) return ESP_ERR_INVALID_ARG;
-    
-    int idx = get_device_index(device_name);
-    if (idx < 0) return ESP_ERR_INVALID_ARG;
-    
-    const char *nvs_prefix = get_nvs_prefix(idx);
-    char key[16];  // NVS 最大 15 字符 + null
-    
-    memset(config, 0, sizeof(*config));
-    
-    nvs_handle_t nvs;
-    esp_err_t ret = nvs_open(LED_NVS_NAMESPACE, NVS_READONLY, &nvs);
-    if (ret != ESP_OK) {
-        config->enabled = false;
-        return ESP_ERR_NOT_FOUND;
-    }
-    
-    // 检查是否启用
-    snprintf(key, sizeof(key), "%s.en", nvs_prefix);
-    uint8_t enabled = 0;
-    ret = nvs_get_u8(nvs, key, &enabled);
-    config->enabled = (ret == ESP_OK && enabled);
-    
-    if (ret != ESP_OK) {
-        nvs_close(nvs);
-        return ESP_ERR_NOT_FOUND;
-    }
-    
-    // 加载动画
-    snprintf(key, sizeof(key), "%s.ef", nvs_prefix);
-    size_t len = sizeof(config->animation);
-    nvs_get_str(nvs, key, config->animation, &len);
-    
-    // 加载后处理效果
-    snprintf(key, sizeof(key), "%s.flt", nvs_prefix);
-    len = sizeof(config->filter);
-    nvs_get_str(nvs, key, config->filter, &len);
-    
-    // 加载图像路径
-    snprintf(key, sizeof(key), "%s.img", nvs_prefix);
-    len = sizeof(config->image_path);
-    nvs_get_str(nvs, key, config->image_path, &len);
-    
-    // 加载速度
-    snprintf(key, sizeof(key), "%s.sp", nvs_prefix);
-    nvs_get_u8(nvs, key, &config->speed);
-    
-    // 加载亮度
-    snprintf(key, sizeof(key), "%s.br", nvs_prefix);
-    nvs_get_u8(nvs, key, &config->brightness);
-    
-    nvs_close(nvs);
     return ESP_OK;
 }

@@ -100,9 +100,12 @@ for name in ['power_service_init', 'power_service_start', 'power_service_stop']:
     code += body('main/ts_services.c', name)
 code += r'''
 /* Retained LED rendering and the actual public initializer/accessor. */
+#define CONFIG_TS_LED_TASK_PRIORITY 5
 static struct {bool initialized,render_running;SemaphoreHandle_t mutex;int devices[8];TaskHandle_t render_task;} s_led;
 static atomic_int render_ticks;
 static int ts_led_cc_init(void) {return ESP_OK;}
+static void color_changed(void) {}
+static void ts_led_cc_register_change_callback(void (*fn)(void)) {assert(fn==color_changed);}
 static void render_task(void *arg) {(void)arg;while(s_led.render_running){++render_ticks;vTaskDelay(1);}vTaskDelete(NULL);}
 #define CONFIG_TS_LED_MAX_DEVICES 8
 '''
