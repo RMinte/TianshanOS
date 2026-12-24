@@ -58,9 +58,12 @@ bool ts_ssh_service_complete_operation(const char *id,uint32_t operation,esp_err
 static void callback(const ts_auto_action_t *action,const ts_action_result_t *result,void *context){(void)action;(void)result;(void)context;assert(false);}
 static struct {int running,accepting;unsigned pending,direct_pending;ts_action_stats_t stats;void*executor_task;void*action_queue;void*stats_mutex;} context={.running=1,.accepting=1,.executor_task=(void*)1,.action_queue=(void*)1,.stats_mutex=(void*)2},*s_ctx=&context;
 typedef struct {atomic_uint refs;SemaphoreHandle_t semaphore;ts_action_result_t result;} action_completion_t;
+/* This fixture keeps a running worker. Cold starts are tested with pthreads. */
+static esp_err_t ensure_executor_locked(void){assert(s_ctx->executor_task);return ESP_OK;}
 '''+'\n'.join(function(n) for n in ['completion_release','action_admit','action_finished','direct_service_finished','entry_finished','ts_action_manager_quiesce','ts_action_manager_resume','prepare_action_entry','action_manager_execute','ts_action_manager_execute','action_queue','ts_action_queue','ts_action_submit_prepared','ts_action_cancel_all'])+r'''
 #define EXT_RAM_BSS_ATTR
-#define vTaskDeleteWithCaps(task) assert(!(task))
+#define vTaskDelete(task) assert(!(task))
+'''+re.search(r'^#define ACTION_IDLE_POLLS.*$',source,re.M).group(0)+r'''
 static esp_err_t execute_entry(const ts_action_queue_entry_t *e,ts_action_result_t *r){
     assert(e->action.delay_ms==callbacks && e->action.runtime_binding==(void*)3);
     assert(!r->status && !r->reason && !r->exit_code && !r->output[0] && !r->timestamp);
@@ -88,8 +91,8 @@ int main(void){
  queued.result_ptr->status=TS_ACTION_STATUS_SUCCESS;strcpy(queued.result_ptr->output,"late completion");completion_release(queued.completion);action_finished();has_queue=false;assert(!sem_live&&!s_ctx->pending);assert(ts_action_manager_resume()==ESP_OK);
  mode=1;assert(ts_action_manager_execute(&a,&result)==ESP_OK&&sem_live==1);completion_release(queued.completion);action_finished();has_queue=false;assert(!sem_live&&!s_ctx->pending);assert(ts_action_manager_resume()==ESP_OK);
  mode=2;assert(ts_action_manager_execute(&a,&result)==ESP_ERR_NO_MEM&&!sem_live&&!s_ctx->pending);
- assert(action_admit()&&s_ctx->pending==2);
- assert(ts_action_manager_quiesce()==ESP_ERR_TIMEOUT&&!action_admit());
+ assert(action_admit()==ESP_OK&&s_ctx->pending==2);
+ assert(ts_action_manager_quiesce()==ESP_ERR_TIMEOUT&&action_admit()==ESP_ERR_INVALID_STATE);
  action_finished();assert(ts_action_manager_resume()!=ESP_OK);action_finished();
  assert(ts_action_manager_quiesce()==ESP_OK&&ts_action_manager_resume()==ESP_OK);
  mode=0;assert(ts_action_manager_execute(&a,&result)==ESP_ERR_TIMEOUT&&sem_live==1&&has_queue);

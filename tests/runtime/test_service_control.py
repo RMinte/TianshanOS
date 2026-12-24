@@ -30,6 +30,8 @@ static bool locked;
 typedef void *QueueHandle_t;
 '''+typedef('action_manager_ctx_t')+'\n'+typedef('action_binding_t')+'\n'+typedef('action_ssh_output_t')+r'''
 static action_manager_ctx_t context,*s_ctx=&context;
+static bool worker_oom;
+static esp_err_t ensure_executor_locked(void){return worker_oom?ESP_ERR_NO_MEM:ESP_OK;}
 static ts_action_queue_entry_t queued;static bool has_queue,fail_send;
 static int xQueueSend(void *queue,const void *entry,unsigned timeout){(void)queue;assert(!timeout);if(fail_send||has_queue)return 0;queued=*(const ts_action_queue_entry_t*)entry;has_queue=true;return 1;}
 static esp_err_t action_manager_execute(const ts_auto_action_t *,ts_action_result_t *,bool,bool);
@@ -173,6 +175,8 @@ int main(void)
     command.nohup=false;rejected_control(TS_SERVICE_START,command.id,"background_command_required");command.nohup=true;
     current_host.keyid[0]=0;rejected_control(TS_SERVICE_START,command.id,"service_key_required");strcpy(current_host.keyid,"original-key");
     s_ctx->direct_closed=true;rejected_control(TS_SERVICE_START,command.id,"service_controls_unavailable");s_ctx->direct_closed=false;
+    worker_oom=true;rejected_control(TS_SERVICE_START,command.id,"out_of_memory");worker_oom=false;
+    assert(!s_ctx->direct_pending && !launches && !stored_size[0]);
     rejected_control(TS_SERVICE_VERIFY,"ffffffffffffffffffffffff","service_record_not_found");
     char run_id[32],reply_id[32];
     fail_wrap_caps=fail_wrap_default=true;

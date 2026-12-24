@@ -54,9 +54,8 @@
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
-#include "freertos/idf_additions.h"  /* For xTaskCreateWithCaps */
 #include "cJSON.h"
-#include "esp_heap_caps.h"           /* For MALLOC_CAP_INTERNAL */
+#include "esp_heap_caps.h"
 
 #include <string.h>
 #include <stdlib.h>
@@ -79,6 +78,7 @@ static const char *TAG = "ts_action_mgr";
 
 /** Action executor task priority */
 #define ACTION_TASK_PRIORITY        5
+#define ACTION_IDLE_POLLS           10   /* consecutive one-second receive timeouts */
 #define SERVICE_QUEUE_TIMEOUT_MS    30000
 
 /*===========================================================================*/
@@ -88,7 +88,7 @@ static const char *TAG = "ts_action_mgr";
 typedef struct {
     /* Action queue */
     QueueHandle_t action_queue;
-    TaskHandle_t executor_task;
+    TaskHandle_t executor_task; /* stats_mutex; NULL while idle or after shutdown */
     atomic_bool running;
     atomic_bool accepting;
     bool direct_closed;
@@ -287,6 +287,21 @@ static esp_err_t execute_action_internal(const ts_auto_action_t *action,
 /*                          Initialization                                    */
 /*===========================================================================*/
 
+/* Called under stats_mutex. On IDF the normal xTaskCreate stack is internal
+ * (pvPortMallocStack -> pvPortMalloc). Its self-delete needs no auxiliary
+ * cleanup task. Do not accept an item until the worker exists. */
+static esp_err_t ensure_executor_locked(void)
+{
+    if (s_ctx->executor_task) return ESP_OK;
+    TaskHandle_t task = NULL;
+    if (xTaskCreate(action_executor_task, "action_exec", ACTION_TASK_STACK_SIZE,
+                    NULL, ACTION_TASK_PRIORITY, &task) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+    s_ctx->executor_task = task;
+    return ESP_OK;
+}
+
 esp_err_t ts_action_manager_init(void)
 {
     if (s_ctx != NULL) {
@@ -322,26 +337,18 @@ esp_err_t ts_action_manager_init(void)
         goto cleanup;
     }
     
-    /* Start executor task
-     * CRITICAL: Must use DRAM stack (not PSRAM) because this task performs
-     * NVS/Flash operations. SPI Flash operations disable cache, and accessing
-     * PSRAM (external SPI RAM) with cache disabled causes a crash.
-     * Use xTaskCreateWithCaps to explicitly allocate stack in DRAM.
-     */
+    /* Keep the boot-time allocation check and warm startup actions. */
+    xSemaphoreTake(s_ctx->stats_mutex, portMAX_DELAY);
     s_ctx->running = true;
     s_ctx->accepting = true;
-    BaseType_t ret = xTaskCreateWithCaps(action_executor_task,
-                                          "action_exec",
-                                          ACTION_TASK_STACK_SIZE,
-                                          NULL,
-                                          ACTION_TASK_PRIORITY,
-                                          &s_ctx->executor_task,
-                                          MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (ret != pdPASS) {
+    esp_err_t ret = ensure_executor_locked();
+    xSemaphoreGive(s_ctx->stats_mutex);
+    if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to create executor task");
         goto cleanup;
     }
-    
+
+    ESP_LOGI(TAG, "Action executor task started (DRAM stack)");
     s_ctx->initialized = true;
     ESP_LOGI(TAG, "Action manager initialized");
     return ESP_OK;
@@ -365,11 +372,12 @@ esp_err_t ts_action_manager_deinit(void)
     /* Admission stays closed until every producer/executor has released ownership. */
     xSemaphoreTake(s_ctx->stats_mutex, portMAX_DELAY);
     s_ctx->direct_closed = true;
-    bool direct_idle = s_ctx->direct_pending == 0;
-    xSemaphoreGive(s_ctx->stats_mutex);
-    if (ts_action_manager_quiesce() != ESP_OK || !direct_idle) return ESP_ERR_TIMEOUT;
+    s_ctx->accepting = false;
+    if (s_ctx->pending || s_ctx->direct_pending) {
+        xSemaphoreGive(s_ctx->stats_mutex);
+        return ESP_ERR_TIMEOUT;
+    }
     s_ctx->running = false;
-    xSemaphoreTake(s_ctx->stats_mutex, portMAX_DELAY);
     bool exiting = s_ctx->executor_task != NULL;
     xSemaphoreGive(s_ctx->stats_mutex);
     if (exiting) {
@@ -422,25 +430,31 @@ esp_err_t ts_action_get_ssh_host(const char *host_id,ts_action_ssh_host_t *out)
  * the action executes in the executor task context, which has a DRAM stack
  * and can safely perform NVS/Flash operations.
  */
-static bool action_admit(void) {
+static esp_err_t action_admit(void) {
     xSemaphoreTake(s_ctx->stats_mutex, portMAX_DELAY);
-    bool accept = s_ctx->running && s_ctx->accepting;
-    if (accept) s_ctx->pending += 2; /* caller + queue/executor ownership */
+    esp_err_t ret = s_ctx->running && s_ctx->accepting ? ensure_executor_locked() : ESP_ERR_INVALID_STATE;
+    if (ret == ESP_OK) s_ctx->pending += 2; /* caller + queue/executor ownership */
     xSemaphoreGive(s_ctx->stats_mutex);
-    return accept;
+    return ret;
 }
 static void action_finished(void) {
     xSemaphoreTake(s_ctx->stats_mutex, portMAX_DELAY);
     --s_ctx->pending;
     xSemaphoreGive(s_ctx->stats_mutex);
 }
-static bool direct_service_admit(const char **reason) {
-    if (!s_ctx) {*reason="service_controls_unavailable";return false;}
+static esp_err_t direct_service_admit(const char **reason) {
+    if (!s_ctx) {*reason="service_controls_unavailable";return ESP_ERR_INVALID_STATE;}
     xSemaphoreTake(s_ctx->stats_mutex,portMAX_DELAY);
-    bool accept=s_ctx->running&&!s_ctx->direct_closed&&!s_ctx->direct_pending;
-    if(accept)s_ctx->direct_pending=2;
-    else *reason=s_ctx->direct_pending?"service_control_busy":"service_controls_unavailable";
-    xSemaphoreGive(s_ctx->stats_mutex);return accept;
+    esp_err_t ret = ESP_ERR_INVALID_STATE;
+    if (s_ctx->running && !s_ctx->direct_closed && !s_ctx->direct_pending) {
+        ret = ensure_executor_locked();
+        if (ret == ESP_OK) s_ctx->direct_pending = 2;
+        else *reason = "out_of_memory";
+    } else {
+        *reason = s_ctx->direct_pending ? "service_control_busy" : "service_controls_unavailable";
+    }
+    xSemaphoreGive(s_ctx->stats_mutex);
+    return ret;
 }
 static void direct_service_finished(void) {
     xSemaphoreTake(s_ctx->stats_mutex, portMAX_DELAY);
@@ -488,9 +502,10 @@ static esp_err_t prepare_action_entry(const ts_auto_action_t *action,
 
 static esp_err_t action_manager_execute(const ts_auto_action_t *action,
                                         ts_action_result_t *result, bool delay_handled, bool service_check) {
-    if (!s_ctx || !action || !s_ctx->running || !s_ctx->executor_task)
+    if (!s_ctx || !action)
         return ESP_ERR_INVALID_STATE;
-    if (!action_admit()) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = action_admit();
+    if (ret != ESP_OK) return ret;
     action_completion_t *c = heap_caps_calloc(1, sizeof(*c), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!c) { action_finished(); action_finished(); return ESP_ERR_NO_MEM; }
     c->semaphore = xSemaphoreCreateBinary();
@@ -501,7 +516,7 @@ static esp_err_t action_manager_execute(const ts_auto_action_t *action,
     }
     atomic_init(&c->refs, 2);
     ts_action_queue_entry_t entry = {0};
-    esp_err_t ret = prepare_action_entry(action, &entry, delay_handled);
+    ret = prepare_action_entry(action, &entry, delay_handled);
     if (ret != ESP_OK) {
         completion_release(c);
         completion_release(c);
@@ -579,9 +594,10 @@ static esp_err_t action_queue(const ts_auto_action_t *action,
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (!action_admit()) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = action_admit();
+    if (ret != ESP_OK) return ret;
     ts_action_queue_entry_t entry = {0};
-    esp_err_t ret = prepare_action_entry(action, &entry, delay_handled);
+    ret = prepare_action_entry(action, &entry, delay_handled);
     if (ret != ESP_OK) { action_finished(); action_finished(); return ret; }
     entry.callback = callback;
     entry.user_data = user_data;
@@ -1444,12 +1460,13 @@ esp_err_t ts_action_service_control(const char *id,ts_service_operation_t kind,
     *operation_id=0;run_id[0]=0;*reason=NULL;
     uint32_t owner;
     if (!service_control_allowed(id,kind,&owner)) {*reason="no_permission";return ESP_ERR_NOT_ALLOWED;}
-    if(!direct_service_admit(reason))return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = direct_service_admit(reason);
+    if (ret != ESP_OK) return ret;
     ts_action_queue_entry_t *entry=heap_caps_calloc(1,sizeof(*entry),MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
     if(!entry){*reason="out_of_memory";direct_service_finished();direct_service_finished();return ESP_ERR_NO_MEM;}
     entry->service_kind=kind;entry->enqueue_time=esp_timer_get_time()/1000;
     entry->action.type=TS_AUTO_ACT_SSH_CMD_REF;
-    ts_ssh_binding_lock();esp_err_t ret;
+    ts_ssh_binding_lock();
     if(kind==TS_SERVICE_START){
         strcpy(entry->action.ssh_ref.cmd_id,id);ret=snapshot_command(&entry->action,true,reason);
         action_binding_t *binding=entry->action.runtime_binding;
@@ -2155,7 +2172,7 @@ static esp_err_t execute_entry(const ts_action_queue_entry_t *entry,ts_action_re
 
 static void action_executor_task(void *arg)
 {
-    ESP_LOGI(TAG, "Action executor task started (DRAM stack)");
+    unsigned idle_polls = 0;
     
     /* One consumer per static queue. Producers and cancellation use their
      * own entries. Do not reuse this slot until the callback has returned
@@ -2165,6 +2182,7 @@ static void action_executor_task(void *arg)
     
     while (s_ctx->running) {
         if (xQueueReceive(s_ctx->action_queue, &entry, pdMS_TO_TICKS(1000)) == pdTRUE) {
+            idle_polls = 0;
             if (!s_ctx->running) {
                 ts_action_snapshot_release(&entry.action);
                 if (entry.result_ptr)
@@ -2206,16 +2224,26 @@ static void action_executor_task(void *arg)
                 xSemaphoreGive(entry.done_sem);
             completion_release(entry.completion);
             entry_finished(&entry, execution_error);
+        } else if (++idle_polls == ACTION_IDLE_POLLS) {
+            /* A producer can be between admission and xQueueSend. Both
+             * pending counts include that interval and any waiting caller.
+             * Retire atomically with respect to both admission paths. */
+            xSemaphoreTake(s_ctx->stats_mutex, portMAX_DELAY);
+            if (!s_ctx->pending && !s_ctx->direct_pending) goto retire_locked;
+            xSemaphoreGive(s_ctx->stats_mutex);
+            idle_polls = 0;
         }
     }
-    
-    memset(&entry, 0, sizeof(entry));
-    memset(&local_result, 0, sizeof(local_result));
+
     ESP_LOGI(TAG, "Action executor task exiting");
     xSemaphoreTake(s_ctx->stats_mutex, portMAX_DELAY);
+retire_locked:
+    memset(&entry, 0, sizeof(entry));
+    memset(&local_result, 0, sizeof(local_result));
     s_ctx->executor_task = NULL;
     xSemaphoreGive(s_ctx->stats_mutex);
-    vTaskDeleteWithCaps(NULL);
+    /* A replacement worker can already be using the queue and scratch. */
+    vTaskDelete(NULL);
 }
 
 /*===========================================================================*/
