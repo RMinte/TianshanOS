@@ -50,7 +50,14 @@ static void close_exec(ts_ws_operation_t *op) {
 static void identity_and_delivery(void)
 {
     setup();sent_hook=count_private;
+    assert(ts_ws_subscribe(peer(1),SERVICE_TOPIC,NULL)==ESP_ERR_NOT_ALLOWED);
+    send_message(1,"{\"type\":\"auth\",\"token\":\"admin-token\"}");
+    assert(ts_ws_subscribe(peer(1),SERVICE_TOPIC,NULL)==ESP_OK);
+    ts_ssh_service_changed();run_batch();assert(queued);
     admin_level=TS_PERM_NONE;
+    pump();assert(!strstr(payloads[1],SERVICE_TOPIC));
+    finish_all();
+    setup();sent_hook=count_private;
     send_message(1,"{\"type\":\"auth\",\"token\":\"admin-token\"}");
     assert(strstr(payloads[1],"auth_error")&&!ts_ws_peer_authorized(peer(1),TS_PERM_READ));
     /* Even a trusted producer binding a still-valid enrollment session cannot

@@ -620,6 +620,9 @@ class SubscriptionManager {
     handleMessage(msg) {
         // 处理订阅确认
         if (msg.type === 'subscribed' || msg.type === 'unsubscribed') {
+            // Close the snapshot/subscription gap after a reconnect.
+            if (msg.type === 'subscribed' && msg.success && msg.topic === 'automation.services.changed')
+                this.subscriptions.get(msg.topic)?.forEach(callback => callback(msg));
             const status = msg.success ? 'OK' : 'Fail';
             console.log(`[SubscriptionMgr] ${msg.type}: ${msg.topic} ${status}`);
             if (!msg.success && msg.error) {
@@ -1795,6 +1798,7 @@ async function loadSystemPage() {
             if (document.getElementById('quick-actions-grid')) void refreshServiceStates();
         };
         manager.subscribe('security.lock',onLock);
+        watchDashboardServices(manager, router.navigation);
         router.navigation?.onDispose(()=>manager.unsubscribe('security.lock',onLock));
     }
 
@@ -7728,6 +7732,34 @@ async function showServiceRuns(filter = null) {
     router.navigation?.onDispose(() => modal.remove());
     await refreshServiceStates();if(modal.isConnected)startServiceStatusRefresh();
 }
+// Generation tickets restart on boot. Only compare across snapshots taken on
+// the same open socket, never across a disconnect or a device restart.
+let serviceSnapshotSocket = null;
+function olderServiceRun(run) {
+    const previous = serviceRuns.get(run.run_id);
+    return previous && serviceSnapshotSocket && serviceSnapshotSocket === ws?.ws &&
+        serviceSnapshotSocket.readyState === WebSocket.OPEN &&
+        (run.generation < previous.generation ||
+         (run.generation === previous.generation && run.confirmed_ms < previous.confirmed_ms));
+}
+
+function watchDashboardServices(manager, navigation) {
+    const topic = 'automation.services.changed';
+    const invalidate = () => {
+        if (document.hidden || !api.isLoggedIn() || !document.querySelector('#quick-actions-grid [data-service-commands]')) return;
+        if (serviceStatusRead?.current()) serviceStatusRead.dirty = true;
+        else void refreshServiceStates();
+    };
+    manager.subscribe(topic, invalidate);
+    document.addEventListener('visibilitychange', invalidate);
+    window.addEventListener('pageshow', invalidate);
+    navigation?.onDispose(() => {
+        manager.unsubscribe(topic, invalidate);
+        document.removeEventListener('visibilitychange', invalidate);
+        window.removeEventListener('pageshow', invalidate);
+    });
+}
+
 function startServiceStatusRefresh() {
     if (serviceStatusRefreshInterval) return;
     serviceStatusRefreshInterval = setInterval(() => {
@@ -7739,12 +7771,15 @@ function stopServiceStatusRefresh() {clearInterval(serviceStatusRefreshInterval)
 function refreshServiceStates() {
     if (document.hidden) return Promise.resolve();
     if (serviceStatusRead?.current()) return serviceStatusRead.promise;
-    const read = {current: capturePageValidity()}, versions = new Map(serviceStateVersions);
+    const read = {current: capturePageValidity(), socket: ws?.ws}, versions = new Map(serviceStateVersions);
     serviceStatusRead = read;
     read.promise = (async () => {
         try {
             const result = requireApiSuccess(await api.call('automation.services.list',{}, 'GET'),'automation.services.list');
             if (!read.current() || serviceStatusRead !== read) return;
+            // An invalidation can overtake an older HTTP snapshot. Discard it
+            // and share one follow-up read among all waiting callers.
+            if (read.dirty) return;
             if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
             if (document.querySelector('.page-commands')) {
                 updateAutomationLock();
@@ -7757,16 +7792,22 @@ function refreshServiceStates() {
             }
             const records = new Map();
             for (const run of result.data.items || []) {
-                if (versions.get(run.run_id) !== serviceStateVersions.get(run.run_id)) {
+                if (olderServiceRun(run) || versions.get(run.run_id) !== serviceStateVersions.get(run.run_id)) {
                     const existing = serviceRuns.get(run.run_id); if (existing) records.set(run.run_id,existing);
                 } else {records.set(run.run_id,run);renderServiceOperation(run.run_id,run);}
             }
+            serviceSnapshotSocket = read.socket;
             serviceRuns = records;renderServiceRuns();renderServiceLamps();return true;
         } catch (error) {
-            if (!read.current() || serviceStatusRead !== read) return;
+            if (!read.current() || serviceStatusRead !== read || read.dirty) return;
             const body = document.getElementById('service-runs-body');
             if (body) {body._rows=null;body.innerHTML = failureNote({op:'service.runs',error,endpoint:'automation.services.list',write:false});}
-        } finally {if (serviceStatusRead === read) serviceStatusRead = null;}
+        } finally {
+            if (serviceStatusRead === read) {
+                serviceStatusRead = null;
+                if (read.dirty && read.current()) return refreshServiceStates();
+            }
+        }
     })();return read.promise;
 }
 async function waitServiceOperation(runId, operationId, isCurrent) {
@@ -7776,8 +7817,10 @@ async function waitServiceOperation(runId, operationId, isCurrent) {
         if (!isCurrent()) return null;
         const data = result.data;
         if (data.run_id !== runId || data.operation_id !== operationId) throw pageFailure('service_operation_changed');
-        if (serviceRuns.has(runId)) serviceRuns.set(runId,{...serviceRuns.get(runId),...data});
-        renderServiceOperation(runId,data);renderServiceRuns();
+        if (!olderServiceRun(data)) {
+            if (serviceRuns.has(runId)) serviceRuns.set(runId,{...serviceRuns.get(runId),...data});
+            renderServiceOperation(runId,data);renderServiceRuns();
+        }
         if (data.operation_phase === 'succeeded') return data;
         if (['expired','failed','unconfirmed'].includes(data.operation_phase))
             throw new ApiOperationError({code:4,error:data.operation_reason || 'service_outcome_unknown'},'automation.services.status',{uncertain:data.operation_phase==='unconfirmed'});

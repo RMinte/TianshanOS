@@ -456,3 +456,42 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard and command list sh
   assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,0);
  });
 });
+
+test('dashboard collapses overlapping invalidations, ignores payloads and reconciles on resume',async()=>{
+ const d=serviceFixture(),respond=dashboardFixture(d);
+ const run=d.state.runs.get(NEW);
+ Object.assign(run,{current:true,state:'checking',generation:5});
+ await kit.withPage('en-US',respond,async({page})=>{
+  await page.evaluate(async()=>{
+   api.token="fixture";api.username=api.level="admin";
+   await loadSystemPage();await refreshQuickActions();await refreshServiceStates();
+   stopServiceStatusRefresh();
+   const original=api.call.bind(api);
+   window.reads=0;
+   api.call=async(...args)=>{
+    if(args[0]!=='automation.services.list')return original(...args);
+    const first=++reads===1, result=await original(...args);
+    if(first)await new Promise(resolve=>window.releaseRead=resolve);
+    return result;
+   };
+   window.notify=(type='data',success=true)=>handleEvent({type,success,topic:'automation.services.changed',data:{state:'failed'}});
+   notify();
+  });
+  await page.waitForFunction(()=>!!window.releaseRead,null,{timeout:3000});
+  const lamp=page.locator('#quick-action-model-rule [data-service-commands]').first();
+  assert.equal(await lamp.getAttribute('data-state'),'checking');
+  run.state='ready';
+  await page.evaluate(async()=>{notify();notify();releaseRead();await serviceStatusRead.promise;});
+  assert.equal(await page.evaluate(()=>reads),2);
+  assert.equal(await lamp.getAttribute('data-state'),'ready');
+  run.state='timeout';
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});notify();notify('subscribed',false);});
+  assert.equal(await page.evaluate(()=>reads),2);
+  await page.evaluate(async()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));await serviceStatusRead.promise;});
+  assert.equal(await lamp.getAttribute('data-state'),'timeout');
+  run.state='stopped';
+  await page.evaluate(async()=>{notify('subscribed');await serviceStatusRead.promise;});
+  assert.equal(await lamp.getAttribute('data-state'),'stopped');
+  assert.equal(d.state.controls.length,0);
+ });
+});

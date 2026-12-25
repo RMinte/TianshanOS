@@ -21,13 +21,15 @@
 #define WORKER_STACK 8192
 #define STOP_TIMEOUT_MS 6000
 #define TAG "ws_subs"
+#define SERVICE_TOPIC "automation.services.changed"
+static bool s_service_dirty;
 static const struct { const char *name; uint32_t interval; int metric; } topics[] = {
     {"system.dashboard",1000,-1}, {"system.info",5000,2},
     {"system.memory",5000,1}, {"system.cpu",1000,0},
     {"network.status",5000,3}, {"power.status",5000,4},
     {"fan.status",5000,5}, {"service.list",5000,6},
     {"device.status",2000,-2}, {"ota.progress",1000,-2},
-    {"security.lock",0,-2}
+    {"security.lock",0,-2}, {SERVICE_TOPIC,0,-2}
 };
 #define TOPIC_COUNT (sizeof(topics)/sizeof(topics[0]))
 static const char *metrics[] = {"system.cpu","system.memory","system.info",
@@ -224,9 +226,40 @@ static void collect_batch(target_t *targets, unsigned n, ts_ws_reservation_t *re
     }
     for(unsigned i=0;i<7;i++) cJSON_Delete(data[i]);
 }
+/* Called after releasing the SSH service mutex. Coalesce writes without
+ * allocating, serializing or waiting for HTTPD on the observer task. */
+void ts_ssh_service_changed(void)
+{
+    portENTER_CRITICAL(&s_lock);
+    if (s_state == RUNNING && !s_service_dirty) {
+        s_service_dirty = true;
+        wake_locked();
+    }
+    portEXIT_CRITICAL(&s_lock);
+}
+
+static void flush_service_change(void)
+{
+    bool wanted = false;
+    int id = topic_id(SERVICE_TOPIC);
+    portENTER_CRITICAL(&s_lock);
+    if (s_service_dirty && s_state == RUNNING) {
+        s_service_dirty = false;
+        for (unsigned i = 0; i < MAX_SUBSCRIPTIONS; ++i)
+            if (s_subs[i].active && s_subs[i].topic == (unsigned)id) wanted = true;
+    }
+    portEXIT_CRITICAL(&s_lock);
+    if (wanted) {
+        cJSON *data = cJSON_CreateObject();
+        if (data) ts_ws_broadcast_to_topic(SERVICE_TOPIC, data);
+        cJSON_Delete(data);
+    }
+}
+
 /* Called by the single worker; one bounded pass, no network wait under lock. */
 static void run_batch(void)
 {
+    flush_service_change();
     ts_ws_op_poll();
     ts_ws_transport_flush();
     target_t targets[MAX_SUBSCRIPTIONS];
@@ -386,6 +419,7 @@ esp_err_t ts_ws_subscriptions_init(void)
 {
     portENTER_CRITICAL(&s_lock);
     if(s_state!=OFF) {esp_err_t ret=s_state==RUNNING?ESP_OK:ESP_ERR_INVALID_STATE;portEXIT_CRITICAL(&s_lock);return ret;}
+    s_service_dirty=false;
     s_state=STARTING;
     portEXIT_CRITICAL(&s_lock);
     const ts_event_base_t bases[]={TS_EVENT_BASE_SYSTEM,TS_EVENT_BASE_DEVICE_MON,TS_EVENT_BASE_OTA};
@@ -495,6 +529,7 @@ done:
 esp_err_t ts_ws_subscribe(ts_ws_peer_t peer,const char *topic,cJSON *params)
 {
     int id=topic_id(topic);if(id<0)return ESP_ERR_NOT_FOUND;
+    if (!strcmp(topic,SERVICE_TOPIC) && !ts_ws_peer_authorized(peer,TS_PERM_READ)) return ESP_ERR_NOT_ALLOWED;
     uint32_t interval=topics[id].interval;
     cJSON *p=params?cJSON_GetObjectItemCaseSensitive(params,"interval"):NULL;
     if(p) {
@@ -563,6 +598,7 @@ void ts_ws_broadcast_to_topic(const char *topic,cJSON *data)
     portEXIT_CRITICAL(&s_lock);
     if(e) {
         ts_ws_message_t *m=ts_ws_message_json(topic,data,esp_timer_get_time()/1000000);
+        if (m && !strcmp(topic,SERVICE_TOPIC)) ts_ws_message_require(m,TS_PERM_READ);
         portENTER_CRITICAL(&s_lock);
         if(m) {e->message=m;e->ready=true;s_stats.serialized[id]++;wake_locked();}
         else {memset(e,0,sizeof(*e));s_stats.event_dropped++;}
