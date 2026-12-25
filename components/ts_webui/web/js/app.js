@@ -7986,11 +7986,13 @@ async function triggerQuickAction(ruleId) {
             return;
         }
 
-        const result = await api.call('automation.rules.trigger', {id:ruleId,active_version:configurationVersion('quick-rules')}, 'POST');
+        const service = !!card.querySelector('[data-service-commands]');
+        const result = await api.call('automation.rules.trigger',
+            {id:ruleId,active_version:configurationVersion('quick-rules')}, 'POST', {background:service});
         
         if (!card.isConnected || document.getElementById(card.id) !== card) return;
         if (result.code === 0) {
-            showToast((typeof t === 'function' ? t('toast.operationExecuted') : '操作已执行'), 'success');
+            showToast(service ? t('toast.startAccepted') : t('toast.operationExecuted'), 'success');
             _quickActionLastTriggeredId = ruleId;
             _quickActionTriggerCooldownUntil = Date.now() + 5000;  // 5 秒内勿触发其他规则，避免后端串行导致第二个未执行
             card.classList.add('is-running');

@@ -1296,6 +1296,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         widgetDeleted: '已删除 {name}',
         widgetBound: '已绑定 {widget} → {var}',
         // 快捷操作 / 数据
+        startAccepted: '启动请求已受理，请查看卡片状态。',
         operationExecuted: '操作已执行',
         cardNotFound: '无法找到操作卡片',
         // 时间同步
