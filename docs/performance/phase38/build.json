@@ -1,0 +1,36 @@
+{
+  "A": {
+    "revision": "c33ef7af4c096e882c4c546efb898fb39322b8bc",
+    "version": "0.8.0+s57308b89",
+    "sha256": {
+      "sdkconfig": "0fa46ea9e009613c5e62f10941fbceefcc15c47fcefb8392cfdbb888329076eb",
+      "TianShanOS.bin": "fd82ce01681dd2c2d97b0d379dcb2295481ddb1d3b85a6e037067186659cba1f",
+      "www.bin": "77267d96be323b7bf860bbc43f0b29ecc6e112f08bbf663b751683273c335dd1",
+      "partition-table.bin": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "app.js": "2398fbbad30745e934a88df48effbd2982e01520eaafefa4d0f52758441c07ef",
+      "api.js": "55ebd42a54103dd659bcd88538a0c8cd5dc63106054911553f071d8e582f5f19"
+    },
+    "clean": {
+      "version": "0.8.0+s370879e9",
+      "app_sha256": "ae17eb039f968a09ba541c8e4a1c5393f1e5dbca7f6681251fbd3e68e81f95ee",
+      "www_same": true
+    }
+  },
+  "B": {
+    "revision": "5d95d7b685aeb4e13a199ec6eb43180be4ad84b9",
+    "version": "0.8.0+sc31d236b",
+    "sha256": {
+      "sdkconfig": "0fa46ea9e009613c5e62f10941fbceefcc15c47fcefb8392cfdbb888329076eb",
+      "TianShanOS.bin": "d436f44f2db245b9095156826977f9d3b90f6118aff40015b9b2d7ca24fd0697",
+      "www.bin": "b05d66ca05b2014249a629ae7e7d0e609e28e42d9103b892ce8725ce3d1eef47",
+      "partition-table.bin": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "app.js": "e072d847bbb0ca46051fc5bcad9a555031c63db6485900d60bc290ad88e82e83",
+      "api.js": "55ebd42a54103dd659bcd88538a0c8cd5dc63106054911553f071d8e582f5f19"
+    },
+    "clean": {
+      "version": "0.8.0+sac929f63",
+      "app_sha256": "0f032e571b00a68f82a6ff9521c5a6fc012170dfe97c7e2580c3aa8c74075cb5",
+      "www_same": true
+    }
+  }
+}
