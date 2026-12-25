@@ -1,0 +1,214 @@
+{
+  "E": {
+    "version": "0.8.0+29203c2",
+    "idf": "v5.5.7",
+    "compiler": "xtensa-esp-elf-gcc (crosstool-NG esp-14.4.0_20261030) 14.4.0",
+    "sections": {
+      "iram0.vectors": 1028,
+      "iram0.text": 81659,
+      "dram0.data": 19536,
+      "dram0.bss": 16800,
+      "ext_ram.bss": 100328,
+      "dram_data_bss": 36336,
+      "iram_text_vectors": 82687
+    },
+    "config": {
+      "ESP_HTTPS_OTA_ALLOW_HTTP": true,
+      "FATFS_FS_LOCK": 0,
+      "FATFS_MAX_LFN": 255,
+      "FATFS_VOLUME_COUNT": 4,
+      "HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT": true,
+      "IDF_INIT_VERSION": "5.5.7",
+      "SPI_FLASH_ROM_IMPL": false,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_MS": 15000,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TARGET": 90,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TJ": 900,
+      "TS_DRIVERS_FAN_OVERLAY_MIN_TARGET": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW": 0,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_DOWN_DECIPP_S": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_UP_DECIPP_S": 120
+    },
+    "files": {
+      "TianShanOS.bin": {
+        "size": 2285984,
+        "sha256": "a66ed5463fe6cdde578800f1aba2a0739f850e957ac4109f1edafcfd098a85e3"
+      },
+      "www.bin": {
+        "size": 3145728,
+        "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+      },
+      "bootloader/bootloader.bin": {
+        "size": 22000,
+        "sha256": "eb412c710dfdece1e8bd4685e7bd2252519fddaff5f1c388f088fbd1f0ff9079"
+      },
+      "partition_table/partition-table.bin": {
+        "size": 3072,
+        "sha256": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4"
+      },
+      "ota_data_initial.bin": {
+        "size": 8192,
+        "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+      }
+    },
+    "config_sha256": "6728383ceb963a1cf6e7dc30ca96f8e4f1ab65b2deec736ab1c86a7da845a0f9"
+  },
+  "base": {
+    "version": "0.8.0+s67248810",
+    "idf": "v5.5.7",
+    "compiler": "xtensa-esp-elf-gcc (crosstool-NG esp-14.4.0_20261030) 14.4.0",
+    "sections": {
+      "iram0.vectors": 1028,
+      "iram0.text": 81659,
+      "dram0.data": 19536,
+      "dram0.bss": 17064,
+      "ext_ram.bss": 100328,
+      "dram_data_bss": 36600,
+      "iram_text_vectors": 82687
+    },
+    "config": {
+      "ESP_HTTPS_OTA_ALLOW_HTTP": true,
+      "FATFS_FS_LOCK": 0,
+      "FATFS_MAX_LFN": 255,
+      "FATFS_VOLUME_COUNT": 4,
+      "HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT": true,
+      "IDF_INIT_VERSION": "5.5.7",
+      "SPI_FLASH_ROM_IMPL": false,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_MS": 15000,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TARGET": 90,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TJ": 900,
+      "TS_DRIVERS_FAN_OVERLAY_MIN_TARGET": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW": 0,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_DOWN_DECIPP_S": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_UP_DECIPP_S": 120
+    },
+    "files": {
+      "TianShanOS.bin": {
+        "size": 2286704,
+        "sha256": "095a5b09279d7c174c74782eaa952a4970495c96e89800fed816adbe64bf0f06"
+      },
+      "www.bin": {
+        "size": 3145728,
+        "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+      },
+      "bootloader/bootloader.bin": {
+        "size": 22000,
+        "sha256": "a67c0fb0be56539dd13da5a82c3885129a84cf8a5a783937eed0084c51970d5c"
+      },
+      "partition_table/partition-table.bin": {
+        "size": 3072,
+        "sha256": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4"
+      },
+      "ota_data_initial.bin": {
+        "size": 8192,
+        "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+      }
+    },
+    "config_sha256": "6728383ceb963a1cf6e7dc30ca96f8e4f1ab65b2deec736ab1c86a7da845a0f9"
+  },
+  "reuse": {
+    "version": "0.8.0+sb10104e0",
+    "idf": "v5.5.7",
+    "compiler": "xtensa-esp-elf-gcc (crosstool-NG esp-14.4.0_20261030) 14.4.0",
+    "sections": {
+      "iram0.vectors": 1028,
+      "iram0.text": 81659,
+      "dram0.data": 19536,
+      "dram0.bss": 17064,
+      "ext_ram.bss": 100328,
+      "dram_data_bss": 36600,
+      "iram_text_vectors": 82687
+    },
+    "config": {
+      "ESP_HTTPS_OTA_ALLOW_HTTP": true,
+      "FATFS_FS_LOCK": 0,
+      "FATFS_MAX_LFN": 255,
+      "FATFS_VOLUME_COUNT": 4,
+      "HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT": true,
+      "IDF_INIT_VERSION": "5.5.7",
+      "SPI_FLASH_ROM_IMPL": false,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_MS": 15000,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TARGET": 90,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TJ": 900,
+      "TS_DRIVERS_FAN_OVERLAY_MIN_TARGET": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW": 0,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_DOWN_DECIPP_S": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_UP_DECIPP_S": 120
+    },
+    "files": {
+      "TianShanOS.bin": {
+        "size": 2287200,
+        "sha256": "c7e2485b7c9ca15723df6e03aa609f627562d5d2936d95dc300dfac83f699dae"
+      },
+      "www.bin": {
+        "size": 3145728,
+        "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+      },
+      "bootloader/bootloader.bin": {
+        "size": 22000,
+        "sha256": "793b7d06d0bc248b03c5500a2604a25fdc43de743c6c08524566c23409151d62"
+      },
+      "partition_table/partition-table.bin": {
+        "size": 3072,
+        "sha256": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4"
+      },
+      "ota_data_initial.bin": {
+        "size": 8192,
+        "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+      }
+    },
+    "config_sha256": "6728383ceb963a1cf6e7dc30ca96f8e4f1ab65b2deec736ab1c86a7da845a0f9"
+  },
+  "clean": {
+    "version": "0.8.0+sf8690a6c",
+    "idf": "v5.5.7",
+    "compiler": "xtensa-esp-elf-gcc (crosstool-NG esp-14.4.0_20261030) 14.4.0",
+    "sections": {
+      "iram0.vectors": 1028,
+      "iram0.text": 81659,
+      "dram0.data": 19536,
+      "dram0.bss": 16800,
+      "ext_ram.bss": 100328,
+      "dram_data_bss": 36336,
+      "iram_text_vectors": 82687
+    },
+    "config": {
+      "ESP_HTTPS_OTA_ALLOW_HTTP": true,
+      "FATFS_FS_LOCK": 0,
+      "FATFS_MAX_LFN": 255,
+      "FATFS_VOLUME_COUNT": 4,
+      "HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT": true,
+      "IDF_INIT_VERSION": "5.5.7",
+      "SPI_FLASH_ROM_IMPL": false,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_MS": 15000,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TARGET": 90,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TJ": 900,
+      "TS_DRIVERS_FAN_OVERLAY_MIN_TARGET": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW": 0,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_DOWN_DECIPP_S": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_UP_DECIPP_S": 120
+    },
+    "files": {
+      "TianShanOS.bin": {
+        "size": 2286176,
+        "sha256": "2d23114c4b6b25a271c294d75ed817749b40175a388ea4c2418b756b785854e9"
+      },
+      "www.bin": {
+        "size": 3145728,
+        "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+      },
+      "bootloader/bootloader.bin": {
+        "size": 22000,
+        "sha256": "b5958549decf19b0831cf2b4fb78ae3b3c8a1ffa39c52ed9662e6b7faef99452"
+      },
+      "partition_table/partition-table.bin": {
+        "size": 3072,
+        "sha256": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4"
+      },
+      "ota_data_initial.bin": {
+        "size": 8192,
+        "sha256": "7d2c7ac4888bfd75cd5f56e8d61f69595121183afc81556c876732fd3782c62f"
+      }
+    },
+    "config_sha256": "6728383ceb963a1cf6e7dc30ca96f8e4f1ab65b2deec736ab1c86a7da845a0f9"
+  }
+}
