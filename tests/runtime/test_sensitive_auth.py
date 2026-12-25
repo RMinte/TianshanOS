@@ -7,7 +7,7 @@ import tempfile
 
 source = Path('components/ts_webui/src/ts_webui_api.c').read_text()
 # Consumers of this shared protocol fixture inherit its actual URL dependencies.
-url_idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+url_idf = Path(os.environ['IDF_PATH'])
 url_native_includes = [Path('components/ts_http_fetch/include').resolve(), url_idf/'components/http_parser']
 url_native_sources = [Path('components/ts_http_fetch/src/ts_http_url.c').resolve(), url_idf/'components/http_parser/http_parser.c']
 
@@ -702,7 +702,7 @@ int main(void) {
 }
 '''
 
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+idf = Path(os.environ['IDF_PATH'])
 cjson = idf / 'components/json/cJSON'
 with tempfile.TemporaryDirectory(prefix='ts-sensitive-auth-') as directory:
     build = Path(directory)

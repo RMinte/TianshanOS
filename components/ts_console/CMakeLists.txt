@@ -34,6 +34,7 @@ set(TS_CONSOLE_SRCS
 
 idf_component_register(
     SRCS ${TS_CONSOLE_SRCS}
+    LDFRAGMENTS "console_data.lf"
     INCLUDE_DIRS "include" "linenoise"
     PRIV_INCLUDE_DIRS "commands"
     REQUIRES ts_core ts_led ts_storage ts_drivers ts_net ts_security ts_api ts_ota ts_automation console vfs spi_flash esp_wifi esp_netif esp_app_format

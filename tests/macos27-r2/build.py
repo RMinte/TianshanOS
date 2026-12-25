@@ -13,8 +13,6 @@ import argparse, gzip, hashlib, json, os, re, shutil, subprocess, sys, tempfile,
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(REPO, 'output', 'macos27-r2')
-IDF_PY = '/Users/massif/.espressif/python_env/idf5.5_py3.12_env/bin/python'
-SPIFFSGEN = '/Users/massif/esp/v5.5.2/esp-idf/components/spiffs/spiffsgen.py'
 PAGE = 256
 IMG_SIZE = 0x300000
 
@@ -108,7 +106,8 @@ def main():
     res['integrity']['css_parity'] = css_parity(os.path.join(src, 'css', 'style.css'), os.path.join(built, 'css', 'style.css'))
     if not a.no_spiffs:
         img = os.path.join(bdir, 'www.bin')
-        r = subprocess.run([IDF_PY, SPIFFSGEN, hex(IMG_SIZE), built, img, '--page-size=256', '--obj-name-len=32',
+        generator = os.path.join(os.environ['IDF_PATH'], 'components/spiffs/spiffsgen.py')
+        r = subprocess.run([sys.executable, generator, hex(IMG_SIZE), built, img, '--page-size=256', '--obj-name-len=32',
                             '--meta-len=4', '--use-magic', '--use-magic-len'], capture_output=True, text=True)
         if r.returncode != 0:
             print(r.stdout, r.stderr)

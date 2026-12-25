@@ -4,7 +4,7 @@ Only transport, driver storage and RTOS scheduling are simulated.
 from host_paths import build_dir
 from pathlib import Path
 import os,re,subprocess
-root=Path.cwd();sdk=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))/'components/json/cJSON'
+root=Path.cwd();sdk=Path(os.environ['IDF_PATH'])/'components/json/cJSON'
 source=Path('components/ts_automation/src/ts_action_manager.c').read_text()
 def fn(name,src=source):
  m=re.search(r'^(?:static )?(?:esp_err_t|void|bool|int|uint32_t|uint64_t|ts_ssh_origin_t|cJSON \*)\s*'+name+r'\([^;]+?\)\s*\{',src,re.M);assert m,name
@@ -30,6 +30,8 @@ static bool locked;
 typedef void *QueueHandle_t;
 '''+typedef('action_manager_ctx_t')+'\n'+typedef('action_binding_t')+'\n'+typedef('action_ssh_output_t')+r'''
 static action_manager_ctx_t context,*s_ctx=&context;
+static bool worker_oom;
+static esp_err_t ensure_executor_locked(void){return worker_oom?ESP_ERR_NO_MEM:ESP_OK;}
 static ts_action_queue_entry_t queued;static bool has_queue,fail_send;
 static int xQueueSend(void *queue,const void *entry,unsigned timeout){(void)queue;assert(!timeout);if(fail_send||has_queue)return 0;queued=*(const ts_action_queue_entry_t*)entry;has_queue=true;return 1;}
 static esp_err_t action_manager_execute(const ts_auto_action_t *,ts_action_result_t *,bool,bool);
@@ -93,11 +95,28 @@ code+=fn('ts_rule_service_owner',engine)+'\n'
 for suffix,typ in [('led','led'),('gpio','gpio'),('log','log'),('set_var','set_var'),('device','device')]:
  code+=f'\nesp_err_t ts_action_exec_{suffix}(const ts_auto_action_{typ}_t *value,ts_action_result_t *result){{(void)value;(void)result;return ESP_ERR_NOT_SUPPORTED;}}\n'
 code+=re.search(r'^static const char \*const cli_outputs[^;]+;',source,re.M).group(0)+'\n'
+code+=r'''
+/* Count only command expansion/wrapping in the production bound executor.
+ * The two allocators can fail separately. The real service store stays live. */
+static unsigned wrap_requests, wrap_fallbacks;
+static bool fail_wrap_caps, fail_wrap_default;
+static void *command_alloc(size_t n,bool caps) {
+    if(n==TS_SSH_CMD_COMMAND_MAX*5+1024) {
+        if(caps) { ++wrap_requests; if(fail_wrap_caps)return NULL; }
+        else { ++wrap_fallbacks; if(fail_wrap_default)return NULL; }
+    }
+    return malloc(n);
+}
+'''
 for name in ['same_host','action_variable','ts_action_snapshot_current','action_result_begin','action_result_end',
              'ts_action_snapshot_release','snapshot_command','ts_action_get_ssh_host','action_finished','direct_service_admit',
              'direct_service_finished','entry_finished','ts_action_manager_check_start','ssh_origin','prepare_run','service_control_allowed','ts_action_service_control','ts_action_expand_variables',
              'exec_ssh_bound','automatic_start_expired','action_ssh_output','exec_ssh_advanced','exec_ssh_ref_bound','execute_bound_ref','execute_action_internal','execute_service_control','execute_entry']:
- code+='\n'+fn(name)
+ if name=='exec_ssh_ref_bound':
+    code+='\n#define heap_caps_malloc(n,c) command_alloc(n,true)\n#define malloc(n) command_alloc(n,false)\n'
+    code+=fn(name)+'\n#undef malloc\n#undef heap_caps_malloc\n'
+ else:
+    code+='\n'+fn(name)
 api=Path('components/ts_api/src/ts_api_ssh.c').read_text();core=Path('components/ts_api/src/ts_api.c').read_text();automation=Path('components/ts_api/src/ts_api_automation.c').read_text()
 for name,src in [('ts_api_result_ok',core),('ts_api_result_error',core),('ts_api_service_control',api),('api_ssh_service_start',api),
                  ('service_status_json',automation),('api_service_list',automation),('service_request',automation),
@@ -156,9 +175,18 @@ int main(void)
     command.nohup=false;rejected_control(TS_SERVICE_START,command.id,"background_command_required");command.nohup=true;
     current_host.keyid[0]=0;rejected_control(TS_SERVICE_START,command.id,"service_key_required");strcpy(current_host.keyid,"original-key");
     s_ctx->direct_closed=true;rejected_control(TS_SERVICE_START,command.id,"service_controls_unavailable");s_ctx->direct_closed=false;
+    worker_oom=true;rejected_control(TS_SERVICE_START,command.id,"out_of_memory");worker_oom=false;
+    assert(!s_ctx->direct_pending && !launches && !stored_size[0]);
     rejected_control(TS_SERVICE_VERIFY,"ffffffffffffffffffffffff","service_record_not_found");
-    char run_id[32],reply_id[32];missing_key=true;
+    char run_id[32],reply_id[32];
+    fail_wrap_caps=fail_wrap_default=true;
+    submit(TS_SERVICE_START,command.id,run_id);drain();
+    assert(wrap_requests==1 && wrap_fallbacks==1 && !connections && !launches && !has_queue);
+    assert(!s_ctx->direct_pending && !strcmp(cached(run_id).state,"stopped"));
+    fail_wrap_default=false;missing_key=true;
     uint32_t operation=submit(TS_SERVICE_START,command.id,run_id);drain();
+    assert(wrap_requests==2 && wrap_fallbacks==2);
+    fail_wrap_caps=false;
     assert(!connections&&!launches&&!stored_size[0]&&!strcmp(cached(run_id).state,"stopped"));
     assert(!strcmp(cached(run_id).operation_reason,"ssh_key_unavailable"));missing_key=false;
     operation=submit(TS_SERVICE_START,command.id,run_id);
@@ -302,6 +330,8 @@ int main(void)
     /* Ordinary rule commands use the saved options, preserving output, exit
      * status and identity while background and option-free paths stay intact. */
     command.nohup=false;command.service_mode=false;
+    unsigned previous_wraps=wrap_requests;
+    fail_wrap_caps=fail_wrap_default=true;
     strcpy(command.expect_pattern,"READY");strcpy(command.fail_pattern,"ERROR");
     strcpy(command.extract_pattern,"value=(.*)");
     stream_parts[0]="REA";stream_parts[1]="DY value=42\n";stream_parts[2]=NULL;stream_exit=7;stream_result=ESP_OK;
@@ -382,6 +412,8 @@ int main(void)
     unsigned streams_before=stream_calls;assert(snapshot_command(&action,true,NULL)==ESP_OK);result=(ts_action_result_t){0};
     assert(execute_bound_ref(&action,&result)==ESP_OK&&stream_calls==streams_before&&result.status==TS_ACTION_STATUS_SUCCESS);
     ts_action_snapshot_release(&action);
+    assert(wrap_requests==previous_wraps && wrap_fallbacks==2);
+    puts("PASS background wrapper OOM, fallback, retry and zero ordinary wrapper allocations");
     puts("PASS ordinary rule SSH: saved match/extract/stop options, real exit code, timeout, expansion, replaced variables and option-free path");
     puts("PASS service API/executor: queued plan and persistence before launch, stale start cancellation, responsive cached reads, admitted-I/O cleanup, deleted-definition controls, frozen target, expiry, queue rejection and unknown remote state");
 }

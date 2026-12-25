@@ -13,7 +13,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source-ref', help='Replay a local Git revision without changing the worktree')
 parser.add_argument('--only', choices=['categories', 'modules', 'pins'], help='Run one registry regression')
 args = parser.parse_args()
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+idf = Path(os.environ['IDF_PATH'])
 cjson = idf / 'components/json/cJSON'
 
 

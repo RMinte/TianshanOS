@@ -4,7 +4,7 @@ from pathlib import Path
 import json, os, subprocess, sys, tempfile
 root=Path(__file__).resolve().parents[2]
 os.chdir(root)
-idf=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))
+idf=Path(os.environ['IDF_PATH'])
 source=Path('components/ts_automation/src/ts_rule_engine.c').read_text()
 def function(signature):
     start=source.index(signature)

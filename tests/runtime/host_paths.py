@@ -17,13 +17,11 @@ def build_dir(suite):
 
 def sdk_library_dir(idf):
     """Build the actual SDK crypto libraries once in this run's private root."""
-    import shutil
     import subprocess
     native = build_dir("sdk-mbedtls")
     if not all((native / "library" / name).exists() for name in ("libmbedcrypto.a", "libmbedx509.a")):
-        cmake = shutil.which("cmake") or "/Users/massif/.espressif/tools/cmake/3.30.2/CMake.app/Contents/bin/cmake"
         env = {**os.environ, "DEVELOPER_DIR": "/Library/Developer/CommandLineTools"}
-        subprocess.run([cmake, "-S", str(idf / "components/mbedtls/mbedtls"), "-B", str(native),
+        subprocess.run(["cmake", "-S", str(idf / "components/mbedtls/mbedtls"), "-B", str(native),
                         "-DENABLE_PROGRAMS=OFF", "-DENABLE_TESTING=OFF"], check=True, env=env)
-        subprocess.run([cmake, "--build", str(native), "--target", "mbedcrypto", "mbedx509", "-j", "4"], check=True, env=env)
+        subprocess.run(["cmake", "--build", str(native), "--target", "mbedcrypto", "mbedx509", "-j", "4"], check=True, env=env)
     return native

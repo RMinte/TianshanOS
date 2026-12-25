@@ -1,0 +1,263 @@
+{
+  "deltas": {
+    "D_to_E": {
+      "estimated_reaped_B": 27808,
+      "internal_free_B": 28068,
+      "internal_largest_block_B": 12288,
+      "internal_total_B": 11088.0,
+      "psram_free_B": -13760,
+      "task_count": -1
+    },
+    "D_to_F": {
+      "estimated_reaped_B": 37088,
+      "internal_free_B": 37032,
+      "internal_largest_block_B": 20480,
+      "internal_total_B": 20368.0,
+      "psram_free_B": 86708,
+      "task_count": -1
+    },
+    "E_to_F": {
+      "estimated_reaped_B": 9280,
+      "internal_free_B": 8964,
+      "internal_largest_block_B": 8192,
+      "internal_total_B": 9280.0,
+      "psram_free_B": 100468,
+      "task_count": 0
+    }
+  },
+  "profiles": {
+    "D": {
+      "assets": 32,
+      "core_pct": [
+        16,
+        5.933
+      ],
+      "cpu_pct": 10.967,
+      "expected_sha": "3e7e108ddd56d09c3d7a93f150105a7194f5b88224955574911ff8f055197b5e",
+      "first_wired_s": 8.499,
+      "http_ms": {
+        "max": 33.819,
+        "min": 15.113,
+        "n": 18,
+        "p50": 16.649,
+        "p95": 33.819,
+        "p99": 33.819
+      },
+      "matrix": 111,
+      "ram": {
+        "internal_free_B": 221343,
+        "internal_free_range_B": [
+          221343,
+          221343
+        ],
+        "internal_largest_block_B": 159744,
+        "internal_total_B": 359247.0,
+        "psram_free_B": 7100244,
+        "psram_largest_block_B": 6946816,
+        "task_count": 21
+      },
+      "slot_sha256": "026899605565d0d9c6c9eef57c0e165a35be871ed7426395b34d8c39af861e96",
+      "uptime_ms": 25788,
+      "version": "0.8.0+e19817f",
+      "windows": {
+        "cpu": [
+          10.0,
+          18.0,
+          17.5,
+          7.5,
+          10.5,
+          11.0,
+          5.0,
+          14.0,
+          6.5,
+          11.0,
+          9.0,
+          12.0,
+          16.5,
+          7.5,
+          8.5
+        ],
+        "internal": 221343.0,
+        "mean": 10.967,
+        "memory_ms_max": 65.048,
+        "p50": 10.5,
+        "peak": 18.0,
+        "psram": 7100244.0
+      },
+      "ws_info_events": 4,
+      "ws_ms": {
+        "max": 5.704,
+        "mean": 4.565,
+        "min": 3.943,
+        "n": 24,
+        "p50": 4.391,
+        "p95": 5.546,
+        "p99": 5.704
+      }
+    },
+    "E": {
+      "assets": 32,
+      "core_pct": [
+        11.467,
+        6.733
+      ],
+      "cpu_pct": 9.1,
+      "expected_sha": "a66ed5463fe6cdde578800f1aba2a0739f850e957ac4109f1edafcfd098a85e3",
+      "first_wired_s": 8.531,
+      "http_ms": {
+        "max": 24.168,
+        "min": 13.595,
+        "n": 18,
+        "p50": 16.813,
+        "p95": 24.168,
+        "p99": 24.168
+      },
+      "matrix": 111,
+      "ram": {
+        "internal_free_B": 249411,
+        "internal_free_range_B": [
+          249411,
+          249411
+        ],
+        "internal_largest_block_B": 172032,
+        "internal_total_B": 370335.0,
+        "psram_free_B": 7086484,
+        "psram_largest_block_B": 6946816,
+        "task_count": 20
+      },
+      "slot_sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1",
+      "uptime_ms": 25236,
+      "version": "0.8.0+29203c2",
+      "windows": {
+        "cpu": [
+          6.0,
+          8.5,
+          10.5,
+          7.0,
+          7.0,
+          7.5,
+          9.0,
+          7.0,
+          8.0,
+          8.0,
+          7.0,
+          11.5,
+          11.5,
+          9.5,
+          18.5
+        ],
+        "internal": 249411.0,
+        "mean": 9.1,
+        "memory_ms_max": 25.29,
+        "p50": 8.0,
+        "peak": 18.5,
+        "psram": 7086484.0
+      },
+      "ws_info_events": 4,
+      "ws_ms": {
+        "max": 6.549,
+        "mean": 4.129,
+        "min": 3.509,
+        "n": 24,
+        "p50": 3.842,
+        "p95": 6.131,
+        "p99": 6.549
+      }
+    },
+    "F": {
+      "assets": 32,
+      "core_pct": [
+        18.067,
+        19.2
+      ],
+      "cpu_pct": 18.633,
+      "expected_sha": "6df2206c3150ac3875c9005685f953fbc9784585e246db98e301d345989190f4",
+      "first_wired_s": 5.282,
+      "http_ms": {
+        "max": 29.214,
+        "min": 14.646,
+        "n": 18,
+        "p50": 16.772,
+        "p95": 29.214,
+        "p99": 29.214
+      },
+      "matrix": 111,
+      "ram": {
+        "internal_free_B": 258375,
+        "internal_free_range_B": [
+          257847,
+          258375
+        ],
+        "internal_largest_block_B": 180224,
+        "internal_total_B": 379615.0,
+        "psram_free_B": 7186952,
+        "psram_largest_block_B": 6946816,
+        "task_count": 20
+      },
+      "slot_sha256": "3f9a1dcac2aba576385f8da2b760bd7fe137bf8d5bec9e5f008221dd6ef46372",
+      "uptime_ms": 24561,
+      "version": "0.8.0+29203c2",
+      "windows": {
+        "cpu": [
+          13.5,
+          16.0,
+          21.0,
+          36.5,
+          34.5,
+          77.5,
+          6.0,
+          7.0,
+          10.5,
+          11.0,
+          8.0,
+          7.0,
+          7.5,
+          10.5,
+          13.0
+        ],
+        "internal": 258375.0,
+        "mean": 18.633,
+        "memory_ms_max": 35.616,
+        "p50": 11.0,
+        "peak": 77.5,
+        "psram": 7186952.0
+      },
+      "ws_info_events": 4,
+      "ws_ms": {
+        "max": 7.901,
+        "mean": 4.644,
+        "min": 3.715,
+        "n": 24,
+        "p50": 4.397,
+        "p95": 5.779,
+        "p99": 7.901
+      }
+    }
+  },
+  "repeat_F": {
+    "cpu": [
+      15.0,
+      9.5,
+      15.5,
+      10.0,
+      18.0,
+      25.5,
+      10.0,
+      15.0,
+      18.0,
+      16.0,
+      55.0,
+      38.0,
+      50.0,
+      10.0,
+      8.0
+    ],
+    "internal": 258363.0,
+    "mean": 20.9,
+    "memory_ms_max": 39.736,
+    "p50": 15.5,
+    "peak": 55.0,
+    "psram": 7185222.0
+  },
+  "restored": true
+}

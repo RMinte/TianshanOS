@@ -1,0 +1,22 @@
+{
+  "prior_b_minus_a_B": {
+    "breathing": -2692,
+    "fire": -2692,
+    "gif": -2672.0,
+    "static": -2692
+  },
+  "plan_B_to_C_B": {
+    "active": 12352,
+    "reclaimed": 27808
+  },
+  "versions": {
+    "B": "0.8.0+ea22d34",
+    "C": "0.8.0+9650d45"
+  },
+  "APP_SHA256": {
+    "B": "a2d64246e35c06061680f4aa639daea7b3dfcfdf61daea7e7d77d1472dae6aaa",
+    "C": "2465cb788ebd277221b0f5d262f5e24adcaf78f69ecab57b267a08acfa71c502"
+  },
+  "www_sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367",
+  "P15_SHA256": "742ac2cb53196e83650b94639c76fb0a62d10c3d474339786ff7aac20e2297b7"
+}

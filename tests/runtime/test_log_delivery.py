@@ -4,7 +4,7 @@ from pathlib import Path
 from zipfile import ZipFile
 import argparse,os,subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
-p=argparse.ArgumentParser();p.add_argument('--source-package');p.add_argument('--case',choices=['delivery','privacy','control'],default='delivery');args=p.parse_args();idf=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))
+p=argparse.ArgumentParser();p.add_argument('--source-package');p.add_argument('--case',choices=['delivery','privacy','control'],default='delivery');args=p.parse_args();idf=Path(os.environ['IDF_PATH'])
 with tempfile.TemporaryDirectory(prefix='ts-log-delivery-') as tmp:
     work=Path(tmp)
     if args.source_package:

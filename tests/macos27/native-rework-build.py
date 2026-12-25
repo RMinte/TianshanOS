@@ -15,8 +15,8 @@ def run(command,log):
  (root/'commands.json').write_text(json.dumps(commands,indent=2)+'\n')
  if result.returncode:raise RuntimeError('Build failed; inspect '+log)
 run(['python3','tools/minify_web.py',str(web),'--gzip'],'minify.log')
-python='/Users/massif/.espressif/python_env/idf5.5_py3.12_env/bin/python'
-generator='/Users/massif/esp/v5.5.2/esp-idf/components/spiffs/spiffsgen.py'
+python=sys.executable
+generator=os.path.join(os.environ['IDF_PATH'], 'components/spiffs/spiffsgen.py')
 run([python,generator,'0x300000',str(web),str(root/'www.bin'),'--page-size','256','--obj-name-len','32','--meta-len','4','--use-magic','--use-magic-len'],'spiffs.log')
 spec=importlib.util.spec_from_file_location('spiffsgen',generator);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 conf=m.SpiffsBuildConfig(256,m.SPIFFS_PAGE_IX_LEN,4096,m.SPIFFS_BLOCK_IX_LEN,4,32,m.SPIFFS_OBJ_ID_LEN,m.SPIFFS_SPAN_IX_LEN,True,True,'little',True,True,False)

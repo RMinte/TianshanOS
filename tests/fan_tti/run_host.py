@@ -100,16 +100,7 @@ def main():
         watch_public = '\n\n'.join(function(var_src, n) for n in ['ts_variable_watch_set', 'ts_variable_watch_read'])
         (out / 'var_watch_core.inc').write_text(var_src[w_start:w_end] + '\n\n' + watch_public)
 
-        cjson = args.cjson_dir
-        if not cjson:
-            cjson = ROOT / 'managed_components/espressif__cjson'
-            if not (cjson / 'cJSON.c').exists():
-                idf_path = os.environ.get('IDF_PATH')
-                if idf_path:
-                    cjson = Path(idf_path) / 'components/json/cJSON'
-                else:
-                    cjson = Path('/Users/massif/esp/v5.5.2/esp-idf/components/json/cJSON')
-
+        cjson = args.cjson_dir or Path(os.environ['IDF_PATH']) / 'components/json/cJSON'
         exe = out / 'test_tti_v32'
         cmd = [
             'cc', '-std=c11', '-pthread', '-g', '-Wall', '-Wextra',

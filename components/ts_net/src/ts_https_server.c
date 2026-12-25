@@ -30,15 +30,30 @@ typedef struct {
 
 static atomic_bool switching;
 static atomic_bool job_busy;
+static atomic_uint active_requests;
+
+bool ts_web_request_begin(void)
+{
+    atomic_fetch_add(&active_requests, 1);
+    if (!switching && !job_busy && !ts_http_server_is_stopping()) return true;
+    ts_web_request_end();
+    return false;
+}
+
+void ts_web_request_end(void)
+{
+    atomic_fetch_sub(&active_requests, 1);
+}
+
 bool ts_web_job_begin(void)
 {
     if (switching || atomic_exchange(&job_busy,true)) return false;
-    if (!switching && !ts_http_server_is_stopping()) return true;
+    if (!switching && !active_requests && !ts_http_server_is_stopping()) return true;
     job_busy=false;
     return false;
 }
 void ts_web_job_end(void) { job_busy=false; }
-bool ts_web_job_busy(void) { return job_busy; }
+bool ts_web_job_busy(void) { return job_busy || active_requests; }
 static int pending = -1; // 0 HTTP, 1 or 2 HTTPS
 static uint8_t live;
 static uint8_t saved;
@@ -385,7 +400,7 @@ esp_err_t ts_web_tls_configure(ts_http_request_t *r, void *ctx)
         return ts_http_send_error(r,403,"no_permission");
     }
     bool occupied=atomic_exchange(&switching,true);
-    if (occupied || job_busy) {
+    if (occupied || ts_web_job_busy()) {
         if (!occupied) switching=false;
         if (r->body) mbedtls_platform_zeroize(r->body,r->body_len);
         return ts_http_send_error(r,409,"busy");

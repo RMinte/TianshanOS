@@ -20,7 +20,7 @@ build = build_dir('ssh-fingerprint')
 build.mkdir(exist_ok=True)
 wire_dir = build / 'wire'
 wire_dir.mkdir(exist_ok=True)
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+idf = Path(os.environ['IDF_PATH'])
 fixtures = Path('tests/fixtures/ssh-fingerprint')
 update = os.environ.get('UPDATE_FIXTURES') == '1'
 CAPTURES = ['wire-new-host.json', 'wire-changed-host.json', 'wire-exec-ok.json', 'wire-generic-failure.json',

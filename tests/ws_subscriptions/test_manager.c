@@ -247,5 +247,18 @@ int main(void) {
  stop();assert(!live_allocations);
  puts("PASS actual typed OTA event: shared IDs, owned snapshot, bounded shape/state and original error progress");
 
+ start();a=open_peer(1);b=open_peer(2);
+ unsigned prior=frames[1],other=frames[2];
+ ts_ssh_service_changed();run_batch();assert(!queued);
+ subscribe(a,SERVICE_TOPIC,0);
+ unsigned allocated=allocations;
+ ts_ssh_service_changed();ts_ssh_service_changed();
+ assert(allocations==allocated && !queued);
+ run_batch();pump();run_batch();pump();
+ assert(frames[1]==prior+1 && frames[2]==other && strstr(payloads[1],SERVICE_TOPIC));
+ assert(strstr(payloads[1],"\"data\":{}"));
+ stop();assert(!live_allocations);
+ puts("PASS service invalidation: no producer allocation, coalesced, empty and targeted");
+
  return 0;
 }

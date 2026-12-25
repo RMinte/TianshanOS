@@ -456,3 +456,107 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard and command list sh
   assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,0);
  });
 });
+
+test('dashboard collapses overlapping invalidations, ignores payloads and reconciles on resume',async()=>{
+ const d=serviceFixture(),respond=dashboardFixture(d);
+ const run=d.state.runs.get(NEW);
+ Object.assign(run,{current:true,state:'checking',generation:5});
+ await kit.withPage('en-US',respond,async({page})=>{
+  await page.evaluate(async()=>{
+   api.token="fixture";api.username=api.level="admin";
+   await loadSystemPage();await refreshQuickActions();await refreshServiceStates();
+   stopServiceStatusRefresh();
+   const original=api.call.bind(api);
+   window.reads=0;
+   api.call=async(...args)=>{
+    if(args[0]!=='automation.services.list')return original(...args);
+    const first=++reads===1, result=await original(...args);
+    if(first)await new Promise(resolve=>window.releaseRead=resolve);
+    return result;
+   };
+   window.notify=(type='data',success=true)=>handleEvent({type,success,topic:'automation.services.changed',data:{state:'failed'}});
+   notify();
+  });
+  await page.waitForFunction(()=>!!window.releaseRead,null,{timeout:3000});
+  const lamp=page.locator('#quick-action-model-rule [data-service-commands]').first();
+  assert.equal(await lamp.getAttribute('data-state'),'checking');
+  run.state='ready';
+  await page.evaluate(async()=>{notify();notify();releaseRead();await serviceStatusRead.promise;});
+  assert.equal(await page.evaluate(()=>reads),2);
+  assert.equal(await lamp.getAttribute('data-state'),'ready');
+  run.state='timeout';
+  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});notify();notify('subscribed',false);});
+  assert.equal(await page.evaluate(()=>reads),2);
+  await page.evaluate(async()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));await serviceStatusRead.promise;});
+  assert.equal(await lamp.getAttribute('data-state'),'timeout');
+  run.state='stopped';
+  await page.evaluate(async()=>{notify('subscribed');await serviceStatusRead.promise;});
+  assert.equal(await lamp.getAttribute('data-state'),'stopped');
+  assert.equal(d.state.controls.length,0);
+ });
+});
+
+test('dashboard rejects an older generation on a live socket and releases listeners on navigation',async()=>{
+ const d=serviceFixture(),run=d.state.runs.get(NEW);
+ Object.assign(run,{current:true,state:'ready',generation:8,confirmed_ms:500});
+ await kit.withPage('en-US',dashboardFixture(d),async({page})=>{
+  await page.evaluate(async()=>{
+   api.token='fixture';api.username=api.level='admin';
+   router.beginNavigation();
+   ws.ws=new WebSocket('ws://fixture');ws.ws.readyState=WebSocket.OPEN;
+   await loadSystemPage();await refreshQuickActions();await refreshServiceStates();
+   stopServiceStatusRefresh();
+   window.event33=(type='data',success=true)=>handleEvent({type,success,topic:'automation.services.changed',data:{}});
+  });
+  const lamp=page.locator('#quick-action-model-rule [data-service-commands]').first();
+  assert.equal(await lamp.getAttribute('data-state'),'ready');
+  for(const [generation,confirmed_ms] of [[7,501],[8,499]]){
+   Object.assign(run,{generation,confirmed_ms,state:'checking'});
+   await page.evaluate(async()=>{event33();await serviceStatusRead.promise;});
+   assert.equal(await lamp.getAttribute('data-state'),'ready');
+  }
+  Object.assign(run,{generation:1,confirmed_ms:1,state:'failed'});
+  await page.evaluate(async()=>{
+   ws.ws=new WebSocket('ws://fixture');ws.ws.readyState=WebSocket.OPEN;
+   event33('subscribed');await serviceStatusRead.promise;
+  });
+  assert.equal(await lamp.getAttribute('data-state'),'failed');
+  assert.deepEqual(await page.evaluate(async()=>{
+   const original=api.call.bind(api);
+   let release,reads=0;
+   const gate=new Promise(resolve=>release=resolve);
+   api.call=async(...a)=>{if(a[0]==='automation.services.list'){reads++;await gate;}return original(...a);};
+   event33('subscribed',false);
+   if(reads)throw Error('failed subscription dispatched');
+   event33();event33();
+   const pending=serviceStatusRead.promise;
+   router.navigation.dispose();
+   release();await pending;
+   event33();document.dispatchEvent(new Event('visibilitychange'));
+   return [reads,subscriptionManager.subscriptions.has('automation.services.changed')];
+  }),[1,false]);
+ });
+});
+for(const mode of ['offline','new generation','busy'])test('service log background dispatch: '+mode,async()=>{
+ const d=serviceFixture();
+ await kit.withPage('zh-CN',d.respond,async({page})=>{
+  await page.evaluate(()=>showServiceRuns());
+  let pending,signal,reads=0;const seen=new Promise(resolve=>signal=resolve);
+  await page.route('**/api/v1/ssh/exec',route=>{reads++;pending=route;signal();});
+  await page.evaluate(id=>{void showServiceRunLog(id,true)},OLD);
+  await seen;
+  assert.equal(pending.request().headers()['x-ts-dispatch'],'background');
+  await page.locator('[data-log-refresh]').click();
+  if(mode==='offline')await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  if(mode==='new generation')await page.evaluate(id=>{
+   const r=serviceRuns.get(id);
+   serviceRuns.set(id,{...r,generation:r.generation+1});
+  },OLD);
+  await pending.fulfill(mode==='busy'?{status:409,json:{error:'busy'}}:{json:{code:0,data:{exit_code:0,stdout:'STALE_OUTPUT'}}});
+  await page.waitForTimeout(2200);
+  assert.equal(reads,1);
+  assert.doesNotMatch(await page.locator('body').innerText(),/STALE_OUTPUT/);
+  if(mode==='new generation')assert.equal(await page.locator('[data-run-log]').count(),0);
+  else assert((await page.locator('[data-run-log-error]').innerText()).trim());
+ });
+});

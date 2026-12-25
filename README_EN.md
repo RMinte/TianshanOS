@@ -50,14 +50,19 @@ TianshanOS is also a configuration-driven embedded framework. The RM-01 board di
 1. **Start at the interface.** The dashboard calls `device.status` to check the Inference Computer. Run `device --agx --status` at the serial console to reach the same handler. [Console command](components/ts_console/commands/ts_cmd_device.c) · [API implementation](components/ts_api/src/ts_api_device.c)
 2. **Follow it to the hardware.** The handler reads the status from the device control driver. Open `devices.json` and `pins.json` in the board directory to see how RM-01 describes its devices and maps their power and reset signals to pins. [Device control driver](components/ts_drivers/src/ts_device_ctrl.c) · [RM-01 board configuration](boards/rm01_esp32s3/)
 
-To build from source, activate **ESP-IDF v5.5.2**. The version and the **ESP32-S3** target match the CI build.
+Use **ESP-IDF v5.5.7** for **ESP32-S3**. Start in a fresh shell. The first two commands install the SDK and its tools in a separate directory. Skip them for subsequent builds.
 
 ```bash
+git clone --branch v5.5.7 --recursive https://github.com/espressif/esp-idf.git "$HOME/esp/v5.5.7/esp-idf"
+IDF_TOOLS_PATH="$HOME/esp/v5.5.7/tools" "$HOME/esp/v5.5.7/esp-idf/install.sh" esp32s3
+export IDF_TOOLS_PATH="$HOME/esp/v5.5.7/tools"
+source "$HOME/esp/v5.5.7/esp-idf/export.sh"
 git clone https://github.com/RMinte/TianshanOS.git
 cd TianshanOS
-idf.py -B build/local set-target esp32s3
-idf.py -B build/local build
+idf.py -B build/local-5.5.7 build
 ```
+
+The local build uses the tracked `sdkconfig`. Use `TianShanOS.bin` and `www.bin` together from `build/local-5.5.7/`. See the [upgrade notes (Chinese)](docs/ESP_IDF_5_5_7.md) for the CI defaults.
 
 [API reference (Chinese)](docs/API_REFERENCE.md) · [Architecture (Chinese)](docs/ARCHITECTURE_DESIGN.md) · [Runtime regression tests](tests/runtime/README.md) · [CI build workflow](.github/workflows/build.yml)
 

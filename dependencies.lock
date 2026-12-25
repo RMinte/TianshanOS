@@ -66,7 +66,7 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 5.5.2
+    version: 5.5.7
 direct_dependencies:
 - espressif/esp_jpeg
 - espressif/esp_websocket_client
@@ -74,6 +74,6 @@ direct_dependencies:
 - espressif/libpng
 - espressif/mdns
 - idf
-manifest_hash: 84bd669bfd2b4161e8837d5c33c7636a0441cb5227f6a97ba856749889f8651d
+manifest_hash: 2b5faebd99568d9f653d1cc4dc25d09b84f7d921a8c33bb4b494a9077094cc2d
 target: esp32s3
 version: 2.0.0

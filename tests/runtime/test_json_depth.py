@@ -3,14 +3,13 @@ The baseline option compiles unchanged SDK defaults for a negative comparison.
 No SDK source edits, devices or network are involved.
 """
 from pathlib import Path
-import argparse, os, shutil, subprocess, tempfile
+import argparse, os, subprocess, tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-IDF = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+IDF = Path(os.environ['IDF_PATH'])
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--baseline', action='store_true')
 args = parser.parse_args()
-cmake = shutil.which('cmake') or '/Users/massif/.espressif/tools/cmake/3.30.2/CMake.app/Contents/bin/cmake'
 code = r'''
 #include "cJSON.h"
 #include <assert.h>
@@ -68,6 +67,6 @@ target_compile_options(sdk_json PRIVATE -g -fsanitize=address,undefined)
 target_compile_options(json_depth PRIVATE -g -fsanitize=address,undefined)
 target_link_options(json_depth PRIVATE -fsanitize=address,undefined)
 ''')
-    subprocess.run([cmake,'-S',str(temp),'-B',str(temp/'build')],check=True,timeout=30,capture_output=True)
-    subprocess.run([cmake,'--build',str(temp/'build'),'-j2'],check=True,timeout=30,capture_output=True)
+    subprocess.run(["cmake",'-S',str(temp),'-B',str(temp/'build')],check=True,timeout=30,capture_output=True)
+    subprocess.run(["cmake",'--build',str(temp/'build'),'-j2'],check=True,timeout=30,capture_output=True)
     subprocess.run([str(temp/'build/json_depth')],check=True,timeout=30)

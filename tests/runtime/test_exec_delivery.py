@@ -5,7 +5,7 @@ from zipfile import ZipFile
 import argparse,os,re,subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2];os.chdir(ROOT)
 p=argparse.ArgumentParser();p.add_argument('--source-package');args=p.parse_args()
-IDF=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))
+IDF=Path(os.environ['IDF_PATH'])
 text=(ROOT/'tests/ws_subscriptions/test_exec_ownership.c').read_text();text=text[:text.index('static void queued_checks')]
 # Only use the existing initiation/observation/result API for the frozen-source
 # comparison. No shim implements or substitutes the security boundary under test.

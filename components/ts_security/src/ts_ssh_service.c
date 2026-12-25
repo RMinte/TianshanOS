@@ -68,13 +68,18 @@ static void state_set(service_t *s,const char *state,const char *source)
     snprintf(s->status.source,sizeof(s->status.source),"%s",source);
     if(strcmp(state,"unknown")&&strcmp(source,"request"))s->status.confirmed_ms=esp_timer_get_time()/1000;
 }
+/* Optional, non-blocking invalidation. No record or binding data leaves here. */
+__attribute__((weak)) void ts_ssh_service_changed(void) {}
+
 /* Registry -> binding -> service. State mutation never calls into variables
  * while holding the service lock; deletion does not visit this registry. */
 static void publish(const char *id,uint32_t generation)
 {
     xSemaphoreTake(mutex,portMAX_DELAY);service_t *entry=find(id);
-    uint64_t epoch=entry&&entry->owns_variables&&entry->status.generation==generation?entry->origin.epoch:0;
+    bool valid=entry&&entry->status.generation==generation;
+    uint64_t epoch=valid&&entry->owns_variables?entry->origin.epoch:0;
     xSemaphoreGive(mutex);
+    if(valid)ts_ssh_service_changed();
     /* Restored records have no permission to access the variable registry,
      * which may not yet be initialized when security becomes available. */
     if(!epoch||epoch!=ts_auto_config_binding_epoch())return;
@@ -161,7 +166,7 @@ static esp_err_t prepare(const ts_ssh_command_config_t *command,const ts_ssh_hos
             strcpy(run_id,s->record.run_id);*operation_id=token;
         }else memset(s,0,sizeof(*s));
     }
-    xSemaphoreGive(mutex);return ret;
+    xSemaphoreGive(mutex);if(ret==ESP_OK)ts_ssh_service_changed();return ret;
 }
 esp_err_t ts_ssh_service_prepare(const ts_ssh_command_config_t *command,const ts_ssh_host_config_t *host,
     const ts_ssh_run_origin_t *origin,char run_id[TS_SSH_RUN_ID_MAX],uint32_t *operation_id,const char **reason)
@@ -352,7 +357,7 @@ esp_err_t ts_ssh_service_reserve_operation(const char *id,ts_service_operation_t
     else{token=ticket();if(reason)*reason=token?NULL:"service_operation_limit";}
     if(token){s->pending_control=token;s->status.operation_id=token;strcpy(s->status.operation_phase,"queued");
         strcpy(s->status.operation_kind,kind==TS_SERVICE_STOP?"stop":"verify");s->status.operation_error=ESP_OK;s->status.operation_reason[0]=0;*operation_id=token;}
-    xSemaphoreGive(mutex);return token?ESP_OK:s?ESP_ERR_INVALID_STATE:ESP_ERR_NOT_FOUND;
+    xSemaphoreGive(mutex);if(token)ts_ssh_service_changed();return token?ESP_OK:s?ESP_ERR_INVALID_STATE:ESP_ERR_NOT_FOUND;
 }
 esp_err_t ts_ssh_service_operation_begin(const char *id,uint32_t operation_id)
 {

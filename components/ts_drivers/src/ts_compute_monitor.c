@@ -564,6 +564,7 @@ esp_err_t ts_compute_monitor_get_status(ts_compute_status_info_t *status)
     }
     
     strncpy(status->last_error, s_ctx->last_error, sizeof(status->last_error) - 1);
+    status->last_error[sizeof(status->last_error) - 1] = '\0';
     
     return ESP_OK;
 }

@@ -1,0 +1,14 @@
+{
+ "click_epoch_ms":[1798187231695,1798187231916],
+ "click_count":1,
+ "firmware":"0.8.0+e19817f",
+ "idf":"5.5.7",
+ "card":"Qwen3.8-27B-NVFP4",
+ "preflight":{"prior_model_http":200,"prior_health_http":200,"operator_stopped":true,"rules_enabled":28,"rules_total":30,"led_vm_poll":false},
+ "rule":{"manual":true,"steps":1,"ssh":true,"bash":true,"nohup":true,"service_mode":true,"pattern":"Application startup complete","interval_ms":3000,"timeout_s":430},
+ "log_excerpt":[["08:28:34","default_loader.py:397","Loading weights took 4.57 seconds"],["08:28:34","gpu_model_runner.py:5101","Model loading took 22.1 GiB memory"]],
+ "dashboard_boot_local":"2026-12-25 15:50:20 +0800",
+ "run_record":["已匹配就绪日志",2372],
+ "postcheck_columns":["send_epoch_s","receive_epoch_s","server_date_utc","http","root_tokens"],
+ "postcheck":[[1798187451.728739,1798187451.733243,"08:30:52",200,["Qwen3.8","27B","NVFP4"]],[1798187452.288717,1798187452.291271,"08:30:52",200,["Qwen3.8","27B","NVFP4"]],[1798187452.845829,1798187452.847374,"08:30:53",200,["Qwen3.8","27B","NVFP4"]]]
+}

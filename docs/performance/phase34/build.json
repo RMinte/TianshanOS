@@ -1,0 +1,178 @@
+{
+  "cleanA": {
+    "version": "0.8.0+sfd405a4c",
+    "idf": "v5.5.7",
+    "compiler": "xtensa-esp-elf-gcc (crosstool-NG esp-14.4.0_20261030) 14.4.0",
+    "sections": {
+      "iram0.vectors": 1028,
+      "iram0.text": 81659,
+      "dram0.data": 19536,
+      "dram0.bss": 16824,
+      "ext_ram.bss": 100328,
+      "dram_data_bss": 36360,
+      "iram_text_vectors": 82687
+    },
+    "config": {
+      "ESP_HTTPS_OTA_ALLOW_HTTP": true,
+      "FATFS_FS_LOCK": 0,
+      "FATFS_MAX_LFN": 255,
+      "FATFS_VOLUME_COUNT": 4,
+      "HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT": true,
+      "IDF_INIT_VERSION": "5.5.7",
+      "SPI_FLASH_ROM_IMPL": false,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_MS": 15000,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TARGET": 90,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TJ": 900,
+      "TS_DRIVERS_FAN_OVERLAY_MIN_TARGET": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW": 0,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_DOWN_DECIPP_S": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_UP_DECIPP_S": 120
+    },
+    "files": {
+      "TianShanOS.bin": {
+        "size": 2286704,
+        "sha256": "1a74ab761cdbf5c3c715e8ccdcfe4b0b028210e55155e4f14b7bf85d9163c16a"
+      },
+      "www.bin": {
+        "size": 3145728,
+        "sha256": "c456f831bace0bb91b3bb7cd2d37706b1660db047a341fc6075c2ad4d1dbb639"
+      }
+    },
+    "scripts": {
+      "api.js": "c8be3069232308a4f3a19ad89df5d1418ed45e24c85fdd3fcc2619e3742e71bd",
+      "app.js": "23fcd8ec723b942ef70e2ae13d213cf30157f98c023206f3867cc59a69071551"
+    }
+  },
+  "A": {
+    "version": "0.8.0+s96809c39",
+    "idf": "v5.5.7",
+    "compiler": "xtensa-esp-elf-gcc (crosstool-NG esp-14.4.0_20261030) 14.4.0",
+    "sections": {
+      "iram0.vectors": 1028,
+      "iram0.text": 81659,
+      "dram0.data": 19536,
+      "dram0.bss": 17096,
+      "ext_ram.bss": 100328,
+      "dram_data_bss": 36632,
+      "iram_text_vectors": 82687
+    },
+    "config": {
+      "ESP_HTTPS_OTA_ALLOW_HTTP": true,
+      "FATFS_FS_LOCK": 0,
+      "FATFS_MAX_LFN": 255,
+      "FATFS_VOLUME_COUNT": 4,
+      "HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT": true,
+      "IDF_INIT_VERSION": "5.5.7",
+      "SPI_FLASH_ROM_IMPL": false,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_MS": 15000,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TARGET": 90,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TJ": 900,
+      "TS_DRIVERS_FAN_OVERLAY_MIN_TARGET": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW": 0,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_DOWN_DECIPP_S": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_UP_DECIPP_S": 120
+    },
+    "files": {
+      "TianShanOS.bin": {
+        "size": 2288288,
+        "sha256": "abd32764dc3e6eb1656dba8ec684c980bcdd2e7c1d8c807018249c0b50be646c"
+      },
+      "www.bin": {
+        "size": 3145728,
+        "sha256": "c456f831bace0bb91b3bb7cd2d37706b1660db047a341fc6075c2ad4d1dbb639"
+      }
+    },
+    "scripts": {
+      "api.js": "c8be3069232308a4f3a19ad89df5d1418ed45e24c85fdd3fcc2619e3742e71bd",
+      "app.js": "23fcd8ec723b942ef70e2ae13d213cf30157f98c023206f3867cc59a69071551"
+    }
+  },
+  "clean": {
+    "version": "0.8.0+s341d2abe",
+    "idf": "v5.5.7",
+    "compiler": "xtensa-esp-elf-gcc (crosstool-NG esp-14.4.0_20261030) 14.4.0",
+    "sections": {
+      "iram0.vectors": 1028,
+      "iram0.text": 81659,
+      "dram0.data": 19536,
+      "dram0.bss": 16840,
+      "ext_ram.bss": 100328,
+      "dram_data_bss": 36376,
+      "iram_text_vectors": 82687
+    },
+    "config": {
+      "ESP_HTTPS_OTA_ALLOW_HTTP": true,
+      "FATFS_FS_LOCK": 0,
+      "FATFS_MAX_LFN": 255,
+      "FATFS_VOLUME_COUNT": 4,
+      "HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT": true,
+      "IDF_INIT_VERSION": "5.5.7",
+      "SPI_FLASH_ROM_IMPL": false,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_MS": 15000,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TARGET": 90,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TJ": 900,
+      "TS_DRIVERS_FAN_OVERLAY_MIN_TARGET": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW": 0,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_DOWN_DECIPP_S": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_UP_DECIPP_S": 120
+    },
+    "files": {
+      "TianShanOS.bin": {
+        "size": 2287536,
+        "sha256": "90a8c96e32adc7cb1e434c8371e44fcc94e85424a59fb9774e1967fbb26ad02d"
+      },
+      "www.bin": {
+        "size": 3145728,
+        "sha256": "c82298ddd87918545bf64af031a0aeedf484c6678a9ab5d6f307ccf667868485"
+      }
+    },
+    "scripts": {
+      "api.js": "aa02d66ba86f8924015200dd0e9fbf7f551697e57b9174aee70dad61776ddc8c",
+      "app.js": "609be84b06dbbad49285ce99ec3b25d6f6e06b1628ee135575355ee169980b6e"
+    }
+  },
+  "B": {
+    "version": "0.8.0+s104620be",
+    "idf": "v5.5.7",
+    "compiler": "xtensa-esp-elf-gcc (crosstool-NG esp-14.4.0_20261030) 14.4.0",
+    "sections": {
+      "iram0.vectors": 1028,
+      "iram0.text": 81659,
+      "dram0.data": 19536,
+      "dram0.bss": 17112,
+      "ext_ram.bss": 100328,
+      "dram_data_bss": 36648,
+      "iram_text_vectors": 82687
+    },
+    "config": {
+      "ESP_HTTPS_OTA_ALLOW_HTTP": true,
+      "FATFS_FS_LOCK": 0,
+      "FATFS_MAX_LFN": 255,
+      "FATFS_VOLUME_COUNT": 4,
+      "HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT": true,
+      "IDF_INIT_VERSION": "5.5.7",
+      "SPI_FLASH_ROM_IMPL": false,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_MS": 15000,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TARGET": 90,
+      "TS_DRIVERS_FAN_OVERLAY_MAX_TJ": 900,
+      "TS_DRIVERS_FAN_OVERLAY_MIN_TARGET": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW": 0,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_DOWN_DECIPP_S": 15,
+      "TS_DRIVERS_FAN_OVERLAY_SLEW_UP_DECIPP_S": 120
+    },
+    "files": {
+      "TianShanOS.bin": {
+        "size": 2289168,
+        "sha256": "5fc413ebac17c37c28b6bc18ab4f11d12cd51cc52e37b766174b1b92265c51b9"
+      },
+      "www.bin": {
+        "size": 3145728,
+        "sha256": "c82298ddd87918545bf64af031a0aeedf484c6678a9ab5d6f307ccf667868485"
+      }
+    },
+    "scripts": {
+      "api.js": "aa02d66ba86f8924015200dd0e9fbf7f551697e57b9174aee70dad61776ddc8c",
+      "app.js": "609be84b06dbbad49285ce99ec3b25d6f6e06b1628ee135575355ee169980b6e"
+    }
+  }
+}

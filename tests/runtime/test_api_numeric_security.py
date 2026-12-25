@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser()
 parser.add_argument("--source-ref", help="Read production functions from a git revision for before/after evidence")
 args = parser.parse_args()
-IDF = Path(os.environ.get("IDF_PATH", "/Users/massif/esp/v5.5.2/esp-idf"))
+IDF = Path(os.environ['IDF_PATH'])
 def body(path, name, optional=False):
     source = subprocess.check_output(["git", "show", f"{args.source_ref}:{path}"], cwd=ROOT, text=True) if args.source_ref else (ROOT/path).read_text()
     m = re.search(r"^(?:static )?[^\n;]+\b"+name+r"\([^;]+?\)\s*\{",source,re.M)

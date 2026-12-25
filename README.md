@@ -46,14 +46,19 @@ TianshanOS 也是一套配置驱动的嵌入式框架。RM-01 的板级目录集
 - **查什么。** Web 界面读取推理计算机的状态。你也可以在串口输入 `device --agx --status`。两者调用同一个 `device.status` 处理函数。[串口命令](components/ts_console/commands/ts_cmd_device.c) · [API 实现](components/ts_api/src/ts_api_device.c)
 - **怎么取到。** 处理函数向设备控制驱动读取状态。要看 RM-01 如何定义逻辑设备，以及电源和复位信号如何对应引脚，可以从板级目录里的 `devices.json` 和 `pins.json` 开始。[设备控制驱动](components/ts_drivers/src/ts_device_ctrl.c) · [RM-01 板级配置](boards/rm01_esp32s3/)
 
-源码构建使用与 CI 一致的 **ESP-IDF v5.5.2** 和 **ESP32-S3** 目标。启用 ESP-IDF 环境后即可构建：
+使用 **ESP-IDF v5.5.7** 和 **ESP32-S3**。在新终端中单独安装工具和 Python 环境，已有安装可跳过前两条命令。
 
 ```bash
+git clone --branch v5.5.7 --recursive https://github.com/espressif/esp-idf.git "$HOME/esp/v5.5.7/esp-idf"
+IDF_TOOLS_PATH="$HOME/esp/v5.5.7/tools" "$HOME/esp/v5.5.7/esp-idf/install.sh" esp32s3
+export IDF_TOOLS_PATH="$HOME/esp/v5.5.7/tools"
+source "$HOME/esp/v5.5.7/esp-idf/export.sh"
 git clone https://github.com/RMinte/TianshanOS.git
 cd TianshanOS
-idf.py -B build/local set-target esp32s3
-idf.py -B build/local build
+idf.py -B build/local-5.5.7 build
 ```
+
+本地构建沿用仓库的 `sdkconfig`。配套的 `TianShanOS.bin` 和 `www.bin` 都在 `build/local-5.5.7/`。复现 CI 默认配置请参阅[升级说明](docs/ESP_IDF_5_5_7.md)。
 
 [API 参考](docs/API_REFERENCE.md) · [架构设计](docs/ARCHITECTURE_DESIGN.md) · [运行时回归测试](tests/runtime/README.md) · [CI 构建流程](.github/workflows/build.yml)
 

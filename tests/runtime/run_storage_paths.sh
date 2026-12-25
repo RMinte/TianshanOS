@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tests/runtime/host_env.sh
-: "${IDF_PATH:=/Users/massif/esp/v5.5.2/esp-idf}"
+: "${IDF_PATH:?Set IDF_PATH to the project SDK}"
 : "${STORAGE_PATH_TEST_BUILD:=$TS_TEST_BUILD_ROOT/storage-paths}"
 mkdir -p "$STORAGE_PATH_TEST_BUILD"
 python3 - "$STORAGE_PATH_TEST_BUILD/storage_upload.inc" <<'PYTHON'

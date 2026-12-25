@@ -1,0 +1,23 @@
+{
+  "version": "0.8.0+29203c2",
+  "idf": "v5.5.7",
+  "slot": "ota_0",
+  "uptime": 25631,
+  "power": {
+    "running": true,
+    "state": "正常运行",
+    "countdown_sec": 0,
+    "current_voltage_v": 27.71339988708496
+  },
+  "fan_modes": [
+    "auto"
+  ],
+  "mounts": {
+    "spiffs": true,
+    "sd": true
+  },
+  "meter_present": false,
+  "led_match": false,
+  "matrix_brightness": 57,
+  "original_slot_sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
+}

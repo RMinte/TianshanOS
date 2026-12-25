@@ -1,0 +1,26 @@
+{
+  "version": "0.8.0+29203c2",
+  "idf": "v5.5.7",
+  "slot": "ota_0",
+  "uptime_ms": 18404,
+  "voltage": 27.78179931640625,
+  "protected": "正常运行",
+  "fan_mode": "auto",
+  "led_matches": true,
+  "mounts": {
+    "spiffs": true,
+    "sd": true
+  },
+  "health": 200,
+  "meter_present": false,
+  "rom": false,
+  "app": {
+    "size": 2285984,
+    "sha256": "a66ed5463fe6cdde578800f1aba2a0739f850e957ac4109f1edafcfd098a85e3"
+  },
+  "meter": {
+    "size": 2286592,
+    "sha256": "2888a9324c0e9ccdbdc3ac1d6ad34ceceaed0924f425d253b22924e9c01e3f87"
+  },
+  "dram_delta": 264
+}

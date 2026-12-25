@@ -38,6 +38,7 @@ esp_err_t ts_ota_get_running_partition_info(ts_ota_partition_info_t *info)
     }
 
     strncpy(info->label, running->label, sizeof(info->label) - 1);
+    info->label[sizeof(info->label) - 1] = '\0';
     info->address = running->address;
     info->size = running->size;
     info->is_running = true;
@@ -48,9 +49,12 @@ esp_err_t ts_ota_get_running_partition_info(ts_ota_partition_info_t *info)
     if (desc) {
         strncpy(info->version.version, desc->version, sizeof(info->version.version) - 1);
         strncpy(info->version.project_name, desc->project_name, sizeof(info->version.project_name) - 1);
+        info->version.project_name[sizeof(info->version.project_name) - 1] = '\0';
         strncpy(info->version.compile_time, desc->time, sizeof(info->version.compile_time) - 1);
         strncpy(info->version.compile_date, desc->date, sizeof(info->version.compile_date) - 1);
+        info->version.compile_date[sizeof(info->version.compile_date) - 1] = '\0';
         strncpy(info->version.idf_version, desc->idf_ver, sizeof(info->version.idf_version) - 1);
+        info->version.idf_version[sizeof(info->version.idf_version) - 1] = '\0';
         info->version.secure_version = desc->secure_version;
     }
 
@@ -75,6 +79,7 @@ esp_err_t ts_ota_get_next_partition_info(ts_ota_partition_info_t *info)
     }
 
     strncpy(info->label, next->label, sizeof(info->label) - 1);
+    info->label[sizeof(info->label) - 1] = '\0';
     info->address = next->address;
     info->size = next->size;
     info->is_running = false;
@@ -86,9 +91,12 @@ esp_err_t ts_ota_get_next_partition_info(ts_ota_partition_info_t *info)
         info->is_bootable = true;
         strncpy(info->version.version, desc.version, sizeof(info->version.version) - 1);
         strncpy(info->version.project_name, desc.project_name, sizeof(info->version.project_name) - 1);
+        info->version.project_name[sizeof(info->version.project_name) - 1] = '\0';
         strncpy(info->version.compile_time, desc.time, sizeof(info->version.compile_time) - 1);
         strncpy(info->version.compile_date, desc.date, sizeof(info->version.compile_date) - 1);
+        info->version.compile_date[sizeof(info->version.compile_date) - 1] = '\0';
         strncpy(info->version.idf_version, desc.idf_ver, sizeof(info->version.idf_version) - 1);
+        info->version.idf_version[sizeof(info->version.idf_version) - 1] = '\0';
         info->version.secure_version = desc.secure_version;
     } else {
         info->is_bootable = false;
@@ -115,6 +123,7 @@ esp_err_t ts_ota_get_boot_partition_info(ts_ota_partition_info_t *info)
     }
 
     strncpy(info->label, boot->label, sizeof(info->label) - 1);
+    info->label[sizeof(info->label) - 1] = '\0';
     info->address = boot->address;
     info->size = boot->size;
 
@@ -128,8 +137,10 @@ esp_err_t ts_ota_get_boot_partition_info(ts_ota_partition_info_t *info)
         info->is_bootable = true;
         strncpy(info->version.version, desc.version, sizeof(info->version.version) - 1);
         strncpy(info->version.project_name, desc.project_name, sizeof(info->version.project_name) - 1);
+        info->version.project_name[sizeof(info->version.project_name) - 1] = '\0';
         strncpy(info->version.compile_time, desc.time, sizeof(info->version.compile_time) - 1);
         strncpy(info->version.compile_date, desc.date, sizeof(info->version.compile_date) - 1);
+        info->version.compile_date[sizeof(info->version.compile_date) - 1] = '\0';
     }
 
     return ESP_OK;

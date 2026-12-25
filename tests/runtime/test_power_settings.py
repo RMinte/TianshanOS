@@ -16,7 +16,7 @@ defect_cases = ['query-current', 'query-json-status', 'query-read-failure', 'que
 parser.add_argument('--case', choices=normal_cases + defect_cases)
 parser.add_argument('--group', choices=['normal', 'defect', 'all'], default='all')
 args = parser.parse_args()
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+idf = Path(os.environ['IDF_PATH'])
 
 
 def function(path, name):

@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tests/runtime/host_env.sh
-: "${IDF_PATH:=/Users/massif/esp/v5.5.2/esp-idf}"
+: "${IDF_PATH:?Set IDF_PATH to the project SDK}"
 : "${CONFIG_TEST_BUILD:=$TS_TEST_BUILD_ROOT/config-storage}"
 mkdir -p "$CONFIG_TEST_BUILD"
 crypto_link=()

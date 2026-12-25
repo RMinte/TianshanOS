@@ -4,7 +4,7 @@ from pathlib import Path
 import argparse,os,re,subprocess,tempfile
 
 ROOT=Path(__file__).resolve().parents[2]
-IDF=Path(os.environ.get("IDF_PATH","/Users/massif/esp/v5.5.2/esp-idf"))
+IDF=Path(os.environ['IDF_PATH'])
 parser=argparse.ArgumentParser()
 parser.add_argument("--source-ref")
 args=parser.parse_args()

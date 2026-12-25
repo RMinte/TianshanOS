@@ -4,7 +4,7 @@
 """
 from pathlib import Path
 import re,subprocess,tempfile,os,sys,importlib.util
-sdk=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'));path=sdk/'components/esp_https_server/src/https_server.c';source=path.read_text();original=source
+sdk=Path(os.environ['IDF_PATH']);path=sdk/'components/esp_https_server/src/https_server.c';source=path.read_text();original=source
 root=Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('httpd_preparation',root/'tools/prepare_httpd_admission.py');mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
 if '--before' not in sys.argv:

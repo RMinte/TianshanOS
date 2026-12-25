@@ -4,7 +4,7 @@ from zipfile import ZipFile
 import argparse,os,subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2];os.chdir(ROOT)
 p=argparse.ArgumentParser();p.add_argument('--source-package');args=p.parse_args()
-IDF=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'));cjson=IDF/'components/json/cJSON'
+IDF=Path(os.environ['IDF_PATH']);cjson=IDF/'components/json/cJSON'
 with tempfile.TemporaryDirectory(prefix='ts-ws-input-') as tmp:
     if args.source_package:
         rel='components/ts_webui/src/ts_webui_ws.c'

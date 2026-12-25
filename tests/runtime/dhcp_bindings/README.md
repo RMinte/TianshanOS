@@ -6,7 +6,7 @@
 python3 tests/runtime/test_dhcp_bindings.py
 ```
 
-从生产源码抽取函数，编译生成后的真实 IDF DHCP 解析器、同步 bridge、DNS setter 和 OFFER 选项生成函数。SDK 使用 `IDF_PATH` 或 `--idf-dir`，当前依据 ESP-IDF 5.5.2。NVS、驱动、事件、RTOS 和 esp-netif 三态/up-down 为 host 模型；TCP/IP 调度使用 pthread，同步事务内禁止取项目锁、访问 NVS、通知用户，通知在锁外验证。
+从生产源码抽取函数，编译生成后的真实 IDF DHCP 解析器、同步 bridge、DNS setter 和 OFFER 选项生成函数。SDK 使用 `IDF_PATH` 或 `--idf-dir`，当前依据 ESP-IDF 5.5.7。NVS、驱动、事件、RTOS 和 esp-netif 三态/up-down 为 host 模型；TCP/IP 调度使用 pthread，同步事务内禁止取项目锁、访问 NVS、通知用户，通知在锁外验证。
 
 覆盖独立风险：
 

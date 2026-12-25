@@ -10,7 +10,7 @@ import tarfile
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+idf = Path(os.environ['IDF_PATH'])
 assets = root / 'components/ts_api/assets'
 archive = assets / 'lpmu-agx-network-setup.tar.gz'
 checksums = (assets / 'lpmu-agx-network-setup.sha256').read_text()
@@ -40,6 +40,7 @@ def extract(path, name):
 code = r'''
 #define _POSIX_C_SOURCE 200809L
 #include "platform.h"
+#define EXT_RAM_BSS_ATTR
 #include <stdarg.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -268,6 +269,12 @@ static void invalid_case(cJSON *p,esp_err_t expected) {
     assert(task_starts==before && !secret_buffer);ts_api_result_free(&r);cJSON_Delete(p);
 }
 int main(void) {
+    ts_api_result_t idle={0};
+    assert(api_lpmu_access_status(NULL,&idle)==ESP_OK);
+    assert(cJSON_GetObjectItem(idle.data,"run_id")->valuedouble==0);
+    assert(!strcmp(cJSON_GetObjectItem(idle.data,"stage")->valuestring,"idle"));
+    assert(cJSON_GetObjectItem(idle.data,"exit_code")->valuedouble==-1);
+    ts_api_result_free(&idle);
     const char *both="✓ 互联网连接正常！\n=== 配置完成 ===\n";
     invalid_case(NULL,ESP_ERR_INVALID_ARG);invalid_case(cJSON_Parse("{}"),ESP_ERR_INVALID_ARG);
     invalid_case(cJSON_Parse("{\"sudo_password\":\"\"}"),ESP_ERR_INVALID_ARG);

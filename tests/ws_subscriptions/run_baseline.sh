@@ -6,7 +6,7 @@ trap 'rm -rf "$build"' EXIT
 # Fixed evidence baseline only. Never overwrites the working tree.
 git show 35238b4645ae5e9e0e99555d4fb64080d945565c:components/ts_webui/src/ts_ws_subscriptions.c > "$build/ts_ws_subscriptions.c"
 git show 35238b4645ae5e9e0e99555d4fb64080d945565c:components/ts_webui/include/ts_ws_subscriptions.h > "$build/ts_ws_subscriptions.h"
-cjson="${IDF_PATH:-/Users/massif/esp/v5.5.2/esp-idf}/components/json/cJSON"
+cjson="${IDF_PATH:?Set IDF_PATH to the project SDK}/components/json/cJSON"
 export DEVELOPER_DIR=/Library/Developer/CommandLineTools
 cc -Wno-deprecated-declarations -g -fsanitize=address,undefined -Itests/ws_subscriptions/stubs -I"$build" -Icomponents/ts_webui/include -I"$cjson" tests/ws_subscriptions/test_baseline.c "$cjson/cJSON.c" -o "$build/test"
 for case in T02 T05 T07; do

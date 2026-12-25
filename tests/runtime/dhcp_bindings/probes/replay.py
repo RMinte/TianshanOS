@@ -100,6 +100,8 @@ def replay(output, idf):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
-    parser.add_argument('--idf-dir', type=Path, default=Path(suite.os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf')))
+    parser.add_argument('--idf-dir', type=Path, default=suite.os.environ.get('IDF_PATH'))
     args = parser.parse_args()
+    if not args.idf_dir:
+        parser.error('set IDF_PATH or pass --idf-dir')
     replay(args.output.resolve(), args.idf_dir)

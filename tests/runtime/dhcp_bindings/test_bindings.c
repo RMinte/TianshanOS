@@ -18,6 +18,7 @@
 #include "ts_net_manager.h"
 #include "ts_dhcps_bindings.h"
 #define mem_calloc calloc
+#define mem_free free
 #define DHCP_COARSE_TIMER_MSECS 1000
 #define CONFIG_LWIP_DHCPS_MAX_STATION_NUM 32
 #define ESP_DHCPS 1
@@ -112,7 +113,7 @@ static esp_netif_t *esp_netif_get_handle_from_ifkey(const char *key) {
     return !strcmp(key,"ETH_DHCPS")&&eth_netif_exists?&netifs[1]:NULL;
 }
 
-/* ESP-IDF 5.5.2 esp_netif_lwip.c:1192-1222,1675-1742,1978,2472.
+/* ESP-IDF 5.5.7 esp_netif_lwip.c, esp_netif_dhcps_start_api/stop_api.
  * Model esp-netif status separately from the lower-level DHCPS_HANDLE state.
  * No sockets, real event loop or hardware: this is explicitly a host model. */
 enum failure_stage {FAIL_NONE, FAIL_STATUS, FAIL_STOP, FAIL_IP, FAIL_POOL, FAIL_LEASE,
@@ -438,7 +439,7 @@ static void boot_defaults(bool erase) {
     servers[0].dhcps_poll=(dhcps_lease_t){true,{inet_addr("192.168.4.2")},{inet_addr("192.168.4.101")}};
 }
 static uint32_t option_value(dhcps_t *server,unsigned option,bool add_dns) {
-    unsigned char options[512]={0};unsigned char *end=add_dns?add_offer_options(server,options):add_offer_options_no_dns(server,options);
+    unsigned char options[512]={0};unsigned char *end=add_dns?add_offer_options(server,options,true):add_offer_options_no_dns(server,options,true);
     for(unsigned char *p=options;p+2<=end;) {
         size_t len=p[1];assert(p+2+len<=end);
         if(p[0]==option){assert(len==4||(option==DHCP_OPTION_DNS_SERVER&&len==8));uint32_t value;memcpy(&value,p+2,4);return value;}
@@ -775,6 +776,14 @@ int main(void) {
     check_lifecycle();
     check_fault_boundaries();
     check_review_findings();
+    setup(true);
+    eth()->server_address=ip(97);
+    eth()->dhcps_mask.addr=htonl(0xffffff00);
+    assert(bind_owner(a,101,true)==ESP_OK);
+    packet(eth(),a,DHCPINFORM,0,0,0);
+    packet(eth(),a,DHCPINFORM,102,0,DHCPS_STATE_INFORM_ACK);
+    assert(!eth()->plist && eth()->ts_bindings.count==1 && discover(a)==101);
+    record("DHCPINFORM_does_not_allocate_or_replace_reserved_lease");
     setup(true);assert(discover(a)==100);request(a,100);advance(30);renew(a,100);
     assert(lease(a,100)->lease_timer==60);advance(59);assert(lease(a,100));advance(1);assert(!eth()->plist);
     assert(discover(b)==100);request(b,100);release(b,100);assert(!eth()->plist);record("A_dynamic_discover_request_renew_expire_release_reuse");
