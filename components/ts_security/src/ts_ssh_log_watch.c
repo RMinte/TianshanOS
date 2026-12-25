@@ -5,6 +5,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "ts_keystore.h"
+#include "ts_known_hosts.h"
 #include "ts_ssh_client.h"
 #include "ts_ssh_probe.h"
 #include "ts_ssh_service.h"
@@ -50,15 +52,67 @@ static void publish(watch_slot_t *slot, const char *status) {
         ts_ssh_service_observe(cfg->run_id, cfg->run_generation, status);
 }
 
-static esp_err_t check_log(watch_slot_t *slot, const char *command, int *match) {
+/* One worker owns both objects. The client borrows the key until destroy. */
+typedef struct {
+    ts_ssh_session_t session;
+    char *key;
+} watch_connection_t;
+
+static void release_connection(watch_connection_t *connection) {
+    if (connection->session)
+        ts_ssh_session_destroy(connection->session);
+    free(connection->key);
+    *connection = (watch_connection_t){0};
+}
+
+static esp_err_t revalidate(const watch_connection_t *connection, const char *keyid) {
+    if (!ts_ssh_is_connected(connection->session))
+        return ESP_ERR_INVALID_STATE;
+
+    /* The keystore validates and NUL-terminates key text. A replacement
+     * requires fresh authentication, even when the key id is unchanged. */
+    char *current = NULL;
+    size_t length = 0;
+    esp_err_t ret = ts_keystore_load_private_key(keyid, &current, &length);
+    if (ret == ESP_OK && strcmp(current, connection->key))
+        ret = ESP_FAIL;
+    free(current);
+    if (ret != ESP_OK)
+        return ret;
+
+    ts_host_verify_result_t status;
+    ret = ts_known_hosts_verify(connection->session, &status, NULL);
+    if (ret != ESP_OK || status == TS_HOST_VERIFY_OK)
+        return ret;
+    if (status == TS_HOST_VERIFY_NOT_FOUND)
+        return TS_SSH_ERR_HOST_UNKNOWN;
+    return status == TS_HOST_VERIFY_MISMATCH ? TS_SSH_ERR_HOST_CHANGED : ESP_FAIL;
+}
+
+static esp_err_t check_log(watch_slot_t *slot, const char *command, int *match,
+                           watch_connection_t *connection, const ts_ssh_host_config_t *target,
+                           const char *expected_log) {
     ts_ssh_host_config_t host;
-    ts_ssh_session_t session = NULL;
     ts_ssh_exec_result_t result = {0};
-    char *key = NULL;
     char log_file[256];
-    esp_err_t ret=ts_ssh_service_target(slot->config->run_id,slot->config->run_generation,&host,log_file);
-    if(ret!=ESP_OK)goto done;
-    ret=ts_ssh_service_connect(&host,&session,&key,cancelled,slot,slot->config->source);
+    esp_err_t ret = ts_ssh_service_target(slot->config->run_id, slot->config->run_generation,
+                                          &host, log_file);
+    if (ret != ESP_OK)
+        goto done;
+    if (strcmp(log_file, expected_log) || strcmp(host.id, target->id) ||
+        strcmp(host.host, target->host) || host.port != target->port ||
+        strcmp(host.username, target->username) || host.auth_type != target->auth_type ||
+        strcmp(host.keyid, target->keyid)) {
+        ret = ESP_ERR_INVALID_STATE;
+        goto done;
+    }
+    if (connection->session) {
+        ret = revalidate(connection, host.keyid);
+    } else {
+        ret = ts_ssh_service_connect(&host, &connection->session, &connection->key,
+                                     cancelled, slot, slot->config->source);
+    }
+    ts_ssh_session_t session = connection->session;
     if (ret == ESP_OK)
         ret = ts_ssh_service_verify_instance(slot->config->run_id, slot->config->run_generation, session);
     if (ret == ESP_OK)
@@ -80,9 +134,8 @@ static esp_err_t check_log(watch_slot_t *slot, const char *command, int *match) 
     }
 done:
     ts_ssh_exec_result_free(&result);
-    if (session)
-        ts_ssh_session_destroy(session);
-    free(key);
+    if (ret != ESP_OK || *match || cancelled(slot))
+        release_connection(connection);
     return ret;
 }
 
@@ -90,6 +143,7 @@ static void worker(void *context) {
     watch_slot_t *slot = context;
     /* Creator registers the task handle and initial state before releasing gate. */
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    watch_connection_t connection = {0};
     char *command = NULL;
     ts_ssh_host_config_t host;char log_file[256];
     if(ts_ssh_service_target(slot->config->run_id,slot->config->run_generation,&host,log_file)!=ESP_OK)goto done;
@@ -104,7 +158,7 @@ static void worker(void *context) {
         uint64_t revision;
         if (!ts_ssh_service_observation_begin(slot->config->run_id, slot->config->run_generation, &revision))
             goto done;
-        esp_err_t ret = check_log(slot, command, &match);
+        esp_err_t ret = check_log(slot, command, &match, &connection, &host, log_file);
         if (cancelled(slot))
             break;
         if (ret == ESP_OK && match) {
@@ -124,6 +178,7 @@ static void worker(void *context) {
     if (!atomic_load(&slot->cancel))
         publish(slot, "timeout");
 done:
+    release_connection(&connection);
     free(command);
     xSemaphoreTake(mutex, portMAX_DELAY);
     ts_ssh_log_watch_config_t *cfg = slot->config;

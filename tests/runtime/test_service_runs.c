@@ -13,6 +13,7 @@
 #endif
 #include "freertos/task.h"
 #include "ts_ssh_service.h"
+#include "ts_known_hosts.h"
 #include "ts_ssh_log_watch.h"
 #include "ts_automation_config.h"
 #include "ts_rule_engine.h"
@@ -79,12 +80,18 @@ static ts_ssh_origin_t last_origin;
 struct ts_ssh_session_s {char host[64],username[32];};
 static char last_target[64],last_command[8192],launched_command[8192];static bool remote_running,fail_transport,invalidate_on_log,ready_log=true;
 static const char *verify_during_log;
-static unsigned log_reads;
+static unsigned log_reads, destroyed;
+enum watch_case { NORMAL, WAIT_READY, DROP, REVOKE, CHANGED, EXPIRE, CANCEL, FAILED };
+static enum watch_case scenario;
+static atomic_bool saw_log;
+bool ts_ssh_is_connected(ts_ssh_session_t session){return session && scenario!=REVOKE;}
+esp_err_t ts_known_hosts_verify(ts_ssh_session_t session,ts_host_verify_result_t *status,ts_known_host_t *info)
+{assert(session && !info);*status=scenario==CHANGED?TS_HOST_VERIFY_MISMATCH:TS_HOST_VERIFY_OK;return ESP_OK;}
 static esp_err_t control(const char *id,ts_service_operation_t kind);
 static char identity[96]="abcd-1234:123:456";
 esp_err_t ts_ssh_session_create(const ts_ssh_config_t *cfg,ts_ssh_session_t *out)
 {last_origin=cfg->origin;*out=calloc(1,sizeof(**out));strcpy((*out)->host,cfg->host);strcpy((*out)->username,cfg->username);return ESP_OK;}
-esp_err_t ts_ssh_session_destroy(ts_ssh_session_t session){free(session);return ESP_OK;}
+esp_err_t ts_ssh_session_destroy(ts_ssh_session_t session){++destroyed;free(session);return ESP_OK;}
 esp_err_t ts_ssh_connect(ts_ssh_session_t session){++connections;strcpy(last_target,session->host);return fail_transport?ESP_ERR_TIMEOUT:ESP_OK;}
 const char *ts_ssh_connect_reason(ts_ssh_session_t session,const char **stage){(void)session;*stage=fail_transport?"timeout":"connect";return fail_transport?"ssh_connect_timeout":"ssh_connect_failed";}
 esp_err_t ts_ssh_exec(ts_ssh_session_t session,const char *text,ts_ssh_exec_result_t *result)
@@ -107,7 +114,12 @@ esp_err_t ts_ssh_exec(ts_ssh_session_t session,const char *text,ts_ssh_exec_resu
         if(invalidate_on_log){++epoch;invalidate_on_log=false;}
         if(verify_during_log){const char *id=verify_during_log;verify_during_log=NULL;fail_transport=true;
             assert(control(id,TS_SERVICE_VERIFY)==ESP_ERR_TIMEOUT);fail_transport=false;}
-        token=ready_log?"READY\n":"WAITING\n";
+        saw_log=true;
+        if(scenario==DROP && log_reads==2)return ESP_ERR_TIMEOUT;
+        if(scenario!=NORMAL && log_reads==1)token="WAITING\n";
+        else if(scenario==FAILED)token="FAIL\n";
+        else if(scenario==EXPIRE || scenario==CANCEL)token="WAITING\n";
+        else token=ready_log?"READY\n":"WAITING\n";
     }
     else if(strstr(text,"kill -TERM")){remote_running=false;token="STOPPED\n";}
     else{snprintf(response,sizeof(response),"RUNNING %s\n",identity);token=remote_running?response:"STOPPED\n";}
@@ -259,6 +271,31 @@ int main(void)
     assert(ts_ssh_log_watch_start(&retry_watch,&retry_handle)==ESP_OK);join_tasks();
     assert(log_reads>=2&&!strcmp(cached(id).state,"ready"));
     assert(control(id,TS_SERVICE_STOP)==ESP_OK);
+
+    /* A failed read reconnects only at the next poll. Revoked access and
+     * changed host trust must stop before a second remote read. */
+    for(scenario=WAIT_READY;scenario<=FAILED;++scenario){
+        launches=0;start(id,false);status=cached(id);
+        retry_watch.run_generation=status.generation;strcpy(retry_watch.run_id,id);
+        retry_watch.check_interval_ms=scenario==EXPIRE?100:scenario==CANCEL?700:2;
+        unsigned initial=connections,freed=destroyed;
+        saw_log=false;log_reads=0;
+        assert(ts_ssh_log_watch_start(&retry_watch,&retry_handle)==ESP_OK);
+        if(scenario==CANCEL){
+            struct timespec delay={0,1000000};
+            for(unsigned j=0;j<500&&!saw_log;++j)nanosleep(&delay,NULL);
+            assert(saw_log && ts_ssh_log_watch_stop(retry_handle)==ESP_OK);
+        }
+        join_tasks();
+        assert(launches==1 && connections-initial==(scenario==DROP?2:1));
+        assert(destroyed-freed==connections-initial && !ts_ssh_log_watch_pending(retry_handle));
+        if(scenario==REVOKE || scenario==CHANGED || scenario==CANCEL)
+            assert(log_reads==1&&!strcmp(cached(id).state,"unknown"));
+        else if(scenario==EXPIRE)assert(log_reads>1&&!strcmp(cached(id).state,"timeout"));
+        else assert(log_reads==(scenario==DROP?3:2)&&!strcmp(cached(id).state,scenario==FAILED?"failed":"ready"));
+        assert(control(id,TS_SERVICE_STOP)==ESP_OK);
+    }
+    scenario=NORMAL;
 
     /* Delayed log completion updates the old run, never the new source's vars. */
     launches=0;start(id,false);status=cached(id);before=variable_writes;
