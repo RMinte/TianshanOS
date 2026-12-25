@@ -56,6 +56,11 @@ typedef struct {
  */
 typedef uint32_t ts_ssh_log_watch_handle_t;
 esp_err_t ts_ssh_log_watch_init(void);
+/* Offer the verified launch session and its borrowed key as a pair.
+ * Both pointers are cleared on transfer. Otherwise caller retains both. */
+esp_err_t ts_ssh_log_watch_start_with_session(const ts_ssh_log_watch_config_t *cfg,
+                                              ts_ssh_log_watch_handle_t *out,
+                                              ts_ssh_session_t *session, char **key);
 /* Stop requests are asynchronous; false means worker cleanup has completed. */
 bool ts_ssh_log_watch_pending(ts_ssh_log_watch_handle_t handle);
 esp_err_t ts_ssh_log_watch_cancel_run(const char *run_id);

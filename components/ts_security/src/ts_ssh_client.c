@@ -455,6 +455,29 @@ bool ts_ssh_is_connected(ts_ssh_session_t session) {
     return session && permitted(session) && session->state == TS_SSH_STATE_CONNECTED;
 }
 
+bool ts_ssh_prepare_watch(ts_ssh_session_t session, const ts_ssh_host_config_t *host,
+                          ts_ssh_origin_t source, const char *key,
+                          bool (*cancelled)(void *), void *context) {
+    if (!ts_ssh_is_connected(session) || atomic_load(&session->abort_flag))
+        return false;
+    ts_ssh_config_t *cfg = &session->config;
+    if (cfg->origin != source || host->auth_type != TS_SSH_HOST_AUTH_KEY ||
+        cfg->auth_method != TS_SSH_AUTH_PUBLICKEY || !key ||
+        cfg->auth.key.private_key != (const uint8_t *)key ||
+        strcmp(cfg->host, host->host) || cfg->port != host->port ||
+        strcmp(cfg->username, host->username) ||
+        (cfg->cancelled && cfg->cancelled(cfg->cancel_context)))
+        return false;
+
+    /* Called by the sole owner before opening the worker gate. */
+    cfg->timeout_ms = 5000;
+    cfg->max_output_bytes = 128;
+    cfg->cancelled = cancelled;
+    cfg->cancel_context = context;
+    ts_ssh_operation_begin(session);
+    return true;
+}
+
 ts_ssh_state_t ts_ssh_get_state(ts_ssh_session_t session) {
     return session && permitted(session) ? session->state : TS_SSH_STATE_DISCONNECTED;
 }

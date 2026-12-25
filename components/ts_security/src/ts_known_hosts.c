@@ -254,7 +254,7 @@ esp_err_t ts_known_hosts_verify(ts_ssh_session_t session,
         strncpy(host_info->host, host, sizeof(host_info->host) - 1);
         host_info->port = port;
         host_info->type = key_type;
-        strncpy(host_info->fingerprint, current_fp, sizeof(host_info->fingerprint) - 1);
+        memcpy(host_info->fingerprint, current_fp, strnlen(current_fp, sizeof(host_info->fingerprint) - 1));
         host_info->added_time = 0;
     }
     
@@ -484,7 +484,7 @@ esp_err_t ts_known_hosts_get(const char *host, uint16_t port,
         strncpy(info->host, host, sizeof(info->host) - 1);
         info->port = port;
         info->type = (ts_host_key_type_t)stored.type;
-        strncpy(info->fingerprint, stored.fingerprint, sizeof(info->fingerprint) - 1);
+        memcpy(info->fingerprint, stored.fingerprint, strnlen(stored.fingerprint, sizeof(info->fingerprint) - 1));
         info->added_time = stored.added_time;
     }
     
@@ -531,14 +531,14 @@ esp_err_t ts_known_hosts_list(ts_known_host_t *hosts, size_t max_hosts,
             
             if (get_ret == ESP_OK) {
                 /* 从存储的数据中读取主机信息 */
-                strncpy(hosts[*count].host, stored.host, sizeof(hosts[*count].host) - 1);
-                hosts[*count].host[sizeof(hosts[*count].host) - 1] = '\0';
-                hosts[*count].port = stored.port;
-                hosts[*count].type = (ts_host_key_type_t)stored.type;
-                strncpy(hosts[*count].fingerprint, stored.fingerprint,
-                        sizeof(hosts[*count].fingerprint) - 1);
-                hosts[*count].fingerprint[sizeof(hosts[*count].fingerprint) - 1] = '\0';
-                hosts[*count].added_time = stored.added_time;
+                ts_known_host_t *entry = &hosts[*count];
+                memset(entry, 0, sizeof(*entry));
+                memcpy(entry->host, stored.host, strnlen(stored.host, sizeof(entry->host) - 1));
+                entry->port = stored.port;
+                entry->type = (ts_host_key_type_t)stored.type;
+                memcpy(entry->fingerprint, stored.fingerprint,
+                       strnlen(stored.fingerprint, sizeof(entry->fingerprint) - 1));
+                entry->added_time = stored.added_time;
                 
                 ESP_LOGI(TAG, "Added host[%zu]: %s:%u", *count, stored.host, stored.port);
                 (*count)++;

@@ -1255,6 +1255,7 @@ static esp_err_t save_bound_vars_to_nvs(void)
                    blob.count * sizeof(ts_temp_bound_var_t));
         }
         strncpy(bound_variable, s_state.bound_variable, sizeof(bound_variable) - 1);
+        bound_variable[sizeof(bound_variable) - 1] = '\0';
         xSemaphoreGive(s_state.mutex);
     }
 

@@ -1396,6 +1396,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         widgetDeleted: 'Deleted {name}',
         widgetBound: '{widget} linked to {var}',
         // Quick actions / data
+        startAccepted: 'Start request accepted. Check the card for status.',
         operationExecuted: 'Action requested',
         cardNotFound: 'Quick action not found',
         // Time sync
