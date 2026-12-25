@@ -2325,6 +2325,5 @@ html:not(.is-scrolled) .header>.brand.is-tapped{animation:brand-tap-ack .135s va
 html:not(.is-scrolled) .header>.brand:active{transform:none}
 html:not(.is-scrolled) .header>.brand.is-tapped,.header>.brand.is-shimmer>.wm,.header>.brand.is-overdrive .brand-flake{animation:none}
 .header>.brand .brand-px{transition:opacity .12s ease;transform:none}
-.header>.brand.is-overdrive>.brand-alt{animation:brand-alt-fade 1.4s ease forwards;transform:none}
+.header>.brand.is-overdrive>.brand-alt{animation:none;opacity:1;transform:none}
 }
-@keyframes brand-alt-fade{0%,100%{opacity:0}15%,80%{opacity:1}}

@@ -119,6 +119,24 @@ test('top-left brand Easter egg: lazy hydration, Emoji2Pixel single click, anti-
         assert.equal(dark5.overdrive, true);
         assert.equal(dark5.altColor, 'rgb(184, 242, 255)');
         assert.equal(dark5.snowFill, 'rgb(184, 242, 255)');
+
+        // 6. Reduced-motion mode keeps 42°02′N · 7439m statically visible during overdrive despite global .01ms animation override
+        await page.waitForFunction(() => !document.querySelector('.header > .brand').classList.contains('is-playing'));
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        assert.equal(await page.evaluate(() => Number(getComputedStyle(document.querySelector('.header > .brand .brand-alt')).opacity)), 0);
+        for (let i = 0; i < 5; i++) {
+            await page.click('.header > .brand');
+            await page.waitForTimeout(20);
+        }
+        await page.waitForTimeout(150);
+        const reduced5 = await page.evaluate(() => {
+            const alt = document.querySelector('.header > .brand .brand-alt');
+            const cs = getComputedStyle(alt);
+            return { opacity: Number(cs.opacity), animationName: cs.animationName };
+        });
+        assert.equal(reduced5.opacity, 1);
+        assert.equal(reduced5.animationName, 'none');
+        await page.waitForFunction(() => !document.querySelector('.header > .brand').classList.contains('is-playing') && Number(getComputedStyle(document.querySelector('.header > .brand .brand-alt')).opacity) === 0);
     });
 });
 
