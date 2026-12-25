@@ -25013,7 +25013,152 @@ window.triggerQuickAction = triggerQuickAction;
         document.getElementById('login-foot-tm').innerHTML = tmEl.innerHTML;
     }
 
+    function initBrandEasterEgg() {
+        const brand = document.querySelector('.header > .brand');
+        if (!brand) return;
+        const SVG_NS = 'http://www.w3.org/2000/svg';
+        const PIXEL_COORDS = [
+            [4, 0, 1],
+            [3, 1, 1], [4, 1, 1], [5, 1, 1],
+            [3, 2, 1], [4, 2, 1], [5, 2, 1], [8, 2, 1],
+            [2, 3, 0], [5, 3, 0], [7, 3, 0], [8, 3, 0], [9, 3, 0],
+            [2, 4, 0], [5, 4, 1], [6, 4, 0], [7, 4, 0], [9, 4, 0],
+            [1, 5, 0], [4, 5, 0], [6, 5, 0], [10, 5, 0],
+            [1, 6, 0], [3, 6, 0], [7, 6, 0], [10, 6, 0],
+            [0, 7, 0], [2, 7, 0], [8, 7, 0], [11, 7, 0],
+            [0, 8, 0], [1, 8, 0], [2, 8, 0], [3, 8, 0], [4, 8, 0], [5, 8, 0],
+            [6, 8, 0], [7, 8, 0], [8, 8, 0], [9, 8, 0], [10, 8, 0], [11, 8, 0]
+        ];
+        const FLAKES = [[5.2, 5.6], [9.5, 4.2], [15.8, 5.2], [22.2, 4.6], [26.4, 6.2]];
+        let hydrated = false;
+        let playing = false;
+        let overdrive = false;
+        let streak = 0;
+        let depixelTimer = null;
+        let finishTimer = null;
+        let streakTimer = null;
+
+        function hydrateBrandFx() {
+            if (hydrated) return true;
+            if (!getComputedStyle(brand).getPropertyValue('--brand-ice').trim()) return false;
+            const iconSvg = brand.querySelector('svg:not(.wm)');
+            if (!iconSvg) return false;
+            iconSvg.querySelectorAll('path').forEach(p => p.classList.add('brand-vec'));
+
+            let dotsD = '';
+            for (let c = 0; c < 10; c++) {
+                for (let r = 0; r < 8; r++) {
+                    dotsD += `M${3.6 + c * 2.5} ${5.5 + r * 2.6}h.01`;
+                }
+            }
+            const bgPath = document.createElementNS(SVG_NS, 'path');
+            bgPath.setAttribute('class', 'brand-bg-dots');
+            bgPath.setAttribute('d', dotsD);
+            bgPath.setAttribute('stroke', 'currentColor');
+            bgPath.setAttribute('stroke-width', '0.64');
+            bgPath.setAttribute('stroke-linecap', 'round');
+            iconSvg.insertBefore(bgPath, iconSvg.firstChild);
+
+            const ledBody = document.createElementNS(SVG_NS, 'g');
+            ledBody.setAttribute('class', 'brand-led-body');
+            const ledSnow = document.createElementNS(SVG_NS, 'g');
+            ledSnow.setAttribute('class', 'brand-led-snow');
+            for (const [c, r, snow] of PIXEL_COORDS) {
+                const rect = document.createElementNS(SVG_NS, 'rect');
+                rect.setAttribute('class', snow ? 'brand-px is-snow' : 'brand-px');
+                rect.setAttribute('x', (3.1 + c * 2.12).toFixed(2));
+                rect.setAttribute('y', (5.6 + r * 2.14).toFixed(2));
+                rect.setAttribute('width', '1.52');
+                rect.setAttribute('height', '1.52');
+                rect.setAttribute('rx', '0.4');
+                rect.setAttribute('fill', snow ? 'var(--brand-ice)' : 'currentColor');
+                rect.style.setProperty('--col', String(c));
+                (snow ? ledSnow : ledBody).appendChild(rect);
+            }
+            iconSvg.appendChild(ledBody);
+            iconSvg.appendChild(ledSnow);
+
+            const snowGroup = document.createElementNS(SVG_NS, 'g');
+            snowGroup.setAttribute('class', 'brand-snow-layer');
+            snowGroup.setAttribute('fill', 'var(--brand-ice)');
+            FLAKES.forEach(([fx, fy], idx) => {
+                const flake = document.createElementNS(SVG_NS, 'rect');
+                flake.setAttribute('class', 'brand-flake');
+                flake.setAttribute('x', String(fx));
+                flake.setAttribute('y', String(fy));
+                flake.setAttribute('width', '1.35');
+                flake.setAttribute('height', '1.35');
+                flake.setAttribute('rx', '0.3');
+                flake.style.setProperty('--flake', String(idx));
+                snowGroup.appendChild(flake);
+            });
+            iconSvg.appendChild(snowGroup);
+
+            const alt = document.createElement('span');
+            alt.className = 'brand-alt';
+            alt.setAttribute('aria-hidden', 'true');
+            alt.textContent = '42°02′N · 7439m';
+            brand.appendChild(alt);
+
+            /* Flush initial styles once so a cold first tap on touch screens plays the staggered column scan */
+            void iconSvg.getBoundingClientRect();
+            hydrated = true;
+            requestAnimationFrame(() => brand.classList.add('is-fx-ready'));
+            return true;
+        }
+
+        function scheduleEnd(totalMs) {
+            clearTimeout(depixelTimer);
+            clearTimeout(finishTimer);
+            /* Column 11 transition takes 11 * 18ms + 260ms = 458ms to finish fading out */
+            depixelTimer = setTimeout(() => {
+                brand.classList.remove('is-pixelized');
+            }, Math.max(240, totalMs - 460));
+            finishTimer = setTimeout(() => {
+                brand.classList.remove('is-playing', 'is-pixelized', 'is-shimmer', 'is-overdrive', 'is-tapped');
+                playing = false;
+                overdrive = false;
+                if (streak >= 5) {
+                    streak = 0;
+                } else if (streak > 0) {
+                    clearTimeout(streakTimer);
+                    streakTimer = setTimeout(() => { if (!playing) streak = 0; }, 650);
+                }
+            }, totalMs);
+        }
+
+        brand.addEventListener('pointerenter', hydrateBrandFx, { passive: true });
+        brand.addEventListener('click', e => {
+            e.preventDefault();
+            if (!hydrateBrandFx()) return;
+            clearTimeout(streakTimer);
+            streak = Math.min(5, streak + 1);
+            streakTimer = setTimeout(() => {
+                if (!playing) streak = 0;
+            }, 1150);
+
+            if (playing) {
+                brand.classList.remove('is-tapped');
+                void brand.offsetWidth;
+                brand.classList.add('is-tapped');
+                if (streak >= 5 && !overdrive) {
+                    overdrive = true;
+                    brand.classList.add('is-pixelized', 'is-overdrive');
+                    scheduleEnd(1860);
+                }
+                return;
+            }
+
+            playing = true;
+            overdrive = streak >= 5;
+            brand.classList.add('is-playing', 'is-pixelized', 'is-shimmer');
+            if (overdrive) brand.classList.add('is-overdrive');
+            scheduleEnd(overdrive ? 1860 : 1260);
+        });
+    }
+
     initSvgRefraction();
+    initBrandEasterEgg();
     syncFooterLang();
     const isTouchApp = (typeof navigator !== 'undefined' && navigator.standalone === true)
         || (typeof window.matchMedia === 'function' && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(pointer: coarse)').matches));

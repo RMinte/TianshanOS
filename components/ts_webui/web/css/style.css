@@ -2280,3 +2280,51 @@ html[data-theme="dark"] .sd-ack-label:has(input:checked){background:rgba(240,75,
 .ota-part .i{width:17px;height:17px;color:var(--ink-2)}
 .ota-res{display:flex;align-items:center;justify-content:flex-end;gap:6px;text-align:right;font-weight:500;font-variant-numeric:tabular-nums}
 .ota-outcome[hidden],#ota-backup-choice[hidden],#ota-read-status[hidden]{display:none}
+
+/* Top-left brand Easter egg: Emoji2Pixel + 42°02′N · 7439m */
+.header>.brand{position:relative;color:var(--ink);cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;--brand-ice:#0072ce;--brand-ice-glow:rgba(0,114,206,.24)}
+html[data-theme="dark"] .header>.brand{--brand-ice:#b8f2ff;--brand-ice-glow:rgba(184,242,255,.44)}
+html:not(.is-scrolled) .header>.brand:active{transform:scale(.974)}
+html:not(.is-scrolled) .header>.brand.is-tapped{animation:brand-tap-ack .135s var(--spring)}
+@keyframes brand-tap-ack{0%,100%{transform:scale(1)}45%{transform:scale(.972)}}
+.header>.brand>svg:first-child{overflow:visible}
+.header>.brand .brand-bg-dots{opacity:0;transition:opacity .24s ease;pointer-events:none}
+@media (hover:hover) and (pointer:fine){
+.header>.brand.is-fx-ready:hover:not(.is-playing) .brand-bg-dots{opacity:.24}
+}
+.header>.brand .brand-vec{transition:opacity .22s ease}
+.header>.brand.is-pixelized .brand-vec{opacity:.06}
+.header>.brand.is-playing .brand-led-body{filter:drop-shadow(0 0 1.6px currentColor)}
+.header>.brand.is-playing .brand-led-snow,.header>.brand.is-overdrive .brand-snow-layer{filter:drop-shadow(0 0 2.2px var(--brand-ice-glow))}
+.header>.brand .brand-px{opacity:0;transform-box:fill-box;transform-origin:center;transform:scale(.42);transition:opacity .22s calc(var(--col,0)*18ms) ease,transform .26s calc(var(--col,0)*18ms) var(--spring-bounce);pointer-events:none}
+.header>.brand.is-pixelized .brand-px{opacity:1;transform:scale(1)}
+.header>.brand.is-shimmer>.wm{animation:brand-wm-shimmer .88s steps(8,end) forwards}
+@keyframes brand-wm-shimmer{0%,100%{opacity:1}22%{opacity:.76}40%{opacity:.96}58%{opacity:.82}}
+.header>.brand .brand-flake{opacity:0;pointer-events:none}
+.header>.brand.is-overdrive .brand-flake{animation:brand-snow-fall 1.36s calc(var(--flake,0)*90ms) steps(4,end) forwards}
+@keyframes brand-snow-fall{0%{opacity:0;transform:translateY(-2.2px)}20%{opacity:.95;transform:translateY(0)}55%{opacity:.95;transform:translateY(2.2px)}84%{opacity:.86;transform:translateY(4.4px)}100%{opacity:0;transform:translateY(6.6px)}}
+.header>.brand>.brand-alt{position:absolute;left:40px;top:-2px;font:600 9.5px/1 var(--mono);letter-spacing:.045em;color:var(--brand-ice);text-shadow:0 0 8px var(--brand-ice-glow);white-space:nowrap;opacity:0;transform:translateY(3px);pointer-events:none}
+.header>.brand.is-overdrive>.brand-alt{animation:brand-alt-emerge 1.52s var(--spring) forwards}
+@keyframes brand-alt-emerge{0%{opacity:0;transform:translateY(3px)}18%,78%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(-2px)}}
+@media (max-width:1100px){
+.header>.brand::before{content:"";position:absolute;inset:-4px -10px -4px -6px}
+}
+@media (max-width:1100px) and (min-width:720px){
+.header>.brand>.brand-alt{left:1px;top:38px;font-size:8.5px}
+}
+@media (max-width:719px){
+.header>.brand>.brand-alt{left:37px;top:50%;margin-top:-4.5px;font-size:9px}
+}
+@media (max-width:430px){
+.header:has(#ws-status:not(.connected):not(:empty))>.brand>.brand-alt{left:1px;top:41px;margin-top:0;font-size:8.5px}
+}
+@media (max-width:359px){
+.header>.brand>.brand-alt{left:1px;top:41px;margin-top:0;font-size:8.5px}
+}
+@media (prefers-reduced-motion:reduce){
+html:not(.is-scrolled) .header>.brand:active{transform:none}
+html:not(.is-scrolled) .header>.brand.is-tapped,.header>.brand.is-shimmer>.wm,.header>.brand.is-overdrive .brand-flake{animation:none}
+.header>.brand .brand-px{transition:opacity .12s ease;transform:none}
+.header>.brand.is-overdrive>.brand-alt{animation:brand-alt-fade 1.4s ease forwards;transform:none}
+}
+@keyframes brand-alt-fade{0%,100%{opacity:0}15%,80%{opacity:1}}
