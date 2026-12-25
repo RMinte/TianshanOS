@@ -1267,3 +1267,53 @@ test('Review 9ab9ad2 #4: navigating during failed unmount restores row write con
         await context.close();
     }
 });
+
+test('UI: directory read failure uses centered error empty state with retry, and view toggle reveal labels clip without ellipsis', async () => {
+    for (const language of ['zh-CN', 'en-US']) {
+        const { page, context, errors } = await openPage(language);
+        try {
+            await page.goto(base);
+            await page.waitForFunction(() => i18n.isReady());
+            const r = await page.evaluate(async () => {
+                closeLoginModal();
+                let fail = true;
+                api.storageStatus = async () => fail ? Promise.reject(Object.assign(new ApiOperationError({ code: 10, error: 'Failed to fetch' }, 'storage.status'), { kind: 'network' })) : { code: 0, data: { sd: { mounted: true }, spiffs: { mounted: true } } };
+                api.storageList = async () => {
+                    if (fail) throw Object.assign(new ApiOperationError({ code: 10, error: 'Failed to fetch' }, 'storage.list'), { kind: 'network' });
+                    return { code: 0, data: { entries: [{ name: 'ok.png', type: 'file', size: 12 }] } };
+                };
+                await loadFilesPage();
+                const list = document.getElementById('file-list');
+                const expectedMsg = describeFailure({ op: 'file.list', error: Object.assign(new ApiOperationError({ code: 10, error: 'Failed to fetch' }, 'storage.list'), { kind: 'network' }), endpoint: 'storage.list', write: false }).message;
+                const before = {
+                    hasEmpty: !!list.querySelector('.files-empty'),
+                    hasBadIco: !!list.querySelector('.files-empty-ico.bad'),
+                    title: list.querySelector('.files-empty-title')?.childNodes[0]?.textContent || '',
+                    desc: list.querySelector('.files-empty-desc')?.textContent || '',
+                    includesFull: list.textContent.includes(expectedMsg),
+                    hasRetry: !!list.querySelector('.btn-retry-dir')
+                };
+                fail = false;
+                list.querySelector('.btn-retry-dir').click();
+                await new Promise(resolve => {
+                    const check = () => document.querySelector('#file-list [data-name="ok.png"]') ? resolve() : setTimeout(check, 20);
+                    check();
+                });
+                const viewTextOverflow = [...document.querySelectorAll('.files-view-group .btn.reveal > .btn-lbl > span')].map(el => getComputedStyle(el).textOverflow);
+                return { before, recovered: !!document.querySelector('#file-list [data-name="ok.png"]'), viewTextOverflow };
+            });
+
+            assert.equal(r.before.hasEmpty, true);
+            assert.equal(r.before.hasBadIco, true);
+            assert.equal(r.before.title, language === 'zh-CN' ? '读取文件夹内容失败' : 'Failed to read the folder contents');
+            assert(r.before.desc.length > 0);
+            assert.equal(r.before.includesFull, true);
+            assert.equal(r.before.hasRetry, true);
+            assert.equal(r.recovered, true);
+            assert.deepEqual(r.viewTextOverflow, ['clip', 'clip']);
+            assert.deepEqual(errors, []);
+        } finally {
+            await context.close();
+        }
+    }
+});

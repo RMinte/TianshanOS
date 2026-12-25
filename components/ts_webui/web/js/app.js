@@ -12751,6 +12751,31 @@ function renderSdEmptyOrMissing(listContainer, path, isMissing) {
     `;
 }
 
+function renderSdErrorNotice(listContainer, error) {
+    const failure = describeFailure({ op: 'file.list', error, endpoint: 'storage.list', write: false });
+    const msg = failure.message;
+    const action = typeof t === 'function' ? t('failure.ops.file.list.failed') : '';
+    let title = msg;
+    let sep = '';
+    let desc = '';
+    if (action && msg.startsWith(action) && msg.length > action.length) {
+        const rest = msg.slice(action.length);
+        const match = rest.match(/^([：:]\s*|[。.]\s*)(.+)$/);
+        if (match) {
+            title = action;
+            sep = match[1];
+            desc = match[2];
+        }
+    }
+    listContainer.innerHTML =
+        `<div class="files-empty">` +
+            `<div class="files-empty-ico bad"><svg class="i" aria-hidden="true"><use href="#ri-error-warning-line"/></svg></div>` +
+            `<div class="files-empty-title">${escapeHtml(title)}${sep ? `<span class="sr-only">${escapeHtml(sep)}</span>` : ''}</div>` +
+            `${desc ? `<div class="files-empty-desc">${escapeHtml(desc)}</div>` : ''}` +
+            `<div class="acts" style="margin-top:6px"><button type="button" class="btn sm btn-retry-dir" onclick="refreshFilesPage({ preserveViewMode: true })"><svg class="i" aria-hidden="true"><use href="#ri-refresh-line"/></svg>${escapeHtml(t('files.retry'))}</button></div>` +
+        `</div>`;
+}
+
 async function createMissingDirectory(path) {
     const target = normalizeFilePath(path);
     if (!canStartSdWriteUi(target)) {
@@ -12922,7 +12947,7 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
         } else if (kind === 'missing') {
             renderSdEmptyOrMissing(listContainer, targetPath, true);
         } else {
-            listContainer.textContent = failureText({ op: 'file.list', error: e, endpoint: 'storage.list', write: false });
+            renderSdErrorNotice(listContainer, e);
         }
         updateFilesHeaderActions();
         updateSelectionUI();

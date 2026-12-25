@@ -27,13 +27,14 @@ test('top-left brand Easter egg: lazy hydration, Emoji2Pixel single click, anti-
         assert.equal(idle.px, 0);
         assert.equal(idle.alt, 0);
 
-        // 2. Hover lazily hydrates the micro-grid, 12x9 LED matrix, snowfall and 42°02′N · 7439m without any summit reticle
+        // 2. Hover lazily hydrates the micro-grid, 12x9 LED matrix, snowfall and 42°02′N · 7439m while keeping the default cursor
         await page.hover('.header > .brand');
         await page.waitForFunction(() => document.querySelector('.header > .brand.is-fx-ready'));
         const hov = await page.evaluate(() => {
             const b = document.querySelector('.header > .brand');
             const alt = b.querySelector('.brand-alt');
             return {
+                cursor: getComputedStyle(b).cursor,
                 bgPath: b.querySelectorAll('path.brand-bg-dots').length,
                 px: b.querySelectorAll('.brand-px').length,
                 snowPx: b.querySelectorAll('.brand-px.is-snow').length,
@@ -43,6 +44,7 @@ test('top-left brand Easter egg: lazy hydration, Emoji2Pixel single click, anti-
                 altOpacity: Number(getComputedStyle(alt).opacity)
             };
         });
+        assert.equal(hov.cursor, 'default');
         assert.equal(hov.bgPath, 1);
         assert.equal(hov.px, 42);
         assert.equal(hov.snowPx, 9);
