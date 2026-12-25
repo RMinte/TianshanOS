@@ -1,0 +1,38 @@
+"""Classify complete ready traces without assuming B achieved the target."""
+
+
+def classify(arm, events):
+    if not __debug__:
+        raise RuntimeError("Replay requires assertions")
+    assert arm in ("A", "B")
+    write, = [t for t, code in events if code == 56]
+    codes = [code for t, code in events if t <= write]
+    assert codes.count(25) == codes.count(26) == codes.count(47) == 1
+    assert codes.index(25) < codes.index(26) < codes.index(45) < codes.index(47)
+    handoffs = [k for k in codes if k in (65, 66)]
+    assert len(handoffs) == int(arm == "B"), "missing or duplicate transfer decision"
+    if handoffs:
+        assert codes.index(26) < codes.index(handoffs[0]) < codes.index(45)
+    transferred = handoffs == [65]
+    fresh = codes.count(40)
+    assert fresh == int(not transferred), "unexpected monitor connection count"
+    assert not any(k in codes for k in (50, 54, 60, 62)), "non-normal run"
+    expected = [31, 32, 33, 34, 25, 26]
+    if handoffs:
+        expected += handoffs
+    count = codes.count(45)
+    for i in range(count):
+        expected.append(45)
+        expected += [40, 31, 32, 33, 34] if i == 0 and fresh else [53]
+        expected += [41, 42, 43, 44]
+        expected += [46] if i < count - 1 else [67, 47]
+    relevant = set(expected) | {40, 53, 65, 66}
+    assert [k for k in codes if k in relevant] == expected, "incomplete or reordered SSH trace"
+    return dict(
+        ssh_stages=[codes.count(k) for k in (31, 32, 33, 34)],
+        connections=codes.count(34),
+        monitor_connections=fresh,
+        handoff=codes.count(65),
+        fallback=codes.count(66),
+        release=codes.count(67),
+    )

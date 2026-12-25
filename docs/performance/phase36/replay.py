@@ -2,6 +2,7 @@
 
 import json
 import sys
+from connection_trace import classify
 
 arm = sys.argv[1]
 assert arm in ("A", "B")
@@ -135,18 +136,8 @@ def trial(launch, b):
     assert not times(62) and not any(q < write for q in times(60))
     assert len(times(42)) == len(times(43)) == len(ends)
     assert b["ms"] == 1000
-    assert len(times(40)) == (arm == "A")
-    assert len(times(65)) == (arm == "B") and not times(66)
+    trace = classify(arm, ev)
     assert once(67) < match < once(55)
-    # Count libssh2 events only through confirmation. The single log read is later.
-    stages = [[v for v in times(k) if v < write] for k in (31, 32, 33, 34)]
-    assert all(len(v) == 1 + (arm == "A") for v in stages)
-    assert all(x <= y <= z <= w for x, y, z, w in zip(*stages))
-    assert stages[3][0] < launch
-    if arm == "B":
-        assert once(65) < first
-    else:
-        assert first <= once(40) <= stages[0][1]
     cold = {r["watch_cpu"] for r in rows if ends[0]+15000 < r["us"] < times(45)[1]-15000}
     first_cpu = cold.pop() if len(cold) == 1 else None
     active = [r for r in rows if t < r["us"] < write]
@@ -175,8 +166,7 @@ def trial(launch, b):
     return dict(
         arm=arm,
         sha256=b["sha256"],
-        ssh_stages=[len(q) for q in stages],
-        handoff=len(times(65)), fallback=len(times(66)), release=len(times(67)),
+        **trace,
         first_cpu_us=first_cpu,
         later_cpu_us=round((cpu-first_cpu)/(len(ends)-1)) if first_cpu else None,
         action_us=max(action),
@@ -229,7 +219,6 @@ def trial(launch, b):
         notices=len(ui_ts("data")),
         queries=len(ui_ts("list")),
         checks=len(ends),
-        connections=len(times(40)),
         reuse=len(times(53)),
         gaps=gaps,
         task_us=cpu,
