@@ -20,8 +20,10 @@ def lines(path):
 samples = lines("meter.jsonl")
 rows = [r for r in samples if "us" in r]
 events = sorted((t, k) for r in rows for t, k in r["events"])
+supplement = lines("supplement.jsonl") if (Path(__file__).parent / arm / "supplement.jsonl").exists() else []
+events = sorted(set(events).union(divmod(x, 100) for r in supplement for x in r["events"]))
 browser = lines("browser.jsonl")
-launches = [t for t, k in events if k == 25]
+launches = [t for t, k in events if k == 26]
 assert len(launches) == len(browser)
 assert not any("error" in r for r in samples)
 base = samples[0]["epoch_ns"] / 1e6
@@ -62,10 +64,10 @@ def usage(a, b):
     )
 
 
-def trial(launch, b):
-    mapped, uncertainty = offset(launch)
-    t = launch - round((mapped - b["click"]) * 1000)
-    assert 0 < launch - t < 3e6
+def trial(receipt, b):
+    mapped, uncertainty = offset(receipt)
+    t = receipt - round((mapped - b["click"]) * 1000)
+    assert 0 < receipt - t < 3e6
 
     ev = [(q, k) for q, k in events if t - 50000 <= q < t + 40e6]
 
@@ -136,13 +138,17 @@ def trial(launch, b):
     assert not times(62) and not any(q < write for q in times(60))
     assert len(times(42)) == len(times(43)) == len(ends)
     assert b["ms"] == 1000
-    trace = classify(arm, ev)
+    overflow = any(len(r["events"]) == 32 and any(k in (25,26) for _, k in r["events"]) for r in rows if abs(r["us"]-receipt)<2e6)
+    trace = classify(arm, ev, overflow=overflow)
     assert once(67) < match < once(55)
     cold = {r["watch_cpu"] for r in rows if ends[0]+15000 < r["us"] < times(45)[1]-15000}
     first_cpu = cold.pop() if len(cold) == 1 else None
     active = [r for r in rows if t < r["us"] < write]
     action = [r["executor"] for r in active if r["executor"] is not None]
     assert action
+    prior = [r["executor"] for r in rows if r["us"] < t][-1] or 0
+    if times(13) or action[0] < prior:
+        prior = 0
     cpu_get = [(r["end"]-r["start"])/1000 for r in active]
     assert all(a < z for a, z in zip(times(45), ends))
     assert all(r["watch"] is None for r in rows if write + 1e6 < r["us"] < write + 9e6)
@@ -163,17 +169,40 @@ def trial(launch, b):
         return 2 * dt - i0 - i1
 
     assert b["frames"] and b["http"]
+    variables = [v for v in b["http"] if v[3] == "variables"]
+    assert variables
+    slowest = max(variables, key=lambda v: v[0])
+    # Both timelines share the host monotonic clock after export.
+    start_ms = b["click"] + slowest[4] - base
+    coincident = [(r["end"] - r["start"]) / 1000 for r in rows
+                  if r["start"] / 1000 <= start_ms + slowest[0] and r["end"] / 1000 >= start_ms]
+    extra_reads = [r for r in supplement if t < r["us"] < write]
+    assert [r["delay"] for r in extra_reads] == ([] if b["s"] < 30 else [650, 1050, 1450, 1850])
+    assert all(0 < r["ms"] < 300 for r in extra_reads)
+
     return dict(
         arm=arm,
         sha256=b["sha256"],
         **trace,
         first_cpu_us=first_cpu,
         later_cpu_us=round((cpu-first_cpu)/(len(ends)-1)) if first_cpu else None,
-        action_us=max(action),
+        action_us=max(action)-prior,
+        action_baseline_us=prior,
         action_exited=active[-1]["executor"] is None,
+        click_free_min=min(r["free"] for r in active),
+        click_block_min=min(r["block"] for r in active),
+        click_psram_min=min(r["psram"] for r in active),
+        active_samples=len(active),
         cpu_get_peak=max(cpu_get),
         cpu_get_slow=sum(x>300 for x in cpu_get),
-        variables_peak=max([v[0] for v in b["http"] if v[3]=="variables"],default=None),
+        variables_peak=slowest[0],
+        variables_overlap_cpu_ms=coincident,
+        variables_count=len(variables),
+        supplemental_gets=len(extra_reads),
+        duty_after=usage(write + 3e5, write + 9.5e6)["cpu"],
+        trigger_latency=round(ui_ts("trigger")[0]-b["click"], 3),
+        auth_success_observed=trace["ssh_stages"][3],
+        ready_error=round(write/1000-ms, 3),
         click_pct=round(50*busy(t,write)/(write-t),3),
         monitor_start=(first-t)/1000,
         prepared=(times(41)[0]-first)/1000,
@@ -182,6 +211,8 @@ def trial(launch, b):
         accepted=round(ui_ts("ack")[0] - b["click"], 3),
         initial=round(first_dom[0] - b["click"], 3),
         core_ms=round(busy(t, write) / 1000, 2),
+        click28_pct=round(busy(t, t + 28e6) / 560000, 3),
+        padded28_pct=round(busy(t - 1e6, t + 27e6) / 560000, 3),
         fixed_pct=round(busy(first, first + 28000000) / 560000, 3),
         commands=3 * len(ends),
         checks_ms=[round((v - u) / 1000, 3) for u, v in zip(times(45), ends)],
@@ -199,11 +230,12 @@ def trial(launch, b):
         s=b["s"],
         sleep=spent,
         click_error=round(uncertainty, 3),
-        launch=(once(25) - t) / 1000,
+        launch=(once(25) - t) / 1000 if times(25) else None,
+        launch_bounds=None if times(25) else [(once(k)-t)/1000 for k in (23,26)],
         receipt=(once(26) - t) / 1000,
         match=(match - t) / 1000,
         write=(write - t) / 1000,
-        poll_est=[round((match - once(k)) / 1000 - spent, 3) for k in (26, 25)],
+        poll_est=[round((match - once(k)) / 1000 - spent, 3) for k in (26, 25 if times(25) else 23)],
         ws_tx=send,
         ws_rx=received,
         err=round(err, 3),

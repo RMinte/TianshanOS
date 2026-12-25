@@ -23,13 +23,13 @@
         }
       ],
       "power": "正常运行",
-      "volts": 27.71,
+      "volts": 27.78,
       "brightness": [
         255,
         0,
         57
       ],
-      "touch_speed": 29
+      "touch_speed": 44
     },
     "A-boot": {
       "version": "0.8.0+s0fbf2caf",
@@ -44,11 +44,36 @@
           "enabled": true,
           "mode": "auto",
           "rpm": 0,
-          "duty": 17
+          "duty": 16
         }
       ],
       "power": "正常运行",
-      "volts": 27.78,
+      "volts": 27.85,
+      "brightness": [
+        255,
+        0,
+        57
+      ],
+      "touch_speed": 44
+    },
+    "B-boot": {
+      "version": "0.8.0+s721052d4",
+      "slot": "ota_0",
+      "mounted": {
+        "spiffs": true,
+        "sd": true
+      },
+      "fans": [
+        {
+          "id": 0,
+          "enabled": true,
+          "mode": "auto",
+          "rpm": 0,
+          "duty": 16
+        }
+      ],
+      "power": "正常运行",
+      "volts": 27.49,
       "brightness": [
         255,
         0,
@@ -57,7 +82,7 @@
       "touch_speed": 44
     },
     "pre-recheck-E": {
-      "version": "0.8.0+s0fbf2caf",
+      "version": "0.8.0+s721052d4",
       "slot": "ota_0",
       "mounted": {
         "spiffs": true,
@@ -73,7 +98,7 @@
         }
       ],
       "power": "正常运行",
-      "volts": 27.78,
+      "volts": 27.74,
       "brightness": [
         255,
         0,
@@ -94,7 +119,7 @@
           "enabled": true,
           "mode": "auto",
           "rpm": 0,
-          "duty": 19
+          "duty": 15
         }
       ],
       "power": "正常运行",
@@ -107,128 +132,206 @@
       "touch_speed": 44
     }
   },
-  "attempts": 0,
+  "attempts": 12,
   "meter_removed": true,
+  "boundaries": {
+    "E/boundary-clean": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [],
+      "triggers": [],
+      "commands": 0
+    },
+    "E/boundary-entry": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [],
+      "triggers": [],
+      "commands": 0
+    },
+    "armA/boundary-before": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [],
+      "triggers": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "commands": 12
+    },
+    "armA/boundary-after": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped"
+      ],
+      "triggers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "commands": 12
+    },
+    "armA/boundary-entry": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [],
+      "triggers": [],
+      "commands": 0
+    },
+    "armB/boundary-before": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [],
+      "triggers": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "commands": 12
+    },
+    "armB/boundary-clean": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped"
+      ],
+      "triggers": [],
+      "commands": 0
+    },
+    "armB/boundary-after": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped"
+      ],
+      "triggers": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "commands": 12
+    }
+  },
+  "configuration": {
+    "before": [
+      [
+        30,
+        "67b2f2a64bd02f143151688f206f97eaaf82a305b05c1b5dffd291d30ea8f454"
+      ],
+      [
+        5,
+        "38c48409a74b94eef9e6313e2387586b92b15729a3ff6479c62f628e6014e339"
+      ]
+    ],
+    "after": [
+      [
+        30,
+        "67b2f2a64bd02f143151688f206f97eaaf82a305b05c1b5dffd291d30ea8f454"
+      ],
+      [
+        5,
+        "38c48409a74b94eef9e6313e2387586b92b15729a3ff6479c62f628e6014e339"
+      ]
+    ]
+  },
   "events": [
     {
-      "utc": "2026-12-25T13:53:50.815481+00:00",
+      "utc": "2026-12-25T15:25:20.343506+00:00",
       "stage": "layout",
       "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
       "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
     },
     {
-      "utc": "2026-12-25T13:53:50.924958+00:00",
-      "stage": "readback",
-      "name": "otadata",
-      "length": 8192,
-      "seconds": 0.11,
-      "sha256": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3"
-    },
-    {
-      "utc": "2026-12-25T13:53:50.950644+00:00",
+      "utc": "2026-12-25T15:25:20.367875+00:00",
       "stage": "verified-full",
       "name": "otadata",
       "length": 8192,
       "sha256": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3"
     },
     {
-      "utc": "2026-12-25T13:53:50.951657+00:00",
-      "stage": "selection",
-      "rows": [
-        {
-          "seq": 1,
-          "status": 2,
-          "valid": true
-        },
-        {
-          "seq": 4294967295,
-          "status": 4294967295,
-          "valid": false
-        }
-      ],
-      "chosen": "ota_0"
-    },
-    {
-      "utc": "2026-12-25T13:54:29.749769+00:00",
-      "stage": "readback",
-      "name": "ota_0",
-      "length": 3145728,
-      "seconds": 38.8,
-      "sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
-    },
-    {
-      "utc": "2026-12-25T13:54:34.850864+00:00",
-      "stage": "verified-full",
-      "name": "ota_0",
-      "length": 3145728,
-      "sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
-    },
-    {
-      "utc": "2026-12-25T13:55:13.687936+00:00",
-      "stage": "readback",
-      "name": "ota_1",
-      "length": 3145728,
-      "seconds": 38.83,
-      "sha256": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d"
-    },
-    {
-      "utc": "2026-12-25T13:55:18.790875+00:00",
+      "utc": "2026-12-25T15:25:25.477420+00:00",
       "stage": "verified-full",
       "name": "ota_1",
       "length": 3145728,
       "sha256": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d"
     },
     {
-      "utc": "2026-12-25T13:55:57.460108+00:00",
-      "stage": "readback",
-      "name": "www",
-      "length": 3145728,
-      "seconds": 38.66,
-      "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
-    },
-    {
-      "utc": "2026-12-25T13:56:02.562054+00:00",
+      "utc": "2026-12-25T15:25:30.600314+00:00",
       "stage": "verified-full",
       "name": "www",
       "length": 3145728,
       "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
     },
     {
-      "utc": "2026-12-25T13:56:02.631408+00:00",
-      "stage": "layout",
-      "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
-      "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
-    },
-    {
-      "utc": "2026-12-25T13:56:02.655858+00:00",
-      "stage": "verified-full",
-      "name": "otadata",
-      "length": 8192,
-      "sha256": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3"
-    },
-    {
-      "utc": "2026-12-25T13:56:07.756904+00:00",
-      "stage": "verified-full",
-      "name": "ota_1",
-      "length": 3145728,
-      "sha256": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d"
-    },
-    {
-      "utc": "2026-12-25T13:56:12.875484+00:00",
-      "stage": "verified-full",
-      "name": "www",
-      "length": 3145728,
-      "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
-    },
-    {
-      "utc": "2026-12-25T13:56:17.982998+00:00",
+      "utc": "2026-12-25T15:25:35.706851+00:00",
       "stage": "verified-full",
       "name": "ota_0",
       "length": 3145728,
       "sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
     },
     {
-      "utc": "2026-12-25T13:56:18.007145+00:00",
+      "utc": "2026-12-25T15:25:35.729814+00:00",
       "stage": "writing",
       "name": "www",
       "addr": "0x6a4000",
@@ -236,14 +339,14 @@
       "length": 724992
     },
     {
-      "utc": "2026-12-25T13:56:29.110343+00:00",
+      "utc": "2026-12-25T15:25:46.841023+00:00",
       "stage": "verified-full",
       "name": "www",
       "length": 3145728,
       "sha256": "77267d96be323b7bf860bbc43f0b29ecc6e112f08bbf663b751683273c335dd1"
     },
     {
-      "utc": "2026-12-25T13:56:29.135006+00:00",
+      "utc": "2026-12-25T15:25:46.867157+00:00",
       "stage": "writing",
       "name": "ota_0",
       "addr": "0x20000",
@@ -251,82 +354,74 @@
       "length": 2297856
     },
     {
-      "utc": "2026-12-25T13:56:51.215901+00:00",
+      "utc": "2026-12-25T15:26:09.013800+00:00",
       "stage": "verified-full",
       "name": "ota_0",
       "length": 3145728,
       "sha256": "7a446c96fa629752a96a364e16578809671ba5617b172b83d7cc5373c9f683aa"
     },
     {
-      "utc": "2026-12-25T13:56:51.272732+00:00",
+      "utc": "2026-12-25T15:26:09.070715+00:00",
       "stage": "layout",
       "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
       "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
     },
     {
-      "utc": "2026-12-25T13:56:51.389918+00:00",
+      "utc": "2026-12-25T15:26:09.185461+00:00",
       "stage": "reset"
     },
     {
-      "utc": "2026-12-25T13:56:59.872994+00:00",
+      "utc": "2026-12-25T15:26:14.486545+00:00",
       "stage": "wired-response",
       "role": "A",
-      "after_reset_s": 8.48,
-      "attempts": 13,
-      "uptime_ms": 7528,
+      "after_reset_s": 5.298,
+      "attempts": 4,
+      "uptime_ms": 4345,
       "version": "0.8.0+s0fbf2caf"
     },
     {
-      "utc": "2026-12-25T14:05:01.350970+00:00",
+      "utc": "2026-12-25T15:33:05.354612+00:00",
       "stage": "layout",
       "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
       "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
     },
     {
-      "utc": "2026-12-25T14:05:01.378182+00:00",
+      "utc": "2026-12-25T15:33:05.382356+00:00",
       "stage": "verified-full",
       "name": "otadata",
       "length": 8192,
       "sha256": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3"
     },
     {
-      "utc": "2026-12-25T14:05:06.486284+00:00",
+      "utc": "2026-12-25T15:33:10.490635+00:00",
       "stage": "verified-full",
       "name": "ota_1",
       "length": 3145728,
       "sha256": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d"
     },
     {
-      "utc": "2026-12-25T14:05:11.610509+00:00",
+      "utc": "2026-12-25T15:33:15.616935+00:00",
       "stage": "verified-full",
       "name": "www",
       "length": 3145728,
       "sha256": "77267d96be323b7bf860bbc43f0b29ecc6e112f08bbf663b751683273c335dd1"
     },
     {
-      "utc": "2026-12-25T14:05:16.714470+00:00",
+      "utc": "2026-12-25T15:33:20.725448+00:00",
       "stage": "verified-full",
       "name": "ota_0",
       "length": 3145728,
       "sha256": "7a446c96fa629752a96a364e16578809671ba5617b172b83d7cc5373c9f683aa"
     },
     {
-      "utc": "2026-12-25T14:05:16.737719+00:00",
-      "stage": "writing",
-      "name": "www",
-      "addr": "0x6a4000",
-      "end": "0x755000",
-      "length": 724992
-    },
-    {
-      "utc": "2026-12-25T14:05:27.660249+00:00",
+      "utc": "2026-12-25T15:33:25.835710+00:00",
       "stage": "verified-full",
       "name": "www",
       "length": 3145728,
-      "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+      "sha256": "77267d96be323b7bf860bbc43f0b29ecc6e112f08bbf663b751683273c335dd1"
     },
     {
-      "utc": "2026-12-25T14:05:27.685425+00:00",
+      "utc": "2026-12-25T15:33:25.861179+00:00",
       "stage": "writing",
       "name": "ota_0",
       "addr": "0x20000",
@@ -334,52 +429,147 @@
       "length": 2297856
     },
     {
-      "utc": "2026-12-25T14:05:49.684207+00:00",
+      "utc": "2026-12-25T15:33:47.938836+00:00",
       "stage": "verified-full",
       "name": "ota_0",
       "length": 3145728,
-      "sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
+      "sha256": "ce841c65c2d3d4187424571ab3617249675a88012798bd8d7dee1e8c78f46a26"
     },
     {
-      "utc": "2026-12-25T14:05:49.740931+00:00",
+      "utc": "2026-12-25T15:33:47.996172+00:00",
       "stage": "layout",
       "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
       "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
     },
     {
-      "utc": "2026-12-25T14:05:49.766244+00:00",
+      "utc": "2026-12-25T15:33:48.123118+00:00",
+      "stage": "reset"
+    },
+    {
+      "utc": "2026-12-25T15:33:56.640623+00:00",
+      "stage": "wired-response",
+      "role": "B",
+      "after_reset_s": 8.515,
+      "attempts": 13,
+      "uptime_ms": 7564,
+      "version": "0.8.0+s721052d4"
+    },
+    {
+      "utc": "2026-12-25T15:40:57.380562+00:00",
+      "stage": "layout",
+      "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
+    },
+    {
+      "utc": "2026-12-25T15:40:57.406421+00:00",
       "stage": "verified-full",
       "name": "otadata",
       "length": 8192,
       "sha256": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3"
     },
     {
-      "utc": "2026-12-25T14:05:54.874034+00:00",
+      "utc": "2026-12-25T15:41:02.515396+00:00",
       "stage": "verified-full",
       "name": "ota_1",
       "length": 3145728,
       "sha256": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d"
     },
     {
-      "utc": "2026-12-25T14:06:33.687540+00:00",
-      "stage": "readback",
+      "utc": "2026-12-25T15:41:07.644240+00:00",
+      "stage": "verified-full",
+      "name": "www",
+      "length": 3145728,
+      "sha256": "77267d96be323b7bf860bbc43f0b29ecc6e112f08bbf663b751683273c335dd1"
+    },
+    {
+      "utc": "2026-12-25T15:41:12.749997+00:00",
+      "stage": "verified-full",
       "name": "ota_0",
       "length": 3145728,
-      "seconds": 38.81,
+      "sha256": "ce841c65c2d3d4187424571ab3617249675a88012798bd8d7dee1e8c78f46a26"
+    },
+    {
+      "utc": "2026-12-25T15:41:12.774903+00:00",
+      "stage": "writing",
+      "name": "www",
+      "addr": "0x6a4000",
+      "end": "0x755000",
+      "length": 724992
+    },
+    {
+      "utc": "2026-12-25T15:41:23.747302+00:00",
+      "stage": "verified-full",
+      "name": "www",
+      "length": 3145728,
+      "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+    },
+    {
+      "utc": "2026-12-25T15:41:23.774318+00:00",
+      "stage": "writing",
+      "name": "ota_0",
+      "addr": "0x20000",
+      "end": "0x251000",
+      "length": 2297856
+    },
+    {
+      "utc": "2026-12-25T15:41:45.802466+00:00",
+      "stage": "verified-full",
+      "name": "ota_0",
+      "length": 3145728,
       "sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
     },
     {
-      "utc": "2026-12-25T14:06:33.801486+00:00",
+      "utc": "2026-12-25T15:41:45.860270+00:00",
+      "stage": "layout",
+      "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
+    },
+    {
+      "utc": "2026-12-25T15:41:45.886521+00:00",
+      "stage": "verified-full",
+      "name": "otadata",
+      "length": 8192,
+      "sha256": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3"
+    },
+    {
+      "utc": "2026-12-25T15:41:50.999012+00:00",
+      "stage": "verified-full",
+      "name": "ota_1",
+      "length": 3145728,
+      "sha256": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d"
+    },
+    {
+      "utc": "2026-12-25T15:42:29.817637+00:00",
+      "stage": "readback",
+      "name": "ota_0",
+      "length": 3145728,
+      "seconds": 38.82,
+      "sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
+    },
+    {
+      "utc": "2026-12-25T15:42:29.934521+00:00",
       "stage": "reset"
     },
     {
-      "utc": "2026-12-25T14:06:39.082553+00:00",
+      "utc": "2026-12-25T15:42:55.573797+00:00",
       "stage": "wired-response",
       "role": "E",
-      "after_reset_s": 5.278,
-      "attempts": 4,
-      "uptime_ms": 4327,
+      "after_reset_s": 25.637,
+      "attempts": 57,
+      "uptime_ms": 24683,
       "version": "0.8.0+29203c2"
     }
-  ]
+  ],
+  "browser": {
+    "original_and_restored": {
+      "app.js": "dd0c64abd748f19c749b2dece8e8ffc9ff723a658e3d91e245fe4ee22c6c94ee",
+      "api.js": "c8be3069232308a4f3a19ad89df5d1418ed45e24c85fdd3fcc2619e3742e71bd"
+    },
+    "A_and_B": {
+      "app.js": "2398fbbad30745e934a88df48effbd2982e01520eaafefa4d0f52758441c07ef",
+      "api.js": "55ebd42a54103dd659bcd88538a0c8cd5dc63106054911553f071d8e582f5f19"
+    },
+    "logged_out": true,
+    "led_vm_poll_enabled": false
+  }
 }

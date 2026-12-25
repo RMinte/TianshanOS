@@ -34,6 +34,26 @@ class TraceTest(unittest.TestCase):
                     with self.assertRaises((AssertionError, ValueError)):
                         classify("B", rows[:i] + change + rows[i+1:])
 
+    def test_overflow_reports_gap_without_fabricating_auth(self):
+        rows = trace(None)
+        rows[3] = (3, 24)
+        with self.assertRaises(AssertionError):
+            classify("A", rows)
+        result = classify("A", rows, overflow=True)
+        self.assertTrue(result["launch_auth_inferred"])
+        self.assertEqual(result["ssh_stages"], [2, 2, 2, 1])
+        self.assertEqual(result["connections"], 2)
+        with self.assertRaises(AssertionError):
+            classify("A", rows[:3] + rows[4:], overflow=True)
+
+    def test_missing_dispatch_requires_bracketing(self):
+        rows = trace(65)
+        rows[4] = (4, 23)
+        rows.insert(6, (5, 27))
+        with self.assertRaises(AssertionError):
+            classify("B", rows)
+        self.assertEqual(classify("B", rows, overflow=True)["connections"], 1)
+
     def test_unexpected_connection(self):
         rows = trace(65)
         with self.assertRaises(AssertionError):
