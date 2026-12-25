@@ -106,6 +106,8 @@ static int httpd_ssl_start(void **h,httpd_ssl_config_t *cfg){
     *h=&tls;return ESP_OK;
 }
 static time_t device_time, firmware_day;
+// The extracted listener omits ts_https_server.h and its forward declaration.
+void ts_web_request_end(void);
 #define TS_FIRMWARE_DAY firmware_day
 #define time(unused) device_time
 #include "transport.inc"
@@ -275,6 +277,9 @@ int main(void){
     device_time=time(NULL);
     assert(ts_web_tls_recover_self("fixture")==ESP_OK && mode==2); // still-valid enterprise certificate
     assert(select_slot(1)==ESP_OK && restart()==ESP_OK && enterprise);
+    assert(ts_web_request_begin());
+    assert(change(off,3)==409 && current==&tls);
+    ts_web_request_end();
     assert(ts_web_job_begin());
     assert(change(off,3)==409 && current==&tls);
     ts_web_job_end();
