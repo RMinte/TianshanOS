@@ -1,0 +1,735 @@
+{
+  "version": "0.8.0+29203c2",
+  "slot": "ota_0",
+  "rule_sha256": "67b2f2a64bd02f143151688f206f97eaaf82a305b05c1b5dffd291d30ea8f454",
+  "source": {
+    "id": "led-vm-clock",
+    "label": "灯效本地时钟",
+    "enabled": true,
+    "poll_interval_ms": 2000,
+    "type": "rest",
+    "connected": false,
+    "last_update_ms": 9270899,
+    "mapping_count": 2,
+    "update_mode": "polling",
+    "restricted": true
+  },
+  "defs": [
+    {
+      "id": "led-vm-night",
+      "name": "灯效进入夜间",
+      "logic": "or",
+      "conditions": [
+        {
+          "value": " 00:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 01:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 02:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 03:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 04:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 05:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 06:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 23:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        }
+      ],
+      "actions": [
+        {
+          "type": "set_var",
+          "delay_ms": 0,
+          "async": false,
+          "repeat_count": 0,
+          "repeat_interval_ms": 0,
+          "template_id": "",
+          "variable": "ledvm.night",
+          "repeat_mode": "once",
+          "condition": {
+            "value": true,
+            "variable": "ledvm.clock_synced",
+            "operator": "eq",
+            "value_type": 1
+          },
+          "value_type": 1,
+          "value": true
+        }
+      ],
+      "active_revision": 3,
+      "runtime_active": true
+    },
+    {
+      "id": "led-vm-day",
+      "name": "灯效恢复日间",
+      "logic": "or",
+      "conditions": [
+        {
+          "value": " 07:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 08:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 09:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 10:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 11:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 12:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 13:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 14:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 15:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 16:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 17:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 18:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 19:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 20:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 21:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": " 22:",
+          "variable": "ledvm.clock",
+          "operator": "contains",
+          "value_type": 4
+        },
+        {
+          "value": false,
+          "variable": "ledvm.clock_synced",
+          "operator": "eq",
+          "value_type": 1
+        }
+      ],
+      "actions": [
+        {
+          "type": "set_var",
+          "delay_ms": 0,
+          "async": false,
+          "repeat_count": 0,
+          "repeat_interval_ms": 0,
+          "template_id": "",
+          "variable": "ledvm.night",
+          "repeat_mode": "once",
+          "condition": {
+            "value": true,
+            "variable": "ledvm.night",
+            "operator": "eq",
+            "value_type": 1
+          },
+          "value_type": 1,
+          "value": false
+        }
+      ],
+      "active_revision": 2,
+      "runtime_active": true
+    }
+  ],
+  "samples": [
+    {
+      "page": "#/",
+      "utc": "2026-12-25T18:15:51.716Z",
+      "sameVersion": true,
+      "matched": 30,
+      "changed": [
+        "led-vm-night"
+      ],
+      "rules": [
+        {
+          "id": "led-vm-night",
+          "revision": 3,
+          "trigger_count": 3021,
+          "last_trigger_ms": 9200520,
+          "cooldown_ms": 3000,
+          "boot_delay_s": 20,
+          "enabled": true,
+          "manual_trigger": false,
+          "types": [
+            "set_var"
+          ]
+        },
+        {
+          "id": "led-vm-day",
+          "revision": 2,
+          "trigger_count": 0,
+          "last_trigger_ms": 0,
+          "cooldown_ms": 3000,
+          "boot_delay_s": 20,
+          "enabled": true,
+          "manual_trigger": false,
+          "types": [
+            "set_var"
+          ]
+        }
+      ],
+      "vars": [
+        {
+          "name": "ledvm.night",
+          "value": true,
+          "type": "bool",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 20105,
+          "last_update_ms": 9200523,
+          "age_ms": 199,
+          "stale": false,
+          "source_id": "user"
+        },
+        {
+          "name": "ledvm.clock",
+          "value": "2026-12-26 02:15:50",
+          "type": "string",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 9199994,
+          "last_update_ms": 9199994,
+          "age_ms": 728,
+          "stale": false,
+          "source_id": "led-vm-clock"
+        },
+        {
+          "name": "ledvm.clock_synced",
+          "value": true,
+          "type": "bool",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 6624,
+          "last_update_ms": 9199994,
+          "age_ms": 728,
+          "stale": false,
+          "source_id": "led-vm-clock"
+        }
+      ],
+      "tasks": [
+        {
+          "name": "action_exec",
+          "priority": 5,
+          "stack_hwm": 12536,
+          "core": 2147483647,
+          "state": "blocked"
+        }
+      ],
+      "free": 233703,
+      "lists": 0
+    },
+    {
+      "page": "#/",
+      "utc": "2026-12-25T18:16:01.100Z",
+      "sameVersion": true,
+      "matched": 30,
+      "changed": [
+        "led-vm-night"
+      ],
+      "rules": [
+        {
+          "id": "led-vm-night",
+          "revision": 3,
+          "trigger_count": 3024,
+          "last_trigger_ms": 9209643,
+          "cooldown_ms": 3000,
+          "boot_delay_s": 20,
+          "enabled": true,
+          "manual_trigger": false,
+          "types": [
+            "set_var"
+          ]
+        },
+        {
+          "id": "led-vm-day",
+          "revision": 2,
+          "trigger_count": 0,
+          "last_trigger_ms": 0,
+          "cooldown_ms": 3000,
+          "boot_delay_s": 20,
+          "enabled": true,
+          "manual_trigger": false,
+          "types": [
+            "set_var"
+          ]
+        }
+      ],
+      "vars": [
+        {
+          "name": "ledvm.night",
+          "value": true,
+          "type": "bool",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 20105,
+          "last_update_ms": 9209646,
+          "age_ms": 456,
+          "stale": false,
+          "source_id": "user"
+        },
+        {
+          "name": "ledvm.clock",
+          "value": "2026-12-26 02:15:59",
+          "type": "string",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 9208394,
+          "last_update_ms": 9208394,
+          "age_ms": 1708,
+          "stale": false,
+          "source_id": "led-vm-clock"
+        },
+        {
+          "name": "ledvm.clock_synced",
+          "value": true,
+          "type": "bool",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 6624,
+          "last_update_ms": 9208394,
+          "age_ms": 1708,
+          "stale": false,
+          "source_id": "led-vm-clock"
+        }
+      ],
+      "tasks": [
+        {
+          "name": "action_exec",
+          "priority": 5,
+          "stack_hwm": 12536,
+          "core": 2147483647,
+          "state": "blocked"
+        }
+      ],
+      "free": 233703,
+      "lists": 3
+    },
+    {
+      "page": "#/network",
+      "utc": "2026-12-25T18:16:05.045Z",
+      "sameVersion": true,
+      "matched": 30,
+      "changed": [
+        "led-vm-night"
+      ],
+      "rules": [
+        {
+          "id": "led-vm-night",
+          "revision": 3,
+          "trigger_count": 3025,
+          "last_trigger_ms": 9212683,
+          "cooldown_ms": 3000,
+          "boot_delay_s": 20,
+          "enabled": true,
+          "manual_trigger": false,
+          "types": [
+            "set_var"
+          ]
+        },
+        {
+          "id": "led-vm-day",
+          "revision": 2,
+          "trigger_count": 0,
+          "last_trigger_ms": 0,
+          "cooldown_ms": 3000,
+          "boot_delay_s": 20,
+          "enabled": true,
+          "manual_trigger": false,
+          "types": [
+            "set_var"
+          ]
+        }
+      ],
+      "vars": [
+        {
+          "name": "ledvm.night",
+          "value": true,
+          "type": "bool",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 20105,
+          "last_update_ms": 9212686,
+          "age_ms": 1374,
+          "stale": false,
+          "source_id": "user"
+        },
+        {
+          "name": "ledvm.clock",
+          "value": "2026-12-26 02:16:03",
+          "type": "string",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 9212581,
+          "last_update_ms": 9212581,
+          "age_ms": 1479,
+          "stale": false,
+          "source_id": "led-vm-clock"
+        },
+        {
+          "name": "ledvm.clock_synced",
+          "value": true,
+          "type": "bool",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 6624,
+          "last_update_ms": 9212581,
+          "age_ms": 1479,
+          "stale": false,
+          "source_id": "led-vm-clock"
+        }
+      ],
+      "tasks": [
+        {
+          "name": "action_exec",
+          "priority": 5,
+          "stack_hwm": 12536,
+          "core": 2147483647,
+          "state": "blocked"
+        }
+      ],
+      "free": 233703,
+      "lists": 0
+    },
+    {
+      "page": "#/network",
+      "utc": "2026-12-25T18:16:22.267Z",
+      "sameVersion": true,
+      "matched": 30,
+      "changed": [
+        "led-vm-night"
+      ],
+      "rules": [
+        {
+          "id": "led-vm-night",
+          "revision": 3,
+          "trigger_count": 3031,
+          "last_trigger_ms": 9230931,
+          "cooldown_ms": 3000,
+          "boot_delay_s": 20,
+          "enabled": true,
+          "manual_trigger": false,
+          "types": [
+            "set_var"
+          ]
+        },
+        {
+          "id": "led-vm-day",
+          "revision": 2,
+          "trigger_count": 0,
+          "last_trigger_ms": 0,
+          "cooldown_ms": 3000,
+          "boot_delay_s": 20,
+          "enabled": true,
+          "manual_trigger": false,
+          "types": [
+            "set_var"
+          ]
+        }
+      ],
+      "vars": [
+        {
+          "name": "ledvm.night",
+          "value": true,
+          "type": "bool",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 20105,
+          "last_update_ms": 9230934,
+          "age_ms": 347,
+          "stale": false,
+          "source_id": "user"
+        },
+        {
+          "name": "ledvm.clock",
+          "value": "2026-12-26 02:16:22",
+          "type": "string",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 9231155,
+          "last_update_ms": 9231155,
+          "age_ms": 126,
+          "stale": false,
+          "source_id": "led-vm-clock"
+        },
+        {
+          "name": "ledvm.clock_synced",
+          "value": true,
+          "type": "bool",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 6624,
+          "last_update_ms": 9231155,
+          "age_ms": 126,
+          "stale": false,
+          "source_id": "led-vm-clock"
+        }
+      ],
+      "tasks": [
+        {
+          "name": "action_exec",
+          "priority": 5,
+          "stack_hwm": 12536,
+          "core": 2147483647,
+          "state": "blocked"
+        }
+      ],
+      "free": 233703,
+      "lists": 0
+    },
+    {
+      "page": "#/network",
+      "utc": "2026-12-25T18:17:02.868Z",
+      "sameVersion": true,
+      "matched": 30,
+      "changed": [
+        "led-vm-night"
+      ],
+      "rules": [
+        {
+          "id": "led-vm-night",
+          "revision": 3,
+          "trigger_count": 3044,
+          "last_trigger_ms": 9270458,
+          "cooldown_ms": 3000,
+          "boot_delay_s": 20,
+          "enabled": true,
+          "manual_trigger": false,
+          "types": [
+            "set_var"
+          ]
+        },
+        {
+          "id": "led-vm-day",
+          "revision": 2,
+          "trigger_count": 0,
+          "last_trigger_ms": 0,
+          "cooldown_ms": 3000,
+          "boot_delay_s": 20,
+          "enabled": true,
+          "manual_trigger": false,
+          "types": [
+            "set_var"
+          ]
+        }
+      ],
+      "vars": [
+        {
+          "name": "ledvm.night",
+          "value": true,
+          "type": "bool",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 20105,
+          "last_update_ms": 9270461,
+          "age_ms": 1419,
+          "stale": false,
+          "source_id": "user"
+        },
+        {
+          "name": "ledvm.clock",
+          "value": "2026-12-26 02:17:01",
+          "type": "string",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 9270899,
+          "last_update_ms": 9270899,
+          "age_ms": 981,
+          "stale": false,
+          "source_id": "led-vm-clock"
+        },
+        {
+          "name": "ledvm.clock_synced",
+          "value": true,
+          "type": "bool",
+          "persistent": false,
+          "readonly": false,
+          "last_change_ms": 6624,
+          "last_update_ms": 9270899,
+          "age_ms": 981,
+          "stale": false,
+          "source_id": "led-vm-clock"
+        }
+      ],
+      "tasks": [
+        {
+          "name": "action_exec",
+          "priority": 5,
+          "stack_hwm": 12536,
+          "core": 2147483647,
+          "state": "blocked"
+        }
+      ],
+      "free": 233703,
+      "lists": 0
+    }
+  ],
+  "history": {
+    "34": {
+      "rule_count_sha256": [
+        30,
+        "67b2f2a64bd02f143151688f206f97eaaf82a305b05c1b5dffd291d30ea8f454"
+      ],
+      "bounds": [
+        {
+          "name": "A-boot",
+          "utc": "2026-12-25T10:41:35.554408+00:00",
+          "version": "0.8.0+s96809c39"
+        },
+        {
+          "name": "pre-recheck-B",
+          "utc": "2026-12-25T10:46:17.959479+00:00",
+          "version": "0.8.0+s96809c39"
+        },
+        {
+          "name": "B-boot",
+          "utc": "2026-12-25T10:47:20.861611+00:00",
+          "version": "0.8.0+s104620be"
+        },
+        {
+          "name": "pre-recheck-E",
+          "utc": "2026-12-25T12:10:20.044084+00:00",
+          "version": "0.8.0+s104620be"
+        }
+      ]
+    },
+    "35": {
+      "rule_count_sha256": [
+        30,
+        "67b2f2a64bd02f143151688f206f97eaaf82a305b05c1b5dffd291d30ea8f454"
+      ],
+      "bounds": [
+        {
+          "name": "A-boot",
+          "utc": "2026-12-25T13:17:21.850026+00:00",
+          "version": "0.8.0+s104620be"
+        },
+        {
+          "name": "pre-recheck-E",
+          "utc": "2026-12-25T13:34:05.181357+00:00",
+          "version": "0.8.0+s104620be"
+        }
+      ]
+    },
+    "36": {
+      "rule_count_sha256": [
+        30,
+        "67b2f2a64bd02f143151688f206f97eaaf82a305b05c1b5dffd291d30ea8f454"
+      ],
+      "bounds": [
+        {
+          "name": "A-boot",
+          "utc": "2026-12-25T15:26:19.632555+00:00",
+          "version": "0.8.0+s0fbf2caf"
+        },
+        {
+          "name": "pre-recheck-B",
+          "utc": "2026-12-25T15:33:04.520246+00:00",
+          "version": "0.8.0+s0fbf2caf"
+        },
+        {
+          "name": "B-boot",
+          "utc": "2026-12-25T15:34:01.809569+00:00",
+          "version": "0.8.0+s721052d4"
+        },
+        {
+          "name": "pre-recheck-E",
+          "utc": "2026-12-25T15:40:56.574035+00:00",
+          "version": "0.8.0+s721052d4"
+        }
+      ]
+    }
+  }
+}

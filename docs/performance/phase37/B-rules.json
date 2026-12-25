@@ -1,0 +1,89 @@
+{
+  "state": [
+    "0.8.0+s3bbc5ab7",
+    30,
+    [
+      [
+        "led-vm-poll",
+        false,
+        3,
+        0
+      ],
+      [
+        "led-vm-night",
+        false,
+        4,
+        0
+      ],
+      [
+        "led-vm-day",
+        true,
+        2,
+        10
+      ]
+    ],
+    {
+      "total": 361571,
+      "free": 240527,
+      "allocated": 121044,
+      "largest_block": 163840,
+      "minimum": 205864
+    },
+    "visible",
+    0
+  ],
+  "vars": [
+    [
+      {
+        "name": "ledvm.night",
+        "value": false,
+        "type": "bool",
+        "persistent": false,
+        "readonly": false,
+        "last_change_ms": 2248,
+        "last_update_ms": 0,
+        "age_ms": null,
+        "stale": true,
+        "source_id": "user"
+      },
+      {
+        "name": "ledvm.clock",
+        "value": "2026-12-26 02:28:51",
+        "type": "string",
+        "persistent": false,
+        "readonly": false,
+        "last_change_ms": 110671,
+        "last_update_ms": 110671,
+        "age_ms": 1073,
+        "stale": false,
+        "source_id": "led-vm-clock"
+      },
+      {
+        "name": "ledvm.clock_synced",
+        "value": true,
+        "type": "bool",
+        "persistent": false,
+        "readonly": false,
+        "last_change_ms": 48114,
+        "last_update_ms": 110671,
+        "age_ms": 1073,
+        "stale": false,
+        "source_id": "led-vm-clock"
+      }
+    ],
+    [
+      {
+        "id": "led-vm-clock",
+        "label": "灯效本地时钟",
+        "enabled": true,
+        "poll_interval_ms": 2000,
+        "type": "rest",
+        "connected": false,
+        "last_update_ms": 110671,
+        "mapping_count": 2,
+        "update_mode": "polling",
+        "restricted": true
+      }
+    ]
+  ]
+}
