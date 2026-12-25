@@ -43,11 +43,12 @@ code = r'''
 static const char *reason_seen;
 #define ts_api_result_error(r,c,m) (reason_seen=(m))
 static bool automation_on_card, using_font, upgrading, write_protected;
+enum { TS_SD_FONT_BUSY=301, TS_SD_OTA_BUSY };
 static int ts_auto_config_eject_sd(bool root) {
     if (automation_on_card && !root) return ESP_ERR_NOT_ALLOWED;
-    return using_font?ESP_ERR_INVALID_STATE:ESP_OK;
+    return upgrading?TS_SD_OTA_BUSY:using_font?TS_SD_FONT_BUSY:ESP_OK;
 }
-static bool ts_led_text_uses_sd(void){return using_font;}
+static bool ts_storage_sd_inhibited(void){return upgrading;}
 typedef cJSON* ts_api_result_t;
 typedef struct {unsigned level;} ts_session_t;
 typedef struct {char id[10]; uint64_t bytes; const char *filesystem; bool mounted,can_format;} ts_sd_media_t;
@@ -57,13 +58,12 @@ static bool locked, in_use, missing, remount_failed;
 static unsigned esp_random(void){return ++random_id;}
 static bool ts_maintenance_locked(void){return locked;}
 static int ts_security_validate_session(uint32_t uid,ts_session_t *u){u->level=uid;return ESP_OK;}
-#define TS_OTA_JOB_NONE 0
-static int ts_ota_job(void){return upgrading;}
 static int ts_storage_sd_begin_maintenance(void){return in_use?ESP_ERR_INVALID_STATE:ESP_OK;}
-static bool ts_storage_sd_try_lock(void){return true;}
-static void ts_storage_sd_unlock(void){}
-#define TS_FILE_GUARD(name) uint8_t name=0
-#define ts_file_write_begin(path,held) ((void)(held), true)
+static bool pins;
+static bool ts_storage_sd_pin(void){assert(!pins);return pins=!in_use;}
+static void ts_storage_sd_unpin(void){assert(pins);pins=false;}
+static bool ts_storage_sd_begin_check(void){return !in_use;}
+static void ts_storage_sd_end_check(void){}
 static bool ts_storage_sd_mounted(void){return !missing;}
 static const char *ts_ota_recovery_notice(void){return NULL;}
 static int ts_storage_sd_stats(ts_storage_stats_t *s){s->used_bytes=1;s->free_bytes=1000000;return ESP_OK;}
@@ -79,7 +79,7 @@ static int ts_storage_sd_make_fat32(const char *id,void *buf,size_t n){
     formats++;return ESP_OK;
 }
 static uint64_t ts_storage_sd_generation(void){return 9;}
-static void ts_storage_sd_finish_change(uint64_t before){assert(before==9);ts_storage_sd_unlock();}
+static void ts_storage_sd_finish_change(uint64_t before){assert(before==9);}
 static int ts_storage_sd_remount_fat32(ts_sd_media_t *media){
     return remount_failed?ESP_FAIL:ts_storage_sd_inspect(media,false);
 }
@@ -88,11 +88,21 @@ static int ts_auto_prepare_sd_directory(void){return ts_storage_mkdir_p("card/co
 static int ts_storage_write_file(const char *p,const void *b,size_t n){
     FILE *f=fopen(p,"wb");if(!f)return ESP_FAIL;assert(fwrite(b,1,n,f)==n);return fclose(f);
 }
-#define ts_storage_replace_file ts_storage_write_file
+
 '''
 code += sd[sd.index('#define ROOT '):].replace('"/sdcard/"','"card/"')
+code += r"""
+#define fopen(p,m) (assert(pins),fopen(p,m))
+#define rename(a,b) (assert(pins),rename(a,b))
+#define unlink(p) (assert(pins),unlink(p))
+#define mkdir(p,m) (assert(pins),mkdir(p,m))
+"""
 code += backup[backup.index('#define BACKUPS'):backup.index('static const char *TAG')].replace('"/sdcard/backups"', '"card/backups"')
 code += r'''
+#undef mkdir
+#undef unlink
+#undef rename
+#undef fopen
 static int submit(unsigned role,const char *mode,const char *card,bool confirmed){
  cJSON *params=cJSON_CreateObject(),*data=NULL;
  cJSON_AddStringToObject(params,"mode",mode);cJSON_AddStringToObject(params,"card_id",card);
@@ -127,6 +137,7 @@ int main(void){
  upgrading=true;
  assert(!ts_api_sd_inspect(params,3,&info)&&!strcmp(cJSON_GetObjectItem(info,"media_state")->valuestring,"busy"));
  assert(cJSON_IsTrue(cJSON_GetObjectItem(info,"mounted"))&&probes==1);
+ assert(cJSON_IsTrue(cJSON_GetObjectItem(info,"cached")) && cJSON_GetObjectItem(info,"free_bytes")->valuedouble==1000000);
  cJSON_Delete(info);cJSON_Delete(params);upgrading=false;
  assert(submit(1,"fill",id,true)!=ESP_OK);
  assert(submit(3,"format",id,true)!=ESP_OK);
@@ -161,15 +172,19 @@ int main(void){
  assert(cJSON_GetArraySize(cJSON_GetObjectItem(data,"manifest"))==7);
  assert(cJSON_IsFalse(cJSON_GetObjectItem(cJSON_GetObjectItem(data,"actions"),"format")));cJSON_Delete(data);
  const char *pair="@app@",*web="@web@";
- assert(ts_ota_backup_image("APP",3,true,pair,pair)==ESP_OK);
+ in_use=true;
+ assert(ts_ota_backup_image("APP",3,true,pair,pair)==ESP_ERR_INVALID_STATE && !pins);
+ in_use=false;
+ upgrading=true;
+ assert(ts_ota_backup_image("APP",3,true,pair,pair)==ESP_OK && !pins);
  assert(access(READY,F_OK)!=0);
  assert(ts_ota_backup_image("WWW",3,false,pair,web)==ESP_OK);
- assert(!access(READY,F_OK)&&exact(BACKUPS "/www.bin","WWW"));
+ assert(!pins && !access(READY,F_OK)&&exact(BACKUPS "/www.bin","WWW"));
  assert(ts_ota_backup_image("bad",3,true,pair,pair)==ESP_OK);
  assert(ts_ota_backup_image("NEW",3,false,pair,web)!=ESP_OK);
- assert(!access(READY,F_OK)&&exact(BACKUPS "/TianShanOS.bin","APP")&&exact(BACKUPS "/www.bin","WWW"));
+ assert(!pins && !access(READY,F_OK)&&exact(BACKUPS "/TianShanOS.bin","APP")&&exact(BACKUPS "/www.bin","WWW"));
  assert(exact("card/recovery/manifest.json","old"));
- remount_failed=true;assert(!submit(4,"format",id,true)&&formats==1&&!strcmp(current.reason,"mount_failed"));
+ upgrading=false;remount_failed=true;assert(!submit(4,"format",id,true)&&formats==1&&!strcmp(current.reason,"mount_failed"));
  puts("PASS SD: roles, consent, card identity, directories only, occupancy, add-only, conflicts, pair integrity, remount");
 }
 '''

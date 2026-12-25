@@ -13,7 +13,6 @@
  *   - _index:    已存储的所有 key ID 列表
  */
 
-#include "ts_file_usage.h"
 #include "ts_storage.h"
 #include "ts_keystore.h"
 #include "ts_maintenance.h"
@@ -792,8 +791,6 @@ esp_err_t ts_keystore_touch_key(const char *id)
 static esp_err_t read_key_file(const char *path, size_t maximum, bool optional, char **bytes, size_t *length)
 {
     *bytes = NULL; *length = 0;
-    TS_FILE_GUARD(sd_in_use);
-    if (!ts_file_use_begin(path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     FILE *file = fopen(path, "rb");
     if (!file) return optional && errno == ENOENT ? ESP_OK : errno == ENOENT ? ESP_ERR_NOT_FOUND : ESP_FAIL;
     esp_err_t ret = ESP_OK;
@@ -888,8 +885,6 @@ esp_err_t ts_keystore_export_private_key_to_file(const char *id, const char *pat
         return ESP_ERR_INVALID_ARG;
     }
     
-    TS_FILE_GUARD(sd_in_use);
-    if (!ts_file_use_begin(path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     /* Metadata policy and private bytes are one version under the store owner. */
     ts_keystore_key_info_t info;
     char *priv_key = NULL;

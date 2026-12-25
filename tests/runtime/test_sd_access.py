@@ -1,150 +1,128 @@
-"""SD contention, API errors and final event ordering. RAM-only host test."""
+"""Production volume gate, real IDF driver signatures, no physical storage."""
 from test_console_lifecycle import IDF, body, run_native
-from sd_access_fixture import admission, driver
 
-api = 'components/ts_api/src/ts_api_storage.c'
-# Exercise the real timeout selection. The host substitutes a pthread gate
-# and records the requested tick budget instead of sleeping on a busy card.
-gate = r"""
-#include "esp_err.h"
-typedef unsigned TickType_t;
-static _Thread_local TickType_t wait_ticks;
-static bool s_user_ejected;
-#define pdMS_TO_TICKS(n) (n)
-#define pdTRUE 1
-#define xSemaphoreGiveRecursive(m) pthread_mutex_unlock(m)
-static pthread_mutex_t *s_gate=&sd_gate_fixture;
-#define xSemaphoreCreateRecursiveMutexStatic(dummy) (&sd_gate_fixture)
-#define xSemaphoreTakeRecursive(g,t) (wait_ticks=(t), !pthread_mutex_trylock(g))
-"""
-code = admission.replace('static bool ts_storage_sd_try_lock(void) { return !pthread_mutex_trylock(&sd_gate_fixture); }',
-                         gate + 'static bool ts_storage_sd_try_lock(void);\n') + body(driver, 'ts_storage_sd_try_lock') + r'''
-#include "cJSON.h"
-#include "esp_err.h"
-#include <dirent.h>
-#include <sys/stat.h>
+code = r'''
 #include <assert.h>
-#include <stdio.h>
-#include <stdlib.h>
+#include <pthread.h>
 #include <stdint.h>
-typedef int ts_api_result_t;
-typedef struct { size_t size; } ts_file_info_t;
-enum { TS_API_ERR_NOT_FOUND=404, TS_API_ERR_BUSY=409 };
-static const char *reason;
-#define ts_api_result_error(r,c,m) (reason=(m),*(r)=(c))
-#define ts_api_result_ok(r,d) abort()
-#define ts_storage_exists(p) false
-#define ts_storage_is_dir(p) false
-#define ts_storage_stat(p,i) ESP_FAIL
-#define TS_API_ERR_NO_MEM 501
-#define TS_API_ERR_INVALID_ARG 400
-#define TS_API_ERR_INTERNAL 500
-#define heap_caps_malloc(n,c) (abort(),(void*)0)
-#define opendir(p) (abort(),(DIR*)0)
-#define fopen(p,m) (abort(),(FILE*)0)
-static uint64_t s_generation;
-typedef int ts_sd_config_t;
-static int mounts, log_error;
-static int mount_sd_locked(const ts_sd_config_t *config){mounts++;s_card=(void*)1;s_generation++;return ESP_OK;}
-static int unmount_sd_locked(void){assert(s_users==-1);s_card=NULL;s_generation++;return ESP_OK;}
-static int ts_log_close_sd_file(void){return log_error;}
-#define sdmmc_get_status(card) ESP_OK
-static char s_mount_point[32]="/sdcard";
-enum { TS_EVENT_BASE_STORAGE,TS_EVT_STORAGE_SD_MOUNTED,TS_EVT_STORAGE_SD_UNMOUNTED };
-static int events,last_event;
-static void ts_event_post(int base,int id,const char *path,int len,int timeout){
-    assert(ts_storage_sd_try_lock()); ts_storage_sd_unlock();
-    assert(base==TS_EVENT_BASE_STORAGE && !strcmp(path,s_mount_point));
-    last_event=id; events++;
+#include <string.h>
+#include <dirent.h>
+#include <sys/select.h>
+#ifndef _SYS_TYPES_FD_SET
+#define _SYS_TYPES_FD_SET
+#endif
+struct _reent;
+typedef int BaseType_t;
+typedef pthread_t TaskHandle_t;
+#define xTaskGetCurrentTaskHandle pthread_self
+#define portMUX_TYPE pthread_mutex_t
+#define portMUX_INITIALIZER_UNLOCKED PTHREAD_MUTEX_INITIALIZER
+#define portENTER_CRITICAL pthread_mutex_lock
+#define portEXIT_CRITICAL pthread_mutex_unlock
+#include "ts_storage_vfs.c"
+
+static int registrations, fail_close, log_busy, log_calls;
+esp_err_t __real_esp_vfs_register_fs(const char *path,const esp_vfs_fs_ops_t *ops,int flags,void *ctx){
+    assert((ctx==&sd && ops==&sd_ops)||(ctx==&www && ops==&www_ops));
+    registrations++;
+    return ESP_OK;
 }
-'''
-for fn in ('storage_access_error','api_storage_list','api_storage_read'):
-    code += body(api,fn)
-for fn in ('ts_storage_sd_begin_maintenance','ts_storage_sd_finish_change',
-           'ts_storage_mount_sd','ts_storage_unmount_sd','ts_storage_sd_refresh'):
-    code += body(driver,fn)
-code += r'''
-static void *concurrent_read(void *arg){
-    int result=0;
-    cJSON *params=cJSON_CreateObject();
-    cJSON_AddStringToObject(params,"path","/sdcard/test");
-    for(int i=0;i<100;i++){
-        assert(api_storage_read(params,&result)==ESP_ERR_INVALID_STATE && result==409);
-        assert(api_storage_list(NULL,&result)==ESP_ERR_INVALID_STATE && result==409);
-    }
-    cJSON_Delete(params); return NULL;
+esp_err_t __real_esp_vfs_unregister(const char *p){assert(0);return ESP_FAIL;}
+static int open_file(void *ctx,const char *path,int flags,int mode){
+    assert(sd.refs);
+    if(!strcmp(path,"/missing")){errno=ENOENT;return -1;}
+    return 3;
 }
-static void *other_client(void *arg){
-    for (int i=0;i<100;i++){
-        TS_FILE_GUARD(reader);
-        TS_FILE_GUARD(writer);
-        assert(ts_file_use_begin("/sdcard/read",&reader));
-        assert(!ts_file_write_begin("/sdcard/conflict",&writer));
-        assert(ts_storage_unmount_sd()==ESP_ERR_INVALID_STATE && !wait_ticks);
-        assert(ts_file_write_begin("/spiffs/config",&writer) && writer==TS_USE_NONE);
-    }
+static int close_file(void *ctx,int fd){
+    assert(fd==3 && sd.refs && !fd_role[fd]);
+    assert(ts_storage_sd_begin_maintenance()!=ESP_OK);
+    if(fail_close){errno=EIO;return -1;}
+    return 0;
+}
+static DIR *open_dir(void *p,const char *path){return (DIR *)p;}
+static int close_dir(void *p,DIR *dir){assert((void *)dir==p);return 0;}
+static const esp_vfs_dir_ops_t dirs={.opendir_p=open_dir,.closedir_p=close_dir};
+static const esp_vfs_fs_ops_t ops={.dir=&dirs,.open_p=open_file,.close_p=close_file};
+esp_err_t ts_log_close_sd_file(void){
+    log_calls++;
+    if(log_busy)return ESP_ERR_INVALID_STATE;
+    return gate_close(&sd,3);
+}
+static void *client(void *p){
+    assert(gate_open(&sd,"/a",O_RDONLY,0)<0 && errno==EBUSY);
+    assert(!gate_opendir(&sd,"/") && errno==EBUSY);
+    assert(!ts_storage_sd_pin() && !ts_storage_sd_inhibit(true));
     return NULL;
 }
+/* A temporarily inaccessible card must not disable subsequent file logging. */
+#define TS_LOG_OUTPUT_FILE 2
+#define TS_LOG_MAX 6
+typedef struct {unsigned timestamp_ms,level;const char *tag,*message;} ts_log_entry_t;
+static struct {FILE *log_file;const char *file_path;int file_index,output_mask;size_t file_size;} s_log_ctx;
+static int open_error;
+#define fopen(p,m) (errno=open_error,(FILE *)NULL)
+''' + body('components/ts_core/ts_log/src/ts_log.c', 'log_output_file') + r'''
+#undef fopen
 int main(void){
-    pthread_mutexattr_t attr;assert(!pthread_mutexattr_init(&attr));
-    assert(!pthread_mutexattr_settype(&attr,PTHREAD_MUTEX_RECURSIVE));
-    assert(!pthread_mutex_destroy(s_gate));
-    assert(!pthread_mutex_init(s_gate,&attr));
-    pthread_mutexattr_destroy(&attr);
-    int result=0;
-    s_card=NULL;
-    assert(api_storage_list(NULL,&result)==ESP_ERR_NOT_FOUND && result==404 && s_users==0);
-    s_card=(void*)1;
-    cJSON *params=cJSON_CreateObject();
-    cJSON_AddStringToObject(params,"path","/sdcard/test");
-    assert(api_storage_read(params,&result)==ESP_ERR_NOT_FOUND && result==404 && s_users==0);
-    cJSON_Delete(params);
-    uint8_t held, nested;
-    assert(ts_file_write_begin("/sdcard/backups",&held) && wait_ticks>0);
-    pthread_t other;
-    assert(!pthread_create(&other,NULL,other_client,NULL));
-    assert(!pthread_join(other,NULL));
-    assert(ts_file_write_begin("/sdcard/backups/READY.txt",&nested));
-    ts_file_use_end(&nested);ts_file_use_end(&held);
-    assert(!s_users && !events);
-    assert(ts_file_use_begin("/www/index.html",&held) && !ts_www_begin_update());
-    ts_file_use_end(&held);
-    assert(ts_www_begin_update());
-    assert(!ts_file_use_begin("/www",&held) && !ts_file_write_begin("/www/app.js",&held));
-    assert(ts_file_write_begin("/spiffs/file",&held) && held==TS_USE_NONE);
-    params=cJSON_CreateObject();
-    cJSON_AddStringToObject(params,"path","/www/index.html");
-    for(int card=0;card<=1;card++){
-        s_card=card?(void*)1:NULL;
-        assert(api_storage_read(params,&result)==ESP_ERR_INVALID_STATE && result==409 && !strcmp(reason,"webui_updating"));
-        assert(api_storage_list(params,&result)==ESP_ERR_INVALID_STATE && result==409 && !strcmp(reason,"webui_updating"));
+    s_log_ctx.file_path="/sdcard/logs";
+    s_log_ctx.output_mask=TS_LOG_OUTPUT_FILE;
+    int errors[]={ENODEV,EBUSY,ENOENT};
+    for(unsigned i=0;i<3;i++) {
+        open_error=errors[i];
+        log_output_file(NULL);
+        assert(s_log_ctx.output_mask==TS_LOG_OUTPUT_FILE);
     }
-    cJSON_Delete(params);
+    assert(!ts_storage_vfs_init() && !ts_storage_vfs_init() && registrations==2);
+    assert(!ts_storage_sd_pin() && errno==ENODEV);
+    assert(ts_storage_sd_inhibit(true) && !sd.refs);
+    assert(ts_storage_sd_begin_maintenance()==TS_SD_OTA_BUSY);
+    assert(ts_storage_sd_inhibit(false));
+    assert(__wrap_esp_vfs_register_fs("/sdcard",&ops,FLAGS,&sd)==ESP_FAIL);
+    assert(ts_storage_sd_begin_check());
+    assert(!__wrap_esp_vfs_register_fs("/sdcard",&ops,FLAGS,&sd));
+    ts_storage_sd_detach();
+    assert(!sd.ops && !sd.ctx);
+    assert(!__wrap_esp_vfs_register_fs("/sdcard",&ops,FLAGS,&sd));
+    ts_storage_sd_end_check();
+    assert(ts_storage_sd_inhibit(true) && !ts_storage_sd_begin_check());
+    assert(ts_storage_sd_begin_maintenance()==TS_SD_OTA_BUSY);
+    assert(ts_storage_sd_inhibit(false));
+    assert(gate_open(&sd,"/missing",O_RDONLY,0)<0 && !sd.refs && errno==ENOENT);
+    DIR *dir=gate_opendir(&sd,"/");
+    assert(dir && ts_storage_sd_begin_maintenance()==ESP_ERR_INVALID_STATE);
+    assert(ts_www_begin_update());
+    assert(gate_open(&www,"/index.html",O_RDONLY,0)<0 && errno==EBUSY);
     ts_www_end_update();
-    assert(ts_file_use_begin("/sdcard/a",&held) && held && s_users==1);
-    assert(ts_storage_unmount_sd()==ESP_ERR_INVALID_STATE && !wait_ticks && s_users==1 && s_card);
-    log_error=ESP_FAIL;
-    assert(ts_storage_unmount_sd()==ESP_FAIL && s_users==1 && s_card);
-    log_error=ESP_OK;
-    ts_file_use_end(&held);
-    assert(ts_storage_sd_begin_maintenance()==ESP_OK && !wait_ticks && s_users==-1);
-    assert(!held && s_users==-1);
-    /* A blocked request would deadlock this join. The gate remains held until
-       the simulated format, remount and directory checks are all finished. */
-    pthread_t reader;
-    assert(!pthread_create(&reader,NULL,concurrent_read,NULL));
-    assert(!pthread_join(reader,NULL));
-    assert(s_users==-1 && !events);
-    s_generation+=2;ts_storage_sd_finish_change(0);
-    assert(events==1 && last_event==TS_EVT_STORAGE_SD_MOUNTED);
-    assert(ts_storage_sd_try_lock());ts_storage_sd_finish_change(s_generation);assert(events==1);
-    assert(ts_storage_unmount_sd()==ESP_OK && !s_card && s_user_ejected);
-    assert(events==2 && last_event==TS_EVT_STORAGE_SD_UNMOUNTED);
-    assert(ts_storage_sd_refresh()==ESP_ERR_NOT_FOUND && !mounts && events==2);
-    assert(ts_storage_mount_sd(NULL)==ESP_OK && mounts==1 && !s_user_ejected);
-    assert(ts_storage_sd_refresh()==ESP_OK && mounts==1 && events==3);
-    pthread_mutex_destroy(s_gate);
-    puts("PASS SD access: no allocations on refused reads, not mounted vs busy, no wait, cleanup, one final event");
+    assert(!gate_closedir(&sd,dir));
+    int fd=gate_open(&sd,"/font",O_RDONLY,0);
+    assert(fd==3 && !gate_fcntl(&sd,fd,TS_F_SET_ROLE,TS_FD_FONT));
+    assert(ts_storage_sd_begin_maintenance()==TS_SD_FONT_BUSY);
+    fail_close=true;
+    assert(gate_close(&sd,fd)<0 && errno==EIO && !sd.refs);
+    fail_close=false;
+    fd=gate_open(&sd,"/log",O_WRONLY,0);
+    assert(!gate_fcntl(&sd,fd,TS_F_SET_ROLE,TS_FD_LOG));
+    assert(ts_storage_sd_pin() && ts_storage_sd_begin_maintenance()!=ESP_OK && !log_calls);
+    ts_storage_sd_unpin();
+    log_busy=true;
+    assert(ts_storage_sd_begin_maintenance()!=ESP_OK && !sd.owner && sd.refs==1);
+    log_busy=false;
+    assert(!ts_storage_sd_begin_maintenance() && !sd.refs && log_calls==2);
+    pthread_t thread;
+    assert(!pthread_create(&thread,NULL,client,NULL) && !pthread_join(thread,NULL));
+    ts_storage_stats_t stats={.total_bytes=1024};
+    ts_storage_sd_cache(&stats);
+    assert(!ts_storage_sd_stats(&stats) && stats.total_bytes==1024);
+    assert(!__wrap_esp_vfs_unregister("/sdcard"));
+    ts_storage_sd_detach();
+    ts_storage_sd_end_check();
+    assert(ts_storage_sd_stats(&stats)==ESP_ERR_INVALID_STATE && !stats.total_bytes);
+    assert(!sd.refs && !sd.owner && !ts_storage_sd_pin() && errno==ENODEV);
+    puts("PASS IDF VFS gate: mount failure, FD reuse, logs, fonts, OTA, pin, directory, EIO, independent volumes");
 }
 '''
-run_native(code,[IDF/'components/json/cJSON/cJSON.c'])
+headers = {p: '' for p in ('freertos/FreeRTOS.h','freertos/semphr.h','freertos/task.h','sys/reent.h')}
+headers['ts_log.h'] = 'esp_err_t ts_log_close_sd_file(void);'
+headers['sdkconfig.h'] = '#define CONFIG_VFS_SUPPORT_IO 1\n#define CONFIG_VFS_SUPPORT_DIR 1\n#define CONFIG_VFS_MAX_COUNT 16\n'
+run_native(code, extra_headers=headers, extra_include_dirs=[
+    'components/ts_core/include','components/ts_storage/src','components/ts_storage/include',IDF/'components/vfs/include'])

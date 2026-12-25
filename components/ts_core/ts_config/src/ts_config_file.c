@@ -15,7 +15,6 @@
  * @version 0.2.0
  */
 
-#include "ts_file_usage.h"
 #include <string.h>
 #include <stdio.h>
 #include <sys/stat.h>
@@ -235,8 +234,6 @@ esp_err_t ts_config_file_load_all(void)
 
     // 遍历目录，加载 JSON 配置文件
     // Encrypted files belong to the one-time migration/configuration owner.
-    TS_FILE_GUARD(sd_in_use);
-    if (!ts_file_use_begin(s_config_path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     DIR *dir = opendir(s_config_path);
     if (dir == NULL) {
         ESP_LOGE(TAG, "Failed to open configuration directory");

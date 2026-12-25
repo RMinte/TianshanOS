@@ -8,7 +8,7 @@
  */
 
 #include "ts_storage.h"
-#include "ts_log.h"
+#include "esp_log.h"
 #include "esp_spiffs.h"
 #include <string.h>
 
@@ -66,17 +66,17 @@ esp_err_t ts_storage_mount_spiffs(const ts_spiffs_config_t *config)
         .format_if_mount_failed = cfg.format_if_mount_failed
     };
     
-    TS_LOGI(TAG, "Mounting SPIFFS at %s (partition: %s)", 
+    ESP_LOGI(TAG, "Mounting SPIFFS at %s (partition: %s)",
             cfg.mount_point, cfg.partition_label);
     
     esp_err_t ret = esp_vfs_spiffs_register(&spiffs_conf);
     if (ret != ESP_OK) {
         if (ret == ESP_FAIL) {
-            TS_LOGE(TAG, "Failed to mount or format SPIFFS");
+            ESP_LOGE(TAG, "Failed to mount or format SPIFFS");
         } else if (ret == ESP_ERR_NOT_FOUND) {
-            TS_LOGE(TAG, "SPIFFS partition not found");
+            ESP_LOGE(TAG, "SPIFFS partition not found");
         } else {
-            TS_LOGE(TAG, "Failed to initialize SPIFFS: %s", esp_err_to_name(ret));
+            ESP_LOGE(TAG, "Failed to initialize SPIFFS: %s", esp_err_to_name(ret));
         }
         return ret;
     }
@@ -90,7 +90,7 @@ esp_err_t ts_storage_mount_spiffs(const ts_spiffs_config_t *config)
     /* Log stats */
     ts_storage_stats_t stats;
     if (ts_storage_spiffs_stats(&stats) == ESP_OK) {
-        TS_LOGI(TAG, "SPIFFS mounted: %llu total, %llu used, %llu free",
+        ESP_LOGI(TAG, "SPIFFS mounted: %llu total, %llu used, %llu free",
                 stats.total_bytes, stats.used_bytes, stats.free_bytes);
     }
     
@@ -105,13 +105,13 @@ esp_err_t ts_storage_unmount_spiffs(void)
     
     esp_err_t ret = esp_vfs_spiffs_unregister(s_partition[0] ? s_partition : NULL);
     if (ret != ESP_OK) {
-        TS_LOGE(TAG, "Failed to unmount SPIFFS: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "Failed to unmount SPIFFS: %s", esp_err_to_name(ret));
         return ret;
     }
     
     ts_storage_set_spiffs_mounted(false, NULL);
     
-    TS_LOGI(TAG, "SPIFFS unmounted");
+    ESP_LOGI(TAG, "SPIFFS unmounted");
     
     return ESP_OK;
 }
@@ -146,15 +146,15 @@ esp_err_t ts_storage_spiffs_stats(ts_storage_stats_t *stats)
 
 esp_err_t ts_storage_format_spiffs(void)
 {
-    TS_LOGW(TAG, "Formatting SPIFFS...");
+    ESP_LOGW(TAG, "Formatting SPIFFS...");
     
     esp_err_t ret = esp_spiffs_format(s_partition[0] ? s_partition : NULL);
     if (ret != ESP_OK) {
-        TS_LOGE(TAG, "Failed to format SPIFFS: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "Failed to format SPIFFS: %s", esp_err_to_name(ret));
         return ret;
     }
     
-    TS_LOGI(TAG, "SPIFFS formatted");
+    ESP_LOGI(TAG, "SPIFFS formatted");
     
     return ESP_OK;
 }

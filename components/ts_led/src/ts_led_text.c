@@ -7,7 +7,6 @@
  */
 
 #include "ts_led_text.h"
-#include "ts_file_usage.h"
 #include "esp_attr.h"
 #include "ts_led.h"
 #include "ts_led_font.h"
@@ -858,18 +857,6 @@ esp_err_t ts_led_text_overlay_update(const char *device_name, const char *text)
     if (!state->redraw) render_overlay_text(state);
     xSemaphoreGive(mutex);
     return ESP_OK;
-}
-
-bool ts_led_text_uses_sd(void)
-{
-    ts_led_state_t *led = ts_led_get_state();
-    if (!led->initialized || xSemaphoreTake(led->mutex, 0) != pdTRUE) return false;
-    bool active = false;
-    for (int i = 0; i < MAX_OVERLAY_DEVICES; ++i) {
-        if (s_overlays[i].font && s_overlays[i].font->sd_in_use == TS_USE_SD) active = true;
-    }
-    xSemaphoreGive(led->mutex);
-    return active;
 }
 
 bool ts_led_text_overlay_is_active(const char *device_name)

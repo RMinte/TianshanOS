@@ -23,7 +23,7 @@
 #include "esp_partition.h"
 #include "esp_spiffs.h"
 #include "ts_ota.h"
-#include "ts_file_usage.h"
+#include "ts_storage.h"
 #include "ts_event.h"
 
 static const char *TAG = "ts_ota_www";
@@ -129,10 +129,8 @@ static esp_err_t start_www(const char *source, bool from_sdcard, bool skip_cert_
                            ts_ota_progress_cb_t cb, void *user)
 {
     if (!source || !*source || strlen(source) > TS_OTA_WWW_URL_MAX_LEN) return ESP_ERR_INVALID_ARG;
-    TS_FILE_GUARD(held);
     if (from_sdcard) {
         if (!strncmp(source, "/www/", 5)) return ESP_ERR_INVALID_ARG;
-        if (!ts_file_use_begin(source, &held)) return ESP_ERR_INVALID_STATE;
         struct stat st;
         if (stat(source, &st) || !S_ISREG(st.st_mode)) return ESP_ERR_NOT_FOUND;
     }
@@ -148,13 +146,12 @@ static esp_err_t start_www(const char *source, bool from_sdcard, bool skip_cert_
     s_www_config.skip_cert_verify = skip_cert_verify;
     s_www_config.progress_cb = cb;
     s_www_config.user_data = user;
-    /* The worker owns the job and card reference even if it finishes before
+    /* The worker owns the OTA job even if it finishes before
      * xTaskCreate returns. The default task stack stays in internal RAM. */
-    if (xTaskCreate(www_ota_task, "ota_www", 8192, (void *)(uintptr_t)held, 5, NULL) != pdPASS) {
+    if (xTaskCreate(www_ota_task, "ota_www", 8192, NULL, 5, NULL) != pdPASS) {
         ts_ota_release(TS_OTA_JOB_WWW);
         return ESP_ERR_NO_MEM;
     }
-    held = false;
     return ESP_OK;
 }
 
@@ -329,8 +326,6 @@ static void www_ota_task(void *arg)
 {
     const char *stage;
     install_www(NULL, 0, &stage);
-    uint8_t held = (uintptr_t)arg;
-    ts_file_use_end(&held);
     ts_ota_release(TS_OTA_JOB_WWW);
     vTaskDelete(NULL);
 }
@@ -360,8 +355,6 @@ esp_err_t ts_ota_www_restore_file(const char *path)
 
 esp_err_t ts_ota_www_flash_file_sync(const char *path, ts_ota_progress_cb_t cb, void *user)
 {
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(path, &held)) return ESP_ERR_INVALID_STATE;
     if (!ts_ota_claim(TS_OTA_JOB_WWW)) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = install_file(path, cb, user);
     ts_ota_release(TS_OTA_JOB_WWW);

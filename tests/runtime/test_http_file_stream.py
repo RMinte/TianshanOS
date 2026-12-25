@@ -8,8 +8,6 @@ def sender_body(path,name):
     return body(Path(override)/path if override and (Path(override)/path).exists() else path,name)
 
 code = r'''
-#define TS_FILE_GUARD(name) bool name=false
-#define ts_file_use_begin(path,held) ((void)(path),(void)(held),true)
 #define _DARWIN_C_SOURCE
 #define _GNU_SOURCE
 #include <assert.h>

@@ -5,7 +5,6 @@
 #include "ts_security.h"
 #include "ts_storage.h"
 #include "ts_ota.h"
-#include "ts_led_text.h"
 #include "esp_heap_caps.h"
 #include "esp_random.h"
 #include "freertos/FreeRTOS.h"
@@ -110,7 +109,6 @@ static const char *check_entries(sd_job_t *job, cJSON *data)
 static const char *prepare_card(sd_job_t *job, uint32_t session, void *buf)
 {
     ts_sd_media_t media;
-    if (ts_ota_job() != TS_OTA_JOB_NONE) return "busy";
     if (!permitted(session, job->format)) return "permission_denied";
     if (job->format) {
         /* The driver re-reads the physical card ID immediately before writing. */
@@ -145,7 +143,7 @@ static void run_prepare(sd_job_t *job, uint32_t session)
             uint64_t generation = ts_storage_sd_generation();
             job->reason = prepare_card(job, session, buf);
             ts_storage_sd_finish_change(generation);
-        } else job->reason = ret == ESP_ERR_INVALID_STATE ? "busy" : "io_error";
+        } else job->reason = ret == ESP_FAIL ? "io_error" : "busy";
     }
     free(buf);
     job->running = false;
@@ -210,14 +208,13 @@ esp_err_t ts_api_sd_eject(const cJSON *params, uint32_t session, ts_api_result_t
     if (session && (ts_security_validate_session(session, &user) != ESP_OK || user.level < TS_PERM_ADMIN))
         return denied(result, "permission_denied");
     bool preparing = snapshot().running;
-    bool upgrading = ts_ota_job() != TS_OTA_JOB_NONE;
-    esp_err_t ret = preparing || upgrading ? ESP_ERR_INVALID_STATE :
+    esp_err_t ret = preparing ? ESP_ERR_INVALID_STATE :
                     ts_auto_config_eject_sd(session && user.level >= TS_PERM_ROOT);
     if (ret == ESP_ERR_NOT_ALLOWED) return denied(result, "sd_automation_protected");
-    if (ret == ESP_ERR_INVALID_STATE) {
+    if (ret == ESP_ERR_INVALID_STATE || ret == TS_SD_OTA_BUSY || ret == TS_SD_FONT_BUSY) {
         ts_api_result_error(result, TS_API_ERR_BUSY, preparing ? "sd_prepare_running" :
-            upgrading ? "sd_ota_running" : ts_led_text_uses_sd() ? "sd_font_in_use" : "storage_busy");
-        return ret;
+            ret == TS_SD_OTA_BUSY ? "sd_ota_running" : ret == TS_SD_FONT_BUSY ? "sd_font_in_use" : "storage_busy");
+        return ESP_ERR_INVALID_STATE;
     }
     if (ret == ESP_ERR_NOT_FOUND) {
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "SD card not mounted");
@@ -256,7 +253,7 @@ esp_err_t ts_api_sd_inspect(const cJSON *params, uint32_t session, ts_api_result
     }
     ts_sd_media_t media = {0};
     const char *state = "busy";
-    if (ts_ota_job() == TS_OTA_JOB_NONE && ts_storage_sd_try_lock()) {
+    if (!ts_storage_sd_inhibited() && ts_storage_sd_begin_check()) {
         esp_err_t ret = ts_storage_sd_inspect(&media, requested(params, "probe"));
         if (ret != ESP_OK) {
             state = ret == ESP_ERR_TIMEOUT || ret == ESP_ERR_NOT_FOUND ? "no_response" :
@@ -268,15 +265,16 @@ esp_err_t ts_api_sd_inspect(const cJSON *params, uint32_t session, ts_api_result
         } else {
             const char *error = check_entries(NULL, data);
             state = error ? error : "mounted";
-            ts_storage_stats_t stats;
-            if (ts_storage_sd_stats(&stats) == ESP_OK) {
-                cJSON_AddNumberToObject(data, "free_bytes", stats.free_bytes);
-                cJSON_AddNumberToObject(data, "used_bytes", stats.used_bytes);
-            }
             const char *notice = ts_ota_recovery_notice();
             if (notice) cJSON_AddStringToObject(data, "recovery_notice", notice);
         }
-        ts_storage_sd_unlock();
+        ts_storage_sd_end_check();
+    }
+    ts_storage_stats_t stats;
+    if ((!strcmp(state, "mounted") || !strcmp(state, "busy")) && ts_storage_sd_stats(&stats) == ESP_OK) {
+        cJSON_AddNumberToObject(data, "free_bytes", stats.free_bytes);
+        cJSON_AddNumberToObject(data, "used_bytes", stats.used_bytes);
+        cJSON_AddBoolToObject(data, "cached", !strcmp(state, "busy"));
     }
     cJSON_AddStringToObject(data, "media_state", state);
     cJSON_AddBoolToObject(data, "mounted", ts_storage_sd_mounted());
@@ -308,7 +306,7 @@ esp_err_t ts_api_sd_prepare(const cJSON *params, uint32_t session, ts_api_result
         return ESP_ERR_INVALID_ARG;
     }
     if (!permitted(session, format)) return denied(result, format && ts_maintenance_locked() ? "maintenance_locked" : "permission_denied");
-    if (ts_ota_job() != TS_OTA_JOB_NONE) {
+    if (ts_storage_sd_inhibited()) {
         ts_api_result_error(result, TS_API_ERR_BUSY, "busy");
         return ESP_ERR_INVALID_STATE;
     }

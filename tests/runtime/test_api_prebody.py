@@ -101,6 +101,7 @@ int main(void){
  unsigned generic=0;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler){++generic;check(registered[i].admit!=NULL,"every generic method owns pre-body policy");}check(generic==4,"all four generic HTTP methods registered");
  for(unsigned i=0;i<registered_count;i++){
   if(registered[i].handler==login_handler)check(registered[i].max_body_bytes==16384&&registered[i].body_timeout_ms==10000,"dedicated login has small explicit byte/time limits");
+  if(registered[i].handler==file_download_handler)check(registered[i].requires_auth&&registered[i].required_level==TS_PERM_ADMIN,"download route requires Admin");
   if(registered[i].handler==file_upload_handler||registered[i].handler==ota_firmware_upload_handler||registered[i].handler==ota_www_upload_handler){
    const size_t limit=(registered[i].handler==file_upload_handler?16U:3U)*1024U*1024U;
    check(registered[i].max_body_bytes==limit&&registered[i].body_timeout_ms==300000,"16 MiB file and 3 MiB OTA routes keep explicit limits");

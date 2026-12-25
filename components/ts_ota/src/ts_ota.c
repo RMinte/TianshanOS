@@ -16,6 +16,7 @@
 #include "esp_app_format.h"
 #include "esp_timer.h"
 #include "ts_ota.h"
+#include "ts_storage.h"
 #include <stdatomic.h>
 #include "ts_event.h"
 
@@ -42,7 +43,11 @@ bool ts_ota_reboot_pending(void)
 bool ts_ota_claim(ts_ota_job_t job)
 {
     ts_ota_job_t idle = TS_OTA_JOB_NONE;
-    if (!atomic_compare_exchange_strong(&s_job, &idle, job)) return false;
+    if (!ts_storage_sd_inhibit(true)) return false;
+    if (!atomic_compare_exchange_strong(&s_job, &idle, job)) {
+        ts_storage_sd_inhibit(false);
+        return false;
+    }
     if (ts_ota_reboot_pending() &&
         job != TS_OTA_JOB_WWW && job != TS_OTA_JOB_WWW_UPLOAD) {
         ts_ota_release(job);
@@ -53,7 +58,7 @@ bool ts_ota_claim(ts_ota_job_t job)
 
 void ts_ota_release(ts_ota_job_t owner)
 {
-    atomic_compare_exchange_strong(&s_job, &owner, TS_OTA_JOB_NONE);
+    if (atomic_compare_exchange_strong(&s_job, &owner, TS_OTA_JOB_NONE)) ts_storage_sd_inhibit(false);
 }
 
 static SemaphoreHandle_t s_ota_mutex = NULL;

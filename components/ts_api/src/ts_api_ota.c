@@ -379,15 +379,15 @@ static esp_err_t api_ota_partitions(const cJSON *params, ts_api_result_t *result
     const esp_partition_t *www = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "www");
     cJSON_AddNumberToObject(json, "www_capacity", www ? www->size : 0);
     cJSON_AddBoolToObject(json, "reboot_pending", ts_ota_reboot_pending());
-    bool locked = ts_storage_sd_try_lock();
     bool mounted = ts_storage_sd_mounted();
+    bool locked = !mounted || ts_storage_sd_pin();
     cJSON_AddBoolToObject(json, "sd_mounted", mounted);
     const char *notice = locked && mounted ? ts_ota_recovery_notice() : NULL;
     if (!locked || (notice && !strcmp(notice, "unknown")))
         cJSON_AddNullToObject(json, "recovery_pending");
     else cJSON_AddBoolToObject(json, "recovery_pending", notice && !strcmp(notice, "armed_or_bare"));
     if (!locked) cJSON_AddBoolToObject(json, "sd_busy", true);
-    else ts_storage_sd_unlock();
+    else if (mounted) ts_storage_sd_unpin();
     ts_api_result_ok(result, json);
     return ESP_OK;
 }

@@ -127,5 +127,5 @@ esp_err_t ts_auto_file_save(ts_auto_file_location_t location, const char *json)
     esp_err_t ret = location == TS_AUTO_FILE_SD ? ts_auto_prepare_sd_directory() : ESP_OK;
     const paths_t *p = &s_paths[location];
     if (ret != ESP_OK) return ret;
-    return ts_file_store_replace(p, json, size, TS_FILE_STORE_FIXED, validate_file, NULL);
+    return ts_file_store_replace(p, json, size, validate_file, NULL);
 }

@@ -5,7 +5,6 @@
  * 请求体和响应缓冲区优先分配到 PSRAM
  */
 
-#include "ts_file_usage.h"
 #include "ts_http_server.h"
 #include "ts_https_server.h"
 #include "esp_attr.h"
@@ -401,9 +400,7 @@ static bool client_accepts_gzip(httpd_req_t *req)
 static esp_err_t send_file(ts_http_request_t *req, const char *filepath, bool private_response)
 {
     if (!req || !filepath) return ESP_ERR_INVALID_ARG;
-    TS_FILE_GUARD(access);
-    if (!ts_file_use_begin(filepath, &access))
-        return ts_http_send_error(req, 503, !strncmp(filepath, "/www/", 5) ? "webui_updating" : "storage_busy");
+    const char *busy = !strncmp(filepath, "/www/", 5) ? "webui_updating" : "storage_busy";
     /* SDK keeps header value pointers until the response is sent. */
     char disposition[3 * 256 + 80] = "attachment; filename=\"download\"; filename*=UTF-8''";
     /* API downloads must not inherit the public asset cache policy, including
@@ -469,6 +466,8 @@ static esp_err_t send_file(ts_http_request_t *req, const char *filepath, bool pr
     } else {
         size = ts_storage_size(filepath);
         if (size < 0) {
+            if (errno == EBUSY) return ts_http_send_error(req, 503, busy);
+            if (errno == EISDIR) return ts_http_send_error(req, 400, "Cannot download directory");
             /* Private headers borrow disposition until the error is sent. */
             if (private_response) return ts_http_send_error(req, 404, "File not found");
             return ESP_ERR_NOT_FOUND;
@@ -500,7 +499,9 @@ static esp_err_t send_file(ts_http_request_t *req, const char *filepath, bool pr
         }
         
         if (ts_storage_read_file(actual_filepath, buf, size) != size) {
+            int error = errno;
             free(buf);
+            if (error == EBUSY) return ts_http_send_error(req, 503, busy);
             return ts_http_send_error(req, 500, "Failed to read file");
         }
         
@@ -512,7 +513,7 @@ static esp_err_t send_file(ts_http_request_t *req, const char *filepath, bool pr
     /* 对于大文件，使用分块传输（chunked transfer） */
     FILE *f = fopen(actual_filepath, "r");
     if (!f) {
-        if (errno == EBUSY) return ts_http_send_error(req, 503, "WebUI update in progress");
+        if (errno == EBUSY) return ts_http_send_error(req, 503, busy);
         return ts_http_send_error(req, 500, "Failed to open file");
     }
     

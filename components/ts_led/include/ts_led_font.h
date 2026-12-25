@@ -81,7 +81,6 @@ typedef struct {
  * @brief Font handle structure
  */
 typedef struct ts_font {
-    uint8_t sd_in_use;
     FILE *fp;                       /**< File handle */
     ts_font_header_t header;        /**< Font header */
     char path[TS_FONT_PATH_MAX];    /**< File path */

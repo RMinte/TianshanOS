@@ -260,7 +260,6 @@ esp_err_t ts_led_text_overlay_update(const char *device_name, const char *text);
  * @return true if overlay is running
  */
 bool ts_led_text_overlay_is_active(const char *device_name);
-bool ts_led_text_uses_sd(void);
 
 /**
  * @brief Set overlay scroll position manually

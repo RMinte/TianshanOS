@@ -38,8 +38,6 @@ prefix=r'''
 #include <ctype.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#define TS_FILE_GUARD(name) bool name=false
-#define ts_file_use_begin(path,held) ((void)(path),(void)(held),true)
 #define TS_LOGI(...) ((void)0)
 #define TS_LOGE(...) ((void)0)
 #define TS_LOGD(...) ((void)0)

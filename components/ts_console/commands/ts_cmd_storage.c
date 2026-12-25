@@ -15,7 +15,6 @@
  * @date 2026-01-15
  */
 
-#include "ts_file_usage.h"
 #include "ts_console.h"
 #include "ts_cmd_help.h"
 #include "ts_storage.h"
@@ -167,8 +166,6 @@ static int do_storage_unmount(void)
 
 static int list_directory(const char *path, bool recursive, int depth, bool json, bool *first)
 {
-    TS_FILE_GUARD(sd_in_use);
-    if (!ts_file_use_begin(path, &sd_in_use)) return 1;
     DIR *dir = opendir(path);
     if (!dir) {
         if (!json) {
@@ -274,8 +271,6 @@ static int do_storage_list(const char *path, bool recursive, bool json)
 
 static int do_storage_read(const char *filepath)
 {
-    TS_FILE_GUARD(sd_in_use);
-    if (!ts_file_use_begin(filepath, &sd_in_use)) return 1;
     FILE *f = fopen(filepath, "r");
     if (!f) {
         ts_console_error("Cannot open file: %s\n", filepath);

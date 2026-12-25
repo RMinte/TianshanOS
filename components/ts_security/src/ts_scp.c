@@ -8,7 +8,6 @@
  * 传输缓冲区优先分配到 PSRAM
  */
 
-#include "ts_file_usage.h"
 #include "ts_maintenance.h"
 #include "ts_storage.h"
 #include "ts_scp.h"
@@ -87,8 +86,6 @@ esp_err_t ts_scp_send(ts_ssh_session_t ssh_session, const char *local_path,
                        const char *remote_path, int mode,
                        ts_scp_progress_cb_t progress_cb, void *user_data)
 {
-    TS_FILE_GUARD(sd_in_use);
-    if (!ts_file_use_begin(local_path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!ssh_session || !local_path || !remote_path) {
         return ESP_ERR_INVALID_ARG;
@@ -244,8 +241,6 @@ esp_err_t ts_scp_recv(ts_ssh_session_t ssh_session, const char *remote_path,
                        const char *local_path, ts_scp_progress_cb_t progress_cb,
                        void *user_data)
 {
-    TS_FILE_GUARD(sd_in_use);
-    if (!ts_file_use_begin(local_path, &sd_in_use)) return ESP_ERR_INVALID_STATE;
     if (ts_maintenance_locked()) return ESP_ERR_NOT_ALLOWED;
     if (!ssh_session || !remote_path || !local_path) {
         return ESP_ERR_INVALID_ARG;

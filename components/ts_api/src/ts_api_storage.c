@@ -6,7 +6,6 @@
  * @version 1.0.0
  */
 
-#include "ts_file_usage.h"
 #include "ts_api.h"
 #include "ts_api_sd.h"
 #include "ts_storage.h"
@@ -14,6 +13,7 @@
 #include "ts_log.h"
 #include <string.h>
 #include <dirent.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include "esp_heap_caps.h"
 
@@ -25,19 +25,9 @@
 
 static esp_err_t storage_access_error(ts_api_result_t *result, const char *path)
 {
-    if (!strncmp(path, "/www", 4)) {
-        ts_api_result_error(result, TS_API_ERR_BUSY, "webui_updating");
-        return ESP_ERR_INVALID_STATE;
-    }
-    if (!ts_storage_sd_try_lock()) {
-        ts_api_result_error(result, TS_API_ERR_BUSY, "storage_busy");
-        return ESP_ERR_INVALID_STATE;
-    }
-    bool mounted = ts_storage_sd_mounted();
-    ts_storage_sd_unlock();
-    ts_api_result_error(result, mounted ? TS_API_ERR_BUSY : TS_API_ERR_NOT_FOUND,
-        mounted ? "storage_busy" : "SD card not mounted");
-    return mounted ? ESP_ERR_INVALID_STATE : ESP_ERR_NOT_FOUND;
+    bool www = !strncmp(path, "/www/", 5) || !strcmp(path, "/www");
+    ts_api_result_error(result, TS_API_ERR_BUSY, www ? "webui_updating" : "storage_busy");
+    return ESP_ERR_INVALID_STATE;
 }
 
 static esp_err_t api_storage_status(const cJSON *params, ts_api_result_t *result)
@@ -121,10 +111,9 @@ static esp_err_t api_storage_list(const cJSON *params, ts_api_result_t *result)
         // }
     }
     
-    TS_FILE_GUARD(sd);
-    if (!ts_file_use_begin(path, &sd)) return storage_access_error(result, path);
     DIR *dir = opendir(path);
     if (!dir) {
+        if (errno == EBUSY) return storage_access_error(result, path);
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Directory not found");
         return ESP_ERR_NOT_FOUND;
     }
@@ -342,28 +331,18 @@ static esp_err_t api_storage_read(const cJSON *params, ts_api_result_t *result)
     
     const char *path = path_param->valuestring;
     
-    TS_FILE_GUARD(sd);
-    if (!ts_file_use_begin(path, &sd)) return storage_access_error(result, path);
-    // 检查文件是否存在
-    if (!ts_storage_exists(path)) {
+    ts_file_info_t info;
+    esp_err_t ret = ts_storage_stat(path, &info);
+    if (ret == ESP_ERR_INVALID_STATE) return storage_access_error(result, path);
+    if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "File not found");
-        return ESP_ERR_NOT_FOUND;
+        return ret;
     }
-    
-    // 检查是否是目录
-    if (ts_storage_is_dir(path)) {
+    if (info.is_directory) {
         ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Cannot read directory");
         return ESP_ERR_INVALID_ARG;
     }
-    
-    // 获取文件大小
-    ts_file_info_t info;
-    esp_err_t ret = ts_storage_stat(path, &info);
-    if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "Failed to stat file");
-        return ret;
-    }
-    
+
     // 限制文件大小（最大 8KB）
     const size_t max_size = 8192;
     if (info.size > max_size) {
@@ -414,57 +393,6 @@ static esp_err_t api_storage_read(const cJSON *params, ts_api_result_t *result)
     return ESP_OK;
 }
 
-/* Only external calls carry an authenticated C session; internal reads keep
- * their original handler and do not inherit untrusted JSON identity fields. */
-static esp_err_t storage_read_for_session(const cJSON *params, uint32_t session_id,
-                                         ts_api_handler_t handler, bool default_sd,
-                                         ts_api_result_t *result)
-{
-    const cJSON *item = cJSON_GetObjectItem(params, "path");
-    const char *path = cJSON_IsString(item) ? item->valuestring : default_sd ? "/sdcard" : NULL;
-    if (!path) return handler(params, result);
-#ifdef CONFIG_TS_WEBUI_AUTH_REQUIRED
-    ts_session_t session;
-    if (ts_security_validate_session(session_id, &session) != ESP_OK || session.level < TS_PERM_READ) {
-        ts_api_result_error(result, TS_API_ERR_AUTH, "Unauthorized");
-        return ESP_ERR_NOT_ALLOWED;
-    }
-#else
-    (void)session_id;
-#endif
-    bool needs_admin;
-    esp_err_t ret = ts_storage_external_read_requires_admin(path, &needs_admin);
-    if (ret != ESP_OK) {
-        ts_api_result_error(result, ret == ESP_ERR_INVALID_ARG ? TS_API_ERR_INVALID_ARG : TS_API_ERR_INTERNAL,
-            ret == ESP_ERR_INVALID_ARG ? "storage_path_invalid" : "storage_read_failed");
-        return ret;
-    }
-#ifdef CONFIG_TS_WEBUI_AUTH_REQUIRED
-    if (ts_security_validate_session(session_id, &session) != ESP_OK || session.level < TS_PERM_READ) {
-        ts_api_result_error(result, TS_API_ERR_AUTH, "Unauthorized");
-        return ESP_ERR_NOT_ALLOWED;
-    }
-    if (needs_admin && session.level < TS_PERM_ADMIN) {
-        ts_api_result_error(result, TS_API_ERR_NO_PERMISSION, "Administrator permission required");
-        return ESP_ERR_NOT_ALLOWED;
-    }
-#endif
-    return handler(params, result);
-}
-
-static esp_err_t storage_list_for_session(const cJSON *params, uint32_t session, ts_api_result_t *result)
-{
-    return storage_read_for_session(params, session, api_storage_list, true, result);
-}
-static esp_err_t storage_info_for_session(const cJSON *params, uint32_t session, ts_api_result_t *result)
-{
-    return storage_read_for_session(params, session, api_storage_info, false, result);
-}
-static esp_err_t storage_file_for_session(const cJSON *params, uint32_t session, ts_api_result_t *result)
-{
-    return storage_read_for_session(params, session, api_storage_read, false, result);
-}
-
 /*===========================================================================*/
 /*                          Registration                                      */
 /*===========================================================================*/
@@ -512,12 +440,11 @@ static const ts_api_endpoint_t s_storage_endpoints[] = {
     },
     {
         .name = "storage.list",
-        .external_access = TS_API_ACCESS_READ,
+        .external_access = TS_API_ACCESS_ADMIN,
         .allowed_methods = TS_API_METHOD_READ,
         .description = "List directory contents",
         .category = TS_API_CAT_STORAGE,
         .handler = api_storage_list,
-        .session_handler = storage_list_for_session,
         .requires_auth = true
     },
     {
@@ -549,22 +476,20 @@ static const ts_api_endpoint_t s_storage_endpoints[] = {
     },
     {
         .name = "storage.info",
-        .external_access = TS_API_ACCESS_READ,
+        .external_access = TS_API_ACCESS_ADMIN,
         .allowed_methods = TS_API_METHOD_READ,
         .description = "Get file info",
         .category = TS_API_CAT_STORAGE,
         .handler = api_storage_info,
-        .session_handler = storage_info_for_session,
         .requires_auth = true
     },
     {
         .name = "storage.read",
-        .external_access = TS_API_ACCESS_READ,
+        .external_access = TS_API_ACCESS_ADMIN,
         .allowed_methods = TS_API_METHOD_READ,
         .description = "Read file content",
         .category = TS_API_CAT_STORAGE,
         .handler = api_storage_read,
-        .session_handler = storage_file_for_session,
         .requires_auth = true
     }
 };

@@ -9,8 +9,6 @@ done
 python3 tests/runtime/test_sdk_diagnostic_privacy.py
 bash tests/runtime/run_storage_paths.sh
 python3 tests/runtime/test_external_storage_writes.py
-python3 tests/runtime/test_external_storage_reads.py
-python3 tests/runtime/test_led_file_reads.py
 bash tests/runtime/run_config_storage.sh
 bash tests/runtime/run_maintenance.sh
 python3 tests/runtime/test_vault_contract.py

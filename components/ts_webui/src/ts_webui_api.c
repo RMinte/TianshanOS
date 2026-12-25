@@ -27,6 +27,8 @@
 #include <string.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include <stdatomic.h>
+#include <errno.h>
 #include <unistd.h>
 #include "esp_heap_caps.h"
 
@@ -501,9 +503,6 @@ static esp_err_t file_download_handler(ts_http_request_t *req, void *user_data)
     ts_http_set_cors(req, "*");
 #endif
 
-    uint32_t session_id = 0;
-    if (check_auth(req, &session_id, TS_PERM_READ) != ESP_OK) return ts_http_send_error(req, 401, "Unauthorized");
-
     // 获取文件路径参数
     char path[256] = {0};
     esp_err_t ret = ts_http_get_query_param(req, "path", path, sizeof(path));
@@ -513,24 +512,6 @@ static esp_err_t file_download_handler(ts_http_request_t *req, void *user_data)
     
     // ts_http_get_query_param already decodes the query value once.
     TS_LOGD(TAG, "Download request: %s", path);
-    
-    bool needs_admin;
-    ret = ts_storage_external_read_requires_admin(path, &needs_admin);
-    if (ret != ESP_OK) return ts_http_send_error(req, ret == ESP_ERR_INVALID_ARG ? 400 : 500,
-        ret == ESP_ERR_INVALID_ARG ? "storage_path_invalid" : "storage_read_failed");
-    ret = check_auth(req, &session_id, needs_admin ? TS_PERM_ADMIN : TS_PERM_READ);
-    if (ret != ESP_OK) return ts_http_send_error(req, ret == ESP_ERR_NOT_ALLOWED ? 403 : 401,
-        ret == ESP_ERR_NOT_ALLOWED ? "Administrator permission required" : "Unauthorized");
-
-    // 检查文件是否存在
-    if (!ts_storage_exists(path)) {
-        return ts_http_send_error(req, 404, "File not found");
-    }
-    
-    // 检查是否是目录
-    if (ts_storage_is_dir(path)) {
-        return ts_http_send_error(req, 400, "Cannot download directory");
-    }
     
     // 发送文件
     return ts_http_send_private_file(req, path);
@@ -564,6 +545,7 @@ static esp_err_t file_upload_handler(ts_http_request_t *req, void *user_data)
         return ts_http_send_error(req, 403, "Upload only allowed to /sdcard");
     }
     ret = ts_storage_check_external_write_path(path, false);
+    if (ret == ESP_ERR_INVALID_STATE) return ts_http_send_error(req, 409, "storage_busy");
     if (ret == ESP_ERR_NOT_ALLOWED) return ts_http_send_error(req, 409, "automation_configuration_managed");
     if (ret != ESP_OK) return ts_http_send_error(req, 400, "storage_path_invalid");
     
@@ -572,29 +554,32 @@ static esp_err_t file_upload_handler(ts_http_request_t *req, void *user_data)
         return ts_http_send_error(req, 400, "Empty file content");
     }
     
-    // 确保目标目录存在
-    char dir_path[256];
-    strncpy(dir_path, path, sizeof(dir_path) - 1);
-    dir_path[sizeof(dir_path) - 1] = '\0';
-    char *last_slash = strrchr(dir_path, '/');
-    if (last_slash && last_slash != dir_path) {
-        *last_slash = '\0';
-        ret = ts_storage_mkdir_p(dir_path);
-        if (ret == ESP_ERR_INVALID_STATE) return ts_http_send_error(req, 409, "storage_busy");
-        if (ret == ESP_ERR_NOT_ALLOWED) return ts_http_send_error(req, 409, "automation_configuration_managed");
-        if (ret != ESP_OK) return ts_http_send_error(req, 500, "Failed to create upload directory");
+    static atomic_flag uploading = ATOMIC_FLAG_INIT;
+    static const char tmp[] = "/sdcard/.upload.tmp";
+    if (atomic_flag_test_and_set(&uploading)) return ts_http_send_error(req, 409, "storage_busy");
+    bool pinned = ts_storage_sd_pin();
+    char *slash = strrchr(path, '/');
+    *slash = 0;
+    ret = pinned ? ts_storage_mkdir_p(path) : ESP_ERR_INVALID_STATE;
+    *slash = '/';
+    if (ret == ESP_OK && ts_storage_is_dir(path)) ret = ESP_ERR_INVALID_ARG;
+    if (ret == ESP_OK) {
+        FILE *file = fopen(tmp, "wb");
+        ret = ESP_FAIL;
+        if (file) {
+            bool ok = fwrite(req->body, 1, req->body_len, file) == req->body_len;
+            if (fflush(file) || fsync(fileno(file))) ok = false;
+            if (fclose(file)) ok = false;
+            if (!ok || (unlink(path) && errno != ENOENT)) unlink(tmp);
+            else if (!rename(tmp, path)) ret = ESP_OK;
+        }
     }
-    
-    // 写入文件
-    ret = ts_storage_replace_file(path, req->body, req->body_len);
-    if (ret != ESP_OK) {
-        if (ret == ESP_ERR_INVALID_STATE) return ts_http_send_error(req, 409, "storage_busy");
-        if (ret == ESP_ERR_NOT_ALLOWED) return ts_http_send_error(req, 409, "automation_configuration_managed");
-        TS_LOGE(TAG, "Failed to write file %s: %s", path, esp_err_to_name(ret));
-        return ts_http_send_error(req, ret == ESP_ERR_NOT_FINISHED ? 409 : 500,
-            ret == ESP_ERR_NOT_FINISHED ? "file_replace_uncertain" : "Failed to write file");
-    }
-    
+    if (pinned) ts_storage_sd_unpin();
+    atomic_flag_clear(&uploading);
+    if (ret == ESP_ERR_INVALID_STATE) return ts_http_send_error(req, 409, "storage_busy");
+    if (ret == ESP_ERR_INVALID_ARG) return ts_http_send_error(req, 400, "storage_path_invalid");
+    if (ret != ESP_OK) return ts_http_send_error(req, 500, "Failed to write file");
+
     TS_LOGD(TAG, "File uploaded: %s (%zu bytes)", path, req->body_len);
     
     // 返回成功响应
@@ -672,14 +657,9 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
     ts_ota_job_t job = firmware ? TS_OTA_JOB_BROWSER : TS_OTA_JOB_WWW_UPLOAD;
     if (!ts_ota_claim(job))
         return ts_http_send_error(req, 409, firmware && ts_ota_reboot_pending() ? "ota_pending_reboot" : "OTA upload busy");
-    if (!ts_storage_sd_try_lock()) {
-        ts_ota_release(job);
-        return ts_http_send_error(req, 409, "storage_busy");
-    }
     const char *notice = ts_storage_sd_mounted() ? ts_ota_recovery_notice() : NULL;
     bool conflict = notice && !strcmp(notice, "armed_or_bare");
     bool unknown = notice && !strcmp(notice, "unknown");
-    ts_storage_sd_unlock();
     if (unknown || conflict || ts_maintenance_locked()) {
         ts_ota_release(job);
         return ts_http_send_error(req, 409, unknown ? "recovery_unknown" : conflict ? "recovery_pending" : "maintenance_locked");
@@ -768,7 +748,7 @@ esp_err_t ts_webui_api_init(void)
         .method = TS_HTTP_GET,
         .handler = file_download_handler,
         .requires_auth = true,
-        .required_level = TS_PERM_READ,
+        .required_level = TS_PERM_ADMIN,
         .user_data = NULL
     };
     if (ts_http_server_register_route(&file_download) != ESP_OK) return ESP_FAIL;

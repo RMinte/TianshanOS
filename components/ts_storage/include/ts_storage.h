@@ -117,7 +117,6 @@ typedef struct {
  */
 typedef struct {
     void *handle;
-    uint8_t sd_in_use;
     char base_path[TS_STORAGE_MAX_PATH];
 } ts_dir_iterator_t;
 
@@ -217,11 +216,19 @@ esp_err_t ts_storage_format_spiffs(void);
 /*                           SD Card Operations                               */
 /*===========================================================================*/
 
-/* Mount, unmount, format and automation commits share this recursive gate.
- * Acquire the automation writer before this gate when both are needed. */
-bool ts_storage_sd_try_lock(void);
-void ts_storage_sd_unlock(void);
-/* Successful maintenance owns the gate until finish_change. */
+/* Pins cover the gaps between individual file operations in a local save. */
+enum { TS_SD_MAX_FILES = 10, TS_SD_OTA_BUSY = 0x7d01, TS_SD_FONT_BUSY };
+esp_err_t ts_storage_vfs_init(void);
+bool ts_storage_sd_pin(void);
+void ts_storage_sd_unpin(void);
+bool ts_storage_sd_inhibit(bool on);
+bool ts_storage_sd_inhibited(void);
+bool ts_storage_sd_begin_check(void);
+void ts_storage_sd_end_check(void);
+void ts_storage_sd_detach(void);
+void ts_storage_sd_cache(const ts_storage_stats_t *stats);
+bool ts_www_begin_update(void);
+void ts_www_end_update(void);
 esp_err_t ts_storage_sd_begin_maintenance(void);
 uint64_t ts_storage_sd_generation(void);
 void ts_storage_sd_finish_change(uint64_t before);
@@ -340,19 +347,12 @@ ssize_t ts_storage_read_file(const char *path, void *buf, size_t max_size);
  */
 char *ts_storage_read_string(const char *path);
 
-/* Generic file mutations cannot replace the WWW code volume or automation
- * owner's files or roots.
+/* Keep automation files private to their writer and backups busy only during OTA.
  * include_children also checks directory moves/removals of their parents. */
 esp_err_t ts_storage_check_write_path(const char *path, bool include_children);
 
-/* External generic mutations are SD data operations, never WWW/SPIFFS/other
- * VFS mounts. Compose this boundary with the managed configuration owner guard;
- * trusted internal persistence continues to use check_write_path directly. */
+/* Validate the external mount and apply the same in-memory ownership rules. */
 esp_err_t ts_storage_check_external_write_path(const char *path, bool include_children);
-
-/* Ordinary SD reads need a session; config/PKI and internal mounts need Root.
- * Unknown mounts, malformed paths and unresolved FAT metadata errors refuse. */
-esp_err_t ts_storage_external_read_requires_admin(const char *path, bool *requires_admin);
 
 /* Open a streamed download destination under the same ownership check.
  * The caller writes/closes the stream; network transfer does not hold the SD gate. */
@@ -360,12 +360,6 @@ esp_err_t ts_storage_open_write(const char *path, FILE **file);
 
 /** Write a complete buffer to a file. */
 esp_err_t ts_storage_write_file(const char *path, const void *data, size_t size);
-/* Replace ordinary SD data using fresh sibling sidecars. The old target is not
- * truncated on preparation failure. An uncertain rename retains sidecars for
- * explicit recovery; cleanup failure after commit still reports success. */
-esp_err_t ts_storage_replace_file(const char *path, const void *data, size_t size);
-
-
 /**
  * @brief Write string to file
  * 

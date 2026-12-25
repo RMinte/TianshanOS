@@ -336,7 +336,7 @@ static int do_file_get(const char *host, int port, const char *user,
 {
     esp_err_t ret = ts_storage_check_write_path(local_path, false);
     if (ret != ESP_OK) {
-        ts_console_printf(ret == ESP_ERR_NOT_ALLOWED
+        ts_console_printf(ret == ESP_ERR_INVALID_STATE ? "Upgrade in progress. Try again later.\n" : ret == ESP_ERR_NOT_ALLOWED
             ? "This path is protected. Choose another download path.\n"
             : "Invalid local download path.\n");
         return 1;
@@ -395,7 +395,7 @@ static int do_file_get(const char *host, int port, const char *user,
         ts_console_printf("✓ Download complete: %s\n", local_path);
         return 0;
     } else {
-        ts_console_printf(ret == ESP_ERR_NOT_ALLOWED
+        ts_console_printf(ret == ESP_ERR_INVALID_STATE ? "Upgrade in progress. Try again later.\n" : ret == ESP_ERR_NOT_ALLOWED
             ? "This path is protected. Choose another download path.\n" : "✗ Download failed\n");
         return 1;
     }

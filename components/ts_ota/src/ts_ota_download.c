@@ -20,7 +20,6 @@
 #include "esp_app_format.h"
 #include "esp_ota_ops.h"
 #include "ts_ota.h"
-#include "ts_file_usage.h"
 #include "mbedtls/sha256.h"
 #include "ts_event.h"
 #include "ts_storage.h"
@@ -63,10 +62,9 @@ esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, cons
                               const char *sha256)
 {
     if (!pair || strlen(pair) != 64 || !sha256 || strlen(sha256) != 64) return ESP_ERR_INVALID_ARG;
-    TS_FILE_GUARD(write);
-    if (!ts_file_write_begin(BACKUPS, &write)) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_sd_pin()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = ESP_FAIL;
-    if (!ts_storage_sd_mounted() || ts_storage_mkdir_p(BACKUPS) != ESP_OK) goto done;
+    if (mkdir(BACKUPS, 0755) && errno != EEXIST) goto done;
     const char *path = firmware ? NEXT_APP : NEXT_WWW;
     FILE *file = fopen(path, "wb");
     if (!file) goto done;
@@ -94,13 +92,20 @@ esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, cons
         "Power off. On a computer, move old images and manifest.json out of recovery. "
         "Copy both files above into recovery, insert the card and power on. Keep power connected. "
         "After recovery, power off to read recovery/RESULT.txt.\r\n", pair, sha256);
-    if (count > 0 && count < sizeof(note))
-        ret = ts_storage_replace_file(READY, note, count);
+    if (count > 0 && count < sizeof(note)) {
+        FILE *ready = fopen(READY, "wb");
+        if (ready) {
+            bool complete = fwrite(note, 1, count, ready) == (size_t)count;
+            if (!fclose(ready) && complete) ret = ESP_OK;
+            else unlink(READY);
+        }
+    }
 done:
-    if (ret != ESP_OK && ts_storage_sd_mounted()) {
+    if (ret != ESP_OK) {
         unlink(NEXT_APP);
         unlink(NEXT_WWW);
     }
+    ts_storage_sd_unpin();
     return ret;
 }
 
@@ -222,8 +227,6 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
                                     ts_ota_progress_cb_t progress_cb, void *user_data,
                                     bool auto_flash)
 {
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     if (!url) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -269,7 +272,6 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
         return ESP_ERR_NO_MEM;
     }
     
-    held = TS_USE_NONE; /* download_task owns the SD access until its cleanup */
     return ESP_OK;
 }
 
@@ -277,8 +279,7 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
 esp_err_t ts_ota_save_upload(const void *data, size_t len, bool is_firmware, bool auto_flash)
 {
     if (!data || !len) return ESP_ERR_INVALID_ARG;
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(RECOVERY_DIR, &held) || !ts_ota_claim(TS_OTA_JOB_DOWNLOAD))
+    if (!ts_ota_claim(TS_OTA_JOB_DOWNLOAD))
         return ESP_ERR_INVALID_STATE;
 
     const char *path = is_firmware ? RECOVERY_FIRMWARE : RECOVERY_WWW;
@@ -303,8 +304,6 @@ esp_err_t ts_ota_save_upload(const void *data, size_t len, bool is_firmware, boo
 
 esp_err_t ts_ota_write_recovery_manifest_from_files(bool include_www, bool force, bool armed)
 {
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = ensure_recovery_dir();
     if (ret != ESP_OK) {
         return ret;
@@ -344,8 +343,6 @@ esp_err_t ts_ota_write_recovery_manifest_from_files(bool include_www, bool force
  */
 esp_err_t ts_ota_flash_from_recovery(bool auto_reboot)
 {
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     // 检查文件是否存在
     if (!ts_storage_exists(RECOVERY_FIRMWARE)) {
         ESP_LOGE(TAG, "Recovery firmware not found: %s", RECOVERY_FIRMWARE);
@@ -372,8 +369,6 @@ esp_err_t ts_ota_flash_from_recovery(bool auto_reboot)
  */
 esp_err_t ts_ota_www_from_recovery(void)
 {
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     // 检查文件是否存在
     if (!ts_storage_exists(RECOVERY_WWW)) {
         ESP_LOGE(TAG, "Recovery www not found: %s", RECOVERY_WWW);
@@ -393,8 +388,6 @@ esp_err_t ts_ota_www_from_recovery(void)
  */
 esp_err_t ts_ota_check_recovery_files(bool *has_firmware, bool *has_www, char *firmware_version)
 {
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     if (has_firmware) {
         *has_firmware = ts_storage_exists(RECOVERY_FIRMWARE);
     }
@@ -415,8 +408,6 @@ esp_err_t ts_ota_check_recovery_files(bool *has_firmware, bool *has_www, char *f
  */
 esp_err_t ts_ota_clean_recovery(void)
 {
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     if (ts_storage_exists(RECOVERY_FIRMWARE)) {
         unlink(RECOVERY_FIRMWARE);
     }
@@ -512,8 +503,6 @@ cleanup:
     /* The next worker claims SD OTA normally. Keep the card in use across handoff. */
     if (auto_flash && ret == ESP_OK && ts_ota_flash_from_recovery(true) != ESP_OK)
         ESP_LOGE(TAG, "Auto-flash could not start");
-    uint8_t held = TS_USE_SD;
-    ts_file_use_end(&held);
     vTaskDelete(NULL);
 }
 

@@ -15,7 +15,6 @@
  * @version 2.0.0
  */
 
-#include "ts_file_usage.h"
 #include "ts_console.h"
 #include "ts_cmd_help.h"
 #include "ts_api.h"
@@ -1447,8 +1446,6 @@ static int do_led_draw_text(const char *device_name, const char *text,
     
     if (text_file && strlen(text_file) > 0) {
         // 从文件读取文本（支持中文）
-        TS_FILE_GUARD(sd_in_use);
-        if (!ts_file_use_begin(text_file, &sd_in_use)) return 1;
         FILE *f = fopen(text_file, "r");
         if (!f) {
             ts_console_error("Cannot open text file: %s\n", text_file);

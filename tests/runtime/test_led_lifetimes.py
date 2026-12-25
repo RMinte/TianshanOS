@@ -1,6 +1,5 @@
 """Production font/overlay and GIF/render ownership, with real temporary media and local hardware stubs."""
 from pathlib import Path
-from sd_access_fixture import admission
 import re
 from test_console_lifecycle import RTOS, IDF, body, run_native
 
@@ -29,6 +28,8 @@ rtos = RTOS.replace('static _Thread_local TaskHandle_t current_task;',
 rtos = rtos.replace('while(!s->value){', 'while(!s->value){if(s==watched_mutex||s==watched_device)++mutex_waits;')
 code = rtos + r'''
 #include <ctype.h>
+#include <fcntl.h>
+#include "ts_vfs_role.h"
 #include <strings.h>
 #include <math.h>
 #include <sys/stat.h>
@@ -36,7 +37,7 @@ code = rtos + r'''
 #include "ts_led_private.h"
 #include "ts_led_image.h"
 #include "ts_led_font.h"
-''' + admission + r'''
+
 #include "ts_led_text.h"
 #include "ts_api.h"
 #define TS_LOGV(...) ((void)0)
@@ -198,8 +199,8 @@ static void font_failure(bool cli) {
     WAIT_UNTIL(mutex_waits>before||operation_done);if(operation_done)fprintf(stderr,"Font ownership failure: %d frees while glyph reader is paused\n",(int)watched[resource].frees);assert(!operation_done&&watched[resource].frees==0);
     xSemaphoreGive(glyph_release);assert(!pthread_join(request,NULL));watched_device=NULL;assert(operation_result==(cli?1:ESP_ERR_NOT_FOUND));
     /* An unsuccessful replacement preserves the active overlay and its reader. */
-    assert(watched[resource].frees==0 && s_users==1 && ts_led_text_overlay_is_active("matrix"));
-    assert(ts_led_text_overlay_stop("matrix")==ESP_OK && watched[resource].frees==1 && !s_users);
+    assert(watched[resource].frees==0 && ts_led_text_overlay_is_active("matrix"));
+    assert(ts_led_text_overlay_stop("matrix")==ESP_OK && watched[resource].frees==1);
     assert(!ts_led_text_overlay_is_active("matrix"));assert((cli?cli_text("B"):api_text("B"))==ESP_OK);int frames=lit_frames;WAIT_UNTIL(lit_frames>frames);
 }
 static void *image_request(void *replace) {operation_started=true;operation_result=replace?do_led_image("matrix","/sdcard/images/movie.gif",NULL):do_led_clear("matrix");operation_done=true;return NULL;}
@@ -223,10 +224,10 @@ int main(void) {
     assert(ts_led_init()==ESP_OK);ts_led_device_t devices[3];const char *names[]={"led_matrix","led_touch","led_board"};
     for(int i=0;i<3;i++){ts_led_config_t config=TS_LED_DEFAULT_CONFIG();config.name=names[i];config.led_count=64;config.width=config.height=8;config.layout=TS_LED_LAYOUT_MATRIX;assert(ts_led_device_create(&config,&devices[i])==ESP_OK);}
     ts_led_layer_t matrix=ts_led_layer_get(devices[0],0),touch=ts_led_layer_get(devices[1],0),board=ts_led_layer_get(devices[2],0);
-    assert(api_text("default")==ESP_OK&&!strcmp(s_overlays[0].font->path,"/sdcard/fonts/pixel9x9.fnt") && s_users==1);
+    assert(api_text("default")==ESP_OK&&!strcmp(s_overlays[0].font->path,"/sdcard/fonts/pixel9x9.fnt"));
     font_failure(false);font_failure(true);
     /* API and CLI share the overlay. Same-path updates reuse the active cache. */
-    assert(cli_text("C")==0);ts_font_t *cli_font=s_overlays[0].font;assert(api_text("C")==ESP_OK && s_users==1);assert(api_text("missing")==ESP_ERR_NOT_FOUND);
+    assert(cli_text("C")==0);ts_font_t *cli_font=s_overlays[0].font;assert(api_text("C")==ESP_OK);assert(api_text("missing")==ESP_ERR_NOT_FOUND);
     assert(ts_led_text_overlay_is_active("matrix"));xSemaphoreTake(s_led.mutex,portMAX_DELAY);assert(s_overlays[0].font==cli_font);xSemaphoreGive(s_led.mutex);
     assert(ts_led_text_overlay_update("matrix","中A")==ESP_OK);assert(ts_led_text_overlay_set_position("matrix",2,3)==ESP_OK);
     /* Existing alignment, manual coordinates, and scroll still use the real renderer. */
@@ -284,7 +285,7 @@ int main(void) {
     assert(api_image()==ESP_OK&&watched[api_resource].frees==1&&ts_led_image_is_playing(matrix));
     int last_image=watch(playing_image(matrix));assert(ts_led_image_animate_stop(matrix)==ESP_OK&&watched[last_image].frees==1);
     assert(ts_led_text_overlay_is_active("matrix"));assert(ts_led_text_overlay_stop("matrix")==ESP_OK);
-    assert(ts_led_text_overlay_stop("matrix")==ESP_OK && !s_users);
+    assert(ts_led_text_overlay_stop("matrix")==ESP_OK);
     s_led.render_running=false;join_tasks();assert(caps_created>0&&caps_created==caps_deleted);
     for(int i=0;i<3;i++){ts_led_device_impl_t *dev=(ts_led_device_impl_t *)devices[i];while(dev->layer_count)assert(ts_led_layer_destroy(dev->layers[dev->layer_count-1])==ESP_OK);assert(ts_led_device_destroy(dev)==ESP_OK);}
     vSemaphoreDelete(s_led.mutex);s_led.initialized=false;
@@ -296,4 +297,4 @@ headers = {path.name: path.read_text() for path in Path('components/ts_led/inclu
 headers['ts_led_private.h'] = (LED / 'ts_led_private.h').read_text()
 headers.update({'led_strip.h': '#pragma once\ntypedef void *led_strip_handle_t;\n',
                 'freertos/FreeRTOS.h': '#pragma once\n', 'freertos/semphr.h': '#pragma once\n'})
-run_native(code, [IDF / 'components/json/cJSON/cJSON.c'], headers)
+run_native(code, [IDF / 'components/json/cJSON/cJSON.c'], headers, ['components/ts_core/include'])

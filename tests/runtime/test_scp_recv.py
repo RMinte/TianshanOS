@@ -6,8 +6,7 @@ source=Path('components/ts_security/src/ts_scp.c').read_text()
 m=re.search(r'^esp_err_t ts_scp_recv\([^;]+?\)\s*\{',source,re.M)
 assert m
 function=source[m.start():source.index('\n}',m.start())+2]
-from sd_access_fixture import admission
-code=admission + r'''
+code= r'''
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>

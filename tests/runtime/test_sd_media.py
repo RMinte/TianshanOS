@@ -1,6 +1,7 @@
 """Production SD format/probe/remount with IDF FatFs on sparse RAM sectors."""
 from test_console_lifecycle import IDF, body, run_native
-from sd_access_fixture import driver
+from pathlib import Path
+driver = Path('components/ts_storage/src/ts_storage_sd.c')
 
 fat = IDF / 'components/fatfs/src'
 config = '''
@@ -11,7 +12,8 @@ config = '''
 #define CONFIG_FATFS_PER_FILE_CACHE 1
 #define CONFIG_FATFS_DONT_TRUST_FREE_CLUSTER_CNT 0
 #define CONFIG_FATFS_DONT_TRUST_LAST_ALLOC 0
-#define CONFIG_FATFS_FS_LOCK 0
+#define CONFIG_FATFS_FS_LOCK 20
+#define CONFIG_FATFS_API_ENCODING_UTF_8 1
 #define CONFIG_WL_SECTOR_SIZE 4096
 '''
 code = r'''
@@ -91,8 +93,11 @@ static int ok(void){return ESP_OK;}
 #define ff_diskio_register_sdmmc(n,c) (registered=true)
 #define ff_diskio_unregister(n) (registered=false)
 #define heap_caps_calloc(n,size,flags) calloc(n,size)
-#define ts_storage_sd_try_lock() true
-#define ts_storage_sd_unlock() ((void)0)
+typedef struct {size_t total_bytes,free_bytes,used_bytes;} ts_storage_stats_t;
+static ts_storage_stats_t snapshot;
+static unsigned checks;
+#define f_getfree(p,n,v) (++checks,f_getfree(p,n,v))
+#define ts_storage_sd_cache(p) (snapshot=*(p))
 static int mount_sd_locked(void *cfg){
     if(f_mount(&volume_fs,"0:",1)!=FR_OK)return ESP_FAIL;
     s_card=&physical;return ESP_OK;
@@ -123,9 +128,11 @@ int main(void){
         memcpy(get(1,1),"EFI PART",8);memcpy(get(sectors-1,1),"EFI PART",8);
         assert(ts_storage_sd_make_fat32(media.id,buf,sizeof buf)==ESP_OK && !registered);
         assert(memcmp(get(1,0),"EFI PART",8) && memcmp(get(sectors-1,0),"EFI PART",8));
-        DWORD before=writes;
+        DWORD before=writes; checks=0;
         assert(ts_storage_sd_remount_fat32(&media)==ESP_OK && media.full_partition);
         assert(!strcmp(media.filesystem,"FAT32") && volume_fs.n_fats==2);
+        assert(checks==1 && snapshot.total_bytes > (uint64_t)sizes[i]*1024*1024*9/10);
+        assert(snapshot.total_bytes && snapshot.total_bytes==snapshot.free_bytes+snapshot.used_bytes);
         assert(!unmount_sd_locked() && writes==before);
         printf("PASS %u MiB FAT32, swapped card, write protection, GPT removal, remount\n",sizes[i]);
     }

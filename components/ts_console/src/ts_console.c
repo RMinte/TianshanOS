@@ -8,7 +8,6 @@
  */
 
 #include "ts_console.h"
-#include "ts_file_usage.h"
 #include "ts_i18n.h"
 #include "ts_maintenance.h"
 #include "mbedtls/platform_util.h"
@@ -688,8 +687,6 @@ esp_err_t ts_console_history_save(const char *path)
         return ESP_ERR_INVALID_ARG;
     }
     
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(path, &held)) return ESP_ERR_INVALID_STATE;
     if (linenoiseHistorySave(path) != 0) {
         return ESP_FAIL;
     }
@@ -703,8 +700,6 @@ esp_err_t ts_console_history_load(const char *path)
         return ESP_ERR_INVALID_ARG;
     }
     
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(path, &held)) return ESP_ERR_INVALID_STATE;
     if (linenoiseHistoryLoad(path) != 0) {
         return ESP_FAIL;
     }

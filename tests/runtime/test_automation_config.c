@@ -31,11 +31,10 @@ static bool has_auto_v=true,sd_present=true,sd_mounted=true,internal_mounted=tru
 static uint8_t auto_v=1,pending_auto_v;
 static unsigned sd_probes,legacy_reads;
 static const cJSON *legacy_document;
-static StaticSemaphore_t sd_gate_storage;
-static SemaphoreHandle_t sd_gate;
 static uint64_t sd_generation=1;
-bool ts_storage_sd_try_lock(void){if(!sd_gate)sd_gate=xSemaphoreCreateRecursiveMutexStatic(&sd_gate_storage);return xSemaphoreTakeRecursive(sd_gate,0)==pdTRUE;}
-void ts_storage_sd_unlock(void){xSemaphoreGiveRecursive(sd_gate);}
+static bool pinned;
+bool ts_storage_sd_pin(void){assert(!pinned);return pinned=sd_mounted;}
+void ts_storage_sd_unpin(void){assert(pinned);pinned=false;}
 uint64_t ts_storage_sd_generation(void){return sd_generation;}
 bool ts_storage_sd_mounted(void){return sd_mounted;}
 bool ts_storage_auto_mounted(void){return internal_mounted;}

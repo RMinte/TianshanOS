@@ -8,12 +8,10 @@
  */
 
 #include "ts_storage.h"
-#include "ts_file_usage.h"
 #include <stdatomic.h>
-#include "ts_log.h"
+#include "esp_log.h"
 #include "ts_event.h"
 #include "esp_vfs_fat.h"
-#include "esp_vfs.h"       /* for esp_vfs_dump_registered_paths() */
 #include "sdmmc_cmd.h"
 #include "esp_rom_crc.h"
 #include "driver/sdmmc_host.h"
@@ -56,82 +54,9 @@ extern void ts_storage_set_sd_mounted(bool mounted, const char *mount_point);
 
 static char s_mount_point[32] = "";
 static sdmmc_card_t *s_card = NULL;
-static StaticSemaphore_t s_gate_storage;
-static SemaphoreHandle_t s_gate;
 static _Atomic uint32_t s_generation;
 static bool s_user_ejected;
 
-/* Nonnegative counts admit ordinary files. -1 reserves the volume exclusively.
- * Writers and maintenance share one recursive gate. Reads never wait on it. */
-static _Atomic int s_users, s_www_users;
-
-static bool on_volume(const char *path, const char *root)
-{
-    size_t n = strlen(root);
-    return path && !strncmp(path, root, n) && (!path[n] || path[n] == '/');
-}
-
-static bool reserve_volume(_Atomic int *users)
-{
-    int idle = 0;
-    return atomic_compare_exchange_strong(users, &idle, -1);
-}
-
-bool ts_www_begin_update(void) { return reserve_volume(&s_www_users); }
-void ts_www_end_update(void) { s_www_users = 0; }
-
-bool ts_file_use_begin(const char *path, uint8_t *held)
-{
-    *held = TS_USE_NONE;
-    bool sd = on_volume(path, "/sdcard");
-    if (!sd && !on_volume(path, "/www")) return true;
-    _Atomic int *users = sd ? &s_users : &s_www_users;
-    int count = *users;
-    do {
-        if (count < 0) return false;
-    } while (!atomic_compare_exchange_weak(users, &count, count + 1));
-    if (sd && !ts_storage_sd_mounted()) {
-        --s_users;
-        return false;
-    }
-    *held = sd ? TS_USE_SD : TS_USE_WWW;
-    return true;
-}
-
-void ts_file_use_end(uint8_t *held)
-{
-    if (*held == TS_USE_SD) --s_users;
-    else if (*held == TS_USE_WWW) --s_www_users;
-    else if (*held == TS_WRITE_SD) ts_storage_sd_unlock();
-    *held = TS_USE_NONE;
-}
-
-bool ts_storage_sd_try_lock(void)
-{
-    if (!s_gate) s_gate = xSemaphoreCreateRecursiveMutexStatic(&s_gate_storage);
-    const TickType_t wait = s_users < 0 ? 0 : pdMS_TO_TICKS(250);
-    return s_gate && xSemaphoreTakeRecursive(s_gate, wait) == pdTRUE;
-}
-
-bool ts_file_write_begin(const char *path, uint8_t *held)
-{
-    if (!on_volume(path, "/sdcard")) return ts_file_use_begin(path, held);
-    if (!ts_storage_sd_try_lock()) return false;
-    *held = TS_WRITE_SD;
-    return true;
-}
-
-esp_err_t ts_storage_sd_begin_maintenance(void)
-{
-    if (!s_gate || xSemaphoreTakeRecursive(s_gate, 0) != pdTRUE)
-        return ESP_ERR_INVALID_STATE;
-    esp_err_t ret = s_users > 0 ? ts_log_close_sd_file() : ESP_OK;
-    if (ret == ESP_OK && reserve_volume(&s_users)) return ESP_OK;
-    ts_storage_sd_unlock();
-    return ret == ESP_OK ? ESP_ERR_INVALID_STATE : ret;
-}
-
-void ts_storage_sd_unlock(void) { xSemaphoreGiveRecursive(s_gate); }
 uint64_t ts_storage_sd_generation(void)
 {
     return s_generation;
@@ -232,7 +157,7 @@ static void sd_bus(const ts_sd_config_t *cfg, sdmmc_host_t *host, sdmmc_slot_con
 static esp_err_t mount_sd_locked(const ts_sd_config_t *config)
 {
     if (s_card != NULL) {
-        TS_LOGW(TAG, "SD card already mounted");
+        ESP_LOGW(TAG, "SD card already mounted");
         return ESP_OK;
     }
 
@@ -240,9 +165,10 @@ static esp_err_t mount_sd_locked(const ts_sd_config_t *config)
     ts_storage_set_sd_mounted(false, NULL);
 
     ts_sd_config_t cfg = sd_config(config);
-    TS_LOGI(TAG, "Mounting SD card at %s (mode: %d, freq: %d kHz)",
+    if (!cfg.mount_point || strcmp(cfg.mount_point, "/sdcard")) return ESP_ERR_INVALID_ARG;
+    ESP_LOGI(TAG, "Mounting SD card at %s (mode: %d, freq: %d kHz)",
             cfg.mount_point, cfg.mode, cfg.max_freq_khz);
-    TS_LOGI(TAG, "SD GPIO: CMD=%d, CLK=%d, D0=%d, D1=%d, D2=%d, D3=%d",
+    ESP_LOGI(TAG, "SD GPIO: CMD=%d, CLK=%d, D0=%d, D1=%d, D2=%d, D3=%d",
             cfg.pin_cmd, cfg.pin_clk, cfg.pin_d0, cfg.pin_d1, cfg.pin_d2, cfg.pin_d3);
 
     // 让出 CPU，防止长时间操作阻塞其他任务
@@ -250,7 +176,7 @@ static esp_err_t mount_sd_locked(const ts_sd_config_t *config)
 
     esp_vfs_fat_sdmmc_mount_config_t mount_config = {
         .format_if_mount_failed = false,
-        .max_files = 10,
+        .max_files = TS_SD_MAX_FILES,
         .allocation_unit_size = 8 * 1024,
         .disk_status_check_enable = true
     };
@@ -273,7 +199,7 @@ static esp_err_t mount_sd_locked(const ts_sd_config_t *config)
 
         ret = spi_bus_initialize(host.slot, &bus_cfg, SDSPI_DEFAULT_DMA);
         if (ret != ESP_OK) {
-            TS_LOGE(TAG, "Failed to initialize SPI bus: %s", esp_err_to_name(ret));
+            ESP_LOGE(TAG, "Failed to initialize SPI bus: %s", esp_err_to_name(ret));
             return ret;
         }
 
@@ -299,51 +225,8 @@ static esp_err_t mount_sd_locked(const ts_sd_config_t *config)
     }
 
     if (ret != ESP_OK) {
-        // 让出 CPU，确保错误处理期间不阻塞
-        sd_yield_to_wdt();
-
-        // 根据错误类型提供更友好的错误信息
-        switch (ret) {
-            case ESP_ERR_TIMEOUT:
-                TS_LOGW(TAG, "No SD card detected - slot may be empty");
-                break;
-            case ESP_ERR_INVALID_STATE:
-                TS_LOGW(TAG, "SD card slot already in use or hardware conflict");
-                break;
-            case ESP_ERR_NOT_FOUND:
-                TS_LOGW(TAG, "SD card not responding or unsupported");
-                break;
-            case ESP_ERR_NOT_SUPPORTED:
-                TS_LOGW(TAG, "SD card format not supported - may need formatting");
-                break;
-            case ESP_ERR_NO_MEM:
-                TS_LOGE(TAG, "Memory allocation failed during mount");
-                TS_LOGE(TAG, "This may be caused by:");
-                TS_LOGE(TAG, "  - Insufficient heap memory");
-                TS_LOGE(TAG, "  - VFS/FATFS resources not properly released from previous unmount");
-                TS_LOGE(TAG, "  - Maximum number of FATFS volumes reached (FF_VOLUMES=%d)", FF_VOLUMES);
-                /* 打印堆内存信息帮助诊断 */
-                TS_LOGE(TAG, "Free heap: %lu bytes, min free: %lu bytes",
-                        (unsigned long)esp_get_free_heap_size(),
-                        (unsigned long)esp_get_minimum_free_heap_size());
-                /* 尝试获取下一个可用的 pdrv */
-                {
-                    BYTE next_pdrv = 0xFF;
-                    esp_err_t pdrv_err = ff_diskio_get_drive(&next_pdrv);
-                    TS_LOGE(TAG, "ff_diskio_get_drive() returned %s, pdrv=%d",
-                            esp_err_to_name(pdrv_err), (int)next_pdrv);
-                }
-                /* 转储当前所有注册的 VFS 路径，帮助诊断 VFS 泄漏 */
-                TS_LOGE(TAG, "=== Registered VFS paths (check for /sdcard leak) ===");
-                esp_vfs_dump_registered_paths(stdout);
-                break;
-            case ESP_FAIL:
-                TS_LOGE(TAG, "Failed to mount filesystem");
-                break;
-            default:
-                TS_LOGE(TAG, "Failed to initialize SD card: %s", esp_err_to_name(ret));
-                break;
-        }
+        ts_storage_sd_detach();
+        ESP_LOGW(TAG, "SD mount failed: %s", esp_err_to_name(ret));
         s_card = NULL;
         // 给 SDMMC 驱动时间完成清理
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -357,11 +240,11 @@ static esp_err_t mount_sd_locked(const ts_sd_config_t *config)
     ++s_generation;
 
     /* Log card info */
-    TS_LOGI(TAG, "SD card mounted:");
-    TS_LOGI(TAG, "  Name: %s", s_card->cid.name);
-    TS_LOGI(TAG, "  Type: %s", (s_card->ocr & (1 << 30)) ? "SDHC/SDXC" : "SDSC");
-    TS_LOGI(TAG, "  Speed: %s", (s_card->csd.tr_speed > 25000000) ? "high speed" : "default");
-    TS_LOGI(TAG, "  Size: %lluMB", ((uint64_t)s_card->csd.capacity) * s_card->csd.sector_size / (1024 * 1024));
+    ESP_LOGI(TAG, "SD card mounted:");
+    ESP_LOGI(TAG, "  Name: %s", s_card->cid.name);
+    ESP_LOGI(TAG, "  Type: %s", (s_card->ocr & (1 << 30)) ? "SDHC/SDXC" : "SDSC");
+    ESP_LOGI(TAG, "  Speed: %s", (s_card->csd.tr_speed > 25000000) ? "high speed" : "default");
+    ESP_LOGI(TAG, "  Size: %lluMB", ((uint64_t)s_card->csd.capacity) * s_card->csd.sector_size / (1024 * 1024));
 
     return ESP_OK;
 }
@@ -372,7 +255,6 @@ static esp_err_t unmount_sd_locked(void)
         return ESP_OK;
     }
 
-    if (s_users != -1) return ESP_ERR_INVALID_STATE;
     if (ff_diskio_get_pdrv_card(s_card) == 0xff) return ESP_ERR_INVALID_STATE;
     /* IDF releases the card before unregistering the path, even on a late error. */
     sdmmc_card_t *card = s_card;
@@ -380,6 +262,7 @@ static esp_err_t unmount_sd_locked(void)
     ++s_generation;
     ts_storage_set_sd_mounted(false, NULL);
     esp_err_t ret = esp_vfs_fat_sdcard_unmount(s_mount_point, card);
+    ts_storage_sd_detach();
     return ret;
 }
 
@@ -391,43 +274,10 @@ void ts_storage_sd_finish_change(uint64_t before)
     bool mounted = s_card != NULL;
     char path[sizeof s_mount_point];
     if (changed) memcpy(path, s_mount_point, sizeof path);
-    if (s_users == -1) s_users = 0;
-    ts_storage_sd_unlock();
+    ts_storage_sd_end_check();
     if (changed) ts_event_post(TS_EVENT_BASE_STORAGE,
         mounted ? TS_EVT_STORAGE_SD_MOUNTED : TS_EVT_STORAGE_SD_UNMOUNTED,
         path, strlen(path) + 1, 0);
-}
-
-static esp_err_t sd_stats_locked(ts_storage_stats_t *stats)
-{
-    if (stats == NULL) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    if (s_card == NULL) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    FATFS *fs;
-    DWORD free_clusters;
-
-    BYTE drive = ff_diskio_get_pdrv_card(s_card);
-    if (drive >= FF_VOLUMES) return ESP_ERR_INVALID_STATE;
-    const char volume[] = { '0' + drive, ':', 0 };
-    FRESULT res = f_getfree(volume, &free_clusters, &fs);
-    if (res != FR_OK) {
-        return ESP_FAIL;
-    }
-
-    uint64_t total_sectors = (fs->n_fatent - 2) * fs->csize;
-    uint64_t free_sectors = free_clusters * fs->csize;
-    uint32_t sector_size = s_card->csd.sector_size;
-
-    stats->total_bytes = total_sectors * sector_size;
-    stats->free_bytes = free_sectors * sector_size;
-    stats->used_bytes = stats->total_bytes - stats->free_bytes;
-
-    return ESP_OK;
 }
 
 static esp_err_t describe_card(sdmmc_card_t *card, ts_sd_media_t *media)
@@ -519,7 +369,6 @@ done:
 esp_err_t ts_storage_sd_inspect(ts_sd_media_t *media, bool probe)
 {
     *media = (ts_sd_media_t){0};
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = ESP_OK;
     if (s_card) {
         media->mounted = true;
@@ -531,6 +380,13 @@ esp_err_t ts_storage_sd_inspect(ts_sd_media_t *media, bool probe)
             DWORD free_clusters;
             if (drive == 0xff || f_getfree(volume, &free_clusters, &fs) != FR_OK) ret = ESP_FAIL;
             else {
+                uint64_t cluster = (uint64_t)fs->csize * s_card->csd.sector_size;
+                ts_storage_stats_t stats = {
+                    .total_bytes = (fs->n_fatent - 2) * cluster,
+                    .free_bytes = free_clusters * cluster,
+                };
+                stats.used_bytes = stats.total_bytes - stats.free_bytes;
+                ts_storage_sd_cache(&stats);
                 media->filesystem = fat_name(fs->fs_type);
                 uint64_t end = fs->database + (uint64_t)(fs->n_fatent - 2) * fs->csize;
                 uint64_t sectors = media->bytes / 512;
@@ -538,7 +394,6 @@ esp_err_t ts_storage_sd_inspect(ts_sd_media_t *media, bool probe)
             }
         }
     } else if (probe) ret = raw_card(media, NULL, NULL, 0);
-    ts_storage_sd_unlock();
     return ret;
 }
 
@@ -592,10 +447,14 @@ static esp_err_t sd_info_locked(uint64_t *capacity, size_t *sector_size)
 
 esp_err_t ts_storage_mount_sd(const ts_sd_config_t *config)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_sd_begin_check()) return ESP_ERR_INVALID_STATE;
     uint64_t before = s_generation;
     esp_err_t ret = mount_sd_locked(config);
-    if (ret == ESP_OK) s_user_ejected = false;
+    if (ret == ESP_OK) {
+        s_user_ejected = false;
+        ts_sd_media_t media;
+        ts_storage_sd_inspect(&media, false);
+    }
     ts_storage_sd_finish_change(before);
     return ret;
 }
@@ -610,25 +469,18 @@ esp_err_t ts_storage_unmount_sd(void)
     ts_storage_sd_finish_change(before);
     return ret;
 }
-esp_err_t ts_storage_sd_stats(ts_storage_stats_t *stats)
-{
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
-    esp_err_t ret = sd_stats_locked(stats);
-    ts_storage_sd_unlock();
-    return ret;
-}
 esp_err_t ts_storage_sd_info(uint64_t *capacity,size_t *sector_size)
 {
-    if (!ts_storage_sd_try_lock()) return ESP_ERR_INVALID_STATE;
+    if (!ts_storage_sd_pin()) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = sd_info_locked(capacity, sector_size);
-    ts_storage_sd_unlock();
+    ts_storage_sd_unpin();
     return ret;
 }
 esp_err_t ts_storage_sd_refresh(void)
 {
     /* Never issue a raw status command alongside active filesystem I/O. */
-    esp_err_t ret = ts_storage_sd_begin_maintenance();
-    if (ret != ESP_OK) return ts_storage_sd_mounted() ? ESP_OK : ret;
+    if (!ts_storage_sd_begin_check()) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = ESP_OK;
     uint64_t before = s_generation;
     if (s_user_ejected && !s_card) ret = ESP_ERR_NOT_FOUND;
     else if (!s_card || sdmmc_get_status(s_card) != ESP_OK) {
@@ -636,36 +488,5 @@ esp_err_t ts_storage_sd_refresh(void)
         if (ret == ESP_OK) ret = mount_sd_locked(NULL);
     }
     ts_storage_sd_finish_change(before);
-    return ret;
-}
-
-/* Resolve the actual FAT name; distinguish absence from I/O/driver failure. */
-esp_err_t ts_storage_sd_resolve_name(const char *path, char *name, size_t capacity)
-{
-    if (!path || !name || !capacity) return ESP_ERR_INVALID_ARG;
-    TS_FILE_GUARD(access);
-    /* The directory pass during initialization already owns the SD gate. */
-    if (!ts_file_use_begin(path, &access) && !ts_file_write_begin(path, &access))
-        return ESP_ERR_INVALID_STATE;
-    esp_err_t ret = ESP_FAIL;
-    size_t mount_length = strlen(s_mount_point);
-    if (s_card && mount_length && !strncmp(path, s_mount_point, mount_length) && path[mount_length] == '/') {
-        BYTE drive = ff_diskio_get_pdrv_card(s_card);
-        FILINFO info;
-        char fat_path[TS_STORAGE_MAX_PATH];
-        if (drive != 0xff) {
-            int length = snprintf(fat_path, sizeof(fat_path), "%u:%s", drive, path + mount_length);
-            if (length >= 0 && (size_t)length < sizeof(fat_path)) {
-                FRESULT result = f_stat(fat_path, &info);
-                if (result == FR_OK && strlen(info.fname) < capacity) {
-                    strcpy(name, info.fname);
-                    ret = ESP_OK;
-                } else if (result == FR_NO_FILE || result == FR_NO_PATH) {
-                    ret = ESP_ERR_NOT_FOUND;
-                }
-            }
-        }
-    }
-
     return ret;
 }

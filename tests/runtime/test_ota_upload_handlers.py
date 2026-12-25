@@ -45,8 +45,6 @@ static esp_err_t ts_http_get_query_param(ts_http_request_t *r,const char *key,ch
  return ESP_OK;
 }
 static bool upload_matches(const void *data,size_t len,const char *hash){assert(data && len==1024 && *hash);return hash_valid;}
-static bool ts_storage_sd_try_lock(void){return true;}
-static void ts_storage_sd_unlock(void){}
 static bool ts_storage_sd_mounted(void){return card;}
 const char *ts_ota_recovery_notice(void){return conflict?"armed_or_bare":NULL;}
 static esp_err_t ts_http_send_error(ts_http_request_t *r,int code,const char *why){(void)r;status=code;snprintf(response,sizeof(response),"%s",why);return ESP_OK;}

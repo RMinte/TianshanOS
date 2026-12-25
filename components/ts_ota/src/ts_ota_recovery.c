@@ -30,7 +30,6 @@
  */
 
 #include <stdio.h>
-#include "ts_file_usage.h"
 #include <errno.h>
 #include <string.h>
 #include <stdlib.h>
@@ -375,8 +374,6 @@ static void recovery_result(const char *version, const char *message)
 
 static esp_err_t check_recovery(void)
 {
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     struct stat st;
     recovery_manifest_t manifest;
     esp_err_t ret;
@@ -508,8 +505,6 @@ esp_err_t ts_ota_check_recovery(void)
  */
 esp_err_t ts_ota_create_recovery_manifest(const char *version, bool force)
 {
-    TS_FILE_GUARD(held);
-    if (!ts_file_use_begin(RECOVERY_DIR, &held)) return ESP_ERR_INVALID_STATE;
     // 创建 recovery 目录
     mkdir(RECOVERY_DIR, 0755);
 
