@@ -13,6 +13,7 @@ set(TS_API_SRCS
     "src/ts_api_temp.c"
     "src/ts_api_service.c"
     "src/ts_api_storage.c"
+    "src/ts_api_sd.c"
     "src/ts_api_gpio.c"
     "src/ts_api_monitor.c"
     "src/ts_api_wifi.c"

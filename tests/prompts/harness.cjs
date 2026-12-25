@@ -15,6 +15,7 @@ class Element {
     remove(){if(this.parent)this.parent.children=this.parent.children.filter(n=>n!==this);if(this.id)this.doc.elements.delete(this.id);}
     removeChild(n){n.remove();} querySelectorAll(s){return this.children.filter(n=>s==='*'||s.startsWith('.')&&n.classList.contains(s.slice(1)));}
     querySelector(s){return this.querySelectorAll(s)[0]||null;}
+    closest(s){for(let e=this;e;e=e.parent)if(s.startsWith('.')&&e.classList.contains(s.slice(1)))return e;return null;}
     click(){this.onclick?.();} focus(){} scrollIntoView(){}
 }
 function harness(language='zh-CN') {

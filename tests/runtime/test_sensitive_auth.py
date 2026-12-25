@@ -100,9 +100,6 @@ static bool ts_storage_is_dir(const char *path) {(void)path;return false;}
 static esp_err_t ts_storage_check_write_path(const char *path,bool children) {
     (void)children;return strstr(path,"/config/automation/")||!strncmp(path,"/autocfg/",9)?ESP_ERR_NOT_ALLOWED:ESP_OK;
 }
-static esp_err_t ts_storage_external_read_requires_admin(const char *path,bool *root) {
-    *root=!strncmp(path,"/spiffs",7)||!strncmp(path,"/www",4)||!strncmp(path,"/autocfg",8)||strstr(path,"/config/")||strstr(path,"/pki/");return ESP_OK;
-}
 static cJSON *ts_api_get_info(const char *name) {
     if (!strcmp(name,"missing")) return NULL;
     cJSON *info=cJSON_CreateObject();
@@ -342,6 +339,18 @@ static esp_err_t ts_ota_get_running_partition_info(ts_ota_partition_info_t *info
 static esp_err_t ts_ota_get_next_partition_info(ts_ota_partition_info_t *info) {
  ++ota_next_reads;ts_ota_get_running_partition_info(info);strcpy(info->label,"ota_0");info->address=0x20000;return ESP_OK;
 }
+static esp_err_t ts_ota_get_boot_partition_info(ts_ota_partition_info_t *info){return ts_ota_get_running_partition_info(info);}
+typedef struct {size_t size;} esp_partition_t;
+enum {ESP_PARTITION_TYPE_DATA=1,ESP_PARTITION_SUBTYPE_DATA_SPIFFS=130};
+static const esp_partition_t *esp_partition_find_first(int type,int subtype,const char *label){
+    static const esp_partition_t www={3145728};
+    return type==1 && subtype==130 && !strcmp(label,"www")?&www:NULL;
+}
+static bool ts_storage_sd_pin(void){return true;}
+static bool ts_storage_sd_mounted(void){return false;}
+static void ts_storage_sd_unpin(void){}
+static const char *ts_ota_recovery_notice(void){return NULL;}
+static bool ts_ota_reboot_pending(void){return true;}
 static bool ts_ota_can_rollback(void) {++ota_rollback_reads;return true;}
 '''
 code += extract('ts_security_check_permission', Path('components/ts_security/src/ts_security.c').read_text())
@@ -371,7 +380,11 @@ static void api_method(const char *uri,const char *body,const char *auth,int exp
 }
 static void api(const char *uri,const char *body,const char *auth,int expected_status){api_method(uri,body,auth,expected_status,TS_HTTP_POST);}
 static void file(const char *path,const char *auth,int expected_status) {
-    ts_http_request_t req={.path=path,.auth=auth};status=0;file_download_handler(&req,NULL);assert(status==expected_status);
+    ts_http_request_t req={.path=path,.auth=auth};uint32_t sid;
+    status=0;
+    if(check_auth(&req,&sid,TS_PERM_ADMIN)==ESP_OK) file_download_handler(&req,NULL);
+    else status=401;
+    assert(status==expected_status);
 }
 int main(void) {
 
@@ -386,7 +399,7 @@ int main(void) {
       cJSON_Delete(reply);
     }
     ts_api_result_t ota_result={0};ts_api_call_for_session("ota.partitions",NULL,4,&ota_result);assert(ota_result.code==0&&cJSON_GetArraySize(ota_result.data)==1);ts_api_result_free(&ota_result);
-    ts_api_result_init(&ota_result);api_ota_partitions(NULL,&ota_result);assert(cJSON_GetObjectItem(ota_result.data,"next"));ts_api_result_free(&ota_result);
+    ts_api_result_init(&ota_result);api_ota_partitions(NULL,&ota_result);assert(cJSON_GetObjectItem(ota_result.data,"next") && cJSON_IsTrue(cJSON_GetObjectItem(ota_result.data,"reboot_pending")));ts_api_result_free(&ota_result);
     session_live=false;api_method("/api/v1/ota/partitions",NULL,"root",200,TS_HTTP_GET);
     unsigned before_unauthorized=calls;api_method("/api/v1/ota/progress",NULL,"root",401,TS_HTTP_GET);api("/api/v1/system/reboot","{}","root",401);assert(calls==before_unauthorized);session_live=true;
     ota_running_error=true;api_method("/api/v1/ota/partitions",NULL,NULL,200,TS_HTTP_GET);assert(strstr(response,"Partition information unavailable"));ota_running_error=false;
@@ -563,7 +576,7 @@ int main(void) {
 
     const unsigned storage_levels[]={0,1,3,4};
     const struct {const char *name;unsigned required;bool write;} storage_ops[]={
-      {"storage.status",0,false},{"storage.mount",3,true},{"storage.unmount",3,true},{"storage.list",1,false},{"storage.delete",3,true},{"storage.mkdir",3,true},{"storage.rename",3,true},{"storage.info",1,false},{"storage.read",1,false}};
+      {"storage.status",0,false},{"storage.mount",3,true},{"storage.unmount",3,true},{"storage.list",3,false},{"storage.delete",3,true},{"storage.mkdir",3,true},{"storage.rename",3,true},{"storage.info",3,false},{"storage.read",3,false}};
     for(unsigned n=0;n<9;n++)for(unsigned who=0;who<4;who++)for(unsigned get=0;get<2;get++){
         char uri[96],url[160];snprintf(uri,sizeof(uri),"/api/v1/%s",storage_ops[n].name);int previous=calls;
         int expected=storage_levels[who]<storage_ops[n].required?(who?403:401):get&&storage_ops[n].write?405:200;bool allowed=expected==200;
@@ -571,7 +584,7 @@ int main(void) {
         snprintf(url,sizeof(url),"http://localhost/api/v1/%s",storage_ops[n].name);cJSON *input=cJSON_CreateObject();cJSON_AddStringToObject(input,"url",url);cJSON_AddStringToObject(input,"method",get?"GET":"POST");
         ts_api_result_t result={0};ts_api_automation_proxy_fetch_for_session(input,privacy_sid[who],&result);assert(calls==previous+2*allowed);assert((result.code==0)==allowed);ts_api_result_free(&result);cJSON_Delete(input);
     }
-    puts("PASS nine storage outer descriptors through HTTP/local proxy: data reads require login, ordinary writes Admin, mount controls original Admin, GET cannot mutate; private path callbacks independently tested");
+    puts("PASS nine storage outer descriptors through HTTP/local proxy: Admin file reads, mutations and mount controls, GET cannot mutate");
 
     /* Actual scalar declarations from the remaining modules. The independent
      * role choices and runtime alias copying are verified in the 1409 checks. */

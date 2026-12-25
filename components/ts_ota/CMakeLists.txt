@@ -22,6 +22,7 @@ idf_component_register(
         ts_storage
         mbedtls
     PRIV_REQUIRES
+        spiffs
         ts_event
         json
         esp_timer

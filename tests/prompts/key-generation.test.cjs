@@ -43,6 +43,7 @@ for(const lang of ['zh-CN','en-US']){
  });
  test(`${lang}: a failed record check remains unknown and refresh failure cannot become generation failure`,async()=>{
   const h=await setup(lang);h.ctx.fetch=async()=>{throw new Error('offline');};await h.ctx.generateKey();assert.equal(h.el('keygen-status').textContent,h.ctx.t('keyGeneration.unknown'));
+  let confirms=0;h.ctx.confirmAction=async()=>++confirms>1;await h.ctx.generateKey();assert.equal(confirms,1);
   h.ctx.fetch=async()=>reply({code:0,data:{generated:true,id:'fixture'}});h.run('refreshSecurityPage=async()=>({keysLoaded:false,keysCurrent:true});toastDeadline=0;');await h.ctx.generateKey();assert(h.el('keygen-modal').classList.contains('hidden'));assert.equal(h.el('toast').textContent,h.ctx.t('keyGeneration.refreshFailed'));
  });
  test(`${lang}: close/reopen and navigation prevent stale modal updates; pending guard survives closure`,async()=>{

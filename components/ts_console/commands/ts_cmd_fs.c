@@ -25,6 +25,7 @@
 #include "argtable3/argtable3.h"
 #include <string.h>
 #include <stdio.h>
+#include <inttypes.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -46,16 +47,16 @@ static char s_cwd[256] = "/sdcard";
 /**
  * @brief 格式化文件大小为人类可读格式
  */
-static void format_size(size_t bytes, char *buf, size_t len)
+static void format_size(uint64_t bytes, char *buf, size_t len)
 {
     if (bytes >= 1024 * 1024 * 1024) {
-        snprintf(buf, len, "%.1fG", (float)bytes / (1024 * 1024 * 1024));
+        snprintf(buf, len, "%.1fG", (double)bytes / (1024 * 1024 * 1024));
     } else if (bytes >= 1024 * 1024) {
-        snprintf(buf, len, "%.1fM", (float)bytes / (1024 * 1024));
+        snprintf(buf, len, "%.1fM", (double)bytes / (1024 * 1024));
     } else if (bytes >= 1024) {
-        snprintf(buf, len, "%.1fK", (float)bytes / 1024);
+        snprintf(buf, len, "%.1fK", (double)bytes / 1024);
     } else {
-        snprintf(buf, len, "%zu", bytes);
+        snprintf(buf, len, "%" PRIu64, bytes);
     }
 }
 
@@ -140,11 +141,11 @@ static int cmd_ls(int argc, char **argv)
     struct stat st;
     if (stat(resolved, &st) == 0 && S_ISREG(st.st_mode)) {
         // 单个文件
-        char size_str[16];
+        char size_str[24];
         if (human) {
             format_size(st.st_size, size_str, sizeof(size_str));
         } else {
-            snprintf(size_str, sizeof(size_str), "%ld", (long)st.st_size);
+            snprintf(size_str, sizeof(size_str), "%" PRIu64, (uint64_t)st.st_size);
         }
         
         if (long_fmt) {
@@ -163,7 +164,7 @@ static int cmd_ls(int argc, char **argv)
     
     struct dirent *entry;
     char fullpath[512];
-    char size_str[16];
+    char size_str[24];
     int count = 0;
     
     while ((entry = readdir(dir)) != NULL) {
@@ -181,7 +182,7 @@ static int cmd_ls(int argc, char **argv)
         snprintf(fullpath, sizeof(fullpath), "%s/%s", resolved, entry->d_name);
         
         bool is_dir = false;
-        size_t file_size = 0;
+        uint64_t file_size = 0;
         
         if (stat(fullpath, &st) == 0) {
             is_dir = S_ISDIR(st.st_mode);
@@ -191,7 +192,7 @@ static int cmd_ls(int argc, char **argv)
         if (human) {
             format_size(file_size, size_str, sizeof(size_str));
         } else {
-            snprintf(size_str, sizeof(size_str), "%zu", file_size);
+            snprintf(size_str, sizeof(size_str), "%" PRIu64, file_size);
         }
         
         if (long_fmt) {

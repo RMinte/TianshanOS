@@ -31,6 +31,7 @@ extern "C" {
 /*===========================================================================*/
 
 /** Font file magic identifier */
+#define TS_FONT_DEFAULT_NAME "pixel9x9"
 #define TS_FONT_MAGIC           "TFNT"
 
 /** Maximum font dimensions */

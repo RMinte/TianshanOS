@@ -9,6 +9,8 @@
  */
 
 #include "ts_led_font.h"
+#include "ts_vfs_role.h"
+#include <errno.h>
 #include "ts_led_text.h"
 #include "ts_core.h"  /* TS_MALLOC_PSRAM, TS_CALLOC_PSRAM */
 #include "esp_log.h"
@@ -192,6 +194,7 @@ ts_font_t *ts_font_load(const char *path, const ts_font_config_t *config)
     
     // Open file
     font->fp = fopen(path, "rb");
+    if (font->fp && !strncmp(path, "/sdcard/", 8)) fcntl(fileno(font->fp), TS_F_SET_ROLE, TS_FD_FONT);
     if (!font->fp) {
         ESP_LOGE(TAG, "Failed to open font file: %s", path);
         free(font);

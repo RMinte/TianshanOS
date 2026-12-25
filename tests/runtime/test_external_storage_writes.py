@@ -33,9 +33,8 @@ static char target[256];
 static void check(bool value,const char *why){++checks;if(!value){++failures;fprintf(stderr,"FAIL: %s\n",why);}}
 void ts_api_result_ok(ts_api_result_t *r,cJSON *d){r->code=TS_API_OK;r->data=d;}
 void ts_api_result_error(ts_api_result_t *r,ts_api_result_code_t c,const char *m){r->code=c;r->message=(char *)m;}
-bool ts_storage_sd_name_is(const char *path,const char *name){return !strcmp(name,"automation")&&!strcmp(path,"/sdcard/config/AUTOMA~1");}
-bool ts_storage_exists(const char *p){(void)p;return true;}
-bool ts_storage_is_dir(const char *p){(void)p;return false;}
+bool ts_storage_sd_mounted(void){return true;}
+esp_err_t ts_storage_stat(const char *p,ts_file_info_t *info){(void)p;info->is_directory=false;return ESP_OK;}
 esp_err_t ts_storage_delete(const char *p){++writes;snprintf(target,sizeof(target),"%s",p);return ESP_OK;}
 esp_err_t ts_storage_rmdir_r(const char *p){return ts_storage_delete(p);}
 esp_err_t ts_storage_mkdir_p(const char *p){return ts_storage_delete(p);}
@@ -48,9 +47,9 @@ static esp_err_t ts_led_cc_save_to_sdcard(const char *p){return ts_storage_delet
 """
 code+=r"""
 """
-code+='esp_err_t ts_storage_sd_resolve_name(const char *p,char *n,size_t z){const char *name=!strcmp(p,"/sdcard/config/AUTOMA~1")?"automation":strrchr(p,\'/\')+1;snprintf(n,z,"%s",name);return ESP_OK;}\n'
+code+='static bool upgrading;bool ts_storage_sd_inhibited(void){return upgrading;}\n'
 code+=source('components/ts_storage/src/ts_storage_paths.c')+'\n'
-for path,names in [('components/ts_api/src/ts_api_storage.c',['storage_mutation_failure','api_storage_delete','api_storage_mkdir','api_storage_rename']),('components/ts_api/src/ts_api_sftp.c',['sftp_connect_error','api_sftp_get']),('components/ts_api/src/ts_api_led.c',['api_led_cc_export'])]:
+for path,names in [('components/ts_api/src/ts_api_storage.c',['storage_access_error','storage_mutation_failure','api_storage_delete','api_storage_mkdir','api_storage_rename']),('components/ts_api/src/ts_api_sftp.c',['sftp_connect_error','api_sftp_get']),('components/ts_api/src/ts_api_led.c',['api_led_cc_export'])]:
     for name in names:code+=body(path,name)
 code+=r"""
 static void call_writer(unsigned which,const char *path,bool allowed){
@@ -60,18 +59,22 @@ static void call_writer(unsigned which,const char *path,bool allowed){
  ts_api_result_t r={0};unsigned before=writes,conn=connections,done=closed;esp_err_t rc;
  switch(which){case 0:rc=api_storage_delete(p,&r);break;case 1:rc=api_storage_mkdir(p,&r);break;case 2:case 3:rc=api_storage_rename(p,&r);break;case 4:rc=api_sftp_get(p,&r);break;default:rc=api_led_cc_export(p,&r);break;}
  if(allowed){check(rc==ESP_OK&&r.code==TS_API_OK&&writes==before+(1),"ordinary SD destination reaches only intended mkdir/save boundaries");if(which==4)check(connections==conn+1&&closed==done+1,"valid SFTP connects and closes exactly once");}
- else {check(rc!=ESP_OK&&r.code!=TS_API_OK,"unsupported mount/owned destination is refused");check(writes==before,"refused operation never reaches mutation boundary");check(connections==conn&&closed==done,"invalid SFTP destination never contacts remote");}
+ else {if(upgrading)check(r.code==TS_API_ERR_BUSY,"upgrade conflict reports busy");check(rc!=ESP_OK&&r.code!=TS_API_OK,"unsupported mount/owned destination is refused");check(writes==before,"refused operation never reaches mutation boundary");check(connections==conn&&closed==done,"invalid SFTP destination never contacts remote");}
  cJSON_Delete(p);cJSON_Delete(r.data);
 }
 int main(void){
- const char *blocked[]={"/sdcard","/sdcard/","/","/www-other/a","/autocfg/state.json","/unknown/a","relative/file","/sdcard-other/a","/sdcardx/a","/sdcard/config/automation/state.json","/sdcard/config/AUTOMA~1/state.json","/sdcard/config\\automation\\state.json","/sdcard/config\t/file"};
+ const char *blocked[]={"/sdcard","/sdcard/","/","/www-other/a","/autocfg/state.json","/unknown/a","relative/file","/sdcard-other/a","/sdcardx/a","/sdcard/config/automation/state.json","/sdcard/config\\automation\\state.json","/sdcard/config\t/file"};
  for(unsigned i=0;i<sizeof(blocked)/sizeof(blocked[0]);i++)for(unsigned w=0;w<6;w++)call_writer(w,blocked[i],false);
+ for(unsigned w=0;w<6;w++){
+  upgrading=true;call_writer(w,"/sdcard/BACKUPS/old.bin",false);
+  upgrading=false;call_writer(w,"/sdcard/backups/old.bin",true);
+ }
  const char *ordinary[]={"/www/js/app.js","/www/sub","/spiffs/config.json","/sdcard/data/a.txt","/sdcard/自定义/a.txt","/sdcard/images/my image.png","/sdcard/config/fan_curve_config_1.json","/sdcard/config/ordinary.json","/sdcard/data/literal%2Fname.txt"};
  for(unsigned i=0;i<sizeof(ordinary)/sizeof(ordinary[0]);i++)for(unsigned w=0;w<6;w++)call_writer(w,ordinary[i],true);
  cJSON *empty=cJSON_CreateObject();ts_api_result_t r={0};unsigned before=writes;check(api_led_cc_export(empty,&r)==ESP_OK&&r.code==TS_API_OK&&writes==before+1&&!strcmp(target,TS_LED_CC_SDCARD_JSON_PATH),"existing default LED export path unchanged");cJSON_Delete(empty);cJSON_Delete(r.data);
  check(ts_storage_check_write_path("/www/internal",false)==ESP_OK,"original admin/CLI WWW file behavior preserved");
  check(ts_storage_check_write_path("/spiffs/internal",false)==ESP_OK,"trusted internal SPIFFS persistence remains available");
- printf("%u checks, %u failures: actual external storage/SFTP/LED APIs and FAT owner guard; synthetic mutation/SSH boundaries\n",checks,failures);return failures?1:0;
+ printf("%u checks, %u failures: actual external storage/SFTP/LED APIs and in-memory owner guard; synthetic mutation/SSH boundaries\n",checks,failures);return failures?1:0;
 }
 """
 with tempfile.TemporaryDirectory(prefix='ts-external-writes-') as tmp:

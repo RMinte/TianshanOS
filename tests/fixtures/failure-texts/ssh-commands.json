@@ -2,12 +2,12 @@
   "command.cancel.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "取消命令的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已取消命令。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：ssh.cancel\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm whether the command was canceled. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm whether the command was canceled. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: ssh.cancel\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -110,12 +110,12 @@
   "command.save.capacity": {
     "zh-CN": {
       "type": "error",
-      "text": "保存指令“Restart AGX”失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。",
+      "text": "保存指令“Restart AGX”失败：设备没有返回具体原因。可在“终端”页打开“系统日志”查看详细记录。",
       "details": "原因代号：no_detail\n接口：ssh.commands.add\n原始信息：command_capacity\n时间：<time>"
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to save command “Restart AGX”: the device did not return a specific reason. Check Terminal → System logs for details.",
+      "text": "Failed to save command “Restart AGX”: the device did not return a specific reason. Open Terminal → System logs for details.",
       "details": "Reason code: no_detail\nAPI: ssh.commands.add\nOriginal message: command_capacity\nTime: <time>"
     }
   },
@@ -158,12 +158,12 @@
   "command.save.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "保存指令“Restart AGX”的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已保存指令“Restart AGX”。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：ssh.commands.add\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm whether command “Restart AGX” was saved. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm whether command “Restart AGX” was saved. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: ssh.commands.add\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -182,12 +182,12 @@
   "host.list.commands-page-refused": {
     "zh-CN": {
       "type": "inline",
-      "text": "读取主机列表失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。",
+      "text": "读取主机列表失败：设备没有返回具体原因。可在“终端”页打开“系统日志”查看详细记录。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the host list: the device did not return a specific reason. Check Terminal → System logs for details.",
+      "text": "Failed to read the host list: the device did not return a specific reason. Open Terminal → System logs for details.",
       "details": null
     }
   }

@@ -281,7 +281,7 @@ test(`${language}: deployment distinguishes a remote success from a local versio
   await page.locator('#deploy-host').fill('192.0.2.8');await page.locator('#deploy-password').fill('synthetic');await page.locator('#deploy-btn').click();
   await page.locator('#deploy-result.warning').waitFor();
   for(const text of [await page.locator('#deploy-result').innerText(),await kit.toastText(page)]){
-   assert.match(text,language==='zh-CN'?/公钥已部署到远程主机，但未能保存连接/:/The public key was deployed, but the connection could not be saved/);
+   assert.match(text,language==='zh-CN'?/公钥已部署，但未保存此连接/:/The public key was installed, but the connection wasn’t saved/);
    assert.match(text,language==='zh-CN'?/当前配置或保存位置已经改变/:/configuration|Refresh/);
    assert.doesNotMatch(text,/连接已保存|The connection was saved|ESP_ERR|NVS|服务保护/);
   }

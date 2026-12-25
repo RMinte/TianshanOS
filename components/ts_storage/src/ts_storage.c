@@ -8,13 +8,12 @@
  */
 
 #include "ts_storage.h"
-#include "ts_file_store.h"
-#include "esp_random.h"
-#include "ts_log.h"
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include <sys/stat.h>
 #include <dirent.h>
+#include <errno.h>
 #include <string.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -26,20 +25,17 @@
 
 #define TAG "ts_storage"
 
-extern esp_err_t ts_storage_sd_resolve_name(const char *path, char *name, size_t capacity);
-
 /*===========================================================================*/
 /*                          Private Data                                      */
 /*===========================================================================*/
 
 static struct {
     bool initialized;
-    SemaphoreHandle_t mutex;
     
     bool spiffs_mounted;
     char spiffs_mount_point[32];
     
-    bool sd_mounted;
+    _Atomic bool sd_mounted;
     char sd_mount_point[32];
 } s_storage = {0};
 
@@ -53,14 +49,11 @@ esp_err_t ts_storage_init(void)
         return ESP_ERR_INVALID_STATE;
     }
     
-    s_storage.mutex = xSemaphoreCreateMutex();
-    if (s_storage.mutex == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-    
+    esp_err_t ret = ts_storage_vfs_init();
+    if (ret != ESP_OK) return ret;
     s_storage.initialized = true;
     
-    TS_LOGI(TAG, "Storage subsystem initialized");
+    ESP_LOGI(TAG, "Storage subsystem initialized");
     
     return ESP_OK;
 }
@@ -80,13 +73,13 @@ esp_err_t ts_storage_deinit(void)
     }
     
     if (s_storage.sd_mounted) {
-        ts_storage_unmount_sd();
+        ret = ts_storage_unmount_sd();
+        if (ret != ESP_OK) return ret;
     }
     
-    vSemaphoreDelete(s_storage.mutex);
     s_storage.initialized = false;
     
-    TS_LOGI(TAG, "Storage subsystem deinitialized");
+    ESP_LOGI(TAG, "Storage subsystem deinitialized");
     
     return ESP_OK;
 }
@@ -127,7 +120,7 @@ esp_err_t ts_storage_stat(const char *path, ts_file_info_t *info)
     
     struct stat st;
     if (stat(path, &st) != 0) {
-        return ESP_ERR_NOT_FOUND;
+        return errno == EBUSY ? ESP_ERR_INVALID_STATE : ESP_ERR_NOT_FOUND;
     }
     
     /* Extract filename */
@@ -158,6 +151,7 @@ ssize_t ts_storage_size(const char *path)
         return -1;
     }
     
+    if (S_ISDIR(st.st_mode)) { errno = EISDIR; return -1; }
     return st.st_size;
 }
 
@@ -204,13 +198,11 @@ esp_err_t ts_storage_open_write(const char *path, FILE **file)
 {
     if (!file) return ESP_ERR_INVALID_ARG;
     *file = NULL;
-    ts_storage_sd_lock();
     esp_err_t ret = ts_storage_check_write_path(path, false);
     if (ret == ESP_OK) {
         *file = fopen(path, "wb");
         if (!*file) ret = ESP_FAIL;
     }
-    ts_storage_sd_unlock();
     return ret;
 }
 
@@ -222,7 +214,7 @@ static esp_err_t write_file_unchecked(const char *path, const void *data, size_t
     
     FILE *f = fopen(path, "wb");
     if (f == NULL) {
-        TS_LOGE(TAG, "Failed to open %s for writing", path);
+        ESP_LOGE(TAG, "Failed to open %s for writing", path);
         return ESP_FAIL;
     }
     
@@ -230,7 +222,7 @@ static esp_err_t write_file_unchecked(const char *path, const void *data, size_t
     int closed = fclose(f);
     
     if (written != size || closed != 0) {
-        TS_LOGE(TAG, "Write error: %zu of %zu bytes", written, size);
+        ESP_LOGE(TAG, "Write error: %zu of %zu bytes", written, size);
         return ESP_FAIL;
     }
     
@@ -239,63 +231,8 @@ static esp_err_t write_file_unchecked(const char *path, const void *data, size_t
 
 esp_err_t ts_storage_write_file(const char *path, const void *data, size_t size)
 {
-    ts_storage_sd_lock();
     esp_err_t ret=ts_storage_check_write_path(path,false);
     if(ret==ESP_OK)ret=write_file_unchecked(path, data, size);
-    ts_storage_sd_unlock();return ret;
-}
-
-esp_err_t ts_storage_replace_file(const char *path, const void *data, size_t size)
-{
-    if (!data && size) return ESP_ERR_INVALID_ARG;
-    /* SPIFFS has short object names; use its original direct writer instead of
-     * FAT staging suffixes, which can make valid SPIFFS names unusable. */
-    if (path && (strncmp(path, "/spiffs/", 8) == 0 || strncmp(path, "/www/", 5) == 0)) {
-        esp_err_t checked = ts_storage_check_external_write_path(path, false);
-        return checked == ESP_OK ? ts_storage_write_file(path, data, size) : checked;
-    }
-    ts_storage_sd_lock();
-    esp_err_t ret = ts_storage_check_external_write_path(path, false);
-    if (ret != ESP_OK) goto done;
-    /* Preserve the real long filename when a caller used a FAT short alias.
-     * Only the final component is renamed; parent aliases remain equivalent. */
-    char current[2 * TS_STORAGE_MAX_PATH], leaf[TS_STORAGE_MAX_PATH];
-    const char *target = path;
-    ret = !strncmp(path, "/sdcard/", 8) ?
-        ts_storage_sd_resolve_name(path, leaf, sizeof(leaf)) : ESP_ERR_NOT_FOUND;
-    if (ret == ESP_OK) {
-        const char *separator = strrchr(path, '/'), *backslash = strrchr(path, '\\');
-        if (backslash && backslash > separator) separator = backslash;
-        size_t parent = (size_t)(separator + 1 - path);
-        int length = snprintf(current, sizeof(current), "%.*s%s", (int)parent, path, leaf);
-        if (length < 0 || (size_t)length >= sizeof(current)) {
-            ret = ESP_ERR_INVALID_SIZE;
-            goto done;
-        }
-        target = current;
-    } else if (ret != ESP_ERR_NOT_FOUND) goto done;
-    /* Eight ASCII suffix bytes still fit the 255-character FAT component
-     * limit for every target accepted by our 256-byte /sdcard path contract.
-     * The actual newlib/VFS path buffer is larger than this internal path. */
-    char pending[TS_STORAGE_MAX_PATH + 8], previous[TS_STORAGE_MAX_PATH + 8];
-    ret = ESP_ERR_NOT_FINISHED;
-    for (unsigned attempt = 0; attempt < 8; ++attempt) {
-        unsigned long nonce = esp_random() & 0xffffffU;
-        snprintf(pending, sizeof(pending), "%s.n%06lx", path, nonce);
-        snprintf(previous, sizeof(previous), "%s.o%06lx", path, nonce);
-        struct stat st;
-        if (stat(pending, &st) == 0) continue;
-        if (errno != ENOENT) goto done;
-        if (stat(previous, &st) == 0) continue;
-        if (errno != ENOENT) goto done;
-        ts_file_store_paths_t paths = {target, pending, previous};
-        ret = ts_file_store_replace(&paths, data, size, TS_FILE_STORE_FRESH, NULL, NULL);
-        if (ret == ESP_ERR_NOT_FINISHED)
-            TS_LOGE(TAG, "File replacement requires recovery");
-        break;
-    }
-done:
-    ts_storage_sd_unlock();
     return ret;
 }
 
@@ -331,10 +268,9 @@ static esp_err_t append_unchecked(const char *path, const void *data, size_t siz
 
 esp_err_t ts_storage_append(const char *path, const void *data, size_t size)
 {
-    ts_storage_sd_lock();
     esp_err_t ret=ts_storage_check_write_path(path,false);
     if(ret==ESP_OK)ret=append_unchecked(path,data,size);
-    ts_storage_sd_unlock();return ret;
+    return ret;
 }
 
 static esp_err_t delete_unchecked(const char *path)
@@ -344,7 +280,7 @@ static esp_err_t delete_unchecked(const char *path)
     }
     
     if (unlink(path) != 0) {
-        TS_LOGE(TAG, "Failed to delete %s: %d", path, errno);
+        ESP_LOGE(TAG, "Failed to delete %s: %d", path, errno);
         return ESP_FAIL;
     }
     
@@ -353,10 +289,9 @@ static esp_err_t delete_unchecked(const char *path)
 
 esp_err_t ts_storage_delete(const char *path)
 {
-    ts_storage_sd_lock();
     esp_err_t ret=ts_storage_check_write_path(path,true);
     if(ret==ESP_OK)ret=delete_unchecked(path);
-    ts_storage_sd_unlock();return ret;
+    return ret;
 }
 
 static esp_err_t rename_unchecked(const char *old_path, const char *new_path)
@@ -366,7 +301,7 @@ static esp_err_t rename_unchecked(const char *old_path, const char *new_path)
     }
     
     if (rename(old_path, new_path) != 0) {
-        TS_LOGE(TAG, "Failed to rename %s to %s: %d", old_path, new_path, errno);
+        ESP_LOGE(TAG, "Failed to rename %s to %s: %d", old_path, new_path, errno);
         return ESP_FAIL;
     }
     
@@ -375,11 +310,10 @@ static esp_err_t rename_unchecked(const char *old_path, const char *new_path)
 
 esp_err_t ts_storage_rename(const char *old_path, const char *new_path)
 {
-    ts_storage_sd_lock();
     esp_err_t ret=ts_storage_check_write_path(old_path,true);
     if(ret==ESP_OK)ret=ts_storage_check_write_path(new_path,true);
     if(ret==ESP_OK)ret=rename_unchecked(old_path, new_path);
-    ts_storage_sd_unlock();return ret;
+    return ret;
 }
 
 static esp_err_t copy_unchecked(const char *src_path, const char *dst_path)
@@ -423,10 +357,9 @@ static esp_err_t copy_unchecked(const char *src_path, const char *dst_path)
 
 esp_err_t ts_storage_copy(const char *src_path, const char *dst_path)
 {
-    ts_storage_sd_lock();
     esp_err_t ret=ts_storage_check_write_path(dst_path,false);
     if(ret==ESP_OK)ret=copy_unchecked(src_path, dst_path);
-    ts_storage_sd_unlock();return ret;
+    return ret;
 }
 
 /*===========================================================================*/
@@ -443,7 +376,7 @@ static esp_err_t mkdir_unchecked(const char *path)
         if (errno == EEXIST) {
             return ESP_OK;  /* Already exists */
         }
-        TS_LOGE(TAG, "Failed to create directory %s: %d", path, errno);
+        ESP_LOGE(TAG, "Failed to create directory %s: %d", path, errno);
         return ESP_FAIL;
     }
     
@@ -452,10 +385,9 @@ static esp_err_t mkdir_unchecked(const char *path)
 
 esp_err_t ts_storage_mkdir(const char *path)
 {
-    ts_storage_sd_lock();
     esp_err_t ret=ts_storage_check_write_path(path,false);
     if(ret==ESP_OK)ret=mkdir_unchecked(path);
-    ts_storage_sd_unlock();return ret;
+    return ret;
 }
 
 static esp_err_t mkdir_p_unchecked(const char *path)
@@ -499,10 +431,9 @@ static esp_err_t mkdir_p_unchecked(const char *path)
 
 esp_err_t ts_storage_mkdir_p(const char *path)
 {
-    ts_storage_sd_lock();
     esp_err_t ret=ts_storage_check_write_path(path,false);
     if(ret==ESP_OK)ret=mkdir_p_unchecked(path);
-    ts_storage_sd_unlock();return ret;
+    return ret;
 }
 
 static esp_err_t rmdir_unchecked(const char *path)
@@ -512,7 +443,7 @@ static esp_err_t rmdir_unchecked(const char *path)
     }
     
     if (rmdir(path) != 0) {
-        TS_LOGE(TAG, "Failed to remove directory %s: %d", path, errno);
+        ESP_LOGE(TAG, "Failed to remove directory %s: %d", path, errno);
         return ESP_FAIL;
     }
     
@@ -521,10 +452,9 @@ static esp_err_t rmdir_unchecked(const char *path)
 
 esp_err_t ts_storage_rmdir(const char *path)
 {
-    ts_storage_sd_lock();
     esp_err_t ret=ts_storage_check_write_path(path,true);
     if(ret==ESP_OK)ret=rmdir_unchecked(path);
-    ts_storage_sd_unlock();return ret;
+    return ret;
 }
 
 static esp_err_t rmdir_r_unchecked(const char *path)
@@ -569,10 +499,9 @@ static esp_err_t rmdir_r_unchecked(const char *path)
 
 esp_err_t ts_storage_rmdir_r(const char *path)
 {
-    ts_storage_sd_lock();
     esp_err_t ret=ts_storage_check_write_path(path,true);
     if(ret==ESP_OK)ret=rmdir_r_unchecked(path);
-    ts_storage_sd_unlock();return ret;
+    return ret;
 }
 
 esp_err_t ts_storage_dir_open(ts_dir_iterator_t *iter, const char *path)
@@ -714,6 +643,8 @@ void ts_storage_set_spiffs_mounted(bool mounted, const char *mount_point)
                 sizeof(s_storage.spiffs_mount_point) - 1);
     }
 }
+
+bool ts_storage_sd_mounted(void) { return s_storage.sd_mounted; }
 
 void ts_storage_set_sd_mounted(bool mounted, const char *mount_point)
 {

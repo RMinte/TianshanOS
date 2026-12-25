@@ -82,7 +82,7 @@ static esp_err_t validate_file(const char *path, void *context)
     return ret;
 }
 
-static esp_err_t ensure_sd_directory(void)
+esp_err_t ts_auto_prepare_sd_directory(void)
 {
     const char *paths[] = {TS_CONFIG_AUTO_SD_PARENT, TS_CONFIG_AUTO_SD_DIR};
     for (unsigned i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
@@ -124,8 +124,8 @@ esp_err_t ts_auto_file_save(ts_auto_file_location_t location, const char *json)
     size_t size = strlen(json);
     if (location == TS_AUTO_FILE_INTERNAL && size > MAX_BYTES) return ESP_ERR_INVALID_SIZE;
     if (!valid_document(json, size)) return ESP_ERR_INVALID_ARG;
-    esp_err_t ret = location == TS_AUTO_FILE_SD ? ensure_sd_directory() : ESP_OK;
+    esp_err_t ret = location == TS_AUTO_FILE_SD ? ts_auto_prepare_sd_directory() : ESP_OK;
     const paths_t *p = &s_paths[location];
     if (ret != ESP_OK) return ret;
-    return ts_file_store_replace(p, json, size, TS_FILE_STORE_FIXED, validate_file, NULL);
+    return ts_file_store_replace(p, json, size, validate_file, NULL);
 }

@@ -26,19 +26,19 @@
   "host.list.refused": {
     "zh-CN": {
       "type": "inline",
-      "text": "读取主机列表失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。",
+      "text": "读取主机列表失败：设备没有返回具体原因。可在“终端”页打开“系统日志”查看详细记录。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the host list: the device did not return a specific reason. Check Terminal → System logs for details.",
+      "text": "Failed to read the host list: the device did not return a specific reason. Open Terminal → System logs for details.",
       "details": null
     }
   },
   "host.revoke.key-changed": {
     "zh-CN": {
       "type": "inline",
-      "text": "从“root@192.0.2.8:22”撤销密钥“lab-key”失败：这台主机的指纹和之前登记的不一样。可能是服务器重装了，也可能有人在冒充它；请先到「安全」页核对指纹。",
+      "text": "从“root@192.0.2.8:22”撤销密钥“lab-key”失败：这台主机的指纹和之前登记的不一样。可能是服务器重装了，也可能有人在冒充它；请先到“安全”页核对指纹。",
       "details": "原因代号：ssh_host_key_changed\n接口：ssh.revoke\n时间：<time>"
     },
     "en-US": {
@@ -55,19 +55,19 @@
     },
     "en-US": {
       "type": "field",
-      "text": "Please enter the password",
+      "text": "Enter the password.",
       "focused": true
     }
   },
   "host.revoke.no-answer": {
     "zh-CN": {
       "type": "inline",
-      "text": "从“root@192.0.2.8:22”撤销密钥“lab-key”的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已从“root@192.0.2.8:22”撤销密钥“lab-key”。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：ssh.revoke\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "inline",
-      "text": "The result of revoking key “lab-key” from “root@192.0.2.8:22” is unconfirmed. Refresh and check the current state before repeating the operation.",
+      "text": "Couldn’t confirm whether key “lab-key” was revoked from “root@192.0.2.8:22”. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: ssh.revoke\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -86,12 +86,12 @@
   "key.delete.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "删除密钥“lab-key”的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已删除密钥“lab-key”。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：key.delete\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of deleting key “lab-key” is unconfirmed. Refresh and check the current state before repeating the operation.",
+      "text": "Couldn’t confirm whether key “lab-key” was deleted. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: key.delete\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -122,7 +122,7 @@
   "key.deploy.host-key-changed": {
     "zh-CN": {
       "type": "inline",
-      "text": "向“root@192.0.2.8:22”部署密钥“lab-key”失败：这台主机的指纹和之前登记的不一样。可能是服务器重装了，也可能有人在冒充它；请先到「安全」页核对指纹。",
+      "text": "向“root@192.0.2.8:22”部署密钥“lab-key”失败：这台主机的指纹和之前登记的不一样。可能是服务器重装了，也可能有人在冒充它；请先到“安全”页核对指纹。",
       "details": "原因代号：ssh_host_key_changed\n接口：ssh.copyid\n时间：<time>"
     },
     "en-US": {
@@ -134,36 +134,36 @@
   "key.deploy.missing-host": {
     "zh-CN": {
       "type": "field",
-      "text": "请填写服务器地址",
+      "text": "请输入主机地址",
       "focused": true
     },
     "en-US": {
       "type": "field",
-      "text": "Please enter the server address",
+      "text": "Enter the host address.",
       "focused": true
     }
   },
   "key.deploy.missing-password": {
     "zh-CN": {
       "type": "field",
-      "text": "请填写密码",
+      "text": "请输入密码",
       "focused": true
     },
     "en-US": {
       "type": "field",
-      "text": "Please enter the password",
+      "text": "Enter the password.",
       "focused": true
     }
   },
   "key.deploy.no-answer": {
     "zh-CN": {
       "type": "inline",
-      "text": "向“root@192.0.2.8:22”部署密钥“lab-key”的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已向“root@192.0.2.8:22”部署密钥“lab-key”。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：ssh.copyid\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "inline",
-      "text": "The result of deploying key “lab-key” to “root@192.0.2.8:22” is unconfirmed. Refresh and check the current state before repeating the operation.",
+      "text": "Couldn’t confirm whether key “lab-key” was installed on “root@192.0.2.8:22”. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: ssh.copyid\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -242,24 +242,24 @@
   "key.revoke.missing-user": {
     "zh-CN": {
       "type": "field",
-      "text": "请填写用户名",
+      "text": "请输入用户名",
       "focused": true
     },
     "en-US": {
       "type": "field",
-      "text": "Please enter the user name",
+      "text": "Enter a username.",
       "focused": true
     }
   },
   "key.revoke.no-answer": {
     "zh-CN": {
       "type": "inline",
-      "text": "从“root@192.0.2.8:22”撤销密钥“lab-key”的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已从“root@192.0.2.8:22”撤销密钥“lab-key”。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：ssh.revoke\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "inline",
-      "text": "The result of revoking key “lab-key” from “root@192.0.2.8:22” is unconfirmed. Refresh and check the current state before repeating the operation.",
+      "text": "Couldn’t confirm whether key “lab-key” was revoked from “root@192.0.2.8:22”. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: ssh.revoke\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -302,24 +302,24 @@
   "known-host.list.refused": {
     "zh-CN": {
       "type": "inline",
-      "text": "读取已知主机指纹列表失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。",
+      "text": "读取已知主机指纹列表失败：设备没有返回具体原因。可在“终端”页打开“系统日志”查看详细记录。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the known host fingerprint list: the device did not return a specific reason. Check Terminal → System logs for details.",
+      "text": "Failed to read the known host fingerprint list: the device did not return a specific reason. Open Terminal → System logs for details.",
       "details": null
     }
   },
   "known-host.remove.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "删除“192.0.2.8:22”的指纹记录的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已删除“192.0.2.8:22”的指纹记录。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：hosts.remove\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "The result of deleting the fingerprint record of “192.0.2.8:22” is unconfirmed. Refresh and check the current state before repeating the operation.",
+      "text": "Couldn’t confirm whether the fingerprint for “192.0.2.8:22” was deleted. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: hosts.remove\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },

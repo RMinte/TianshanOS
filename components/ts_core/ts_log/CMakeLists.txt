@@ -8,6 +8,7 @@ idf_component_register(
         "include"
     REQUIRES
         esp_system
+    PRIV_INCLUDE_DIRS "../include"
     PRIV_REQUIRES
         fatfs
         spiffs

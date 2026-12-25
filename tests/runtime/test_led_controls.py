@@ -61,6 +61,8 @@ static void private_absent(const char *secret){
 #include "ts_led_color_correction.h"
 #include "ts_api.h"
 #include "ts_led_font.h"
+#include "ts_vfs_role.h"
+
 #include "ts_led_text.h"
 #include "ts_automation_types.h"
 #include "qrcodegen.h"
@@ -179,8 +181,6 @@ preset = whole(LED / 'ts_led_preset.c')
 code += preset[preset.index('static ts_led_device_t s_touch'):preset.index('/* Status indicator colors */')].replace('ts_pin_manager_get_gpio(TS_PIN_FUNC_LED_MATRIX)','9')
 code += preset[preset.index('/* 当前运行的动画'):]
 code += r'''
-static ts_font_t *s_current_font;
-static char s_current_font_name[32];
 static const char *private_raw_command;
 static const char *ts_console_get_raw_cmdline(void) {return private_raw_command;}
 static int ts_console_error(const char *format,...) {(void)format;return 0;}
@@ -240,8 +240,8 @@ static void frames(ts_led_device_t device,unsigned count,bool black) {
 static void stop_render(void) {s_led.render_running=false;join_tasks();}
 static void start_render(void) {s_led.render_running=true;assert(xTaskCreate(render_task,"render",4096,NULL,1,&s_led.render_task)==pdPASS);}
 static void teardown(void) {
-    assert(ts_led_text_overlay_stop("matrix")==ESP_OK);stop_render();if(s_current_font){ts_font_unload(s_current_font);s_current_font=NULL;}for(int i=0;i<CONFIG_TS_LED_MAX_DEVICES;i++){ts_led_device_impl_t *dev=&s_led.devices[i];if(!dev->used)continue;while(dev->layer_count){int j=dev->layer_count-1;ts_led_animation_stop(dev->layers[j]);assert(ts_led_layer_destroy(dev->layers[j])==ESP_OK);}assert(ts_led_device_destroy(dev)==ESP_OK);}
-    vSemaphoreDelete(s_led.mutex);memset(&s_led,0,sizeof(s_led));memset(s_overlays,0,sizeof(s_overlays));s_touch=s_board=s_matrix=NULL;s_status_layer=NULL;memset(s_current_font_name,0,sizeof(s_current_font_name));
+    assert(ts_led_text_overlay_stop("matrix")==ESP_OK);stop_render();for(int i=0;i<CONFIG_TS_LED_MAX_DEVICES;i++){ts_led_device_impl_t *dev=&s_led.devices[i];if(!dev->used)continue;while(dev->layer_count){int j=dev->layer_count-1;ts_led_animation_stop(dev->layers[j]);assert(ts_led_layer_destroy(dev->layers[j])==ESP_OK);}assert(ts_led_device_destroy(dev)==ESP_OK);}
+    vSemaphoreDelete(s_led.mutex);memset(&s_led,0,sizeof(s_led));memset(s_overlays,0,sizeof(s_overlays));s_touch=s_board=s_matrix=NULL;s_status_layer=NULL;
     memset(s_current_animation,0,sizeof(s_current_animation));memset(s_current_filter,0,sizeof(s_current_filter));memset(s_current_speed,0,sizeof(s_current_speed));memset(s_current_color,0,sizeof(s_current_color));memset(s_current_color_valid,0,sizeof(s_current_color_valid));memset(s_current_image_path,0,sizeof(s_current_image_path));memset(s_current_qrcode,0,sizeof(s_current_qrcode));memset(s_current_qrcode_bg,0,sizeof(s_current_qrcode_bg));memset(s_current_text,0,sizeof(s_current_text));memset(s_current_filter_config,0,sizeof(s_current_filter_config));memset(s_current_filter_speed,50,sizeof(s_current_filter_speed));
 }
 static void fresh(void) {assert(ts_led_init()==ESP_OK);assert(ts_led_preset_init_all()==ESP_OK);}
@@ -813,4 +813,4 @@ headers['ts_led_private.h'] = (LED / 'ts_led_private.h').read_text()
 headers['ts_automation_types.h'] = Path('components/ts_automation/include/ts_automation_types.h').read_text()
 headers['qrcodegen.h'] = (LED / 'qrcodegen/qrcodegen.h').read_text()
 headers.update({'led_strip.h':'#pragma once\ntypedef void *led_strip_handle_t;\n','freertos/FreeRTOS.h':'#pragma once\n','freertos/semphr.h':'#pragma once\n'})
-run_native(code,[IDF/'components/json/cJSON/cJSON.c',LED/'qrcodegen/qrcodegen.c',IDF/'components/console/split_argv.c'],headers)
+run_native(code,[IDF/'components/json/cJSON/cJSON.c',LED/'qrcodegen/qrcodegen.c',IDF/'components/console/split_argv.c'],headers,['components/ts_core/include'])

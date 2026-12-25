@@ -11,10 +11,13 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_ota_ops.h"
+#include "esp_heap_caps.h"
 #include "esp_partition.h"
 #include "esp_app_format.h"
 #include "esp_timer.h"
 #include "ts_ota.h"
+#include "ts_storage.h"
+#include <stdatomic.h>
 #include "ts_event.h"
 
 static const char *TAG = "ts_ota";
@@ -24,8 +27,41 @@ static const char *TAG = "ts_ota";
 // ============================================================================
 
 static bool s_initialized = false;
+static _Atomic ts_ota_job_t s_job;
+static _Atomic ts_ota_state_t s_state = TS_OTA_STATE_IDLE;
+
+ts_ota_job_t ts_ota_job(void)
+{
+    return s_job;
+}
+
+bool ts_ota_reboot_pending(void)
+{
+    return s_state == TS_OTA_STATE_PENDING_REBOOT;
+}
+
+bool ts_ota_claim(ts_ota_job_t job)
+{
+    ts_ota_job_t idle = TS_OTA_JOB_NONE;
+    if (!ts_storage_sd_inhibit(true)) return false;
+    if (!atomic_compare_exchange_strong(&s_job, &idle, job)) {
+        ts_storage_sd_inhibit(false);
+        return false;
+    }
+    if (ts_ota_reboot_pending() &&
+        job != TS_OTA_JOB_WWW && job != TS_OTA_JOB_WWW_UPLOAD) {
+        ts_ota_release(job);
+        return false;
+    }
+    return true;
+}
+
+void ts_ota_release(ts_ota_job_t owner)
+{
+    if (atomic_compare_exchange_strong(&s_job, &owner, TS_OTA_JOB_NONE)) ts_storage_sd_inhibit(false);
+}
+
 static SemaphoreHandle_t s_ota_mutex = NULL;
-static ts_ota_state_t s_state = TS_OTA_STATE_IDLE;
 static ts_ota_error_t s_error = TS_OTA_ERR_NONE;
 static ts_ota_progress_cb_t s_progress_cb = NULL;
 static void *s_user_data = NULL;
@@ -38,7 +74,6 @@ static char s_status_msg[64] = "空闲";
 // Upload state
 static esp_ota_handle_t s_upload_handle = 0;
 static const esp_partition_t *s_upload_partition = NULL;
-static bool s_upload_in_progress = false;
 
 // Rollback timer
 static esp_timer_handle_t s_rollback_timer = NULL;
@@ -202,12 +237,15 @@ esp_err_t ts_ota_abort(void)
 
     /* SD has no cancellation handshake; a committed boot choice cannot be
      * undone by clearing this status either. Keep the real worker/result. */
-    if (ts_ota_sdcard_is_running() || s_state == TS_OTA_STATE_PENDING_REBOOT) {
+    ts_ota_job_t job = ts_ota_job();
+    if ((job == TS_OTA_JOB_UPLOAD && !s_upload_handle) ||
+        (job != TS_OTA_JOB_NONE && job != TS_OTA_JOB_HTTPS && job != TS_OTA_JOB_UPLOAD) ||
+        s_state == TS_OTA_STATE_PENDING_REBOOT) {
         xSemaphoreGive(s_ota_mutex);
         return ESP_ERR_NOT_SUPPORTED;
     }
     
-    if (s_state == TS_OTA_STATE_IDLE) {
+    if (s_state == TS_OTA_STATE_IDLE && job == TS_OTA_JOB_NONE) {
         xSemaphoreGive(s_ota_mutex);
         return ESP_OK;
     }
@@ -218,10 +256,10 @@ esp_err_t ts_ota_abort(void)
     }
 
     // Abort upload if in progress
-    if (s_upload_in_progress && s_upload_handle) {
+    if (job == TS_OTA_JOB_UPLOAD && s_upload_handle) {
         esp_ota_abort(s_upload_handle);
         s_upload_handle = 0;
-        s_upload_in_progress = false;
+        ts_ota_release(TS_OTA_JOB_UPLOAD);
     }
 
     ota_set_state(TS_OTA_STATE_IDLE, "已中止");
@@ -356,17 +394,11 @@ uint32_t ts_ota_get_rollback_timeout(void)
 //                           Upload Implementation
 // ============================================================================
 
-esp_err_t ts_ota_upload_begin(size_t total_size)
+static esp_err_t upload_begin(size_t total_size)
 {
     esp_err_t ret;
 
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
-
-    if (s_state != TS_OTA_STATE_IDLE) {
-        xSemaphoreGive(s_ota_mutex);
-        ESP_LOGE(TAG, "OTA already in progress");
-        return ESP_ERR_INVALID_STATE;
-    }
 
     // Get next update partition
     s_upload_partition = esp_ota_get_next_update_partition(NULL);
@@ -392,7 +424,6 @@ esp_err_t ts_ota_upload_begin(size_t total_size)
         return ret;
     }
 
-    s_upload_in_progress = true;
     s_total_size = total_size;
     s_received_size = 0;
     s_error = TS_OTA_ERR_NONE;
@@ -407,7 +438,15 @@ esp_err_t ts_ota_upload_begin(size_t total_size)
     return ESP_OK;
 }
 
-esp_err_t ts_ota_upload_write(const void *data, size_t len)
+esp_err_t ts_ota_upload_begin(size_t total_size)
+{
+    if (!ts_ota_claim(TS_OTA_JOB_UPLOAD)) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = upload_begin(total_size);
+    if (ret != ESP_OK) ts_ota_release(TS_OTA_JOB_UPLOAD);
+    return ret;
+}
+
+static esp_err_t upload_write(const void *data, size_t len, ts_ota_job_t owner)
 {
     esp_err_t ret;
 
@@ -417,7 +456,7 @@ esp_err_t ts_ota_upload_write(const void *data, size_t len)
 
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
 
-    if (!s_upload_in_progress || !s_upload_handle) {
+    if (ts_ota_job() != owner || !s_upload_handle) {
         xSemaphoreGive(s_ota_mutex);
         return ESP_ERR_INVALID_STATE;
     }
@@ -429,23 +468,16 @@ esp_err_t ts_ota_upload_write(const void *data, size_t len)
 
     ret = esp_ota_write(s_upload_handle, data, len);
     if (ret != ESP_OK) {
-        xSemaphoreGive(s_ota_mutex);
         ESP_LOGE(TAG, "esp_ota_write failed: %s", esp_err_to_name(ret));
         ota_set_error(TS_OTA_ERR_WRITE_FAILED, "写入失败");
+        xSemaphoreGive(s_ota_mutex);
         return ret;
     }
 
     s_received_size += len;
     
-    // Update progress message
-    if (s_total_size > 0) {
-        uint8_t percent = (uint8_t)((s_received_size * 100) / s_total_size);
-        snprintf(s_status_msg, sizeof(s_status_msg), 
-                 "正在写入... %u%%", percent);
-    } else {
-        snprintf(s_status_msg, sizeof(s_status_msg), 
-                 "正在写入... %zu KB", s_received_size / 1024);
-    }
+    snprintf(s_status_msg, sizeof(s_status_msg), "正在写入... %u%%",
+             (unsigned)(s_received_size * 100 / s_total_size));
 
     xSemaphoreGive(s_ota_mutex);
 
@@ -454,13 +486,18 @@ esp_err_t ts_ota_upload_write(const void *data, size_t len)
     return ESP_OK;
 }
 
-esp_err_t ts_ota_upload_end(bool auto_reboot)
+esp_err_t ts_ota_upload_write(const void *data, size_t len)
+{
+    return upload_write(data, len, TS_OTA_JOB_UPLOAD);
+}
+
+static esp_err_t upload_end(bool auto_reboot, ts_ota_job_t owner)
 {
     esp_err_t ret;
 
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
 
-    if (!s_upload_in_progress || !s_upload_handle) {
+    if (ts_ota_job() != owner || !s_upload_handle) {
         xSemaphoreGive(s_ota_mutex);
         return ESP_ERR_INVALID_STATE;
     }
@@ -470,46 +507,22 @@ esp_err_t ts_ota_upload_end(bool auto_reboot)
         return ESP_ERR_INVALID_SIZE;
     }
 
-    // End OTA
     ret = esp_ota_end(s_upload_handle);
-    if (ret != ESP_OK) {
-        s_upload_handle = 0;
-        s_upload_in_progress = false;
-        xSemaphoreGive(s_ota_mutex);
-        
-        if (ret == ESP_ERR_OTA_VALIDATE_FAILED) {
-            ESP_LOGE(TAG, "Firmware validation failed");
-            ota_set_error(TS_OTA_ERR_VERIFY_FAILED, "固件校验失败");
-        } else {
-            ESP_LOGE(TAG, "esp_ota_end failed: %s", esp_err_to_name(ret));
-            ota_set_error(TS_OTA_ERR_INTERNAL, "完成失败");
-        }
-        return ret;
-    }
-
-    // Set boot partition
-    ret = esp_ota_set_boot_partition(s_upload_partition);
-    if (ret != ESP_OK) {
-        s_upload_handle = 0;
-        s_upload_in_progress = false;
-        xSemaphoreGive(s_ota_mutex);
-        ESP_LOGE(TAG, "esp_ota_set_boot_partition failed: %s", esp_err_to_name(ret));
-        ota_set_error(TS_OTA_ERR_INTERNAL, "设置启动分区失败");
-        return ret;
-    }
-
     s_upload_handle = 0;
-    s_upload_in_progress = false;
-    
-    ESP_LOGI(TAG, "OTA update completed successfully, %zu bytes written", s_received_size);
-    
-    if (auto_reboot) {
-        ota_set_state(TS_OTA_STATE_PENDING_REBOOT, "升级完成，正在重启...");
+    if (ret == ESP_OK) {
+        ret = esp_ota_set_boot_partition(s_upload_partition);
+        if (ret == ESP_OK)
+            ota_set_state(TS_OTA_STATE_PENDING_REBOOT, auto_reboot ? "升级完成，正在重启..." : "升级完成，等待重启");
+        else
+            ota_set_error(TS_OTA_ERR_INTERNAL, "设置启动分区失败");
+    } else if (ret == ESP_ERR_OTA_VALIDATE_FAILED) {
+        ota_set_error(TS_OTA_ERR_VERIFY_FAILED, "固件校验失败");
     } else {
-        ota_set_state(TS_OTA_STATE_PENDING_REBOOT, "升级完成，等待重启");
+        ota_set_error(TS_OTA_ERR_INTERNAL, "完成失败");
     }
-
+    if (owner == TS_OTA_JOB_UPLOAD) ts_ota_release(TS_OTA_JOB_UPLOAD);
     xSemaphoreGive(s_ota_mutex);
+    if (ret != ESP_OK) return ret;
 
     // Post event
     ts_event_post(TS_EVENT_BASE_OTA, TS_EVENT_OTA_COMPLETED, NULL, 0, 0);
@@ -523,18 +536,55 @@ esp_err_t ts_ota_upload_end(bool auto_reboot)
     return ESP_OK;
 }
 
+esp_err_t ts_ota_upload_end(bool auto_reboot)
+{
+    return upload_end(auto_reboot, TS_OTA_JOB_UPLOAD);
+}
+
+static esp_err_t upload_abort(ts_ota_job_t owner);
+
+esp_err_t ts_ota_flash_image(const void *data, size_t size, const char **stage)
+{
+    if (ts_ota_job() != TS_OTA_JOB_BROWSER) return ESP_ERR_INVALID_STATE;
+    *stage = "firmware_begin";
+    uint8_t *chunk = heap_caps_malloc(4096, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!chunk) return ESP_ERR_NO_MEM;
+    esp_err_t ret = upload_begin(size);
+    if (ret == ESP_OK) {
+        *stage = "firmware_write";
+        for (size_t pos = 0; pos < size; pos += 4096) {
+            size_t len = size - pos < 4096 ? size - pos : 4096;
+            memcpy(chunk, (const uint8_t *)data + pos, len);
+            ret = upload_write(chunk, len, TS_OTA_JOB_BROWSER);
+            if (ret != ESP_OK) break;
+            if (pos % 65536 == 0) vTaskDelay(1);
+        }
+        if (ret == ESP_OK) {
+            *stage = "firmware_verify";
+            ret = upload_end(false, TS_OTA_JOB_BROWSER);
+        }
+        if (ret != ESP_OK) upload_abort(TS_OTA_JOB_BROWSER);
+    }
+    free(chunk);
+    return ret;
+}
+
 esp_err_t ts_ota_upload_abort(void)
 {
+    return upload_abort(TS_OTA_JOB_UPLOAD);
+}
+
+static esp_err_t upload_abort(ts_ota_job_t owner)
+{
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
-
-    if (s_upload_in_progress && s_upload_handle) {
-        esp_ota_abort(s_upload_handle);
-        s_upload_handle = 0;
-        s_upload_in_progress = false;
-        ESP_LOGI(TAG, "OTA upload aborted");
+    if (ts_ota_job() != owner || !s_upload_handle) {
+        xSemaphoreGive(s_ota_mutex);
+        return ESP_ERR_INVALID_STATE;
     }
-
-    ota_set_state(TS_OTA_STATE_IDLE, "已取消");
+    esp_ota_abort(s_upload_handle);
+    s_upload_handle = 0;
+    if (s_state != TS_OTA_STATE_ERROR) ota_set_state(TS_OTA_STATE_IDLE, "已取消");
+    if (owner == TS_OTA_JOB_UPLOAD) ts_ota_release(TS_OTA_JOB_UPLOAD);
     
     xSemaphoreGive(s_ota_mutex);
 
@@ -629,7 +679,11 @@ void ts_ota_set_error(ts_ota_error_t error, const char *msg)
 
 void ts_ota_set_completed(const char *msg)
 {
-    if (!s_ota_mutex) return;
+    /* SD recovery selects the boot image before normal OTA initialization. */
+    if (!s_ota_mutex) {
+        s_state = TS_OTA_STATE_PENDING_REBOOT;
+        return;
+    }
     
     xSemaphoreTake(s_ota_mutex, portMAX_DELAY);
     

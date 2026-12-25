@@ -2,12 +2,12 @@
   "device.reboot.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "重启设备的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已重启设备。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：system.reboot\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm whether the device restarted. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm whether the device restarted. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: system.reboot\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -26,24 +26,24 @@
   "file.createdir.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "创建文件夹的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已创建文件夹。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：storage.mkdir\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm whether the folder was created. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm whether the folder was created. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: storage.mkdir\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
   "file.delete.batch-mixed": {
     "zh-CN": {
       "type": "inline",
-      "text": "删除结果：1 项成功，2 项失败或未确认。\n/sdcard/b.txt: 删除文件或文件夹的结果未确认。请先刷新核对当前状态，不要重复提交。\n/sdcard/c.txt: 删除文件或文件夹失败：当前账户没有权限。请换用有权限的账户登录。",
+      "text": "删除结果：1 项成功，2 项失败或未确认。\n/sdcard/b.txt: 暂时无法确认是否已删除文件或文件夹。请先核对当前状态，不要重复提交。\n/sdcard/c.txt: 删除文件或文件夹失败：当前账户没有权限。请换用有权限的账户登录。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "Deletion results · Deleted: 1 · Failed or unconfirmed: 2\n/sdcard/b.txt: Could not confirm whether the file or folder was deleted. Refresh and check the current state before repeating the operation.\n/sdcard/c.txt: Failed to delete the file or folder: your account does not have permission. Sign in with an account that has permission.",
+      "text": "Deletion results · Deleted: 1 · Failed or unconfirmed: 2\n/sdcard/b.txt: Could not confirm whether the file or folder was deleted. Check the current status before trying again.\n/sdcard/c.txt: Failed to delete the file or folder: your account does not have permission. Sign in with an account that has permission.",
       "details": null
     }
   },
@@ -62,12 +62,12 @@
   "file.mount.failed": {
     "zh-CN": {
       "type": "error",
-      "text": "挂载 SD 卡失败：SD 卡没能挂载。请确认卡已插好、没有损坏，并且是设备支持的文件系统。",
+      "text": "挂载 SD 卡失败：暂时无法访问卡内文件。请确认卡已插好，再选择“检查与初始化”查看卡的状态。",
       "details": "原因代号：sd_mount_failed\n接口：storage.mount\n原始信息：Failed to mount SD card\n时间：<time>"
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to mount the SD card: the SD card could not be mounted. Check that the card is inserted, undamaged, and formatted with a supported file system.",
+      "text": "Failed to mount the SD card: files on the card are unavailable. Check that the card is seated properly, then check its status on the Files page.",
       "details": "Reason code: sd_mount_failed\nAPI: storage.mount\nOriginal message: Failed to mount SD card\nTime: <time>"
     }
   },
@@ -122,7 +122,7 @@
   "network.nat.no-upstream": {
     "zh-CN": {
       "type": "error",
-      "text": "切换 NAT 失败：设备还没有连上上级 WiFi。请先让设备连上 WiFi，再开启 NAT。",
+      "text": "切换 NAT 失败：设备还没有连上上级 无线网络。请先让设备连上 无线网络，再开启 NAT。",
       "details": "原因代号：wifi_sta_not_connected\n接口：nat.enable\n原始信息：WiFi STA not connected\n时间：<time>"
     },
     "en-US": {
@@ -170,24 +170,24 @@
   "ota.upload.device-refused": {
     "zh-CN": {
       "type": "error",
-      "text": "升级失败：设备在升级过程中报告了错误。点“详情”可以看到设备给出的原因。",
-      "details": "原因代号：ota_failed\n接口：ota.proxy\n原始信息：Not enough space\n时间：<time>"
+      "text": "升级失败：设备没有返回具体原因。可在“终端”页打开“系统日志”查看详细记录。",
+      "details": "原因代号：no_detail\n接口：ota.proxy\n原始信息：Not enough space\n时间：<time>"
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to complete the update: the device reported an update error. Select Details to see the device response.",
-      "details": "Reason code: ota_failed\nAPI: ota.proxy\nOriginal message: Not enough space\nTime: <time>"
+      "text": "Failed to complete the update: the device did not return a specific reason. Open Terminal → System logs for details.",
+      "details": "Reason code: no_detail\nAPI: ota.proxy\nOriginal message: Not enough space\nTime: <time>"
     }
   },
   "ota.upload.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "升级的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认升级结果。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：ota.proxy\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm the update result. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm the update result. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: ota.proxy\nTime: <time>"
     }
   },
@@ -206,12 +206,12 @@
   "service.stop.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "停止服务“automation”的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已停止服务“automation”。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：service.stop\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm whether service “automation” stopped. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm whether service “automation” stopped. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: service.stop\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -230,7 +230,7 @@
   "wifi.scan.wrong-mode": {
     "zh-CN": {
       "type": "inline",
-      "text": "扫描 WiFi 失败：WiFi 客户端模式还没有开启。请先把 WiFi 模式切到客户端，或“热点+客户端”。",
+      "text": "扫描 无线网络 失败：无线网络 客户端模式还没有开启。请先把 无线网络 模式切到客户端，或“热点+客户端”。",
       "details": null
     },
     "en-US": {

@@ -53,7 +53,7 @@ async function device(language = 'zh-CN', includeWww = true) {
             return {code: 0, data: {status: 'started'}};
         }
         if (endpoint === 'ota.partitions') {
-            if (state.partitionsError) throw state.partitionsError;
+            if (state.partitionsError && state.firmwareWritten) throw state.partitionsError;
             return {code: 0, data: {running: {...state.running}, next: {...state.next}}};
         }
         if (endpoint === 'ota.version') return {code: 0, data: {version: state.running.version}};
@@ -61,17 +61,20 @@ async function device(language = 'zh-CN', includeWww = true) {
             if (state.rebootError) throw state.rebootError;
             return state.rebootResult || {code: 0, data: {status: 'rebooting'}};
         }
+        if (endpoint === 'storage.status') return {code:0, data:{sd:{mounted:true}}};
         if (endpoint === 'storage.info') return {code: 0, data: {type: 'file'}};
         if (endpoint === 'ota.abort' || endpoint === 'ota.www.abort') return {code: 0, data: {}};
         if (endpoint === 'ota.server.get') return {code: 0, data: {url: 'https://ota.fixture.invalid'}};
         if (endpoint === 'ota.server.set') return {code: 0, data: {url: params.url || 'https://ota.rminte.com'}};
         throw new Error(`Unexpected API ${endpoint}`);
     };
+    h.ctx.imageHash = async () => calls.at(-1).endpoint.endsWith('/www.bin')?'b'.repeat(64):'a'.repeat(64);
     h.ctx.apiCall = apiCall;
     h.run('api.call = apiCall');
     const fetch = async url => {
         calls.push({endpoint: url});
         if (url.startsWith('https://ota.fixture.invalid/')) {
+            if (url.endsWith('/version')) return {ok:true,json:async()=>({version:'1.2.3',size:16,www_size:16,sha256:'a'.repeat(64),www_sha256:'b'.repeat(64)})};
             if (url.endsWith('/www.bin') && state.wwwDownloadGate) {
                 state.wwwDownloadReached.resolve();
                 await state.wwwDownloadGate.promise;
@@ -201,8 +204,8 @@ for (const language of ['zh-CN', 'en-US']) for (const failure of ['offline', 're
         assert.equal(d.state.firmwareWritten, true);
         assert.equal(d.count('system.reboot'), 0);
         const title = d.h.el('ota-state-text').textContent;
-        assert(title.includes(language === 'zh-CN' ? '固件' : 'firmware'));
-        if (failure === 'offline') assert(title.includes(language === 'zh-CN' ? '未确认' : 'Could not confirm'));
+        assert.equal(d.h.run("otaUpgrade.rows[0]"), 'written');
+        assert.equal(title,d.h.ctx.t(failure==='offline'?'otaFlow.stateUnknownTitle':'otaFlow.webuiInterruptedTitle'));
         d.state.wwwUpload = 'success';
         await d.h.run("upgradeViaProxy('https://ota.fixture.invalid')");
         assert.equal(d.state.wwwWritten, true, 'the failed attempt must not leave the next attempt blocked');
@@ -224,17 +227,17 @@ test('same-version reflash must actually switch to the written OTA partition', a
     d.state.next.version = d.state.running.version;
     await d.h.run("upgradeViaProxy('https://ota.fixture.invalid')");
     await d.h.advance(2000);
-    assert(!d.toasts.some(toast => toast.text.includes('OTA 升级成功')));
+    assert(!d.toasts.some(toast => toast.text.includes('已确认设备正在运行')));
     d.boot();
     await d.h.advance(2000);
-    assert(d.toasts.some(toast => toast.text.includes('OTA 升级成功')));
+    assert(d.toasts.some(toast => toast.text.includes('已确认设备正在运行')));
 });
 
 test('an old or rolled-back firmware never passes reboot confirmation and eventually stops polling', async () => {
     const d = await device();
     await d.h.run("upgradeViaProxy('https://ota.fixture.invalid')");
     await d.h.advance(122000);
-    assert(!d.toasts.some(toast => toast.text.includes('OTA 升级成功')));
+    assert(!d.toasts.some(toast => toast.text.includes('已确认设备正在运行')));
     assert.equal(d.h.run('rebootCheckInterval'), null);
     assert(d.h.el('ota-state-text').textContent.includes('未确认'));
 });
@@ -245,7 +248,7 @@ test('the correct partition running the wrong build is rejected', async () => {
     d.boot();
     d.state.running.version = '0.6.2+other-build';
     await d.h.advance(2000);
-    assert(!d.toasts.some(toast => toast.text.includes('OTA 升级成功')));
+    assert(!d.toasts.some(toast => toast.text.includes('已确认设备正在运行')));
     assert(d.h.el('ota-state-text').textContent.includes('不符'));
 });
 
@@ -343,7 +346,7 @@ for (const source of ['URL', 'SD card']) for (const includeWww of [true, false])
         assert.equal(d.count('system.reboot'), 1);
         d.boot();
         await d.h.advance(2000);
-        assert(d.toasts.some(toast => toast.text.includes('OTA 升级成功')));
+        assert(d.toasts.some(toast => toast.text.includes('已确认设备正在运行')));
     });
 }
 
@@ -382,10 +385,10 @@ test('a lost reboot acknowledgement waits for the actual target and then succeed
     await d.h.run("upgradeViaProxy('https://ota.fixture.invalid')");
     assert.equal(d.count('system.reboot'), 1);
     assert(d.toasts.some(toast => toast.type === 'warning'));
-    assert(!d.toasts.some(toast => toast.text.includes('OTA 升级成功')));
+    assert(!d.toasts.some(toast => toast.text.includes('已确认设备正在运行')));
     d.boot();
     await d.h.advance(2000);
-    assert(d.toasts.some(toast => toast.text.includes('OTA 升级成功')));
+    assert(d.toasts.some(toast => toast.text.includes('已确认设备正在运行')));
 });
 
 test('an explicit reboot rejection reports the written files and stops verification', async () => {
@@ -571,3 +574,68 @@ test('SD card OTA skips factory images when selecting firmware from a directory'
     assert.equal(paths.firmware, '/sdcard/firmware.bin');
     assert.equal(paths.www, '/sdcard/www.bin');
 });
+
+for (const option of ['no-card','cancel','skip','bad-hash','partial','no-boot','timeout','pending-recovery','wrong-size','unknown-recovery','web-erase','web-timeout','web-busy','locked','recovery_pending','recovery_unknown','pending-boot']) {
+    test('proxy upgrade: '+option, async()=>{
+        const d=await device();
+        const {state,h}=d;
+        let confirmations=0;
+        h.ctx.confirmAction=async()=>{confirmations++;return option!=='cancel';};
+        const retry=h.el('ota-retry-web');
+        h.el('ota-read-status');
+        h.el('ota-save-backup').checked=option!=='skip';
+        h.ctx.apiCall=async(endpoint,params)=>{
+            const reply=await d.apiCall(endpoint,params);
+            if(endpoint==='ota.partitions')Object.assign(reply.data,{
+                direct_upload:true,reboot_pending:option==='pending-boot',www_capacity:option==='wrong-size'?32:16,sd_mounted:!['no-card','cancel'].includes(option),
+                recovery_pending:option==='unknown-recovery'?null:option==='pending-recovery',boot:option==='no-boot'?null:state.firmwareWritten?state.next:state.running
+            });
+            return reply;
+        };
+        h.run('api.call=apiCall');
+        const fetch=h.ctx.fetch, uploads=[];
+        h.ctx.fetch=async url=>{
+            if(url.endsWith('/version'))return answer({version:state.next.version,size:16,www_size:16,
+                sha256:'a'.repeat(64), www_sha256:(option==='bad-hash'?'c':'b').repeat(64)});
+            if(url.includes('/ota/firmware?')||url.includes('/ota/www?')) {
+                uploads.push(url);
+                if(option==='timeout')return answer({error:'Request body timed out'},408);
+                const app=url.includes('/firmware?');
+                if (!app && option==='locked')return answer({error:'maintenance_locked'},403);
+                if (!app && option.startsWith('recovery_'))return answer({error:option},409);
+                if (!app && option==='web-timeout')return answer({error:'Request body timed out'},408);
+                if (!app && option==='web-busy')return answer({error:'OTA upload busy'},409);
+                if (!app && option==='web-erase')return answer({error:'ESP_FAIL',stage:'webui_erase'},500);
+                if (app) state.firmwareWritten=true;
+                else state.wwwWritten=true;
+                if(option==='partial'&&app)return answer({status:'partial',flash_written:true,backup:'failed'},409);
+                return answer({status:'success',flash_written:true,backup:url.includes('pair=')?app?'staged':'saved':'skipped'});
+            }
+            return fetch(url);
+        };
+        await h.run("upgradeViaProxy('https://ota.fixture.invalid')");
+        const refused=option==='locked'||option.startsWith('recovery_');
+        assert.equal(!retry.hidden,option.startsWith('web-')||refused);
+        if(refused){
+            assert.equal(h.run('otaUpgrade.rows[1]'),'notWritten');
+            assert.equal(h.el('ota-state-text').textContent,h.ctx.t('otaFlow.webNotWritten'));
+            const key=option==='locked'?'locked':option==='recovery_pending'?'rescuePending':'rescueUnknown';
+            assert.equal(h.el('ota-message').textContent,h.ctx.t('otaFlow.'+key));
+        }
+        if(option==='no-card'||option==='cancel')assert.equal(confirmations,1);
+        if(['cancel','bad-hash','pending-recovery','wrong-size','unknown-recovery','pending-boot'].includes(option))assert.equal(uploads.length,0);
+        else if(option==='timeout') {
+            assert.equal(uploads.length,1);
+            assert.equal(h.el('ota-state-text').textContent,h.ctx.t('otaFlow.uploadTimeoutTitle'));
+        } else {
+            assert.equal(uploads.length,2);
+            if(option==='skip'||option==='no-card')assert(uploads.every(url=>!url.includes('pair=')));
+            if(option==='web-erase'){
+                const text=h.el('ota-message').textContent;
+                assert(text.includes(state.next.version)&&text.includes(h.ctx.t('otaFlow.webui_erase')),text);
+            }
+            if(option==='partial')assert.equal(h.run('otaUpgrade.rows[2]'),'backupFailed');
+        }
+        assert.equal(d.count('system.reboot'),['skip','partial','no-card'].includes(option)?1:0);
+    });
+}

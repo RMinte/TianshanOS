@@ -101,7 +101,11 @@ int main(void){
  unsigned generic=0;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler){++generic;check(registered[i].admit!=NULL,"every generic method owns pre-body policy");}check(generic==4,"all four generic HTTP methods registered");
  for(unsigned i=0;i<registered_count;i++){
   if(registered[i].handler==login_handler)check(registered[i].max_body_bytes==16384&&registered[i].body_timeout_ms==10000,"dedicated login has small explicit byte/time limits");
-  if(registered[i].handler==file_upload_handler||registered[i].handler==ota_firmware_upload_handler||registered[i].handler==ota_www_upload_handler)check(registered[i].max_body_bytes==16U*1024U*1024U&&registered[i].body_timeout_ms==300000,"file and OTA routes keep explicit large bounds");
+  if(registered[i].handler==file_download_handler)check(registered[i].requires_auth&&registered[i].required_level==TS_PERM_ADMIN,"download route requires Admin");
+  if(registered[i].handler==file_upload_handler||registered[i].handler==ota_firmware_upload_handler||registered[i].handler==ota_www_upload_handler){
+   const size_t limit=(registered[i].handler==file_upload_handler?16U:3U)*1024U*1024U;
+   check(registered[i].max_body_bytes==limit&&registered[i].body_timeout_ms==300000,"16 MiB file and 3 MiB OTA routes keep explicit limits");
+  }
  }
  const char *payload="{\"fixture\":\"kept\"}";
  for(unsigned w=0;w<2;w++){
@@ -112,7 +116,7 @@ int main(void){
   char *binary=malloc(1572864);assert(binary);for(size_t b=0;b<1572864;b++)binary[b]=(char)(b%251);
   for(unsigned i=0;i<registered_count;i++){
    if(registered[i].handler==login_handler)special_request(w,&registered[i],NULL,NULL,16385,false);
-   if(registered[i].handler==file_upload_handler||registered[i].handler==ota_firmware_upload_handler||registered[i].handler==ota_www_upload_handler){special_request(w,&registered[i],"root",NULL,16U*1024U*1024U+1,false);special_request(w,&registered[i],"root",binary,1572864,true);}
+   if(registered[i].handler==file_upload_handler||registered[i].handler==ota_firmware_upload_handler||registered[i].handler==ota_www_upload_handler){special_request(w,&registered[i],"root",NULL,registered[i].max_body_bytes+1,false);special_request(w,&registered[i],"root",binary,1572864,true);}
   }
   for(unsigned i=0;i<registered_count;i++){
    ts_http_route_t *special=&registered[i];

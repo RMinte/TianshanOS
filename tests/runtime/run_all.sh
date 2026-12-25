@@ -9,8 +9,6 @@ done
 python3 tests/runtime/test_sdk_diagnostic_privacy.py
 bash tests/runtime/run_storage_paths.sh
 python3 tests/runtime/test_external_storage_writes.py
-python3 tests/runtime/test_external_storage_reads.py
-python3 tests/runtime/test_led_file_reads.py
 bash tests/runtime/run_config_storage.sh
 bash tests/runtime/run_maintenance.sh
 python3 tests/runtime/test_vault_contract.py
@@ -60,8 +58,13 @@ python3 tests/runtime/test_http_transport_polling.py
 python3 tests/runtime/test_http_client_privacy.py
 python3 tests/runtime/test_http_fetch.py
 python3 tests/runtime/test_https_startup.py
+python3 tests/runtime/test_sd_prepare.py
+python3 tests/runtime/test_sd_access.py
+python3 tests/runtime/test_storage_space.py
+python3 tests/runtime/test_sd_media.py
 python3 tests/runtime/test_ota_upload_handlers.py
 python3 tests/runtime/test_ota_lifecycle.py
+python3 tests/runtime/test_ota_www.py
 python3 tests/runtime/test_ota_server.py
 python3 tests/runtime/test_source_sampling.py
 python3 tests/runtime/test_dhcp_bindings.py

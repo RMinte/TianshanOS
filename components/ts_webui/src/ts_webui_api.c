@@ -21,12 +21,14 @@
 #include "esp_http_server.h"
 #include "esp_system.h"
 #include "esp_ota_ops.h"
+#include "mbedtls/sha256.h"
 #include "esp_app_format.h"
-#include <stdatomic.h>
 #include "esp_timer.h"
 #include <string.h>
 #include <stdint.h>
 #include <sys/stat.h>
+#include <stdatomic.h>
+#include <errno.h>
 #include <unistd.h>
 #include "esp_heap_caps.h"
 
@@ -71,18 +73,6 @@ static void schedule_reboot_after_response(uint32_t delay_ms)
     if (ret != pdPASS) {
         TS_LOGE(TAG, "Failed to create OTA reboot task");
     }
-}
-
-
-
-
-
-static bool is_browser_ota_busy(void)
-{
-    return ts_ota_sdcard_is_running()
-        || ts_ota_https_is_running()
-        || ts_ota_download_is_running()
-        || ts_ota_www_is_running();
 }
 
 /**
@@ -513,9 +503,6 @@ static esp_err_t file_download_handler(ts_http_request_t *req, void *user_data)
     ts_http_set_cors(req, "*");
 #endif
 
-    uint32_t session_id = 0;
-    if (check_auth(req, &session_id, TS_PERM_READ) != ESP_OK) return ts_http_send_error(req, 401, "Unauthorized");
-
     // 获取文件路径参数
     char path[256] = {0};
     esp_err_t ret = ts_http_get_query_param(req, "path", path, sizeof(path));
@@ -525,24 +512,6 @@ static esp_err_t file_download_handler(ts_http_request_t *req, void *user_data)
     
     // ts_http_get_query_param already decodes the query value once.
     TS_LOGD(TAG, "Download request: %s", path);
-    
-    bool needs_admin;
-    ret = ts_storage_external_read_requires_admin(path, &needs_admin);
-    if (ret != ESP_OK) return ts_http_send_error(req, ret == ESP_ERR_INVALID_ARG ? 400 : 500,
-        ret == ESP_ERR_INVALID_ARG ? "storage_path_invalid" : "storage_read_failed");
-    ret = check_auth(req, &session_id, needs_admin ? TS_PERM_ADMIN : TS_PERM_READ);
-    if (ret != ESP_OK) return ts_http_send_error(req, ret == ESP_ERR_NOT_ALLOWED ? 403 : 401,
-        ret == ESP_ERR_NOT_ALLOWED ? "Administrator permission required" : "Unauthorized");
-
-    // 检查文件是否存在
-    if (!ts_storage_exists(path)) {
-        return ts_http_send_error(req, 404, "File not found");
-    }
-    
-    // 检查是否是目录
-    if (ts_storage_is_dir(path)) {
-        return ts_http_send_error(req, 400, "Cannot download directory");
-    }
     
     // 发送文件
     return ts_http_send_private_file(req, path);
@@ -576,6 +545,7 @@ static esp_err_t file_upload_handler(ts_http_request_t *req, void *user_data)
         return ts_http_send_error(req, 403, "Upload only allowed to /sdcard");
     }
     ret = ts_storage_check_external_write_path(path, false);
+    if (ret == ESP_ERR_INVALID_STATE) return ts_http_send_error(req, 409, "storage_busy");
     if (ret == ESP_ERR_NOT_ALLOWED) return ts_http_send_error(req, 409, "automation_configuration_managed");
     if (ret != ESP_OK) return ts_http_send_error(req, 400, "storage_path_invalid");
     
@@ -584,27 +554,32 @@ static esp_err_t file_upload_handler(ts_http_request_t *req, void *user_data)
         return ts_http_send_error(req, 400, "Empty file content");
     }
     
-    // 确保目标目录存在
-    char dir_path[256];
-    strncpy(dir_path, path, sizeof(dir_path) - 1);
-    dir_path[sizeof(dir_path) - 1] = '\0';
-    char *last_slash = strrchr(dir_path, '/');
-    if (last_slash && last_slash != dir_path) {
-        *last_slash = '\0';
-        ret = ts_storage_mkdir_p(dir_path);
-        if (ret == ESP_ERR_NOT_ALLOWED) return ts_http_send_error(req, 409, "automation_configuration_managed");
-        if (ret != ESP_OK) return ts_http_send_error(req, 500, "Failed to create upload directory");
+    static atomic_flag uploading = ATOMIC_FLAG_INIT;
+    if (atomic_flag_test_and_set(&uploading)) return ts_http_send_error(req, 409, "storage_busy");
+    char *slash = strrchr(path, '/');
+    *slash = 0;
+    bool pinned = ts_storage_sd_pin();
+    ret = pinned ? ts_storage_mkdir_p(path) : (errno == ENODEV ? ESP_ERR_NOT_FOUND : ESP_ERR_INVALID_STATE);
+    *slash = '/';
+    if (ret == ESP_OK && ts_storage_is_dir(path)) ret = ESP_ERR_INVALID_ARG;
+    if (ret == ESP_OK) {
+        FILE *file = fopen(TS_SD_UPLOAD_TMP, "wb");
+        if (!file) ret = ESP_FAIL;
+        else {
+            bool ok = fwrite(req->body, 1, req->body_len, file) == req->body_len;
+            if (fflush(file) || fsync(fileno(file))) ok = false;
+            if (fclose(file)) ok = false;
+            if (!ok || (unlink(path) && errno != ENOENT)) { unlink(TS_SD_UPLOAD_TMP); ret = ESP_FAIL; }
+            else if (rename(TS_SD_UPLOAD_TMP, path)) ret = ESP_FAIL;
+        }
     }
-    
-    // 写入文件
-    ret = ts_storage_replace_file(path, req->body, req->body_len);
-    if (ret != ESP_OK) {
-        if (ret == ESP_ERR_NOT_ALLOWED) return ts_http_send_error(req, 409, "automation_configuration_managed");
-        TS_LOGE(TAG, "Failed to write file %s: %s", path, esp_err_to_name(ret));
-        return ts_http_send_error(req, ret == ESP_ERR_NOT_FINISHED ? 409 : 500,
-            ret == ESP_ERR_NOT_FINISHED ? "file_replace_uncertain" : "Failed to write file");
-    }
-    
+    if (pinned) ts_storage_sd_unpin();
+    atomic_flag_clear(&uploading);
+    if (ret == ESP_ERR_NOT_FOUND) return ts_http_send_error(req, 404, "SD card not mounted");
+    if (ret == ESP_ERR_INVALID_STATE) return ts_http_send_error(req, 409, "storage_busy");
+    if (ret == ESP_ERR_INVALID_ARG) return ts_http_send_error(req, 400, "storage_path_invalid");
+    if (ret != ESP_OK) return ts_http_send_error(req, 500, "Failed to write file");
+
     TS_LOGD(TAG, "File uploaded: %s (%zu bytes)", path, req->body_len);
     
     // 返回成功响应
@@ -630,11 +605,20 @@ static esp_err_t file_upload_handler(ts_http_request_t *req, void *user_data)
  * This allows browsers to upload firmware directly to ESP32 devices
  * that cannot access external networks.
  * 
- * Original firmware format and SD recovery cache; validate before changing the previous cache.
+ * The optional SD backup is independent of the flash result.
  */
-/* Keep the original raw APP/WWW and /sdcard/recovery contract. Invalid or
- * failed uploads never delete the last recovery set. No publisher registration
- * is required; APP completeness is finally checked by the SDK installer. */
+/* Raw APP/WWW requests use the existing PSRAM receive buffer. New clients
+ * supply the publisher hash. Legacy manual uploads still use SDK validation. */
+static bool upload_matches(const void *body, size_t len, const char *hash)
+{
+    uint8_t digest[32];
+    if (strlen(hash) != 64 || mbedtls_sha256(body, len, digest, 0)) return false;
+    const char hex[] = "0123456789abcdef";
+    for (unsigned i = 0; i < sizeof(digest); ++i)
+        if (hash[i*2] != hex[digest[i] >> 4] || hash[i*2+1] != hex[digest[i] & 15]) return false;
+    return true;
+}
+
 static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
 {
     if (ts_maintenance_locked()) return ts_http_send_error(req, 403, "maintenance_locked");
@@ -658,54 +642,54 @@ static esp_err_t ota_upload_reply(ts_http_request_t *req, bool firmware)
             app.magic_word != ESP_APP_DESC_MAGIC_WORD)
             return ts_http_send_error(req, 400, "Invalid firmware image");
     }
-    if (is_browser_ota_busy()) return ts_http_send_error(req, 409, "OTA already in progress");
-    static atomic_flag upload_busy = ATOMIC_FLAG_INIT;
-    if (atomic_flag_test_and_set(&upload_busy)) return ts_http_send_error(req, 409, "OTA upload busy");
-    char auto_reboot_text[8] = "true";
-    ts_http_get_query_param(req, "auto_reboot", auto_reboot_text, sizeof(auto_reboot_text));
-    bool auto_reboot = firmware && strcmp(auto_reboot_text, "false") != 0;
-    cJSON *reply = cJSON_CreateObject();
-    bool ready = reply && cJSON_AddStringToObject(reply, "status", "success") &&
-        cJSON_AddNumberToObject(reply, "size", req->body_len) &&
-        cJSON_AddStringToObject(reply, "message", firmware ? "Firmware uploaded and flashed, pending reboot" : "WWW partition updated");
-    if (ready && firmware) ready = cJSON_AddBoolToObject(reply, "reboot_pending", true) &&
-        cJSON_AddBoolToObject(reply, "auto_reboot_requested", auto_reboot);
-    char *json = ready ? cJSON_PrintUnformatted(reply) : NULL;
-    cJSON_Delete(reply);
-    if (!json) {
-        atomic_flag_clear(&upload_busy);
-        return ts_http_send_error(req, 500, "Out of memory");
+    char sha[65] = "", pair[65] = "", reboot[8] = "";
+    esp_err_t got_sha = ts_http_get_query_param(req, "sha256", sha, sizeof(sha));
+    esp_err_t got_pair = ts_http_get_query_param(req, "pair", pair, sizeof(pair));
+    if ((got_sha != ESP_ERR_NOT_FOUND && (got_sha != ESP_OK || !upload_matches(req->body, req->body_len, sha))) ||
+        (got_pair != ESP_ERR_NOT_FOUND && (got_pair != ESP_OK || got_sha != ESP_OK ||
+         strlen(pair) != 64 || (firmware && strcmp(pair, sha)))))
+        return ts_http_send_error(req, 400, "ota_image_mismatch");
+    if (!firmware && req->body_len != partition->size)
+        return ts_http_send_error(req, 400, "ota_image_incomplete");
+    esp_err_t reboot_param = ts_http_get_query_param(req, "auto_reboot", reboot, sizeof(reboot));
+    bool auto_reboot = firmware && (reboot_param == ESP_ERR_NOT_FOUND ||
+                                  (reboot_param == ESP_OK && !strcmp(reboot, "true")));
+    ts_ota_job_t job = firmware ? TS_OTA_JOB_BROWSER : TS_OTA_JOB_WWW_UPLOAD;
+    if (!ts_ota_claim(job))
+        return ts_http_send_error(req, 409, firmware && ts_ota_reboot_pending() ? "ota_pending_reboot" : "OTA upload busy");
+    const char *notice = ts_storage_sd_mounted() ? ts_ota_recovery_notice() : NULL;
+    bool conflict = notice && !strcmp(notice, "armed_or_bare");
+    bool unknown = notice && !strcmp(notice, "unknown");
+    if (unknown || conflict || ts_maintenance_locked()) {
+        ts_ota_release(job);
+        return ts_http_send_error(req, 409, unknown ? "recovery_unknown" : conflict ? "recovery_pending" : "maintenance_locked");
     }
-    const char *pending = firmware ? "/sdcard/recovery/.firmware-upload.bin" : "/sdcard/recovery/.www-upload.bin";
-    const char *destination = firmware ? TS_OTA_RECOVERY_FIRMWARE_PATH : TS_OTA_RECOVERY_WWW_PATH;
-    esp_err_t ret = ts_storage_mkdir_p("/sdcard/recovery");
-    if (ret == ESP_OK) ret = ts_storage_write_file(pending, req->body, req->body_len);
-    if (ret == ESP_OK) ret = firmware ? ts_ota_flash_file_sync(pending, true, NULL, NULL) :
-        ts_ota_www_flash_file_sync(pending, NULL, NULL);
+    const char *stage = firmware ? "firmware_begin" : "webui_prepare";
+    esp_err_t ret = firmware ? ts_ota_flash_image(req->body, req->body_len, &stage) :
+                               ts_ota_www_flash_image(req->body, req->body_len, &stage);
+    char json[320];
     if (ret != ESP_OK) {
-        unlink(pending);
-        free(json);
-        atomic_flag_clear(&upload_busy);
-        return ts_http_send_error(req, ret == ESP_ERR_INVALID_STATE ? 409 :
-            (ret == ESP_ERR_INVALID_ARG || ret == ESP_ERR_INVALID_SIZE || ret == ESP_ERR_OTA_VALIDATE_FAILED) ? 400 : 500,
-            "OTA upload did not complete; previous recovery files retained");
+        ts_ota_release(job);
+        if (!strcmp(stage, "webui_busy")) return ts_http_send_error(req, 409, "webui_busy");
+        snprintf(json, sizeof(json),
+            "{\"status\":\"failed\",\"stage\":\"%s\",\"error\":\"%s\"}", stage, esp_err_to_name(ret));
+        return ts_http_send_json(req, ret == ESP_ERR_INVALID_STATE ? 409 :
+            (ret == ESP_ERR_INVALID_ARG || ret == ESP_ERR_INVALID_SIZE || ret == ESP_ERR_OTA_VALIDATE_FAILED) ? 400 : 500, json);
     }
-    /* Flash succeeded. Commit the ordinary recovery file, then its disabled
-     * manifest. A cache failure must not be reported as complete success. */
-    ret = ts_storage_replace_file(destination, req->body, req->body_len);
-    unlink(pending);
-    if (ret != ESP_OK ||
-        (firmware || ts_storage_exists(TS_OTA_RECOVERY_FIRMWARE_PATH) ?
-         ts_ota_write_recovery_manifest_from_files(!firmware, false, false) : ESP_OK) != ESP_OK) {
-        free(json);
-        atomic_flag_clear(&upload_busy);
-        return ts_http_send_json(req, 409,
-            "{\"status\":\"partial\",\"error\":\"recovery_cache_failed\",\"flash_written\":true}");
-    }
-    ret = ts_http_send_json(req, 200, json);
-    free(json);
-    atomic_flag_clear(&upload_busy);
-    if (ret == ESP_OK && auto_reboot) schedule_reboot_after_response(OTA_UPLOAD_REBOOT_DELAY_MS);
+    const char *backup = "skipped";
+    if (got_pair == ESP_OK)
+        backup = ts_ota_backup_image(req->body, req->body_len, firmware, pair, sha) == ESP_OK ?
+                 (firmware ? "staged" : "saved") : "failed";
+    bool partial = !strcmp(backup, "failed");
+    snprintf(json, sizeof(json),
+        "{\"status\":\"%s\",\"size\":%u,\"flash_written\":true,\"backup\":\"%s\","
+        "\"reboot_pending\":%s,\"auto_reboot_requested\":%s%s}",
+        partial ? "partial" : "success", (unsigned)req->body_len, backup,
+        firmware ? "true" : "false", auto_reboot ? "true" : "false",
+        partial ? ",\"error\":\"backup_failed\"" : "");
+    ret = ts_http_send_json(req, partial ? 409 : 200, json);
+    ts_ota_release(job);
+    if (ret == ESP_OK && auto_reboot && !partial) schedule_reboot_after_response(OTA_UPLOAD_REBOOT_DELAY_MS);
     return ret;
 }
 
@@ -764,7 +748,7 @@ esp_err_t ts_webui_api_init(void)
         .method = TS_HTTP_GET,
         .handler = file_download_handler,
         .requires_auth = true,
-        .required_level = TS_PERM_READ,
+        .required_level = TS_PERM_ADMIN,
         .user_data = NULL
     };
     if (ts_http_server_register_route(&file_download) != ESP_OK) return ESP_FAIL;
@@ -787,7 +771,7 @@ esp_err_t ts_webui_api_init(void)
         .uri = API_PREFIX "/ota/firmware",
         .method = TS_HTTP_POST,
         .handler = ota_firmware_upload_handler,
-        .max_body_bytes = 16U*1024U*1024U,
+        .max_body_bytes = 3U*1024U*1024U,
         .body_timeout_ms = 300000,
         .requires_auth = true,
         .required_level = TS_PERM_ADMIN,
@@ -800,7 +784,7 @@ esp_err_t ts_webui_api_init(void)
         .uri = API_PREFIX "/ota/www",
         .method = TS_HTTP_POST,
         .handler = ota_www_upload_handler,
-        .max_body_bytes = 16U*1024U*1024U,
+        .max_body_bytes = 3U*1024U*1024U,
         .body_timeout_ms = 300000,
         .requires_auth = true,
         .required_level = TS_PERM_ADMIN,

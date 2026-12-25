@@ -252,7 +252,8 @@ static esp_err_t api_sftp_get(const cJSON *params, ts_api_result_t *result)
     
     esp_err_t ret = ts_storage_check_external_write_path(local->valuestring, false);
     if (ret != ESP_OK) {
-        ts_api_result_error(result, ret == ESP_ERR_NOT_ALLOWED ? TS_API_ERR_NO_PERMISSION : TS_API_ERR_INVALID_ARG,
+        if (ret == ESP_ERR_INVALID_STATE) ts_api_result_error(result, TS_API_ERR_BUSY, "storage_busy");
+        else ts_api_result_error(result, ret == ESP_ERR_NOT_ALLOWED ? TS_API_ERR_NO_PERMISSION : TS_API_ERR_INVALID_ARG,
             ret == ESP_ERR_NOT_ALLOWED ? "automation_configuration_managed" : "storage_path_invalid");
         return ret;
     }

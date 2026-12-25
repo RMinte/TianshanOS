@@ -23,6 +23,7 @@ idf_component_register(
         vfs
         esp_partition
         ts_event
+    PRIV_INCLUDE_DIRS "../include"
     PRIV_REQUIRES
         esp_system
 

@@ -14,12 +14,12 @@
   "action.list.refused": {
     "zh-CN": {
       "type": "inline",
-      "text": "读取动作模板列表失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。",
+      "text": "读取动作模板列表失败：设备没有返回具体原因。可在“终端”页打开“系统日志”查看详细记录。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the action template list: the device did not return a specific reason. Check Terminal → System logs for details.",
+      "text": "Failed to read the action template list: the device did not return a specific reason. Open Terminal → System logs for details.",
       "details": null
     }
   },
@@ -98,12 +98,12 @@
   "action.save.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "保存动作模板“重启 AGX”的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已保存动作模板“重启 AGX”。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：automation.actions.add\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm whether action template “Restart AGX” was saved. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm whether action template “Restart AGX” was saved. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: automation.actions.add\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -182,12 +182,12 @@
   "action.test.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "测试动作模板“重启 AGX”的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已测试动作模板“重启 AGX”。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：automation.actions.execute\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm the test result for action template “Restart AGX”. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm the test result for action template “Restart AGX”. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: automation.actions.execute\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -278,12 +278,12 @@
   "engine.start.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "启动自动化引擎的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已启动自动化引擎。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：automation.start\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm whether the automation engine started. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm whether the automation engine started. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: automation.start\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -314,12 +314,12 @@
   "engine.start.old-firmware-text": {
     "zh-CN": {
       "type": "error",
-      "text": "启动自动化引擎失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。",
+      "text": "启动自动化引擎失败：设备没有返回具体原因。可在“终端”页打开“系统日志”查看详细记录。",
       "details": "原因代号：no_detail\n接口：automation.start\n原始信息：Failed to start automation engine\n时间：<time>"
     },
     "en-US": {
       "type": "error",
-      "text": "Failed to start the automation engine: the device did not return a specific reason. Check Terminal → System logs for details.",
+      "text": "Failed to start the automation engine: the device did not return a specific reason. Open Terminal → System logs for details.",
       "details": "Reason code: no_detail\nAPI: automation.start\nOriginal message: Failed to start automation engine\nTime: <time>"
     }
   },
@@ -350,24 +350,24 @@
   "engine.status.unreadable": {
     "zh-CN": {
       "type": "inline",
-      "text": "读取自动化引擎状态失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。",
+      "text": "读取自动化引擎状态失败：设备没有返回具体原因。可在“终端”页打开“系统日志”查看详细记录。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the automation engine status: the device did not return a specific reason. Check Terminal → System logs for details.",
+      "text": "Failed to read the automation engine status: the device did not return a specific reason. Open Terminal → System logs for details.",
       "details": null
     }
   },
   "engine.stop.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "停止自动化引擎的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已停止自动化引擎。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：automation.stop\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm whether the automation engine stopped. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm whether the automation engine stopped. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: automation.stop\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -386,7 +386,7 @@
   "host.list.refused": {
     "zh-CN": {
       "type": "inline",
-      "text": "-- 加载中... --",
+      "text": "-- 加载中… --",
       "details": null
     },
     "en-US": {
@@ -410,12 +410,12 @@
   "image.list.sd-missing": {
     "zh-CN": {
       "type": "inline",
-      "text": "读取图片列表失败：SD 卡不可用。请确认 SD 卡已插好并已挂载。",
+      "text": "读取图片列表失败：SD 卡未挂载。请确认已插入 SD 卡，挂载后再试。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the image list: the SD card is not available. Make sure the SD card is inserted and mounted.",
+      "text": "Failed to read the image list: the SD card is not mounted. Make sure the card is inserted, then mount it and try again.",
       "details": null
     }
   },
@@ -458,12 +458,12 @@
   "rule.list.refused": {
     "zh-CN": {
       "type": "inline",
-      "text": "读取规则列表失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。",
+      "text": "读取规则列表失败：设备没有返回具体原因。可在“终端”页打开“系统日志”查看详细记录。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the rule list: the device did not return a specific reason. Check Terminal → System logs for details.",
+      "text": "Failed to read the rule list: the device did not return a specific reason. Open Terminal → System logs for details.",
       "details": null
     }
   },
@@ -494,7 +494,7 @@
   "rule.trigger.engine-not-accepting": {
     "zh-CN": {
       "type": "error",
-      "text": "触发规则“夜间关灯”失败：自动化引擎暂时没有接收执行请求（可能正在重载配置，或已停止）。请稍等几秒再试。一直不行，请到「系统」页的服务列表里重启“automation”服务。",
+      "text": "触发规则“夜间关灯”失败：自动化引擎暂时没有接收执行请求（可能正在重载配置，或已停止）。请稍等几秒再试。一直不行，请到“系统”页的服务列表里重启“automation”服务。",
       "details": "原因代号：engine_not_accepting\n接口：automation.rules.trigger\n时间：<time>"
     },
     "en-US": {
@@ -506,12 +506,12 @@
   "rule.trigger.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "触发规则“夜间关灯”的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已触发规则“夜间关灯”。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：automation.rules.trigger\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm whether rule “Night off” was triggered. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm whether rule “Night off” was triggered. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: automation.rules.trigger\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -566,12 +566,12 @@
   "source.add.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "创建数据源“温度”的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已创建数据源“温度”。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：automation.sources.add\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm whether data source “Temperature” was created. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm whether data source “Temperature” was created. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: automation.sources.add\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -626,12 +626,12 @@
   "source.enable.no-answer": {
     "zh-CN": {
       "type": "warning",
-      "text": "启用数据源“温度”的结果未确认。请先刷新核对当前状态，不要重复提交。",
+      "text": "暂时无法确认是否已启用数据源“温度”。请先核对当前状态，不要重复提交。",
       "details": "原因代号：result_unknown\n接口：automation.sources.enable\n原始信息：Failed to fetch\n时间：<time>"
     },
     "en-US": {
       "type": "warning",
-      "text": "Could not confirm whether data source “Temperature” was enabled. Refresh and check the current state before repeating the operation.",
+      "text": "Could not confirm whether data source “Temperature” was enabled. Check the current status before trying again.",
       "details": "Reason code: result_unknown\nAPI: automation.sources.enable\nOriginal message: Failed to fetch\nTime: <time>"
     }
   },
@@ -818,12 +818,12 @@
   "variable.list.refused": {
     "zh-CN": {
       "type": "inline",
-      "text": "读取变量列表失败：设备没有返回具体原因。可在「终端」页打开「系统日志」查看这次操作的详细记录。",
+      "text": "读取变量列表失败：设备没有返回具体原因。可在“终端”页打开“系统日志”查看详细记录。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the variable list: the device did not return a specific reason. Check Terminal → System logs for details.",
+      "text": "Failed to read the variable list: the device did not return a specific reason. Open Terminal → System logs for details.",
       "details": null
     }
   }

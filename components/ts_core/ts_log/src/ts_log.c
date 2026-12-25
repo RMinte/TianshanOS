@@ -14,6 +14,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "ts_log.h"
+#include "ts_vfs_role.h"
+#include <errno.h>
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -297,8 +299,9 @@ esp_err_t ts_log_deinit(void)
     FILE *file = s_log_ctx.log_file;
     s_log_ctx.log_file = NULL;
     xSemaphoreGive(s_log_ctx.mutex);
-    if (file)
+    if (file) {
         fclose(file);
+    }
     xSemaphoreGive(s_log_io_mutex);
     free(entries);
     while (tags) {
@@ -591,6 +594,21 @@ esp_err_t ts_log_set_file_path(const char *path)
     return ESP_OK;
 }
 
+esp_err_t ts_log_close_sd_file(void)
+{
+    if (!s_log_io_mutex) return ESP_OK;
+    if (xSemaphoreTake(s_log_io_mutex, 0) != pdTRUE) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = ESP_OK;
+    if (s_log_ctx.log_file && (!strcmp(s_log_ctx.file_path, "/sdcard") || !strncmp(s_log_ctx.file_path, "/sdcard/", 8))) {
+        /* fclose flushes buffered data. Leave output enabled so the next
+         * message after an explicit mount reopens the log normally. */
+        if (fclose(s_log_ctx.log_file)) ret = ESP_FAIL;
+        s_log_ctx.log_file = NULL;
+    }
+    xSemaphoreGive(s_log_io_mutex);
+    return ret;
+}
+
 esp_err_t ts_log_flush(void)
 {
     xSemaphoreTake(s_log_io_mutex, portMAX_DELAY);
@@ -817,10 +835,11 @@ static void log_output_file(const ts_log_entry_t *entry)
         
         s_log_ctx.log_file = fopen(filepath, "a");
         if (s_log_ctx.log_file == NULL) {
-            // 无法打开文件，禁用文件输出
+            if (errno == EBUSY || errno == ENODEV || errno == ENOENT) return;
             s_log_ctx.output_mask &= ~TS_LOG_OUTPUT_FILE;
             return;
         }
+        if (!strncmp(filepath, "/sdcard/", 8)) fcntl(fileno(s_log_ctx.log_file), TS_F_SET_ROLE, TS_FD_LOG);
     }
 
     // 写入日志

@@ -128,7 +128,7 @@ static void console_task(void *arg)
     
     /* Load history if available */
 #ifdef CONFIG_TS_CONSOLE_HISTORY_FILE
-    linenoiseHistoryLoad(CONFIG_TS_CONSOLE_HISTORY_FILE);
+    ts_console_history_load(CONFIG_TS_CONSOLE_HISTORY_FILE);
 #endif
     
     while (s_console.running) {
@@ -197,7 +197,7 @@ static void console_task(void *arg)
     
     /* Save history before exit */
 #ifdef CONFIG_TS_CONSOLE_HISTORY_FILE
-    linenoiseHistorySave(CONFIG_TS_CONSOLE_HISTORY_FILE);
+    ts_console_history_save(CONFIG_TS_CONSOLE_HISTORY_FILE);
 #endif
     
     TS_LOGI(TAG, "Console task stopped");

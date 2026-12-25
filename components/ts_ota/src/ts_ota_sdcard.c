@@ -25,7 +25,6 @@ static const char *TAG = "ts_ota_sdcard";
 static TaskHandle_t s_ota_task_handle = NULL;
 static ts_ota_config_t s_ota_config;
 static char *s_ota_url = NULL;
-static bool s_ota_running = false;
 
 // Forward declarations
 static void sdcard_ota_task(void *arg);
@@ -39,11 +38,7 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (s_ota_running) {
-        ESP_LOGE(TAG, "OTA already running");
-        return ESP_ERR_INVALID_STATE;
-    }
-
+    /* Acquire before stat and transfer ownership to the worker on success. */
     // Check if file exists
     struct stat st;
     if (stat(config->url, &st) != 0) {
@@ -61,8 +56,9 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
     }
     memcpy(url_copy, config->url, url_len);
 
-    if (s_ota_url) {
-        free(s_ota_url);
+    if (!ts_ota_claim(TS_OTA_JOB_SD)) {
+        free(url_copy);
+        return ESP_ERR_INVALID_STATE;
     }
     s_ota_url = url_copy;
 
@@ -71,7 +67,6 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
     s_ota_config.url = s_ota_url;
     
     // Create OTA task
-    s_ota_running = true;
     BaseType_t ret = xTaskCreate(
         sdcard_ota_task,
         "ota_sdcard",
@@ -82,11 +77,11 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
     );
 
     if (ret != pdPASS) {
-        s_ota_running = false;
         ESP_LOGE(TAG, "Failed to create OTA task");
         free(s_ota_url);
         s_ota_url = NULL;
         s_ota_config.url = NULL;
+        ts_ota_release(TS_OTA_JOB_SD);
         return ESP_ERR_NO_MEM;
     }
 
@@ -95,7 +90,7 @@ esp_err_t ts_ota_start_sdcard(const ts_ota_config_t *config)
 
 bool ts_ota_sdcard_is_running(void)
 {
-    return s_ota_running;
+    return ts_ota_job() == TS_OTA_JOB_SD;
 }
 
 /**
@@ -117,11 +112,6 @@ esp_err_t ts_ota_flash_file_sync(const char *filepath,
         return ESP_ERR_INVALID_ARG;
     }
 
-    if (s_ota_running) {
-        ESP_LOGE(TAG, "OTA already running");
-        return ESP_ERR_INVALID_STATE;
-    }
-
     struct stat st;
     if (stat(filepath, &st) != 0) {
         ESP_LOGE(TAG, "Firmware file not found: %s", filepath);
@@ -133,7 +123,7 @@ esp_err_t ts_ota_flash_file_sync(const char *filepath,
     }
     file_size = (size_t)st.st_size;
 
-    s_ota_running = true;
+    if (!ts_ota_claim(TS_OTA_JOB_SD)) return ESP_ERR_INVALID_STATE;
     ts_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, 0, "正在读取固件文件...");
     ts_event_post(TS_EVENT_BASE_OTA, TS_EVENT_OTA_STARTED, NULL, 0, 0);
 
@@ -321,7 +311,7 @@ cleanup:
         esp_ota_abort(ota_handle);
     }
 
-    s_ota_running = false;
+    ts_ota_release(TS_OTA_JOB_SD);
     return ret;
 }
 
@@ -564,13 +554,13 @@ cleanup:
         s_ota_config.progress_cb(&progress, s_ota_config.user_data);
     }
 
-    s_ota_running = false;
     s_ota_task_handle = NULL;
     if (s_ota_url) {
         free(s_ota_url);
         s_ota_url = NULL;
         s_ota_config.url = NULL;
     }
+    ts_ota_release(TS_OTA_JOB_SD);
     vTaskDelete(NULL);
 }
 

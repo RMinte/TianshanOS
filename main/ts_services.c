@@ -694,7 +694,12 @@ static esp_err_t webui_service_init(ts_service_handle_t handle, void *user_data)
         .max_files = 5,
         .format_if_mount_failed = false
     };
-    esp_err_t ret = esp_vfs_spiffs_register(&www_conf);
+    esp_err_t ret = ESP_OK;
+    if (!esp_spiffs_mounted("www")) {
+        if (!ts_www_begin_update()) return ESP_ERR_INVALID_STATE;
+        ret = esp_vfs_spiffs_register(&www_conf);
+        ts_www_end_update();
+    }
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Failed to mount www partition: %s", esp_err_to_name(ret));
         ESP_LOGE(TAG, "WebUI static files will not be available");

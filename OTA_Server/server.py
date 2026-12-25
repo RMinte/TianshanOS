@@ -301,6 +301,16 @@ class OTAHandler(http.server.BaseHTTPRequestHandler):
             'download_url': f'/firmware',
         }
         
+        www = BUILD_DIR / WWW_NAME
+        version_info['www_available'] = www.is_file()
+        if www.is_file():
+            digest = hashlib.sha256()
+            with www.open('rb') as image:
+                for chunk in iter(lambda: image.read(65536), b''):
+                    digest.update(chunk)
+                version_info['www_size'] = image.tell()
+            version_info['www_sha256'] = digest.hexdigest()
+
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.send_cors_headers()

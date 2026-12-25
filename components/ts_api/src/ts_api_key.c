@@ -203,6 +203,12 @@ static esp_err_t api_key_generate(const cJSON *params, ts_api_result_t *result)
         alias = alias_json->valuestring;
     }
     
+    if ((alias_json && !cJSON_IsString(alias_json)) || (comment_json && !cJSON_IsString(comment_json))) {
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG,
+                            alias_json && !cJSON_IsString(alias_json) ? "key_invalid_alias" : "key_invalid_comment");
+        return ESP_ERR_INVALID_ARG;
+    }
+
     /* Parse hidden flag */
     bool hidden = false;
     const cJSON *hidden_json = cJSON_GetObjectItem(params, "hidden");
@@ -238,6 +244,8 @@ static esp_err_t api_key_generate(const cJSON *params, ts_api_result_t *result)
             ret == ESP_ERR_NVS_NOT_ENOUGH_SPACE ? "key_storage_full" :
             strcmp(detail.failed_stage, "id_occupied") == 0 ? "key_id_occupied" :
             strcmp(detail.failed_stage, "index_capacity") == 0 ? "key_limit_reached" :
+            !strcmp(detail.failed_stage, "alias") ? "key_invalid_alias" :
+            !strcmp(detail.failed_stage, "comment") ? "key_invalid_comment" :
             ret == ESP_ERR_INVALID_ARG ? "key_invalid_id" : "key_storage_failed";
         ts_api_result_error(result, ret == ESP_ERR_NO_MEM ? TS_API_ERR_NO_MEM :
                             ret == ESP_ERR_INVALID_ARG ? TS_API_ERR_INVALID_ARG : TS_API_ERR_INTERNAL, reason);

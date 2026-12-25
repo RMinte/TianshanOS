@@ -1,7 +1,7 @@
 #pragma once
 #include "esp_err.h"
 
-/* Only the configuration owner calls these while holding the writer/mount gate. */
+/* Only the configuration owner calls these while holding the configuration writer. */
 typedef enum {
     TS_AUTO_FILE_SD,
     TS_AUTO_FILE_INTERNAL

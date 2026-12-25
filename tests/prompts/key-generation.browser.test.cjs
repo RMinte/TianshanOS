@@ -82,3 +82,54 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: language rebuild releases onl
   state.release();await done(page);assert(await page.locator('#keygen-submit').isEnabled());assert(await page.locator('#keygen-modal').isVisible());assert.equal(await page.locator('#keygen-id').inputValue(),'fresh');assert.equal(await page.locator('#keygen-status').textContent(),'');assert.deepEqual(errors,[]);
  }finally{await context.close();}
 });
+
+for(const language of ['zh-CN','en-US'])test(`${language}: editable suggestion, 24 Han characters, Caps Lock and visibility`,async()=>{
+ const {page,context,errors}=await open(language);
+ try {
+  await page.evaluate(()=>showGenerateKeyModal());
+  const id=page.locator('#keygen-id'), name=page.locator('#keygen-alias');
+  assert.match(await id.inputValue(),/^k[a-z0-9]{1,9}$/);
+  await id.fill('user-id');
+  await name.fill('山'.repeat(25));
+  await page.click('#keygen-submit');
+  assert.equal(state.posts.length,0);
+  assert(await page.locator('#keygen-status').innerText());
+  await name.fill('山'.repeat(24));
+  await page.fill('#keygen-comment','风'.repeat(24));
+  await page.click('#keygen-submit');
+  await page.waitForSelector('#keygen-modal.hidden',{state:'attached'});
+  assert.equal(state.posts[0].alias,'山'.repeat(24));
+  assert.equal(state.posts[0].comment,'风'.repeat(24));
+  assert.equal(state.posts[0].id,'user-id');
+  await page.evaluate(()=>showDeployKeyModal('user-id'));
+  const input=page.locator('#deploy-password');
+  await input.fill('example');
+  await input.evaluate(el=>{
+   el.setSelectionRange(2,4);
+   el.dispatchEvent(new KeyboardEvent('keyup',{key:'A',modifierCapsLock:true,bubbles:true}));
+  });
+  const size=async selector=>page.locator(selector).evaluate(el=>[el.offsetWidth||el.getBoundingClientRect().width,el.offsetHeight||el.getBoundingClientRect().height]);
+  assert.deepEqual(await size('#deploy-key-modal .pw-caps .i'),[16,16]);
+  assert.deepEqual(await size('#deploy-key-modal .pwt .i'),[18,18]);
+  await page.click('#deploy-key-modal .pwt');
+  assert.deepEqual(await input.evaluate(el=>[el.type,el.selectionStart,el.selectionEnd]),['text',2,4]);
+  await page.evaluate(()=>hideDeployKeyModal());
+  assert.equal(await input.inputValue(),'');
+  assert.equal(await input.getAttribute('type'),'password');
+  assert.deepEqual(errors,[]);
+ } finally {await context.close();}
+});
+
+test('closing the revoke form clears the visible password and restores masking',async()=>{
+ const {page,context}=await open('zh-CN');
+ try {
+  const result=await page.evaluate(()=>{
+   const input=document.getElementById('revoke-password');
+   input.value='fixture';
+   input.type='text';
+   hideRevokeKeyModal();
+   return [input.value,input.type];
+  });
+  assert.deepEqual(result,['','password']);
+ } finally {await context.close();}
+});

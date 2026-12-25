@@ -45,7 +45,12 @@ static void mode_cases(void)
     mode_name("Edited on SD");assert(!status().backup_matches && status().comparison_known);
     assert(ts_auto_file_fingerprint(TS_AUTO_FILE_INTERNAL,changed)==ESP_OK&&!strcmp(internal,changed));
     assert(ts_auto_config_backup(before.active_version,&error)==ESP_ERR_INVALID_STATE&&!strcmp(error.reason,"configuration_changed"));
+    unsigned start_pins=shared_pins;
+    assert(!pinned && ts_auto_config_reload(&error)==ESP_OK && !pinned && shared_pins>start_pins);
+    mode_assert_name("Edited on SD");
+    start_pins=shared_pins;
     before=status();assert(ts_auto_config_backup(before.active_version,&error)==ESP_OK);
+    assert(!pinned && shared_pins>start_pins);
     assert(status().backup_matches&&!strcmp(status().active_version,before.active_version));
     char *backup=NULL;assert(ts_auto_file_load(TS_AUTO_FILE_INTERNAL,&backup)==ESP_OK);
     cJSON *all=cJSON_Parse(backup);free(backup);
@@ -72,8 +77,22 @@ static void mode_cases(void)
     assert(ts_auto_config_preview(TS_AUTO_USE_SD,&preview,&error)==ESP_OK);
     assert(apply_preview(TS_AUTO_USE_SD,preview,&error)==ESP_OK&&status().source==TS_AUTO_CONFIG_SD);cJSON_Delete(preview);
     mode_assert_name("Edited on SD");assert(ts_auto_file_fingerprint(TS_AUTO_FILE_INTERNAL,changed)==ESP_OK&&!strcmp(internal,changed));
-    sd_present=false;assert(ts_auto_config_refresh(&error)==ESP_OK);mode_assert_name("Edited without a card");
-    sd_present=true;assert(ts_auto_config_refresh(&error)==ESP_OK);
+    sd_refresh_error=ESP_ERR_INVALID_STATE;
+    assert(ts_auto_config_refresh(&error)==ESP_ERR_INVALID_STATE && !strcmp(error.reason,"storage_busy"));
+    assert(status().sd_available && status().source==TS_AUTO_CONFIG_SD);
+    /* A resident font keeps the same mount alive even if inspection fails. */
+    uint64_t generation=sd_generation;
+    assert(ts_storage_sd_pin());
+    sd_refresh_error=ESP_FAIL;
+    ts_api_result_t check={0};
+    assert(api_config_refresh(NULL,&check)==ESP_OK && check.code==TS_API_OK);
+    assert(sd_mounted && sd_generation==generation && pinned);
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(check.data,"sd_available")));
+    assert(!strcmp(cJSON_GetObjectItem(check.data,"source")->valuestring,"internal"));
+    ts_api_result_free(&check);ts_storage_sd_unpin();
+    mode_assert_name("Edited without a card");
+    sd_refresh_error=ESP_OK;
+    assert(ts_auto_config_refresh(&error)==ESP_OK && status().awaiting_sd_choice);
     assert(ts_auto_config_preview(TS_AUTO_SAVE_TO_SD,&preview,&error)==ESP_OK);
     before=status();fail_control=true;error=(ts_auto_config_error_t){0};
     cJSON *params=cJSON_Duplicate(preview,true);assert(params&&cJSON_AddStringToObject(params,"operation","save_to_sd"));
@@ -94,8 +113,17 @@ static void mode_cases(void)
     fail_install=false;assert(apply_preview(TS_AUTO_RESTORE_INTERNAL,preview,&error)==ESP_OK);cJSON_Delete(preview);
     mode_assert_name("Edited without a card");assert(status().backup_matches);
     assert(ts_auto_config_enable(false,NULL,&error)==ESP_OK);
-    unsigned checked=sd_probes;sd_mounted=false;++sd_generation; /* An explicit unmount leaves the physical card inserted. */
+    unsigned checked=sd_probes;
+    assert(ts_auto_config_eject_sd(false)==ESP_ERR_NOT_ALLOWED && sd_mounted);
+    maintenance_locked=true;
+    assert(ts_auto_config_eject_sd(true)==ESP_ERR_NOT_ALLOWED && sd_mounted);
+    maintenance_locked=false;
+    assert(ts_auto_config_eject_sd(true)==ESP_OK && !sd_mounted && status().source==TS_AUTO_CONFIG_INTERNAL);
     assert(ts_auto_config_storage_changed(&error)==ESP_OK&&sd_probes==checked&&status().source==TS_AUTO_CONFIG_INTERNAL&&status().paused);
+    sd_mounted=true;++sd_generation; /* Explicit remount. */
+    assert(ts_auto_config_refresh(&error)==ESP_OK&&status().awaiting_sd_choice);
+    assert(ts_auto_config_eject_sd(false)==ESP_OK && !sd_mounted);
+    sd_mounted=true;++sd_generation;
     assert(ts_auto_config_refresh(&error)==ESP_OK&&status().awaiting_sd_choice);
     assert(ts_auto_config_preview(TS_AUTO_USE_SD,&preview,&error)==ESP_OK&&cJSON_IsTrue(cJSON_GetObjectItem(preview,"will_remain_paused")));
     assert(apply_preview(TS_AUTO_USE_SD,preview,&error)==ESP_OK&&status().paused);cJSON_Delete(preview);

@@ -17,21 +17,18 @@
 #include "esp_http_client.h"
 #include "esp_heap_caps.h"
 
-/* PSRAM-first allocation for OTA buffers */
-#define OTA_MALLOC(size) ({ void *p = heap_caps_malloc((size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); p ? p : malloc(size); })
 #define WWW_FLASH_BUFFER_SIZE       4096
 #define WWW_FLASH_ERASE_CHUNK_SIZE  (64 * 1024)
 #include "esp_crt_bundle.h"
 #include "esp_partition.h"
+#include "esp_spiffs.h"
 #include "ts_ota.h"
+#include "ts_storage.h"
 #include "ts_event.h"
 
 static const char *TAG = "ts_ota_www";
 
-// WWW OTA task handle
-static TaskHandle_t s_www_ota_task_handle = NULL;
-static bool s_www_ota_running = false;
-static bool s_www_ota_abort_requested = false;
+static _Atomic bool s_www_ota_abort_requested;
 
 // Configuration for current www OTA
 typedef struct {
@@ -50,7 +47,6 @@ static SemaphoreHandle_t s_www_progress_mutex = NULL;
 
 // Forward declarations
 static void www_ota_task(void *arg);
-static void www_ota_sdcard_task(void *arg);
 
 /**
  * @brief Initialize www OTA module
@@ -71,7 +67,7 @@ esp_err_t ts_ota_www_init(void)
  */
 static void www_ota_update_progress(ts_ota_state_t state, size_t received, size_t total, const char *msg)
 {
-    if (xSemaphoreTake(s_www_progress_mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+    if (xSemaphoreTake(s_www_progress_mutex, portMAX_DELAY) == pdTRUE) {
         s_www_progress.state = state;
         s_www_progress.received_size = received;
         s_www_progress.total_size = total;
@@ -114,678 +110,264 @@ esp_err_t ts_ota_www_get_progress(ts_ota_progress_t *progress)
     return ESP_ERR_TIMEOUT;
 }
 
-/**
- * @brief Start WWW partition OTA from URL
- */
-esp_err_t ts_ota_www_start(const char *url, bool skip_cert_verify,
-                            ts_ota_progress_cb_t progress_cb, void *user_data)
-{
-    if (!url || !url[0] || strlen(url) > TS_OTA_WWW_URL_MAX_LEN) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    if (s_www_ota_running) {
-        ESP_LOGE(TAG, "WWW OTA already running");
-        return ESP_ERR_INVALID_STATE;
-    }
-    
-    // Initialize if not done
-    if (!s_www_progress_mutex) {
-        esp_err_t ret = ts_ota_www_init();
-        if (ret != ESP_OK) {
-            return ret;
-        }
-    }
-    
-    // Reset abort flag
-    s_www_ota_abort_requested = false;
-    
-    // Store config
-    strcpy(s_www_config.url, url);
-    s_www_config.skip_cert_verify = skip_cert_verify;
-    s_www_config.progress_cb = progress_cb;
-    s_www_config.user_data = user_data;
-    
-    /* Create task - MUST use DRAM stack because OTA writes to SPI Flash.
-     * SPI Flash operations disable cache, and PSRAM access requires cache.
-     */
-    BaseType_t ret = xTaskCreate(
-        www_ota_task,
-        "ota_www",
-        8192,
-        NULL,
-        5,
-        &s_www_ota_task_handle
-    );
-    
-    if (ret != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create WWW OTA task");
-        return ESP_ERR_NO_MEM;
-    }
-    
-    s_www_ota_running = true;
-    return ESP_OK;
-}
-
-/**
- * @brief Abort WWW OTA
- */
-esp_err_t ts_ota_www_abort(void)
-{
-    if (!s_www_ota_running) {
-        return ESP_OK;
-    }
-    
-    s_www_ota_abort_requested = true;
-    ESP_LOGI(TAG, "WWW OTA abort requested");
-    return ESP_OK;
-}
-
-/**
- * @brief Check if WWW OTA is running
- */
 bool ts_ota_www_is_running(void)
 {
-    return s_www_ota_running;
+    return ts_ota_job() == TS_OTA_JOB_WWW;
 }
 
-/**
- * @brief HTTP event handler for download
- */
-static esp_err_t www_http_event_handler(esp_http_client_event_t *evt)
+esp_err_t ts_ota_www_abort(void)
 {
-    switch (evt->event_id) {
-        case HTTP_EVENT_ERROR:
-            ESP_LOGD(TAG, "HTTP_EVENT_ERROR");
-            break;
-        case HTTP_EVENT_ON_CONNECTED:
-            ESP_LOGD(TAG, "HTTP_EVENT_ON_CONNECTED");
-            break;
-        default:
-            break;
-    }
-    return ESP_OK;
+    if (!s_www_progress_mutex) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_www_progress_mutex, portMAX_DELAY);
+    bool allowed = ts_ota_job() == TS_OTA_JOB_WWW && s_www_progress.state == TS_OTA_STATE_DOWNLOADING;
+    if (allowed) s_www_ota_abort_requested = true;
+    xSemaphoreGive(s_www_progress_mutex);
+    return allowed ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
-/**
- * @brief WWW OTA download and write task
- */
-static void www_ota_task(void *arg)
+static esp_err_t start_www(const char *source, bool from_sdcard, bool skip_cert_verify,
+                           ts_ota_progress_cb_t cb, void *user)
 {
-    esp_err_t ret;
-    esp_http_client_handle_t client = NULL;
-    char *buffer = NULL;
-    const size_t buffer_size = 4096;
-    
-    ESP_LOGI(TAG, "Starting WWW OTA from: %s", s_www_config.url);
-    
-    // Update progress - connecting
-    www_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, 0, "正在连接服务器...");
-    
-    // Find www partition
-    const esp_partition_t *www_partition = esp_partition_find_first(
-        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "www");
-    
-    if (!www_partition) {
-        ESP_LOGE(TAG, "WWW partition not found");
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "找不到 www 分区");
-        goto cleanup;
+    if (!source || !*source || strlen(source) > TS_OTA_WWW_URL_MAX_LEN) return ESP_ERR_INVALID_ARG;
+    if (from_sdcard) {
+        if (!strncmp(source, "/www/", 5)) return ESP_ERR_INVALID_ARG;
+        struct stat st;
+        if (stat(source, &st) || !S_ISREG(st.st_mode)) return ESP_ERR_NOT_FOUND;
     }
-    
-    ESP_LOGI(TAG, "WWW partition: addr=0x%lx, size=%lu", 
-             www_partition->address, www_partition->size);
-    
-    // Allocate download buffer (PSRAM first)
-    buffer = OTA_MALLOC(buffer_size);
-    if (!buffer) {
-        ESP_LOGE(TAG, "Failed to allocate buffer");
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "内存不足");
-        goto cleanup;
-    }
-    
-    // Configure HTTP client
-    bool is_http = (strncmp(s_www_config.url, "http://", 7) == 0);
-    
-    esp_http_client_config_t http_config = {
-        .url = s_www_config.url,
-        .event_handler = www_http_event_handler,
-        .timeout_ms = 30000,
-        .buffer_size = buffer_size,
-        .skip_cert_common_name_check = is_http ? true : s_www_config.skip_cert_verify,
-    };
-    
-    if (is_http) {
-        http_config.transport_type = HTTP_TRANSPORT_OVER_TCP;
-        ESP_LOGW(TAG, "Using plain HTTP - NOT RECOMMENDED for production!");
-    } else if (!s_www_config.skip_cert_verify) {
-        http_config.crt_bundle_attach = esp_crt_bundle_attach;
-    }
-    
-    client = esp_http_client_init(&http_config);
-    if (!client) {
-        ESP_LOGE(TAG, "Failed to init HTTP client");
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "HTTP 初始化失败");
-        goto cleanup;
-    }
-    
-    // Open connection
-    ret = esp_http_client_open(client, 0);
+    if (!ts_ota_claim(TS_OTA_JOB_WWW)) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = ts_ota_www_init();
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to open HTTP connection: %s", esp_err_to_name(ret));
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "连接服务器失败");
-        goto cleanup;
+        ts_ota_release(TS_OTA_JOB_WWW);
+        return ret;
     }
-    
-    // Get content length
-    int content_length = esp_http_client_fetch_headers(client);
-    int status_code = esp_http_client_get_status_code(client);
-    
-    // Also try to get content length from header directly
-    if (content_length <= 0) {
-        content_length = esp_http_client_get_content_length(client);
-    }
-    
-    ESP_LOGI(TAG, "HTTP status: %d, content length: %d", status_code, content_length);
-    
-    if (status_code != 200) {
-        ESP_LOGE(TAG, "HTTP error: %d", status_code);
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "服务器返回错误");
-        goto cleanup;
-    }
-    
-    // Handle chunked transfer or unknown content length
-    bool chunked_mode = (content_length <= 0);
-    size_t max_size = www_partition->size;
-    
-    if (chunked_mode) {
-        ESP_LOGW(TAG, "Content-Length not provided, using chunked mode (max %lu bytes)", max_size);
-        content_length = 0;  // Will be updated as we download
-    } else if (content_length > (int)max_size) {
-        ESP_LOGE(TAG, "File too large: %d > %lu", content_length, max_size);
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "文件太大，超出分区容量");
-        goto cleanup;
-    }
-    
-    www_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, content_length, "正在下载 WebUI...");
-    
-    // Erase partition
-    ESP_LOGI(TAG, "Erasing www partition...");
-    www_ota_update_progress(TS_OTA_STATE_WRITING, 0, content_length, "正在擦除分区...");
-    
-    ret = esp_partition_erase_range(www_partition, 0, www_partition->size);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to erase partition: %s", esp_err_to_name(ret));
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "擦除分区失败");
-        goto cleanup;
-    }
-    
-    // Download and write
-    size_t received = 0;
-    size_t write_offset = 0;
-    bool download_complete = false;
-    
-    while (!download_complete) {
-        // Check abort
-        if (s_www_ota_abort_requested) {
-            ESP_LOGI(TAG, "WWW OTA aborted");
-            www_ota_update_progress(TS_OTA_STATE_IDLE, 0, 0, "已中止");
-            goto cleanup;
-        }
-        
-        // Read data
-        int read_len = esp_http_client_read(client, buffer, buffer_size);
-        if (read_len < 0) {
-            ESP_LOGE(TAG, "Read error");
-            www_ota_update_progress(TS_OTA_STATE_ERROR, received, content_length, "下载失败");
-            goto cleanup;
-        }
-        if (read_len == 0) {
-            // Connection closed - download complete
-            download_complete = true;
-            break;
-        }
-        
-        // Check if we exceed partition size
-        if (received + read_len > max_size) {
-            ESP_LOGE(TAG, "Download exceeds partition size");
-            www_ota_update_progress(TS_OTA_STATE_ERROR, received, max_size, "文件太大，超出分区容量");
-            goto cleanup;
-        }
-        
-        // Write to partition
-        ret = esp_partition_write(www_partition, write_offset, buffer, read_len);
-        if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "Write error at offset %zu: %s", write_offset, esp_err_to_name(ret));
-            www_ota_update_progress(TS_OTA_STATE_ERROR, received, content_length, "写入失败");
-            goto cleanup;
-        }
-        
-        received += read_len;
-        write_offset += read_len;
-        
-        // Update progress
-        ESP_LOGI(TAG, "Downloaded: %zu bytes%s", received, 
-                 content_length > 0 ? "" : " (chunked)");
-        www_ota_update_progress(TS_OTA_STATE_DOWNLOADING, received, 
-                                content_length > 0 ? content_length : received, 
-                                "正在下载 WebUI...");
-        
-        vTaskDelay(pdMS_TO_TICKS(10));
-        
-        // For non-chunked mode, check if complete
-        if (!chunked_mode && received >= (size_t)content_length) {
-            download_complete = true;
-        }
-    }
-    
-    // Verify download
-    if (!chunked_mode && received != (size_t)content_length) {
-        ESP_LOGE(TAG, "Incomplete download: %zu / %d", received, content_length);
-        www_ota_update_progress(TS_OTA_STATE_ERROR, received, content_length, "下载不完整");
-        goto cleanup;
-    }
-    
-    if (received == 0) {
-        ESP_LOGE(TAG, "No data received");
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "未收到数据");
-        goto cleanup;
-    }
-    
-    ESP_LOGI(TAG, "WWW OTA completed successfully! Total: %zu bytes", received);
-    www_ota_update_progress(TS_OTA_STATE_PENDING_REBOOT, received, received, "WebUI 升级完成");
-    
-    // Post event
-    ts_event_post(TS_EVENT_BASE_OTA, TS_EVENT_OTA_COMPLETED, NULL, 0, 0);
-    
-cleanup:
-    if (client) {
-        esp_http_client_close(client);
-        esp_http_client_cleanup(client);
-    }
-    if (buffer) {
-        free(buffer);
-    }
-    
-    s_www_ota_running = false;
     s_www_ota_abort_requested = false;
-    s_www_ota_task_handle = NULL;
-    vTaskDelete(NULL);
-}
-
-// ============================================================================
-//                         SD Card WWW OTA Functions
-// ============================================================================
-
-/**
- * @brief Start WWW partition OTA from SD card file
- */
-esp_err_t ts_ota_www_start_sdcard(const char *filepath, 
-                                   ts_ota_progress_cb_t progress_cb, 
-                                   void *user_data)
-{
-    if (!filepath || strlen(filepath) == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    if (s_www_ota_running) {
-        ESP_LOGE(TAG, "WWW OTA already running");
-        return ESP_ERR_INVALID_STATE;
-    }
-    
-    // Check if file exists
-    struct stat st;
-    if (stat(filepath, &st) != 0) {
-        ESP_LOGE(TAG, "File not found: %s", filepath);
-        return ESP_ERR_NOT_FOUND;
-    }
-    
-    ESP_LOGI(TAG, "WWW file: %s, size: %ld bytes", filepath, st.st_size);
-    
-    // Initialize if not done
-    if (!s_www_progress_mutex) {
-        esp_err_t ret = ts_ota_www_init();
-        if (ret != ESP_OK) {
-            return ret;
-        }
-    }
-    
-    // Reset abort flag
-    s_www_ota_abort_requested = false;
-    
-    // Store config
-    strncpy(s_www_config.url, filepath, sizeof(s_www_config.url) - 1);
-    s_www_config.url[sizeof(s_www_config.url) - 1] = '\0';
-    s_www_config.from_sdcard = true;
-    s_www_config.progress_cb = progress_cb;
-    s_www_config.user_data = user_data;
-    
-    /* Create task - MUST use DRAM stack because OTA writes to SPI Flash.
-     * SPI Flash operations disable cache, and PSRAM access requires cache.
-     */
-    BaseType_t ret = xTaskCreate(
-        www_ota_sdcard_task,
-        "ota_www_sd",
-        8192,
-        NULL,
-        5,
-        &s_www_ota_task_handle
-    );
-    
-    if (ret != pdPASS) {
-        ESP_LOGE(TAG, "Failed to create WWW OTA task");
+    strcpy(s_www_config.url, source);
+    s_www_config.from_sdcard = from_sdcard;
+    s_www_config.skip_cert_verify = skip_cert_verify;
+    s_www_config.progress_cb = cb;
+    s_www_config.user_data = user;
+    /* The worker owns the OTA job even if it finishes before
+     * xTaskCreate returns. The default task stack stays in internal RAM. */
+    if (xTaskCreate(www_ota_task, "ota_www", 8192, NULL, 5, NULL) != pdPASS) {
+        ts_ota_release(TS_OTA_JOB_WWW);
         return ESP_ERR_NO_MEM;
     }
-    
-    s_www_ota_running = true;
     return ESP_OK;
 }
 
-/**
- * @brief Synchronously flash WWW partition from a local file
- */
-esp_err_t ts_ota_www_flash_file_sync(const char *filepath,
-                                      ts_ota_progress_cb_t progress_cb,
-                                      void *user_data)
+esp_err_t ts_ota_www_start(const char *url, bool skip_cert_verify, ts_ota_progress_cb_t cb, void *user)
+{
+    return start_www(url, false, skip_cert_verify, cb, user);
+}
+
+esp_err_t ts_ota_www_start_sdcard(const char *path, ts_ota_progress_cb_t cb, void *user)
+{
+    return start_www(path, true, false, cb, user);
+}
+
+static esp_err_t open_download(esp_http_client_handle_t *client, size_t *size)
+{
+    bool http = !strncmp(s_www_config.url, "http://", 7);
+    esp_http_client_config_t cfg = {
+        .url = s_www_config.url, .timeout_ms = 30000, .buffer_size = WWW_FLASH_BUFFER_SIZE,
+        .skip_cert_common_name_check = http || s_www_config.skip_cert_verify,
+    };
+    if (http) cfg.transport_type = HTTP_TRANSPORT_OVER_TCP;
+    else if (!s_www_config.skip_cert_verify) cfg.crt_bundle_attach = esp_crt_bundle_attach;
+
+    *client = esp_http_client_init(&cfg);
+    if (!*client) return ESP_ERR_NO_MEM;
+    esp_err_t ret = esp_http_client_open(*client, 0);
+    if (ret != ESP_OK) return ret;
+    int64_t length = esp_http_client_fetch_headers(*client);
+    if (length < 0 || esp_http_client_get_status_code(*client) != 200) return ESP_FAIL;
+    if (!length && !esp_http_client_is_chunked_response(*client)) return ESP_ERR_INVALID_SIZE;
+    if (length > SIZE_MAX) return ESP_ERR_INVALID_SIZE;
+    *size = (size_t)length;
+    return ESP_OK;
+}
+
+static esp_err_t remount_www(const char **stage)
+{
+    esp_vfs_spiffs_conf_t conf = {
+        .base_path="/www", .partition_label="www", .max_files=5, .format_if_mount_failed=false
+    };
+    *stage = "webui_mount";
+    esp_err_t ret = esp_vfs_spiffs_register(&conf);
+    if (ret != ESP_OK) return ret;
+    *stage = "webui_entry";
+    struct stat entry;
+    if ((stat("/www/index.html.gz", &entry) && stat("/www/index.html", &entry)) ||
+        !S_ISREG(entry.st_mode) || entry.st_size == 0) return ESP_ERR_INVALID_RESPONSE;
+    return ESP_OK;
+}
+
+/* All sources use the same detach, erase, write, read-back and remount.
+ * For chunked HTTP, only the partition bounds the stream until its final chunk. */
+static esp_err_t install_www(const uint8_t *image, size_t size, const char **stage)
 {
     esp_err_t ret = ESP_OK;
-    FILE *f = NULL;
-    char *buffer = NULL;
-    const esp_partition_t *www_partition = NULL;
-    size_t file_size = 0;
-
-    if (!filepath || strlen(filepath) == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-
-    if (s_www_ota_running) {
-        ESP_LOGE(TAG, "WWW OTA already running");
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    if (!s_www_progress_mutex) {
-        ret = ts_ota_www_init();
-        if (ret != ESP_OK) {
-            return ret;
-        }
-    }
-
-    s_www_ota_abort_requested = false;
-    strncpy(s_www_config.url, filepath, sizeof(s_www_config.url) - 1);
-    s_www_config.url[sizeof(s_www_config.url) - 1] = '\0';
-    s_www_config.from_sdcard = true;
-    s_www_config.progress_cb = progress_cb;
-    s_www_config.user_data = user_data;
-    s_www_ota_running = true;
-
-    ESP_LOGI(TAG, "Synchronously flashing WWW from file: %s", filepath);
-    www_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, 0, "正在读取文件...");
-
-    struct stat st;
-    if (stat(filepath, &st) != 0) {
-        ESP_LOGE(TAG, "File not found: %s", filepath);
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "WebUI 文件不存在");
-        ret = ESP_ERR_NOT_FOUND;
-        goto cleanup;
-    }
-
-    if (st.st_size <= 0) {
-        ESP_LOGE(TAG, "Invalid WWW file size: %ld", (long)st.st_size);
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "WebUI 文件为空");
-        ret = ESP_ERR_INVALID_SIZE;
-        goto cleanup;
-    }
-
-    file_size = (size_t)st.st_size;
-
-    www_partition = esp_partition_find_first(
-        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "www");
-    if (!www_partition) {
-        ESP_LOGE(TAG, "WWW partition not found");
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "找不到 www 分区");
-        ret = ESP_ERR_NOT_FOUND;
-        goto cleanup;
-    }
-
-    ESP_LOGI(TAG, "WWW partition: addr=0x%lx, size=%lu",
-             www_partition->address, www_partition->size);
-    ESP_LOGI(TAG, "WWW file size: %zu bytes", file_size);
-
-    if (file_size > www_partition->size) {
-        ESP_LOGE(TAG, "File too large: %zu > %lu", file_size, www_partition->size);
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "文件太大，超出分区容量");
-        ret = ESP_ERR_INVALID_SIZE;
-        goto cleanup;
-    }
-
-    f = fopen(filepath, "rb");
-    if (!f) {
-        ESP_LOGE(TAG, "Failed to open file: %s", filepath);
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "打开文件失败");
-        ret = ESP_FAIL;
-        goto cleanup;
-    }
-
-    buffer = heap_caps_malloc(WWW_FLASH_BUFFER_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!buffer) {
-        ESP_LOGE(TAG, "Failed to allocate internal flash buffer");
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "内部内存不足");
-        ret = ESP_ERR_NO_MEM;
-        goto cleanup;
-    }
-
-    ESP_LOGI(TAG, "Erasing www partition synchronously...");
-    www_ota_update_progress(TS_OTA_STATE_WRITING, 0, file_size, "正在擦除分区...");
-
-    size_t erased = 0;
-    while (erased < www_partition->size) {
-        if (s_www_ota_abort_requested) {
-            ESP_LOGI(TAG, "WWW OTA aborted during erase");
-            www_ota_update_progress(TS_OTA_STATE_IDLE, 0, 0, "已中止");
-            ret = ESP_ERR_INVALID_STATE;
-            goto cleanup;
-        }
-
-        size_t remaining = www_partition->size - erased;
-        size_t erase_size = remaining > WWW_FLASH_ERASE_CHUNK_SIZE
-                            ? WWW_FLASH_ERASE_CHUNK_SIZE
-                            : remaining;
-        ret = esp_partition_erase_range(www_partition, erased, erase_size);
-        if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "Failed to erase partition at offset %zu: %s",
-                     erased, esp_err_to_name(ret));
-            www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "擦除分区失败");
-            goto cleanup;
-        }
-
-        erased += erase_size;
-        vTaskDelay(pdMS_TO_TICKS(1));
-    }
-
+    FILE *file = NULL;
+    esp_http_client_handle_t client = NULL;
+    uint8_t *buffer = NULL;
     size_t written = 0;
-    size_t last_reported = 0;
-    while (written < file_size) {
-        if (s_www_ota_abort_requested) {
-            ESP_LOGI(TAG, "WWW OTA aborted during write");
-            www_ota_update_progress(TS_OTA_STATE_IDLE, 0, 0, "已中止");
-            ret = ESP_ERR_INVALID_STATE;
+    bool exclusive = false, detached = false;
+    *stage = "webui_prepare";
+    const esp_partition_t *part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "www");
+    if (!part) { ret = ESP_ERR_NOT_FOUND; goto cleanup; }
+    if (!image && s_www_config.from_sdcard) {
+        *stage = "webui_file";
+        struct stat st;
+        if (stat(s_www_config.url, &st) || st.st_size <= 0 ||
+            !(file = fopen(s_www_config.url, "rb"))) {
+            ret = ESP_ERR_NOT_FOUND;
             goto cleanup;
         }
+        size = (size_t)st.st_size;
+    } else if (!image) {
+        *stage = "webui_download";
+        www_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, 0, "正在连接服务器...");
+        ret = open_download(&client, &size);
+        if (ret != ESP_OK) goto cleanup;
+    }
+    *stage = "webui_prepare";
+    if (size > part->size || (!client && !size)) {
+        ret = ESP_ERR_INVALID_SIZE;
+        goto cleanup;
+    }
+    buffer = heap_caps_malloc(WWW_FLASH_BUFFER_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!buffer) { ret = ESP_ERR_NO_MEM; goto cleanup; }
 
-        size_t to_read = file_size - written;
-        if (to_read > WWW_FLASH_BUFFER_SIZE) {
-            to_read = WWW_FLASH_BUFFER_SIZE;
-        }
-
-        size_t read_len = fread(buffer, 1, to_read, f);
-        if (read_len != to_read) {
-            ESP_LOGE(TAG, "Read error: %zu / %zu bytes", read_len, to_read);
-            www_ota_update_progress(TS_OTA_STATE_ERROR, written, file_size, "读取失败");
-            ret = ESP_FAIL;
-            goto cleanup;
-        }
-
-        ret = esp_partition_write(www_partition, written, buffer, read_len);
-        if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "Write error at offset %zu: %s", written, esp_err_to_name(ret));
-            www_ota_update_progress(TS_OTA_STATE_ERROR, written, file_size, "写入失败");
-            goto cleanup;
-        }
-
-        written += read_len;
-        if (written == file_size || written - last_reported >= WWW_FLASH_ERASE_CHUNK_SIZE) {
-            int percent = (written * 100) / file_size;
-            ESP_LOGI(TAG, "Written: %zu / %zu bytes (%d%%)", written, file_size, percent);
-            www_ota_update_progress(TS_OTA_STATE_WRITING, written, file_size, "正在写入 WebUI...");
-            last_reported = written;
-        }
-
-        vTaskDelay(pdMS_TO_TICKS(1));
+    /* Stop accepting cancellation before touching the only WebUI partition. */
+    www_ota_update_progress(TS_OTA_STATE_WRITING, 0, size, "正在准备 WebUI...");
+    if (s_www_ota_abort_requested) { ret = ESP_ERR_INVALID_STATE; goto cleanup; }
+    exclusive = ts_www_begin_update();
+    if (!exclusive) { *stage = "webui_busy"; ret = ESP_ERR_INVALID_STATE; goto cleanup; }
+    *stage = "webui_unmount";
+    if (esp_spiffs_mounted("www")) {
+        ret = esp_vfs_spiffs_unregister("www");
+        if (ret != ESP_OK) goto cleanup;
+    }
+    detached = true;
+    *stage = "webui_erase";
+    www_ota_update_progress(TS_OTA_STATE_WRITING, 0, size, "正在擦除分区...");
+    for (size_t offset = 0; offset < part->size; offset += WWW_FLASH_ERASE_CHUNK_SIZE) {
+        size_t n = part->size - offset;
+        if (n > WWW_FLASH_ERASE_CHUNK_SIZE) n = WWW_FLASH_ERASE_CHUNK_SIZE;
+        ret = esp_partition_erase_range(part, offset, n);
+        if (ret != ESP_OK) goto cleanup;
+        vTaskDelay(1);
     }
 
-    ESP_LOGI(TAG, "Synchronous WWW flash completed! Total: %zu bytes", written);
-    www_ota_update_progress(TS_OTA_STATE_PENDING_REBOOT, written, written, "WebUI 升级完成");
-    ts_event_post(TS_EVENT_BASE_OTA, TS_EVENT_OTA_COMPLETED, NULL, 0, 0);
+    size_t reported = 0;
+    while (!size || written < size) {
+        *stage = "webui_write";
+        size_t n = size ? size - written : WWW_FLASH_BUFFER_SIZE;
+        if (n > WWW_FLASH_BUFFER_SIZE) n = WWW_FLASH_BUFFER_SIZE;
+        if (image) memcpy(buffer, image + written, n);
+        else if (file) {
+            if (fread(buffer, 1, n, file) != n) { ret = ESP_FAIL; goto cleanup; }
+        } else {
+            int count = esp_http_client_read(client, (char *)buffer, n);
+            if (!count && !size && written && esp_http_client_is_complete_data_received(client)) break;
+            if (count <= 0) { *stage = "webui_transfer"; ret = ESP_FAIL; goto cleanup; }
+            n = (size_t)count;
+        }
+        if (n > part->size - written) { ret = ESP_ERR_INVALID_SIZE; goto cleanup; }
+        ret = esp_partition_write(part, written, buffer, n);
+        if (ret != ESP_OK) goto cleanup;
+
+        *stage = "webui_verify";
+        uint8_t check[512];
+        for (size_t offset = 0; offset < n; offset += sizeof(check)) {
+            size_t len = n - offset;
+            if (len > sizeof(check)) len = sizeof(check);
+            ret = esp_partition_read(part, written + offset, check, len);
+            if (ret != ESP_OK || memcmp(check, buffer + offset, len)) {
+                ret = ESP_ERR_INVALID_RESPONSE;
+                goto cleanup;
+            }
+        }
+        written += n;
+        if (written == size || written - reported >= WWW_FLASH_ERASE_CHUNK_SIZE) {
+            www_ota_update_progress(TS_OTA_STATE_WRITING, written, size, "正在写入 WebUI...");
+            reported = written;
+        }
+        vTaskDelay(1);
+    }
 
 cleanup:
-    if (f) {
-        fclose(f);
+    if (file) fclose(file);
+    if (client) esp_http_client_cleanup(client);
+    free(buffer);
+    if (detached) {
+        const char *mount_stage;
+        esp_err_t mounted = remount_www(&mount_stage);
+        if (ret == ESP_OK && mounted != ESP_OK) {
+            ret = mounted;
+            *stage = mount_stage;
+        }
     }
-    if (buffer) {
-        free(buffer);
+    if (exclusive) ts_www_end_update();
+    if (ret == ESP_OK) {
+        www_ota_update_progress(TS_OTA_STATE_PENDING_REBOOT, written, written, "WebUI 升级完成");
+        ts_event_post(TS_EVENT_BASE_OTA, TS_EVENT_OTA_COMPLETED, NULL, 0, 0);
+    } else if (!detached && s_www_ota_abort_requested) {
+        www_ota_update_progress(TS_OTA_STATE_IDLE, written, size, "已中止");
+    } else {
+        ESP_LOGE(TAG, "WebUI update failed at %s: %s", *stage, esp_err_to_name(ret));
+        www_ota_update_progress(TS_OTA_STATE_ERROR, written, size, *stage);
     }
-
-    s_www_ota_running = false;
-    s_www_ota_abort_requested = false;
-    s_www_ota_task_handle = NULL;
     return ret;
 }
 
-/**
- * @brief SD Card WWW OTA task
- */
-static void www_ota_sdcard_task(void *arg)
+static void www_ota_task(void *arg)
 {
-    esp_err_t ret;
-    FILE *f = NULL;
-    char *buffer = NULL;
-    const size_t buffer_size = 4096;
-    
-    ESP_LOGI(TAG, "Starting WWW OTA from SD card: %s", s_www_config.url);
-    
-    // Update progress
-    www_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, 0, "正在读取文件...");
-    
-    // Find www partition
-    const esp_partition_t *www_partition = esp_partition_find_first(
-        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "www");
-    
-    if (!www_partition) {
-        ESP_LOGE(TAG, "WWW partition not found");
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "找不到 www 分区");
-        goto cleanup;
-    }
-    
-    ESP_LOGI(TAG, "WWW partition: addr=0x%lx, size=%lu", 
-             www_partition->address, www_partition->size);
-    
-    // Open file
-    f = fopen(s_www_config.url, "rb");
-    if (!f) {
-        ESP_LOGE(TAG, "Failed to open file: %s", s_www_config.url);
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "打开文件失败");
-        goto cleanup;
-    }
-    
-    // Get file size
-    fseek(f, 0, SEEK_END);
-    size_t file_size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    
-    ESP_LOGI(TAG, "File size: %zu bytes", file_size);
-    
-    if (file_size > www_partition->size) {
-        ESP_LOGE(TAG, "File too large: %zu > %lu", file_size, www_partition->size);
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "文件太大，超出分区容量");
-        goto cleanup;
-    }
-    
-    // Allocate buffer (PSRAM first)
-    buffer = OTA_MALLOC(buffer_size);
-    if (!buffer) {
-        ESP_LOGE(TAG, "Failed to allocate buffer");
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "内存不足");
-        goto cleanup;
-    }
-    
-    // Erase partition
-    ESP_LOGI(TAG, "Erasing www partition...");
-    www_ota_update_progress(TS_OTA_STATE_WRITING, 0, file_size, "正在擦除分区...");
-    
-    ret = esp_partition_erase_range(www_partition, 0, www_partition->size);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to erase partition: %s", esp_err_to_name(ret));
-        www_ota_update_progress(TS_OTA_STATE_ERROR, 0, 0, "擦除分区失败");
-        goto cleanup;
-    }
-    
-    // Read and write
-    size_t written = 0;
-    size_t write_offset = 0;
-    
-    while (written < file_size) {
-        // Check abort
-        if (s_www_ota_abort_requested) {
-            ESP_LOGI(TAG, "WWW OTA aborted");
-            www_ota_update_progress(TS_OTA_STATE_IDLE, 0, 0, "已中止");
-            goto cleanup;
-        }
-        
-        // Read from file
-        size_t read_len = fread(buffer, 1, buffer_size, f);
-        if (read_len == 0) {
-            if (feof(f)) {
-                break;
-            }
-            ESP_LOGE(TAG, "Read error");
-            www_ota_update_progress(TS_OTA_STATE_ERROR, written, file_size, "读取失败");
-            goto cleanup;
-        }
-        
-        // Write to partition
-        ret = esp_partition_write(www_partition, write_offset, buffer, read_len);
-        if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "Write error at offset %zu: %s", write_offset, esp_err_to_name(ret));
-            www_ota_update_progress(TS_OTA_STATE_ERROR, written, file_size, "写入失败");
-            goto cleanup;
-        }
-        
-        written += read_len;
-        write_offset += read_len;
-        
-        // Update progress
-        int percent = (written * 100) / file_size;
-        ESP_LOGI(TAG, "Written: %zu / %zu bytes (%d%%)", written, file_size, percent);
-        www_ota_update_progress(TS_OTA_STATE_WRITING, written, file_size, "正在写入 WebUI...");
-        
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-    
-    ESP_LOGI(TAG, "WWW OTA from SD card completed! Total: %zu bytes", written);
-    www_ota_update_progress(TS_OTA_STATE_PENDING_REBOOT, written, written, "WebUI 升级完成");
-    
-    // Post event
-    ts_event_post(TS_EVENT_BASE_OTA, TS_EVENT_OTA_COMPLETED, NULL, 0, 0);
-    
-cleanup:
-    if (f) {
-        fclose(f);
-    }
-    if (buffer) {
-        free(buffer);
-    }
-    
-    s_www_ota_running = false;
-    s_www_ota_abort_requested = false;
-    s_www_ota_task_handle = NULL;
+    const char *stage;
+    install_www(NULL, 0, &stage);
+    ts_ota_release(TS_OTA_JOB_WWW);
     vTaskDelete(NULL);
+}
+
+static esp_err_t install_file(const char *path, ts_ota_progress_cb_t cb, void *user)
+{
+    if (!path || !*path || !strncmp(path, "/www/", 5) || strlen(path) > TS_OTA_WWW_URL_MAX_LEN) return ESP_ERR_INVALID_ARG;
+    esp_err_t ret = ts_ota_www_init();
+    if (ret == ESP_OK) {
+        const char *stage;
+        s_www_ota_abort_requested = false;
+        strcpy(s_www_config.url, path);
+        s_www_config.from_sdcard = true;
+        s_www_config.progress_cb = cb;
+        s_www_config.user_data = user;
+        ret = install_www(NULL, 0, &stage);
+    }
+    return ret;
+}
+
+/* Boot recovery already owns the job and holds the card. */
+esp_err_t ts_ota_www_restore_file(const char *path)
+{
+    if (ts_ota_job() != TS_OTA_JOB_RECOVERY) return ESP_ERR_INVALID_STATE;
+    return install_file(path, NULL, NULL);
+}
+
+esp_err_t ts_ota_www_flash_file_sync(const char *path, ts_ota_progress_cb_t cb, void *user)
+{
+    if (!ts_ota_claim(TS_OTA_JOB_WWW)) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = install_file(path, cb, user);
+    ts_ota_release(TS_OTA_JOB_WWW);
+    return ret;
+}
+
+esp_err_t ts_ota_www_flash_image(const void *data, size_t size, const char **stage)
+{
+    if (!data || !stage || !size) return ESP_ERR_INVALID_ARG;
+    if (ts_ota_job() != TS_OTA_JOB_WWW_UPLOAD) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = ts_ota_www_init();
+    if (ret != ESP_OK) return ret;
+    s_www_ota_abort_requested = false;
+    s_www_config.progress_cb = NULL;
+    return install_www(data, size, stage);
 }

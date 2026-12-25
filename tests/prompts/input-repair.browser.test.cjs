@@ -631,7 +631,7 @@ async function manualFan(page) {
         const original = api.call;
         window.fanWrites = [];
         window.fanFrame = (duty = 14) => ({temperature: 45, temp_valid: true, fans: [
-            {id: 0, mode: 'manual', enabled: true, tti_capable: true, duty_valid: true, duty, requested_duty: 14}
+            {id: 0, mode: 'manual', enabled: true, tti_capable: true, tti_licensed: true, duty_valid: true, duty, requested_duty: 14}
         ]});
         api.call = async (method, params) => {
             if (method === 'fan.status') return {code: 0, data: fanFrame()};
@@ -1246,3 +1246,32 @@ test('fan flow: failed curve PWM reads the runtime nodes without retrying or swi
     assert.equal(await page.locator('.fan-curve-summary-duty b').textContent(), '84%');
     assert.deepEqual(await page.evaluate(() => callsAfterSubmit), [['fan.curve',0],['fan.config',0]]);
 }));
+
+for (const language of ['zh-CN','en-US']) test(`${language}: TTI needs an explicit choice, preserves mode on cancel and on read failure`,async()=>{
+ const {page,context,errors}=await fixture(language);
+ try {
+  await manualFan(page);
+  for (const [status,key] of [['unregistered','ttiDeviceInactiveTitle'],['registered','ttiUnlicensedTitle'],['','ttiStatusFailedTitle']]){
+   await page.evaluate(status=>{
+    const frame=fanFrame();
+    frame.fans[0].tti_licensed=false;
+    updateFanInfo(frame,false);
+    window.licenseRequest=async()=>{if(!status)throw Error('offline');return {identity:{status}}};
+   },status);
+   await page.locator('[data-mode="tti"]').first().click();
+   const dialog=page.locator('.confirm-sheet');
+   await dialog.waitFor({timeout:3000});
+   if (status==='unregistered') {
+    await page.evaluate(()=>showToast('Test notification'));
+    await page.waitForFunction(()=>document.querySelector('#toast').getBoundingClientRect().top >
+      document.querySelector('.confirm-sheet .sheet').getBoundingClientRect().bottom, null, {timeout:2500});
+    await page.evaluate(()=>clearAllToasts());
+   }
+   assert((await dialog.innerText()).includes(await page.evaluate(k=>t('fanPage.'+k),key)));
+   await page.keyboard.press('Escape');
+   assert.deepEqual(await page.evaluate(()=>[fanWrites,fanAcceptedFans.get(0).mode]),[[],'manual']);
+   assert(!page.url().includes('focus=license'));
+  }
+  assert.deepEqual(errors,[]);
+ } finally {await context.close();}
+});

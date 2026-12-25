@@ -206,7 +206,7 @@ for (const language of ['zh-CN', 'en-US']) {
             'Failed to connect to 192.0.2.8: the connection timed out. Make sure the host is on, reachable, and not blocked by a firewall.', 'timeout'],
         ['wire-ssh-handshake-failed.json', '连接 192.0.2.8 失败：无法建立 SSH 加密连接。请确认这个端口运行的是 SSH 服务。',
             'Failed to connect to 192.0.2.8: the SSH session could not be established. Make sure SSH is listening on this port.', 'handshake'],
-        ['wire-ssh-connect-failed.json', '连接 192.0.2.8 失败：无法建立 SSH 连接。可在「终端」页打开「系统日志」查看这次操作的详细记录。',
+        ['wire-ssh-connect-failed.json', '连接 192.0.2.8 失败：无法建立 SSH 连接。可在“终端”页打开“系统日志”查看详细记录。',
             'Failed to connect to 192.0.2.8: the SSH connection could not be established. Open Terminal → System logs for details.', 'connect'],
     ]) {
         test(`${language}: connection failure ${file.replace('wire-ssh-', '').replace('.json', '')}: the message says where it stopped, the details keep the device text`, async () => {

@@ -23,6 +23,7 @@
 #include "argtable3/argtable3.h"
 #include <string.h>
 #include <stdio.h>
+#include <inttypes.h>
 #include <dirent.h>
 #include <sys/stat.h>
 
@@ -52,16 +53,16 @@ static struct {
 /*                          Helper Functions                                  */
 /*===========================================================================*/
 
-static void format_size(size_t bytes, char *buf, size_t len)
+static void format_size(uint64_t bytes, char *buf, size_t len)
 {
     if (bytes >= 1024 * 1024 * 1024) {
-        snprintf(buf, len, "%.1f GB", (float)bytes / (1024 * 1024 * 1024));
+        snprintf(buf, len, "%.1f GB", (double)bytes / (1024 * 1024 * 1024));
     } else if (bytes >= 1024 * 1024) {
-        snprintf(buf, len, "%.1f MB", (float)bytes / (1024 * 1024));
+        snprintf(buf, len, "%.1f MB", (double)bytes / (1024 * 1024));
     } else if (bytes >= 1024) {
-        snprintf(buf, len, "%.1f KB", (float)bytes / 1024);
+        snprintf(buf, len, "%.1f KB", (double)bytes / 1024);
     } else {
-        snprintf(buf, len, "%zu B", bytes);
+        snprintf(buf, len, "%" PRIu64 " B", bytes);
     }
 }
 
@@ -145,13 +146,18 @@ static int do_storage_unmount(void)
     
     ts_console_printf("Unmounting SD card...\n");
     
-    esp_err_t ret = ts_storage_unmount_sd();
-    if (ret != ESP_OK) {
-        ts_console_error("Failed to unmount SD card: %s\n", esp_err_to_name(ret));
+    ts_api_result_t result = {0};
+    esp_err_t ret = ts_api_call("storage.unmount", NULL, &result);
+    if (ret != ESP_OK || result.code != TS_API_OK) {
+        ts_console_error("SD card: %s\n", ret == ESP_ERR_NOT_ALLOWED ?
+            "SD automation requires Root in the unlocked WebUI" :
+            result.message ? result.message : esp_err_to_name(ret));
+        ts_api_result_free(&result);
         return 1;
     }
     
-    ts_console_success("SD card unmounted\n");
+    ts_api_result_free(&result);
+    ts_console_success("SD card safely ejected. You can now remove it.\n");
     return 0;
 }
 
@@ -172,7 +178,7 @@ static int list_directory(const char *path, bool recursive, int depth, bool json
     struct dirent *entry;
     struct stat st;
     char fullpath[512];
-    char size_str[16];
+    char size_str[24];
     
     while ((entry = readdir(dir)) != NULL) {
         // 跳过 . 和 ..
@@ -193,7 +199,7 @@ static int list_directory(const char *path, bool recursive, int depth, bool json
             ts_console_printf("{\"name\":\"%s\",\"type\":\"%s\"",
                 entry->d_name, is_dir ? "dir" : "file");
             if (!is_dir) {
-                ts_console_printf(",\"size\":%ld", (long)st.st_size);
+                ts_console_printf(",\"size\":%" PRIu64, (uint64_t)st.st_size);
             }
             ts_console_printf("}");
             *first = false;
@@ -293,53 +299,48 @@ static int do_storage_read(const char *filepath)
 /*                          Command: storage --space                          */
 /*===========================================================================*/
 
+static void print_space(const char *mount, const ts_storage_stats_t *stats, bool json)
+{
+    uint64_t total = stats->total_bytes, used = stats->used_bytes;
+    if (json) {
+        ts_console_printf("{\"total\":%" PRIu64 ",\"used\":%" PRIu64 ",\"free\":%" PRIu64 "%s}",
+                          total, used, stats->free_bytes, stats->cached ? ",\"cached\":true" : "");
+        return;
+    }
+    char total_str[24], used_str[24], free_str[24];
+    format_size(total, total_str, sizeof(total_str));
+    format_size(used, used_str, sizeof(used_str));
+    format_size(stats->free_bytes, free_str, sizeof(free_str));
+    /* Convert before multiplying. A partially used volume can round up at UINT64_MAX. */
+    unsigned pct = total ? (unsigned)(100.0 * (double)used / (double)total) : 0;
+    if (pct == 100 && used < total) pct = 99;
+    ts_console_printf("%-10s  %12s  %12s  %12s  %7u%%%s\n", mount, total_str, used_str, free_str,
+                      pct, stats->cached ? " (cached)" : "");
+}
+
 static int do_storage_space(bool json)
 {
-    ts_storage_stats_t spiffs_stats = {0};
-    ts_storage_stats_t sd_stats = {0};
-    
-    ts_storage_spiffs_stats(&spiffs_stats);
-    ts_storage_sd_stats(&sd_stats);
-    
+    ts_storage_stats_t spiffs = {0}, sd = {0};
+    bool flash_ok = ts_storage_spiffs_stats(&spiffs) == ESP_OK;
+    esp_err_t card = ts_storage_sd_stats(&sd);
     if (json) {
-        ts_console_printf(
-            "{\"spiffs\":{\"total\":%zu,\"used\":%zu,\"free\":%zu},"
-            "\"sd\":{\"total\":%zu,\"used\":%zu,\"free\":%zu}}\n",
-            spiffs_stats.total_bytes, spiffs_stats.used_bytes, 
-            spiffs_stats.total_bytes - spiffs_stats.used_bytes,
-            sd_stats.total_bytes, sd_stats.used_bytes,
-            sd_stats.total_bytes - sd_stats.used_bytes);
+        ts_console_printf("{\"spiffs\":");
+        if (flash_ok) print_space("/spiffs", &spiffs, true);
+        else ts_console_printf("null");
+        ts_console_printf(",\"sd\":");
+        if (card == ESP_OK) print_space("/sdcard", &sd, true);
+        else ts_console_printf("null");
+        ts_console_printf("}\n");
     } else {
-        char total_str[16], used_str[16], free_str[16];
-        
         ts_console_printf("Disk Space:\n\n");
-        ts_console_printf("%-10s  %12s  %12s  %12s  %8s\n",
-            "MOUNT", "TOTAL", "USED", "FREE", "USED%");
+        ts_console_printf("%-10s  %12s  %12s  %12s  %8s\n", "MOUNT", "TOTAL", "USED", "FREE", "USED%");
         ts_console_printf("──────────────────────────────────────────────────────────\n");
-        
-        if (ts_storage_spiffs_mounted()) {
-            format_size(spiffs_stats.total_bytes, total_str, sizeof(total_str));
-            format_size(spiffs_stats.used_bytes, used_str, sizeof(used_str));
-            format_size(spiffs_stats.total_bytes - spiffs_stats.used_bytes, free_str, sizeof(free_str));
-            int pct = spiffs_stats.total_bytes > 0 ? 
-                      (spiffs_stats.used_bytes * 100 / spiffs_stats.total_bytes) : 0;
-            ts_console_printf("%-10s  %12s  %12s  %12s  %7d%%\n",
-                "/spiffs", total_str, used_str, free_str, pct);
-        }
-        
-        if (ts_storage_sd_mounted()) {
-            format_size(sd_stats.total_bytes, total_str, sizeof(total_str));
-            format_size(sd_stats.used_bytes, used_str, sizeof(used_str));
-            format_size(sd_stats.total_bytes - sd_stats.used_bytes, free_str, sizeof(free_str));
-            int pct = sd_stats.total_bytes > 0 ? 
-                      (sd_stats.used_bytes * 100 / sd_stats.total_bytes) : 0;
-            ts_console_printf("%-10s  %12s  %12s  %12s  %7d%%\n",
-                "/sdcard", total_str, used_str, free_str, pct);
-        }
-        
+        if (flash_ok) print_space("/spiffs", &spiffs, false);
+        if (card == ESP_OK) print_space("/sdcard", &sd, false);
+        else ts_console_printf("/sdcard     %s\n", card == ESP_ERR_NOT_FOUND ? "not mounted" :
+                               card == ESP_ERR_INVALID_STATE ? "busy" : "capacity unavailable");
         ts_console_printf("\n");
     }
-    
     return 0;
 }
 

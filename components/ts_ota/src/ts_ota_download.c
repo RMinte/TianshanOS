@@ -1,16 +1,9 @@
 /**
  * @file ts_ota_download.c
- * @brief TianShanOS 统一 OTA 下载模块
+ * @brief Verified browser backups and legacy recovery downloads.
  *
- * 所有 OTA 来源（HTTPS/浏览器上传/HTTP URL）统一先下载到 /sdcard/recovery/ 目录，
- * 然后通过统一的验证和写入流程完成升级。
- *
- * 优势：
- * - 代码复用：所有来源共用一套验证/写入逻辑
- * - 断点续传：下载中断后文件仍在 SD 卡
- * - 离线恢复：启动时 recovery 检查自动生效
- * - 调试方便：可以直接查看 SD 卡上的固件文件
- * - 回滚支持：可以保留多个版本固件
+ * Only complete browser backup pairs are published under /sdcard/backups.
+ * The older explicit download-to-recovery API still uses /sdcard/recovery.
  */
 
 #include <string.h>
@@ -27,10 +20,94 @@
 #include "esp_app_format.h"
 #include "esp_ota_ops.h"
 #include "ts_ota.h"
+#include "mbedtls/sha256.h"
 #include "ts_event.h"
 #include "ts_storage.h"
 #include "cJSON.h"
-#include "mbedtls/sha256.h"
+
+#define BACKUPS "/sdcard/backups"
+#define NEXT_APP BACKUPS "/.app.tmp"
+#define NEXT_WWW BACKUPS "/.www.tmp"
+#define READY BACKUPS "/READY.txt"
+
+static bool backup_matches(const char *path, const char *expected)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    uint8_t *buf = malloc(4096), digest[32];
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    bool ok = buf && mbedtls_sha256_starts(&ctx, 0) == 0;
+    size_t n;
+    while (ok && (n = fread(buf, 1, 4096, f)) != 0)
+        ok = mbedtls_sha256_update(&ctx, buf, n) == 0;
+    ok = ok && !ferror(f) && mbedtls_sha256_finish(&ctx, digest) == 0;
+    mbedtls_sha256_free(&ctx);
+    free(buf);
+    fclose(f);
+    const char hex[] = "0123456789abcdef";
+    for (unsigned i = 0; ok && i < sizeof(digest); i++)
+        ok = expected[2*i] == hex[digest[i] >> 4] && expected[2*i+1] == hex[digest[i] & 15];
+    return ok;
+}
+
+static bool remove_previous(const char *file)
+{
+    return unlink(file) == 0 || errno == ENOENT;
+}
+
+/* The pair ID is the verified firmware SHA-256. The old set remains usable
+ * until both files have been staged and read back. Publish READY last. */
+esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, const char *pair,
+                              const char *sha256)
+{
+    if (!pair || strlen(pair) != 64 || !sha256 || strlen(sha256) != 64) return ESP_ERR_INVALID_ARG;
+    if (!ts_storage_sd_pin()) return ESP_ERR_INVALID_STATE;
+    esp_err_t ret = ESP_FAIL;
+    if (mkdir(BACKUPS, 0755) && errno != EEXIST) goto done;
+    const char *path = firmware ? NEXT_APP : NEXT_WWW;
+    FILE *file = fopen(path, "wb");
+    if (!file) goto done;
+    size_t written = 0;
+    while (written < size) {
+        size_t len = size - written < 4096 ? size - written : 4096;
+        if (fwrite((const uint8_t *)data + written, 1, len, file) != len) break;
+        written += len;
+        if (written % 65536 == 0) vTaskDelay(1);
+    }
+    if (fclose(file) || written != size) goto done;
+    if (firmware) {
+        ret = ESP_OK;
+        goto done;
+    }
+    if (!backup_matches(NEXT_APP, pair) || !backup_matches(NEXT_WWW, sha256)) goto done;
+    if (!remove_previous(READY) || !remove_previous(BACKUPS "/TianShanOS.bin") ||
+        !remove_previous(BACKUPS "/www.bin") || rename(NEXT_APP, BACKUPS "/TianShanOS.bin") ||
+        rename(NEXT_WWW, BACKUPS "/www.bin")) goto done;
+    char note[640];
+    int count = snprintf(note, sizeof(note),
+        "RM-01 | 配套备份已完成 / Complete backup\r\nTianShanOS.bin  %s\r\nwww.bin  %s\r\n"
+        "关机后用电脑移走 recovery 内的旧包和 manifest.json。复制以上两个文件到 recovery，插卡通电。"
+        "恢复期间请勿断电。完成后关机查看 recovery/RESULT.txt。\r\n"
+        "Power off. On a computer, move old images and manifest.json out of recovery. "
+        "Copy both files above into recovery, insert the card and power on. Keep power connected. "
+        "After recovery, power off to read recovery/RESULT.txt.\r\n", pair, sha256);
+    if (count > 0 && count < sizeof(note)) {
+        FILE *ready = fopen(READY, "wb");
+        if (ready) {
+            bool complete = fwrite(note, 1, count, ready) == (size_t)count;
+            if (!fclose(ready) && complete) ret = ESP_OK;
+            else unlink(READY);
+        }
+    }
+done:
+    if (ret != ESP_OK) {
+        unlink(NEXT_APP);
+        unlink(NEXT_WWW);
+    }
+    ts_storage_sd_unpin();
+    return ret;
+}
 
 static const char *TAG = "ts_ota_download";
 
@@ -63,7 +140,6 @@ typedef struct {
 } download_ctx_t;
 
 static download_ctx_t s_download_ctx = {0};
-static bool s_download_running = false;
 
 /* Forward declarations */
 static void download_task(void *arg);
@@ -138,7 +214,7 @@ static esp_err_t calculate_file_sha256(const char *path, char *hash_str, size_t 
 /**
  * @brief 从 URL 下载固件到 recovery 目录
  *
- * 统一入口：HTTPS OTA 调用此函数下载固件
+ * 旧版显式恢复下载。普通 URL 升级直接使用 HTTPS OTA。
  *
  * @param url 固件下载 URL
  * @param skip_cert_verify 跳过 SSL 证书验证
@@ -155,14 +231,11 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
         return ESP_ERR_INVALID_ARG;
     }
     
-    if (s_download_running) {
-        ESP_LOGE(TAG, "Download already in progress");
-        return ESP_ERR_INVALID_STATE;
-    }
-    
+    if (!ts_ota_claim(TS_OTA_JOB_DOWNLOAD)) return ESP_ERR_INVALID_STATE;
     // 确保 recovery 目录存在
     esp_err_t ret = ensure_recovery_dir();
     if (ret != ESP_OK) {
+        ts_ota_release(TS_OTA_JOB_DOWNLOAD);
         return ret;
     }
     
@@ -171,6 +244,7 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
     
     s_download_ctx.url = OTA_MALLOC(strlen(url) + 1);
     if (!s_download_ctx.url) {
+        ts_ota_release(TS_OTA_JOB_DOWNLOAD);
         return ESP_ERR_NO_MEM;
     }
     strcpy(s_download_ctx.url, url);
@@ -194,81 +268,38 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
     if (xret != pdPASS) {
         OTA_FREE(s_download_ctx.url);
         s_download_ctx.url = NULL;
+        ts_ota_release(TS_OTA_JOB_DOWNLOAD);
         return ESP_ERR_NO_MEM;
     }
     
-    s_download_running = true;
     return ESP_OK;
 }
 
-/**
- * @brief 从浏览器上传的数据保存到 recovery 目录
- *
- * 统一入口：WebUI 上传调用此函数保存固件
- *
- * @param data 固件二进制数据
- * @param len 数据长度
- * @param is_firmware true=固件, false=www
- * @param auto_flash 保存后自动刷入
- * @return ESP_OK 成功
- */
+/* Legacy callers may stage an upload in recovery before starting an SD job. */
 esp_err_t ts_ota_save_upload(const void *data, size_t len, bool is_firmware, bool auto_flash)
 {
-    if (!data || len == 0) {
-        return ESP_ERR_INVALID_ARG;
-    }
-    
-    // 确保 recovery 目录存在
+    if (!data || !len) return ESP_ERR_INVALID_ARG;
+    if (!ts_ota_claim(TS_OTA_JOB_DOWNLOAD))
+        return ESP_ERR_INVALID_STATE;
+
+    const char *path = is_firmware ? RECOVERY_FIRMWARE : RECOVERY_WWW;
     esp_err_t ret = ensure_recovery_dir();
-    if (ret != ESP_OK) {
-        return ret;
+    if (ret == ESP_OK) {
+        ts_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, len, "正在保存上传文件...");
+        ret = ts_storage_write_file(path, data, len);
+        if (ret != ESP_OK) ts_ota_set_error(TS_OTA_ERR_WRITE_FAILED, "保存文件失败");
     }
-    
-    const char *dest_path = is_firmware ? RECOVERY_FIRMWARE : RECOVERY_WWW;
-    
-    // 更新状态
-    ts_ota_update_progress(TS_OTA_STATE_DOWNLOADING, 0, len, "正在保存上传文件...");
-    
-    // 写入文件
-    ret = ts_storage_write_file(dest_path, data, len);
-    if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Failed to write %s: %s", dest_path, esp_err_to_name(ret));
-        ts_ota_set_error(TS_OTA_ERR_WRITE_FAILED, "保存文件失败");
-        return ret;
-    }
-    
-    ESP_LOGI(TAG, "Saved upload to %s (%zu bytes)", dest_path, len);
-    ts_ota_update_progress(TS_OTA_STATE_DOWNLOADING, len, len, "文件保存完成");
-    
-    // 验证固件
-    if (is_firmware) {
+    if (ret == ESP_OK && is_firmware) {
         char version[64] = {0};
-        ret = verify_firmware_file(dest_path, version, sizeof(version));
-        if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "Firmware verification failed");
-            unlink(dest_path);
-            return ret;
-        }
-        
-        if (auto_flash) {
-            // Keep legacy auto-flash behavior armed for boot-time recovery.
-            ret = create_manifest_file(version, NULL, true, true);
-            if (ret != ESP_OK) {
-                ESP_LOGW(TAG, "Failed to create manifest (non-fatal)");
-            }
-        }
+        ret = verify_firmware_file(path, version, sizeof(version));
+        if (ret != ESP_OK) unlink(path);
+        else if (auto_flash && create_manifest_file(version, NULL, true, true) != ESP_OK)
+            ESP_LOGW(TAG, "Could not save recovery manifest");
     }
-    
-    // 自动刷入
-    if (auto_flash) {
-        if (is_firmware) {
-            return ts_ota_flash_from_recovery(true);
-        } else {
-            return ts_ota_www_start_sdcard(dest_path, NULL, NULL);
-        }
-    }
-    
-    return ESP_OK;
+    if (ret == ESP_OK) ts_ota_update_progress(TS_OTA_STATE_IDLE, len, len, "文件保存完成");
+    ts_ota_release(TS_OTA_JOB_DOWNLOAD);
+    if (ret != ESP_OK || !auto_flash) return ret;
+    return is_firmware ? ts_ota_flash_from_recovery(true) : ts_ota_www_from_recovery();
 }
 
 esp_err_t ts_ota_write_recovery_manifest_from_files(bool include_www, bool force, bool armed)
@@ -399,7 +430,7 @@ esp_err_t ts_ota_clean_recovery(void)
  */
 void ts_ota_download_abort(void)
 {
-    if (s_download_running) {
+    if (ts_ota_download_is_running()) {
         s_download_ctx.abort_requested = true;
         ESP_LOGI(TAG, "Download abort requested");
     }
@@ -410,7 +441,7 @@ void ts_ota_download_abort(void)
  */
 bool ts_ota_download_is_running(void)
 {
-    return s_download_running;
+    return ts_ota_job() == TS_OTA_JOB_DOWNLOAD;
 }
 
 /*===========================================================================*/
@@ -464,25 +495,14 @@ static void download_task(void *arg)
     
     ts_ota_update_progress(TS_OTA_STATE_IDLE, file_size, file_size, "下载完成");
     
-    // 自动刷入
-    if (auto_flash && s_download_ctx.is_firmware) {
-        ESP_LOGI(TAG, "Auto-flashing firmware...");
-        ret = ts_ota_flash_from_recovery(true);
-        if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "Auto-flash failed: %s", esp_err_to_name(ret));
-        }
-        // 如果自动刷入成功，会重启，不会执行到这里
-    }
-    
 cleanup:
-    // 清理
-    if (s_download_ctx.url) {
-        OTA_FREE(s_download_ctx.url);
-        s_download_ctx.url = NULL;
-    }
-    
-    s_download_running = false;
+    OTA_FREE(s_download_ctx.url);
+    s_download_ctx.url = NULL;
     s_download_ctx.task_handle = NULL;
+    ts_ota_release(TS_OTA_JOB_DOWNLOAD);
+    /* The next worker claims SD OTA normally. Keep the card in use across handoff. */
+    if (auto_flash && ret == ESP_OK && ts_ota_flash_from_recovery(true) != ESP_OK)
+        ESP_LOGE(TAG, "Auto-flash could not start");
     vTaskDelete(NULL);
 }
 

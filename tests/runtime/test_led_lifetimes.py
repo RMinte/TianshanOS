@@ -28,6 +28,8 @@ rtos = RTOS.replace('static _Thread_local TaskHandle_t current_task;',
 rtos = rtos.replace('while(!s->value){', 'while(!s->value){if(s==watched_mutex||s==watched_device)++mutex_waits;')
 code = rtos + r'''
 #include <ctype.h>
+#include <fcntl.h>
+#include "ts_vfs_role.h"
 #include <strings.h>
 #include <math.h>
 #include <sys/stat.h>
@@ -35,6 +37,7 @@ code = rtos + r'''
 #include "ts_led_private.h"
 #include "ts_led_image.h"
 #include "ts_led_font.h"
+
 #include "ts_led_text.h"
 #include "ts_api.h"
 #define TS_LOGV(...) ((void)0)
@@ -142,8 +145,6 @@ static ts_led_image_t playing_image(ts_led_layer_t layer) {
     assert(ctx->owns_image);
     return ctx->image;
 }
-static ts_font_t *s_current_font,*s_api_current_font;
-static char s_current_font_name[32],s_api_font_name[32];
 static int ts_console_error(const char *format,...) {(void)format;return 0;}
 static int ts_console_printf(const char *format,...) {(void)format;return 0;}
 static int ts_console_success(const char *format,...) {(void)format;return 0;}
@@ -193,11 +194,14 @@ static void font_failure(bool cli) {
     assert(xSemaphoreTake(glyph_entered,portMAX_DELAY));
     // Reader is paused inside glyph fetch. The renderer must still own its frame independently.
     assert(xSemaphoreTakeRecursive(s_led.devices[0].mutex,100));ts_led_unlock(&s_led.devices[0]);
-    ts_font_t *font=cli?s_current_font:s_api_current_font;int resource=watch(font);watched_mutex=s_led.mutex;watched_device=s_led.devices[0].mutex;int before=mutex_waits;
+    ts_font_t *font=s_overlays[0].font;int resource=watch(font);watched_mutex=s_led.mutex;watched_device=s_led.devices[0].mutex;int before=mutex_waits;
     operation_done=operation_started=false;pthread_t request;assert(!pthread_create(&request,NULL,font_request,cli?(void *)1:NULL));
     WAIT_UNTIL(mutex_waits>before||operation_done);if(operation_done)fprintf(stderr,"Font ownership failure: %d frees while glyph reader is paused\n",(int)watched[resource].frees);assert(!operation_done&&watched[resource].frees==0);
-    xSemaphoreGive(glyph_release);assert(!pthread_join(request,NULL));watched_device=NULL;assert(operation_result==(cli?1:ESP_ERR_NOT_FOUND)&&watched[resource].frees==1);
-    assert(!ts_led_text_overlay_is_active("matrix"));int frames=lit_frames;assert((cli?cli_text("B"):api_text("B"))==ESP_OK);WAIT_UNTIL(lit_frames>frames);
+    xSemaphoreGive(glyph_release);assert(!pthread_join(request,NULL));watched_device=NULL;assert(operation_result==(cli?1:ESP_ERR_NOT_FOUND));
+    /* An unsuccessful replacement preserves the active overlay and its reader. */
+    assert(watched[resource].frees==0 && ts_led_text_overlay_is_active("matrix"));
+    assert(ts_led_text_overlay_stop("matrix")==ESP_OK && watched[resource].frees==1);
+    assert(!ts_led_text_overlay_is_active("matrix"));assert((cli?cli_text("B"):api_text("B"))==ESP_OK);int frames=lit_frames;WAIT_UNTIL(lit_frames>frames);
 }
 static void *image_request(void *replace) {operation_started=true;operation_result=replace?do_led_image("matrix","/sdcard/images/movie.gif",NULL):do_led_clear("matrix");operation_done=true;return NULL;}
 static void image_handoff(bool replace,ts_led_layer_t layer) {
@@ -210,7 +214,7 @@ static void image_handoff(bool replace,ts_led_layer_t layer) {
     assert(ts_led_image_is_playing(layer)==replace);
 }
 int main(void) {
-    mkdir("fonts",0700);mkdir("images",0700);make_font("/sdcard/fonts/A.fnt",0xf7);make_font("/sdcard/fonts/B.fnt",0xab);make_font("/sdcard/fonts/C.fnt",0xf7);make_font("/sdcard/fonts/cjk.fnt",0xf7);
+    mkdir("fonts",0700);mkdir("images",0700);make_font("/sdcard/fonts/A.fnt",0xf7);make_font("/sdcard/fonts/B.fnt",0xab);make_font("/sdcard/fonts/C.fnt",0xf7);make_font("/sdcard/fonts/pixel9x9.fnt",0xf7);
     FILE *file=fopen("/sdcard/images/movie.gif","wb");assert(file);fwrite(gif_fixture,sizeof(gif_fixture),1,file);fclose(file);
     /* Structurally complete first frame, but LZW ends after one of four pixels. */
     uint8_t damaged[sizeof(gif_fixture)];memcpy(damaged,gif_fixture,sizeof(damaged));
@@ -220,10 +224,10 @@ int main(void) {
     assert(ts_led_init()==ESP_OK);ts_led_device_t devices[3];const char *names[]={"led_matrix","led_touch","led_board"};
     for(int i=0;i<3;i++){ts_led_config_t config=TS_LED_DEFAULT_CONFIG();config.name=names[i];config.led_count=64;config.width=config.height=8;config.layout=TS_LED_LAYOUT_MATRIX;assert(ts_led_device_create(&config,&devices[i])==ESP_OK);}
     ts_led_layer_t matrix=ts_led_layer_get(devices[0],0),touch=ts_led_layer_get(devices[1],0),board=ts_led_layer_get(devices[2],0);
-    assert(api_text("default")==ESP_OK&&!strcmp(s_api_font_name,"cjk"));
+    assert(api_text("default")==ESP_OK&&!strcmp(s_overlays[0].font->path,"/sdcard/fonts/pixel9x9.fnt"));
     font_failure(false);font_failure(true);
-    /* A cached API font is not necessarily the font actually displayed by CLI. */
-    assert(cli_text("C")==0);ts_font_t *cli_font=s_current_font;assert(api_text("missing")==ESP_ERR_NOT_FOUND);
+    /* API and CLI share the overlay. Same-path updates reuse the active cache. */
+    assert(cli_text("C")==0);ts_font_t *cli_font=s_overlays[0].font;assert(api_text("C")==ESP_OK);assert(api_text("missing")==ESP_ERR_NOT_FOUND);
     assert(ts_led_text_overlay_is_active("matrix"));xSemaphoreTake(s_led.mutex,portMAX_DELAY);assert(s_overlays[0].font==cli_font);xSemaphoreGive(s_led.mutex);
     assert(ts_led_text_overlay_update("matrix","中A")==ESP_OK);assert(ts_led_text_overlay_set_position("matrix",2,3)==ESP_OK);
     /* Existing alignment, manual coordinates, and scroll still use the real renderer. */
@@ -281,16 +285,16 @@ int main(void) {
     assert(api_image()==ESP_OK&&watched[api_resource].frees==1&&ts_led_image_is_playing(matrix));
     int last_image=watch(playing_image(matrix));assert(ts_led_image_animate_stop(matrix)==ESP_OK&&watched[last_image].frees==1);
     assert(ts_led_text_overlay_is_active("matrix"));assert(ts_led_text_overlay_stop("matrix")==ESP_OK);
-    if(s_api_current_font){ts_font_unload(s_api_current_font);s_api_current_font=NULL;}if(s_current_font){ts_font_unload(s_current_font);s_current_font=NULL;}
+    assert(ts_led_text_overlay_stop("matrix")==ESP_OK);
     s_led.render_running=false;join_tasks();assert(caps_created>0&&caps_created==caps_deleted);
     for(int i=0;i<3;i++){ts_led_device_impl_t *dev=(ts_led_device_impl_t *)devices[i];while(dev->layer_count)assert(ts_led_layer_destroy(dev->layers[dev->layer_count-1])==ESP_OK);assert(ts_led_device_destroy(dev)==ESP_OK);}
     vSemaphoreDelete(s_led.mutex);s_led.initialized=false;
     vSemaphoreDelete(glyph_entered);vSemaphoreDelete(glyph_release);vSemaphoreDelete(frame_entered);vSemaphoreDelete(frame_release);
-    puts("PASS actual font/API/CLI/overlay/GIF/animation/render: readers join, failed font safely stops, owner matching, cross-device clear, per-layer GIF, caller-owned color, single release and Caps exit");
+    puts("PASS actual font/API/CLI/overlay/GIF/animation/render: readers join, failed replacement keeps current font, stop releases SD, owner matching, cross-device clear, per-layer GIF, caller-owned color, single release and Caps exit");
 }
 '''
 headers = {path.name: path.read_text() for path in Path('components/ts_led/include').glob('*.h')}
 headers['ts_led_private.h'] = (LED / 'ts_led_private.h').read_text()
 headers.update({'led_strip.h': '#pragma once\ntypedef void *led_strip_handle_t;\n',
                 'freertos/FreeRTOS.h': '#pragma once\n', 'freertos/semphr.h': '#pragma once\n'})
-run_native(code, [IDF / 'components/json/cJSON/cJSON.c'], headers)
+run_native(code, [IDF / 'components/json/cJSON/cJSON.c'], headers, ['components/ts_core/include'])

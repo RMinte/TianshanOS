@@ -1161,10 +1161,6 @@ static int do_led_image(const char *device_name, const char *file_path, const ch
 /*                        Command: led --draw-text                            */
 /*===========================================================================*/
 
-/* 当前加载的字体（避免重复加载） */
-static ts_font_t *s_current_font = NULL;
-static char s_current_font_name[32] = {0};
-
 /**
  * @brief 解析对齐方式字符串
  */
@@ -1476,7 +1472,7 @@ static int do_led_draw_text(const char *device_name, const char *text,
     parse_escape_sequences(display_text, parsed_text, sizeof(parsed_text));
     
     if (!font_name) {
-        font_name = "cjk";  // 默认字体（支持中文）
+        font_name = TS_FONT_DEFAULT_NAME;  // 默认字体（支持中文）
     }
     
     // 只支持 matrix 设备
@@ -1506,30 +1502,6 @@ static int do_led_draw_text(const char *device_name, const char *text,
         return 1;
     }
     
-    // 检查是否需要切换字体
-    if (s_current_font && strcmp(s_current_font_name, font_name) != 0) {
-        ts_font_unload(s_current_font);
-        s_current_font = NULL;
-        s_current_font_name[0] = '\0';
-    }
-    
-    // 加载字体
-    if (!s_current_font) {
-        ts_font_config_t font_cfg = TS_FONT_DEFAULT_CONFIG();
-        
-        s_current_font = ts_font_load(font_path, &font_cfg);
-        if (!s_current_font) {
-            ts_console_error("Failed to load font: %s\n", font_path);
-            ts_console_printf("Hint: Place font file at /sdcard/fonts/%s.fnt\n", font_name);
-            return 1;
-        }
-        
-        strncpy(s_current_font_name, font_name, sizeof(s_current_font_name) - 1);
-        TS_LOGI(TAG, "Font loaded (%ux%u, %lu glyphs)",
-                s_current_font->header.width,
-                s_current_font->header.height, (unsigned long)s_current_font->header.glyph_count);
-    }
-    
     // 解析颜色
     ts_led_rgb_t fg_color = TS_LED_WHITE;
     if (color_str) {
@@ -1555,7 +1527,7 @@ static int do_led_draw_text(const char *device_name, const char *text,
     // 统一使用覆盖层模式（Layer 1），便于 --stop-text 管理
     ts_text_overlay_config_t overlay_cfg = TS_TEXT_OVERLAY_DEFAULT_CONFIG();
     overlay_cfg.text = parsed_text;
-    overlay_cfg.font = s_current_font;
+    overlay_cfg.font_path = font_path;
     overlay_cfg.color = fg_color;
     overlay_cfg.x = (int16_t)start_x;
     overlay_cfg.y = (int16_t)start_y;
@@ -1567,6 +1539,7 @@ static int do_led_draw_text(const char *device_name, const char *text,
     
     esp_err_t ret = ts_led_text_overlay_start(device_name, &overlay_cfg);
     if (ret != ESP_OK) {
+        if (ret == ESP_ERR_NOT_FOUND) ts_console_printf("Check the device and font file: %s\n", font_path);
         ts_console_error("Failed to start text overlay: %s\n", esp_err_to_name(ret));
         return 1;
     }
@@ -1574,9 +1547,10 @@ static int do_led_draw_text(const char *device_name, const char *text,
     ts_led_device_set_enabled(ts_led_device_get(resolve_device_name(device_name)), true);
 
     ts_console_success("Text displayed on '%s' (Layer 1)\n", device_name);
-    ts_console_printf("  Font: %s (%ux%u)\n", font_name, 
-                      s_current_font->header.width,
-                      s_current_font->header.height);
+    uint8_t width, height;
+    uint32_t hits = 0, misses = 0;
+    if (ts_led_text_overlay_font_info(device_name, &width, &height, &hits, &misses))
+        ts_console_printf("  Font: %s (%ux%u)\n", font_name, width, height);
     ts_console_printf("  Text: %s\n", parsed_text);
     if (start_x != 0 || start_y != 0) {
         ts_console_printf("  Position: (%d, %d)\n", start_x, start_y);
@@ -1593,8 +1567,6 @@ static int do_led_draw_text(const char *device_name, const char *text,
     ts_console_printf("Use 'led --stop-text' to clear text\n");
     
     // 显示缓存统计
-    uint32_t hits, misses;
-    ts_font_get_stats(s_current_font, &hits, &misses);
     if (hits + misses > 0) {
         ts_console_printf("  Cache: %lu hits, %lu misses (%.1f%% hit rate)\n",
                           (unsigned long)hits, (unsigned long)misses,
@@ -2204,7 +2176,7 @@ esp_err_t ts_cmd_led_register(void)
     s_led_args.stop_text    = arg_lit0(NULL, "stop-text", "Stop text overlay");
     s_led_args.text         = arg_str0(NULL, "text", "<string>", "Text content");
     s_led_args.text_file    = arg_str0(NULL, "text-file", "<path>", "Read text from file (UTF-8)");
-    s_led_args.font         = arg_str0(NULL, "font", "<name>", "Font name (default: cjk)");
+    s_led_args.font         = arg_str0(NULL, "font", "<name>", "Font name (default: pixel9x9)");
     s_led_args.align        = arg_str0(NULL, "align", "<mode>", "Text align: left, center, right");
     s_led_args.scroll       = arg_str0(NULL, "scroll", "<dir>", "Scroll: left, right, up, down, none");
     s_led_args.text_x       = arg_int0(NULL, "x", "<pos>", "Text X position (default: 0)");

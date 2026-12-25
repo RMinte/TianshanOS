@@ -7,11 +7,13 @@
  */
 
 #include "ts_api.h"
+#include "ts_api_sd.h"
 #include "ts_storage.h"
 #include "ts_security.h"
 #include "ts_log.h"
 #include <string.h>
 #include <dirent.h>
+#include <errno.h>
 #include <sys/stat.h>
 #include "esp_heap_caps.h"
 
@@ -21,9 +23,13 @@
 /*                          API Handlers                                      */
 /*===========================================================================*/
 
-/**
- * @brief storage.status - Get storage status
- */
+static esp_err_t storage_access_error(ts_api_result_t *result, const char *path)
+{
+    bool www = !strncmp(path, "/www/", 5) || !strcmp(path, "/www");
+    ts_api_result_error(result, TS_API_ERR_BUSY, www ? "webui_updating" : "storage_busy");
+    return ESP_ERR_INVALID_STATE;
+}
+
 static esp_err_t api_storage_status(const cJSON *params, ts_api_result_t *result)
 {
     cJSON *data = cJSON_CreateObject();
@@ -60,6 +66,7 @@ static esp_err_t api_storage_mount(const cJSON *params, ts_api_result_t *result)
     }
     
     esp_err_t ret = ts_storage_mount_sd(NULL);
+    if (ret == ESP_ERR_INVALID_STATE) return storage_access_error(result, "/sdcard");
     if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_HARDWARE, "Failed to mount SD card");
         return ret;
@@ -78,22 +85,8 @@ static esp_err_t api_storage_mount(const cJSON *params, ts_api_result_t *result)
  */
 static esp_err_t api_storage_unmount(const cJSON *params, ts_api_result_t *result)
 {
-    if (!ts_storage_sd_mounted()) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "SD card not mounted");
-        return ESP_ERR_INVALID_STATE;
-    }
-    
-    esp_err_t ret = ts_storage_unmount_sd();
-    if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "Failed to unmount SD card");
-        return ret;
-    }
-    
-    cJSON *data = cJSON_CreateObject();
-    cJSON_AddStringToObject(data, "status", "unmounted");
-    
-    ts_api_result_ok(result, data);
-    return ESP_OK;
+    /* Local console has no authenticated Root session. */
+    return ts_api_sd_eject(params, 0, result);
 }
 
 /**
@@ -120,11 +113,7 @@ static esp_err_t api_storage_list(const cJSON *params, ts_api_result_t *result)
     
     DIR *dir = opendir(path);
     if (!dir) {
-        // 检查是否是 SD 卡未挂载
-        if (strncmp(path, "/sdcard", 7) == 0 && !ts_storage_sd_mounted()) {
-            ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "SD card not mounted");
-            return ESP_ERR_NOT_FOUND;
-        }
+        if (errno == EBUSY) return storage_access_error(result, path);
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Directory not found");
         return ESP_ERR_NOT_FOUND;
     }
@@ -169,13 +158,12 @@ static esp_err_t api_storage_list(const cJSON *params, ts_api_result_t *result)
     return ESP_OK;
 }
 
-/**
- * @brief storage.delete - Delete file or directory
- * @param params { "path": "/sdcard/file.txt" }
- */
-static esp_err_t storage_mutation_failure(ts_api_result_t *result, esp_err_t ret, const char *message)
+static esp_err_t storage_mutation_failure(ts_api_result_t *result, const char *path, esp_err_t ret, const char *message)
 {
-    if (ret == ESP_ERR_NOT_ALLOWED) {
+    if (ret == ESP_ERR_INVALID_STATE) return storage_access_error(result, path);
+    if (ret == ESP_ERR_NOT_FOUND) {
+        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "File not found");
+    } else if (ret == ESP_ERR_NOT_ALLOWED) {
         ts_api_result_error(result, TS_API_ERR_NO_PERMISSION, "automation_configuration_managed");
     } else if (ret == ESP_ERR_INVALID_ARG) {
         ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "storage_path_invalid");
@@ -207,22 +195,11 @@ static esp_err_t api_storage_delete(const cJSON *params, ts_api_result_t *result
     }
     
     esp_err_t ret = ts_storage_check_external_write_path(path, true);
-    if (ret != ESP_OK) return storage_mutation_failure(result, ret, "Failed to delete");
-    if (!ts_storage_exists(path)) {
-        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "File not found");
-        return ESP_ERR_NOT_FOUND;
-    }
-    
-    if (ts_storage_is_dir(path)) {
-        ret = ts_storage_rmdir_r(path);
-    } else {
-        ret = ts_storage_delete(path);
-    }
-    
-    if (ret != ESP_OK) {
-        return storage_mutation_failure(result, ret, "Failed to delete");
-    }
-    
+    ts_file_info_t info;
+    if (ret == ESP_OK) ret = ts_storage_stat(path, &info);
+    if (ret == ESP_OK) ret = info.is_directory ? ts_storage_rmdir_r(path) : ts_storage_delete(path);
+    if (ret != ESP_OK) return storage_mutation_failure(result, path, ret, "Failed to delete");
+
     cJSON *data = cJSON_CreateObject();
     cJSON_AddStringToObject(data, "deleted", path);
     
@@ -250,12 +227,9 @@ static esp_err_t api_storage_mkdir(const cJSON *params, ts_api_result_t *result)
     const char *path = path_param->valuestring;
     
     esp_err_t ret = ts_storage_check_external_write_path(path, false);
-    if (ret != ESP_OK) return storage_mutation_failure(result, ret, "Failed to create directory");
-    ret = ts_storage_mkdir_p(path);
-    if (ret != ESP_OK) {
-        return storage_mutation_failure(result, ret, "Failed to create directory");
-    }
-    
+    if (ret == ESP_OK) ret = ts_storage_mkdir_p(path);
+    if (ret != ESP_OK) return storage_mutation_failure(result, path, ret, "Failed to create directory");
+
     cJSON *data = cJSON_CreateObject();
     cJSON_AddStringToObject(data, "created", path);
     
@@ -287,17 +261,11 @@ static esp_err_t api_storage_rename(const cJSON *params, ts_api_result_t *result
     
     esp_err_t ret = ts_storage_check_external_write_path(from, true);
     if (ret == ESP_OK) ret = ts_storage_check_external_write_path(to, true);
-    if (ret != ESP_OK) return storage_mutation_failure(result, ret, "Failed to rename");
-    if (!ts_storage_exists(from)) {
-        ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "Source file not found");
-        return ESP_ERR_NOT_FOUND;
-    }
-    
-    ret = ts_storage_rename(from, to);
-    if (ret != ESP_OK) {
-        return storage_mutation_failure(result, ret, "Failed to rename");
-    }
-    
+    ts_file_info_t info;
+    if (ret == ESP_OK) ret = ts_storage_stat(from, &info);
+    if (ret == ESP_OK) ret = ts_storage_rename(from, to);
+    if (ret != ESP_OK) return storage_mutation_failure(result, from, ret, "Failed to rename");
+
     cJSON *data = cJSON_CreateObject();
     cJSON_AddStringToObject(data, "from", from);
     cJSON_AddStringToObject(data, "to", to);
@@ -327,6 +295,7 @@ static esp_err_t api_storage_info(const cJSON *params, ts_api_result_t *result)
     
     ts_file_info_t info;
     esp_err_t ret = ts_storage_stat(path, &info);
+    if (ret == ESP_ERR_INVALID_STATE) return storage_access_error(result, path);
     if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "File not found");
         return ret;
@@ -362,26 +331,18 @@ static esp_err_t api_storage_read(const cJSON *params, ts_api_result_t *result)
     
     const char *path = path_param->valuestring;
     
-    // 检查文件是否存在
-    if (!ts_storage_exists(path)) {
+    ts_file_info_t info;
+    esp_err_t ret = ts_storage_stat(path, &info);
+    if (ret == ESP_ERR_INVALID_STATE) return storage_access_error(result, path);
+    if (ret != ESP_OK) {
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "File not found");
-        return ESP_ERR_NOT_FOUND;
+        return ret;
     }
-    
-    // 检查是否是目录
-    if (ts_storage_is_dir(path)) {
+    if (info.is_directory) {
         ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Cannot read directory");
         return ESP_ERR_INVALID_ARG;
     }
-    
-    // 获取文件大小
-    ts_file_info_t info;
-    esp_err_t ret = ts_storage_stat(path, &info);
-    if (ret != ESP_OK) {
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "Failed to stat file");
-        return ret;
-    }
-    
+
     // 限制文件大小（最大 8KB）
     const size_t max_size = 8192;
     if (info.size > max_size) {
@@ -432,62 +393,23 @@ static esp_err_t api_storage_read(const cJSON *params, ts_api_result_t *result)
     return ESP_OK;
 }
 
-/* Only external calls carry an authenticated C session; internal reads keep
- * their original handler and do not inherit untrusted JSON identity fields. */
-static esp_err_t storage_read_for_session(const cJSON *params, uint32_t session_id,
-                                         ts_api_handler_t handler, bool default_sd,
-                                         ts_api_result_t *result)
-{
-    const cJSON *item = cJSON_GetObjectItem(params, "path");
-    const char *path = cJSON_IsString(item) ? item->valuestring : default_sd ? "/sdcard" : NULL;
-    if (!path) return handler(params, result);
-#ifdef CONFIG_TS_WEBUI_AUTH_REQUIRED
-    ts_session_t session;
-    if (ts_security_validate_session(session_id, &session) != ESP_OK || session.level < TS_PERM_READ) {
-        ts_api_result_error(result, TS_API_ERR_AUTH, "Unauthorized");
-        return ESP_ERR_NOT_ALLOWED;
-    }
-#else
-    (void)session_id;
-#endif
-    bool needs_admin;
-    esp_err_t ret = ts_storage_external_read_requires_admin(path, &needs_admin);
-    if (ret != ESP_OK) {
-        ts_api_result_error(result, ret == ESP_ERR_INVALID_ARG ? TS_API_ERR_INVALID_ARG : TS_API_ERR_INTERNAL,
-            ret == ESP_ERR_INVALID_ARG ? "storage_path_invalid" : "storage_read_failed");
-        return ret;
-    }
-#ifdef CONFIG_TS_WEBUI_AUTH_REQUIRED
-    if (ts_security_validate_session(session_id, &session) != ESP_OK || session.level < TS_PERM_READ) {
-        ts_api_result_error(result, TS_API_ERR_AUTH, "Unauthorized");
-        return ESP_ERR_NOT_ALLOWED;
-    }
-    if (needs_admin && session.level < TS_PERM_ADMIN) {
-        ts_api_result_error(result, TS_API_ERR_NO_PERMISSION, "Administrator permission required");
-        return ESP_ERR_NOT_ALLOWED;
-    }
-#endif
-    return handler(params, result);
-}
-
-static esp_err_t storage_list_for_session(const cJSON *params, uint32_t session, ts_api_result_t *result)
-{
-    return storage_read_for_session(params, session, api_storage_list, true, result);
-}
-static esp_err_t storage_info_for_session(const cJSON *params, uint32_t session, ts_api_result_t *result)
-{
-    return storage_read_for_session(params, session, api_storage_info, false, result);
-}
-static esp_err_t storage_file_for_session(const cJSON *params, uint32_t session, ts_api_result_t *result)
-{
-    return storage_read_for_session(params, session, api_storage_read, false, result);
-}
-
 /*===========================================================================*/
 /*                          Registration                                      */
 /*===========================================================================*/
 
 static const ts_api_endpoint_t s_storage_endpoints[] = {
+    {
+        .name = "storage.sd.inspect", .description = "Inspect SD card and preparation status",
+        .external_access = TS_API_ACCESS_ADMIN, .allowed_methods = TS_API_METHOD_READ,
+        .category = TS_API_CAT_STORAGE, .requires_auth = true,
+        .handler = ts_api_sd_no_session, .session_handler = ts_api_sd_inspect
+    },
+    {
+        .name = "storage.sd.prepare", .description = "Add missing system directories or initialise SD card",
+        .external_access = TS_API_ACCESS_ADMIN, .allowed_methods = TS_API_METHOD_POST,
+        .category = TS_API_CAT_STORAGE, .requires_auth = true,
+        .handler = ts_api_sd_no_session, .session_handler = ts_api_sd_prepare
+    },
     {
         .name = "storage.status",
         .external_access = TS_API_ACCESS_PUBLIC,
@@ -513,16 +435,16 @@ static const ts_api_endpoint_t s_storage_endpoints[] = {
         .description = "Unmount SD card",
         .category = TS_API_CAT_STORAGE,
         .handler = api_storage_unmount,
+        .session_handler = ts_api_sd_eject,
         .requires_auth = true
     },
     {
         .name = "storage.list",
-        .external_access = TS_API_ACCESS_READ,
+        .external_access = TS_API_ACCESS_ADMIN,
         .allowed_methods = TS_API_METHOD_READ,
         .description = "List directory contents",
         .category = TS_API_CAT_STORAGE,
         .handler = api_storage_list,
-        .session_handler = storage_list_for_session,
         .requires_auth = true
     },
     {
@@ -554,22 +476,20 @@ static const ts_api_endpoint_t s_storage_endpoints[] = {
     },
     {
         .name = "storage.info",
-        .external_access = TS_API_ACCESS_READ,
+        .external_access = TS_API_ACCESS_ADMIN,
         .allowed_methods = TS_API_METHOD_READ,
         .description = "Get file info",
         .category = TS_API_CAT_STORAGE,
         .handler = api_storage_info,
-        .session_handler = storage_info_for_session,
         .requires_auth = true
     },
     {
         .name = "storage.read",
-        .external_access = TS_API_ACCESS_READ,
+        .external_access = TS_API_ACCESS_ADMIN,
         .allowed_methods = TS_API_METHOD_READ,
         .description = "Read file content",
         .category = TS_API_CAT_STORAGE,
         .handler = api_storage_read,
-        .session_handler = storage_file_for_session,
         .requires_auth = true
     }
 };
