@@ -254,11 +254,12 @@ class TianshanAPI {
     /**
      * 通用 API 请求方法
      */
-    async request(endpoint, method = 'GET', data = null, timeout = 30000) {
+    async request(endpoint, method = 'GET', data = null, timeout = 30000, dispatch = {}) {
         const headers = {
             'Content-Type': 'application/json'
         };
 
+        if (dispatch.background) headers['X-TS-Dispatch'] = 'background';
         const requestToken = this.token;
         if (requestToken) {
             headers['Authorization'] = `Bearer ${requestToken}`;
@@ -266,7 +267,10 @@ class TianshanAPI {
 
         // 创建超时控制器
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), timeout);
+        const cancel = () => controller.abort();
+        if (dispatch.signal?.aborted) cancel();
+        else dispatch.signal?.addEventListener('abort', cancel, {once:true});
+        const timeoutId = setTimeout(cancel, timeout);
 
         const options = {
             method,
@@ -332,6 +336,7 @@ class TianshanAPI {
             throw new ApiOperationError({message: error.message}, endpoint, {kind, uncertain: method !== 'GET', httpStatus});
         } finally {
             clearTimeout(timeoutId);
+            dispatch.signal?.removeEventListener('abort', cancel);
         }
     }
 
@@ -339,7 +344,7 @@ class TianshanAPI {
      * 调用 Core API（将端点名转为 URL 路径）
      * 例如: call('system.info') -> GET /api/v1/system/info
      */
-    async call(apiName, params = null, method = null) {
+    async call(apiName, params = null, method = null, dispatch = {}) {
         let endpoint = '/' + apiName.replace(/\./g, '/');
 
         // Read and write APIs accept POST. Keep explicit GET available.
@@ -360,7 +365,7 @@ class TianshanAPI {
             params = null;  // GET 请求不发送 body
         }
 
-        return this.request(endpoint, method, params);
+        return this.request(endpoint, method, params, 30000, dispatch);
     }
 
     // =====================================================================

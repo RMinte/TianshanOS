@@ -77,6 +77,8 @@ static esp_err_t ts_http_server_register_route(const ts_http_route_t *r){assert(
 '''
 for name in ('login_handler','logout_handler','options_handler','file_upload_handler','ota_firmware_upload_handler','ota_www_upload_handler','ts_web_vault_handler','ts_web_lock_handler','ts_web_tls_status','ts_web_tls_configure','restart_listener'):
  code+='static esp_err_t '+name+'(ts_http_request_t *r,void *u){(void)u;calls++;assert(r->body_len==r->req->content_len);if(body_wire&&r->body_len)assert(!memcmp(r->body,body_wire,r->body_len));status=200;return ESP_OK;}\n'
+# This fixture exercises the synchronous path without an opt-in header.
+code+='#define api_dispatch api_handler\n'
 code+=function(web,'ts_webui_api_init')
 code+=r'''
 static void reset(void){ts_httpd_receive_end();ts_httpd_receive_begin();host_chunked_header=false;body_oom=revoke_after_read=downgrade_after_read=root_downgraded=false;session_live=true;receives=body_allocations=0;body_position=0;status=calls=0;free(response);response=NULL;}
