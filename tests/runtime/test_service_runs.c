@@ -244,6 +244,16 @@ int main(void)
     /* Controller and host restarts leave a record, not a permanent start lock. */
     strcpy(current_host.host,"192.0.2.8");launches=0;start(id,false);remote_running=false;
     reboot_registry();assert(!strcmp(cached(id).state,"unknown"));
+    /* A failed preflight cannot clear a durable launch, even if the
+     * simulated process has in fact exited. Only a later probe can. */
+    unsigned prior_launches=launches;
+    uint32_t prior_generation=cached(id).generation;
+    fail_transport=true;
+    assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,&reason,TS_SSH_MANUAL)==ESP_ERR_TIMEOUT);
+    assert(reason&&!strcmp(reason,"ssh_connect_timeout"));
+    assert(durable_count()==1&&launches==prior_launches&&!cached(id).busy);
+    assert(cached(id).generation==prior_generation&&!strcmp(cached(id).state,"unknown"));
+    fail_transport=false;
     assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,&reason,TS_SSH_MANUAL)==ESP_OK&&!durable_count());
     launches=0;start(id,false);assert(remote_running);assert(control(id,TS_SERVICE_STOP)==ESP_OK);
 
