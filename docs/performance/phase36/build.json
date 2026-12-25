@@ -1,0 +1,106 @@
+{
+  "A": {
+    "commit": "2dd25bb961599c8b1a3b3e948768014d8d61ff51",
+    "probes": [
+      "components/ts_api/src/ts_api_automation.c",
+      "components/ts_api/src/ts_api_system.c",
+      "components/ts_automation/src/ts_action_manager.c",
+      "components/ts_automation/src/ts_rule_engine.c",
+      "components/ts_security/src/ts_ssh_client.c",
+      "components/ts_security/src/ts_ssh_log_watch.c",
+      "components/ts_security/src/ts_ssh_service.c",
+      "components/ts_webui/src/ts_webui_api.c",
+      "components/ts_webui/src/ts_ws_transport.c"
+    ],
+    "A": {
+      "files": {
+        "TianShanOS.bin": {
+          "sha256": "730a1580ef715ab13ee1d7cccf4f535cebcb271911b6377986f8656420e3d537"
+        },
+        "www.bin": {
+          "sha256": "77267d96be323b7bf860bbc43f0b29ecc6e112f08bbf663b751683273c335dd1"
+        },
+        "partition_table/partition-table.bin": {
+          "sha256": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4"
+        },
+        "config/sdkconfig.json": {
+          "sha256": "af0a480150a4fc8233f0e429687754a34c8fa59a9a06c30f8da70d420c04cef5"
+        }
+      },
+      "version": "0.8.0+s14a93239",
+      "app.js": "2398fbbad30745e934a88df48effbd2982e01520eaafefa4d0f52758441c07ef",
+      "api.js": "55ebd42a54103dd659bcd88538a0c8cd5dc63106054911553f071d8e582f5f19"
+    },
+    "TA": {
+      "files": {
+        "TianShanOS.bin": {
+          "sha256": "4fd22568b268c5375ede538393de48a8605e0f64d6492c625289e0c5b8e1a761"
+        },
+        "www.bin": {
+          "sha256": "77267d96be323b7bf860bbc43f0b29ecc6e112f08bbf663b751683273c335dd1"
+        },
+        "partition_table/partition-table.bin": {
+          "sha256": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4"
+        },
+        "config/sdkconfig.json": {
+          "sha256": "af0a480150a4fc8233f0e429687754a34c8fa59a9a06c30f8da70d420c04cef5"
+        }
+      },
+      "version": "0.8.0+s0fbf2caf",
+      "app.js": "2398fbbad30745e934a88df48effbd2982e01520eaafefa4d0f52758441c07ef",
+      "api.js": "55ebd42a54103dd659bcd88538a0c8cd5dc63106054911553f071d8e582f5f19"
+    }
+  },
+  "B": {
+    "commit": "16b2b942b80c8e7d37e6a4a93bba2e65274555ff",
+    "probes": [
+      "components/ts_api/src/ts_api_automation.c",
+      "components/ts_api/src/ts_api_system.c",
+      "components/ts_automation/src/ts_action_manager.c",
+      "components/ts_automation/src/ts_rule_engine.c",
+      "components/ts_security/src/ts_ssh_client.c",
+      "components/ts_security/src/ts_ssh_log_watch.c",
+      "components/ts_security/src/ts_ssh_service.c",
+      "components/ts_webui/src/ts_webui_api.c",
+      "components/ts_webui/src/ts_ws_transport.c"
+    ],
+    "B": {
+      "files": {
+        "TianShanOS.bin": {
+          "sha256": "65579e38cd708eeff08a9212aa0cc7995743bfc78c8c4d2e9c3c1ad24c57ba68"
+        },
+        "www.bin": {
+          "sha256": "77267d96be323b7bf860bbc43f0b29ecc6e112f08bbf663b751683273c335dd1"
+        },
+        "partition_table/partition-table.bin": {
+          "sha256": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4"
+        },
+        "config/sdkconfig.json": {
+          "sha256": "af0a480150a4fc8233f0e429687754a34c8fa59a9a06c30f8da70d420c04cef5"
+        }
+      },
+      "version": "0.8.0+s370879e9",
+      "app.js": "2398fbbad30745e934a88df48effbd2982e01520eaafefa4d0f52758441c07ef",
+      "api.js": "55ebd42a54103dd659bcd88538a0c8cd5dc63106054911553f071d8e582f5f19"
+    },
+    "TB": {
+      "files": {
+        "TianShanOS.bin": {
+          "sha256": "bfaec372dedf96b6963b1c041938689f1d992ce2cee030e9f07552b3d029b969"
+        },
+        "www.bin": {
+          "sha256": "77267d96be323b7bf860bbc43f0b29ecc6e112f08bbf663b751683273c335dd1"
+        },
+        "partition_table/partition-table.bin": {
+          "sha256": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4"
+        },
+        "config/sdkconfig.json": {
+          "sha256": "af0a480150a4fc8233f0e429687754a34c8fa59a9a06c30f8da70d420c04cef5"
+        }
+      },
+      "version": "0.8.0+s721052d4",
+      "app.js": "2398fbbad30745e934a88df48effbd2982e01520eaafefa4d0f52758441c07ef",
+      "api.js": "55ebd42a54103dd659bcd88538a0c8cd5dc63106054911553f071d8e582f5f19"
+    }
+  }
+}

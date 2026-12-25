@@ -1,0 +1,385 @@
+{
+  "original": {
+    "otadata": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3",
+    "ota_0": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1",
+    "ota_1": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d",
+    "www": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+  },
+  "boots": {
+    "initial": {
+      "version": "0.8.0+29203c2",
+      "slot": "ota_0",
+      "mounted": {
+        "spiffs": true,
+        "sd": true
+      },
+      "fans": [
+        {
+          "id": 0,
+          "enabled": true,
+          "mode": "auto",
+          "rpm": 0,
+          "duty": 15
+        }
+      ],
+      "power": "正常运行",
+      "volts": 27.71,
+      "brightness": [
+        255,
+        0,
+        57
+      ],
+      "touch_speed": 29
+    },
+    "A-boot": {
+      "version": "0.8.0+s0fbf2caf",
+      "slot": "ota_0",
+      "mounted": {
+        "spiffs": true,
+        "sd": true
+      },
+      "fans": [
+        {
+          "id": 0,
+          "enabled": true,
+          "mode": "auto",
+          "rpm": 0,
+          "duty": 17
+        }
+      ],
+      "power": "正常运行",
+      "volts": 27.78,
+      "brightness": [
+        255,
+        0,
+        57
+      ],
+      "touch_speed": 44
+    },
+    "pre-recheck-E": {
+      "version": "0.8.0+s0fbf2caf",
+      "slot": "ota_0",
+      "mounted": {
+        "spiffs": true,
+        "sd": true
+      },
+      "fans": [
+        {
+          "id": 0,
+          "enabled": true,
+          "mode": "auto",
+          "rpm": 0,
+          "duty": 15
+        }
+      ],
+      "power": "正常运行",
+      "volts": 27.78,
+      "brightness": [
+        255,
+        0,
+        57
+      ],
+      "touch_speed": 44
+    },
+    "E-boot": {
+      "version": "0.8.0+29203c2",
+      "slot": "ota_0",
+      "mounted": {
+        "spiffs": true,
+        "sd": true
+      },
+      "fans": [
+        {
+          "id": 0,
+          "enabled": true,
+          "mode": "auto",
+          "rpm": 0,
+          "duty": 19
+        }
+      ],
+      "power": "正常运行",
+      "volts": 27.7,
+      "brightness": [
+        255,
+        0,
+        57
+      ],
+      "touch_speed": 44
+    }
+  },
+  "attempts": 0,
+  "meter_removed": true,
+  "events": [
+    {
+      "utc": "2026-12-25T13:53:50.815481+00:00",
+      "stage": "layout",
+      "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
+    },
+    {
+      "utc": "2026-12-25T13:53:50.924958+00:00",
+      "stage": "readback",
+      "name": "otadata",
+      "length": 8192,
+      "seconds": 0.11,
+      "sha256": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3"
+    },
+    {
+      "utc": "2026-12-25T13:53:50.950644+00:00",
+      "stage": "verified-full",
+      "name": "otadata",
+      "length": 8192,
+      "sha256": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3"
+    },
+    {
+      "utc": "2026-12-25T13:53:50.951657+00:00",
+      "stage": "selection",
+      "rows": [
+        {
+          "seq": 1,
+          "status": 2,
+          "valid": true
+        },
+        {
+          "seq": 4294967295,
+          "status": 4294967295,
+          "valid": false
+        }
+      ],
+      "chosen": "ota_0"
+    },
+    {
+      "utc": "2026-12-25T13:54:29.749769+00:00",
+      "stage": "readback",
+      "name": "ota_0",
+      "length": 3145728,
+      "seconds": 38.8,
+      "sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
+    },
+    {
+      "utc": "2026-12-25T13:54:34.850864+00:00",
+      "stage": "verified-full",
+      "name": "ota_0",
+      "length": 3145728,
+      "sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
+    },
+    {
+      "utc": "2026-12-25T13:55:13.687936+00:00",
+      "stage": "readback",
+      "name": "ota_1",
+      "length": 3145728,
+      "seconds": 38.83,
+      "sha256": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d"
+    },
+    {
+      "utc": "2026-12-25T13:55:18.790875+00:00",
+      "stage": "verified-full",
+      "name": "ota_1",
+      "length": 3145728,
+      "sha256": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d"
+    },
+    {
+      "utc": "2026-12-25T13:55:57.460108+00:00",
+      "stage": "readback",
+      "name": "www",
+      "length": 3145728,
+      "seconds": 38.66,
+      "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+    },
+    {
+      "utc": "2026-12-25T13:56:02.562054+00:00",
+      "stage": "verified-full",
+      "name": "www",
+      "length": 3145728,
+      "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+    },
+    {
+      "utc": "2026-12-25T13:56:02.631408+00:00",
+      "stage": "layout",
+      "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
+    },
+    {
+      "utc": "2026-12-25T13:56:02.655858+00:00",
+      "stage": "verified-full",
+      "name": "otadata",
+      "length": 8192,
+      "sha256": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3"
+    },
+    {
+      "utc": "2026-12-25T13:56:07.756904+00:00",
+      "stage": "verified-full",
+      "name": "ota_1",
+      "length": 3145728,
+      "sha256": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d"
+    },
+    {
+      "utc": "2026-12-25T13:56:12.875484+00:00",
+      "stage": "verified-full",
+      "name": "www",
+      "length": 3145728,
+      "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+    },
+    {
+      "utc": "2026-12-25T13:56:17.982998+00:00",
+      "stage": "verified-full",
+      "name": "ota_0",
+      "length": 3145728,
+      "sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
+    },
+    {
+      "utc": "2026-12-25T13:56:18.007145+00:00",
+      "stage": "writing",
+      "name": "www",
+      "addr": "0x6a4000",
+      "end": "0x755000",
+      "length": 724992
+    },
+    {
+      "utc": "2026-12-25T13:56:29.110343+00:00",
+      "stage": "verified-full",
+      "name": "www",
+      "length": 3145728,
+      "sha256": "77267d96be323b7bf860bbc43f0b29ecc6e112f08bbf663b751683273c335dd1"
+    },
+    {
+      "utc": "2026-12-25T13:56:29.135006+00:00",
+      "stage": "writing",
+      "name": "ota_0",
+      "addr": "0x20000",
+      "end": "0x251000",
+      "length": 2297856
+    },
+    {
+      "utc": "2026-12-25T13:56:51.215901+00:00",
+      "stage": "verified-full",
+      "name": "ota_0",
+      "length": 3145728,
+      "sha256": "7a446c96fa629752a96a364e16578809671ba5617b172b83d7cc5373c9f683aa"
+    },
+    {
+      "utc": "2026-12-25T13:56:51.272732+00:00",
+      "stage": "layout",
+      "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
+    },
+    {
+      "utc": "2026-12-25T13:56:51.389918+00:00",
+      "stage": "reset"
+    },
+    {
+      "utc": "2026-12-25T13:56:59.872994+00:00",
+      "stage": "wired-response",
+      "role": "A",
+      "after_reset_s": 8.48,
+      "attempts": 13,
+      "uptime_ms": 7528,
+      "version": "0.8.0+s0fbf2caf"
+    },
+    {
+      "utc": "2026-12-25T14:05:01.350970+00:00",
+      "stage": "layout",
+      "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
+    },
+    {
+      "utc": "2026-12-25T14:05:01.378182+00:00",
+      "stage": "verified-full",
+      "name": "otadata",
+      "length": 8192,
+      "sha256": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3"
+    },
+    {
+      "utc": "2026-12-25T14:05:06.486284+00:00",
+      "stage": "verified-full",
+      "name": "ota_1",
+      "length": 3145728,
+      "sha256": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d"
+    },
+    {
+      "utc": "2026-12-25T14:05:11.610509+00:00",
+      "stage": "verified-full",
+      "name": "www",
+      "length": 3145728,
+      "sha256": "77267d96be323b7bf860bbc43f0b29ecc6e112f08bbf663b751683273c335dd1"
+    },
+    {
+      "utc": "2026-12-25T14:05:16.714470+00:00",
+      "stage": "verified-full",
+      "name": "ota_0",
+      "length": 3145728,
+      "sha256": "7a446c96fa629752a96a364e16578809671ba5617b172b83d7cc5373c9f683aa"
+    },
+    {
+      "utc": "2026-12-25T14:05:16.737719+00:00",
+      "stage": "writing",
+      "name": "www",
+      "addr": "0x6a4000",
+      "end": "0x755000",
+      "length": 724992
+    },
+    {
+      "utc": "2026-12-25T14:05:27.660249+00:00",
+      "stage": "verified-full",
+      "name": "www",
+      "length": 3145728,
+      "sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+    },
+    {
+      "utc": "2026-12-25T14:05:27.685425+00:00",
+      "stage": "writing",
+      "name": "ota_0",
+      "addr": "0x20000",
+      "end": "0x251000",
+      "length": 2297856
+    },
+    {
+      "utc": "2026-12-25T14:05:49.684207+00:00",
+      "stage": "verified-full",
+      "name": "ota_0",
+      "length": 3145728,
+      "sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
+    },
+    {
+      "utc": "2026-12-25T14:05:49.740931+00:00",
+      "stage": "layout",
+      "table": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "full_sector": "1fde8f9f912cc41c4be261a6a645bdf5d22a0e6542910fd5c7eae84dce8825c8"
+    },
+    {
+      "utc": "2026-12-25T14:05:49.766244+00:00",
+      "stage": "verified-full",
+      "name": "otadata",
+      "length": 8192,
+      "sha256": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3"
+    },
+    {
+      "utc": "2026-12-25T14:05:54.874034+00:00",
+      "stage": "verified-full",
+      "name": "ota_1",
+      "length": 3145728,
+      "sha256": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d"
+    },
+    {
+      "utc": "2026-12-25T14:06:33.687540+00:00",
+      "stage": "readback",
+      "name": "ota_0",
+      "length": 3145728,
+      "seconds": 38.81,
+      "sha256": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1"
+    },
+    {
+      "utc": "2026-12-25T14:06:33.801486+00:00",
+      "stage": "reset"
+    },
+    {
+      "utc": "2026-12-25T14:06:39.082553+00:00",
+      "stage": "wired-response",
+      "role": "E",
+      "after_reset_s": 5.278,
+      "attempts": 4,
+      "uptime_ms": 4327,
+      "version": "0.8.0+29203c2"
+    }
+  ]
+}
