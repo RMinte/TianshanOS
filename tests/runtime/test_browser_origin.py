@@ -6,7 +6,7 @@ No device, DNS lookup or external service. --probe-output builds a local browser
 from pathlib import Path
 from zipfile import ZipFile
 import argparse,os,re,subprocess,tempfile,json
-ROOT=Path(__file__).resolve().parents[2];IDF=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))
+ROOT=Path(__file__).resolve().parents[2];IDF=Path(os.environ['IDF_PATH'])
 p=argparse.ArgumentParser();p.add_argument('--source-package');p.add_argument('--probe-output');p.add_argument('--allow-origin',default='');args=p.parse_args()
 def source(path):
  if args.source_package:
@@ -31,6 +31,7 @@ code=r"""
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #define CONFIG_HTTPD_WS_SUPPORT 1
+#define CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT 1
 #define CONFIG_HTTPD_MAX_URI_LEN 256
 #define CONFIG_TS_WEBUI_AUTH_REQUIRED 1
 #define CONFIG_TS_WEBUI_CORS_ENABLE 1
@@ -69,7 +70,7 @@ struct http_parser_url {unsigned field_set;struct {size_t off,len;} field_data[1
 struct httpd_req_aux {char *scratch;size_t scratch_cur_size;unsigned req_hdrs_count;struct http_parser_url url_parse_res;bool ws_handshake_detect;struct sock_db *sd;};
 struct httpd_req {void *handle,*user_ctx,*aux;const char *uri;int method;size_t content_len;};
 struct httpd_data {httpd_req_t hd_req;struct httpd_req_aux hd_req_aux;};
-typedef struct {bool is_websocket,handle_ws_control_frames;int method;void *user_ctx;sdk_handler_t handler;const char *supported_subprotocol;} httpd_uri_t;
+typedef struct {bool is_websocket,handle_ws_control_frames;int method;void *user_ctx;sdk_handler_t handler,ws_post_handshake_cb;const char *supported_subprotocol;} httpd_uri_t;
 typedef struct {httpd_req_t *req;const char *uri;int method;char *body;size_t body_len;char cors_origin[TS_HTTP_ORIGIN_MAX_BYTES];} ts_http_request_t;
 typedef struct {esp_err_t (*handler)(ts_http_request_t *,void *);void *user_data;bool requires_auth;unsigned required_level;bool (*admit)(ts_http_request_t*,void*);size_t max_body_bytes;uint32_t body_timeout_ms;} ts_http_route_t;
 static unsigned checks,failures,lookups,upgrades,peers,businesses,body_reads,allocations,auth_checks;
@@ -111,7 +112,11 @@ for name in ['ts_http_set_cors','ts_http_admit_body','ts_http_receive_body','htt
 code+=function(source('components/ts_webui/src/ts_webui_api.c'),'options_handler')
 code+=r"""
 static esp_err_t business(ts_http_request_t *r,void *ctx){(void)ctx;++businesses;assert(r->body_len==r->req->content_len);if(r->body_len)assert(r->body[r->body_len]==0);ts_http_set_cors(r,"*");return httpd_resp_sendstr(r->req,"{\"ok\":true}");}
-static esp_err_t peer(httpd_req_t *r){(void)r;++peers;return ESP_OK;}
+static esp_err_t peer(httpd_req_t *r){
+ struct httpd_req_aux *aux=r->aux;
+ assert(r->method==HTTP_GET && status==101 && aux->sd->ws_handshake_done && aux->sd->ws_handler==peer);
+ ++peers;return ESP_OK;
+}
 static esp_err_t httpd_ws_respond_server_handshake(httpd_req_t *r,const char *protocol){(void)r;(void)protocol;++upgrades;status=101;return ESP_OK;}
 static httpd_uri_t selected;
 static httpd_uri_t *httpd_find_uri_handler(struct httpd_data *h,const char *u,size_t n,int method,httpd_err_code_t *error){(void)h;(void)u;(void)n;(void)method;(void)error;++lookups;return &selected;}
@@ -129,6 +134,7 @@ static int dispatch(const char *host,const char *origin,unsigned kind,bool dupli
  struct sock_db sd={.fd=17};struct httpd_data hd={0};hd.hd_req_aux=(struct httpd_req_aux){.scratch=raw_headers,.scratch_cur_size=raw_used,.req_hdrs_count=raw_count,.url_parse_res={.field_set=1,.field_data={{0,8}}},.ws_handshake_detect=kind==2,.sd=&sd};
  hd.hd_req=(httpd_req_t){.handle=&hd,.aux=&hd.hd_req_aux,.uri="/fixture",.method=(kind==2||kind==4)?HTTP_GET:kind==3?HTTP_OPTIONS:HTTP_POST,.content_len=(kind==2||kind==3||kind==4)?0:7};
  ts_http_route_t route={.handler=kind==3?options_handler:business,.requires_auth=needs_auth};selected=(httpd_uri_t){.is_websocket=(kind==2||kind==4),.method=hd.hd_req.method,.user_ctx=&route,.handler=(kind==2||kind==4)?peer:http_handler_wrapper};
+ if(selected.is_websocket)selected.ws_post_handshake_cb=peer;
  return httpd_uri(&hd);
 }
 static void request(const char *host,const char *origin,bool allowed,unsigned kind){

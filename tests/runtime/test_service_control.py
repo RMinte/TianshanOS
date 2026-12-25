@@ -4,7 +4,7 @@ Only transport, driver storage and RTOS scheduling are simulated.
 from host_paths import build_dir
 from pathlib import Path
 import os,re,subprocess
-root=Path.cwd();sdk=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))/'components/json/cJSON'
+root=Path.cwd();sdk=Path(os.environ['IDF_PATH'])/'components/json/cJSON'
 source=Path('components/ts_automation/src/ts_action_manager.c').read_text()
 def fn(name,src=source):
  m=re.search(r'^(?:static )?(?:esp_err_t|void|bool|int|uint32_t|uint64_t|ts_ssh_origin_t|cJSON \*)\s*'+name+r'\([^;]+?\)\s*\{',src,re.M);assert m,name

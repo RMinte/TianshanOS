@@ -88,7 +88,7 @@ int main(void){
 }
 '''
 with tempfile.TemporaryDirectory(prefix='ts-network-diagnostics-') as td:
- d=Path(td);(d/'test.c').write_text(code);idf=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'));cjson=idf/'components/json/cJSON'
+ d=Path(td);(d/'test.c').write_text(code);idf=Path(os.environ['IDF_PATH']);cjson=idf/'components/json/cJSON'
  subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(cjson),str(d/'test.c'),str(cjson/'cJSON.c'),'-lm','-o',str(d/'test')],check=True)
  subprocess.run([str(d/'test')],check=True,timeout=15)
 

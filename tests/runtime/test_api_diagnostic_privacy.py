@@ -6,7 +6,7 @@ from pathlib import Path
 from zipfile import ZipFile
 import argparse,os,re,subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
-p=argparse.ArgumentParser();p.add_argument('--source-package');args=p.parse_args();IDF=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))
+p=argparse.ArgumentParser();p.add_argument('--source-package');args=p.parse_args();IDF=Path(os.environ['IDF_PATH'])
 def source(path):
     if args.source_package:
         with ZipFile(args.source_package) as z:

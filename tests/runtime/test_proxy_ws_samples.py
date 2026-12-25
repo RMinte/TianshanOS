@@ -293,7 +293,7 @@ int main(void){
  printf("%u checks, %u failures: actual diagnostic WS/SIO callbacks and allocator boundaries; synthetic SDK events, no network/device\n",checks,failures);return failures?1:0;
 }
 '''
-IDF=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'));cjson=IDF/'components/json/cJSON'
+IDF=Path(os.environ['IDF_PATH']);cjson=IDF/'components/json/cJSON'
 with tempfile.TemporaryDirectory(prefix='ts-proxy-samples-') as tmp:
  c=Path(tmp)/'test.c';c.write_text(code);exe=Path(tmp)/'test'
  subprocess.run(['cc','-std=gnu11','-g','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(cjson),'-I'+str(ROOT/'tests/runtime/storage_stubs'),'-I'+str(ROOT/'tests/runtime/http_fetch_stubs'),'-I'+str(ROOT/'components/ts_api/include'),'-I'+str(ROOT/'components/ts_http_fetch/include'),'-I'+str(IDF/'components/http_parser'),str(c),str(cjson/'cJSON.c'),str(ROOT/'components/ts_http_fetch/src/ts_http_url.c'),str(IDF/'components/http_parser/http_parser.c'),'-o',str(exe)],check=True)

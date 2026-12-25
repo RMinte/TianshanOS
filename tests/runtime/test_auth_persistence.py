@@ -6,7 +6,7 @@ from zipfile import ZipFile
 from host_paths import sdk_library_dir
 
 ROOT=Path(__file__).resolve().parents[2]
-IDF=Path(os.environ.get("IDF_PATH","/Users/massif/esp/v5.5.2/esp-idf"))
+IDF=Path(os.environ['IDF_PATH'])
 parser=argparse.ArgumentParser();parser.add_argument("--source-ref");parser.add_argument("--source-package");parser.add_argument("--case",choices=["persistence","revocation","lockout","tokens","session_race"],default="persistence");args=parser.parse_args()
 def source(path):
     if args.source_package:

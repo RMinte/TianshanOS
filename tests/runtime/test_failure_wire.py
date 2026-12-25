@@ -18,7 +18,7 @@ build = build_dir('failure-wire')
 build.mkdir(exist_ok=True)
 wire_dir = build / 'failure-wire'
 wire_dir.mkdir(exist_ok=True)
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+idf = Path(os.environ['IDF_PATH'])
 fixtures = Path('tests/fixtures/failure-wire')
 update = os.environ.get('UPDATE_FIXTURES') == '1'
 

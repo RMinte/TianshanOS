@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tests/runtime/host_env.sh
-: "${IDF_PATH:?Set IDF_PATH to ESP-IDF v5.5.2}"
+: "${IDF_PATH:?Set IDF_PATH to ESP-IDF v5.5.7}"
 src="$IDF_PATH/components/mbedtls/mbedtls"
 if [[ -z "${CERT_MBEDTLS_BUILD:-}" ]]; then
     CERT_MBEDTLS_BUILD="$TS_TEST_BUILD_ROOT/mbed"

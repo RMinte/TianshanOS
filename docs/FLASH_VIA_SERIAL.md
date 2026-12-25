@@ -4,29 +4,20 @@
 
 ### 1. 环境准备
 
-- 已安装 **ESP-IDF v5.5+**，并执行过 `install.sh esp32s3`。
-- 在终端中激活环境后再进行编译：
+按 [README](../README.md) 独立安装 **ESP-IDF v5.5.7** 及 ESP32-S3 工具。每次在新终端中运行以下命令，确认输出为 `ESP-IDF v5.5.7`。
 
 ```bash
-# 激活 ESP-IDF（路径按你本机安装位置调整，例如 v5.5、v5.5.2 等）
-source ~/esp/v5.5.2/esp-idf/export.sh
+export IDF_TOOLS_PATH="$HOME/esp/v5.5.7/tools"
+source "$HOME/esp/v5.5.7/esp-idf/export.sh"
+idf.py --version
 ```
-
-若提示 **Python virtual environment not found**，需先在本机完成一次安装：
-
-```bash
-cd ~/esp/v5.5.2/esp-idf
-./install.sh esp32s3
-```
-
-安装完成后再执行上面的 `source .../export.sh`。
 
 ### 2. www 与固件的关系
 
 - **www** 即 `components/ts_webui/web/` 下的静态文件（HTML/JS/CSS 等）。
 - 没有单独的「编译 www」步骤：执行 **一次** `idf.py build` 时会：
   - 把 `web/` 打成 SPIFFS 镜像；
-  - 与固件一起参与链接，写入分区 `www`（约 2MB）。
+  - 生成单独的 `www.bin`，在烧录清单中映射到 3 MiB 的 `www` 分区。
 - 因此：**改完 web 前端后，只需重新执行一次完整构建即可。**
 
 ### 3. 编译步骤
@@ -34,8 +25,8 @@ cd ~/esp/v5.5.2/esp-idf
 在项目根目录 `TianshanOS/` 下：
 
 ```bash
-# 设置目标芯片（首次或换芯片时执行一次）
-idf.py set-target esp32s3
+# 仓库 sdkconfig 已选定 ESP32-S3。以下命令会覆盖 build/ 下的随附镜像。
+# 如需独立目录，按 README 构建，并将后文路径改为该目录。
 
 # 方式 A：使用项目构建脚本（推荐）
 ./tools/build.sh              # 增量构建，版本号不变

@@ -35,7 +35,7 @@ if args.source_package:
 with tempfile.TemporaryDirectory(prefix='ts-prebody-sdk-') as sdk_dir:
  namespace={'__name__':'prebody_sdk_generator'}
  exec(compile(source('tools/prepare_httpd_admission.py'),'prepare.py','exec'),namespace)
- namespace['prepare'](Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf')),Path(sdk_dir))
+ namespace['prepare'](Path(os.environ['IDF_PATH']),Path(sdk_dir))
  sdk=(Path(sdk_dir)/'httpd_txrx.c').read_text()
  budget=re.search(r'/\* TS_RX_BUDGET_BEGIN[\s\S]*?/\* TS_RX_BUDGET_END \*/',sdk)
  stub='static void ts_httpd_set_body_receive_budget(uint32_t milliseconds){(void)milliseconds;}'
@@ -177,6 +177,6 @@ int main(void){
 }
 '''
 with tempfile.TemporaryDirectory(prefix='ts-prebody-') as tmp:
- t=Path(tmp);(t/'test.c').write_text(code);idf=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))
+ t=Path(tmp);(t/'test.c').write_text(code);idf=Path(os.environ['IDF_PATH'])
  subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(idf/'components/json/cJSON'),'-I'+str(ROOT/'components/ts_security/include'),*['-I'+str(p) for p in ns['url_native_includes']],str(t/'test.c'),str(idf/'components/json/cJSON/cJSON.c'),*map(str,ns['url_native_sources']),'-o',str(t/'test')],check=True)
  subprocess.run([str(t/'test')],check=True,timeout=30)

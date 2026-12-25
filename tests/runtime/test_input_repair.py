@@ -8,7 +8,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+idf = Path(os.environ['IDF_PATH'])
 manager = Path('components/ts_automation/src/ts_action_manager.c')
 api = Path('components/ts_api/src/ts_api_automation.c')
 led_api = Path('components/ts_api/src/ts_api_led.c')

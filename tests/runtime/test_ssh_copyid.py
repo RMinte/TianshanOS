@@ -7,7 +7,7 @@ import subprocess
 
 build = build_dir('ssh-copyid')
 build.mkdir(exist_ok=True)
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+idf = Path(os.environ['IDF_PATH'])
 
 def extract(path, name):
     source = Path(path).read_text()

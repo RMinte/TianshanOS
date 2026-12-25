@@ -1301,6 +1301,7 @@ esp_err_t ts_action_exec_log(const ts_auto_action_log_t *log_action,
     
     result->status = TS_ACTION_STATUS_SUCCESS;
     strncpy(result->output, expanded_msg, sizeof(result->output) - 1);
+    result->output[sizeof(result->output) - 1] = '\0';
     result->timestamp = esp_timer_get_time() / 1000;
     
     return ESP_OK;
@@ -1811,8 +1812,11 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
             watch_config.run_generation = run_generation;
             strcpy(watch_config.run_id, run_id);
             strncpy(watch_config.ready_pattern, cmd_config.ready_pattern, sizeof(watch_config.ready_pattern) - 1);
+            watch_config.ready_pattern[sizeof(watch_config.ready_pattern) - 1] = '\0';
             strncpy(watch_config.fail_pattern, cmd_config.service_fail_pattern, sizeof(watch_config.fail_pattern) - 1);
+            watch_config.fail_pattern[sizeof(watch_config.fail_pattern) - 1] = '\0';
             strncpy(watch_config.var_name, cmd_config.var_name, sizeof(watch_config.var_name) - 1);
+            watch_config.var_name[sizeof(watch_config.var_name) - 1] = '\0';
             
             esp_err_t watch_ret = ts_ssh_log_watch_start(&watch_config, NULL);
             if (watch_ret != ESP_OK)

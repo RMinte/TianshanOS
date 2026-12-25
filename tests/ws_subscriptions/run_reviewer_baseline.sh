@@ -18,7 +18,7 @@ for origin,dest in [('ts-review-ws/review.c','r1_r3.c'),('ts-review-ws-round2/st
  (base/dest).write_text(s)
 PY
 export DEVELOPER_DIR=/Library/Developer/CommandLineTools
-cjson="${IDF_PATH:-/Users/massif/esp/v5.5.2/esp-idf}/components/json/cJSON"
+cjson="${IDF_PATH:?Set IDF_PATH to the project SDK}/components/json/cJSON"
 for case in r1_r3 r5 r4_core r4_service; do
  extra=()
  if [[ "$case" == r4_core ]]; then extra=(-I"$build/components/ts_core/ts_event/include"); fi

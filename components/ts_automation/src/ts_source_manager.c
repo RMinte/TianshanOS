@@ -364,8 +364,8 @@ static int auto_discover_json_fields(ts_auto_source_t *src, cJSON *json_data,
                 if (ret == ESP_ERR_NOT_FOUND && create_new) {
                     // 变量不存在且允许创建
                     ts_auto_variable_t new_var = {0};
-                    strncpy(new_var.name, var_name, sizeof(new_var.name) - 1);
-                    strncpy(new_var.source_id, src->id, sizeof(new_var.source_id) - 1);
+                    memcpy(new_var.name, var_name, strnlen(var_name, sizeof(new_var.name) - 1));
+                    memcpy(new_var.source_id, src->id, strnlen(src->id, sizeof(new_var.source_id) - 1));
                     new_var.value = value;
                     new_var.flags = 0;
 
@@ -400,8 +400,8 @@ static int auto_discover_json_fields(ts_auto_source_t *src, cJSON *json_data,
                 esp_err_t ret = ts_variable_set(arr_prefix, &value);
                 if (ret == ESP_ERR_NOT_FOUND && create_new) {
                     ts_auto_variable_t new_var = {0};
-                    strncpy(new_var.name, arr_prefix, sizeof(new_var.name) - 1);
-                    strncpy(new_var.source_id, src->id, sizeof(new_var.source_id) - 1);
+                    memcpy(new_var.name, arr_prefix, strnlen(arr_prefix, sizeof(new_var.name) - 1));
+                    memcpy(new_var.source_id, src->id, strnlen(src->id, sizeof(new_var.source_id) - 1));
                     new_var.value = value;
                     new_var.flags = 0;
 
@@ -475,7 +475,7 @@ static int process_source_mappings(ts_auto_source_t *src, cJSON *json_data)
         if (ret == ESP_ERR_NOT_FOUND) {
             ts_auto_variable_t new_var = {0};
             strncpy(new_var.name, mapping->var_name, sizeof(new_var.name) - 1);
-            strncpy(new_var.source_id, src->id, sizeof(new_var.source_id) - 1);
+            memcpy(new_var.source_id, src->id, strnlen(src->id, sizeof(new_var.source_id) - 1));
             new_var.value = value;
             new_var.flags = 0;  // 可读写
 

@@ -1017,7 +1017,7 @@ static bool check_action_condition(const ts_auto_action_t *action)
         .op = action->condition.op,
         .value = action->condition.value,
     };
-    strncpy(cond.variable, action->condition.variable, sizeof(cond.variable) - 1);
+    memcpy(cond.variable, action->condition.variable, strnlen(action->condition.variable, sizeof(cond.variable) - 1));
 
     bool result = ts_rule_eval_condition(&cond);
 

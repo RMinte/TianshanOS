@@ -97,7 +97,7 @@ int main(void){
  return failures?1:0;
 }
 '''
-IDF=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'));cjson=IDF/'components/json/cJSON'
+IDF=Path(os.environ['IDF_PATH']);cjson=IDF/'components/json/cJSON'
 with tempfile.TemporaryDirectory(prefix='ts-request-params-') as tmp:
     c=Path(tmp)/'test.c';exe=Path(tmp)/'test';c.write_text(code)
     subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(cjson),*['-I'+str(p) for p in ns['url_native_includes']],str(c),str(cjson/'cJSON.c'),*map(str,ns['url_native_sources']),'-o',str(exe)],check=True)

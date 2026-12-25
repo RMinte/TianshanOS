@@ -3,7 +3,7 @@
 from pathlib import Path
 import os,re,subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
-idf=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))
+idf=Path(os.environ['IDF_PATH'])
 source=Path(os.environ.get('TS_KEYSTORE_TEST_SOURCE', root/'components/ts_security/src/ts_keystore.c')).read_text()
 api_source=Path(os.environ.get('TS_KEYSTORE_TEST_API_SOURCE',root/'components/ts_api/src/ts_api_key.c')).read_text()
 a=api_source.index('static esp_err_t api_key_generate(');api_handler=api_source[a:api_source.index('\n}',a)+2]

@@ -10,7 +10,7 @@ import tarfile
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+idf = Path(os.environ['IDF_PATH'])
 assets = root / 'components/ts_api/assets'
 archive = assets / 'lpmu-agx-network-setup.tar.gz'
 checksums = (assets / 'lpmu-agx-network-setup.sha256').read_text()

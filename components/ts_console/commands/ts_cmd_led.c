@@ -1525,6 +1525,7 @@ static int do_led_draw_text(const char *device_name, const char *text,
         }
         
         strncpy(s_current_font_name, font_name, sizeof(s_current_font_name) - 1);
+        s_current_font_name[sizeof(s_current_font_name) - 1] = '\0';
         TS_LOGI(TAG, "Font loaded (%ux%u, %lu glyphs)",
                 s_current_font->header.width,
                 s_current_font->header.height, (unsigned long)s_current_font->header.glyph_count);

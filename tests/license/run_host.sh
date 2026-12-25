@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")/../.."
-: "${IDF_PATH:?Set IDF_PATH to ESP-IDF v5.5.2}"
+: "${IDF_PATH:?Set IDF_PATH to ESP-IDF v5.5.7}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 json="$IDF_PATH/components/json/cJSON"

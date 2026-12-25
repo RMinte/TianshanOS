@@ -7,7 +7,7 @@ Run from the repository root:
 ./tests/ws_subscriptions/run_host.sh
 ```
 
-`IDF_PATH` selects the SDK cJSON source; the local fallback is the existing ESP-IDF v5.5.2 installation. No device, socket server, firmware write, remote operation or git mutation is performed.
+Set `IDF_PATH` to ESP-IDF v5.5.7 with its cJSON submodule initialized. No device, socket server, firmware write, remote operation or git mutation is performed.
 
 - Baseline script obtains the pinned historical **source and header** using `git show`, compiles them in a temporary directory, and expects business assertions to fail. T02/T05 execute the original dashboard callback; T07 counts actual calls to the global broadcast boundary (the 3-client fanout is an explicitly labelled boundary calculation). The event test runs the original dispatcher and ASan detects its self-unregister UAF. The current checkout is never replaced.
 - Manager test compiles/includes the entire current `ts_ws_subscriptions.c` and `ts_ws_transport.c`, plus SDK cJSON. Only platform boundaries are replaced. No duplicated scheduler / delivery implementation is used.

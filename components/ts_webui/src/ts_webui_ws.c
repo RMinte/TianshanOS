@@ -1270,6 +1270,8 @@ esp_err_t ts_webui_ws_init(void)
         .uri = "/ws",
         .method = HTTP_GET,
         .handler = ws_handler,
+        // IDF 5.5.7 dispatches the initial GET only through the post-101 callback.
+        .ws_post_handshake_cb = ws_handler,
         .user_ctx = NULL,
         .is_websocket = true,
         .handle_ws_control_frames = true
@@ -1781,13 +1783,13 @@ static void ssh_exec_output_callback(const char *data, size_t len, bool is_stder
                 /* 持续监控模式：实时更新变量 */
                 char full_var_name[96];
                 ts_auto_variable_t var = {0};
-                strncpy(var.source_id, params->var_name, sizeof(var.source_id) - 1);
+                memcpy(var.source_id, params->var_name, strnlen(params->var_name, sizeof(var.source_id) - 1));
                 var.flags = 0;
                 
                 /* 更新 extracted 变量 */
                 if (params->extracted_value) {
                     snprintf(full_var_name, sizeof(full_var_name), "%s.extracted", params->var_name);
-                    strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+                    strlcpy(var.name, full_var_name, sizeof(var.name));
                     var.value.type = TS_AUTO_VAL_STRING;
                     strncpy(var.value.str_val, params->extracted_value, sizeof(var.value.str_val) - 1);
                     esp_err_t ret = ts_variable_upsert(&var);
@@ -1796,21 +1798,21 @@ static void ssh_exec_output_callback(const char *data, size_t len, bool is_stder
                 
                 /* 更新 status 为 running */
                 snprintf(full_var_name, sizeof(full_var_name), "%s.status", params->var_name);
-                strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+                strlcpy(var.name, full_var_name, sizeof(var.name));
                 var.value.type = TS_AUTO_VAL_STRING;
                 strncpy(var.value.str_val, "running", sizeof(var.value.str_val) - 1);
                 ts_variable_upsert(&var);
                 
                 /* 更新 host */
                 snprintf(full_var_name, sizeof(full_var_name), "%s.host", params->var_name);
-                strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+                strlcpy(var.name, full_var_name, sizeof(var.name));
                 var.value.type = TS_AUTO_VAL_STRING;
                 strncpy(var.value.str_val, params->config.host ? params->config.host : "", sizeof(var.value.str_val) - 1);
                 ts_variable_upsert(&var);
                 
                 /* 更新 timestamp */
                 snprintf(full_var_name, sizeof(full_var_name), "%s.timestamp", params->var_name);
-                strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+                strlcpy(var.name, full_var_name, sizeof(var.name));
                 var.value.type = TS_AUTO_VAL_INT;
                 var.value.int_val = (int32_t)(esp_timer_get_time() / 1000000);
                 ts_variable_upsert(&var);
@@ -2174,54 +2176,54 @@ execution_finished:
     if (params->var_name[0] && exec_variables_begin(params)) {
         char full_var_name[96];  /* 足够容纳 source_id + suffix */
         ts_auto_variable_t var = {0};
-        strncpy(var.source_id, params->var_name, sizeof(var.source_id) - 1);
+        memcpy(var.source_id, params->var_name, strnlen(params->var_name, sizeof(var.source_id) - 1));
         var.flags = 0;
         
         /* status (string) */
         snprintf(full_var_name, sizeof(full_var_name), "%s.status", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_STRING;
         strncpy(var.value.str_val, status_str, sizeof(var.value.str_val) - 1);
         ts_variable_upsert(&var);
         
         /* exit_code (int) */
         snprintf(full_var_name, sizeof(full_var_name), "%s.exit_code", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_INT;
         var.value.int_val = exit_code;
         ts_variable_upsert(&var);
         
         /* extracted (string) */
         snprintf(full_var_name, sizeof(full_var_name), "%s.extracted", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_STRING;
         strncpy(var.value.str_val, extracted_value ? extracted_value : "", sizeof(var.value.str_val) - 1);
         ts_variable_upsert(&var);
         
         /* expect_matched (bool) */
         snprintf(full_var_name, sizeof(full_var_name), "%s.expect_matched", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_BOOL;
         var.value.bool_val = expect_matched;
         ts_variable_upsert(&var);
         
         /* fail_matched (bool) */
         snprintf(full_var_name, sizeof(full_var_name), "%s.fail_matched", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_BOOL;
         var.value.bool_val = fail_matched;
         ts_variable_upsert(&var);
         
         /* host (string) */
         snprintf(full_var_name, sizeof(full_var_name), "%s.host", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_STRING;
         strncpy(var.value.str_val, params->config.host ? params->config.host : "", sizeof(var.value.str_val) - 1);
         ts_variable_upsert(&var);
         
         /* timestamp (int) */
         snprintf(full_var_name, sizeof(full_var_name), "%s.timestamp", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_INT;
         var.value.int_val = (int32_t)(esp_timer_get_time() / 1000000);  /* 秒级时间戳 */
         ts_variable_upsert(&var);
@@ -2455,56 +2457,56 @@ static esp_err_t ts_webui_ssh_exec_start_ex_impl(ts_ws_operation_t *op, const ch
         char full_var_name[96];
         
         /* 设置 source_id（所有变量共用） */
-        strncpy(var.source_id, params->var_name, sizeof(var.source_id) - 1);
+        memcpy(var.source_id, params->var_name, strnlen(params->var_name, sizeof(var.source_id) - 1));
         var.flags = 0;
         
         TS_LOGD(TAG, "Initializing SSH variables (count=7)");
         
         /* 初始化 status 为 "running" */
         snprintf(full_var_name, sizeof(full_var_name), "%s.status", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_STRING;
         strncpy(var.value.str_val, "running", sizeof(var.value.str_val) - 1);
         ts_variable_upsert(&var);
         
         /* 初始化 exit_code 为 -1（未完成） */
         snprintf(full_var_name, sizeof(full_var_name), "%s.exit_code", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_INT;
         var.value.int_val = -1;
         ts_variable_upsert(&var);
         
         /* 初始化 extracted 为空 */
         snprintf(full_var_name, sizeof(full_var_name), "%s.extracted", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_STRING;
         var.value.str_val[0] = '\0';
         ts_variable_upsert(&var);
         
         /* 初始化 expect_matched 为 false */
         snprintf(full_var_name, sizeof(full_var_name), "%s.expect_matched", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_BOOL;
         var.value.bool_val = false;
         ts_variable_upsert(&var);
         
         /* 初始化 fail_matched 为 false */
         snprintf(full_var_name, sizeof(full_var_name), "%s.fail_matched", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_BOOL;
         var.value.bool_val = false;
         ts_variable_upsert(&var);
         
         /* 初始化 host */
         snprintf(full_var_name, sizeof(full_var_name), "%s.host", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_STRING;
         strncpy(var.value.str_val, params->config.host ? params->config.host : "", sizeof(var.value.str_val) - 1);
         ts_variable_upsert(&var);
         
         /* 初始化 timestamp */
         snprintf(full_var_name, sizeof(full_var_name), "%s.timestamp", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
+        strlcpy(var.name, full_var_name, sizeof(var.name));
         var.value.type = TS_AUTO_VAL_INT;
         var.value.int_val = (int32_t)(esp_timer_get_time() / 1000000);  /* 秒级时间戳 */
         ts_variable_upsert(&var);

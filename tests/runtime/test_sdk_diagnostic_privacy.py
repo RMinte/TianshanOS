@@ -9,7 +9,7 @@ from pathlib import Path
 import argparse, os, re, subprocess, tempfile
 from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
-IDF = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+IDF = Path(os.environ['IDF_PATH'])
 p = argparse.ArgumentParser(); p.add_argument('--source-package'); args = p.parse_args()
 def source(path):
     if args.source_package:

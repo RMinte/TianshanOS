@@ -64,7 +64,7 @@ int main(void){
  puts("PASS widget reads distinguish absent, I/O, allocation, malformed and saved data");
 }
 '''
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+idf = Path(os.environ['IDF_PATH'])
 cjson = idf / 'components/json/cJSON'
 with tempfile.TemporaryDirectory(prefix='ts-widget-read-') as directory:
     build = Path(directory)

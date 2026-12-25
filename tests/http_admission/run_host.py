@@ -3,12 +3,14 @@
 import os,sys,tempfile,subprocess,importlib.util
 from pathlib import Path
 root=Path(__file__).resolve().parents[2]
-idf=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))
+idf=Path(os.environ['IDF_PATH'])
 spec=importlib.util.spec_from_file_location('policy',root/'tools/prepare_httpd_admission.py');mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
 def function(s,name):
  a=s.index('esp_err_t '+name+'(');return s[a:s.index('\n}',a)+2]
 with tempfile.TemporaryDirectory() as td:
  d=Path(td);mod.prepare(idf,d);s=(d/'httpd_sess.c').read_text();prefix=s[s.index('typedef enum {'):s.index('static void httpd_sess_close(void *arg)')]
+ accept_conn=function((d/'httpd_main.c').read_text(),'httpd_accept_conn')
+ admission=accept_conn[:accept_conn.index('    struct sockaddr_storage addr_from;')]
  harness='''#include <assert.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -26,12 +28,25 @@ with tempfile.TemporaryDirectory() as td:
 #define ESP_LOGW(...) ((void)0)
 typedef int esp_err_t;
 struct sock_db {int fd;void *ctx;bool for_async_req,lru_socket,ws_handshake_done;uint64_t lru_counter;};
-struct httpd_data {struct sock_db *hd_sd;struct {int max_open_sockets;}config;};
+struct httpd_data {struct sock_db *hd_sd;int listen_fd;struct {int max_open_sockets;bool lru_purge_enable;}config;};
 typedef int (*httpd_session_enum_function)(struct sock_db*,void*);
 static int selected=-1;
 static void httpd_sess_delete(struct httpd_data *hd,struct sock_db *s){(void)hd;s->fd=-1;}
 static int httpd_sess_trigger_close_(struct httpd_data *hd,struct sock_db *s){(void)hd;selected=s->fd;return ESP_OK;}
 '''+prefix+function(s,'httpd_sess_close_lru')+'''
+static int accepted, closed;
+static bool httpd_is_sess_available(struct httpd_data *hd){(void)hd;return false;}
+static int mock_accept(int listener,void *addr,void *len){
+ assert(listener==25 && !addr && !len);accepted++;return 26;
+}
+static int mock_close(int fd){assert(fd==26);closed++;return 0;}
+#define accept mock_accept
+#define close mock_close
+'''+admission+'''
+ return ESP_FAIL; /* A full server must return before normal accept. */
+}
+#undef accept
+#undef close
 #define TS_HTTP_MAX_CLIENTS 7
 static bool ts_web_is_secure(void *h){return h!=NULL;}
 #define TS_HTTP_MAX_WS_CLIENTS 5
@@ -55,6 +70,8 @@ int main(void){
  assert(!s[0].lru_socket&&!s[2].lru_socket);
  for(int i=0;i<7;i++){s[i].ws_handshake_done=true;s[i].lru_socket=false;}
  selected=-1;assert(httpd_sess_close_lru(&hd)==ESP_ERR_NOT_FOUND&&selected==-1);
+ hd.listen_fd=25;hd.config.lru_purge_enable=true;
+ assert(httpd_accept_conn(&hd)==ESP_OK&&selected==-1&&accepted==1&&closed==1);
  puts("PASS SDK: idle HTTP selected; WebSockets, asynchronous and queued-close sessions protected; exhaustion detected");
  httpd_req_t req={0};upgraded=5;assert(ts_http_server_admit_ws(&req,8)==ESP_OK&&frames==0);
  upgraded=6;assert(ts_http_server_admit_ws(&req,8)==ESP_FAIL&&frames==2);

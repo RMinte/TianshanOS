@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -84,10 +85,7 @@ with tempfile.TemporaryDirectory(prefix='fan-review-') as tmp:
     (out / 'device_core.inc').write_text('\n\n'.join(function(device_api, n) for n in ['fan_mode_to_str', 'fan_auto_state_to_str', 'api_device_fan_status']))
     console = args.console.read_text()
     (out / 'console_core.inc').write_text('\n\n'.join(function(console, n) for n in ['mode_to_str', 'do_fan_status']))
-    cjson = ROOT / 'managed_components/espressif__cjson'
-    if not (cjson / 'cJSON.c').exists():
-        cjson = Path('/Users/massif/esp/v5.5.2/esp-idf/components/json/cJSON')
-    if args.cjson_dir: cjson = args.cjson_dir
+    cjson = args.cjson_dir or Path(os.environ['IDF_PATH']) / 'components/json/cJSON'
     exe = out / 'review'
     command = ['cc', '-std=c11', '-pthread', '-g', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter', '-Wno-deprecated-declarations',
                '-fsanitize=address,undefined', '-DBOUND_AUTO=' + str(int(bound_auto)), '-DSLEW_IMPL=' + str(int(slew_impl)), '-DCONFIG_TS_DRIVERS_FAN_TEMP_UPDATE_MS=' + str(args.period_ms), '-DREPAIRED=' + str(int('guard_last_observation_ms' in source)),

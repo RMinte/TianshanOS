@@ -20,6 +20,18 @@ def load(name):
 profile, gate, web, release = [load(name) for name in ('check_profile', 'check_gate', 'check_web_artifacts', 'check_release_state')]
 
 class PolicyTests(unittest.TestCase):
+    def test_sdk_inputs_match_the_firmware_workflow(self):
+        workflow = (ROOT / '.github/workflows/build.yml').read_text()
+        version = re.search(r'^  IDF_VERSION: v(\d+\.\d+\.\d+)$', workflow, re.M).group(1)
+        manifest = (ROOT / 'main/idf_component.yml').read_text()
+        lock = (ROOT / 'dependencies.lock').read_text()
+        self.assertIn(f"  idf:\n    version: '=={version}'", manifest)
+        self.assertIn(f'  idf:\n    source:\n      type: idf\n    version: {version}\n', lock)
+        for path in ('sdkconfig', 'sdkconfig.defaults'):
+            lines = (ROOT / path).read_text().splitlines()
+            self.assertIn('CONFIG_HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT=y', lines)
+            self.assertIn('# CONFIG_SPI_FLASH_ROM_IMPL is not set', lines)
+
     def test_runtime_inputs_are_prepared_on_a_fresh_runner(self):
         workflow=(ROOT/'.github/workflows/build.yml').read_text()
         runtime=workflow.split('  runtime-tests:\n',1)[1].split('\n  build:\n',1)[0]

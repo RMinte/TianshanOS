@@ -15,6 +15,10 @@ cmake_minimum_required(VERSION 3.16)
 # ============================================================================
 
 # 使用 Python 脚本生成版本号
+if(PYTHON AND NOT Python3_EXECUTABLE)
+    # Use idf.py's interpreter before project.cmake initializes FindPython3.
+    set(Python3_EXECUTABLE "${PYTHON}")
+endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 execute_process(
     COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_version.py" "${CMAKE_CURRENT_SOURCE_DIR}"

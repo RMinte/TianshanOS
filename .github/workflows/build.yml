@@ -19,7 +19,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IDF_VERSION: v5.5.2
+  IDF_VERSION: v5.5.7
+  IDF_COMMIT: 90072eb93770b5edeea9fe97456a240fc71645fd
   TARGET: esp32s3
 
 jobs:
@@ -64,6 +65,7 @@ jobs:
           export IDF_PATH="$RUNNER_TEMP/web-idf"
           echo "IDF_PATH=$IDF_PATH" >> "$GITHUB_ENV"
           git clone --depth 1 --branch "$IDF_VERSION" --filter=blob:none --sparse https://github.com/espressif/esp-idf.git "$IDF_PATH"
+          test "$(git -C "$IDF_PATH" rev-parse HEAD)" = "$IDF_COMMIT"
           git -C "$IDF_PATH" sparse-checkout set components/esp_http_server
       - name: Install Chrome for actual-page regressions
         working-directory: tests/prompts
@@ -95,8 +97,9 @@ jobs:
           export IDF_PATH="$RUNNER_TEMP/runtime-idf"
           echo "IDF_PATH=$IDF_PATH" >> "$GITHUB_ENV"
           git clone --depth 1 --branch "$IDF_VERSION" --filter=blob:none --sparse https://github.com/espressif/esp-idf.git "$IDF_PATH"
-          git -C "$IDF_PATH" sparse-checkout set components/json components/mbedtls components/nvs_flash components/console components/soc components/bootloader_support components/esp_app_format components/esp_http_server components/esp_https_server components/http_parser components/esp_http_client components/esp_system components/esp-tls components/tcp_transport components/spiffs components/vfs components/lwip components/esp_netif
+          git -C "$IDF_PATH" sparse-checkout set components/json components/fatfs/src components/mbedtls components/nvs_flash components/console components/soc components/bootloader_support components/esp_app_format components/esp_http_server components/esp_https_server components/http_parser components/esp_http_client components/esp_system components/esp-tls components/tcp_transport components/spiffs components/vfs components/lwip components/esp_netif
           git -C "$IDF_PATH" submodule update --init --recursive --depth 1 components/json/cJSON components/mbedtls/mbedtls
+          test "$(git -C "$IDF_PATH" rev-parse HEAD)" = "$IDF_COMMIT"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -169,6 +172,7 @@ jobs:
             git clone -b ${{ env.IDF_VERSION }} --depth 1 --recursive https://github.com/espressif/esp-idf.git ~/esp/esp-idf
           fi
           cd ~/esp/esp-idf
+          test "$(git rev-parse HEAD)" = "$IDF_COMMIT"
           # Cached tools may have been installed with a different Python.
           # install.sh creates/checks the environment for the active Python.
           ./install.sh ${{ env.TARGET }}
@@ -179,14 +183,6 @@ jobs:
           echo "IDF_PATH=$IDF_PATH" >> $GITHUB_ENV
           echo "$IDF_PATH/tools" >> $GITHUB_PATH
 
-      - name: Cache build directory
-        uses: actions/cache@v4
-        with:
-          path: build
-          key: build-${{ env.TARGET }}-${{ hashFiles('**/CMakeLists.txt', '**/Kconfig*', 'sdkconfig.defaults') }}
-          restore-keys: |
-            build-${{ env.TARGET }}-
-
       - name: Set target
         run: |
           source ~/esp/esp-idf/export.sh
@@ -194,14 +190,15 @@ jobs:
           # checkout is not a complete CMake build tree. Remove it before
           # idf.py set-target, otherwise ESP-IDF refuses its implicit fullclean.
           rm -rf build
-          idf.py set-target ${{ env.TARGET }}
+          idf.py -D SDKCONFIG="$PWD/build/sdkconfig" set-target "$TARGET"
 
       - name: Build firmware
         run: |
           source ~/esp/esp-idf/export.sh
           # 使用 --fresh 确保版本号更新
           rm -f build/CMakeCache.txt
-          idf.py build
+          idf.py -D SDKCONFIG="$PWD/build/sdkconfig" build
+          git diff --exit-code -- dependencies.lock sdkconfig
 
       - name: Preserve the exact managed source used by runtime fixtures
         uses: actions/upload-artifact@v4
@@ -218,7 +215,13 @@ jobs:
           python3 - <<'PYTHON'
           import json, os, subprocess
           from pathlib import Path
-          version = json.loads(Path('build/project_description.json').read_text())['project_version']
+          project = json.loads(Path('build/project_description.json').read_text())
+          config = json.loads(Path('build/config/sdkconfig.json').read_text())
+          if project['git_revision'] != os.environ['IDF_VERSION'] or project['target'] != os.environ['TARGET']:
+              raise ValueError('Unexpected ESP-IDF revision or target')
+          if config['SPI_FLASH_ROM_IMPL'] or not config['HTTPD_WS_POST_HANDSHAKE_CB_SUPPORT']:
+              raise ValueError('Unexpected Flash ROM or WebSocket handshake configuration')
+          version = project['project_version']
           if not version:
               raise ValueError('Build version is empty')
           commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()

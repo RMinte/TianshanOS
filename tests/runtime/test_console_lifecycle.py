@@ -5,7 +5,7 @@ import re
 import subprocess
 import tempfile
 
-IDF = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
+IDF = Path(os.environ['IDF_PATH'])
 
 
 def body(path, name):
