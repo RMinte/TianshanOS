@@ -40,6 +40,7 @@ python3 -B docs/performance/phase32/recalc.py
 python3 -B docs/performance/phase33/compare.py
 python3 -B docs/performance/phase33/review.py
 python3 -B docs/performance/phase34/replay.py
+python3 -B docs/performance/phase35/summary.py
 python3 -B docs/performance/phase36/summary.py
 python3 -B docs/performance/phase37/verify.py
 python3 -B docs/performance/phase38/replay.py

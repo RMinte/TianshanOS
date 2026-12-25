@@ -17,7 +17,9 @@ core_api=(root/'components/ts_api/src/ts_api.c').read_text()
 a=core_api.index('void ts_api_parse_query(');query_parser=core_api[a:core_api.index('\n}',a)+2]
 web_source=(root/'components/ts_webui/src/ts_webui_api.c').read_text()
 a=web_source.index('static esp_err_t send_key_generate_result(');web_handler=web_source[a:web_source.index('\n}',a)+2]+'\n'
-a=web_source.index('static bool api_request_access(') if 'static bool api_request_access(' in web_source else web_source.index('static esp_err_t api_handler(');web_handler+=web_source[a:web_source.index('\nstatic esp_err_t login_handler',a)]
+handler_start=web_source.index('static esp_err_t api_handler(')
+a=web_source.index('static bool api_request_access(') if 'static bool api_request_access(' in web_source else handler_start
+web_handler+=web_source[a:web_source.index('\n}',handler_start)+2]+'\n'
 a=web_source.index('static bool is_binary_upload_complete(');body_complete=web_source[a:web_source.index('\n}',a)+2]
 store_adapter='\n#define STORE_OPTS(id,pair,type,opts) '+('create_key(id,pair,type,opts,NULL)' if 'static esp_err_t create_key(' in source else 'ts_keystore_store_key_ex(id,pair,type,opts)')+'\n'
 source=re.sub(r'^#include .*$', '',source,flags=re.M)

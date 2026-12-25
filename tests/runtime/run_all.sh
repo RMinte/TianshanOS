@@ -96,6 +96,7 @@ for file in app api router terminal lang/en-US lang/zh-CN; do
 done
 
 python3 tests/http_admission/run_host.py
+python3 tests/runtime/test_web_background.py
 python3 tests/terminal_jobs/run_host.py
 bash tests/terminal_jobs/run_ws.sh
 python3 tests/ws_subscriptions/run_input_admission.py
