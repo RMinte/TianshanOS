@@ -135,17 +135,25 @@ static const char *prepare_card(sd_job_t *job, uint32_t session, void *buf)
 
 static void run_prepare(sd_job_t *job, uint32_t session)
 {
-    void *buf = job->format ? heap_caps_malloc(16384, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) : NULL;
-    if (job->format && !buf) job->reason = "no_memory";
-    else {
-        esp_err_t ret = ts_storage_sd_begin_maintenance();
-        if (ret == ESP_OK) {
-            uint64_t generation = ts_storage_sd_generation();
-            job->reason = prepare_card(job, session, buf);
-            ts_storage_sd_finish_change(generation);
-        } else job->reason = ret == ESP_FAIL ? "io_error" : "busy";
+    if (!job->format) {
+        if (!ts_storage_sd_pin()) job->reason = errno == ENODEV ? "not_mounted" : "busy";
+        else {
+            job->reason = ts_storage_sd_inhibited() ? "busy" : prepare_card(job, session, NULL);
+            ts_storage_sd_unpin();
+        }
+    } else {
+        void *buf = heap_caps_malloc(16384, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+        if (!buf) job->reason = "no_memory";
+        else {
+            esp_err_t ret = ts_storage_sd_begin_maintenance();
+            if (ret == ESP_OK) {
+                uint64_t generation = ts_storage_sd_generation();
+                job->reason = prepare_card(job, session, buf);
+                ts_storage_sd_finish_change(generation);
+            } else job->reason = ret == ESP_FAIL ? "io_error" : "busy";
+            free(buf);
+        }
     }
-    free(buf);
     job->running = false;
     publish(job, job->reason ? job->phase : DONE);
 }
@@ -247,49 +255,52 @@ esp_err_t ts_api_sd_inspect(const cJSON *params, uint32_t session, ts_api_result
     if (!data) return ESP_ERR_NO_MEM;
     sd_job_t job = snapshot();
     add_operation(data, &job);
-    if (job.running || requested(params, "status")) {
+    if (requested(params, "status")) {
         ts_api_result_ok(result, data);
         return ESP_OK;
     }
     ts_sd_media_t media = {0};
-    const char *state = "busy";
-    if (!ts_storage_sd_inhibited() && ts_storage_sd_begin_check()) {
-        esp_err_t ret = ts_storage_sd_inspect(&media, requested(params, "probe"));
-        if (ret != ESP_OK) {
-            state = ret == ESP_ERR_TIMEOUT || ret == ESP_ERR_NOT_FOUND ? "no_response" :
-                ret == ESP_ERR_NOT_SUPPORTED ? "unsupported_card" : "io_error";
-        } else if (!media.id[0]) {
-            state = "unmounted";
-        } else if (!media.mounted) {
-            state = media.filesystem ? "mountable" : "filesystem_unavailable";
-        } else {
+    const char *state = "unmounted";
+    if (ts_storage_sd_pin()) {
+        if (ts_storage_sd_inspect(&media, false) != ESP_OK) state = "io_error";
+        else {
             const char *error = check_entries(NULL, data);
             state = error ? error : "mounted";
             const char *notice = ts_ota_recovery_notice();
             if (notice) cJSON_AddStringToObject(data, "recovery_notice", notice);
         }
-        ts_storage_sd_end_check();
+        ts_storage_sd_unpin();
+    } else if (errno == EBUSY) {
+        state = "busy";
+        media.bytes = ts_storage_sd_cached_stats(&media.stats);
+    } else if (requested(params, "probe")) {
+        if (!ts_storage_sd_begin_check()) state = "busy";
+        else {
+            esp_err_t ret = ts_storage_sd_inspect(&media, true);
+            ts_storage_sd_end_check();
+            if (ret == ESP_OK) state = media.filesystem ? "mountable" : "filesystem_unavailable";
+            else state = ret == ESP_ERR_TIMEOUT || ret == ESP_ERR_NOT_FOUND ? "no_response" :
+                         ret == ESP_ERR_NOT_SUPPORTED ? "unsupported_card" : "io_error";
+        }
     }
-    ts_storage_stats_t stats;
-    if ((!strcmp(state, "mounted") || !strcmp(state, "busy")) && ts_storage_sd_stats(&stats) == ESP_OK) {
-        cJSON_AddNumberToObject(data, "free_bytes", stats.free_bytes);
-        cJSON_AddNumberToObject(data, "used_bytes", stats.used_bytes);
-        cJSON_AddBoolToObject(data, "cached", !strcmp(state, "busy"));
+    if (media.stats.total_bytes) {
+        cJSON_AddNumberToObject(data, "free_bytes", media.stats.free_bytes);
+        cJSON_AddNumberToObject(data, "used_bytes", media.stats.used_bytes);
+        cJSON_AddBoolToObject(data, "cached", media.stats.cached);
     }
     cJSON_AddStringToObject(data, "media_state", state);
     cJSON_AddBoolToObject(data, "mounted", ts_storage_sd_mounted());
-    if (media.id[0]) {
-        cJSON_AddStringToObject(data, "card_id", media.id);
-        cJSON_AddNumberToObject(data, "capacity_bytes", media.bytes);
-    }
+    if (media.id[0]) cJSON_AddStringToObject(data, "card_id", media.id);
+    if (media.bytes) cJSON_AddNumberToObject(data, "capacity_bytes", media.bytes);
     else cJSON_AddNullToObject(data, "capacity_bytes");
     if (!cJSON_HasObjectItem(data, "free_bytes")) cJSON_AddNullToObject(data, "free_bytes");
     if (media.filesystem) cJSON_AddStringToObject(data, "filesystem", media.filesystem);
     cJSON_AddBoolToObject(data, "maintenance_locked", ts_maintenance_locked());
     cJSON *actions = cJSON_AddObjectToObject(data, "actions");
+    bool available = !job.running && !ts_storage_sd_inhibited();
     bool mounted = !strcmp(state, "mounted");
-    cJSON_AddBoolToObject(actions, "fill", mounted);
-    cJSON_AddBoolToObject(actions, "format", (mounted || !strcmp(state, "filesystem_unavailable")) &&
+    cJSON_AddBoolToObject(actions, "fill", available && mounted);
+    cJSON_AddBoolToObject(actions, "format", available && (mounted || !strcmp(state, "filesystem_unavailable")) &&
                          media.can_format && permitted(session, true));
     ts_api_result_ok(result, data);
     return ESP_OK;

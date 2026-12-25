@@ -75,7 +75,8 @@ typedef struct {int mode;} ts_sd_config_t;
 typedef struct {int slot;int (*init)(void),(*deinit)(void);} sdmmc_host_t;
 typedef int sdmmc_slot_config_t;
 typedef struct { unsigned cid; struct {DWORD capacity;unsigned sector_size;} csd; } sdmmc_card_t;
-typedef struct {char id[10];uint64_t bytes;const char *filesystem;bool mounted,can_format,full_partition;} ts_sd_media_t;
+typedef struct {uint64_t total_bytes,used_bytes,free_bytes;bool cached;} ts_storage_stats_t;
+typedef struct {char id[10];uint64_t bytes;const char *filesystem;bool mounted,can_format,full_partition;ts_storage_stats_t stats;} ts_sd_media_t;
 static sdmmc_card_t physical,*s_card;
 static bool s_user_ejected,registered;
 static FATFS volume_fs;
@@ -93,11 +94,10 @@ static int ok(void){return ESP_OK;}
 #define ff_diskio_register_sdmmc(n,c) (registered=true)
 #define ff_diskio_unregister(n) (registered=false)
 #define heap_caps_calloc(n,size,flags) calloc(n,size)
-typedef struct {size_t total_bytes,free_bytes,used_bytes;} ts_storage_stats_t;
 static ts_storage_stats_t snapshot;
 static unsigned checks;
 #define f_getfree(p,n,v) (++checks,f_getfree(p,n,v))
-#define ts_storage_sd_cache(p) (snapshot=*(p))
+#define ts_storage_sd_cache(p,bytes) (assert((bytes)>0),snapshot=*(p))
 static int mount_sd_locked(void *cfg){
     if(f_mount(&volume_fs,"0:",1)!=FR_OK)return ESP_FAIL;
     s_card=&physical;return ESP_OK;

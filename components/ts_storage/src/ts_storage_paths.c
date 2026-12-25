@@ -62,7 +62,7 @@ esp_err_t ts_storage_check_write_path(const char *path, bool include_children)
     if ((!strncasecmp(normalized, automation, n) && (!normalized[n] || normalized[n] == '/')) ||
         (include_children && !strcasecmp(normalized, TS_CONFIG_AUTO_SD_PARENT)))
         return ESP_ERR_NOT_ALLOWED;
-    if (!strcasecmp(normalized, "/sdcard/.upload.tmp")) return ESP_ERR_INVALID_ARG;
+    if (!strcasecmp(normalized, TS_SD_UPLOAD_TMP)) return ESP_ERR_INVALID_ARG;
     const char backups[] = "/sdcard/backups";
     n = sizeof(backups) - 1;
     if (!strncasecmp(normalized, backups, n) && (!normalized[n] || normalized[n] == '/') &&

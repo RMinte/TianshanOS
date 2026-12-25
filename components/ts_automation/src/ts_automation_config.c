@@ -1050,14 +1050,27 @@ esp_err_t ts_auto_config_eject_sd(bool root)
     return ret;
 }
 
+static esp_err_t refresh_and_pin_source(bool *pinned, ts_auto_config_error_t *error)
+{
+    esp_err_t ret = refresh_mode_locked(true, error);
+    *pinned = false;
+    if (ret == ESP_OK && s_config.source == TS_AUTO_CONFIG_SD) {
+        *pinned = ts_storage_sd_pin();
+        if (!*pinned) return fail(error, "storage_busy", ESP_ERR_INVALID_STATE);
+    }
+    return ret;
+}
+
 esp_err_t ts_auto_config_reload(ts_auto_config_error_t *error)
 {
     if (ts_maintenance_locked()) return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
     if(!s_config.writer)return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
     ts_auto_config_source_t source=s_config.source;
-    esp_err_t ret=refresh_mode_locked(true,error);
+    bool pinned;
+    esp_err_t ret=refresh_and_pin_source(&pinned,error);
     if(ret==ESP_OK && source==s_config.source)ret=ts_auto_config_open(source,error);
+    if (pinned) ts_storage_sd_unpin();
     xSemaphoreGiveRecursive(s_config.writer);return ret;
 }
 
@@ -1073,7 +1086,8 @@ esp_err_t ts_auto_config_backup(const char *version,ts_auto_config_error_t *erro
     if (ts_maintenance_locked()) return fail(error,"no_permission",ESP_ERR_NOT_ALLOWED);
     if(!s_config.writer)return ESP_ERR_INVALID_STATE;
     xSemaphoreTakeRecursive(s_config.writer, portMAX_DELAY);
-    esp_err_t ret=refresh_mode_locked(true,error);
+    bool pinned;
+    esp_err_t ret=refresh_and_pin_source(&pinned,error);
     if(ret==ESP_OK)ret=mode_version(version,error);
     if(ret==ESP_OK)ret=check_version(version,error);
     if(ret==ESP_OK && s_config.source!=TS_AUTO_CONFIG_SD)ret=fail(error,"backup_requires_sd_mode",ESP_ERR_INVALID_STATE);
@@ -1100,7 +1114,9 @@ esp_err_t ts_auto_config_backup(const char *version,ts_auto_config_error_t *erro
             fail(error,ret==ESP_ERR_INVALID_SIZE?"storage_full":ret==ESP_ERR_NOT_FINISHED?"save_outcome_unknown":"storage_write_failed",ret);
         }
     }
-    free(bytes);cJSON_Delete(json);xSemaphoreGiveRecursive(s_config.writer);return ret;
+    free(bytes);cJSON_Delete(json);
+    if (pinned) ts_storage_sd_unpin();
+    xSemaphoreGiveRecursive(s_config.writer);return ret;
 }
 
 typedef struct {

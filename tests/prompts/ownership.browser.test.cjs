@@ -897,19 +897,21 @@ for(const language of ['zh-CN','en-US']){
  });
 }
 
-// ts_http_send_error returns only {error} for both upload conflicts.
-for (const language of ['zh-CN','en-US']) for (const [reason, uncertain] of [
+// Upload errors from ts_http_send_error carry {error} without an API code.
+for (const language of ['zh-CN','en-US']) for (const [reason, uncertain, status = 409, error = reason] of [
  ['automation_configuration_managed', false],
- ['file_replace_uncertain', true]
+ ['file_replace_uncertain', true],
+ ['storage_busy', false],
+ ['sd_unavailable', false, 404, 'SD card not mounted']
 ]) {
- test(`R06: file upload 409 preserves ${reason} without retry ${language}`,async()=>{
+ test(`R06: file upload ${status} preserves ${reason} without retry ${language}`,async()=>{
   const {page,context,errors}=await pageFor(language);let attempts=0;
   try {
    await page.route('**/api/v1/file/upload?*',async route=>{
     attempts++;assert.equal(route.request().method(),'POST');
     assert.equal(new URL(route.request().url()).searchParams.get('path'),'/sdcard/replacement.bin');
     assert.equal(route.request().headers().authorization,'Bearer local-root');
-    await route.fulfill(attempts===1?{status:409,json:{error:reason}}:{status:200,json:{status:'uploaded',path:'/sdcard/replacement.bin',size:3}});
+    await route.fulfill(attempts===1?{status,json:{error}}:{status:200,json:{status:'uploaded',path:'/sdcard/replacement.bin',size:3}});
    });
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    const first=await page.evaluate(async({reason,uncertain})=>{
@@ -933,6 +935,7 @@ for (const language of ['zh-CN','en-US']) for (const [reason, uncertain] of [
    assert.equal(first.failure.token,reason);assert.equal(first.failure.uncertain,uncertain);
    assert.deepEqual(first.selection,['replacement.bin']);assert(first.text.includes(first.heading));assert(first.text.includes(first.hint));assert(!first.text.includes(reason));assert.equal(attempts,1);
    if(!uncertain) assert(first.text.includes(first.why));
+   if(status===404) assert.match(first.text,language==='zh-CN'?/SD 卡未挂载/:/SD card is not mounted/);
    const second=await page.evaluate(()=>uploadFiles());assert.equal(second.success,1);assert.equal(second.failures.length,0);assert.equal(attempts,2);assert.deepEqual(errors,[]);
   } finally {await context.close();}
  });

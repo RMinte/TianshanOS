@@ -117,7 +117,12 @@ esp_err_t ts_api_sd_prepare(const cJSON *p,uint32_t sid,ts_api_result_t *r){(voi
 esp_err_t ts_api_sd_eject(const cJSON *p,uint32_t sid,ts_api_result_t *r){return ts_api_sd_prepare(p,sid,r);}
 esp_err_t ts_api_sd_inspect(const cJSON *p,uint32_t sid,ts_api_result_t *r){return ts_api_sd_prepare(p,sid,r);}
 
-bool ts_storage_sd_pin(void) { assert(!pinned);return pinned=true; }
+static int pin_error;
+bool ts_storage_sd_pin(void) {
+    assert(!pinned);
+    if (pin_error) { errno=pin_error; return false; }
+    return pinned=true;
+}
 void ts_storage_sd_unpin(void) { assert(pinned);pinned=false; }
 bool ts_storage_sd_inhibited(void) { return upgrading; }
 esp_err_t ts_storage_vfs_init(void) {return ESP_OK;}
@@ -294,6 +299,13 @@ static void upload_cases(void)
 {
     const char *path="/sdcard/image.bin";
     original_file(path,"old");
+    pin_error=ENODEV;
+    upload(path,404,"SD card not mounted");
+    pin_error=EBUSY;
+    upload(path,409,"storage_busy");
+    pin_error=0;
+    has_text(path,"old");
+    assert(!pinned && !ts_storage_exists(TMP));
     for (int fault=F_OPEN;fault<=F_UNLINK;fault++) {
         storage_fault=fault;
         upload(path,500,"Failed");

@@ -33,7 +33,8 @@ static unsigned sd_probes,legacy_reads;
 static const cJSON *legacy_document;
 static uint64_t sd_generation=1;
 static bool pinned;
-bool ts_storage_sd_pin(void){assert(!pinned);return pinned=sd_mounted;}
+static unsigned shared_pins;
+bool ts_storage_sd_pin(void){assert(!pinned);++shared_pins;return pinned=sd_mounted;}
 void ts_storage_sd_unpin(void){assert(pinned);pinned=false;}
 uint64_t ts_storage_sd_generation(void){return sd_generation;}
 bool ts_storage_sd_mounted(void){return sd_mounted;}

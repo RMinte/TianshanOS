@@ -140,6 +140,7 @@ esp_err_t ts_storage_spiffs_stats(ts_storage_stats_t *stats)
     stats->total_bytes = total;
     stats->used_bytes = used;
     stats->free_bytes = total - used;
+    stats->cached = false;
     
     return ESP_OK;
 }

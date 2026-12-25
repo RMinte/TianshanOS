@@ -652,9 +652,11 @@ class TianshanAPI {
         const json = await response.json();
         if (!response.ok || json.status !== 'uploaded' || (json.code !== undefined && json.code !== 0)) {
             const metadata = {httpStatus: response.status};
-            if (response.status === 409 && json?.code === undefined &&
-                (json?.error === 'automation_configuration_managed' || json?.error === 'file_replace_uncertain')) {
-                metadata.failureToken = json.error;
+            if (json?.code === undefined) {
+                if (response.status === 404 && json?.error === 'SD card not mounted')
+                    metadata.failureToken = 'sd_unavailable';
+                if (response.status === 409 && ['automation_configuration_managed', 'file_replace_uncertain', 'storage_busy'].includes(json?.error))
+                    metadata.failureToken = json.error;
             }
             throw new ApiOperationError(json, 'file.upload', metadata);
         }

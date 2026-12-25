@@ -3251,7 +3251,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
             auth_required: { why: 'your session is no longer valid', hint: 'Sign in again.' },
             network_lost: { why: 'the device cannot be reached', hint: 'Check the network connection between this computer and the device.' },
             invalid_response: { why: 'the device\'s response could not be read', hint: 'Refresh the page and check the current status before trying again.' },
-            sd_unavailable: { why: 'the SD card is not available', hint: 'Make sure the SD card is inserted and mounted.' },
+            sd_unavailable: { why: 'the SD card is not mounted', hint: 'Make sure the card is inserted, then mount it and try again.' },
             storage_failed: { why: 'the device could not save the changes', hint: 'Check that the SD card is inserted if you use one. See Terminal → System logs.' },
             no_detail: { why: 'the device did not return a specific reason', hint: 'Open Terminal → System logs for details.' },
             page_error: { why: 'the page could not process this request', hint: 'Refresh the page. If the issue continues, send the error details to support.' },

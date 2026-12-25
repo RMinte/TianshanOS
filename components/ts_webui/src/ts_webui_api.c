@@ -555,27 +555,27 @@ static esp_err_t file_upload_handler(ts_http_request_t *req, void *user_data)
     }
     
     static atomic_flag uploading = ATOMIC_FLAG_INIT;
-    static const char tmp[] = "/sdcard/.upload.tmp";
     if (atomic_flag_test_and_set(&uploading)) return ts_http_send_error(req, 409, "storage_busy");
-    bool pinned = ts_storage_sd_pin();
     char *slash = strrchr(path, '/');
     *slash = 0;
-    ret = pinned ? ts_storage_mkdir_p(path) : ESP_ERR_INVALID_STATE;
+    bool pinned = ts_storage_sd_pin();
+    ret = pinned ? ts_storage_mkdir_p(path) : (errno == ENODEV ? ESP_ERR_NOT_FOUND : ESP_ERR_INVALID_STATE);
     *slash = '/';
     if (ret == ESP_OK && ts_storage_is_dir(path)) ret = ESP_ERR_INVALID_ARG;
     if (ret == ESP_OK) {
-        FILE *file = fopen(tmp, "wb");
-        ret = ESP_FAIL;
-        if (file) {
+        FILE *file = fopen(TS_SD_UPLOAD_TMP, "wb");
+        if (!file) ret = ESP_FAIL;
+        else {
             bool ok = fwrite(req->body, 1, req->body_len, file) == req->body_len;
             if (fflush(file) || fsync(fileno(file))) ok = false;
             if (fclose(file)) ok = false;
-            if (!ok || (unlink(path) && errno != ENOENT)) unlink(tmp);
-            else if (!rename(tmp, path)) ret = ESP_OK;
+            if (!ok || (unlink(path) && errno != ENOENT)) { unlink(TS_SD_UPLOAD_TMP); ret = ESP_FAIL; }
+            else if (rename(TS_SD_UPLOAD_TMP, path)) ret = ESP_FAIL;
         }
     }
     if (pinned) ts_storage_sd_unpin();
     atomic_flag_clear(&uploading);
+    if (ret == ESP_ERR_NOT_FOUND) return ts_http_send_error(req, 404, "SD card not mounted");
     if (ret == ESP_ERR_INVALID_STATE) return ts_http_send_error(req, 409, "storage_busy");
     if (ret == ESP_ERR_INVALID_ARG) return ts_http_send_error(req, 400, "storage_path_invalid");
     if (ret != ESP_OK) return ts_http_send_error(req, 500, "Failed to write file");

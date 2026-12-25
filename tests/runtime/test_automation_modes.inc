@@ -45,7 +45,12 @@ static void mode_cases(void)
     mode_name("Edited on SD");assert(!status().backup_matches && status().comparison_known);
     assert(ts_auto_file_fingerprint(TS_AUTO_FILE_INTERNAL,changed)==ESP_OK&&!strcmp(internal,changed));
     assert(ts_auto_config_backup(before.active_version,&error)==ESP_ERR_INVALID_STATE&&!strcmp(error.reason,"configuration_changed"));
+    unsigned start_pins=shared_pins;
+    assert(!pinned && ts_auto_config_reload(&error)==ESP_OK && !pinned && shared_pins>start_pins);
+    mode_assert_name("Edited on SD");
+    start_pins=shared_pins;
     before=status();assert(ts_auto_config_backup(before.active_version,&error)==ESP_OK);
+    assert(!pinned && shared_pins>start_pins);
     assert(status().backup_matches&&!strcmp(status().active_version,before.active_version));
     char *backup=NULL;assert(ts_auto_file_load(TS_AUTO_FILE_INTERNAL,&backup)==ESP_OK);
     cJSON *all=cJSON_Parse(backup);free(backup);

@@ -1,6 +1,8 @@
 """Production volume gate, real IDF driver signatures, no physical storage."""
 from test_console_lifecycle import IDF, body, run_native
 
+driver = "components/ts_storage/src/ts_storage_sd.c"
+
 code = r'''
 #include <assert.h>
 #include <pthread.h>
@@ -13,8 +15,8 @@ code = r'''
 #endif
 struct _reent;
 typedef int BaseType_t;
-typedef pthread_t TaskHandle_t;
-#define xTaskGetCurrentTaskHandle pthread_self
+typedef void *TaskHandle_t;
+static TaskHandle_t xTaskGetCurrentTaskHandle(void){return (void *)(uintptr_t)pthread_self();}
 #define portMUX_TYPE pthread_mutex_t
 #define portMUX_INITIALIZER_UNLOCKED PTHREAD_MUTEX_INITIALIZER
 #define portENTER_CRITICAL pthread_mutex_lock
@@ -31,10 +33,10 @@ esp_err_t __real_esp_vfs_unregister(const char *p){assert(0);return ESP_FAIL;}
 static int open_file(void *ctx,const char *path,int flags,int mode){
     assert(sd.refs);
     if(!strcmp(path,"/missing")){errno=ENOENT;return -1;}
-    return 3;
+    return !strcmp(path,"/second") ? 4 : 3;
 }
 static int close_file(void *ctx,int fd){
-    assert(fd==3 && sd.refs && !fd_role[fd]);
+    assert((fd==3 || fd==4) && sd.refs && !fd_role[fd]);
     assert(ts_storage_sd_begin_maintenance()!=ESP_OK);
     if(fail_close){errno=EIO;return -1;}
     return 0;
@@ -48,6 +50,33 @@ esp_err_t ts_log_close_sd_file(void){
     if(log_busy)return ESP_ERR_INVALID_STATE;
     return gate_close(&sd,3);
 }
+/* Mount and bus calls are synthetic. The VFS, refresh and stats logic are real. */
+static bool s_user_ejected;
+static unsigned s_generation, probes, reads;
+static void *s_card=&sd;
+bool ts_storage_sd_mounted(void){return s_card!=NULL;}
+static uint64_t available=1ULL<<33;
+static int sdmmc_get_status(void *card){assert(!sd.refs && sd.owner);probes++;return ESP_FAIL;}
+static int unmount_sd_locked(void){
+    assert(!sd.refs && sd.owner && !__wrap_esp_vfs_unregister("/sdcard"));
+    s_card=NULL;
+    ts_storage_stats_t stats;
+    assert(!ts_storage_sd_cached_stats(&stats));
+    ts_storage_sd_detach();return ESP_OK;
+}
+static int mount_sd_locked(void *cfg){
+    assert(!sd.refs && sd.owner && !s_card);
+    s_card=&sd;return __wrap_esp_vfs_register_fs("/sdcard",&ops,FLAGS,&sd);
+}
+void ts_storage_sd_finish_change(uint64_t gen){ts_storage_sd_end_check();}
+esp_err_t ts_storage_sd_inspect(ts_sd_media_t *m,bool probe){
+    assert(!probe && s_card && (sd.refs || sd.owner));reads++;
+    *m=(ts_sd_media_t){.mounted=true,.stats={.total_bytes=1ULL<<35,.free_bytes=available,
+        .used_bytes=(1ULL<<35)-available}};
+    ts_storage_sd_cache(&m->stats,1ULL<<36);
+    return ESP_OK;
+}
+''' + body(driver,'ts_storage_sd_stats') + body(driver,'ts_storage_sd_refresh') + r'''
 static void *client(void *p){
     assert(gate_open(&sd,"/a",O_RDONLY,0)<0 && errno==EBUSY);
     assert(!gate_opendir(&sd,"/") && errno==EBUSY);
@@ -96,12 +125,25 @@ int main(void){
     assert(!gate_closedir(&sd,dir));
     int fd=gate_open(&sd,"/font",O_RDONLY,0);
     assert(fd==3 && !gate_fcntl(&sd,fd,TS_F_SET_ROLE,TS_FD_FONT));
+    assert(gate_fcntl(&sd,-1,TS_F_SET_ROLE,TS_FD_LOG)==-1 && errno==EBADF);
+    assert(gate_fcntl(&sd,TS_SD_MAX_FILES,TS_F_SET_ROLE,TS_FD_LOG)==-1 && errno==EBADF);
+    int logfd=gate_open(&sd,"/second",O_WRONLY,0);
+    assert(logfd==4 && !gate_fcntl(&sd,logfd,TS_F_SET_ROLE,TS_FD_LOG));
     assert(ts_storage_sd_begin_maintenance()==TS_SD_FONT_BUSY);
+    ts_storage_stats_t sample;
+    assert(!ts_storage_sd_refresh() && !probes && sd.refs==2);
+    available=1ULL<<34;
+    assert(!ts_storage_sd_stats(&sample) && sample.free_bytes==available && !sample.cached && sd.refs==2);
+    assert(ts_storage_sd_inhibit(true) && !ts_storage_sd_stats(&sample) && !sample.cached);
+    assert(ts_storage_sd_inhibit(false));
+    assert(!gate_close(&sd,logfd));
+    assert(!ts_storage_sd_refresh() && !probes && sd.refs==1);
     fail_close=true;
     assert(gate_close(&sd,fd)<0 && errno==EIO && !sd.refs);
     fail_close=false;
     fd=gate_open(&sd,"/log",O_WRONLY,0);
     assert(!gate_fcntl(&sd,fd,TS_F_SET_ROLE,TS_FD_LOG));
+    assert(!ts_storage_sd_refresh() && !probes && sd.refs==1 && !log_calls);
     assert(ts_storage_sd_pin() && ts_storage_sd_begin_maintenance()!=ESP_OK && !log_calls);
     ts_storage_sd_unpin();
     log_busy=true;
@@ -110,15 +152,24 @@ int main(void){
     assert(!ts_storage_sd_begin_maintenance() && !sd.refs && log_calls==2);
     pthread_t thread;
     assert(!pthread_create(&thread,NULL,client,NULL) && !pthread_join(thread,NULL));
-    ts_storage_stats_t stats={.total_bytes=1024};
-    ts_storage_sd_cache(&stats);
-    assert(!ts_storage_sd_stats(&stats) && stats.total_bytes==1024);
+    assert(gate_open(&sd,"/self",O_RDONLY,0)<0 && errno==EBUSY);
+    unsigned before=reads;
+    assert(!ts_storage_sd_stats(&sample) && sample.cached && sample.free_bytes==available && reads==before);
+    ts_storage_sd_end_check();
+    available=1ULL<<32;
+    assert(!ts_storage_sd_refresh() && probes==1 && !sd.refs && !sd.owner);
+    assert(!ts_storage_sd_begin_maintenance());
+    assert(!ts_storage_sd_stats(&sample) && sample.cached && sample.free_bytes==available);
+    available=42;
+    ts_storage_sd_end_check();
+    assert(!ts_storage_sd_stats(&sample) && !sample.cached && sample.free_bytes==42);
+    assert(!ts_storage_sd_begin_maintenance());
     assert(!__wrap_esp_vfs_unregister("/sdcard"));
     ts_storage_sd_detach();
     ts_storage_sd_end_check();
-    assert(ts_storage_sd_stats(&stats)==ESP_ERR_INVALID_STATE && !stats.total_bytes);
+    assert(ts_storage_sd_stats(&sample)==ESP_ERR_NOT_FOUND && !sample.total_bytes && !sample.cached);
     assert(!sd.refs && !sd.owner && !ts_storage_sd_pin() && errno==ENODEV);
-    puts("PASS IDF VFS gate: mount failure, FD reuse, logs, fonts, OTA, pin, directory, EIO, independent volumes");
+    puts("PASS IDF VFS gate: resident font + log, shared refresh, idle remount, busy cache, FD bounds, OTA, EIO, independent volumes");
 }
 '''
 headers = {p: '' for p in ('freertos/FreeRTOS.h','freertos/semphr.h','freertos/task.h','sys/reent.h')}

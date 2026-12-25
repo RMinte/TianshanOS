@@ -51,25 +51,30 @@ static int ts_auto_config_eject_sd(bool root) {
 static bool ts_storage_sd_inhibited(void){return upgrading;}
 typedef cJSON* ts_api_result_t;
 typedef struct {unsigned level;} ts_session_t;
-typedef struct {char id[10]; uint64_t bytes; const char *filesystem; bool mounted,can_format;} ts_sd_media_t;
-typedef struct {uint64_t used_bytes,free_bytes;} ts_storage_stats_t;
+typedef struct {uint64_t total_bytes,used_bytes,free_bytes;bool cached;} ts_storage_stats_t;
+typedef struct {char id[10]; uint64_t bytes; const char *filesystem; bool mounted,can_format;ts_storage_stats_t stats;} ts_sd_media_t;
 static unsigned formats, random_id, probes;
-static bool locked, in_use, missing, remount_failed;
+static bool locked, in_use, missing, remount_failed, resident;
 static unsigned esp_random(void){return ++random_id;}
 static bool ts_maintenance_locked(void){return locked;}
 static int ts_security_validate_session(uint32_t uid,ts_session_t *u){u->level=uid;return ESP_OK;}
-static int ts_storage_sd_begin_maintenance(void){return in_use?ESP_ERR_INVALID_STATE:ESP_OK;}
+static int ts_storage_sd_begin_maintenance(void){return in_use||resident?ESP_ERR_INVALID_STATE:ESP_OK;}
 static bool pins;
-static bool ts_storage_sd_pin(void){assert(!pins);return pins=!in_use;}
+static bool ts_storage_sd_pin(void){
+    assert(!pins);
+    if(in_use || missing){errno=in_use?EBUSY:ENODEV;return false;}
+    return pins=true;
+}
 static void ts_storage_sd_unpin(void){assert(pins);pins=false;}
-static bool ts_storage_sd_begin_check(void){return !in_use;}
+static bool ts_storage_sd_begin_check(void){return !in_use && !resident;}
 static void ts_storage_sd_end_check(void){}
 static bool ts_storage_sd_mounted(void){return !missing;}
 static const char *ts_ota_recovery_notice(void){return NULL;}
-static int ts_storage_sd_stats(ts_storage_stats_t *s){s->used_bytes=1;s->free_bytes=1000000;return ESP_OK;}
+static uint64_t ts_storage_sd_cached_stats(ts_storage_stats_t *s){assert(in_use);*s=(ts_storage_stats_t){1000001,1,1000000,true};return 32000000000ULL;}
 static int ts_storage_sd_inspect(ts_sd_media_t *m,bool probe){
-    if(probe)++probes;
-    *m=(ts_sd_media_t){"ABCD-1234",32000000000ULL,"FAT32",!missing,true};
+    if(probe){assert(missing);++probes;}
+    if(resident)assert(pins);
+    *m=(ts_sd_media_t){"ABCD-1234",32000000000ULL,"FAT32",!missing,true,{2000002,2,2000000,false}};
     return missing?ESP_FAIL:ESP_OK;
 }
 static int ts_storage_sd_make_fat32(const char *id,void *buf,size_t n){
@@ -133,12 +138,28 @@ int main(void){
  assert(!ts_api_sd_inspect(params,3,&info)&&!probes&&cJSON_HasObjectItem(info,"media_state"));
  cJSON_Delete(info);cJSON_Delete(params);
  params=cJSON_Parse("{\"probe\":1,\"status\":\"false\"}");
+ assert(!ts_api_sd_inspect(params,3,&info)&&!probes);cJSON_Delete(info);
+ missing=true;
  assert(!ts_api_sd_inspect(params,3,&info)&&probes==1);cJSON_Delete(info);
+ missing=false;
+ resident=true;
+ assert(!ts_api_sd_inspect(params,3,&info)&&!strcmp(cJSON_GetObjectItem(info,"media_state")->valuestring,"mounted"));
+ assert(cJSON_GetArraySize(cJSON_GetObjectItem(info,"manifest"))==7 && !pins);
+ cJSON_Delete(info);
  upgrading=true;
+ assert(!ts_api_sd_inspect(params,4,&info)&&!strcmp(cJSON_GetObjectItem(info,"media_state")->valuestring,"mounted"));
+ cJSON *actions=cJSON_GetObjectItem(info,"actions");
+ assert(cJSON_IsFalse(cJSON_GetObjectItem(actions,"fill")) && cJSON_IsFalse(cJSON_GetObjectItem(actions,"format")));
+ assert(cJSON_IsFalse(cJSON_GetObjectItem(info,"cached")) && !pins);
+ assert(cJSON_GetObjectItem(info,"free_bytes")->valuedouble==2000000);
+ cJSON_Delete(info);
+ assert(submit(3,"fill",id,false)==ESP_ERR_INVALID_STATE && submit(4,"format",id,true)==ESP_ERR_INVALID_STATE);
+ upgrading=false;resident=false;in_use=true;
  assert(!ts_api_sd_inspect(params,3,&info)&&!strcmp(cJSON_GetObjectItem(info,"media_state")->valuestring,"busy"));
  assert(cJSON_IsTrue(cJSON_GetObjectItem(info,"mounted"))&&probes==1);
  assert(cJSON_IsTrue(cJSON_GetObjectItem(info,"cached")) && cJSON_GetObjectItem(info,"free_bytes")->valuedouble==1000000);
- cJSON_Delete(info);cJSON_Delete(params);upgrading=false;
+ assert(cJSON_GetObjectItem(info,"capacity_bytes")->valuedouble==32000000000ULL);
+ cJSON_Delete(info);cJSON_Delete(params);in_use=false;
  assert(submit(1,"fill",id,true)!=ESP_OK);
  assert(submit(3,"format",id,true)!=ESP_OK);
  assert(submit(4,"format",id,false)!=ESP_OK);
@@ -151,8 +172,9 @@ int main(void){
  assert(!submit(3,"fill",id,false)&&!strcmp(current.reason,"busy"));in_use=false;
  missing=true;assert(submit(4,"format",id,true)==ESP_OK&&current.reason);missing=false;
  assert(!formats);
- locked=true;
- assert(submit(3,"fill",id,false)==ESP_OK&&!current.reason&&current.created==127);
+ locked=true;resident=true;
+ assert(submit(3,"fill",id,false)==ESP_OK&&!current.reason&&current.created==127 && !pins);
+ resident=false;
  locked=false;
  assert(access("card/fonts/pixel9x9.fnt",F_OK)!=0);
  assert(access("card/recovery/README.txt",F_OK)!=0);

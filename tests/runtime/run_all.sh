@@ -60,6 +60,7 @@ python3 tests/runtime/test_http_fetch.py
 python3 tests/runtime/test_https_startup.py
 python3 tests/runtime/test_sd_prepare.py
 python3 tests/runtime/test_sd_access.py
+python3 tests/runtime/test_storage_space.py
 python3 tests/runtime/test_sd_media.py
 python3 tests/runtime/test_ota_upload_handlers.py
 python3 tests/runtime/test_ota_lifecycle.py

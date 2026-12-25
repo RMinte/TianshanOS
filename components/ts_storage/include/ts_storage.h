@@ -77,6 +77,7 @@ typedef struct {
     uint64_t total_bytes;
     uint64_t used_bytes;
     uint64_t free_bytes;
+    bool cached;             /**< Last reading during exclusive maintenance */
 } ts_storage_stats_t;
 
 /**
@@ -216,9 +217,10 @@ esp_err_t ts_storage_format_spiffs(void);
 /*                           SD Card Operations                               */
 /*===========================================================================*/
 
-/* Pins cover the gaps between individual file operations in a local save. */
+#define TS_SD_UPLOAD_TMP "/sdcard/.upload.tmp"
 enum { TS_SD_MAX_FILES = 10, TS_SD_OTA_BUSY = 0x7d01, TS_SD_FONT_BUSY };
 esp_err_t ts_storage_vfs_init(void);
+/* A shared pin keeps the volume mounted across multiple file operations. */
 bool ts_storage_sd_pin(void);
 void ts_storage_sd_unpin(void);
 bool ts_storage_sd_inhibit(bool on);
@@ -226,7 +228,9 @@ bool ts_storage_sd_inhibited(void);
 bool ts_storage_sd_begin_check(void);
 void ts_storage_sd_end_check(void);
 void ts_storage_sd_detach(void);
-void ts_storage_sd_cache(const ts_storage_stats_t *stats);
+void ts_storage_sd_cache(const ts_storage_stats_t *stats, uint64_t card_bytes);
+/* Returns physical capacity, or zero without a valid same-mount snapshot. */
+uint64_t ts_storage_sd_cached_stats(ts_storage_stats_t *stats);
 bool ts_www_begin_update(void);
 void ts_www_end_update(void);
 esp_err_t ts_storage_sd_begin_maintenance(void);
@@ -258,7 +262,7 @@ esp_err_t ts_storage_unmount_sd(void);
 bool ts_storage_sd_mounted(void);
 
 /**
- * @brief Get SD card storage stats
+ * @brief Read live SD capacity, or the last sample only during exclusive maintenance
  * 
  * @param stats Output stats structure
  * @return ESP_OK on success
@@ -277,8 +281,10 @@ typedef struct {
     bool mounted;
     bool can_format;
     bool full_partition;      /* The mounted partition reaches the end of the card. */
+    ts_storage_stats_t stats;
 } ts_sd_media_t;
 
+/* Caller holds an SD pin or exclusive ownership. Raw probing requires exclusive ownership. */
 esp_err_t ts_storage_sd_inspect(ts_sd_media_t *media, bool probe);
 esp_err_t ts_storage_sd_remount_fat32(ts_sd_media_t *media);
 esp_err_t ts_storage_sd_make_fat32(const char *expected_id, void *work, size_t size);

@@ -3261,7 +3261,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
             auth_required: { why: '登录已失效', hint: '请重新登录。' },
             network_lost: { why: '无法连接到设备', hint: '请检查这台电脑与设备之间的网络连接。' },
             invalid_response: { why: '设备返回的内容无法识别', hint: '请刷新页面后再试。' },
-            sd_unavailable: { why: 'SD 卡不可用', hint: '请确认 SD 卡已插好并已挂载。' },
+            sd_unavailable: { why: 'SD 卡未挂载', hint: '请确认已插入 SD 卡，挂载后再试。' },
             storage_failed: { why: '写入设备存储失败', hint: '若在用 SD 卡，请确认卡已插好；详情见“终端”→“系统日志”。' },
             no_detail: { why: '设备没有返回具体原因', hint: '可在“终端”页打开“系统日志”查看详细记录。' },
             page_error: { why: '页面处理这次操作时出了问题', hint: '请刷新页面后再试；如果仍然如此，请把“详情”里的内容反馈给开发者。' },

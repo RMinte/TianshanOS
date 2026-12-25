@@ -24,6 +24,7 @@ static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
 static uint8_t fd_role[TS_SD_MAX_FILES];
 static _Atomic bool maint_inhibit;
 static ts_storage_stats_t capacity;
+static uint64_t card_bytes;
 
 static volume *find_slot(const char *path) {
     if (path && !strcmp(path, "/sdcard")) return &sd;
@@ -95,29 +96,32 @@ esp_err_t ts_storage_sd_begin_maintenance(void) { return begin(&sd, true); }
 bool ts_storage_sd_begin_check(void) { return begin(&sd, false) == ESP_OK; }
 void ts_storage_sd_end_check(void) { finish(&sd); }
 
-void ts_storage_sd_cache(const ts_storage_stats_t *stats) {
+void ts_storage_sd_cache(const ts_storage_stats_t *stats, uint64_t bytes) {
     portENTER_CRITICAL(&mux);
     capacity = *stats;
+    capacity.cached = true;
+    card_bytes = bytes;
     portEXIT_CRITICAL(&mux);
 }
 
-esp_err_t ts_storage_sd_stats(ts_storage_stats_t *stats) {
-    if (!stats) return ESP_ERR_INVALID_ARG;
+uint64_t ts_storage_sd_cached_stats(ts_storage_stats_t *stats) {
     portENTER_CRITICAL(&mux);
-    *stats = capacity;
+    uint64_t bytes = sd.owner && ts_storage_sd_mounted() ? card_bytes : 0;
+    if (bytes) *stats = capacity;
     portEXIT_CRITICAL(&mux);
-    return stats->total_bytes ? ESP_OK : ESP_ERR_INVALID_STATE;
+    return bytes;
 }
 
 void ts_storage_sd_detach(void) {
     portENTER_CRITICAL(&mux);
     sd.ops = NULL;
     sd.ctx = NULL;
-    capacity = (ts_storage_stats_t){0};
+    card_bytes = 0;
     portEXIT_CRITICAL(&mux);
 }
 
 static int gate_fcntl(void *p, int fd, int cmd, int arg) {
+    if ((unsigned)fd >= TS_SD_MAX_FILES) { errno = EBADF; return -1; }
     if (cmd != TS_F_SET_ROLE) return sd.ops->fcntl_p(sd.ctx, fd, cmd, arg);
     portENTER_CRITICAL(&mux);
     fd_role[fd] = arg;
@@ -127,9 +131,7 @@ static int gate_fcntl(void *p, int fd, int cmd, int arg) {
 
 static int gate_open(void *p, const char *path, int flags, int mode) {
     volume *v = p;
-    /* The SD inspector reads the recovery manifest. WWW verification only needs stat. */
-    bool inspect = v == &sd && (flags & (O_ACCMODE | O_CREAT | O_TRUNC)) == O_RDONLY;
-    if (!take_ref(v, inspect)) return -1;
+    if (!take_ref(v, false)) return -1;
     int fd = v->ops->open_p(v->ctx, path, flags, mode);
     if (fd < 0) drop_ref(v);
     return fd;

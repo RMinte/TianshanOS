@@ -410,12 +410,12 @@
   "image.list.sd-missing": {
     "zh-CN": {
       "type": "inline",
-      "text": "读取图片列表失败：SD 卡不可用。请确认 SD 卡已插好并已挂载。",
+      "text": "读取图片列表失败：SD 卡未挂载。请确认已插入 SD 卡，挂载后再试。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "Failed to read the image list: the SD card is not available. Make sure the SD card is inserted and mounted.",
+      "text": "Failed to read the image list: the SD card is not mounted. Make sure the card is inserted, then mount it and try again.",
       "details": null
     }
   },

@@ -9,6 +9,7 @@
 
 #include "ts_storage.h"
 #include <stdatomic.h>
+#include <errno.h>
 #include "esp_log.h"
 #include "ts_event.h"
 #include "esp_vfs_fat.h"
@@ -381,12 +382,10 @@ esp_err_t ts_storage_sd_inspect(ts_sd_media_t *media, bool probe)
             if (drive == 0xff || f_getfree(volume, &free_clusters, &fs) != FR_OK) ret = ESP_FAIL;
             else {
                 uint64_t cluster = (uint64_t)fs->csize * s_card->csd.sector_size;
-                ts_storage_stats_t stats = {
-                    .total_bytes = (fs->n_fatent - 2) * cluster,
-                    .free_bytes = free_clusters * cluster,
-                };
-                stats.used_bytes = stats.total_bytes - stats.free_bytes;
-                ts_storage_sd_cache(&stats);
+                media->stats.total_bytes = (fs->n_fatent - 2) * cluster;
+                media->stats.free_bytes = free_clusters * cluster;
+                media->stats.used_bytes = media->stats.total_bytes - media->stats.free_bytes;
+                ts_storage_sd_cache(&media->stats, media->bytes);
                 media->filesystem = fat_name(fs->fs_type);
                 uint64_t end = fs->database + (uint64_t)(fs->n_fatent - 2) * fs->csize;
                 uint64_t sectors = media->bytes / 512;
@@ -469,6 +468,22 @@ esp_err_t ts_storage_unmount_sd(void)
     ts_storage_sd_finish_change(before);
     return ret;
 }
+
+esp_err_t ts_storage_sd_stats(ts_storage_stats_t *stats)
+{
+    if (!stats) return ESP_ERR_INVALID_ARG;
+    *stats = (ts_storage_stats_t){0};
+    if (!ts_storage_sd_pin()) {
+        if (errno == ENODEV) return ESP_ERR_NOT_FOUND;
+        return errno == EBUSY && ts_storage_sd_cached_stats(stats) ? ESP_OK : ESP_ERR_INVALID_STATE;
+    }
+    ts_sd_media_t media;
+    esp_err_t ret = ts_storage_sd_inspect(&media, false);
+    if (ret == ESP_OK) *stats = media.stats;
+    ts_storage_sd_unpin();
+    return ret;
+}
+
 esp_err_t ts_storage_sd_info(uint64_t *capacity,size_t *sector_size)
 {
     if (!ts_storage_sd_pin()) return ESP_ERR_INVALID_STATE;
@@ -478,15 +493,22 @@ esp_err_t ts_storage_sd_info(uint64_t *capacity,size_t *sector_size)
 }
 esp_err_t ts_storage_sd_refresh(void)
 {
-    /* Never issue a raw status command alongside active filesystem I/O. */
-    if (!ts_storage_sd_begin_check()) return ESP_ERR_INVALID_STATE;
-    esp_err_t ret = ESP_OK;
+    /* Active handles preclude bus commands, but can share mounted FatFs. */
+    ts_sd_media_t media;
+    if (!ts_storage_sd_begin_check()) {
+        if (!ts_storage_sd_pin()) return ESP_ERR_INVALID_STATE;
+        esp_err_t ret = ts_storage_sd_inspect(&media, false);
+        ts_storage_sd_unpin();
+        return ret;
+    }
     uint64_t before = s_generation;
+    esp_err_t ret = ESP_OK;
     if (s_user_ejected && !s_card) ret = ESP_ERR_NOT_FOUND;
     else if (!s_card || sdmmc_get_status(s_card) != ESP_OK) {
         if (s_card) ret = unmount_sd_locked();
         if (ret == ESP_OK) ret = mount_sd_locked(NULL);
     }
+    if (ret == ESP_OK) ret = ts_storage_sd_inspect(&media, false);
     ts_storage_sd_finish_change(before);
     return ret;
 }
