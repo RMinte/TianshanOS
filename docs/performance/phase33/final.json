@@ -1,0 +1,185 @@
+{
+  "boots": [
+    {
+      "name": "pre-recheck-A",
+      "version": "0.8.0+29203c2",
+      "uptime": 1111557,
+      "brightness": 57,
+      "protection": "正常运行",
+      "fan": [
+        "auto"
+      ],
+      "mounted": {
+        "spiffs": true,
+        "sd": true
+      }
+    },
+    {
+      "name": "A-boot",
+      "version": "0.8.0+s41fe95af",
+      "uptime": 12576,
+      "brightness": 57,
+      "protection": "正常运行",
+      "fan": [
+        "auto"
+      ],
+      "mounted": {
+        "spiffs": true,
+        "sd": true
+      }
+    },
+    {
+      "name": "pre-recheck-B",
+      "version": "0.8.0+s41fe95af",
+      "uptime": 460783,
+      "brightness": 57,
+      "protection": "正常运行",
+      "fan": [
+        "auto"
+      ],
+      "mounted": {
+        "spiffs": true,
+        "sd": true
+      }
+    },
+    {
+      "name": "B-boot",
+      "version": "0.8.0+sba775123",
+      "uptime": 12614,
+      "brightness": 57,
+      "protection": "正常运行",
+      "fan": [
+        "auto"
+      ],
+      "mounted": {
+        "spiffs": true,
+        "sd": true
+      }
+    },
+    {
+      "name": "pre-recheck-E",
+      "version": "0.8.0+sba775123",
+      "uptime": 474758,
+      "brightness": 57,
+      "protection": "正常运行",
+      "fan": [
+        "auto"
+      ],
+      "mounted": {
+        "spiffs": true,
+        "sd": true
+      }
+    },
+    {
+      "name": "E-boot",
+      "version": "0.8.0+29203c2",
+      "uptime": 10511,
+      "brightness": 57,
+      "protection": "正常运行",
+      "fan": [
+        "auto"
+      ],
+      "mounted": {
+        "spiffs": true,
+        "sd": true
+      }
+    }
+  ],
+  "original": {
+    "otadata": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3",
+    "ota_0": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1",
+    "ota_1": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d",
+    "www": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+  },
+  "final": {
+    "otadata": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3",
+    "ota_0": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1",
+    "ota_1": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d",
+    "www": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+  },
+  "js": "dd0c64abd748f19c749b2dece8e8ffc9ff723a658e3d91e245fe4ee22c6c94ee",
+  "meter": false,
+  "slot": "ota_0",
+  "app": "0.8.0+29203c2",
+  "power": "正常运行",
+  "mounts": {
+    "spiffs": true,
+    "sd": true
+  },
+  "boundary": {
+    "A-after": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped"
+      ],
+      "triggers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "commands": 6
+    },
+    "B-before": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [],
+      "triggers": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "commands": 6
+    },
+    "B-after": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped"
+      ],
+      "triggers": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "commands": 6
+    },
+    "B-clean": {
+      "ota": "idle",
+      "brightness": 57,
+      "original": 3,
+      "sim": [
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped",
+        "stopped"
+      ],
+      "triggers": [],
+      "commands": 0
+    }
+  }
+}
