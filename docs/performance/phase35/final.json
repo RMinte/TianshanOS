@@ -1,0 +1,88 @@
+{
+  "boot_versions": [
+    "0.8.0+29203c2",
+    "0.8.0+s104620be",
+    "0.8.0+29203c2"
+  ],
+  "slot": "ota_0",
+  "partition_table_unchanged": true,
+  "verified_partitions_before_and_after": {
+    "otadata": "8ba3b110139f45443d4f268d1a3373ef99a1718b71d51664531b83ee2d4b91a3",
+    "ota_0": "31575f027b2e65b521d91b9981c48e91778ffcf9979c5c2a6c5ba5da0a68c8c1",
+    "ota_1": "a806c513fe21949bc3f51a527664f969232bd3e9e91ba0a2a3ff8a96f5888c6d",
+    "www": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+  },
+  "app_slot_full_readback_equal": true,
+  "led_equal": true,
+  "fan_modes": [
+    "auto"
+  ],
+  "mounted": {
+    "spiffs": true,
+    "sd": true
+  },
+  "power": "正常运行",
+  "baseline_rules_and_commands_equal": [
+    30,
+    5
+  ],
+  "before_cleanup": {
+    "ota": "idle",
+    "brightness": 57,
+    "original": 3,
+    "sim": [
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped",
+      "stopped"
+    ],
+    "triggers": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "commands": 18
+  },
+  "restored": {
+    "ota": "idle",
+    "brightness": 57,
+    "original": 3,
+    "sim": [],
+    "triggers": [],
+    "commands": 0
+  },
+  "slow_request": {
+    "trial": 17,
+    "route": "automation/variables",
+    "duration_ms": 1133.4
+  }
+}
