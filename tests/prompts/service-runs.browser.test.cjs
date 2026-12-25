@@ -495,3 +495,45 @@ test('dashboard collapses overlapping invalidations, ignores payloads and reconc
   assert.equal(d.state.controls.length,0);
  });
 });
+
+test('dashboard rejects an older generation on a live socket and releases listeners on navigation',async()=>{
+ const d=serviceFixture(),run=d.state.runs.get(NEW);
+ Object.assign(run,{current:true,state:'ready',generation:8,confirmed_ms:500});
+ await kit.withPage('en-US',dashboardFixture(d),async({page})=>{
+  await page.evaluate(async()=>{
+   api.token='fixture';api.username=api.level='admin';
+   router.beginNavigation();
+   ws.ws=new WebSocket('ws://fixture');ws.ws.readyState=WebSocket.OPEN;
+   await loadSystemPage();await refreshQuickActions();await refreshServiceStates();
+   stopServiceStatusRefresh();
+   window.event33=(type='data',success=true)=>handleEvent({type,success,topic:'automation.services.changed',data:{}});
+  });
+  const lamp=page.locator('#quick-action-model-rule [data-service-commands]').first();
+  assert.equal(await lamp.getAttribute('data-state'),'ready');
+  for(const [generation,confirmed_ms] of [[7,501],[8,499]]){
+   Object.assign(run,{generation,confirmed_ms,state:'checking'});
+   await page.evaluate(async()=>{event33();await serviceStatusRead.promise;});
+   assert.equal(await lamp.getAttribute('data-state'),'ready');
+  }
+  Object.assign(run,{generation:1,confirmed_ms:1,state:'failed'});
+  await page.evaluate(async()=>{
+   ws.ws=new WebSocket('ws://fixture');ws.ws.readyState=WebSocket.OPEN;
+   event33('subscribed');await serviceStatusRead.promise;
+  });
+  assert.equal(await lamp.getAttribute('data-state'),'failed');
+  assert.deepEqual(await page.evaluate(async()=>{
+   const original=api.call.bind(api);
+   let release,reads=0;
+   const gate=new Promise(resolve=>release=resolve);
+   api.call=async(...a)=>{if(a[0]==='automation.services.list'){reads++;await gate;}return original(...a);};
+   event33('subscribed',false);
+   if(reads)throw Error('failed subscription dispatched');
+   event33();event33();
+   const pending=serviceStatusRead.promise;
+   router.navigation.dispose();
+   release();await pending;
+   event33();document.dispatchEvent(new Event('visibilitychange'));
+   return [reads,subscriptionManager.subscriptions.has('automation.services.changed')];
+  }),[1,false]);
+ });
+});
