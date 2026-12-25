@@ -446,7 +446,6 @@ code,pre,kbd,samp{font-family:var(--mono)}
 .btn.icon.sm.reveal{width:auto;min-width:var(--h-sm);padding:0 8px;gap:0}
 .btn-group>.btn.icon.sm.reveal{width:auto;min-width:calc(var(--h-sm) - 2px);padding:0 7px}
 .btn-group>.btn.reveal>.btn-lbl{min-width:0}
-.btn-group>.btn.reveal>.btn-lbl>span{text-overflow:ellipsis}
 .btn.reveal>.btn-lbl{display:grid;grid-template-columns:0fr;opacity:0;margin-left:0;transition:grid-template-columns .24s var(--spring),opacity .16s ease,margin-left .24s var(--spring)}
 .btn.reveal>.btn-lbl>span{display:block;overflow:hidden;white-space:nowrap}
 @media (hover:hover) and (pointer:fine){
@@ -2282,7 +2281,7 @@ html[data-theme="dark"] .sd-ack-label:has(input:checked){background:rgba(240,75,
 .ota-outcome[hidden],#ota-backup-choice[hidden],#ota-read-status[hidden]{display:none}
 
 /* Top-left brand Easter egg: Emoji2Pixel + 42°02′N · 7439m */
-.header>.brand{position:relative;color:var(--ink);cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;--brand-ice:#0072ce;--brand-ice-glow:rgba(0,114,206,.24)}
+.header>.brand{position:relative;color:var(--ink);cursor:default;user-select:none;-webkit-user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;--brand-ice:#0072ce;--brand-ice-glow:rgba(0,114,206,.24)}
 html[data-theme="dark"] .header>.brand{--brand-ice:#b8f2ff;--brand-ice-glow:rgba(184,242,255,.44)}
 html:not(.is-scrolled) .header>.brand:active{transform:scale(.974)}
 html:not(.is-scrolled) .header>.brand.is-tapped{animation:brand-tap-ack .135s var(--spring)}
