@@ -2,7 +2,7 @@
 
 本目录记录 RM-01（ESP32-S3）性能分支的实验条件、结果和复算方法。固件提交、计时构建和设备最后保留的版本分别记录。每组字母代号仅在相应报告内有效。
 
-## 从基线到 P3.3
+## 从基线到 P3.4
 
 | 阶段 | 关键结果与范围 | 证据 |
 |---|---|---|
@@ -15,6 +15,7 @@
 | P3.1 | E 版计时构建，模拟启动三次。每次监控重新建连 8 次，每次检查平均约 1.25 秒，约 70% 在连接准备。 | [阶段计时与资源](phase31/README.md) |
 | P3.2 | `9c494f9d` 仅在同一日志观察任务内复用。三对模拟启动实测监控建连 8→1，观察任务累计 CPU 减少约 78.6%，期间额外占用约 55.5 KiB PSRAM。 | [同机对照](phase32/README.md) |
 | P3.3 | `28e47cdf` 增加 WebSocket 状态变化通知，保留定时核对和原 SSH 检查节奏。六档就绪模拟各一次，确认到下一帧回调均值 1,301→50 ms。 | [对照](phase33/README.md) · [方法](phase33/method.md) · [现场恢复](phase33/final.json) |
+| P3.4 | 日志与服务卡启动预检移出 HTTP 处理线程。15 个配对窗口内页面主动只读中位数 870→28 ms。旧实例核验期间其他启动仍共用执行器。 | [对照](phase34/README.md) · [方法](phase34/method.md) · [恢复](phase34/final.json) |
 
 ## P3.4 的测量起点
 
@@ -34,4 +35,5 @@ python3 -B docs/performance/phase31/review.py
 python3 -B docs/performance/phase32/recalc.py
 python3 -B docs/performance/phase33/compare.py
 python3 -B docs/performance/phase33/review.py
+python3 -B docs/performance/phase34/replay.py
 ```
