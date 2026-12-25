@@ -7876,21 +7876,31 @@ async function showServiceRunLog(runId, follow = false) {
     modal.innerHTML = sheet(720,escapeHtml(run.name || run.command_id),`<p class="t-note runs-intro">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${escapeHtml(run.port ?? '')} · ${serviceRunText('logHint')}</p><pre class="term" data-run-log style="height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre><div data-run-log-error class="t-note" role="status" style="margin-top:8px"></div>`,
         `<button type="button" class="btn lg" data-log-close>${t('common.close')}</button><button type="button" class="btn lg" data-log-refresh><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${t('common.refresh')}</button><button type="button" class="btn lg primary" data-log-follow><svg class="i" aria-hidden="true"><use href="#ri-follow-line"/></svg><span>${serviceRunText('follow')}</span></button>`, "this.closest('.sheet').querySelector('[data-log-close]').click()");
     document.body.appendChild(modal);
-    let timer=null, fetching=false, scrollToEndRequested=false;
+    let timer=null, fetching=false, scrollToEndRequested=false, pending=null;
+    const sameRun = () => {
+        const latest = serviceRuns.get(runId);
+        return latest && ['generation','command_id','host','port','username','keyid','log_file']
+            .every(key => latest[key] === run[key]);
+    };
     const current = () => modal.isConnected && document.getElementById(modal.id)===modal;
-    const stop = () => {clearInterval(timer);timer=null;modal.querySelector('[data-log-follow] span').textContent=serviceRunText('follow');};
-    modal._close = () => {stop();modal.remove();if (parent?.isConnected) parent.classList.remove('hidden');};
+    const stop = () => {pending?.abort();clearInterval(timer);timer=null;modal.querySelector('[data-log-follow] span').textContent=serviceRunText('follow');};
+    const offline = () => {stop();modal.querySelector('[data-run-log-error]').textContent=serviceRunText('recordsUnavailable');};
+    window.addEventListener('offline', offline);
+    modal._close = () => {window.removeEventListener('offline', offline);stop();modal.remove();if (parent?.isConnected) parent.classList.remove('hidden');};
     const logOutput = modal.querySelector('[data-run-log]');
     const load = async (scrollToEnd = false) => {
         if (!current() || document.hidden) return;
         scrollToEndRequested ||= scrollToEnd;
         if (fetching) return;
+        if (!sameRun()) {modal._close();return;}
         fetching=true;
+        pending=new AbortController();
         try {
             const file="'"+run.log_file.replace(/'/g,"'\\''")+"'";
             const result = requireApiSuccess(await api.call('ssh.exec',{host:run.host,port:run.port,user:run.username,keyid:run.keyid,
-                command:`if [ ! -e ${file} ]; then exit 44; fi; tail -100 -- ${file}`,timeout_ms:5000}, 'POST'),'ssh.exec');
-            if (!current()) return;
+                command:`if [ ! -e ${file} ]; then exit 44; fi; tail -100 -- ${file}`,timeout_ms:5000}, 'POST', {background:true,signal:pending.signal}),'ssh.exec');
+            if (!current() || pending.signal.aborted) return;
+            if (!sameRun()) {modal._close();return;}
             if(result.data?.exit_code===44){
                 stop();modal.querySelector('[data-run-log]').textContent=serviceRunText('logMissing');
                 modal.querySelector('[data-run-log-error]').textContent='';return;
@@ -7903,8 +7913,8 @@ async function showServiceRunLog(runId, follow = false) {
             scrollToEndRequested = false;
             modal.querySelector('[data-run-log-error]').textContent='';
         } catch (error) {
-            if (current()) {stop();modal.querySelector('[data-run-log-error]').innerHTML=failureNote({op:'home.quicklog',params:{user:run.username},error,endpoint:'ssh.exec',write:false});}
-        } finally {fetching=false;}
+            if (current() && !pending.signal.aborted) {stop();modal.querySelector('[data-run-log-error]').innerHTML=failureNote({op:'home.quicklog',params:{user:run.username},error,endpoint:'ssh.exec',write:false});}
+        } finally {pending=null;fetching=false;}
     };
     const toggle = () => {if (timer) stop();else {modal.querySelector('[data-log-follow] span').textContent=serviceRunText('stopFollow');timer=setInterval(load,2000);load(true);}};
     modal.querySelector('[data-log-close]').focus();

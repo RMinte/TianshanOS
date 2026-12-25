@@ -537,3 +537,26 @@ test('dashboard rejects an older generation on a live socket and releases listen
   }),[1,false]);
  });
 });
+for(const mode of ['offline','new generation','busy'])test('service log background dispatch: '+mode,async()=>{
+ const d=serviceFixture();
+ await kit.withPage('zh-CN',d.respond,async({page})=>{
+  await page.evaluate(()=>showServiceRuns());
+  let pending,signal,reads=0;const seen=new Promise(resolve=>signal=resolve);
+  await page.route('**/api/v1/ssh/exec',route=>{reads++;pending=route;signal();});
+  await page.evaluate(id=>{void showServiceRunLog(id,true)},OLD);
+  await seen;
+  assert.equal(pending.request().headers()['x-ts-dispatch'],'background');
+  await page.locator('[data-log-refresh]').click();
+  if(mode==='offline')await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  if(mode==='new generation')await page.evaluate(id=>{
+   const r=serviceRuns.get(id);
+   serviceRuns.set(id,{...r,generation:r.generation+1});
+  },OLD);
+  await pending.fulfill(mode==='busy'?{status:409,json:{error:'busy'}}:{json:{code:0,data:{exit_code:0,stdout:'STALE_OUTPUT'}}});
+  await page.waitForTimeout(2200);
+  assert.equal(reads,1);
+  assert.doesNotMatch(await page.locator('body').innerText(),/STALE_OUTPUT/);
+  if(mode==='new generation')assert.equal(await page.locator('[data-run-log]').count(),0);
+  else assert((await page.locator('[data-run-log-error]').innerText()).trim());
+ });
+});
