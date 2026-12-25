@@ -88,10 +88,10 @@ def action(build, candidate):
                 prefixes={k: sum(frames[f] for f in path) for k, path in paths.items()})
 
 
-def inspect(build, candidate):
+def inspect(build, candidate, *, idf='v5.5.2'):
     desc = json.loads((build / 'project_description.json').read_text())
     check((desc['target'], desc['git_revision'], desc['app_elf']) ==
-          ('esp32s3', 'v5.5.2', 'TianShanOS.elf'), 'Wrong target or SDK')
+          ('esp32s3', idf, 'TianShanOS.elf'), 'Wrong target or SDK')
     flags, = [x['command'] for x in json.loads((build / 'compile_commands.json').read_text())
               if x['file'].endswith('/ts_action_manager.c')]
     check(re.findall(r' -O\w+', flags) == [' -O2'], 'Expected -O2')
