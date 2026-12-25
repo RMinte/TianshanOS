@@ -432,7 +432,7 @@ static void source_cases(void)
     ts_auto_source_t first;assert(ts_source_get_copy("stream",&first)==ESP_OK && first.instance);
     strcpy(source.id,"other");assert(ts_source_register(&source)==ESP_OK);
     ts_auto_source_t other;assert(ts_source_get_copy("other",&other)==ESP_OK);
-    sio_connection_t *old=&s_sio_ctx.connections[0],*stable=&s_sio_ctx.connections[1];
+    sio_connection_t *old=&s_connections[0],*stable=&s_connections[1];
     memset(old,0,sizeof(*old));memset(stable,0,sizeof(*stable));
     strcpy(old->source_id,"stream");old->source_instance=first.instance;old->allocated=true;old->task_handle=(void*)1;
     old->pending_mutex=xSemaphoreCreateMutex();assert(old->pending_mutex);

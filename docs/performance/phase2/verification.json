@@ -1,0 +1,145 @@
+{
+  "commit": "9650d4576c5fd592acfb815afa6d7e371961e12b",
+  "sdk": "30aaf64524299d3bde422ca9a2848090d1bc5d0f",
+  "compiler": "xtensa-esp-elf-gcc (crosstool-NG esp-14.2.0_20251107) 14.2.0",
+  "sdkconfig_matches_tracked": true,
+  "staged_spiffs_files_matching_observed_B": 32,
+  "shipping_image_checks": [
+    "PASS same-build www.bin and flasher mapping",
+    "PASS 32 SPIFFS files, one representation per resource",
+    "PASS byte-identical www.bin reconstruction"
+  ],
+  "exit_status": {
+    "tests/runtime/run_all.sh": 0,
+    "ws_host": 0,
+    "ws_operation_adapter": 0,
+    "ws_reviewer": 0,
+    "ws_f1_f2": 0,
+    "fan_monitor": 0,
+    "fan_review": 0,
+    "fan_review_ui": 0,
+    "fan_decay": 0,
+    "fan_decay_ui": 0,
+    "tti_1000": 0,
+    "tti_60000": 0,
+    "tti_ui": 0,
+    "web": 0,
+    "ci": 0,
+    "P0_built_web": 0,
+    "test:packaged": 0,
+    "xterm_assets": 0,
+    "P1_matcher": 0,
+    "P0_variables": 0
+  },
+  "browser_mock": {
+    "browser": "157.0.8103.51",
+    "harness": "f5dba74d2940202e6d3a9c973603cfa853f9724c",
+    "assets": {
+      "commit": "9650d4576c5fd592acfb815afa6d7e371961e12b",
+      "build_sha256": "cea4e816aab220a2159af1355f7f9de7295edad12557bcbbce76e4115320abc8",
+      "www_sha256": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367",
+      "assetVersion": "50ce31edc9a8a635",
+      "appGzipSHA256": "1c3c539a06d8c33b3b96f252f9dae01668a020284eb3b20ba15a5176489cc5ac"
+    },
+    "layouts": {
+      "desktop": {
+        "transitions": 4,
+        "width": 1440,
+        "inner": 1440,
+        "reduced": false,
+        "labels": [
+          [
+            "Fixture 0",
+            249,
+            249
+          ],
+          [
+            "Fixture 1",
+            249,
+            249
+          ],
+          [
+            "Fixture 2",
+            249,
+            249
+          ],
+          [
+            "Fixture 3",
+            249,
+            249
+          ]
+        ]
+      },
+      "mobile": {
+        "transitions": 0,
+        "width": 390,
+        "inner": 390,
+        "reduced": true,
+        "labels": [
+          [
+            "Fixture 0",
+            262,
+            262
+          ],
+          [
+            "Fixture 1",
+            262,
+            262
+          ],
+          [
+            "Fixture 2",
+            262,
+            262
+          ],
+          [
+            "Fixture 3",
+            262,
+            262
+          ]
+        ]
+      }
+    },
+    "simulated_trigger_ms": 120,
+    "cold_warm_pairs": 1
+  },
+  "matcher": {
+    "cases": 18,
+    "peak_bytes": 131072,
+    "max_end_bytes": 0
+  },
+  "dry_run": [
+    "metadata a6f7f81 OK",
+    "console d605adc OK",
+    "log b197c7a OK",
+    "lpmu 1dd6fcf OK",
+    "idle f54258c 1788af4 OK",
+    "executor f54258c 1788af4 e5f3ef9 OK",
+    "all 9650d45 f54258c 1788af4 1dd6fcf b197c7a d605adc e5f3ef9 a6f7f81 OK"
+  ],
+  "logs_sha256": {
+    "runtime-final.log": "b3988448478f2b1d25c385fe50c6c53e0bc8d524ed352e4f8ac208999854c019",
+    "check-web-final.log": "f08dd1b1a0f5533a32dcde5f2d8b4fb308ca1292cae6c903bcdf049e47589e39",
+    "packaged-final.log": "e18e8068a2dbe378d381456fc00559960fb28fa09619b783393b08d38f7cb739",
+    "xterm-final.log": "10e965f5f6e26be957fd9596b7d9f5d3462d6b2503b608dc7a8031f47b06b35f",
+    "matcher-final/result.jsonl": "d80409288bf242f49ee98d272160381c68875105a44687c2b2efe38d117690dd",
+    "variables-final.jsonl": "3e7f49c524978a882df0bfe257e985632bfa1d023e4b27b8ea2855be3617a766",
+    "checks-final/status.tsv": "a9fdafaf5d458bdf7631e8f2d6d00b2b31f988c5a3e74ac73b8a38ecb50167aa",
+    "ui-final/batch-1/browser.jsonl": "e4012aef70f5a7cf9329392a606e1cf68fd75cefa855856af1843bbab8e49287",
+    "rollback-check-modes.txt": "eb245b259eca5b570b16d0923814f9d8f911f8acf67792a850774cac8621aab2",
+    "checks-final/ws_host.log": "6113569fb8ad3abdbc98870e6840d762646f383afb9f93bcb4889fa4392ad04e",
+    "checks-final/ws_operation_adapter.log": "4101934d66994252f329d2b7921b6db308e7be3c72f2bcc04e746fc989dd811f",
+    "checks-final/ws_reviewer.log": "67124982373f1fffd8a58eb534c82c60270b065409c5b8b55a69c3f51bad37cf",
+    "checks-final/ws_f1_f2.log": "91af361410e57ae582f7e5163fa33012470491826fc4db8a01eead0ce40ebca2",
+    "checks-final/fan_monitor.log": "6ad39f7721c2f95de81fb94fadd5b9246e1d28488c740b8379d9224bdf8f4453",
+    "checks-final/fan_review.log": "bbab0e2f4167c30c96e9baf6e560f6d13f38cda912777f8381b3e920d8405403",
+    "checks-final/fan_review_ui.log": "9000812870507923e7a4408e90f8a2bd1085f9a3cd8249421587578f4ccb9ef4",
+    "checks-final/fan_decay.log": "ddb885aefe933c27d9fa65a4e628c4c753d3f6455caa7479e32fff35048045d5",
+    "checks-final/fan_decay_ui.log": "6e2d312c6d2585b27f29e07fe345be22c33f2be4bb61dade76370117acf9a093",
+    "checks-final/tti_1000.log": "62e9b0aaf93fe55266eb3b13d2352d42d7064056e73a98d09d1c86cd2497f9a8",
+    "checks-final/tti_60000.log": "62e9b0aaf93fe55266eb3b13d2352d42d7064056e73a98d09d1c86cd2497f9a8",
+    "checks-final/tti_ui.log": "ab0141648ff46fdd8457437dc7ca803bb07502685c0750a823921545c12abcee",
+    "checks-final/web.log": "b6ea5e11dc601de93c0c9680b0fc73c9f5472c3e887066f00274b44c7f28f6dc",
+    "checks-final/ci.log": "950fbf9cba68c443acfffbd82b174ea0bf3d56c4cdc74b5872ca01411c113afe"
+  },
+  "board_C": null
+}

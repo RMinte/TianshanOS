@@ -17,7 +17,7 @@
 /*===========================================================================*/
 
 /* English strings (default) */
-static const char *s_strings_en[TS_STR_MAX] = {
+static const char *const s_strings_en[TS_STR_MAX] = {
     /* System messages */
     [TS_STR_WELCOME]           = "Welcome to TianShanOS",
     [TS_STR_VERSION]           = "Version",
@@ -89,7 +89,7 @@ static const char *s_strings_en[TS_STR_MAX] = {
 };
 
 /* Simplified Chinese strings */
-static const char *s_strings_zh_cn[TS_STR_MAX] = {
+static const char *const s_strings_zh_cn[TS_STR_MAX] = {
     /* System messages */
     [TS_STR_WELCOME]           = "欢迎使用天山操作系统",
     [TS_STR_VERSION]           = "版本",
@@ -161,13 +161,13 @@ static const char *s_strings_zh_cn[TS_STR_MAX] = {
 };
 
 /* Language names */
-static const char *s_language_names[TS_LANG_MAX] = {
+static const char *const s_language_names[TS_LANG_MAX] = {
     [TS_LANG_EN]    = "English",
     [TS_LANG_ZH_CN] = "简体中文",
 };
 
 /* All string tables */
-static const char **s_string_tables[TS_LANG_MAX] = {
+static const char *const *const s_string_tables[TS_LANG_MAX] = {
     [TS_LANG_EN]    = s_strings_en,
     [TS_LANG_ZH_CN] = s_strings_zh_cn,
 };

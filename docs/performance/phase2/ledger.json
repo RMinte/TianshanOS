@@ -1,0 +1,281 @@
+{
+  "A_to_C_estimates": {
+    "breathing": {
+      "measured_A_to_B": -2692,
+      "worker_reaped": 25116,
+      "worker_running": 9660
+    },
+    "fire": {
+      "measured_A_to_B": -2692,
+      "worker_reaped": 25116,
+      "worker_running": 9660
+    },
+    "gif": {
+      "measured_A_to_B": -2672.0,
+      "worker_reaped": 25136.0,
+      "worker_running": 9680.0
+    },
+    "static": {
+      "measured_A_to_B": -2692,
+      "worker_reaped": 25116,
+      "worker_running": 9660
+    }
+  },
+  "B": {
+    "app_bytes": 2258128,
+    "diram": 108731,
+    "executor": {
+      "create": "xTaskCreatePinnedToCoreWithCaps",
+      "frames": {
+        "action_executor_task": 2112,
+        "exec_ssh_ref_bound": 2992,
+        "execute_action_internal": 688
+      },
+      "prefixes": {
+        "cli": 2800,
+        "dispatch": 2112,
+        "inline_ssh": 2800,
+        "led_gpio_webhook": 2800,
+        "saved_ssh": 5792
+      },
+      "stack_request": 16384
+    },
+    "heap_start": "0x3fca2930",
+    "idf": "v5.5.2",
+    "internal_static_data": 45868,
+    "sections": {
+      ".dram0.bss": 23416,
+      ".dram0.data": 22452,
+      ".ext_ram.bss": 87864,
+      ".flash.rodata": 588464,
+      ".flash.text": 1567568,
+      ".iram0.text": 78219,
+      ".iram0.text_end": 113,
+      ".iram0.vectors": 1028
+    },
+    "sha256": {
+      "TianShanOS.bin": "a2d64246e35c06061680f4aa639daea7b3dfcfdf61daea7e7d77d1472dae6aaa",
+      "TianShanOS.elf": "69136cae505662f987d39cc7ffb67e1b5257b18fac3c62c865bdda589f6b2886",
+      "TianShanOS.map": "425013a582caf94f1818854e16ee3c5ddeff8872b2b88d64922715339013ab87",
+      "config/sdkconfig.h": "aeb6b0f1ca06a8430ab692794d76b164ff5e64dfe5ee7298871d3d9bc09f12fa",
+      "partition_table/partition-table.bin": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "security-build.json": "885b74ae5d047099d8112aed514b2ad3a02a80e7662737eba05026e32c05e656",
+      "www.bin": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+    },
+    "shared_text": 62863,
+    "sizes": {
+      "StaticTask_t": 352,
+      "TCB_t": 352,
+      "pt18_spi": 12504,
+      "sio_connection_t": 184,
+      "ts_action_queue_entry_t": 1160,
+      "ts_action_result_t": 280,
+      "ts_action_ssh_host_t": 324,
+      "ts_ssh_command_config_t": 2072
+    },
+    "target": "esp32s3",
+    "version": "0.8.0+ea22d34"
+  },
+  "B_to_C": {
+    "earlier_heap_start": 11072,
+    "estimated_after_idle_reap": 27808,
+    "estimated_while_running": 12352,
+    "executor_stack_cut": 1280,
+    "external_bss_growth": 12096,
+    "prefix_margin_change": {
+      "cli": 192,
+      "dispatch": 144,
+      "inline_ssh": 160,
+      "led_gpio_webhook": 640,
+      "saved_ssh": 3024
+    }
+  },
+  "B_to_ROM_experiment": {
+    "earlier_heap_start": 20360,
+    "estimated_after_idle_reap": 37096,
+    "estimated_while_running": 21640,
+    "executor_stack_cut": 1280,
+    "external_bss_growth": 12096,
+    "prefix_margin_change": {
+      "cli": 192,
+      "dispatch": 144,
+      "inline_ssh": 160,
+      "led_gpio_webhook": 640,
+      "saved_ssh": 3024
+    }
+  },
+  "C": {
+    "app_bytes": 2253456,
+    "diram": 97659,
+    "executor": {
+      "create": "xTaskCreatePinnedToCore",
+      "frames": {
+        "action_executor_task": 32,
+        "exec_cli_bound": 448,
+        "exec_ssh_bound": 480,
+        "exec_ssh_ref_bound": 608,
+        "execute_action_internal": 192,
+        "execute_entry": 656
+      },
+      "prefixes": {
+        "cli": 1328,
+        "dispatch": 688,
+        "inline_ssh": 1360,
+        "led_gpio_webhook": 880,
+        "saved_ssh": 1488
+      },
+      "stack_request": 15104
+    },
+    "heap_start": "0x3fc9fdf0",
+    "idf": "v5.5.2",
+    "internal_static_data": 34796,
+    "sections": {
+      ".dram0.bss": 16744,
+      ".dram0.data": 18052,
+      ".ext_ram.bss": 99960,
+      ".flash.rodata": 588896,
+      ".flash.text": 1566852,
+      ".iram0.text": 78219,
+      ".iram0.text_end": 113,
+      ".iram0.vectors": 1028
+    },
+    "sha256": {
+      "TianShanOS.bin": "2465cb788ebd277221b0f5d262f5e24adcaf78f69ecab57b267a08acfa71c502",
+      "TianShanOS.elf": "146d8e17172f19f712a69cefad208abd3a6ed3443a358530389d1ba2d105d2a2",
+      "TianShanOS.map": "e690fcc42f58758ad75791c8a391a5a4394680f05e8c24ceef29352e75318c43",
+      "config/sdkconfig.h": "aeb6b0f1ca06a8430ab692794d76b164ff5e64dfe5ee7298871d3d9bc09f12fa",
+      "partition_table/partition-table.bin": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "security-build.json": "885b74ae5d047099d8112aed514b2ad3a02a80e7662737eba05026e32c05e656",
+      "www.bin": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+    },
+    "shared_text": 62863,
+    "sizes": {
+      "StaticTask_t": 352,
+      "TCB_t": 352,
+      "pt18_spi": 12504,
+      "sio_connection_t": 184,
+      "ts_action_queue_entry_t": 1160,
+      "ts_action_result_t": 280,
+      "ts_action_ssh_host_t": 324,
+      "ts_ssh_command_config_t": 2072
+    },
+    "target": "esp32s3",
+    "version": "0.8.0+9650d45"
+  },
+  "ROM_experiment": {
+    "app_bytes": 2241456,
+    "diram": 88395,
+    "executor": {
+      "create": "xTaskCreatePinnedToCore",
+      "frames": {
+        "action_executor_task": 32,
+        "exec_cli_bound": 448,
+        "exec_ssh_bound": 480,
+        "exec_ssh_ref_bound": 608,
+        "execute_action_internal": 192,
+        "execute_entry": 656
+      },
+      "prefixes": {
+        "cli": 1328,
+        "dispatch": 688,
+        "inline_ssh": 1360,
+        "led_gpio_webhook": 880,
+        "saved_ssh": 1488
+      },
+      "stack_request": 15104
+    },
+    "heap_start": "0x3fc9d9a8",
+    "idf": "v5.5.2",
+    "internal_static_data": 33956,
+    "sections": {
+      ".dram0.bss": 16736,
+      ".dram0.data": 17220,
+      ".ext_ram.bss": 99960,
+      ".flash.rodata": 587936,
+      ".flash.text": 1565080,
+      ".iram0.text": 69795,
+      ".iram0.text_end": 89,
+      ".iram0.vectors": 1028
+    },
+    "sha256": {
+      "TianShanOS.bin": "17b57501e55f2620aad09cbc21a993f1194620b3bce0661dd1b97eddfb45a1be",
+      "TianShanOS.elf": "1bf5d307ce914c7c2e4550242dae17cc4fdf09dbe3a1eaee9fbb4ea476446834",
+      "TianShanOS.map": "4912b35848af7812974ffab295ba695076897e8f9800bb6522fc8a2913225bdd",
+      "config/sdkconfig.h": "59e1cf85c4f63b163088b0f14547947afde2c71f9c2e9c862241e2f871e3042b",
+      "partition_table/partition-table.bin": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "security-build.json": "885b74ae5d047099d8112aed514b2ad3a02a80e7662737eba05026e32c05e656",
+      "www.bin": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+    },
+    "shared_text": 54439,
+    "sizes": {
+      "StaticTask_t": 352,
+      "TCB_t": 352,
+      "pt18_spi": 12504,
+      "sio_connection_t": 184,
+      "ts_action_queue_entry_t": 1160,
+      "ts_action_result_t": 280,
+      "ts_action_ssh_host_t": 324,
+      "ts_ssh_command_config_t": 2072
+    },
+    "target": "esp32s3",
+    "version": "0.8.0+9650d45"
+  },
+  "device_C": null,
+  "observed_B": {
+    "app_bytes": 2258160,
+    "diram": 108731,
+    "executor": {
+      "create": "xTaskCreatePinnedToCoreWithCaps",
+      "frames": {
+        "action_executor_task": 2112,
+        "exec_ssh_ref_bound": 2992,
+        "execute_action_internal": 688
+      },
+      "prefixes": {
+        "cli": 2800,
+        "dispatch": 2112,
+        "inline_ssh": 2800,
+        "led_gpio_webhook": 2800,
+        "saved_ssh": 5792
+      },
+      "stack_request": 16384
+    },
+    "heap_start": "0x3fca2930",
+    "idf": "v5.5.2",
+    "internal_static_data": 45868,
+    "sections": {
+      ".dram0.bss": 23416,
+      ".dram0.data": 22452,
+      ".ext_ram.bss": 87864,
+      ".flash.rodata": 588496,
+      ".flash.text": 1567568,
+      ".iram0.text": 78219,
+      ".iram0.text_end": 113,
+      ".iram0.vectors": 1028
+    },
+    "sha256": {
+      "TianShanOS.bin": "02eb28ffae9e05d125a2a1881a6a5aa7adee2b5c5c5592275a922a5b4bd678a1",
+      "TianShanOS.elf": "95b5ba5c47c5fccac0c57953513059c6183486598a04f22939cf8d3169486801",
+      "TianShanOS.map": "ea3aab16f0aa4096ec8bacffe5cc2db4c4e149be9c4e21d15a07224b5654fefb",
+      "config/sdkconfig.h": "aeb6b0f1ca06a8430ab692794d76b164ff5e64dfe5ee7298871d3d9bc09f12fa",
+      "partition_table/partition-table.bin": "25ba38c3333982c5316cb10750214a88757cb817a20994f9cab68facc4234fd4",
+      "security-build.json": "885b74ae5d047099d8112aed514b2ad3a02a80e7662737eba05026e32c05e656",
+      "www.bin": "29c69bbe9203a09bf5c83758c57cc714150afb7b7cdada3cebd99c7d63d83367"
+    },
+    "shared_text": 62863,
+    "sizes": {
+      "StaticTask_t": 352,
+      "TCB_t": 352,
+      "pt18_spi": 12504,
+      "sio_connection_t": 184,
+      "ts_action_queue_entry_t": 1160,
+      "ts_action_result_t": 280,
+      "ts_action_ssh_host_t": 324,
+      "ts_ssh_command_config_t": 2072
+    },
+    "target": "esp32s3",
+    "version": "0.8.0+0642ca2"
+  },
+  "p15_sha256": "742ac2cb53196e83650b94639c76fb0a62d10c3d474339786ff7aac20e2297b7",
+  "unit": "bytes"
+}

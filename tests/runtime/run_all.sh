@@ -15,6 +15,7 @@ bash tests/runtime/run_config_storage.sh
 bash tests/runtime/run_maintenance.sh
 python3 tests/runtime/test_vault_contract.py
 python3 tests/runtime/test_completion.py
+python3 tests/runtime/test_action_worker.py
 python3 tests/runtime/test_service_control.py
 python3 tests/runtime/test_sensitive_auth.py
 python3 tests/runtime/test_request_params.py

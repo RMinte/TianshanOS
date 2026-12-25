@@ -22,6 +22,7 @@
 #include "ts_variable.h"
 #include "ts_jsonpath.h"
 
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
@@ -98,9 +99,10 @@ typedef struct {
     bool auto_discovered;                    // 已完成自动发现（防止重复创建）
 } sio_connection_t;
 
-/** Socket.IO 连接管理 */
+/* Stable addresses for connection tasks and WebSocket callbacks. Keep the
+ * poller's atomic exchange and the mutex handle in internal memory. */
+static sio_connection_t s_connections[SIO_MAX_CONNECTIONS] EXT_RAM_BSS_ATTR;
 static struct {
-    sio_connection_t connections[SIO_MAX_CONNECTIONS];
     SemaphoreHandle_t mutex;
     atomic_bool activation_pending;
 } s_sio_ctx = {0};
@@ -847,7 +849,7 @@ esp_err_t ts_source_manager_deinit(void)
     bool pending;
     do {
         pending = false;
-        for (int i = 0; i < SIO_MAX_CONNECTIONS; ++i) pending |= atomic_load(&s_sio_ctx.connections[i].allocated);
+        for (int i = 0; i < SIO_MAX_CONNECTIONS; ++i) pending |= atomic_load(&s_connections[i].allocated);
         xSemaphoreTake(ts_source_runtime.mutex, portMAX_DELAY);
         pending |= ts_source_runtime.active_polls != 0;
         xSemaphoreGive(ts_source_runtime.mutex);
@@ -882,7 +884,7 @@ esp_err_t ts_source_stop_all(void)
     xSemaphoreGive(ts_source_runtime.mutex);
     xSemaphoreTake(s_sio_ctx.mutex, portMAX_DELAY);
     for (int i = 0; i < SIO_MAX_CONNECTIONS; ++i) {
-        sio_connection_t *conn = &s_sio_ctx.connections[i];
+        sio_connection_t *conn = &s_connections[i];
         if (!conn->allocated) continue;
         conn->should_stop = true;
         if (conn->task_handle) xTaskNotifyGive(conn->task_handle);
@@ -1040,7 +1042,7 @@ bool ts_source_sio_url(const char *base_url, const char *sid, char *out, size_t 
 static sio_connection_t *sio_find_connection(const char *id)
 {
     for (int i = 0; i < SIO_MAX_CONNECTIONS; ++i)
-        if (s_sio_ctx.connections[i].allocated && !strcmp(s_sio_ctx.connections[i].source_id, id)) return &s_sio_ctx.connections[i];
+        if (s_connections[i].allocated && !strcmp(s_connections[i].source_id, id)) return &s_connections[i];
     return NULL;
 }
 
@@ -1061,7 +1063,7 @@ void ts_source_transport_changed(void)
     xSemaphoreTake(s_sio_ctx.mutex, portMAX_DELAY);
     xSemaphoreTake(ts_source_runtime.mutex, portMAX_DELAY);
     for (int i = 0; i < SIO_MAX_CONNECTIONS; ++i) {
-        sio_connection_t *conn = &s_sio_ctx.connections[i];
+        sio_connection_t *conn = &s_connections[i];
         if (conn->allocated && current_connection_index(conn) < 0) {
             conn->should_stop = true;
             if (conn->task_handle) xTaskNotifyGive(conn->task_handle);
@@ -1662,10 +1664,10 @@ static esp_err_t stream_connect(const char *id, ts_auto_source_type_t type)
         xSemaphoreGive(s_sio_ctx.mutex);return ret;
     }
     for (int i = 0; i < SIO_MAX_CONNECTIONS; ++i)
-        if (!s_sio_ctx.connections[i].allocated) { conn = &s_sio_ctx.connections[i];break; }
+        if (!s_connections[i].allocated) { conn = &s_connections[i];break; }
     if (!conn) {
         bool closing = false;
-        for (int i = 0; i < SIO_MAX_CONNECTIONS; ++i) closing |= s_sio_ctx.connections[i].should_stop;
+        for (int i = 0; i < SIO_MAX_CONNECTIONS; ++i) closing |= s_connections[i].should_stop;
         xSemaphoreGive(s_sio_ctx.mutex);return closing ? ESP_ERR_NOT_FINISHED : ESP_ERR_NO_MEM;
     }
     memset(conn, 0, sizeof(*conn));
