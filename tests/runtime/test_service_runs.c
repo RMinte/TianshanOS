@@ -321,27 +321,37 @@ int main(void)
 
     /* A failed read reconnects only at the next poll. Revoked access and
      * changed host trust must stop before a second remote read. */
-    for(scenario=WAIT_READY;scenario<=FAILED;++scenario){
+    for(int transfer=0;transfer<2;++transfer){
+      offer_launch=transfer;
+      for(scenario=WAIT_READY;scenario<=FAILED;++scenario){
+        unsigned initial=connections,freed=destroyed;
         launches=0;start(id,false);status=cached(id);
         retry_watch.run_generation=status.generation;strcpy(retry_watch.run_id,id);
         retry_watch.check_interval_ms=scenario==EXPIRE?100:scenario==CANCEL?700:2;
-        unsigned initial=connections,freed=destroyed;
         saw_log=false;log_reads=0;
-        assert(ts_ssh_log_watch_start(&retry_watch,&retry_handle)==ESP_OK);
+        if(transfer){
+            assert(ts_ssh_log_watch_start_with_session(&retry_watch,&retry_handle,&offered,&offered_key)==ESP_OK);
+            assert(!offered && !offered_key);
+        }else assert(ts_ssh_log_watch_start(&retry_watch,&retry_handle)==ESP_OK);
         if(scenario==CANCEL){
             struct timespec delay={0,1000000};
             for(unsigned j=0;j<500&&!saw_log;++j)nanosleep(&delay,NULL);
             assert(saw_log && ts_ssh_log_watch_stop(retry_handle)==ESP_OK);
         }
         join_tasks();
-        assert(launches==1 && connections-initial==(scenario==DROP?2:1));
+        assert(launches==1 && connections-initial==2-transfer+(scenario==DROP));
         assert(destroyed-freed==connections-initial && !ts_ssh_log_watch_pending(retry_handle));
-        if(scenario==REVOKE || scenario==CHANGED || scenario==CANCEL)
-            assert(log_reads==1&&!strcmp(cached(id).state,"unknown"));
+        if(scenario==REVOKE || scenario==CHANGED || scenario==CANCEL){
+            /* A transferred session must revalidate even before its first read. */
+            assert(log_reads==(!transfer || scenario==CANCEL));
+            assert(!strcmp(cached(id).state,"unknown"));
+        }
         else if(scenario==EXPIRE)assert(log_reads>1&&!strcmp(cached(id).state,"timeout"));
         else assert(log_reads==(scenario==DROP?3:2)&&!strcmp(cached(id).state,scenario==FAILED?"failed":"ready"));
         assert(control(id,TS_SERVICE_STOP)==ESP_OK);
+      }
     }
+    offer_launch=false;
     scenario=NORMAL;
 
     /* Delayed log completion updates the old run, never the new source's vars. */
