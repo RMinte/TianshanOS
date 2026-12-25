@@ -6854,7 +6854,7 @@ async function initDataWidgets() {
 
 /**
  * 刷新所有组件的数据
- * 使用 automation.variables.list 一次获取全部变量，避免 N 次 get 串行调用
+ * 一次读取组件所需的变量，仍按完整名称匹配结果
  */
 async function refreshDataWidgets() {
     const pageCurrent = capturePageValidity();
@@ -6879,11 +6879,18 @@ async function refreshDataWidgets() {
             }
         });
 
-        // 一次 API 调用获取全部变量（替代 N 次 variables.get）
+        // 只用各表达式共有的安全前缀缩小列表。没有共同前缀时仍一次读全表。
+        // 限制长度并避开截断 Unicode 字符，变量名上限见 TS_AUTO_NAME_MAX_LEN。
         const variables = Object.create(null);
         if (varNames.size > 0) {
             try {
-                const resp = await api.call('automation.variables.list', { include_meta: false }, 'GET');
+                let prefix = varNames.values().next().value.match(/^[A-Za-z0-9_.-]{0,63}/)[0];
+                for (const name of varNames) {
+                    while (!name.startsWith(prefix)) prefix = prefix.slice(0, -1);
+                    if (!prefix) break;
+                }
+                // JSON 保留布尔类型，GET 查询串中的 "false" 不会关闭元数据。
+                const resp = await api.call('automation.variables.list', { include_meta: false, prefix }, 'POST');
                 if (!pageCurrent()) return;
                 if (resp.code === 0 && resp.data?.variables) {
                     for (const v of resp.data.variables) {
