@@ -494,21 +494,21 @@ esp_err_t ts_storage_sd_info(uint64_t *capacity,size_t *sector_size)
 esp_err_t ts_storage_sd_refresh(void)
 {
     /* Active handles preclude bus commands, but can share mounted FatFs. */
-    ts_sd_media_t media;
-    if (!ts_storage_sd_begin_check()) {
-        if (!ts_storage_sd_pin()) return ESP_ERR_INVALID_STATE;
-        esp_err_t ret = ts_storage_sd_inspect(&media, false);
-        ts_storage_sd_unpin();
-        return ret;
-    }
+    bool exclusive = ts_storage_sd_begin_check();
+    if (!exclusive && !ts_storage_sd_pin())
+        return errno == EBUSY ? ESP_ERR_INVALID_STATE : ESP_ERR_NOT_FOUND;
+
     uint64_t before = s_generation;
     esp_err_t ret = ESP_OK;
     if (s_user_ejected && !s_card) ret = ESP_ERR_NOT_FOUND;
-    else if (!s_card || sdmmc_get_status(s_card) != ESP_OK) {
+    else if (exclusive && (!s_card || sdmmc_get_status(s_card) != ESP_OK)) {
         if (s_card) ret = unmount_sd_locked();
         if (ret == ESP_OK) ret = mount_sd_locked(NULL);
     }
+    ts_sd_media_t media;
     if (ret == ESP_OK) ret = ts_storage_sd_inspect(&media, false);
-    ts_storage_sd_finish_change(before);
-    return ret;
+    if (exclusive) ts_storage_sd_finish_change(before);
+    else ts_storage_sd_unpin();
+    /* Only the gate can report busy. Driver errors mean the card is unavailable. */
+    return ret == ESP_ERR_INVALID_STATE ? ESP_FAIL : ret;
 }

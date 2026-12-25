@@ -77,8 +77,22 @@ static void mode_cases(void)
     assert(ts_auto_config_preview(TS_AUTO_USE_SD,&preview,&error)==ESP_OK);
     assert(apply_preview(TS_AUTO_USE_SD,preview,&error)==ESP_OK&&status().source==TS_AUTO_CONFIG_SD);cJSON_Delete(preview);
     mode_assert_name("Edited on SD");assert(ts_auto_file_fingerprint(TS_AUTO_FILE_INTERNAL,changed)==ESP_OK&&!strcmp(internal,changed));
-    sd_present=false;assert(ts_auto_config_refresh(&error)==ESP_OK);mode_assert_name("Edited without a card");
-    sd_present=true;assert(ts_auto_config_refresh(&error)==ESP_OK);
+    sd_refresh_error=ESP_ERR_INVALID_STATE;
+    assert(ts_auto_config_refresh(&error)==ESP_ERR_INVALID_STATE && !strcmp(error.reason,"storage_busy"));
+    assert(status().sd_available && status().source==TS_AUTO_CONFIG_SD);
+    /* A resident font keeps the same mount alive even if inspection fails. */
+    uint64_t generation=sd_generation;
+    assert(ts_storage_sd_pin());
+    sd_refresh_error=ESP_FAIL;
+    ts_api_result_t check={0};
+    assert(api_config_refresh(NULL,&check)==ESP_OK && check.code==TS_API_OK);
+    assert(sd_mounted && sd_generation==generation && pinned);
+    assert(cJSON_IsFalse(cJSON_GetObjectItem(check.data,"sd_available")));
+    assert(!strcmp(cJSON_GetObjectItem(check.data,"source")->valuestring,"internal"));
+    ts_api_result_free(&check);ts_storage_sd_unpin();
+    mode_assert_name("Edited without a card");
+    sd_refresh_error=ESP_OK;
+    assert(ts_auto_config_refresh(&error)==ESP_OK && status().awaiting_sd_choice);
     assert(ts_auto_config_preview(TS_AUTO_SAVE_TO_SD,&preview,&error)==ESP_OK);
     before=status();fail_control=true;error=(ts_auto_config_error_t){0};
     cJSON *params=cJSON_Duplicate(preview,true);assert(params&&cJSON_AddStringToObject(params,"operation","save_to_sd"));

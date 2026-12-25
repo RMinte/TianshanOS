@@ -53,6 +53,7 @@ esp_err_t ts_log_close_sd_file(void){
 /* Mount and bus calls are synthetic. The VFS, refresh and stats logic are real. */
 static bool s_user_ejected;
 static unsigned s_generation, probes, reads;
+static esp_err_t inspect_error, mount_error;
 static void *s_card=&sd;
 bool ts_storage_sd_mounted(void){return s_card!=NULL;}
 static uint64_t available=1ULL<<33;
@@ -66,11 +67,13 @@ static int unmount_sd_locked(void){
 }
 static int mount_sd_locked(void *cfg){
     assert(!sd.refs && sd.owner && !s_card);
+    if(mount_error)return mount_error;
     s_card=&sd;return __wrap_esp_vfs_register_fs("/sdcard",&ops,FLAGS,&sd);
 }
 void ts_storage_sd_finish_change(uint64_t gen){ts_storage_sd_end_check();}
 esp_err_t ts_storage_sd_inspect(ts_sd_media_t *m,bool probe){
     assert(!probe && s_card && (sd.refs || sd.owner));reads++;
+    if(inspect_error)return inspect_error;
     *m=(ts_sd_media_t){.mounted=true,.stats={.total_bytes=1ULL<<35,.free_bytes=available,
         .used_bytes=(1ULL<<35)-available}};
     ts_storage_sd_cache(&m->stats,1ULL<<36);
@@ -137,6 +140,11 @@ int main(void){
     assert(ts_storage_sd_inhibit(true) && !ts_storage_sd_stats(&sample) && !sample.cached);
     assert(ts_storage_sd_inhibit(false));
     assert(!gate_close(&sd,logfd));
+    inspect_error=ESP_FAIL;
+    assert(ts_storage_sd_refresh()==ESP_FAIL && sd.refs==1 && s_card && !probes);
+    inspect_error=ESP_ERR_INVALID_STATE;
+    assert(ts_storage_sd_refresh()==ESP_FAIL && sd.refs==1 && s_card && !probes);
+    inspect_error=ESP_OK;
     assert(!ts_storage_sd_refresh() && !probes && sd.refs==1);
     fail_close=true;
     assert(gate_close(&sd,fd)<0 && errno==EIO && !sd.refs);
@@ -154,8 +162,12 @@ int main(void){
     assert(!pthread_create(&thread,NULL,client,NULL) && !pthread_join(thread,NULL));
     assert(gate_open(&sd,"/self",O_RDONLY,0)<0 && errno==EBUSY);
     unsigned before=reads;
+    assert(ts_storage_sd_refresh()==ESP_ERR_INVALID_STATE && reads==before);
     assert(!ts_storage_sd_stats(&sample) && sample.cached && sample.free_bytes==available && reads==before);
     ts_storage_sd_end_check();
+    mount_error=ESP_ERR_INVALID_STATE;
+    assert(ts_storage_sd_refresh()==ESP_FAIL && !s_card && !sd.owner && !sd.refs);
+    mount_error=ESP_OK;
     available=1ULL<<32;
     assert(!ts_storage_sd_refresh() && probes==1 && !sd.refs && !sd.owner);
     assert(!ts_storage_sd_begin_maintenance());

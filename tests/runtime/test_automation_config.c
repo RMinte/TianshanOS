@@ -30,6 +30,7 @@ static bool has_control,fail_control,control_dirty,auto_v_dirty;
 static bool has_auto_v=true,sd_present=true,sd_mounted=true,internal_mounted=true;
 static uint8_t auto_v=1,pending_auto_v;
 static unsigned sd_probes,legacy_reads;
+static esp_err_t sd_refresh_error;
 static const cJSON *legacy_document;
 static uint64_t sd_generation=1;
 static bool pinned;
@@ -42,7 +43,12 @@ bool ts_storage_auto_mounted(void){return internal_mounted;}
 esp_err_t ts_storage_unmount_sd(void)
 { assert(sd_mounted);sd_mounted=false;++sd_generation;return ESP_OK; }
 esp_err_t ts_storage_sd_refresh(void)
-{ ++sd_probes;if(sd_mounted!=sd_present){sd_mounted=sd_present;++sd_generation;}return sd_present?ESP_OK:ESP_ERR_NOT_FOUND; }
+{
+    ++sd_probes;
+    if(sd_refresh_error)return sd_refresh_error;
+    if(sd_mounted!=sd_present){sd_mounted=sd_present;++sd_generation;}
+    return sd_present?ESP_OK:ESP_ERR_NOT_FOUND;
+}
 esp_err_t ts_auto_legacy_read(bool sd,cJSON **json,ts_auto_config_error_t *error)
 {
     (void)sd;(void)error;++legacy_reads;

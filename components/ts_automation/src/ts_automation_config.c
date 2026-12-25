@@ -977,9 +977,12 @@ static esp_err_t use_internal(ts_auto_config_error_t *error)
 static esp_err_t refresh_mode_locked(bool probe,ts_auto_config_error_t *error)
 {
     if(s_config.closing)return fail(error,"configuration_unavailable",ESP_ERR_INVALID_STATE);
-    if (probe && ts_storage_sd_refresh() == ESP_ERR_INVALID_STATE)
-        return fail(error, "storage_busy", ESP_ERR_INVALID_STATE);
-    bool available = ts_storage_sd_mounted();
+    bool available;
+    if (probe) {
+        esp_err_t check = ts_storage_sd_refresh();
+        if (check == ESP_ERR_INVALID_STATE) return fail(error, "storage_busy", check);
+        available = check == ESP_OK;
+    } else available = ts_storage_sd_mounted();
     xSemaphoreTake(s_config.state,portMAX_DELAY);s_config.sd_available=available;xSemaphoreGive(s_config.state);
     esp_err_t ret=ESP_OK;
     if(s_config.source==TS_AUTO_CONFIG_SD && (!available ||
