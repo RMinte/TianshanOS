@@ -1,3 +1,4 @@
+#include "ts_ssh_transport.h"
 #include "ts_ssh_log_watch.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -21,7 +22,14 @@
 #define LOG_WATCH_TASK_STACK_SIZE (8 * 1024)
 #define LOG_WATCH_TASK_PRIORITY 5
 
+/* One worker owns both objects. The client borrows the key until destroy. */
 typedef struct {
+    ts_ssh_session_t session;
+    char *key;
+} watch_connection_t;
+
+typedef struct {
+    watch_connection_t initial;
     ts_ssh_log_watch_config_t *config;
     TaskHandle_t task;
     uint32_t generation;
@@ -51,12 +59,6 @@ static void publish(watch_slot_t *slot, const char *status) {
     if (!atomic_load(&slot->cancel))
         ts_ssh_service_observe(cfg->run_id, cfg->run_generation, status);
 }
-
-/* One worker owns both objects. The client borrows the key until destroy. */
-typedef struct {
-    ts_ssh_session_t session;
-    char *key;
-} watch_connection_t;
 
 static void release_connection(watch_connection_t *connection) {
     if (connection->session)
@@ -143,7 +145,8 @@ static void worker(void *context) {
     watch_slot_t *slot = context;
     /* Creator registers the task handle and initial state before releasing gate. */
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-    watch_connection_t connection = {0};
+    watch_connection_t connection = slot->initial;
+    slot->initial = (watch_connection_t){0};
     char *command = NULL;
     ts_ssh_host_config_t host;char log_file[256];
     if(ts_ssh_service_target(slot->config->run_id,slot->config->run_generation,&host,log_file)!=ESP_OK)goto done;
@@ -191,6 +194,12 @@ done:
 
 esp_err_t ts_ssh_log_watch_start(const ts_ssh_log_watch_config_t *cfg,
                                  ts_ssh_log_watch_handle_t *out) {
+    return ts_ssh_log_watch_start_with_session(cfg, out, NULL, NULL);
+}
+
+esp_err_t ts_ssh_log_watch_start_with_session(const ts_ssh_log_watch_config_t *cfg,
+                                              ts_ssh_log_watch_handle_t *out,
+                                              ts_ssh_session_t *session, char **key) {
     if (out)
         *out = 0;
     if (!mutex)
@@ -237,6 +246,17 @@ esp_err_t ts_ssh_log_watch_start(const ts_ssh_log_watch_config_t *cfg,
     }
     if (out)
         *out = (slot->generation << 8) | (index + 1);
+    /* No fallible registration remains. The task is still waiting. */
+    if (session && *session && key && *key) {
+        ts_ssh_host_config_t host;
+        char log_file[256];
+        if (ts_ssh_service_target(cfg->run_id, cfg->run_generation, &host, log_file) == ESP_OK &&
+            ts_ssh_prepare_watch(*session, &host, cfg->source, *key, cancelled, slot)) {
+            slot->initial = (watch_connection_t){.session = *session, .key = *key};
+            *session = NULL;
+            *key = NULL;
+        }
+    }
     /* Publication before gate; worker never uses a partly registered slot. */
     publish(slot, "checking");
     xTaskNotifyGive(slot->task);

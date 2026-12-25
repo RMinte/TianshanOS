@@ -126,6 +126,17 @@ esp_err_t ts_ssh_exec(ts_ssh_session_t session,const char *text,ts_ssh_exec_resu
     result->stdout_data=strdup(token);result->stdout_len=strlen(token);return ESP_OK;
 }
 void ts_ssh_exec_result_free(ts_ssh_exec_result_t *result){free(result->stdout_data);free(result->stderr_data);memset(result,0,sizeof(*result));}
+static bool offer_launch, decline_launch;
+static ts_ssh_session_t offered;
+static char *offered_key;
+bool ts_ssh_prepare_watch(ts_ssh_session_t session, const ts_ssh_host_config_t *host,
+                          ts_ssh_origin_t source, const char *key,
+                          bool (*cancelled)(void *), void *context)
+{
+    assert(session==offered && key==offered_key && !strcmp(host->host,session->host));
+    assert(source==TS_SSH_MANUAL && !cancelled(context));
+    return !decline_launch;
+}
 #include "../../components/ts_security/src/ts_ssh_service.c"
 
 static ts_ssh_run_origin_t origin(void)
@@ -155,7 +166,9 @@ static void start(char id[32],bool fail_receipt_save)
     ts_ssh_exec_result_t result={0};assert(ts_ssh_exec(session,text,&result)==ESP_OK);
     fail_store=fail_receipt_save;esp_err_t ret=ts_ssh_service_finish(id,generation,result.stdout_data,session);fail_store=false;
     assert(ret==(fail_receipt_save?ESP_FAIL:ESP_OK));ts_ssh_service_complete_operation(id,operation,ret);
-    ts_ssh_exec_result_free(&result);ts_ssh_session_destroy(session);free(key);
+    ts_ssh_exec_result_free(&result);
+    if(offer_launch){offered=session;offered_key=key;return;}
+    ts_ssh_session_destroy(session);free(key);
 }
 static void *reap_remote(void *pid){while(waitpid(-(pid_t)(intptr_t)pid,NULL,0)>0){}return NULL;}
 static int real_remote_cases(void)
@@ -281,6 +294,30 @@ int main(void)
     assert(ts_ssh_log_watch_start(&retry_watch,&retry_handle)==ESP_OK);join_tasks();
     assert(log_reads>=2&&!strcmp(cached(id).state,"ready"));
     assert(control(id,TS_SERVICE_STOP)==ESP_OK);
+
+    offer_launch=true;
+    for(int i=0;i<2;i++){
+        unsigned initial=connections,freed=destroyed;
+        launches=0;start(id,false);status=cached(id);
+        strcpy(retry_watch.run_id,id);
+        retry_watch.run_generation=status.generation+1;
+        assert(ts_ssh_log_watch_start_with_session(&retry_watch,NULL,&offered,&offered_key)==ESP_ERR_INVALID_STATE);
+        assert(offered && offered_key);
+        retry_watch.run_generation=status.generation;
+        fail_task_create=true;
+        assert(ts_ssh_log_watch_start_with_session(&retry_watch,NULL,&offered,&offered_key)==ESP_ERR_NO_MEM);
+        assert(offered && offered_key);
+        fail_task_create=false;
+        decline_launch=i;
+        assert(ts_ssh_log_watch_start_with_session(&retry_watch,NULL,&offered,&offered_key)==ESP_OK);
+        if(i){assert(offered && offered_key);ts_ssh_session_destroy(offered);free(offered_key);}
+        else assert(!offered && !offered_key);
+        join_tasks();
+        assert(launches==1 && connections-initial==1+i && destroyed-freed==1+i);
+        assert(!strcmp(cached(id).state,"ready"));
+        assert(control(id,TS_SERVICE_STOP)==ESP_OK);
+    }
+    offer_launch=decline_launch=false;
 
     /* A failed read reconnects only at the next poll. Revoked access and
      * changed host trust must stop before a second remote read. */

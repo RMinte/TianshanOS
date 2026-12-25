@@ -1843,7 +1843,7 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
             strncpy(watch_config.var_name, cmd_config->var_name, sizeof(watch_config.var_name) - 1);
             watch_config.var_name[sizeof(watch_config.var_name) - 1] = '\0';
             
-            esp_err_t watch_ret = ts_ssh_log_watch_start(&watch_config, NULL);
+            esp_err_t watch_ret = ts_ssh_log_watch_start_with_session(&watch_config, NULL, &session, &key_data);
             if (watch_ret != ESP_OK)
                 ts_ssh_service_observe(run_id, run_generation, "unknown");
             if (watch_ret == ESP_OK) {
@@ -1865,9 +1865,11 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
 
     ts_ssh_exec_result_free(&exec_result);
     }
-    /* Cleanup */
-    ts_ssh_disconnect(session);
-    ts_ssh_session_destroy(session);
+    /* The watcher may have taken both resources. */
+    if (session) {
+        ts_ssh_disconnect(session);
+        ts_ssh_session_destroy(session);
+    }
     
     /* Free key data if loaded from keystore */
     if (key_data) {
