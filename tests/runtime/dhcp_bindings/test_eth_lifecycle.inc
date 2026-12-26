@@ -36,7 +36,7 @@ static esp_eth_handle_t s_eth_handle=(void*)1;
 static unsigned created_count, destroyed_count, driver_stops, driver_starts;
 static bool driver_running, fail_driver_stop, partial_driver_stop, fail_driver_start;
 static unsigned driver_stop_attempts;
-static bool s_driver_stop_complete;
+static bool s_driver_stop_complete, s_link_polling;
 static pthread_mutex_t s_socket_mutex=PTHREAD_MUTEX_INITIALIZER;
 static SemaphoreHandle_t s_socket_lock=&s_socket_mutex;
 static void (*driver_stop_hook)(void);
@@ -495,7 +495,7 @@ static void check_manager_control_boundaries(void){
         assert(!pthread_mutex_lock(s_socket_lock));
         assert(do_net_restart("eth")==1);
         assert(!pthread_mutex_unlock(s_socket_lock));
-        assert(!driver_stop_attempts&&driver_running&&s_link_up&&!events_count);
+        assert(!driver_stop_attempts&&driver_running&&s_link_up&&s_link_polling&&!events_count);
         assert(eth_run_requested()==!disabled&&netifs[1].status==expected);
         if(!disabled){
             assert(packet(&servers[1],a,DHCPDISCOVER,0,0,DHCPS_STATE_OFFER)==50);

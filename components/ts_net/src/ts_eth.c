@@ -50,12 +50,23 @@ static atomic_bool s_link_up = false;
 static bool s_initialized = false;
 /* Synchronous completion evidence, not link state. Events never write it. */
 static atomic_bool s_driver_stop_complete = false;
+/* IDF enters STOP before reporting a possible timer or PHY error. */
+static atomic_bool s_link_polling = false;
 static bool s_isr_service_installed = false;
 
 /* A SPI transaction lock does not serialize a complete SEND with CLOSE.
  * On RM-01 the PHY poll and explicit esp_eth_stop are the two link writers. */
 static StaticSemaphore_t s_socket_mutex;
 static SemaphoreHandle_t s_socket_lock;
+static esp_eth_mac_t *s_link_mac; /* Last confirmed UP, protected by s_socket_lock. */
+
+static esp_err_t w5500_set_link(esp_eth_mac_t *mac, eth_link_t link)
+{
+    esp_err_t ret = emac_wiznet_set_link(mac, link);
+    if (!s_link_polling) s_link_mac = NULL;
+    else if (ret == ESP_OK) s_link_mac = link == ETH_LINK_UP ? mac : NULL;
+    return ret;
+}
 
 static esp_err_t w5500_transmit(esp_eth_mac_t *mac, uint8_t *buf, uint32_t len)
 {
@@ -69,7 +80,13 @@ static esp_err_t w5500_get_link(esp_eth_phy_t *phy)
 {
     /* A busy timer poll can retry without advancing the PHY link state. */
     if (!xSemaphoreTake(s_socket_lock, pdMS_TO_TICKS(10))) return ESP_ERR_TIMEOUT;
-    esp_err_t ret = s_driver_stop_complete ? ESP_OK : phy_wiznet_get_link(phy);
+    esp_err_t ret = ESP_OK;
+    if (s_link_polling) {
+        ret = phy_wiznet_get_link(phy);
+        /* A failed DOWN leaves both PHY and IDF at UP. If the wire is back,
+         * there is no new edge. The adapted start is a no-op on healthy SOCK0. */
+        if (ret == ESP_OK && s_link_mac) ret = s_link_mac->start(s_link_mac);
+    }
     xSemaphoreGive(s_socket_lock);
     return ret;
 }
@@ -313,6 +330,8 @@ esp_err_t ts_eth_init(const ts_eth_config_t *config)
     }
     
     s_socket_lock = xSemaphoreCreateMutexStatic(&s_socket_mutex);
+    s_link_mac = NULL;
+    mac->set_link = w5500_set_link;
     mac->transmit = w5500_transmit;
     phy->get_link = w5500_get_link;
 
@@ -375,6 +394,7 @@ esp_err_t ts_eth_start(void)
 {
     if (!s_eth_handle) return ESP_ERR_INVALID_STATE;
     s_driver_stop_complete = false; /* A failed start may already have changed the SDK. */
+    s_link_polling = true;
     return esp_eth_start(s_eth_handle);
 }
 
@@ -384,6 +404,7 @@ esp_err_t ts_eth_stop(void)
     if (!s_driver_stop_complete) {
         /* Wait before IDF commits its STOP state, so a timeout is retryable. */
         if (!xSemaphoreTake(s_socket_lock, pdMS_TO_TICKS(100))) return ESP_ERR_TIMEOUT;
+        s_link_polling = false;
         esp_err_t ret = esp_eth_stop(s_eth_handle);
         s_driver_stop_complete = ret == ESP_OK;
         xSemaphoreGive(s_socket_lock);
