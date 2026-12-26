@@ -1,0 +1,21 @@
+{
+  "version": "0.8.1",
+  "ref": "139e7e5fd28fdfae1fb4756bd4e168fe09e3a82c",
+  "idf": "5.5.7",
+  "lang": "en-US",
+  "synthetic": true,
+  "files": [
+    "01-login.png",
+    "02-dashboard-admin.png",
+    "03-fan-tti.png",
+    "04-sd-card-admin.png",
+    "06-security-admin.png",
+    "07-license.png",
+    "02-dashboard-root.png",
+    "04-sd-card-root.png",
+    "06-security-root.png",
+    "08-connections.png",
+    "09-storage.png",
+    "05-rule-editor.png"
+  ]
+}

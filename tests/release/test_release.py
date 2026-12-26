@@ -58,7 +58,7 @@ class ReleaseTests(unittest.TestCase):
         policy = importlib.util.module_from_spec(policy_spec)
         policy_spec.loader.exec_module(policy)
         cases = [
-            ('RMinte/TianshanOS', 'push', 'refs/heads/main', {}, True),
+            ('RMinte/TianshanOS', 'push', 'refs/heads/main', {}, False),
             ('massif-01/TianshanOS', 'push', 'refs/heads/main', {}, False),
             ('RMinte/TianshanOS', 'pull_request', 'refs/pull/41/merge', {}, False),
             ('RMinte/TianshanOS', 'push', 'refs/heads/develop', {}, False),

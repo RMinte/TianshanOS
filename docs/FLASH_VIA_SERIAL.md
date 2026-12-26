@@ -1,152 +1,46 @@
-# 串口刷机指南
+# 选择升级方式与串口刷机
 
-## 一、编译 www 和固件
+RM-01 · 目标版本 0.8.1　[文档中心](README.md) · [官方发布包](https://github.com/RMinte/TianshanOS/releases/tag/v0.8.1)
 
-### 1. 环境准备
+## 先看设备当前版本
 
-- 已安装 **ESP-IDF v5.5.7**，并执行过 `install.sh esp32s3`。
-- 在终端中激活环境后再进行编译：
+在「系统 → 系统总览」查看固件。开始前备份设置、自动化、原始授权文件和 SD 卡数据。有加密的计算机时，先核对离线恢复密钥。运维锁定时请先解锁。
 
-```bash
-# 激活 ESP-IDF（按实际安装位置调整路径）
-source ~/esp/v5.5.7/esp-idf/export.sh
-```
+| 现有系统 | 怎样升级 |
+| --- | --- |
+| 0.8.0 | 网页 OTA，主固件和网页一起更新 |
+| 0.6.3 到 0.7.3，官方标准分区 | 用当前系统的 OTA，按页面提示准备 SD 卡和配套文件 |
+| 0.4.2 到 0.6.2 | 使用本次发布的 `tianshanos-serial-v0.8.1.zip` |
+| 0.4.0、版本不明、非标准布局或分区不匹配 | 停止写入，联系 RMinte 售后确认适用方案 |
 
-若提示 **Python virtual environment not found**，需先在本机完成一次安装：
+仍依赖旧版 `.tscfg` 的设备要先在旧系统迁移配置。0.7.3 起已移除该导入方式。开启安全启动或闪存加密时，使用厂商提供的签名或加密刷写流程。
 
-```bash
-cd ~/esp/v5.5.7/esp-idf
-./install.sh esp32s3
-```
+## 网页升级
 
-安装完成后再执行上面的 `source .../export.sh`。
+从同一次发布取得 `TianshanOS.bin` 和 `www.bin`。在「系统 → OTA 升级」核对目标版本，按提示更新。手动升级时勾选「同时更新 WebUI」。请保持供电和网络连接。
 
-### 2. www 与固件的关系
+如果主固件写入成功但网页中断，请保留原页面，不要重启。页面提供「仅重试 WebUI」时选它。没有该按钮或结果仍不明确时，请联系维护人员。离线恢复须等写入结束后再进行。
 
-- **www** 即 `components/ts_webui/web/` 下的静态文件（HTML/JS/CSS 等）。
-- 没有单独的「编译 www」步骤：执行 **一次** `idf.py build` 时会：
-  - 把 `web/` 打成 SPIFFS 镜像；
-  - 与固件一起参与链接，写入分区 `www`（约 2MB）。
-- 因此：**改完 web 前端后，只需重新执行一次完整构建即可。**
+## 使用配套串口包
 
-### 3. 编译步骤
+1. 保留并插好原 SD 卡。用能传输数据的 USB 线连接管理端，关闭占用串口的软件。
+2. 解压完整发布包，阅读包内 `README.md`。使用 Python 3，在解压目录按说明安装依赖。
+3. 核对设备和串口名，再按包内示例执行 `upgrade.py flash`。脚本会先读取当前分区表。若识别失败，停止操作。
+4. 等提示刷写完成。首次启动会迁移配置，保持供电。重新登录，确认版本、网页、网络、账号、规则和主机连接。
 
-在项目根目录 `TianshanOS/` 下：
+**不要擦除整片闪存、写回旧分区表或使用旧版密码恢复固件。** 首次升级和再次写入处理配置区的方式不同。请用包内工具和该次发布的全部配套文件。
 
-```bash
-# 设置目标芯片（首次或换芯片时执行一次）
-idf.py set-target esp32s3
+## 从源码构建的开发板
 
-# 方式 A：使用项目构建脚本（推荐）
-./tools/build.sh              # 增量构建，版本号不变
-./tools/build.sh --fresh      # 强制更新版本号后构建
-./tools/build.sh --clean      # 完整清理后构建
+0.8.1 使用 ESP-IDF 5.5.7，目标芯片为 ESP32-S3。先启用对应的开发环境，再从仓库根目录执行 `idf.py build`。构建会处理网页资源，生成 `build/TianShanOS.bin` 和 `build/www.bin`。发布包中的主固件名为 `TianshanOS.bin`，请留意大小写。
 
-# 方式 B：直接使用 idf.py
-idf.py build
-```
+开发板刷写前检查本次构建的 `build/flasher_args.json` 和[分区表](../partitions.csv)。只有确认布局和镜像匹配时，才用本次构建的烧录参数。不要将手动分区写入当作旧版设备的迁移步骤。
 
-构建成功后，可在 `build/` 下看到：
+| 分区 | 起始位置 | 容量 |
+| --- | --- | --- |
+| ota_0 | `0x20000` | 3 MiB |
+| ota_1 | `0x320000` | 3 MiB |
+| www | `0x6A0000` | 3 MiB |
+| auto_cfg | `0x9D0000` | 2 MiB |
 
-- `TianShanOS.bin` — 应用固件（烧录到 ota_0）
-- `bootloader.bin` — 引导程序
-- `partition-table.bin` — 分区表
-- `www.bin` — Web 资源 SPIFFS 镜像（烧录到 www 分区）
-
----
-
-## 二、通过串口线刷机
-
-### 1. 连接设备
-
-- 用 **USB 串口线** 连接电脑与 ESP32-S3 板子。
-- 确认板子进入下载模式（多数开发板会自动识别；若需手动，按说明进入 Boot 模式）。
-
-### 2. 查看串口设备名
-
-```bash
-# Linux
-ls /dev/ttyUSB* /dev/ttyACM*
-
-# macOS
-ls /dev/cu.usb* /dev/cu.usbserial*
-```
-
-常见示例：Linux 为 `/dev/ttyUSB0` 或 `/dev/ttyACM0`，macOS 为 `/dev/cu.usbserial-xxxx` 或 `/dev/cu.usbmodemxxxx`。
-
-### 3. 一键烧录（推荐）
-
-在项目根目录、且已 `source export.sh` 的前提下：
-
-```bash
-# 将 <PORT> 换成你的串口，例如 /dev/ttyUSB0 或 /dev/cu.usbserial-1234
-idf.py -p <PORT> flash
-```
-
-例如：
-
-```bash
-idf.py -p /dev/ttyUSB0 flash
-# 或
-idf.py -p /dev/cu.usbmodem113301 flash
-```
-
-该命令会按当前分区表自动烧录：bootloader、分区表、应用固件、www 等所需分区。
-
-### 4. 烧录后打开串口监视器
-
-```bash
-idf.py -p <PORT> monitor
-```
-
-或烧录与监视一起执行：
-
-```bash
-idf.py -p <PORT> flash monitor
-```
-
-退出监视器：`Ctrl + ]`。
-
-### 5. 仅用 esptool 手动烧录（可选）
-
-若无法使用 `idf.py flash`，可用 esptool 按分区表手动写：
-
-当前 `partitions.csv` 中主要分区偏移为：
-
-| 分区       | 偏移     | 文件 |
-|------------|----------|------|
-| bootloader | 0x0      | build/bootloader/bootloader.bin |
-| 分区表     | 0x8000   | build/partition_table/partition-table.bin |
-| 应用 ota_0 | 0x20000  | build/TianShanOS.bin |
-| www        | 0x6A0000 | build/www.bin |
-
-在 `build` 目录下执行（把 `<PORT>` 换成实际串口）：
-
-```bash
-cd build
-
-esptool.py --chip esp32s3 -p <PORT> write_flash \
-  0x0       bootloader/bootloader.bin \
-  0x8000    partition_table/partition-table.bin \
-  0x20000   TianShanOS.bin \
-  0x6A0000  www.bin
-```
-
-**注意**：若分区表或分区名有改动，请以当前 `partitions.csv` 和构建产物为准，必要时用 `idf.py partition-table` 等确认。
-
----
-
-## 三、常见问题
-
-1. **提示找不到串口**  
-   - 安装 CP210x/CH340 等 USB 转串口驱动。  
-   - 用 `ls /dev/tty*` 或 `ls /dev/cu.*` 确认设备名。
-
-2. **烧录超时 / 连接失败**  
-   - 拔插 USB，或按住 Boot 键再上电/按 Reset，使芯片进入下载模式后再执行 `idf.py -p <PORT> flash`。
-
-3. **只改了 web 前端**  
-   - 执行一次 `idf.py build`（或 `./tools/build.sh`），再执行 `idf.py -p <PORT> flash` 即可，www 会随固件一起更新。
-
-4. **权限不足**  
-   - Linux 下可加 udev 规则，或临时：`sudo chmod 666 /dev/ttyUSB0`（不推荐长期使用）。
+可在[串口包生成和升级工具](../tools/serial_upgrade.py)核对配套方式。仅需重设账号时，先看[密码恢复固件适用条件](ROOT_PASSWORD_RESET_FIRMWARE.md)。

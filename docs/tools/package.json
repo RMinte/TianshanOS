@@ -1,0 +1,10 @@
+{
+  "name": "tianshanos-documentation",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "dependencies": {
+    "github-slugger": "2.0.0",
+    "marked": "17.0.1"
+  }
+}
