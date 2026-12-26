@@ -37,6 +37,8 @@ static unsigned created_count, destroyed_count, driver_stops, driver_starts;
 static bool driver_running, fail_driver_stop, partial_driver_stop, fail_driver_start;
 static unsigned driver_stop_attempts;
 static bool s_driver_stop_complete;
+static pthread_mutex_t s_socket_mutex=PTHREAD_MUTEX_INITIALIZER;
+static SemaphoreHandle_t s_socket_lock=&s_socket_mutex;
 static void (*driver_stop_hook)(void);
 static esp_netif_ip_info_t created_host;
 static int event_queue[32];static size_t events_count;
@@ -94,7 +96,11 @@ esp_err_t ts_eth_init(const ts_eth_config_t *config){
 }
 esp_netif_t *ts_eth_get_netif(void){return s_eth_netif;}
 esp_err_t ts_eth_deinit(void){ts_eth_stop();s_eth_netif=NULL;eth_netif_exists=false;return ESP_OK;}
+#define xSemaphoreTake(m,ticks) (pthread_mutex_trylock(m)==0)
+#define xSemaphoreGive(m) assert(!pthread_mutex_unlock(m))
 #include "eth_events.inc"
+#undef xSemaphoreGive
+#undef xSemaphoreTake
 esp_err_t ts_net_mdns_start(void){return ESP_OK;}
 static int manager_take(SemaphoreHandle_t mutex,int ticks){
     assert(!on_tcpip&&!project_lock_depth&&!manager_lock_depth);pthread_mutex_lock(mutex);manager_lock_depth++;return pdTRUE;
@@ -476,6 +482,12 @@ static void pause_driver_stop(void){
 }
 static void *stop_network_thread(void *arg){assert(ts_net_manager_stop(TS_NET_IF_ETH)==ESP_OK);return NULL;}
 static void check_manager_control_boundaries(void){
+    prepare_custom_boot();unsigned attempts=driver_stop_attempts;
+    assert(!pthread_mutex_lock(s_socket_lock));
+    assert(ts_eth_stop()==ESP_ERR_TIMEOUT && driver_stop_attempts==attempts && driver_running);
+    assert(!pthread_mutex_unlock(s_socket_lock));
+    assert(ts_eth_stop()==ESP_OK && !driver_running);
+    record("ETH_busy_SEND_defers_stop_before_SDK_state_change_then_retries");
     for(unsigned teardown=0;teardown<2;teardown++){
         prepare_custom_boot();control_callbacks=0;callback_start_dhcp=!teardown;
         assert(ts_dhcp_server_register_event_cb(control_callback,NULL)==ESP_OK);

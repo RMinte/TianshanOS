@@ -131,6 +131,7 @@ if(NOT ROOT_PASSWORD_RESET)
     include(cmake/httpd_admission.cmake)
     include(cmake/http_transport_polling.cmake)
     include(cmake/dhcps_bindings.cmake)
+    include(cmake/wiznet_mac.cmake)
 endif()
 
 # 添加编译定义 - 使用 idf_build_set_property 确保所有组件都能访问

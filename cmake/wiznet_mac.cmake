@@ -1,0 +1,15 @@
+# Adapt only the locked wiznet_common 1.1.0 MAC. The registry copy stays intact.
+idf_component_get_property(wiznet_lib espressif__wiznet_common COMPONENT_LIB)
+idf_component_get_property(wiznet_dir espressif__wiznet_common COMPONENT_DIR)
+set(wiznet_mac "${wiznet_dir}/src/wiznet_mac_common.c")
+set(wiznet_output "${CMAKE_BINARY_DIR}/wiznet_mac_common.c")
+set(wiznet_tool "${CMAKE_SOURCE_DIR}/tools/prepare_wiznet_mac.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${wiznet_tool}" "${wiznet_mac}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${wiznet_tool}" "${wiznet_mac}" "${wiznet_output}"
+                COMMAND_ERROR_IS_FATAL ANY)
+get_target_property(wiznet_sources ${wiznet_lib} SOURCES)
+list(TRANSFORM wiznet_sources REPLACE "^(.*/)?wiznet_mac_common[.]c$" "${wiznet_output}")
+if(NOT wiznet_output IN_LIST wiznet_sources)
+    message(FATAL_ERROR "wiznet_common MAC build input changed")
+endif()
+set_property(TARGET ${wiznet_lib} PROPERTY SOURCES ${wiznet_sources})

@@ -24,6 +24,7 @@
 #include "esp_eth_driver.h"
 #include "esp_eth_mac_w5500.h"
 #include "esp_eth_phy_w5500.h"
+#include "wiznet_phy_common.h"
 #include "esp_eth_netif_glue.h"
 #include "esp_event.h"
 #include "esp_mac.h"
@@ -31,6 +32,7 @@
 #include "esp_log.h"  /* for esp_log_level_set */
 #include "esp_heap_caps.h"
 #include "freertos/idf_additions.h"
+#include "freertos/semphr.h"
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
 #include "lwip/ip4_addr.h"
@@ -47,8 +49,30 @@ static esp_netif_t *s_eth_netif = NULL;
 static atomic_bool s_link_up = false;
 static bool s_initialized = false;
 /* Synchronous completion evidence, not link state. Events never write it. */
-static bool s_driver_stop_complete = false;
+static atomic_bool s_driver_stop_complete = false;
 static bool s_isr_service_installed = false;
+
+/* A SPI transaction lock does not serialize a complete SEND with CLOSE.
+ * On RM-01 the PHY poll and explicit esp_eth_stop are the two link writers. */
+static StaticSemaphore_t s_socket_mutex;
+static SemaphoreHandle_t s_socket_lock;
+
+static esp_err_t w5500_transmit(esp_eth_mac_t *mac, uint8_t *buf, uint32_t len)
+{
+    if (!xSemaphoreTake(s_socket_lock, pdMS_TO_TICKS(10))) return ESP_ERR_TIMEOUT;
+    esp_err_t ret = emac_wiznet_transmit(mac, buf, len);
+    xSemaphoreGive(s_socket_lock);
+    return ret;
+}
+
+static esp_err_t w5500_get_link(esp_eth_phy_t *phy)
+{
+    /* A busy timer poll can retry without advancing the PHY link state. */
+    if (!xSemaphoreTake(s_socket_lock, pdMS_TO_TICKS(10))) return ESP_ERR_TIMEOUT;
+    esp_err_t ret = s_driver_stop_complete ? ESP_OK : phy_wiznet_get_link(phy);
+    xSemaphoreGive(s_socket_lock);
+    return ret;
+}
 
 /**
  * @brief DHCP 服务器启动任务
@@ -308,6 +332,10 @@ esp_err_t ts_eth_init(const ts_eth_config_t *config)
         return ESP_FAIL;
     }
     
+    s_socket_lock = xSemaphoreCreateMutexStatic(&s_socket_mutex);
+    mac->transmit = w5500_transmit;
+    phy->get_link = w5500_get_link;
+
     // Create Ethernet driver
     esp_eth_config_t eth_config = ETH_DEFAULT_CONFIG(mac, phy);
     ret = esp_eth_driver_install(&eth_config, &s_eth_handle);
@@ -374,9 +402,12 @@ esp_err_t ts_eth_stop(void)
 {
     if (!s_eth_handle) return ESP_ERR_INVALID_STATE;
     if (!s_driver_stop_complete) {
+        /* Wait before IDF commits its STOP state, so a timeout is retryable. */
+        if (!xSemaphoreTake(s_socket_lock, pdMS_TO_TICKS(100))) return ESP_ERR_TIMEOUT;
         esp_err_t ret = esp_eth_stop(s_eth_handle);
+        s_driver_stop_complete = ret == ESP_OK;
+        xSemaphoreGive(s_socket_lock);
         if (ret != ESP_OK) return ret;
-        s_driver_stop_complete = true;
     }
     s_link_up = false;
     return ts_dhcp_server_is_initialized() ? ts_dhcp_server_eth_suspend() : ESP_OK;
