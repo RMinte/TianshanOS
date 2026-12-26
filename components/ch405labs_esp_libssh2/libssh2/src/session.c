@@ -1074,6 +1074,15 @@ int libssh2_session_free(LIBSSH2_SESSION *session)
     return rc;
 }
 
+/* A partially written packet cannot be replaced with EOF or CLOSE. */
+int libssh2_session_abort(LIBSSH2_SESSION *session)
+{
+    if(!session)
+        return LIBSSH2_ERROR_BAD_USE;
+    session->socket_state = SSH2_SOCKET_DISCONNECTED;
+    return session_free(session);
+}
+
 static int session_disconnect(LIBSSH2_SESSION *session, int reason,
                               const char *description,
                               const char *lang)

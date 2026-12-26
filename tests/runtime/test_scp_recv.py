@@ -5,7 +5,8 @@ import re, subprocess, tempfile
 source=Path('components/ts_security/src/ts_scp.c').read_text()
 m=re.search(r'^esp_err_t ts_scp_recv\([^;]+?\)\s*\{',source,re.M)
 assert m
-function=source[m.start():source.index('\n}',m.start())+2]
+start=source.index('static esp_err_t scp_finish(')
+function=source[start:source.index('\n}',start)+2]+'\n'+source[m.start():source.index('\n}',m.start())+2]
 code= r'''
 #include <assert.h>
 #include <stdint.h>
@@ -40,9 +41,12 @@ static int ts_storage_open_write(const char *path,FILE **file){*file=fopen(path,
 static LIBSSH2_CHANNEL *libssh2_scp_recv2(LIBSSH2_SESSION *s,const char *path,libssh2_struct_stat *info){assert(s==&session&&!strcmp(path,"remote"));info->st_size=declared;return &channel;}
 static int libssh2_session_last_errno(LIBSSH2_SESSION *s){(void)s;return 0;}
 static int libssh2_session_last_error(LIBSSH2_SESSION *s,char **message,int *len,int copy){(void)s;(void)len;(void)copy;*message="fake";return 0;}
-static int scp_wait_socket(ts_ssh_session_t s,int timeout){(void)s;(void)timeout;return 0;}
+static void ts_ssh_operation_begin(ts_ssh_session_t s){}
+static bool ts_ssh_operation_expired(ts_ssh_session_t s){return false;}
+static int ts_ssh_wait_socket(ts_ssh_session_t s){return 0;}
+esp_err_t ts_ssh_disconnect(ts_ssh_session_t s){++freed;return ESP_OK;}
 static ssize_t libssh2_channel_read(LIBSSH2_CHANNEL *c,char *out,size_t count){assert(c==&channel);if(wait_once){wait_once=0;return LIBSSH2_ERROR_EAGAIN;}size_t n=length-offset;if(n>count)n=count;if(n){memcpy(out,content+offset,n);offset+=n;}return n;}
-static void libssh2_channel_free(LIBSSH2_CHANNEL *c){assert(c==&channel);++freed;}
+static int libssh2_channel_free(LIBSSH2_CHANNEL *c){assert(c==&channel);++freed;return 0;}
 static void progress(uint64_t n,uint64_t total,void *user){(void)user;assert(total==declared);++progress_calls;progress_last=n;}
 '''+function+r'''
 int main(int argc,char **argv){assert(argc==2);const char *path=argv[1];ts_ssh_session_t ssh=(ts_ssh_session_t)1;

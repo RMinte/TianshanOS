@@ -116,8 +116,7 @@ static bool shell_wait(int sock,LIBSSH2_SESSION *ssh,int64_t deadline)
 static void shell_release_channel(ts_ssh_shell_t shell)
 {
     if(!shell->channel)return;
-    /* libssh2 retains ownership only on EAGAIN. Its session owns that channel
-     * and the client's local-disconnect callbacks make destruction nonwaiting. */
+    /* On EAGAIN the session still owns the channel. Retire both locally. */
     if(libssh2_channel_free(shell->channel)==LIBSSH2_ERROR_EAGAIN)
         ts_ssh_disconnect(shell->ssh_session);
     shell->channel=NULL;

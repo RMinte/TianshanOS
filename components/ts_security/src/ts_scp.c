@@ -19,15 +19,9 @@
 
 #include <libssh2.h>
 
-#include <sys/socket.h>
-#include <sys/select.h>
-#include <sys/time.h>
 #include <sys/stat.h>
-#include <unistd.h>
-#include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
-#include <errno.h>
 
 static const char *TAG = "ts_scp";
 
@@ -40,42 +34,21 @@ static const char *TAG = "ts_scp";
  * ============================================================================ */
 
 extern LIBSSH2_SESSION *ts_ssh_get_libssh2_session(ts_ssh_session_t session);
-extern int ts_ssh_get_socket(ts_ssh_session_t session);
 
-/* ============================================================================
- * 内部辅助函数
- * ============================================================================ */
-
-/**
- * @brief 等待 socket 可读/可写
- */
-static int scp_wait_socket(ts_ssh_session_t ssh, int timeout_ms)
+/* Only a completed transfer can finish a normal channel close. On failure
+ * the session owns every pending request, including a half-open channel. */
+static esp_err_t scp_finish(ts_ssh_session_t ssh, LIBSSH2_CHANNEL *channel, esp_err_t result)
 {
-    int sock = ts_ssh_get_socket(ssh);
-    LIBSSH2_SESSION *session = ts_ssh_get_libssh2_session(ssh);
-    
-    struct timeval timeout;
-    fd_set fd;
-    fd_set *readfd = NULL;
-    fd_set *writefd = NULL;
-    int dir;
-
-    timeout.tv_sec = timeout_ms / 1000;
-    timeout.tv_usec = (timeout_ms % 1000) * 1000;
-
-    FD_ZERO(&fd);
-    FD_SET(sock, &fd);
-
-    dir = libssh2_session_block_directions(session);
-
-    if (dir & LIBSSH2_SESSION_BLOCK_INBOUND) {
-        readfd = &fd;
+    if (result == ESP_OK) {
+        int rc;
+        while ((rc = libssh2_channel_free(channel)) == LIBSSH2_ERROR_EAGAIN) {
+            if (ts_ssh_wait_socket(ssh) < 0) break;
+        }
+        if (rc == 0) return ESP_OK;
+        result = ts_ssh_operation_expired(ssh) ? ESP_ERR_TIMEOUT : ESP_FAIL;
     }
-    if (dir & LIBSSH2_SESSION_BLOCK_OUTBOUND) {
-        writefd = &fd;
-    }
-
-    return select(sock + 1, readfd, writefd, NULL, &timeout);
+    ts_ssh_disconnect(ssh);
+    return result;
 }
 
 /* ============================================================================
@@ -127,6 +100,7 @@ esp_err_t ts_scp_send(ts_ssh_session_t ssh_session, const char *local_path,
     }
     
     /* 启动 SCP 发送 */
+    ts_ssh_operation_begin(ssh_session);
     while (1) {
         channel = libssh2_scp_send(session, remote_path, mode, file_size);
         if (channel) {
@@ -135,7 +109,7 @@ esp_err_t ts_scp_send(ts_ssh_session_t ssh_session, const char *local_path,
         
         int err = libssh2_session_last_errno(session);
         if (err == LIBSSH2_ERROR_EAGAIN) {
-            scp_wait_socket(ssh_session, 100);
+            if (ts_ssh_wait_socket(ssh_session) < 0) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
             continue;
         }
         
@@ -174,14 +148,16 @@ esp_err_t ts_scp_send(ts_ssh_session_t ssh_session, const char *local_path,
         size_t remaining = bytes_read;
         
         while (remaining > 0) {
+            if (ts_ssh_operation_expired(ssh_session)) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
             ssize_t rc = libssh2_channel_write(channel, ptr, remaining);
             
             if (rc > 0) {
                 ptr += rc;
                 remaining -= rc;
                 transferred += rc;
+                ts_ssh_operation_begin(ssh_session);
             } else if (rc == LIBSSH2_ERROR_EAGAIN) {
-                scp_wait_socket(ssh_session, 100);
+                if (ts_ssh_wait_socket(ssh_session) < 0) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
                 continue;
             } else {
                 ESP_LOGE(TAG, "SCP write error: %zd", rc);
@@ -203,11 +179,11 @@ esp_err_t ts_scp_send(ts_ssh_session_t ssh_session, const char *local_path,
         if (rc == 0) {
             break;
         } else if (rc == LIBSSH2_ERROR_EAGAIN) {
-            scp_wait_socket(ssh_session, 100);
+            if (ts_ssh_wait_socket(ssh_session) < 0) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
             continue;
         } else {
             ESP_LOGW(TAG, "Failed to send EOF: %d", rc);
-            break;
+            goto cleanup;
         }
     }
     
@@ -217,10 +193,10 @@ esp_err_t ts_scp_send(ts_ssh_session_t ssh_session, const char *local_path,
         if (rc == 0) {
             break;
         } else if (rc == LIBSSH2_ERROR_EAGAIN) {
-            scp_wait_socket(ssh_session, 100);
+            if (ts_ssh_wait_socket(ssh_session) < 0) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
             continue;
         } else {
-            break;
+            goto cleanup;
         }
     }
     
@@ -230,11 +206,7 @@ esp_err_t ts_scp_send(ts_ssh_session_t ssh_session, const char *local_path,
 cleanup:
     if (buffer) free(buffer);
     if (local_file) fclose(local_file);
-    if (channel) {
-        libssh2_channel_free(channel);
-    }
-    
-    return ret;
+    return scp_finish(ssh_session, channel, ret);
 }
 
 esp_err_t ts_scp_recv(ts_ssh_session_t ssh_session, const char *remote_path,
@@ -265,6 +237,7 @@ esp_err_t ts_scp_recv(ts_ssh_session_t ssh_session, const char *remote_path,
     libssh2_struct_stat fileinfo;
     
     /* 启动 SCP 接收 */
+    ts_ssh_operation_begin(ssh_session);
     while (1) {
         channel = libssh2_scp_recv2(session, remote_path, &fileinfo);
         if (channel) {
@@ -273,14 +246,15 @@ esp_err_t ts_scp_recv(ts_ssh_session_t ssh_session, const char *remote_path,
         
         int err = libssh2_session_last_errno(session);
         if (err == LIBSSH2_ERROR_EAGAIN) {
-            scp_wait_socket(ssh_session, 100);
+            if (ts_ssh_wait_socket(ssh_session) < 0) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
             continue;
         }
         
         char *errmsg;
         libssh2_session_last_error(session, &errmsg, NULL, 0);
         ESP_LOGE(TAG, "Failed to initiate SCP recv: %s", errmsg);
-        return ESP_FAIL;
+        ret = ESP_FAIL;
+        goto cleanup;
     }
     
     libssh2_uint64_t file_size = fileinfo.st_size;
@@ -301,6 +275,7 @@ esp_err_t ts_scp_recv(ts_ssh_session_t ssh_session, const char *remote_path,
     /* 接收数据 */
     libssh2_uint64_t transferred = 0;
     while (transferred < file_size) {
+        if (ts_ssh_operation_expired(ssh_session)) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
         size_t to_recv = ((file_size - transferred) > SCP_BUFFER_SIZE) ?
                           SCP_BUFFER_SIZE : (size_t)(file_size - transferred);
         
@@ -315,12 +290,13 @@ esp_err_t ts_scp_recv(ts_ssh_session_t ssh_session, const char *remote_path,
             }
             
             transferred += rc;
-            
+            ts_ssh_operation_begin(ssh_session);
+
             if (progress_cb) {
                 progress_cb(transferred, file_size, user_data);
             }
         } else if (rc == LIBSSH2_ERROR_EAGAIN) {
-            scp_wait_socket(ssh_session, 100);
+            if (ts_ssh_wait_socket(ssh_session) < 0) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
             continue;
         } else if (rc == 0) {
             ESP_LOGE(TAG, "SCP recv ended early: %llu of %llu bytes",
@@ -343,11 +319,7 @@ esp_err_t ts_scp_recv(ts_ssh_session_t ssh_session, const char *remote_path,
 cleanup:
     if (buffer) free(buffer);
     if (local_file && fclose(local_file) != 0 && ret == ESP_OK) ret = ESP_FAIL;
-    if (channel) {
-        libssh2_channel_free(channel);
-    }
-    
-    return ret;
+    return scp_finish(ssh_session, channel, ret);
 }
 
 static bool scp_write_buffer(ts_ssh_session_t ssh_session, LIBSSH2_CHANNEL *channel,
@@ -488,9 +460,11 @@ esp_err_t ts_scp_recv_buffer(ts_ssh_session_t ssh_session, const char *remote_pa
     esp_err_t ret = ESP_FAIL;
     LIBSSH2_CHANNEL *channel = NULL;
     uint8_t *buf = NULL;
+    size_t received = 0;
     libssh2_struct_stat fileinfo;
     
     /* 启动 SCP 接收 */
+    ts_ssh_operation_begin(ssh_session);
     while (1) {
         channel = libssh2_scp_recv2(session, remote_path, &fileinfo);
         if (channel) {
@@ -499,14 +473,15 @@ esp_err_t ts_scp_recv_buffer(ts_ssh_session_t ssh_session, const char *remote_pa
         
         int err = libssh2_session_last_errno(session);
         if (err == LIBSSH2_ERROR_EAGAIN) {
-            scp_wait_socket(ssh_session, 100);
+            if (ts_ssh_wait_socket(ssh_session) < 0) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
             continue;
         }
         
         char *errmsg;
         libssh2_session_last_error(session, &errmsg, NULL, 0);
         ESP_LOGE(TAG, "Failed to initiate SCP recv: %s", errmsg);
-        return ESP_FAIL;
+        ret = ESP_FAIL;
+        goto cleanup;
     }
     
     libssh2_uint64_t file_size = fileinfo.st_size;
@@ -529,36 +504,33 @@ esp_err_t ts_scp_recv_buffer(ts_ssh_session_t ssh_session, const char *remote_pa
     }
     
     /* 接收数据 */
-    size_t received = 0;
     while (received < file_size) {
+        if (ts_ssh_operation_expired(ssh_session)) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
         ssize_t rc = libssh2_channel_read(channel, (char *)buf + received, 
                                           (size_t)(file_size - received));
         
         if (rc > 0) {
             received += rc;
+            ts_ssh_operation_begin(ssh_session);
         } else if (rc == LIBSSH2_ERROR_EAGAIN) {
-            scp_wait_socket(ssh_session, 100);
+            if (ts_ssh_wait_socket(ssh_session) < 0) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
             continue;
-        } else if (rc == 0) {
-            break;
         } else {
             ESP_LOGE(TAG, "SCP read error: %zd", rc);
-            free(buf);
             ret = ESP_FAIL;
             goto cleanup;
         }
     }
     
-    *buffer = buf;
-    *size = received;
     ret = ESP_OK;
     
-    ESP_LOGI(TAG, "SCP recv to buffer complete: %zu bytes", received);
-    
 cleanup:
-    if (channel) {
-        libssh2_channel_free(channel);
+    ret = scp_finish(ssh_session, channel, ret);
+    if (ret == ESP_OK) {
+        *buffer = buf;
+        *size = received;
+    } else {
+        free(buf);
     }
-    
     return ret;
 }

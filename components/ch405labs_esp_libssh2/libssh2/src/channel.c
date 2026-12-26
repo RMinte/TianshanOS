@@ -679,6 +679,11 @@ int ssh2_channel_forward_cancel(LIBSSH2_LISTENER *listener)
     int rc;
     int retcode = 0;
 
+    if(session->socket_state == SSH2_SOCKET_DISCONNECTED) {
+        if(listener->chanFwdCncl_state == ssh2_NB_state_created)
+            SSH2_FREE(session, listener->chanFwdCncl_data);
+        listener->chanFwdCncl_state = ssh2_NB_state_sent;
+    }
     if(listener->chanFwdCncl_state == ssh2_NB_state_idle) {
         ssh2_deb((session, LIBSSH2_TRACE_CONN,
                   "Cancelling tcpip-forward session for %s:%d",
@@ -2627,6 +2632,9 @@ int ssh2_channel_free(LIBSSH2_CHANNEL *channel)
            free from happening */
     }
 
+    /* Local teardown still owns the subsystem destructor (e.g. SFTP). */
+    if(!channel->local.close && channel->close_cb)
+        SSH2_CHANNEL_CLOSE(session, channel);
     channel->free_state = ssh2_NB_state_idle;
 
     if(channel->exit_signal)

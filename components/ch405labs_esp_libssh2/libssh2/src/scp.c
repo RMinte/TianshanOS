@@ -337,8 +337,6 @@ static LIBSSH2_CHANNEL *scp_recv(LIBSSH2_SESSION *session,
 {
     size_t cmd_len;
     int rc;
-    int tmp_err_code;
-    const char *tmp_err_msg;
 
     if(!path) {
         ssh2_err(session, LIBSSH2_ERROR_INVAL,
@@ -820,15 +818,10 @@ scp_recv_empty_channel:
         return session->scpRecv_channel;
     /* fall-through */
 scp_recv_error:
-    tmp_err_code = session->err_code;
-    tmp_err_msg = session->err_msg;
-    while(libssh2_channel_free(session->scpRecv_channel) ==
-          LIBSSH2_ERROR_EAGAIN)
-        ;
-    session->err_code = tmp_err_code;
-    session->err_msg = tmp_err_msg;
-    session->scpRecv_channel = NULL;
-    session->scpRecv_state = ssh2_NB_state_idle;
+    /* Terminal SCP error: do not spin sending EOF over a partial packet.
+       The caller retires the transport. Local free also clears SCP state. */
+    session->socket_state = SSH2_SOCKET_DISCONNECTED;
+    ssh2_channel_free(session->scpRecv_channel);
     return NULL;
 }
 
@@ -891,8 +884,6 @@ static LIBSSH2_CHANNEL *scp_send(LIBSSH2_SESSION *session,
 {
     size_t cmd_len;
     int rc;
-    int tmp_err_code;
-    const char *tmp_err_msg;
 
     if(!path) {
         ssh2_err(session, LIBSSH2_ERROR_INVAL,
@@ -1170,15 +1161,10 @@ scp_send_empty_channel:
         return session->scpSend_channel;
     /* fall-through */
 scp_send_error:
-    tmp_err_code = session->err_code;
-    tmp_err_msg = session->err_msg;
-    while(libssh2_channel_free(session->scpSend_channel) ==
-          LIBSSH2_ERROR_EAGAIN)
-        ;
-    session->err_code = tmp_err_code;
-    session->err_msg = tmp_err_msg;
-    session->scpSend_channel = NULL;
-    session->scpSend_state = ssh2_NB_state_idle;
+    /* Terminal SCP error: do not spin sending EOF over a partial packet.
+       The caller retires the transport. Local free also clears SCP state. */
+    session->socket_state = SSH2_SOCKET_DISCONNECTED;
+    ssh2_channel_free(session->scpSend_channel);
     return NULL;
 }
 
