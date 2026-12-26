@@ -1649,6 +1649,7 @@ html[data-theme="dark"] .btn-group>.btn:active:not(:disabled){transform:none;bac
 html[data-theme="dark"] .pw-slot>.btn-group.pw-group{background:var(--btn-bg);border-color:var(--btn-border)}
 html[data-theme="dark"] .pw-slot>.btn-group.pw-group:has(>.btn:hover,>.btn:focus-visible){background:var(--btn-hover-bg);border-color:var(--btn-hover-border)}
 html[data-theme="dark"] .w-tile,html[data-theme="dark"] .tile,html[data-theme="dark"] .grp,html[data-theme="dark"] .card.in,html[data-theme="dark"] .quick-action-card,html[data-theme="dark"] .led-device-card,html[data-theme="dark"] .match-panel,html[data-theme="dark"] .ota-update-status,html[data-theme="dark"] .delete-impact{border-color:var(--subpanel-border);box-shadow:var(--subpanel-shadow)}
+html[data-theme="dark"] .fans-grid>.fan-card:only-child{border:0;box-shadow:none}
 html[data-theme="dark"] .net-tiles .tile,html[data-theme="dark"] .host-card{background:var(--panel);-webkit-backdrop-filter:var(--card-backdrop);backdrop-filter:var(--card-backdrop);border-color:var(--panel-border);box-shadow:var(--panel-shadow)}
 html[data-theme="dark"] .tile:hover,html[data-theme="dark"] .quick-action-card[data-allowed=true]:hover{background:var(--subpanel-hover);border-color:rgba(255,255,255,.18)}
 html[data-theme="dark"] .tile.on{background:var(--tile-on-bg);border-color:var(--accent);box-shadow:0 0 0 1.5px var(--accent),0 6px 18px rgba(0,0,0,.34)}
