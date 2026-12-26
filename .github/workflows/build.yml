@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IDF_VERSION: v5.5.2
+  IDF_VERSION: v5.5.7
   TARGET: esp32s3
 
 jobs:

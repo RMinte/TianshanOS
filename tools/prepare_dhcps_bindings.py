@@ -144,7 +144,7 @@ def prepare(idf_dir, output):
     # The patches assume two SDK contracts that they do not otherwise touch:
     # parse_msg receives the length after the fixed header, and option parsing
     # starts at m->options[4].  Verify both before generating anything.
-    require_once(dhcps, 'state = parse_msg(dhcps, pmsg_dhcps, tlen - 240);',
+    require_once(dhcps, 'state = parse_msg(dhcps, pmsg_dhcps, tlen >= 240 ? (u16_t)(tlen - 240) : 0);',
                  'message length passed to parse_msg')
     require_once(dhcps, 'parse_options(dhcps, &m->options[4], len)', 'option start')
     dhcps = replace_once(dhcps, '#include "dhcpserver/dhcpserver.h"',

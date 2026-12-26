@@ -1270,6 +1270,7 @@ esp_err_t ts_webui_ws_init(void)
         .uri = "/ws",
         .method = HTTP_GET,
         .handler = ws_handler,
+        .ws_post_handshake_cb = ws_handler,
         .user_ctx = NULL,
         .is_websocket = true,
         .handle_ws_control_frames = true

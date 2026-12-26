@@ -2,7 +2,7 @@
 """Build-local HTTPD admission and HTTPS resource ownership.
 
 The SDK installation is read-only. Refuse source drift rather than silently
-building firmware without the admission policy. Tested with ESP-IDF v5.5.2.
+building firmware without the admission policy. Tested with ESP-IDF v5.5.7.
 """
 import argparse
 from pathlib import Path
@@ -71,7 +71,7 @@ def prepare(idf, output):
                  * or displace an established session. No plaintext is sent on
                  * a potentially TLS listener. Normal WS admission sends 1013
                  * while reserved HTTP capacity is available. */
-                int rejected_fd = accept(listen_fd, NULL, NULL);
+                int rejected_fd = accept(hd->listen_fd, NULL, NULL);
                 if (rejected_fd >= 0) close(rejected_fd);
                 return ESP_OK;
             }
@@ -88,7 +88,23 @@ def prepare(idf, output):
     parse = (src / 'httpd_parse.c').read_text()
     parse = replace_once(parse, 'static esp_err_t cb_headers_complete(http_parser *parser)',
         '/* TS_CONTENT_LENGTH_BEGIN: reject before size_t truncation or URI dispatch. */\nstatic bool ts_httpd_decode_content_length(uint64_t wire_length, bool present, bool chunked, size_t *length)\n{\n    if (chunked) return false; /* SDK does not support chunked request bodies. */\n    if (!present) { *length=0;return true; }\n    /* Wire budget for the current whole-buffer upload handlers.\n     * Authentication and JSON routes select smaller application limits. */\n    if (wire_length>16U*1024U*1024U || wire_length>SIZE_MAX) return false;\n    *length=(size_t)wire_length;\n    return true;\n}\n/* TS_CONTENT_LENGTH_END */\n\nstatic esp_err_t cb_headers_complete(http_parser *parser)')
-    parse = replace_once(parse, '    /* In absence of body/chunked encoding, http_parser sets content_len to -1 */\n    r->content_len = ((int)parser->content_length != -1 ?\n                      parser->content_length : 0);', "    /* The presence flag distinguishes absence from an explicit maximum. Casting to int\n     * also mistakes valid low 0xffffffff bits for absence on 32-bit targets. */\n    if (!ts_httpd_decode_content_length(parser->content_length, (parser->flags & F_CONTENTLENGTH)!=0, (parser->flags & F_CHUNKED)!=0, &r->content_len)) {\n        parser_data->error=(parser->flags & F_CHUNKED)?HTTPD_501_METHOD_NOT_IMPLEMENTED:HTTPD_413_CONTENT_TOO_LARGE;\n        parser_data->status=PARSING_FAILED;\n        return ESP_FAIL;\n    }")
+    # Keep the SDK's UINT32_MAX and Transfer-Encoding checks intact. Apply
+    # the smaller project limit using the original 64-bit value and flags.
+    te_check = """    if ((parser->flags & F_CHUNKED) || (te_err == ESP_OK) ||
+        (te_err == ESP_ERR_HTTPD_RESULT_TRUNC)) {
+        ESP_LOGW(TAG, LOG_FMT("Transfer-Encoding is not supported"));
+        parser_data->error = HTTPD_501_METHOD_NOT_IMPLEMENTED;
+        parser_data->status = PARSING_FAILED;
+        return ESP_FAIL;
+    }"""
+    parse = replace_once(parse, te_check, te_check + """
+    if (!ts_httpd_decode_content_length(parser->content_length,
+                                        (parser->flags & F_CONTENTLENGTH) != 0,
+                                        (parser->flags & F_CHUNKED) != 0, &r->content_len)) {
+        parser_data->error = HTTPD_413_CONTENT_TOO_LARGE;
+        parser_data->status = PARSING_FAILED;
+        return ESP_FAIL;
+    }""")
     # Validate the private layout owner and lookup anchor instead of changing
     # the globally installed SDK. Header memory is valid only before sending.
     for anchor in ['esp_err_t httpd_req_get_hdr_value_str(', 'ra->scratch_cur_size = 0;', 'ra->req_hdrs_count = 0;']:
@@ -164,6 +180,9 @@ esp_err_t ts_httpd_get_single_header(httpd_req_t *r, const char *field,
     ws = replace_once(ws, 'ESP_LOGD(TAG, "subprotocol: %s", subprotocol);', 'ESP_LOGD(TAG, "WebSocket response subprotocol selected");')
     txrx = replace_once(txrx, 'ESP_LOGD(TAG, LOG_FMT("new header = %s: %s"), field, value);',
         'ESP_LOGD(TAG, LOG_FMT("response header stored"));')
+    for label, variable in [('header', 'field'), ('status', 'status'), ('content type', 'type')]:
+        txrx = replace_once(txrx, f'ESP_LOGW(TAG, LOG_FMT("rejecting {label} with CRLF: %.32s"), {variable});',
+                            f'ESP_LOGW(TAG, LOG_FMT("rejecting {label} with CRLF"));')
     error_log = 'ESP_LOGW(TAG, LOG_FMT("%s - %s"), status, msg);'
     if txrx.count(error_log) != 2:
         raise ValueError('Unsupported HTTPD response error diagnostics')
@@ -222,16 +241,9 @@ static void ts_httpd_free_tls_config(esp_tls_cfg_server_t *cfg)
     return ret;""", """exit:
     ts_httpd_free_tls_config(cfg);
     return ret;""")
-    source = replace_once(source, """    ret = httpd_start(&handle, &config->httpd);
-    if (ret != ESP_OK) {
-        free(ssl_ctx);
-        ssl_ctx = NULL;
-        return ret;
-    }""", """    ret = httpd_start(&handle, &config->httpd);
-    if (ret != ESP_OK) {
-        if (ssl_ctx) free_secure_context(ssl_ctx);
-        return ret;
-    }""")
+    # IDF 5.5.7 already releases the TLS context on startup failure.
+    if '    ret = httpd_start(&handle, &config->httpd);\n' not in source:
+        raise ValueError('Unsupported ESP-IDF HTTPS startup')
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     dest = output / 'https_server.c'
