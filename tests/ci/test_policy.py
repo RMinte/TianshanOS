@@ -50,7 +50,19 @@ class PolicyTests(unittest.TestCase):
         ]
         for repo,event,ref,payload,publish in cases:
             with self.subTest(repo=repo,event=event):
-                self.assertEqual(profile.classify(repo,event,ref,payload),{'run_full':True,'publish_release':publish})
+                self.assertEqual(profile.classify(repo,event,ref,payload,['main/main.c']),{'run_full':True,'publish_release':publish})
+
+    def test_main_publishes_only_when_firmware_changes(self):
+        non_firmware = [
+            'README.md', 'README_EN.md', '.github/copilot-instructions.md', '.github/workflows/build.yml',
+            'docs/guides/image.png', 'docs/tools/build.mjs', 'help/security-guide.mdx',
+            'assets/banner.png', 'tests/ci/test_policy.py', 'tools/ci/check_profile.py',
+        ]
+        for paths, publish in [([], False), (non_firmware, False), (['version.txt'], True),
+                               (non_firmware + ['components/ts_webui/web/css/style.css'], True)]:
+            with self.subTest(paths=paths):
+                result = profile.classify(profile.UPSTREAM, 'push', 'refs/heads/main', {}, paths)
+                self.assertEqual(result, {'run_full': True, 'publish_release': publish})
 
     def test_only_known_document_pr_is_light(self):
         for paths,full in [(['README.md','docs/ci/plan.md'],False),([],True),
@@ -91,9 +103,11 @@ class PolicyTests(unittest.TestCase):
             try:
                 os.chdir(folder)
                 paths=profile.changed_paths(base,head)
+                pushed = profile.changed_paths(base, head, merge_base=False)
             finally:
                 os.chdir(previous)
             self.assertEqual(paths,['README.md'])
+            self.assertEqual(set(pushed), {'README.md', 'main.c'})
             self.assertEqual(profile.classify(profile.UPSTREAM,'pull_request','refs/pull/1/merge',{},paths),
                              {'run_full':False,'publish_release':False})
 
