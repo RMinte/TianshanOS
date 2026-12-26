@@ -277,7 +277,7 @@ static void check_eth_lifecycle(void){
     assert(cold_dns.dns1==expected&&dns_writes[0]==(custom?2:1));
     cJSON *visible=cJSON_CreateObject();add_ip_info_to_json(visible,&cold_dns);
     assert(!strcmp(cJSON_GetObjectItem(visible,"dns1")->valuestring,"9.9.9.9"));cJSON_Delete(visible);
-    assert(option_value(&servers[1],DHCP_OPTION_DNS_SERVER,true)==inet_addr(custom?"8.8.8.8":"192.168.50.1"));
+    assert(option_value(&servers[1],DHCP_OPTION_DNS_SERVER)==inet_addr(custom?"8.8.8.8":"192.168.50.1"));
     assert(ts_dhcp_server_load_config()==ESP_OK);
     assert(ts_net_get_ip_info(TS_NET_IF_ETH,&cold_dns)==ESP_OK&&cold_dns.dns1==expected);
     ts_net_if_config_t staged;assert(ts_net_manager_get_config(TS_NET_IF_ETH,&staged)==ESP_OK);
@@ -288,7 +288,7 @@ static void check_eth_lifecycle(void){
     assert(host_resolver[0].addr==inet_addr("223.5.5.5"));
     ts_net_if_status_t observed;assert(ts_net_manager_get_if_status(TS_NET_IF_ETH,&observed)==ESP_OK);
     assert(!strcmp(observed.ip_info.dns1,"223.5.5.5"));
-    assert(option_value(&servers[1],DHCP_OPTION_DNS_SERVER,true)==inet_addr(custom?"8.8.8.8":"192.168.50.1"));
+    assert(option_value(&servers[1],DHCP_OPTION_DNS_SERVER)==inet_addr(custom?"8.8.8.8":"192.168.50.1"));
     assert(ts_dhcp_server_load_config()==ESP_OK&&host_resolver[0].addr==inet_addr("223.5.5.5"));
     }
     record("P2_cold_boot_same_host_DNS_readback_pool_override_empty_offer_and_reload");
@@ -320,7 +320,7 @@ static void check_eth_lifecycle(void){
     record("ETH_valid_custom_host_without_matching_DHCP_pool_is_reachable_failed_resume_not_retried");
     prepare_custom_boot();
     assert(servers[1].server_address.addr==inet_addr("192.168.50.1"));
-    assert(option_value(&servers[1],51,true)==htonl(7200));
+    assert(option_value(&servers[1],51)==htonl(7200));
     assert(created_host.ip.addr!=inet_addr("192.168.50.254")); /* Pool gateway is not host IP. */
     record("ETH_P1_real_manager_create_restore_start_first_OFFER_custom_subnet");
 

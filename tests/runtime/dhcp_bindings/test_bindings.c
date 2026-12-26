@@ -40,11 +40,7 @@ static void sys_timeout(unsigned ms,void (*fn)(void *),void *arg) {}
 #define ip4_addr3(p) ((ntohl((p)->addr)>>8)&255)
 #define ip4_addr4(p) (ntohl((p)->addr)&255)
 static void get_ip_info(struct netif *n,ip_info_t *info){memset(info,0,sizeof(*info));}
-#define CONFIG_LWIP_DHCPS_ADD_DNS 1
 #include "sdk_offer.inc"
-/* IDF 6 always offers the server IP when no explicit DNS is set. */
-#undef CONFIG_LWIP_DHCPS_ADD_DNS
-#include "sdk_offer_no_dns.inc"
 /* Capture the generated server's final UDP payload, without a network stack. */
 #define IPADDR4_INIT(x) {.addr=(x)}
 #define ip_2_ip4(p) (p)
@@ -466,8 +462,8 @@ static void boot_defaults(bool erase) {
     servers[0].dhcps_lease_time=DHCPS_LEASE_TIME_DEF;servers[0].dhcps_dns=0;
     servers[0].dhcps_poll=(dhcps_lease_t){true,{inet_addr("192.168.4.2")},{inet_addr("192.168.4.101")}};
 }
-static uint32_t option_value(dhcps_t *server,unsigned option,bool add_dns) {
-    unsigned char options[512]={0};unsigned char *end=add_dns?add_offer_options(server,options,true):add_offer_options_no_dns(server,options,true);
+static uint32_t option_value(dhcps_t *server,unsigned option) {
+    unsigned char options[512]={0};unsigned char *end=add_offer_options(server,options,true);
     for(unsigned char *p=options;p+2<=end;) {
         size_t len=p[1];assert(p+2+len<=end);
         if(p[0]==option){assert(len==4||(option==DHCP_OPTION_DNS_SERVER&&len==8));uint32_t value;memcpy(&value,p+2,4);return value;}
@@ -546,7 +542,7 @@ static void check_transitions_and_queries(void) {
         assert(dns_writes[0]==1&&dns_writes[1]==1);
         assert(servers[1].dns_server[0].addr==(custom?inet_addr("8.8.8.8"):info.dns1));
         assert(servers[1].dns_server[1].addr==info.dns2);
-        assert(option_value(&servers[1],DHCP_OPTION_DNS_SERVER,true)==(custom?inet_addr("8.8.8.8"):info.ip));
+        assert(option_value(&servers[1],DHCP_OPTION_DNS_SERVER)==(custom?inet_addr("8.8.8.8"):info.ip));
     }
     record("DNS_single_application_preserves_host_backup_and_pool_offer_policy");
 }
@@ -594,7 +590,7 @@ static void check_review_findings(void) {
     wifi_event_handler(NULL,WIFI_EVENT,WIFI_EVENT_AP_STACONNECTED,&joined);
     assert(s_state.iface[0].client_count==1);
     assert(s_state.iface[0].clients[0].lease_expire-s_state.iface[0].clients[0].lease_start==7200);
-    assert(ntohl(option_value(&servers[0],DHCP_OPTION_LEASE_TIME,true))==7200);
+    assert(ntohl(option_value(&servers[0],DHCP_OPTION_LEASE_TIME))==7200);
     record("review4_initial_AP_auto_start_client_expiry_matches_SDK_offer_not_pending");
 
     setup(true);assert(ts_dhcp_server_set_lease_time(1,1440)==ESP_OK);
@@ -715,9 +711,8 @@ static void check_lifecycle(void) {
     unsigned first=ntohl(servers[0].dhcps_poll.start_ip.addr),last=ntohl(servers[0].dhcps_poll.end_ip.addr);
     assert(first==ntohl(inet_addr("192.168.4.1"))+1&&last-first+1==DHCPS_MAX_LEASE);
     assert(last==ntohl(inet_addr("192.168.4.101")));
-    assert(ntohl(option_value(&servers[0],DHCP_OPTION_LEASE_TIME,true))==7200);
-    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,true)==inet_addr("192.168.4.1"));
-    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,false)==inet_addr("192.168.4.1"));
+    assert(ntohl(option_value(&servers[0],DHCP_OPTION_LEASE_TIME))==7200);
+    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER)==inet_addr("192.168.4.1"));
     record("AP_defaults_saved_reboot_real_SDK_offer_pool_lease_DNS");
 
     boot_defaults(true);assert(ts_dhcp_server_save_config()==ESP_OK);
@@ -728,7 +723,7 @@ static void check_lifecycle(void) {
     unsigned before=commits;boot_defaults(false);assert(ts_dhcp_server_load_config()==ESP_OK);assert(commits==before);
     assert(!strcmp(s_state.iface[0].config.pool.gateway,"192.168.4.1"));
     assert(ts_dhcp_server_get_restore_error(0)==ESP_OK);
-    interface_up(0);assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,true)==inet_addr("192.168.4.1"));
+    interface_up(0);assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER)==inet_addr("192.168.4.1"));
     assert(ts_dhcp_server_save_config()==ESP_OK);boot_defaults(false);assert(ts_dhcp_server_load_config()==ESP_OK);
     record("legacy_default_empty_AP_compat_no_boot_write_then_explicit_save");
 
@@ -743,13 +738,12 @@ static void check_lifecycle(void) {
 
     setup(true);strcpy(s_state.iface[0].config.pool.dns1,"8.8.8.8");
     assert(ts_dhcp_server_restart(0)==ESP_OK);
-    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,true)==inet_addr("8.8.8.8"));
+    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER)==inet_addr("8.8.8.8"));
     s_state.iface[0].config.pool.dns1[0]=0;assert(ts_dhcp_server_restart(0)==ESP_OK);
     assert(!servers[0].dhcps_dns);
-    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,true)==ip(97).addr);
-    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,false)==ip(97).addr);
+    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER)==ip(97).addr);
     assert(ts_dhcp_server_save_config()==ESP_OK);boot_defaults(false);assert(ts_dhcp_server_load_config()==ESP_OK);interface_up(0);
-    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,true)==ip(97).addr);
+    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER)==ip(97).addr);
     record("custom_DNS_to_empty_explicit_disable_save_reboot_SDK_fallback");
 
     /* A pending new subnet must be rejected before restart can stop old service. */

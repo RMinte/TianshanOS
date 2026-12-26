@@ -30,20 +30,36 @@
 #define NEXT_WWW BACKUPS "/.www.tmp"
 #define READY BACKUPS "/READY.txt"
 
-static bool backup_matches(const char *path, const char *expected)
+/* PSRAM-first allocation */
+#define OTA_MALLOC(size) ({ void *p = heap_caps_malloc((size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); p ? p : malloc(size); })
+#define OTA_FREE(p) do { if (p) free(p); } while(0)
+
+static esp_err_t file_sha256(const char *path, bool prefer_psram, uint8_t digest[32])
 {
     FILE *f = fopen(path, "rb");
-    if (!f) return false;
-    uint8_t *buf = malloc(4096), digest[32];
+    if (!f) return ESP_ERR_NOT_FOUND;
+    uint8_t *buf = prefer_psram ? OTA_MALLOC(4096) : malloc(4096);
+    if (!buf) {
+        fclose(f);
+        return ESP_ERR_NO_MEM;
+    }
     psa_hash_operation_t ctx = PSA_HASH_OPERATION_INIT;
-    bool ok = buf && psa_hash_setup(&ctx, PSA_ALG_SHA_256) == 0;
+    bool ok = psa_hash_setup(&ctx, PSA_ALG_SHA_256) == PSA_SUCCESS;
     size_t n;
     while (ok && (n = fread(buf, 1, 4096, f)) != 0)
-        ok = psa_hash_update(&ctx, buf, n) == 0;
-    ok = ok && !ferror(f) && psa_hash_finish(&ctx, digest, sizeof(digest), &(size_t){0}) == 0;
-    psa_hash_abort(&ctx);
-    free(buf);
+        ok = psa_hash_update(&ctx, buf, n) == PSA_SUCCESS;
+    ok = ok && !ferror(f);
     fclose(f);
+    OTA_FREE(buf);
+    ok = ok && psa_hash_finish(&ctx, digest, 32, &(size_t){0}) == PSA_SUCCESS;
+    psa_hash_abort(&ctx);
+    return ok ? ESP_OK : ESP_FAIL;
+}
+
+static bool backup_matches(const char *path, const char *expected)
+{
+    uint8_t digest[32];
+    bool ok = file_sha256(path, false, digest) == ESP_OK;
     const char hex[] = "0123456789abcdef";
     for (unsigned i = 0; ok && i < sizeof(digest); i++)
         ok = expected[2*i] == hex[digest[i] >> 4] && expected[2*i+1] == hex[digest[i] & 15];
@@ -117,10 +133,6 @@ static const char *TAG = "ts_ota_download";
 #define RECOVERY_MANIFEST   TS_OTA_RECOVERY_MANIFEST_PATH
 #define RECOVERY_TEMP       RECOVERY_DIR "/temp.bin"
 
-/* PSRAM-first allocation */
-#define OTA_MALLOC(size) ({ void *p = heap_caps_malloc((size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); p ? p : malloc(size); })
-#define OTA_FREE(p) do { if (p) free(p); } while(0)
-
 /* Download buffer size */
 #define DOWNLOAD_BUFFER_SIZE    8192
 
@@ -173,35 +185,10 @@ static esp_err_t calculate_file_sha256(const char *path, char *hash_str, size_t 
         return ESP_ERR_INVALID_ARG;
     }
     
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        return ESP_ERR_NOT_FOUND;
-    }
-    
-    psa_hash_operation_t ctx = PSA_HASH_OPERATION_INIT;
-    bool ok = psa_hash_setup(&ctx, PSA_ALG_SHA_256) == PSA_SUCCESS;
-    
-    uint8_t *buffer = OTA_MALLOC(4096);
-    if (!buffer) {
-        fclose(f);
-        psa_hash_abort(&ctx);
-        return ESP_ERR_NO_MEM;
-    }
-    
-    size_t read_len;
-    while (ok && (read_len = fread(buffer, 1, 4096, f)) > 0) {
-        ok = psa_hash_update(&ctx, buffer, read_len) == PSA_SUCCESS;
-    }
-    ok = ok && !ferror(f);
-    
-    fclose(f);
-    OTA_FREE(buffer);
-    
     uint8_t hash[32];
-    ok = ok && psa_hash_finish(&ctx, hash, sizeof(hash), &(size_t){0}) == PSA_SUCCESS;
-    psa_hash_abort(&ctx);
-    if (!ok) return ESP_FAIL;
-    
+    esp_err_t ret = file_sha256(path, true, hash);
+    if (ret != ESP_OK) return ret;
+
     // Convert to hex string
     for (int i = 0; i < 32; i++) {
         snprintf(hash_str + i * 2, 3, "%02x", hash[i]);

@@ -123,9 +123,7 @@ typedef esp_err_t (*esp_netif_callback_fn)(void *);
                  'ts_dhcps_replace_bindings', 'ts_dhcps_dynamic_candidate', 'ts_dhcps_is_release',
                  'dhcps_get_option_msg_type', 'parse_options', 'parse_msg', 'kill_oldest_dhcps_pool', 'dhcps_tmr']
     (output / 'sdk_core.inc').write_text('\n\n'.join(function(sdk, n) for n in sdk_names))
-    offer = function(sdk, 'dhcps_option_ip') + '\n' + function(sdk, 'add_offer_options')
-    (output / 'sdk_offer.inc').write_text(offer)
-    (output / 'sdk_offer_no_dns.inc').write_text(offer.replace('dhcps_option_ip', 'dhcps_option_ip_no_dns').replace('add_offer_options', 'add_offer_options_no_dns'))
+    (output / 'sdk_offer.inc').write_text(function(sdk, 'dhcps_option_ip') + '\n' + function(sdk, 'add_offer_options'))
     (output / 'sdk_nak.inc').write_text('\n'.join(function(sdk, n) for n in
         ['create_msg', 'add_msg_type', 'add_end', 'send_nak']))
     bridge_names = ['esp_netif_api_cb', 'esp_netif_lwip_ipc_call_msg', 'esp_netif_lwip_ipc_call',

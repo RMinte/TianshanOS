@@ -156,28 +156,6 @@ static size_t write_ssh_string(uint8_t *buf, const uint8_t *data, size_t len)
     return pos + len;
 }
 
-/**
- * @brief Write SSH-style mpint (big integer with leading zero if MSB is set)
- */
-static size_t write_ssh_mpint(uint8_t *buf, const uint8_t *data, size_t len)
-{
-    /* Skip leading zeros except when all zeros */
-    while (len > 1 && data[0] == 0) {
-        data++;
-        len--;
-    }
-    
-    /* Add leading zero if MSB is set (negative in two's complement) */
-    if (data[0] & 0x80) {
-        size_t pos = write_ssh_uint32(buf, (uint32_t)(len + 1));
-        buf[pos] = 0;
-        memcpy(buf + pos + 1, data, len);
-        return pos + 1 + len;
-    } else {
-        return write_ssh_string(buf, data, len);
-    }
-}
-
 esp_err_t ts_crypto_keypair_export_openssh(ts_keypair_t keypair, char *openssh, size_t *openssh_len, const char *comment)
 {
     if (!keypair || !openssh || !openssh_len) return ESP_ERR_INVALID_ARG;
@@ -208,8 +186,9 @@ esp_err_t ts_crypto_keypair_export_openssh(ts_keypair_t keypair, char *openssh, 
             return ESP_FAIL;
         }
         pos += write_ssh_string(blob, (const uint8_t *)key_type_str, strlen(key_type_str));
-        pos += write_ssh_mpint(blob + pos, pub, e_len);
-        pos += write_ssh_mpint(blob + pos, n, n_len);
+        /* Positive DER INTEGERs already carry the SSH mpint sign byte. */
+        pos += write_ssh_string(blob + pos, pub, e_len);
+        pos += write_ssh_string(blob + pos, n, n_len);
     } else {
         bool p256 = keypair->type == TS_CRYPTO_KEY_EC_P256;
         key_type_str = p256 ? "ecdsa-sha2-nistp256" : "ecdsa-sha2-nistp384";
