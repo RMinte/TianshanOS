@@ -52,7 +52,7 @@ function listFiles(dir) {
   });
 }
 let count = 0;
-for (const file of ['README.md', 'README_EN.md']
+for (const file of ['README.md', 'README_EN.md', 'tests/guide-screenshots/README.md']
   .map((f) => path.join(repo, f))
   .concat(listFiles(path.join(repo, 'docs')), listFiles(path.join(repo, 'help')))) {
   const report = parse(file);
@@ -103,7 +103,8 @@ if (!opt['links-only']) {
         Array.from({ length: admin ? 10 : 18 }, (_, i) => i + 1),
       );
       const row = r.src.split('\n')[2];
-      assert(row.includes(version) && row.includes('RM-01') && row.includes('`' + role + '`'));
+      assert(row.split(' · ')[0].endsWith(' ' + version), 'Wrong version for ' + lang + '/' + role);
+      assert(row.includes('RM-01') && row.includes('`' + role + '`'));
       assert(r.src.includes('ESP-IDF ' + meta.idf));
       assert(
         !r.html.includes('**') &&

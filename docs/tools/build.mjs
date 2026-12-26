@@ -36,7 +36,8 @@ try {
       const filename = `TianshanOS-${role === 'admin' ? 'Admin-User' : 'Root-Operations'}-Guide-${version}-${lang}`;
       const dir = path.join(source, lang),
         md = read(path.join(dir, role + '.md'));
-      if (!md.split('\n')[2].includes(version)) throw Error('Wrong version for ' + filename);
+      if (!md.split('\n')[2].split(' · ')[0].endsWith(' ' + version))
+        throw Error('Wrong version for ' + filename);
       const ids = [],
         slugger = new GithubSlugger();
       const html = marked.parse(md, {
