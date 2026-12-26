@@ -12,7 +12,7 @@
 
 如果你的 RM-01 需要继续使用 ESP-IDF 5.5.x，可以沿用 [TianshanOS 0.8.1](https://github.com/RMinte/TianshanOS/releases/tag/v0.8.1)。**0.8.x 已进入维护期**，[`release/0.8`](https://github.com/RMinte/TianshanOS/tree/release/0.8) 分支只接收必要的缺陷修复和安全更新。
 
-**0.9.x 将基于 ESP-IDF 6.1.x**。今后的新功能和性能优化都将随 0.9.x 发布。
+**0.9.x 是当前开发主线**，新功能和性能优化都在这个系列中推进。[0.9.0 版本说明](docs/releases/v0.9.0.md)介绍了模型启动、日志监测和有线管理的变化。
 
 0.9.0 正式发布后，我们计划再维护 0.8.x 三个月。维护结束后，你仍可继续使用已安装的版本，也可以下载 0.8.x 的固件和源码。
 
@@ -54,13 +54,12 @@ TianshanOS 也是一套配置驱动的嵌入式框架。RM-01 的板级目录集
 - **查什么。** Web 界面读取推理计算机的状态。你也可以在串口输入 `device --agx --status`。两者调用同一个 `device.status` 处理函数。[串口命令](components/ts_console/commands/ts_cmd_device.c) · [API 实现](components/ts_api/src/ts_api_device.c)
 - **怎么取到。** 处理函数向设备控制驱动读取状态。要看 RM-01 如何定义逻辑设备，以及电源和复位信号如何对应引脚，可以从板级目录里的 `devices.json` 和 `pins.json` 开始。[设备控制驱动](components/ts_drivers/src/ts_device_ctrl.c) · [RM-01 板级配置](boards/rm01_esp32s3/)
 
-源码构建使用与 CI 一致的 **ESP-IDF v5.5.7** 和 **ESP32-S3** 目标。启用 ESP-IDF 环境后即可构建：
+构建 0.9.0 前，请先启用 **ESP-IDF v6.1.1**。以下命令与 CI 一样，使用仓库中的 RM-01 `sdkconfig` 构建 **ESP32-S3** 固件。请跳过 `set-target`，以免重置风扇和性能配置。
 
 ```bash
 git clone https://github.com/RMinte/TianshanOS.git
 cd TianshanOS
-idf.py -B build/local set-target esp32s3
-idf.py -B build/local build
+idf.py -B build/local -D IDF_TARGET=esp32s3 build
 ```
 
 [API 参考](docs/API_REFERENCE.md) · [架构设计](docs/ARCHITECTURE_DESIGN.md) · [运行时回归测试](tests/runtime/README.md) · [CI 构建流程](.github/workflows/build.yml)
