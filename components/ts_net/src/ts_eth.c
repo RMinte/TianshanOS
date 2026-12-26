@@ -155,26 +155,6 @@ static void eth_event_handler(void *arg, esp_event_base_t event_base,
     }
 }
 
-/**
- * @brief IP 事件处理器 - 处理 DHCP 服务器分配 IP 事件
- * 
- * 注意：只做简单日志，客户端追踪由 ts_dhcp_server 模块处理
- * @note Reserved for DHCP event handling feature
- */
-__attribute__((unused))
-static void ip_event_handler(void *arg, esp_event_base_t event_base,
-                              int32_t event_id, void *event_data)
-{
-    if (event_id == IP_EVENT_AP_STAIPASSIGNED) {
-        /* DHCP 服务器给客户端分配了 IP - 由 ts_dhcp_server 模块追踪 */
-        ip_event_ap_staipassigned_t *event = (ip_event_ap_staipassigned_t *)event_data;
-        TS_LOGI(TAG, "DHCP assigned " IPSTR " to %02x:%02x:%02x:%02x:%02x:%02x",
-                IP2STR(&event->ip),
-                event->mac[0], event->mac[1], event->mac[2],
-                event->mac[3], event->mac[4], event->mac[5]);
-    }
-}
-
 /* DHCPS netif DNS entries belong to DHCP offers, not the host resolver. */
 static esp_err_t set_eth_host_dns(void *context)
 {
