@@ -1,0 +1,308 @@
+'use strict';
+// Synthetic instrument readings and example data only.
+const locales = {
+  'zh-CN': {
+    login: '登录',
+    system: '系统',
+    automation: '自动化',
+    fan: '风扇控制',
+    active: 'TTI 协同中',
+    sdRoot: 'SD 卡根目录',
+    offline: '离线恢复',
+    fill: '补齐系统目录',
+    newRule: '新建规则',
+    saveRule: '保存规则',
+    manual: '仅手动触发',
+    mode: '纯色填充',
+    lights: '点亮灯板',
+    night: '夜间照明',
+    off: '关闭灯光',
+    widgets: ['推理机温度', '处理器负载', '内存使用率', 'GPU 使用率', '存储使用率', '显存使用率'],
+  },
+  'en-US': {
+    login: 'Sign in',
+    system: 'System',
+    automation: 'Automation',
+    fan: 'Fan control',
+    active: 'TTI active',
+    sdRoot: 'SD card root',
+    offline: 'Offline recovery',
+    fill: 'Add missing folders',
+    newRule: 'New rule',
+    saveRule: 'Save rule',
+    manual: 'Manual only',
+    mode: 'Solid color',
+    lights: 'Light the matrix',
+    night: 'Night lighting',
+    off: 'Turn off lights',
+    widgets: [
+      'Inference GPU temperature',
+      'CPU usage',
+      'Memory usage',
+      'GPU usage',
+      'Storage usage',
+      'GPU memory usage',
+    ],
+  },
+};
+const timestamp = Date.parse('2026-12-26T10:24:00+08:00');
+const copy = {
+  active_version: '0'.repeat(31) + '1',
+  source: 'sd',
+  enabled: true,
+  paused: false,
+  uncertain: false,
+  loaded: true,
+  configured: true,
+  sd_available: true,
+  awaiting_sd_choice: false,
+  internal_exists: true,
+  internal_valid: true,
+  comparison_known: true,
+  backup_matches: true,
+};
+const makeRule = (id, name, icon) => ({
+  id,
+  name,
+  icon,
+  enabled: true,
+  manual_trigger: true,
+  allow_manual_trigger: true,
+  show_on_dashboard: true,
+  conditions_count: 0,
+  actions_count: 1,
+  trigger_count: 1,
+  revision: 1,
+});
+function ruleExamples(labels) {
+  return [
+    makeRule('matrix', labels.lights, 'ri-lightbulb-line'),
+    makeRule('quiet', labels.night, 'ri-moon-line'),
+    makeRule('lights-off', labels.off, 'ri-shut-down-line'),
+  ];
+}
+const sample = {
+  id: 0,
+  enabled: true,
+  mode: 'auto',
+  duty: 46,
+  duty_valid: true,
+  rpm: 2120,
+  temperature: 51.8,
+  predicted_temperature: 54.3,
+  temp_valid: true,
+  temp_stale: false,
+  tti_enabled: true,
+  tti_capable: true,
+  tti_licensed: true,
+  tti_state: 'active',
+  tti_target_duty: 48,
+  target_duty: 48,
+  horizon_age_s: 0,
+  tti_horizon: [
+    [8, 52.1, 48],
+    [20, 52.9, 51],
+    [32, 53.6, 54],
+    [45, 54.3, 56],
+    [60, 54.8, 58],
+    [75, 55.0, 57],
+    [90, 54.4, 53],
+    [105, 53.8, 51],
+    [120, 53.4, 50],
+  ],
+};
+function fixtures(version, rules, labels, idf) {
+  const vars = [
+    ['inference.gpu', 51.8],
+    ['host.cpu', 34],
+    ['host.ram', 61],
+    ['inference.gpu_load', 72],
+    ['host.ssd', 38],
+    ['inference.ram', 54],
+  ];
+  const widget = (type, label, i, color) => ({
+    id: 'w' + i,
+    type,
+    label,
+    expression: '${' + vars[i][0] + '}',
+    unit: i ? '%' : '°C',
+    decimals: i ? 0 : 1,
+    min: 0,
+    max: 100,
+    color,
+  });
+  const leds = ['board', 'touch', 'matrix'].map((name, i) => ({
+    name,
+    brightness: [115, 80, 150][i],
+    count: [28, 1, 1024][i],
+    layout: i === 2 ? 'matrix' : 'strip',
+    width: 32,
+    height: 32,
+    current: {
+      on: true,
+      color: [
+        { r: 82, g: 169, b: 222 },
+        { r: 56, g: 192, b: 151 },
+        { r: 119, g: 143, b: 242 },
+      ][i],
+    },
+  }));
+  const dirs = ['images', 'fonts', 'config', 'logs', 'backups', 'recovery', 'update'];
+  return {
+    'system/info': {
+      chip: { model: 'ESP32-S3', cores: 2 },
+      app: { version, idf_version: idf },
+      uptime_ms: 98730000,
+    },
+    'system/cpu': {
+      cores: [
+        { id: 0, usage: 18 },
+        { id: 1, usage: 26 },
+      ],
+      total_usage: 22,
+    },
+    'time/info': {
+      year: 2026,
+      month: 12,
+      day: 26,
+      hour: 10,
+      minute: 24,
+      second: 0,
+      synced: true,
+      source: 'ntp',
+      timezone: 'CST-8',
+      timestamp: timestamp / 1000,
+    },
+    'power/status': {
+      power_chip: { valid: true, crc_valid: true, voltage_v: 27.9, current_a: 3.2, power_w: 89.28 },
+      voltage: { supply_v: 28.64 },
+    },
+    'device/status': {
+      power: true,
+      state: 'on',
+      devices: [],
+      agx: { power: true, powered: true },
+      lpmu: { online: true },
+    },
+    'service/list': {
+      services: ['network', 'time', 'storage', 'fan', 'led', 'http', 'automation', 'power'].map(
+        (name) => ({ name, state: 'RUNNING', healthy: true }),
+      ),
+    },
+    'fan/status': { temp_valid: true, temperature: 51.8, fans: [sample] },
+    'led/list': { devices: leds },
+    'ui/widgets/get': {
+      widgets: [
+        widget('temp', labels.widgets[0], 0, '#188673'),
+        widget('ring', labels.widgets[1], 1, '#147ac3'),
+        widget('bar', labels.widgets[2], 2, '#518996'),
+        widget('percent', labels.widgets[3], 3, '#0b867a'),
+        widget('ring', labels.widgets[4], 4, '#366e90'),
+        widget('bar', labels.widgets[5], 5, '#458c7e'),
+      ],
+      refresh_interval: 5000,
+    },
+    'license/status': {
+      result: 'TS_LIC_OK',
+      device_binding: 'TSD1-DEMO-0000',
+      identity: {
+        activated_on: '2026-12-19',
+        status: 'registered',
+        model_no: 'RM-01',
+        sn: 'RM01-DEMO',
+        manufactured_on: '2026-12-01',
+        issued_at: '2026-12-19',
+      },
+      features: ['tti.1', 'vault.agx.1', 'vault.lpmu.1'].map((id) => ({
+        id,
+        name: id,
+        state: 'active',
+        min_os_version: '0.7.3',
+        issued_at: '2026-12-19',
+      })),
+      vault_agx_active: true,
+      vault_lpmu_active: true,
+      tti_active: true,
+      os_version: version,
+    },
+    'automation/services/list': { items: [] },
+    'automation/config/status': copy,
+    'automation/status': {
+      ...copy,
+      state: 'running',
+      rules_count: rules.length,
+      sources_count: 1,
+      variables_count: 6,
+      uptime_ms: 98730000,
+    },
+    'automation/variables/list': {
+      ...copy,
+      variables: vars.map(([name, value]) => ({ name, value, type: 'number', age_ms: 100 })),
+    },
+    'automation/rules/list': { ...copy, rules },
+    'automation/actions/list': { ...copy, templates: [] },
+    'automation/sources/list': { ...copy, sources: [] },
+    'ssh/hosts/list': {
+      ...copy,
+      hosts: [
+        {
+          id: 'inference',
+          host: '192.0.2.20',
+          port: 22,
+          username: 'operator',
+          auth_type: 'key',
+          keyid: 'lab01',
+          enabled: true,
+        },
+      ],
+    },
+    'security/lock': { locked: false, complete: true },
+    'security/https': { enabled: false, source: 'self' },
+    'key/list': {
+      keys: [
+        {
+          id: 'lab01',
+          alias: 'RM-01',
+          type: 'RSA',
+          type_desc: 'RSA 2048',
+          bits: 2048,
+          has_pubkey: true,
+        },
+      ],
+    },
+    'vault/status': {
+      ready: true,
+      encrypted: true,
+      ssh_restricted: false,
+      recovery_confirmed: true,
+      tpm_or_hw_available: true,
+    },
+    'ssh/commands/list': { ...copy, commands: [] },
+    'storage/status': {
+      sd: { mounted: true, total: 32000000000, used: 7200000000 },
+      spiffs: { mounted: true, total: 3145728, used: 1914000 },
+    },
+    'storage/sd/inspect': {
+      card_id: '1234-ABCD',
+      capacity_bytes: 32000000000,
+      used_bytes: 7200000000,
+      free_bytes: 24800000000,
+      media_state: 'mounted',
+      mounted: true,
+      filesystem: 'FAT32',
+      actions: { fill: true, format: false },
+      maintenance_locked: false,
+      missing_count: 1,
+      manifest: dirs.map((path) => ({
+        path,
+        type: 'dir',
+        status: path === 'backups' ? 'missing' : 'kept',
+      })),
+    },
+    'storage/list': {
+      entries: dirs.filter((name) => name !== 'backups').map((name) => ({ type: 'dir', name })),
+    },
+  };
+}
+
+module.exports = { locales, timestamp, copy, ruleExamples, sample, fixtures };
