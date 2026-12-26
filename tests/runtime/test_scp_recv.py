@@ -21,6 +21,7 @@ code= r'''
 #include <string.h>
 #include <sys/types.h>
 #include "ts_scp.h"
+#include "ts_stdio.h"
 #define ESP_LOGE(...) ((void)0)
 #define ESP_LOGI(...) ((void)0)
 #define TS_MALLOC_PSRAM(n) malloc(n)
@@ -63,5 +64,5 @@ int main(int argc,char **argv){assert(argc==2);const char *path=argv[1];ts_ssh_s
 '''
 with tempfile.TemporaryDirectory(prefix='ts-063-scp-') as tmp:
     c=Path(tmp)/'scp.c';exe=Path(tmp)/'scp';c.write_text(code)
-    subprocess.run(['cc','-std=c11','-g','-fsanitize=address,undefined','-Itests/runtime/storage_stubs','-Icomponents/ts_security/include',str(c),'-o',str(exe)],check=True)
+    subprocess.run(['cc','-std=c11','-g','-fsanitize=address,undefined','-Itests/runtime/storage_stubs','-Icomponents/ts_security/include','-Icomponents/ts_core/include',str(c),'-o',str(exe)],check=True)
     subprocess.run([str(exe),str(Path(tmp)/'received')],check=True)

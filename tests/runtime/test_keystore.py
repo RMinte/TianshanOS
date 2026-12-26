@@ -36,6 +36,7 @@ prefix=r'''
 #define CONFIG_TS_WEBUI_AUTH_REQUIRED 1
 #include "ts_config_partitions.h"
 #include "ts_storage.h"
+#include "ts_stdio.h"
 #include <stdatomic.h>
 #include <ctype.h>
 #include <sys/stat.h>
@@ -405,7 +406,7 @@ int main(int argc,char **argv){
 with tempfile.TemporaryDirectory(prefix='ts-keystore-') as tmp:
  p=Path(tmp);(p/'platform.h').write_text(platform);(p/'esp_err.h').write_text('#include "platform.h"\n');(p/'test.c').write_text(prefix+query_parser+body_complete+store_adapter+source+read_handlers+api_handler+web_handler+boundaries)
  env={**os.environ,'DEVELOPER_DIR':'/Library/Developer/CommandLineTools'}
- subprocess.run(['cc','-std=c11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-I'+tmp,'-I'+str(root/'components/ts_security/include'),'-I'+str(root/'components/ts_api/include'),'-I'+str(root/'components/ts_core/ts_config/include'),'-I'+str(root/'components/ts_storage/include'),'-I'+str(CJSON),str(p/'test.c'),str(CJSON / 'cJSON.c'),'-lm','-lpthread','-o',str(p/'test')],check=True,env=env)
+ subprocess.run(['cc','-std=c11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-I'+tmp,'-I'+str(root/'components/ts_security/include'),'-I'+str(root/'components/ts_api/include'),'-I'+str(root/'components/ts_core/ts_config/include'),'-I'+str(root/'components/ts_storage/include'),'-I'+str(root/'components/ts_core/include'),'-I'+str(CJSON),str(p/'test.c'),str(CJSON / 'cJSON.c'),'-lm','-lpthread','-o',str(p/'test')],check=True,env=env)
  failures=[]
  for case in ['deletion','metadata','index','prefix','matrix','admission','concurrency','compatibility','api','allocations','lifecycle','visibility','read_bounds','read_snapshot','create_only','file_import']:
   result=subprocess.run([str(p/'test'),case],env=env,capture_output=True,text=True)

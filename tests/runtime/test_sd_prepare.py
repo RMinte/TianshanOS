@@ -10,6 +10,7 @@ backup = (root / 'components/ts_ota/src/ts_ota_download.c').read_text()
 mbed = IDF / 'components/mbedtls/mbedtls'
 code = r'''
 #include <stdio.h>
+#include "ts_stdio.h"
 #include <stdlib.h>
 #include <unistd.h>
 #include <stdbool.h>
@@ -213,4 +214,4 @@ int main(void){ assert(psa_crypto_init() == PSA_SUCCESS);
 '''
 code = code.replace('@app@',hashlib.sha256(b'APP').hexdigest()).replace('@web@',hashlib.sha256(b'WWW').hexdigest())
 assert '/sdcard/' not in code
-run_native(code,[CJSON / 'cJSON.c',sdk_library_dir(IDF)/'library/libmbedcrypto.a'],extra_include_dirs=[mbed/'tf-psa-crypto/include',mbed/'tf-psa-crypto/drivers/builtin/include'])
+run_native(code,[CJSON / 'cJSON.c',sdk_library_dir(IDF)/'library/libmbedcrypto.a'],extra_include_dirs=['components/ts_core/include',mbed/'tf-psa-crypto/include',mbed/'tf-psa-crypto/drivers/builtin/include'])

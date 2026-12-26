@@ -10,6 +10,7 @@
 
 #include "ts_maintenance.h"
 #include "ts_storage.h"
+#include "ts_stdio.h"
 #include "ts_scp.h"
 #include "ts_ssh_transport.h"
 #include "ts_core.h"  /* TS_MALLOC_PSRAM */
@@ -234,6 +235,7 @@ esp_err_t ts_scp_recv(ts_ssh_session_t ssh_session, const char *remote_path,
     LIBSSH2_CHANNEL *channel = NULL;
     FILE *local_file = NULL;
     uint8_t *buffer = NULL;
+    libssh2_uint64_t transferred = 0;
     libssh2_struct_stat fileinfo;
     
     /* 启动 SCP 接收 */
@@ -273,7 +275,6 @@ esp_err_t ts_scp_recv(ts_ssh_session_t ssh_session, const char *remote_path,
     }
     
     /* 接收数据 */
-    libssh2_uint64_t transferred = 0;
     while (transferred < file_size) {
         if (ts_ssh_operation_expired(ssh_session)) { ret = ESP_ERR_TIMEOUT; goto cleanup; }
         size_t to_recv = ((file_size - transferred) > SCP_BUFFER_SIZE) ?
@@ -311,15 +312,16 @@ esp_err_t ts_scp_recv(ts_ssh_session_t ssh_session, const char *remote_path,
         
         taskYIELD();
     }
-    
-    ESP_LOGI(TAG, "SCP recv complete: %llu bytes transferred", 
-             (unsigned long long)transferred);
+
     ret = ESP_OK;
-    
+
 cleanup:
     if (buffer) free(buffer);
-    if (local_file && fclose(local_file) != 0 && ret == ESP_OK) ret = ESP_FAIL;
-    return scp_finish(ssh_session, channel, ret);
+    if (local_file && ts_fclose_write(local_file) != 0 && ret == ESP_OK) ret = ESP_FAIL;
+    ret = scp_finish(ssh_session, channel, ret);
+    if (ret == ESP_OK)
+        ESP_LOGI(TAG, "SCP recv complete: %llu bytes transferred", (unsigned long long)transferred);
+    return ret;
 }
 
 static bool scp_write_buffer(ts_ssh_session_t ssh_session, LIBSSH2_CHANNEL *channel,

@@ -23,6 +23,7 @@
 #include "psa/crypto.h"
 #include "ts_event.h"
 #include "ts_storage.h"
+#include "ts_stdio.h"
 #include "cJSON.h"
 
 #define BACKUPS "/sdcard/backups"
@@ -90,7 +91,7 @@ esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, cons
         written += len;
         if (written % 65536 == 0) vTaskDelay(1);
     }
-    if (fclose(file) || written != size) goto done;
+    if (ts_fclose_write(file) || written != size) goto done;
     if (firmware) {
         ret = ESP_OK;
         goto done;
@@ -111,7 +112,7 @@ esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, cons
         FILE *ready = fopen(READY, "wb");
         if (ready) {
             bool complete = fwrite(note, 1, count, ready) == (size_t)count;
-            if (!fclose(ready) && complete) ret = ESP_OK;
+            if (!ts_fclose_write(ready) && complete) ret = ESP_OK;
             else unlink(READY);
         }
     }
