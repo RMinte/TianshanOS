@@ -1,6 +1,7 @@
 """Verify local revision scope and prove a source-only inverse patch in a copy."""
 import hashlib,json,subprocess,tempfile,shutil
 from pathlib import Path
+from reference_manifest import reference_files
 root=Path('output/macos27-20260929-card-revision')
 visual=['components/ts_webui/web/css/style.css','components/ts_webui/web/index.html','components/ts_webui/web/js/app.js']
 allowed=visual+['tools/minify_web.py']
@@ -22,8 +23,7 @@ with tempfile.TemporaryDirectory(prefix='macos27-revision-rollback-') as tmp:
     restored={p:sha(Path(tmp)/p)==frozen[p] for p in allowed}
     assert all(restored.values())
 identity['rollback']={'status':'PASS','actualApply':'disposable copy only','restored':restored}
-manifest=json.loads(Path('docs/design/macos27/reference/manifest.json').read_text())
-assert all(sha(p)==h for p,h in manifest.items())
+assert all(sha(p)==h for p,h in reference_files())
 identity['approvedReferenceHashes']='PASS'
 identity['buildFixAuthorization']='User explicitly approved the proposed two-line minifier correction on 2026-09-29.'
 (root/'source-integrity.json').write_text(json.dumps(identity,ensure_ascii=False,indent=2)+'\n')

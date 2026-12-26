@@ -4,8 +4,8 @@ import gzip, hashlib, importlib.util, json, os, pathlib
 root=pathlib.Path(__file__).resolve().parents[2]
 build=pathlib.Path(os.environ['V3_BUILD']);web=build/'esp-idf/ts_webui/web_optimized'
 staged=web.parent/'web_spiffs'
-doc=root/'tests/fixtures/repair/xterm-local'
-records=json.loads((doc/'vendor.json').read_text());report=[]
+out=pathlib.Path(os.environ.get('OFFLINE_RESULTS',root/'output/xterm-local'))
+records=json.loads((root/'tests/fixtures/repair/xterm-local/vendor.json').read_text());report=[]
 for r in records:
  rel='vendor/xterm/'+r['file'];source=(root/'components/ts_webui/web'/rel).read_bytes();actual=(web/rel).read_bytes()
  assert source==actual and hashlib.sha256(actual).hexdigest()==r['sha256']
@@ -26,4 +26,5 @@ for r in report:
  if 'gzip' in r: assert not (staged/r['file']).exists()
 flash=json.loads((build/'flasher_args.json').read_text());assert any(pathlib.Path(v).name=='www.bin' for v in flash['flash_files'].values())
 result={'files':report,'runtime_raw':sum(r['raw'] for r in report if 'gzip'in r),'runtime_gzip':sum(r.get('gzip',0) for r in report),'vendor_raw_including_licenses':sum(r['raw'] for r in report),'spiffs':{'partition_bytes':image.img_size,'allocated_blocks':len(image.blocks),'block_bytes':4096,'unallocated_blocks':image.blocks_lim-len(image.blocks),'note':'generator allocated blocks including metadata, not runtime filesystem free-space API'},'www_sha256':hashlib.sha256((build/'www.bin').read_bytes()).hexdigest(),'flash_files':flash['flash_files'],'spiffs_reconstruction':'byte-identical'}
-(doc/'build-assets.json').write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result,indent=2))
+out.mkdir(parents=True,exist_ok=True)
+(out/'build-assets.json').write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result,indent=2))

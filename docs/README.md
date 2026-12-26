@@ -25,7 +25,7 @@ RM-01 · 0.8.1　[English](README_EN.md) · [项目首页](../README.md)
 - [板级配置](BOARD_CONFIGURATION.md) · [引脚与电源控制](GPIO_MAPPING.md)
 - [测试入口](TEST_PLAN.md) · [运行时测试](../tests/runtime/README.md) · [构建与发布流程](../.github/workflows/build.yml)
 
-[界面设计资料](macos27/) · [回归测试基线](repair/)
+[界面设计资料](design/README.md) · [回归测试样本](../tests/fixtures/repair/) · [测试说明](../tests/ws_subscriptions/README.md)
 
 ## 版本与历史
 

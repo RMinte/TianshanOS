@@ -34,3 +34,19 @@ bash tests/ws_subscriptions/run_f1_f2.sh
 第一条校验本轮冻结的真实工作区源码，并用相同 F1/F2 断言确认旧行为失败；成功退出只表示反例成立。第二条执行当前完整 transport/manager 与提取的真实 Shell、exec 输出/终态和保护事件调用方，覆盖入队/发送失败、迟到结算、身份隔离、部分失败、独立容量、停止交错和持续竞争。两者均不连接设备。SDK cJSON 可用 `IDF_PATH` 指定，编译器可由标准 `CC` 环境变量指定。
 
 后续 CI 可在已有 ESP-IDF 源码准备好后安装 C 编译器和 ASan/UBSan，设置 `IDF_PATH`，依次执行 `run_host.sh`、`run_reviewer.sh` 和 `run_f1_f2.sh`。基线重放可作为单独的证据任务。本轮未修改 CI 工作流。
+
+## 回归样本和结果 · Fixtures and results
+
+[原始样本](../fixtures/repair/)用于比对历史行为。新结果默认写入 `output/ws-project-v3/` 和 `output/xterm-local/`。用 `V3_RESULTS` 和 `OFFLINE_RESULTS` 可以分别指定目录。
+
+The [original samples](../fixtures/repair/) preserve earlier behavior. New results go to `output/ws-project-v3/` and `output/xterm-local/`. Set `V3_RESULTS` and `OFFLINE_RESULTS` to choose different directories.
+
+以下三项依赖当时的头文件、测试脚本或编译器。复现时请在单独目录使用 [PR #42](https://github.com/RMinte/TianshanOS/pull/42) 对应的源码和 ESP-IDF 5.5.2。当前版本的回归测试仍按上文运行。
+
+These three historical checks depend on the original headers, test scripts or compiler. Run them in a separate checkout of the indicated revision from [PR #42](https://github.com/RMinte/TianshanOS/pull/42) with ESP-IDF 5.5.2. Use the commands above for current regressions.
+
+| 历史检查 · Historical check | 对应提交 · Revision |
+| --- | --- |
+| `replay_operation_baseline.py` | [1591ecc8](https://github.com/RMinte/TianshanOS/commit/1591ecc8e293c0fa62feda18d2517edfc179ca5a) |
+| `replay_control_baseline.py` | [568b871f](https://github.com/RMinte/TianshanOS/commit/568b871f64902f88b3c68148ce072eda218fe9db) |
+| `measure_project_v3.py` | [794328a1](https://github.com/RMinte/TianshanOS/commit/794328a1cb8310434a5a894e8692166d5858a1ad) |

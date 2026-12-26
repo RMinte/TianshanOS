@@ -5,7 +5,7 @@
   python3 tests/macos27-r2/build.py --from-head --label head      # 构建 HEAD 的 web/，并写基线 JSON
   可选：--web DIR   --baseline JSON   --no-spiffs
 
-流程（同 docs/design/README.md「真实构建」）：
+构建步骤
   复制 web/ -> tools/minify_web.py <副本> --gzip -> spiffsgen 0x300000（页 256、名长 32、meta 4、magic）
 度量：非 0xFF 页数 = 已用页（含每块的 magic 页），与 HEAD 基线比较。
 """
