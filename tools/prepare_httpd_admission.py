@@ -88,23 +88,17 @@ def prepare(idf, output):
     parse = (src / 'httpd_parse.c').read_text()
     parse = replace_once(parse, 'static esp_err_t cb_headers_complete(http_parser *parser)',
         '/* TS_CONTENT_LENGTH_BEGIN: reject before size_t truncation or URI dispatch. */\nstatic bool ts_httpd_decode_content_length(uint64_t wire_length, bool present, bool chunked, size_t *length)\n{\n    if (chunked) return false; /* SDK does not support chunked request bodies. */\n    if (!present) { *length=0;return true; }\n    /* Wire budget for the current whole-buffer upload handlers.\n     * Authentication and JSON routes select smaller application limits. */\n    if (wire_length>16U*1024U*1024U || wire_length>SIZE_MAX) return false;\n    *length=(size_t)wire_length;\n    return true;\n}\n/* TS_CONTENT_LENGTH_END */\n\nstatic esp_err_t cb_headers_complete(http_parser *parser)')
-    # Keep the SDK's UINT32_MAX and Transfer-Encoding checks intact. Apply
-    # the smaller project limit using the original 64-bit value and flags.
-    te_check = """    if ((parser->flags & F_CHUNKED) || (te_err == ESP_OK) ||
-        (te_err == ESP_ERR_HTTPD_RESULT_TRUNC)) {
-        ESP_LOGW(TAG, LOG_FMT("Transfer-Encoding is not supported"));
-        parser_data->error = HTTPD_501_METHOD_NOT_IMPLEMENTED;
-        parser_data->status = PARSING_FAILED;
-        return ESP_FAIL;
-    }"""
-    parse = replace_once(parse, te_check, te_check + """
+    # Apply the project limit after the SDK's length and Transfer-Encoding checks.
+    bytes_log = '\n\n    ESP_LOGD(TAG, LOG_FMT("bytes read     = %" PRId32 ""),  parser->nread);'
+    length_limit = """
     if (!ts_httpd_decode_content_length(parser->content_length,
                                         (parser->flags & F_CONTENTLENGTH) != 0,
                                         (parser->flags & F_CHUNKED) != 0, &r->content_len)) {
         parser_data->error = HTTPD_413_CONTENT_TOO_LARGE;
         parser_data->status = PARSING_FAILED;
         return ESP_FAIL;
-    }""")
+    }"""
+    parse = replace_once(parse, bytes_log, length_limit + bytes_log)
     # Validate the private layout owner and lookup anchor instead of changing
     # the globally installed SDK. Header memory is valid only before sending.
     for anchor in ['esp_err_t httpd_req_get_hdr_value_str(', 'ra->scratch_cur_size = 0;', 'ra->req_hdrs_count = 0;']:
