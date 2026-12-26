@@ -12,6 +12,14 @@ If the Inference Computer freezes and SSH stops responding, you can still check 
 
 *Dashboard captured on an RM-01, shown in Chinese with the local IP address hidden. The web interface is available in English and Chinese.*
 
+## Release and support plans
+
+If your RM-01 needs to stay on ESP-IDF 5.5.x, you can keep using [TianshanOS 0.8.1](https://github.com/RMinte/TianshanOS/releases/tag/v0.8.1). **The 0.8.x series is now in maintenance mode.** The [`release/0.8`](https://github.com/RMinte/TianshanOS/tree/release/0.8) branch will receive only essential bug fixes and security updates.
+
+**TianshanOS 0.9.x will use ESP-IDF 6.1.x.** New features and performance improvements will ship in the 0.9.x series.
+
+We plan to maintain 0.8.x for three months after the stable release of 0.9.0. After support ends, you can still run 0.8.x and download its firmware and source code.
+
 ## Manage the hardware when a host stops responding
 
 TianshanOS runs on a dedicated ESP32-S3 inside RM-01. Your browser connects to that controller, which can send power and reset signals to both the Inference Computer and the Application Computer even when a host OS stops responding.
