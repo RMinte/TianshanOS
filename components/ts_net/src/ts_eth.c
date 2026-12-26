@@ -59,6 +59,8 @@ static bool s_isr_service_installed = false;
 static StaticSemaphore_t s_socket_mutex;
 static SemaphoreHandle_t s_socket_lock;
 static esp_eth_mac_t *s_link_mac; /* Last confirmed UP, protected by s_socket_lock. */
+/* Provided by the adapted wiznet_common MAC. Caller holds s_socket_lock. */
+bool ts_w5500_pause_rx(esp_eth_mac_t *mac);
 
 static esp_err_t w5500_set_link(esp_eth_mac_t *mac, eth_link_t link)
 {
@@ -404,6 +406,10 @@ esp_err_t ts_eth_stop(void)
     if (!s_driver_stop_complete) {
         /* Wait before IDF commits its STOP state, so a timeout is retryable. */
         if (!xSemaphoreTake(s_socket_lock, pdMS_TO_TICKS(100))) return ESP_ERR_TIMEOUT;
+        if (s_link_mac && !ts_w5500_pause_rx(s_link_mac)) {
+            xSemaphoreGive(s_socket_lock);
+            return ESP_ERR_TIMEOUT;
+        }
         s_link_polling = false;
         esp_err_t ret = esp_eth_stop(s_eth_handle);
         s_driver_stop_complete = ret == ESP_OK;

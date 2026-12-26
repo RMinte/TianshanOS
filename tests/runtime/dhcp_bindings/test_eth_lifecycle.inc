@@ -37,6 +37,9 @@ static unsigned created_count, destroyed_count, driver_stops, driver_starts;
 static bool driver_running, fail_driver_stop, partial_driver_stop, fail_driver_start;
 static unsigned driver_stop_attempts;
 static bool s_driver_stop_complete, s_link_polling;
+static void *s_link_mac;
+static bool rx_in_progress;
+static bool ts_w5500_pause_rx(void *mac){assert(mac==s_eth_handle);return !rx_in_progress;}
 static pthread_mutex_t s_socket_mutex=PTHREAD_MUTEX_INITIALIZER;
 static SemaphoreHandle_t s_socket_lock=&s_socket_mutex;
 static void (*driver_stop_hook)(void);
@@ -204,8 +207,8 @@ static const char *auth_mode_str(wifi_auth_mode_t mode){return "open";}
 static void deliver_events(void){
     for(size_t i=0;i<events_count;i++){
         int event=event_queue[i];
-        if(event==ETHERNET_EVENT_CONNECTED)netifs[1].up=true;
-        if(event==ETHERNET_EVENT_DISCONNECTED||event==ETHERNET_EVENT_STOP)netifs[1].up=false;
+        if(event==ETHERNET_EVENT_CONNECTED){netifs[1].up=true;s_link_mac=s_eth_handle;}
+        if(event==ETHERNET_EVENT_DISCONNECTED||event==ETHERNET_EVENT_STOP){netifs[1].up=false;s_link_mac=NULL;}
         eth_event_handler(s_eth_netif,ETH_EVENT,event,&s_eth_handle);
         net_event_handler(NULL,ETH_EVENT,event,&s_eth_handle);
     }
@@ -232,6 +235,7 @@ static void seed_dhcp_eth(const char *prefix){
 static void hardware_reset(void){
     boot_defaults(false);memset(&manager_state,0,sizeof(manager_state));
     s_state.initialized=false;s_state.mutex=NULL;eth_netif_exists=false;s_eth_netif=NULL;s_link_up=false;
+    s_link_mac=NULL;rx_in_progress=false;
     created_count=destroyed_count=driver_starts=driver_stops=0;events_count=0;driver_running=false;
     driver_stop_hook=NULL;fail_driver_stop=partial_driver_stop=fail_driver_start=false;driver_stop_attempts=0;
     s_driver_stop_complete=false;wifi_present=true;wifi_running=false;wifi_sdk_mode=WIFI_MODE_STA;s_mode=TS_WIFI_MODE_OFF;wifi_failure=-1;scan_failure=0;scan_cleanup_failure=false;memset(wifi_calls,0,sizeof(wifi_calls));reset_registry();
@@ -488,13 +492,13 @@ static void check_manager_control_boundaries(void){
     assert(!pthread_mutex_unlock(s_socket_lock));
     assert(ts_eth_stop()==ESP_OK && !driver_running);
     record("ETH_busy_SEND_defers_stop_before_SDK_state_change_then_retries");
-    for(unsigned disabled=0;disabled<2;disabled++){
+    for(unsigned busy_rx=0;busy_rx<2;busy_rx++)for(unsigned disabled=0;disabled<2;disabled++){
         prepare_custom_boot();
         if(disabled)assert(ts_dhcp_server_stop(TS_DHCP_IF_ETH)==ESP_OK);
         esp_netif_dhcp_status_t expected=disabled?ESP_NETIF_DHCP_STOPPED:ESP_NETIF_DHCP_STARTED;
-        assert(!pthread_mutex_lock(s_socket_lock));
+        if(busy_rx)rx_in_progress=true;else assert(!pthread_mutex_lock(s_socket_lock));
         assert(do_net_restart("eth")==1);
-        assert(!pthread_mutex_unlock(s_socket_lock));
+        if(busy_rx)rx_in_progress=false;else assert(!pthread_mutex_unlock(s_socket_lock));
         assert(!driver_stop_attempts&&driver_running&&s_link_up&&s_link_polling&&!events_count);
         assert(eth_run_requested()==!disabled&&netifs[1].status==expected);
         if(!disabled){
@@ -506,6 +510,7 @@ static void check_manager_control_boundaries(void){
         assert(eth_run_requested()==!disabled&&netifs[1].status==expected);
     }
     record("ETH_CLI_restart_busy_SEND_preserves_DHCP_offers_or_explicit_stop_and_retries");
+    record("ETH_CLI_restart_busy_RX_preserves_DHCP_offers_or_explicit_stop_and_retries");
     for(unsigned teardown=0;teardown<2;teardown++){
         prepare_custom_boot();control_callbacks=0;callback_start_dhcp=!teardown;
         assert(ts_dhcp_server_register_event_cb(control_callback,NULL)==ESP_OK);

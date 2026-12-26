@@ -8,10 +8,26 @@ mac = source.read_text()
 if hashlib.sha256(mac.encode()).hexdigest() != '3009da47bef67d47cd446535ab4241957158278ebe6b2dc9244876c208c1b43a':
     raise SystemExit('wiznet_common MAC changed; recheck SEND/CLOSE synchronization')
 
+mac = mac.replace('#include "freertos/task.h"', '#include "freertos/task.h"\n#include "freertos/semphr.h"')
 # A failed SPI transfer can leave SOCK0 open even though TX must be blocked.
-mac = mac.replace('    bool sock_started;', '''    bool tx_pending;
+mac = mac.replace('    bool sock_started;', '''    SemaphoreHandle_t rx_lock;
+    bool tx_pending;
     bool needs_close;
-    bool sock_started;''')
+    _Atomic bool sock_started;''')
+
+# Also called from ts_eth_stop before IDF commits STOP. The socket lock already
+# excludes other link writers. A timeout leaves the current socket untouched.
+mac = mac.replace('esp_err_t emac_wiznet_stop(', '''bool ts_w5500_pause_rx(esp_eth_mac_t *mac)
+{
+    emac_wiznet_t *emac = __containerof(mac, emac_wiznet_t, parent);
+    if (!emac->sock_started) return true;
+    if (!xSemaphoreTake(emac->rx_lock, pdMS_TO_TICKS(10))) return false;
+    emac->sock_started = false;
+    xSemaphoreGive(emac->rx_lock);
+    return true;
+}
+
+esp_err_t emac_wiznet_stop(''')
 
 # A late completion can be retired in place. Only an unresolved frame needs
 # a socket reset, which also discards queued RX data. Check W1C even after
@@ -42,14 +58,19 @@ mac = mac.replace('    /* open SOCK0 */', '''    if (emac->sock_started) {
     emac->needs_close = true;
     /* open SOCK0 */''')
 mac = mac.replace('    emac->sock_started = true;\n', '')
-mac = mac.replace('"write SIMR failed");\nerr:', '"write SIMR failed");\n    emac->sock_started = true;\nerr:', 1)
+mac = mac.replace('"write SIMR failed");\nerr:', '''"write SIMR failed");
+    emac->sock_started = true;
+    xTaskNotifyGive(emac->rx_task_hdl); /* An IRQ may have preceded admission. */
+err:''', 1)
 mac = mac.replace('    if (!emac->sock_started) {', '    if (!emac->needs_close) {')
 
 # Only an unresolved SEND merits a final frame deadline. If it expires, retire
 # any late SENDOK after confirmed CLOSE, before OPEN can reset the TX pointers.
-begin = mac.index('    for (int i = 0; i < 100; i++) {')
+begin = mac.index('    /* Let any in-flight TX finish')
 end = mac.index('    /* Discard pending RX', begin)
-mac = mac[:begin] + '''    uint64_t deadline = esp_timer_get_time() + emac->tx_tmo;
+mac = mac[:begin] + '''    if (!ts_w5500_pause_rx(mac)) return ESP_ERR_TIMEOUT;
+
+    uint64_t deadline = esp_timer_get_time() + emac->tx_tmo;
     while (emac->tx_pending) {
         ESP_GOTO_ON_ERROR(wiznet_read(emac, ops->reg_sock_ir, &status, sizeof(status)), err, emac->tag, "read SENDOK");
         if (status & ops->sir_send) {
@@ -64,8 +85,7 @@ mac = mac.replace('err:\n    emac->sock_started = false;', '''    if (emac->tx_p
         ESP_GOTO_ON_ERROR(wiznet_clear_pending_tx(emac), err, emac->tag, "retire SEND after CLOSE");
     }
     emac->needs_close = false;
-err:
-    emac->sock_started = false;''')
+err:''')
 
 # Sn_CR acceptance alone does not establish MACRAW. Limit each link timer
 # command to 10 ms of polling. Retain the usual RX and SEND command guards.
@@ -92,4 +112,48 @@ mac = mac.replace('    // update write pointer', '    emac->tx_pending = true;\n
 begin = mac.index('    // clear the event bit')
 end = mac.index('err:\n', begin)
 mac = mac[:begin] + '    return wiznet_clear_pending_tx(emac);\n' + mac[end:]
+
+# One RX task owns the frame from header through RX_RD/RECV, including drops.
+# STOP waits for that frame and blocks new ones. Normal TX stays independent.
+mac = mac.replace('    /* create rx task */', '''    emac->rx_lock = xSemaphoreCreateMutex();
+    if (!emac->rx_lock) goto err;
+    /* create rx task */''')
+mac = mac.replace('    if (emac->spi.ctx) {', '''    if (emac->rx_lock) vSemaphoreDelete(emac->rx_lock);
+    if (emac->spi.ctx) {''')
+begin = mac.index('        /* read interrupt status */')
+end = mac.index('                            if (buf_len == 0)', begin)
+# Keep the original delivery, diagnostics and buffer cleanup outside the lock.
+delivery = mac[end:].replace('                    emac_wiznet_flush_recv_frame(emac);\n', '', 1)
+delivery = delivery.replace('                    wiznet_reset_rx_buffer(emac);\n', '', 1)
+mac = mac[:begin] + '''        if (wiznet_read(emac, ops->reg_sock_ir, &status, sizeof(status)) == ESP_OK && (status & ops->sir_recv)) {
+            bool more = false;
+            do {
+                if (!xSemaphoreTake(emac->rx_lock, 0)) break;
+                if (!emac->sock_started) {
+                    xSemaphoreGive(emac->rx_lock);
+                    break;
+                }
+                if (!more) {
+                    uint8_t clr = ops->sir_recv;
+                    wiznet_write(emac, ops->reg_sock_irclr, &clr, sizeof(clr));
+                }
+                emac->packets_remain = false;
+                frame_len = ETH_MAX_PACKET_SIZE;
+                ret = emac_wiznet_alloc_recv_buf(emac, &buffer, &frame_len);
+                esp_err_t received = ESP_OK;
+                if (ret == ESP_OK && buffer) {
+                    buf_len = WIZNET_ETH_MAC_RX_BUF_SIZE_AUTO;
+                    received = emac->parent.receive(&emac->parent, buffer, &buf_len);
+                } else if (ret == ESP_ERR_NO_MEM) {
+                    emac_wiznet_flush_recv_frame(emac);
+                } else if (ret == ESP_ERR_INVALID_SIZE) {
+                    wiznet_reset_rx_buffer(emac);
+                }
+                more = emac->packets_remain;
+                xSemaphoreGive(emac->rx_lock);
+
+                if (ret == ESP_OK) {
+                    if (buffer != NULL) {
+                        if (received == ESP_OK) {
+''' + delivery.replace('} while (emac->packets_remain);', '} while (more);', 1)
 output.write_text(mac)
