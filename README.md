@@ -8,6 +8,14 @@
 
 ![RM-01 的 TianshanOS 首页，显示控制器状态、供电数据、两台计算机的电源入口和快捷操作](assets/webui-dashboard-zh.png)
 
+## 版本维护计划
+
+如果你的 RM-01 需要继续使用 ESP-IDF 5.5.x，可以沿用 [TianshanOS 0.8.1](https://github.com/RMinte/TianshanOS/releases/tag/v0.8.1)。**0.8.x 已进入维护期**，[`release/0.8`](https://github.com/RMinte/TianshanOS/tree/release/0.8) 分支只接收必要的缺陷修复和安全更新。
+
+**0.9.x 将基于 ESP-IDF 6.1.x**。今后的新功能和性能优化都将随 0.9.x 发布。
+
+0.9.0 正式发布后，我们计划再维护 0.8.x 三个月。维护结束后，你仍可继续使用已安装的版本，也可以下载 0.8.x 的固件和源码。
+
 ## 主机无响应时，你还能管理硬件
 
 TianshanOS 运行在 RM-01 内独立的 ESP32-S3 控制器上。浏览器连接的是这颗控制器，它通过硬件信号控制推理计算机和应用计算机的电源与复位。即使主机系统没有响应，控制器仍可以发出这些信号。
