@@ -643,8 +643,7 @@ static esp_err_t start_eth(bool restart)
     ret = esp_netif_set_hostname(netif, hostname);
     if (ret != ESP_OK) return ret;
     if (restart) {
-        ret = ts_dhcp_server_eth_suspend();
-        if (ret != ESP_OK) return ret;
+        /* ts_eth_stop suspends DHCP only after the driver has stopped. */
         ret = ts_eth_stop();
         if (ret != ESP_OK) return ret;
         vTaskDelay(pdMS_TO_TICKS(500));

@@ -488,6 +488,24 @@ static void check_manager_control_boundaries(void){
     assert(!pthread_mutex_unlock(s_socket_lock));
     assert(ts_eth_stop()==ESP_OK && !driver_running);
     record("ETH_busy_SEND_defers_stop_before_SDK_state_change_then_retries");
+    for(unsigned disabled=0;disabled<2;disabled++){
+        prepare_custom_boot();
+        if(disabled)assert(ts_dhcp_server_stop(TS_DHCP_IF_ETH)==ESP_OK);
+        esp_netif_dhcp_status_t expected=disabled?ESP_NETIF_DHCP_STOPPED:ESP_NETIF_DHCP_STARTED;
+        assert(!pthread_mutex_lock(s_socket_lock));
+        assert(do_net_restart("eth")==1);
+        assert(!pthread_mutex_unlock(s_socket_lock));
+        assert(!driver_stop_attempts&&driver_running&&s_link_up&&!events_count);
+        assert(eth_run_requested()==!disabled&&netifs[1].status==expected);
+        if(!disabled){
+            assert(packet(&servers[1],a,DHCPDISCOVER,0,0,DHCPS_STATE_OFFER)==50);
+            assert(packet(&servers[1],b,DHCPDISCOVER,0,0,DHCPS_STATE_OFFER)==100);
+        }
+        assert(do_net_restart("eth")==0&&driver_stop_attempts==1);
+        deliver_events();run_delayed_task();
+        assert(eth_run_requested()==!disabled&&netifs[1].status==expected);
+    }
+    record("ETH_CLI_restart_busy_SEND_preserves_DHCP_offers_or_explicit_stop_and_retries");
     for(unsigned teardown=0;teardown<2;teardown++){
         prepare_custom_boot();control_callbacks=0;callback_start_dhcp=!teardown;
         assert(ts_dhcp_server_register_event_cb(control_callback,NULL)==ESP_OK);
