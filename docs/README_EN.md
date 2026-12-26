@@ -12,6 +12,7 @@ Use `admin` for everyday tasks. Sign in as `root` to manage accounts, edit autom
 | Start a model and check whether it’s ready | [Start a model from the dashboard](releases/v0.8.1.md#starting-a-model-from-the-dashboard) |
 | Check free space, add missing folders, or eject a card | [Manage your SD card](releases/v0.8.1.md#managing-your-sd-card) |
 | Register a device, set up remote access, or change a certificate | [Security guide](guides/security/guide.en.md) |
+| Sign-in issues, slow model startup, or interrupted updates | [Troubleshooting](TROUBLESHOOTING.md) (Chinese) |
 | Back up rules before changing cards | [Automation storage](AUTOMATION_STORAGE.md) (Chinese) |
 | Update firmware and the web interface | [Upgrade from 0.8.0](releases/v0.8.1.md#upgrading-from-080) · [Serial upgrade](FLASH_VIA_SERIAL.md) (Chinese) |
 
@@ -29,5 +30,7 @@ The technical notes below are in Chinese. The linked source and test files are a
 [WebUI design references](macos27/) · [Regression fixtures](repair/)
 
 ## Version history
+
+The [archive index](archive/README.md) (Chinese) links earlier designs, test records, and instructions to their current references.
 
 Read the [support plans](../README_EN.md#release-and-support-plans) for 0.8 maintenance and migration timing. [Previous release notes](releases/) describe the system at each release. For upgrades, check the installed version first. Earlier screens and partitions can differ.

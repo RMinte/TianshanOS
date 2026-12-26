@@ -12,6 +12,7 @@ RM-01 · 0.8.1　[English](README_EN.md) · [项目首页](../README.md)
 | 启动模型并确认是否就绪 | [在首页启动模型](releases/v0.8.1.md#在首页启动模型) |
 | 查看 SD 卡空间、补齐目录或安全弹出 | [管理 SD 卡](releases/v0.8.1.md#sd-卡管理更方便了) |
 | 登记设备、配置远程连接或更换证书 | [安全操作](guides/security/guide.zh.md) |
+| 登录页打不开、模型启动慢或升级中断 | [常见问题排查](TROUBLESHOOTING.md) |
 | 换卡前保留规则和配置 | [自动化备份与恢复](AUTOMATION_STORAGE.md) |
 | 更新固件、网页或处理旧设备 | [选择升级方式](FLASH_VIA_SERIAL.md) · [0.8.1 发布说明](releases/v0.8.1.md) |
 
@@ -27,5 +28,7 @@ RM-01 · 0.8.1　[English](README_EN.md) · [项目首页](../README.md)
 [界面设计资料](macos27/) · [回归测试基线](repair/)
 
 ## 版本与历史
+
+[历史资料索引](archive/README.md)保留了早期设计、测试记录和旧版说明。每一项都能跳转到当前操作说明。
 
 [维护计划](../README.md#版本维护计划)说明 0.8 系列的维护期和迁移安排。[各版本发布说明](releases/)记录当时的变化。升级前请按设备当前版本选择操作，早期界面和分区可能不同。
