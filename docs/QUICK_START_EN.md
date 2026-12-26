@@ -8,6 +8,6 @@ TianshanOS 0.8.1　[简体中文](QUICK_START.md) · [Documentation](README_EN.m
 4. **Try a model.** If a model card is available, select **Start** and wait for **Ready**. If you see only a running process, test the model in your application. Ask the operator to check the rules if the card is missing.
 5. **Check licenses.** You can dismiss the activation reminder for now. To register, open **Security → Device identity and licensing**. Check device activation, TTI, and each computer’s encryption license separately. See the [security index](guides/security/guide.en.md).
 
-Before changing network settings, note the old address and keep another way to connect until the new address works. Before updating, check the [upgrade instructions](releases/v0.8.1.md) and back up your settings and SD card.
+Before changing network settings, note the old address and keep another way to connect until the new address works. Before updating, check the [upgrade instructions](guides/0.8.1/en-US/admin.md#check-your-current-version-and-upgrade-path) and back up your settings and SD card.
 
-See the [user guides](guides/) for details. Use `admin` for daily tasks and `root` for accounts, automation editing, and the terminal.
+See the [user guides](guides/README_EN.md) for details. Use `admin` for daily tasks and `root` for accounts, automation editing, and the terminal.

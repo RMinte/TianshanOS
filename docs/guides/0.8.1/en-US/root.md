@@ -2,7 +2,7 @@
 
 **Firmware** 0.8.1 · **Revised** 27 December 2026 · **Device** RM-01 · **Account** `root`
 
-This guide is written for RM-01 operators and delivery engineers. When taking over a device, verify [firmware and power](#check-firmware-and-power), [network settings](#6-connect-to-networks-and-manage-the-hotspot), and [running services](#start-and-monitor-a-background-service) first. Use `admin` for everyday tasks, and sign in as `root` for system maintenance, account management, or device handover.
+When you take over an RM-01, check [firmware and power](#check-firmware-and-power), [network settings](#6-connect-to-networks-and-manage-the-hotspot), and [running services](#start-and-monitor-a-background-service). Use `admin` for daily tasks. Sign in as `root` to maintain the system, manage accounts, or hand over the device.
 
 **Quick links** · [Reset a password](#manage-account-passwords) · [Test a connection](#test-a-saved-connection) · [Save a recovery key](#save-a-recovery-key-or-confirm-an-existing-backup) · [Unlock maintenance](#lock-and-unlock-maintenance) · [Hand over a device](#lock-for-delivery-and-verify-handover)
 
@@ -10,11 +10,11 @@ Screens show TianshanOS 0.8.1 with the light Timberline theme. Device details, r
 
 ## About version 0.8.1
 
-**If you are already running 0.8.1, there is no rush to upgrade.** The 0.8 series has entered maintenance and receives essential bug fixes and security updates only. New features and performance improvements will ship in 0.9. During the transition, critical issues affecting both series will be fixed in both.
+**You can keep using 0.8.1.** The 0.8 series now receives only essential bug fixes and security updates. New features and performance improvements will ship with 0.9. If a critical issue affects both versions during the transition, both will receive the fix.
 
-We plan to maintain the 0.8 series **for three months after the stable release of 0.9.0**. Plan to migrate to 0.9 or later during that window using the official instructions published with the release. Once support ends, existing 0.8 installations will keep running and previous firmware and source code will remain available for download, though updates will stop.
+We plan to maintain 0.8 **for three months after the stable release of 0.9.0**. During those three months, follow the official upgrade instructions to move to 0.9 or later. Updates to 0.8 will then stop. You can still run your installed version and download earlier firmware and source code.
 
-Official firmware includes everything you need—no separate ESP-IDF installation is required. The [0.8 maintenance branch](https://github.com/RMinte/TianshanOS/tree/release/0.8) is built on ESP-IDF 5.5.7, while 0.9.0 is planned for ESP-IDF 6.1.1. These steps may still apply after a minor update. For UI or workflow differences, check the [release notes](https://github.com/RMinte/TianshanOS/releases) and [support plans](https://github.com/RMinte/TianshanOS/blob/main/README_EN.md#release-and-support-plans).
+You don’t need to install ESP-IDF to use official firmware. The [0.8 maintenance branch](https://github.com/RMinte/TianshanOS/tree/release/0.8) uses ESP-IDF 5.5.7. We plan to use ESP-IDF 6.1.1 for 0.9.0. This guide may still apply after an update. If the screens or steps change, see the [release notes](https://github.com/RMinte/TianshanOS/releases) and [support plans](https://github.com/RMinte/TianshanOS/blob/main/README_EN.md#release-and-support-plans).
 
 ## Contents
 
@@ -136,9 +136,9 @@ Locate the target computer under **System → Device panel**.
 
 ### Start and switch models
 
-1. Select **Start** on the model card. The initial toast confirms receipt of your request while the model loads.
-2. Services with a readiness check turn green and display **Ready** when usable. If only a running process appears, verify responsiveness directly in your application.
-3. Select **View log** while waiting to follow startup output (verify host and task name if multiple runs exist). Closing the log leaves the task running.
+1. Select **Start** (the triangle) on the model card. Once the device confirms your request, wait for the model to load. Don’t press **Start** again.
+2. If the service checks for readiness, wait for a green light and **Ready**. If you see only **Process running**, try the model in your application to check that it responds.
+3. Select **View log** to follow startup. If you see several runs, check the host and task name. Closing the log leaves the task running.
 4. To switch models, select **Stop** on the active model and wait for **Stopped** before starting the next one.
 
 After a confirmed manual stop, the rule will not immediately restart the same service while its trigger condition remains true. Automatic starts resume once the condition clears and re-triggers, or after a restart. If a card is missing or startup fails, inspect [rules](#14-build-automation-rules) and [service runs](#start-and-monitor-a-background-service). Under the [maintenance lock](#lock-and-unlock-maintenance), approved actions continue to work while remote logs and live checks are restricted.
@@ -491,10 +491,10 @@ SSH lets the OOB Management Computer run tasks on remote hosts—**the fingerpri
 
 1. Under **Key management**, select **Generate new key** and enter a clear name (such as “Inference Computer”) with an optional single-line comment. Each field holds up to 72 bytes (72 ASCII characters or about 24 common Chinese characters).
 2. Keep the auto-generated ID used by commands and rules. Custom IDs are limited to 10 bytes with no commas (up to 10 English letters or digits is simplest). Select **Regenerate ID** if already taken.
-3. For passwordless SSH, use the recommended **RSA 2048** or **RSA 4096** (**ECDSA is not supported for SSH sign-in in this version**). Keep **Exportable** off unless needed (it cannot be changed later). **Hide key** limits list visibility to `admin` and `root` without affecting existing login access.
+3. Choose **RSA 2048** or **RSA 4096** for passwordless SSH. This version does not support ECDSA for SSH sign-in. Leave **Exportable** off. You can’t change it here after generating the key. **Hide key** only affects the list. Both `admin` and `root` can still see the key. Existing sign-in permissions stay the same.
 4. Select **Generate**, verify the entry in the list, and use **Public key** to copy or download the public key. **Keep the private key confidential.**
 
-The controller stores up to **eight keys**. [retire an unused key](#replace-a-key-or-retire-a-connection) first if the limit is reached.
+The controller can store **eight keys**. If you reach the limit, [retire an unused key](#replace-a-key-or-retire-a-connection) first.
 
 ### Deploy a public key and verify the host
 
@@ -511,7 +511,7 @@ The controller stores up to **eight keys**. [retire an unused key](#replace-a-ke
 
 *Under Saved connections, find the computer and select Test beside Edit.*
 
-1. Signed in to TianshanOS as `root`, scroll to **Saved connections** under **Manage remote access** (an empty list shows no test button), verify address, port, username, and key, and select **Test** beside **Edit**.
+1. Sign in to TianshanOS as `root`. Open **Manage remote access** and find **Saved connections**. Check the address, port, username and key. Select **Test** beside **Edit**. An empty list has no test button.
 2. For a new host, compare the full fingerprint before selecting **Trust & connect**. If **SSH host key has changed** appears, cancel and confirm with the administrator whether the host was rebuilt, rekeyed, or reassigned—verify both the cause and the new fingerprint before selecting **Update host key** (never delete the old fingerprint just to silence the warning).
 3. Once connected, run a [read-only command](#run-a-read-only-quick-command) and verify your actual task (host-side file and execution permissions still apply). Retest after any change made via **Edit**.
 

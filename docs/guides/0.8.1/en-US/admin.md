@@ -2,7 +2,7 @@
 
 **Firmware** 0.8.1 · **Revised** 27 December 2026 · **Device** RM-01 · **Account** `admin`
 
-This guide covers everyday operation of your RM-01. Signed in as `admin`, you can check device health, start and stop dashboard models, adjust cooling and lighting, manage networking and files, and update firmware. **Terminal** and **Automation** are reserved for `root`—contact your `root` operator to edit rules, maintain system services, or unlock maintenance.
+Sign in to your RM-01 as `admin` to check device status, start and stop models, adjust cooling and lighting, manage networks and files, and update the system. Only `root` can open **Terminal** and **Automation**. Ask your `root` operator to edit rules, maintain system services, or unlock maintenance.
 
 **Quick links** · [Start a model](#start-and-switch-models) · [Check TTI](#check-tti-status) · [Import a license](#register-the-device-and-import-a-license) · [Manage remote access](#manage-remote-access) · [Troubleshooting](#10-troubleshooting)
 
@@ -10,11 +10,11 @@ Screens show TianshanOS 0.8.1 with the light Timberline theme. Device details, r
 
 ## About version 0.8.1
 
-**If you are already running 0.8.1, there is no rush to upgrade.** The 0.8 series has entered maintenance and receives essential bug fixes and security updates only. New features and performance improvements will ship in 0.9. During the transition, critical issues affecting both series will be fixed in both.
+**You can keep using 0.8.1.** The 0.8 series now receives only essential bug fixes and security updates. New features and performance improvements will ship with 0.9. If a critical issue affects both versions during the transition, both will receive the fix.
 
-We plan to maintain the 0.8 series **for three months after the stable release of 0.9.0**. Plan to migrate to 0.9 or later during that window using the official instructions published with the release. Once support ends, existing 0.8 installations will keep running and previous firmware and source code will remain available for download, though updates will stop.
+We plan to maintain 0.8 **for three months after the stable release of 0.9.0**. During those three months, follow the official upgrade instructions to move to 0.9 or later. Updates to 0.8 will then stop. You can still run your installed version and download earlier firmware and source code.
 
-Official firmware includes everything you need—no separate ESP-IDF installation is required. The [0.8 maintenance branch](https://github.com/RMinte/TianshanOS/tree/release/0.8) is built on ESP-IDF 5.5.7, while 0.9.0 is planned for ESP-IDF 6.1.1. These steps may still apply after a minor update. For UI or workflow differences, check the [release notes](https://github.com/RMinte/TianshanOS/releases) and [support plans](https://github.com/RMinte/TianshanOS/blob/main/README_EN.md#release-and-support-plans).
+You don’t need to install ESP-IDF to use official firmware. The [0.8 maintenance branch](https://github.com/RMinte/TianshanOS/tree/release/0.8) uses ESP-IDF 5.5.7. We plan to use ESP-IDF 6.1.1 for 0.9.0. This guide may still apply after an update. If the screens or steps change, see the [release notes](https://github.com/RMinte/TianshanOS/releases) and [support plans](https://github.com/RMinte/TianshanOS/blob/main/README_EN.md#release-and-support-plans).
 
 ## Contents
 
@@ -121,9 +121,9 @@ Locate the target computer under **System → Device panel**.
 
 ### Start and switch models
 
-1. Select **Start** on the model card. The initial toast confirms receipt of your request while the model loads.
-2. Services with a readiness check turn green and display **Ready** when usable. If only a running process appears, verify responsiveness directly in your application.
-3. Select **View log** while waiting to follow startup output (verify host and task name if multiple runs exist). Closing the log leaves the task running.
+1. Select **Start** (the triangle) on the model card. Once the device confirms your request, wait for the model to load. Don’t press **Start** again.
+2. If the service checks for readiness, wait for a green light and **Ready**. If you see only **Process running**, try the model in your application to check that it responds.
+3. Select **View log** to follow startup. If you see several runs, check the host and task name. Closing the log leaves the task running.
 4. To switch models, select **Stop** on the active model and wait for **Stopped** before starting the next one.
 
 After a confirmed manual stop, the rule will not immediately restart the same service while its trigger condition remains true. Automatic starts resume once the condition clears and re-triggers, or after a restart. If a card or start button is missing, ask your operator to check the rule. Under the [maintenance lock](#what-still-works-under-the-maintenance-lock), approved actions continue to work while remote logs and live checks are restricted.
@@ -397,7 +397,7 @@ To let the RM-01 sign in to another computer, confirm maintenance is unlocked an
 1. Under **Key management**, select **Generate new key**, enter a clear name, keep the suggested ID and recommended RSA 2048, leave **Exportable** off, and select **Generate**.
 2. Select **Deploy** beside the key, enter the address, port (usually 22), remote username, and **SSH password**, and select **Deploy public key**. If password sign-in is disabled on the host, ask the host administrator to install the public key (never share private keys).
 3. Under **Known host fingerprints**, locate the address and port, select **View**, and compare the full fingerprint with the administrator. Stop connecting and preserve the record if it differs or changes unexpectedly.
-4. Confirm the entry under **Saved connections**, then ask the `root` user to select **Test** beside **Edit** and verify the task (keep the same remote username).
+4. Check the entry under **Saved connections**. You can see **Test** as `admin`, but only a TianshanOS `root` user can run the test. Keep the same remote username.
 
 **Remove** deletes only the local entry. To revoke remote access, ensure another sign-in method works first, then ask the host administrator to remove the public key on the host.
 
@@ -407,9 +407,11 @@ To let the RM-01 sign in to another computer, confirm maintenance is unlocked an
 
 ### What still works under the maintenance lock
 
-Existing rules continue to run, fans and lights remain adjustable, and approved dashboard actions keep working. Locking does not stop running models ([stop the current model](#start-and-switch-models) before switching). Ask `root` to unlock maintenance before editing connections, updating, or rolling back—remember that unlocking does not restore host SSH password sign-in disabled at delivery.
+With maintenance locked, enabled rules and running models keep working. You can adjust fans and lights and use approved dashboard actions. Before switching models, [stop the current model](#start-and-switch-models).
 
-If **Storage encryption** shows an unconfirmed recovery key backup, contact the person who enabled encryption. **If the recovery key window is still open, leave it open**—it is the only place to obtain the key, which must be saved offline and cannot be reissued if lost.
+Ask `root` to unlock maintenance before editing connections, updating, or rolling back. **Unlocking does not restore SSH password sign-in disabled at handover.**
+
+If **Storage encryption** shows an unconfirmed recovery key backup, contact the person who enabled encryption. **If the recovery key is still on screen, leave the window open.** This is the only place to get the key. Save it offline. A lost key cannot be reissued.
 
 ---
 

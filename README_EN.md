@@ -41,7 +41,7 @@ Suppose you want a warning you can see on the machine itself and look up later. 
 2. **Set a threshold.** Trigger the rule when the temperature exceeds your limit. Add a cooldown to control how often the alert can repeat.
 3. **Add actions.** Display a warning on the built-in LED matrix and write an entry to the system log.
 
-Rules can also run saved SSH commands. For example, create a rule called “Start inference service” and turn on **Show on the System page** and **Allow manual runs**. You can then run it from the dashboard and check its run history. [Set up a rule](docs/guides/0.8.1/en-US/root.md#14-build-automation-rules)
+Rules can also run saved SSH commands. For example, create a rule called “Start inference service” and turn on **Show on the System page** and **Allow manual runs**. Save and enable the rule. You can then start the service from the dashboard and check its run history. [Set up a rule](docs/guides/0.8.1/en-US/root.md#14-build-automation-rules)
 
 ## Get connected, back up, and update
 

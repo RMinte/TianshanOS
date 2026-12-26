@@ -4,17 +4,17 @@ RM-01 · 0.8.1　[简体中文](README.md) · [Project home](../README_EN.md)
 
 ## Use your device
 
-Use `admin` for everyday tasks. Sign in as `root` to manage accounts, edit automation rules, or use the terminal. [Browse all guides](guides/)
+Use `admin` for everyday tasks. Sign in as `root` to manage accounts, edit automation rules, or use the terminal. [Browse all guides](guides/README_EN.md)
 
 | Task | Start here |
 | --- | --- |
 | Connect and sign in for the first time | [Quick start](QUICK_START_EN.md) |
-| Start a model and check whether it’s ready | [Start a model from the dashboard](releases/v0.8.1.md#starting-a-model-from-the-dashboard) |
-| Check free space, add missing folders, or eject a card | [Manage your SD card](releases/v0.8.1.md#managing-your-sd-card) |
+| Start a model and check whether it’s ready | [Start and switch models](guides/0.8.1/en-US/admin.md#start-and-switch-models) |
+| Check free space, add missing folders, or eject a card | [Manage files and the SD card](guides/0.8.1/en-US/admin.md#7-manage-files-and-the-sd-card) |
 | Register a device, set up remote access, or change a certificate | [Security guide](guides/security/guide.en.md) |
-| Sign-in issues, slow model startup, or interrupted updates | [Troubleshooting](TROUBLESHOOTING.md) (Chinese) |
-| Back up rules before changing cards | [Automation storage](AUTOMATION_STORAGE.md) (Chinese) |
-| Update firmware and the web interface | [Upgrade from 0.8.0](releases/v0.8.1.md#upgrading-from-080) · [Serial upgrade](FLASH_VIA_SERIAL.md) (Chinese) |
+| Sign-in issues, slow model startup, or interrupted updates | [Troubleshooting](guides/0.8.1/en-US/admin.md#10-troubleshooting) · [Quick checks](TROUBLESHOOTING.md) (Chinese) |
+| Back up rules before changing cards | [Back up automation and replace an SD card](guides/0.8.1/en-US/root.md#16-back-up-automation-and-replace-an-sd-card) · [Storage notes](AUTOMATION_STORAGE.md) (Chinese) |
+| Update firmware and the web interface | [Choose an upgrade path](guides/0.8.1/en-US/admin.md#check-your-current-version-and-upgrade-path) · [Serial upgrade](FLASH_VIA_SERIAL.md) (Chinese) · [0.8.1 release notes](releases/v0.8.1.md) |
 
 If you forgot the `admin` password, ask the `root` user to set a new one in **Security → Account security**. If neither account works, ask an on-site operator to check the [recovery firmware requirements](ROOT_PASSWORD_RESET_FIRMWARE.md) (Chinese).
 
