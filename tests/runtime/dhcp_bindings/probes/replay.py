@@ -10,8 +10,10 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tests/runtime'))
 spec = importlib.util.spec_from_file_location('dhcp_suite', ROOT / 'tests/runtime/test_dhcp_bindings.py')
 suite = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(suite)
