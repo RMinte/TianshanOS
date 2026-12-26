@@ -4,16 +4,18 @@ RM-01 · 0.8.1　[English](README_EN.md) · [项目首页](../README.md)
 
 ## 使用设备
 
+日常操作用 `admin`。管理账号、设置自动化或使用终端时，用 `root` 登录。[查看全部指南](guides/)
+
 | 你想做什么 | 从这里开始 |
 | --- | --- |
-| 首次连接、登录或找回管理地址 | [快速入门](QUICK_START.md) |
-| 查看温度、启动模型、管理文件 | [用户指南](guides/)中的 Admin 日常使用指南 |
-| 配置主机连接、规则和交付方式 | [用户指南](guides/)中的 Root 运维指南 |
-| 登记设备、查看授权或更换证书 | [安全操作索引](guides/security/guide.zh.md) |
+| 首次登录或查找管理地址 | [快速入门](QUICK_START.md) |
+| 启动模型并确认是否就绪 | [在首页启动模型](releases/v0.8.1.md#在首页启动模型) |
+| 查看 SD 卡空间、补齐目录或安全弹出 | [管理 SD 卡](releases/v0.8.1.md#sd-卡管理更方便了) |
+| 登记设备、配置远程连接或更换证书 | [安全操作](guides/security/guide.zh.md) |
 | 换卡前保留规则和配置 | [自动化备份与恢复](AUTOMATION_STORAGE.md) |
 | 更新固件、网页或处理旧设备 | [选择升级方式](FLASH_VIA_SERIAL.md) · [0.8.1 发布说明](releases/v0.8.1.md) |
 
-只忘记了 `admin` 密码时，请 `root` 用户在「安全 → 账号安全」设置新密码。两个账号都无法使用时，请让负责现场维护的人员先核对[专项恢复固件的适用条件](ROOT_PASSWORD_RESET_FIRMWARE.md)。
+如果忘了 `admin` 密码，请 `root` 用户在「安全 → 账号安全」设置新密码。如果两个账号都无法登录，请现场维护人员先核对[专项恢复固件的适用条件](ROOT_PASSWORD_RESET_FIRMWARE.md)。
 
 ## 开发与维护
 
