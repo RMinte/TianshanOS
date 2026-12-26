@@ -45,6 +45,23 @@ static void get_ip_info(struct netif *n,ip_info_t *info){memset(info,0,sizeof(*i
 /* IDF 6 always offers the server IP when no explicit DNS is set. */
 #undef CONFIG_LWIP_DHCPS_ADD_DNS
 #include "sdk_offer_no_dns.inc"
+/* Capture the generated server's final UDP payload, without a network stack. */
+#define IPADDR4_INIT(x) {.addr=(x)}
+#define ip_2_ip4(p) (p)
+#define ip4_addr_set(p,s) (*(p)=*(s))
+#define LWIP_HOOK_DHCPS_POST_APPEND_OPTS(...)
+struct pbuf {struct pbuf *next; void *payload; u16_t len,ref;};
+static dhcps_msg nak;
+static struct pbuf *dhcps_pbuf_alloc(u16_t len) {
+    static dhcps_msg payload;
+    static struct pbuf p={NULL,&payload,sizeof(payload),1};
+    assert(len==sizeof(payload));return &p;
+}
+static void pbuf_free(struct pbuf *p) {}
+static void udp_sendto(struct udp_pcb *pcb,struct pbuf *p,ip_addr_t *to,u16_t port) {
+    assert(port==68);memcpy(&nak,p->payload,sizeof(nak));
+}
+#include "sdk_nak.inc"
 /* Execute the SDK IPC helpers unchanged, with a synchronous host TCP/IP thread.
  * No project state lock is ever acquired on that thread. */
 typedef struct esp_netif_api_msg esp_netif_api_msg_t;
@@ -390,6 +407,7 @@ static void setup(bool erase_nvs) {
         s_state.iface[i].applied_config=s_state.iface[i].config;
         s_state.iface[i].applied_valid=true;
         servers[i].dhcps_poll=(dhcps_lease_t){true,ip(100),ip(103)};
+        servers[i].server_address=infos[i].ip;
         servers[i].client_address_plus=ip(100);servers[i].dhcps_lease_time=1;servers[i].state=DHCPS_HANDLE_STARTED;
     }
     netifs_exist=eth_netif_exists=true;s_link_up=true;initialize_eth_intent();check_start_table=false;console_text[0]=0;
@@ -416,6 +434,14 @@ static unsigned packet(dhcps_t *server,const uint8_t *mac,unsigned type,unsigned
     if(request){ip4_addr_t wanted=ip(request);m.options[n++]=DHCP_OPTION_REQ_IPADDR;m.options[n++]=4;memcpy(m.options+n,&wanted.addr,4);n+=4;}
     m.options[n++]=DHCP_OPTION_END;
     int result=parse_msg(server,&m,n-4);assert(result==expected);
+    if(result==DHCPS_STATE_NAK) {
+        memset(&nak,0,sizeof(nak));
+        send_nak(server,&m,sizeof(m));
+        /* Type 6, exactly one server identifier in network order, then END. */
+        const uint8_t prefix[]={53,1,6,54,4};
+        assert(!memcmp(nak.options+4,prefix,sizeof(prefix)));
+        assert(!memcmp(nak.options+9,&server->server_address.addr,4) && nak.options[13]==255);
+    }
     return ntohl(server->client_address.addr)&255;
 }
 static unsigned discover(const uint8_t *mac) {return packet(eth(),mac,DHCPDISCOVER,0,0,DHCPS_STATE_OFFER);}

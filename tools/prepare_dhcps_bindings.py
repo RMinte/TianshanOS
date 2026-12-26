@@ -147,6 +147,13 @@ def prepare(idf_dir, output):
     require_once(dhcps, 'state = parse_msg(dhcps, pmsg_dhcps, tlen >= 240 ? (u16_t)(tlen - 240) : 0);',
                  'message length passed to parse_msg')
     require_once(dhcps, 'parse_options(dhcps, &m->options[4], len)', 'option start')
+    # RFC 2131 Table 3 requires the server identifier in DHCPNAK as well.
+    nak = '    end = add_msg_type(&m->options[4], DHCPNAK);\n'
+    hook = '    LWIP_HOOK_DHCPS_POST_APPEND_OPTS(dhcps->dhcps_netif, dhcps, DHCPNAK, &end)'
+    dhcps = replace_once(dhcps, nak + hook, nak +
+        '    *end++ = DHCP_OPTION_SERVER_ID;\n'
+        '    *end++ = 4;\n'
+        '    end = dhcps_option_ip(end, &dhcps->server_address);\n' + hook)
     dhcps = replace_once(dhcps, '#include "dhcpserver/dhcpserver.h"',
                          '#include "dhcpserver/dhcpserver.h"\n#include "ts_dhcps_binding_table.h"')
     dhcps = replace_once(dhcps, '    bool has_declined_ip;',
