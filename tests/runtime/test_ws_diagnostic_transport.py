@@ -2,7 +2,7 @@
 Only DNS, raw TCP/TLS I/O and scheduler/clock are synthetic. No network/device.
 """
 from pathlib import Path
-import importlib.util,os,tempfile
+import importlib.util,os,sys,tempfile
 from test_console_lifecycle import IDF,run_native,body
 from host_paths import sdk_library_dir
 root=Path(__file__).resolve().parents[2]
@@ -46,6 +46,9 @@ static inline int esp_tls_get_and_clear_error_type(void *h,int t,int *out){(void
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __linux__
+#include <bsd/string.h>  // strnstr in ESP-IDF's WebSocket handshake
+#endif
 #include <sys/random.h>
 #include "esp_transport.h"
 #include "esp_transport_ssl.h"
@@ -137,4 +140,7 @@ int main(void){ assert(psa_crypto_init() == PSA_SUCCESS);
  printf("%u checks: actual diagnostic owner+SDK transport/WS handshake/frame/crypto;synthetic raw TCP/TLS,DNS,clock only;no network\n",checks);return 0;
 }
 '''
- run_native(code,[IDF/'components/http_parser/http_parser.c',root/'components/ts_http_fetch/src/ts_http_url.c',sdk/'library/libmbedcrypto.a'],headers,[root/'components/ts_api/src',IDF/'components/mbedtls/mbedtls/tf-psa-crypto/include',IDF/'components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/include'])
+ sources=[IDF/'components/http_parser/http_parser.c',root/'components/ts_http_fetch/src/ts_http_url.c',sdk/'library/libmbedcrypto.a']
+ if sys.platform == 'linux':
+  sources.append('-lbsd')
+ run_native(code,sources,headers,[root/'components/ts_api/src',IDF/'components/mbedtls/mbedtls/tf-psa-crypto/include',IDF/'components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/include'])

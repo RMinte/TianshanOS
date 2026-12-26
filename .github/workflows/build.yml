@@ -105,6 +105,10 @@ jobs:
         with:
           name: runtime-dependencies-${{ github.sha }}
           path: managed_components
+      - name: Install libbsd for the WebSocket transport host test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libbsd-dev
       - run: bash tests/runtime/run_all.sh
       - run: bash tests/ws_subscriptions/run_operation_adapter.sh
       - name: Current WebSocket and lifecycle regressions
