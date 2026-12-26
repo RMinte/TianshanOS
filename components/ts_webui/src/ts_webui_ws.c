@@ -1606,6 +1606,49 @@ static const char *const exec_variable_suffixes[] = {
     "status", "exit_code", "extracted", "expect_matched", "fail_matched", "host", "timestamp"
 };
 
+/* The caller holds the registration and binding locks for the whole batch. */
+static esp_err_t put_exec_value(ts_auto_variable_t *var, const char *suffix)
+{
+    char name[96];
+    snprintf(name, sizeof(name), "%s.%s", var->source_id, suffix);
+    strlcpy(var->name, name, sizeof(var->name));
+    return ts_variable_upsert(var);
+}
+
+static esp_err_t put_exec_text(ts_auto_variable_t *var, const char *suffix, const char *text)
+{
+    var->value.type = TS_AUTO_VAL_STRING;
+    strlcpy(var->value.str_val, text, sizeof(var->value.str_val));
+    return put_exec_value(var, suffix);
+}
+
+static void put_exec_host_time(ts_auto_variable_t *var, const char *host)
+{
+    put_exec_text(var, "host", host ? host : "");
+    var->value.type = TS_AUTO_VAL_INT;
+    var->value.int_val = (int32_t)(esp_timer_get_time() / 1000000);
+    put_exec_value(var, "timestamp");
+}
+
+static void store_exec_variables(const ssh_exec_task_params_t *params, const char *status,
+                                 int exit_code, const char *extracted,
+                                 bool expect_matched, bool fail_matched)
+{
+    ts_auto_variable_t var = {0};
+    strlcpy(var.source_id, params->var_name, sizeof(var.source_id));
+    put_exec_text(&var, "status", status);
+    var.value.type = TS_AUTO_VAL_INT;
+    var.value.int_val = exit_code;
+    put_exec_value(&var, "exit_code");
+    put_exec_text(&var, "extracted", extracted);
+    var.value.type = TS_AUTO_VAL_BOOL;
+    var.value.bool_val = expect_matched;
+    put_exec_value(&var, "expect_matched");
+    var.value.bool_val = fail_matched;
+    put_exec_value(&var, "fail_matched");
+    put_exec_host_time(&var, params->config.host);
+}
+
 /* Configuration publication uses the same registration/binding gates. */
 static bool exec_variables_begin(const ssh_exec_task_params_t *params)
 {
@@ -1778,43 +1821,14 @@ static void ssh_exec_output_callback(const char *data, size_t len, bool is_stder
             TS_LOGD(TAG, "SSH variable update: continuous=%d, has_extract=%d, has_expect=%d, has_fail=%d, stop=%d", is_continuous_mode, params->extract_pattern != NULL, params->expect_pattern != NULL, params->fail_pattern != NULL, params->stop_on_match);
             
             if (is_continuous_mode && params->var_name[0] && exec_variables_begin(params)) {
-                /* 持续监控模式：实时更新变量 */
-                char full_var_name[96];
                 ts_auto_variable_t var = {0};
-                strncpy(var.source_id, params->var_name, sizeof(var.source_id) - 1);
-                var.flags = 0;
-                
-                /* 更新 extracted 变量 */
+                strlcpy(var.source_id, params->var_name, sizeof(var.source_id));
                 if (params->extracted_value) {
-                    snprintf(full_var_name, sizeof(full_var_name), "%s.extracted", params->var_name);
-                    strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-                    var.value.type = TS_AUTO_VAL_STRING;
-                    strncpy(var.value.str_val, params->extracted_value, sizeof(var.value.str_val) - 1);
-                    esp_err_t ret = ts_variable_upsert(&var);
+                    esp_err_t ret = put_exec_text(&var, "extracted", params->extracted_value);
                     TS_LOGD(TAG, "Extraction variable registered (bytes=%u, ret=%d)", (unsigned)strlen(params->extracted_value), ret);
                 }
-                
-                /* 更新 status 为 running */
-                snprintf(full_var_name, sizeof(full_var_name), "%s.status", params->var_name);
-                strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-                var.value.type = TS_AUTO_VAL_STRING;
-                strncpy(var.value.str_val, "running", sizeof(var.value.str_val) - 1);
-                ts_variable_upsert(&var);
-                
-                /* 更新 host */
-                snprintf(full_var_name, sizeof(full_var_name), "%s.host", params->var_name);
-                strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-                var.value.type = TS_AUTO_VAL_STRING;
-                strncpy(var.value.str_val, params->config.host ? params->config.host : "", sizeof(var.value.str_val) - 1);
-                ts_variable_upsert(&var);
-                
-                /* 更新 timestamp */
-                snprintf(full_var_name, sizeof(full_var_name), "%s.timestamp", params->var_name);
-                strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-                var.value.type = TS_AUTO_VAL_INT;
-                var.value.int_val = (int32_t)(esp_timer_get_time() / 1000000);
-                ts_variable_upsert(&var);
-                
+                put_exec_text(&var, "status", "running");
+                put_exec_host_time(&var, params->config.host);
                 TS_LOGD(TAG, "Continuous extraction variable updated");
                 exec_variables_end();
             }
@@ -2172,60 +2186,8 @@ execution_finished:
 
     /* 对所有完成路径使用同一状态，包括取消、准备失败和运维锁定。 */
     if (params->var_name[0] && exec_variables_begin(params)) {
-        char full_var_name[96];  /* 足够容纳 source_id + suffix */
-        ts_auto_variable_t var = {0};
-        strncpy(var.source_id, params->var_name, sizeof(var.source_id) - 1);
-        var.flags = 0;
-        
-        /* status (string) */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.status", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_STRING;
-        strncpy(var.value.str_val, status_str, sizeof(var.value.str_val) - 1);
-        ts_variable_upsert(&var);
-        
-        /* exit_code (int) */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.exit_code", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_INT;
-        var.value.int_val = exit_code;
-        ts_variable_upsert(&var);
-        
-        /* extracted (string) */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.extracted", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_STRING;
-        strncpy(var.value.str_val, extracted_value ? extracted_value : "", sizeof(var.value.str_val) - 1);
-        ts_variable_upsert(&var);
-        
-        /* expect_matched (bool) */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.expect_matched", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_BOOL;
-        var.value.bool_val = expect_matched;
-        ts_variable_upsert(&var);
-        
-        /* fail_matched (bool) */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.fail_matched", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_BOOL;
-        var.value.bool_val = fail_matched;
-        ts_variable_upsert(&var);
-        
-        /* host (string) */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.host", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_STRING;
-        strncpy(var.value.str_val, params->config.host ? params->config.host : "", sizeof(var.value.str_val) - 1);
-        ts_variable_upsert(&var);
-        
-        /* timestamp (int) */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.timestamp", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_INT;
-        var.value.int_val = (int32_t)(esp_timer_get_time() / 1000000);  /* 秒级时间戳 */
-        ts_variable_upsert(&var);
-        
+        store_exec_variables(params, status_str, exit_code, extracted_value ? extracted_value : "",
+                             expect_matched, fail_matched);
         TS_LOGI(TAG, "SSH result variables synchronized (count=7)");
         exec_variables_end();
     }
@@ -2451,64 +2413,9 @@ static esp_err_t ts_webui_ssh_exec_start_ex_impl(ts_ws_operation_t *op, const ch
     /* 命令开始时初始化所有变量（重置旧值） */
     TS_LOGD(TAG, "Checking SSH variable initialization (enabled=%d)", params->var_name[0] != 0);
     if (params->var_name[0]) {
-        ts_auto_variable_t var = {0};
         char full_var_name[96];
-        
-        /* 设置 source_id（所有变量共用） */
-        strncpy(var.source_id, params->var_name, sizeof(var.source_id) - 1);
-        var.flags = 0;
-        
         TS_LOGD(TAG, "Initializing SSH variables (count=7)");
-        
-        /* 初始化 status 为 "running" */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.status", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_STRING;
-        strncpy(var.value.str_val, "running", sizeof(var.value.str_val) - 1);
-        ts_variable_upsert(&var);
-        
-        /* 初始化 exit_code 为 -1（未完成） */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.exit_code", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_INT;
-        var.value.int_val = -1;
-        ts_variable_upsert(&var);
-        
-        /* 初始化 extracted 为空 */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.extracted", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_STRING;
-        var.value.str_val[0] = '\0';
-        ts_variable_upsert(&var);
-        
-        /* 初始化 expect_matched 为 false */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.expect_matched", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_BOOL;
-        var.value.bool_val = false;
-        ts_variable_upsert(&var);
-        
-        /* 初始化 fail_matched 为 false */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.fail_matched", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_BOOL;
-        var.value.bool_val = false;
-        ts_variable_upsert(&var);
-        
-        /* 初始化 host */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.host", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_STRING;
-        strncpy(var.value.str_val, params->config.host ? params->config.host : "", sizeof(var.value.str_val) - 1);
-        ts_variable_upsert(&var);
-        
-        /* 初始化 timestamp */
-        snprintf(full_var_name, sizeof(full_var_name), "%s.timestamp", params->var_name);
-        strncpy(var.name, full_var_name, sizeof(var.name) - 1);
-        var.value.type = TS_AUTO_VAL_INT;
-        var.value.int_val = (int32_t)(esp_timer_get_time() / 1000000);  /* 秒级时间戳 */
-        ts_variable_upsert(&var);
-        
+        store_exec_variables(params, "running", -1, "", false, false);
         TS_LOGD(TAG, "SSH variables initialized (status=running)");
         for (unsigned i = 0; i < sizeof(exec_variable_suffixes) / sizeof(exec_variable_suffixes[0]); ++i) {
             snprintf(full_var_name, sizeof(full_var_name), "%s.%s", params->var_name, exec_variable_suffixes[i]);

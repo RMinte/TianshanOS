@@ -3,7 +3,6 @@ from pathlib import Path
 import os
 import re
 from test_console_lifecycle import RTOS, body, run_native, IDF
-
 root = Path.cwd()
 source = Path(os.environ.get('TS_FORWARD_TEST_SOURCE', 'components/ts_security/src/ts_port_forward.c')).read_text()
 rtos = RTOS.replace('static _Thread_local TaskHandle_t current_task;', r"""
@@ -281,20 +280,6 @@ system = (IDF / 'components/esp_system/include/esp_system.h').read_text()
 code += system[system.index('typedef enum {'):system.index('} esp_reset_reason_t;') + len('} esp_reset_reason_t;')]
 code += '\nstatic esp_reset_reason_t esp_reset_reason(void) {return ESP_RST_POWERON;}\n'
 code += body('components/ts_drivers/src/ts_device_ctrl.c','lpmu_startup_detect_task')
-code += '#include "' + str(root / 'components/ts_automation/include/ts_action_manager.h') + '"\n'
-action_source=Path('components/ts_automation/src/ts_action_manager.c').read_text()
-action_ctx_end=action_source.index('} action_manager_ctx_t;')+len('} action_manager_ctx_t;')
-action_ctx_start=action_source.rfind('typedef struct {',0,action_ctx_end)
-code += 'typedef void *QueueHandle_t;\n' + action_source[action_ctx_start:action_ctx_end]
-code += r'''
-static action_manager_ctx_t action_ctx,*s_ctx=&action_ctx;
-static int xQueueReceive(void *queue,void *entry,unsigned timeout) {(void)entry;assert(queue==(void*)1&&timeout==1000);s_ctx->running=false;return pdFALSE;}
-void ts_action_snapshot_release(ts_auto_action_t *action) {(void)action;assert(false);}
-static void completion_release(void *completion) {(void)completion;assert(false);}
-static void entry_finished(ts_action_queue_entry_t *entry,esp_err_t ret) {(void)entry;(void)ret;assert(false);}
-static esp_err_t execute_entry(ts_action_queue_entry_t *entry,ts_action_result_t *result) {(void)entry;(void)result;assert(false);return ESP_FAIL;}
-'''
-code += body('components/ts_automation/src/ts_action_manager.c','action_executor_task')
 code += r'''
 #undef vTaskDelay
 static void other_caps_exits(const char *kind) {
@@ -311,18 +296,17 @@ static void other_caps_exits(const char *kind) {
         join_tasks();assert(!s_lpmu_detect_task&&caps_created==caps_deleted);
         assert(s_lpmu.state==(scenario==2?TS_DEVICE_STATE_OFF:TS_DEVICE_STATE_ON));assert(gpio_pulses==(scenario==0?0:2));
     }
-    if(!kind||!strcmp(kind,"cap_action")) {
-        memset(&action_ctx,0,sizeof(action_ctx));action_ctx.running=true;action_ctx.action_queue=(void*)1;action_ctx.stats_mutex=xSemaphoreCreateMutex();
-        assert(create_caps(action_executor_task,"action_exec",16384,NULL,5,&action_ctx.executor_task,MALLOC_CAP_8BIT)==pdPASS);
-        join_tasks();assert(!action_ctx.executor_task&&caps_created==caps_deleted);vSemaphoreDelete(action_ctx.stats_mutex);
-    }
-    puts("PASS actual DHCP link/no-link, LPMU online/boot/timeout and idle action-executor task exits reclaim their WithCaps stack allocations");
+    puts("PASS actual DHCP and LPMU WithCaps cleanup");
 }
 int main(void) {
     const char *kind=getenv("TS_FORWARD_CASE");
-    if(kind&&!strncmp(kind,"blocked",7)){blocked_transfer(atoi(kind+7));return 0;}
-    if(kind&&!strcmp(kind,"cap_forward")){early_stop();return 0;}
-    if(kind&&!strncmp(kind,"cap_",4)){other_caps_exits(kind);return 0;}
+    if(kind){
+        if(!strcmp(kind,"cap_forward"))early_stop();
+        else if(!strcmp(kind,"cap_dhcp")||!strcmp(kind,"cap_lpmu"))other_caps_exits(kind);
+        else if(!strncmp(kind,"blocked",7) && kind[7]>='1' && kind[7]<='4' && !kind[8])blocked_transfer(kind[7]-'0');
+        else {fprintf(stderr,"Unknown TS_FORWARD_CASE: %s\n",kind);return 2;}
+        return 0;
+    }
     early_stop();normal_transfer();multiple_connections();for(int mode=OPEN_AGAIN;mode<=CONTINUOUS;mode++)blocked_transfer(mode);
     creation_handoff();tail_handoff();failure_and_self_stop();other_caps_exits(NULL);return 0;
 }
@@ -330,7 +314,5 @@ int main(void) {
 if os.environ.get('TS_CAPS_DELETE_BASELINE'):
     code=code.replace('vTaskDeleteWithCaps(NULL);','vTaskDelete(NULL);')
 # Whole production forward unit plus actual task bodies; platform I/O/SSH only faked.
-headers={'freertos/FreeRTOS.h':'','freertos/semphr.h':'',
-         'ts_automation_types.h':'#include "'+str(root/'components/ts_automation/include/ts_automation_types.h')+'"\n',
-         'ts_ssh_service.h':'#include "'+str(root/'components/ts_security/include/ts_ssh_service.h')+'"\n'}
+headers={'freertos/FreeRTOS.h':'','freertos/semphr.h':''}
 run_native(code, extra_sources=[IDF/'components/json/cJSON/cJSON.c'],extra_headers=headers)

@@ -46,74 +46,16 @@ typedef struct {
     char run_id[32];                 /**< Independent persisted run identity */
     char ready_pattern[128];         /**< 就绪匹配模式 */
     char fail_pattern[128];          /**< 失败匹配模式（可选） */
-    char var_name[32];               /**< 变量名前缀（如 agx_start） */
     uint16_t timeout_sec;            /**< 超时时间（秒） */
     uint16_t check_interval_ms;      /**< 检测间隔（毫秒） */
 } ts_ssh_log_watch_config_t;
 
-/**
- * @brief 监测任务句柄（内部使用）
- */
-typedef uint32_t ts_ssh_log_watch_handle_t;
 esp_err_t ts_ssh_log_watch_init(void);
-/* Stop requests are asynchronous; false means worker cleanup has completed. */
-bool ts_ssh_log_watch_pending(ts_ssh_log_watch_handle_t handle);
+/* Offer the verified launch session and its borrowed key as a pair.
+ * Both pointers are cleared on transfer. Otherwise caller retains both. */
+esp_err_t ts_ssh_log_watch_start_with_session(const ts_ssh_log_watch_config_t *cfg,
+                                              ts_ssh_session_t *session, char **key);
 esp_err_t ts_ssh_log_watch_cancel_run(const char *run_id);
-
-/*===========================================================================*/
-/*                          Public API                                        */
-/*===========================================================================*/
-
-/**
- * @brief 启动日志监测任务
- * 
- * 创建一个定时器任务，定期通过 SSH 读取日志文件并匹配模式。
- * 任务会自动设置变量：
- * - ${var_name}.status = "checking" | "ready" | "timeout"
- * - ${var_name}.ready_time = <timestamp>（就绪时）
- * 
- * @param config 监测配置
- * @param[out] out_handle 输出任务句柄（可用于取消，可为 NULL）
- * @return 
- *   - ESP_OK 成功启动
- *   - ESP_ERR_INVALID_ARG 参数无效
- *   - ESP_ERR_NO_MEM 内存不足
- */
-esp_err_t ts_ssh_log_watch_start(const ts_ssh_log_watch_config_t *config,
-                                   ts_ssh_log_watch_handle_t *out_handle);
-
-/**
- * @brief 停止日志监测任务
- * 
- * @param handle 任务句柄
- * @return ESP_OK 成功停止
- */
-esp_err_t ts_ssh_log_watch_stop(ts_ssh_log_watch_handle_t handle);
-
-/**
- * @brief 检查任务是否正在运行
- * 
- * @param var_name 变量名前缀
- * @return true 正在运行，false 已停止或不存在
- */
-bool ts_ssh_log_watch_is_running(const char *var_name);
-
-/**
- * @brief 停止所有监测任务（清理）
- */
-void ts_ssh_log_watch_stop_all(void);
-
-/**
- * @brief 获取当前活跃的监测任务数量
- * 
- * @return 活跃任务数量
- */
-int ts_ssh_log_watch_get_active_count(void);
-
-/**
- * @brief 打印所有活跃监测任务的状态（调试用）
- */
-void ts_ssh_log_watch_list(void);
 
 #ifdef __cplusplus
 }

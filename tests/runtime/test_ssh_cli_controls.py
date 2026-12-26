@@ -176,6 +176,7 @@ static int nvs_entry_next(nvs_iterator_t *it) {for(int i=**it+1;i<16;i++)if(entr
 static void nvs_release_iterator(nvs_iterator_t it) {free(it);}
 '''
 knowntext=source(KNOWN)
+code+='#include "ts_fixed_field.h"\n'
 code += knowntext[knowntext.index('#define NVS_NAMESPACE'):knowntext.index('/* ============================================================================\n * 外部声明')]
 for name in ['simple_hash','make_nvs_key','ts_known_hosts_init','ts_known_hosts_deinit','ts_known_hosts_add_manual','ts_known_hosts_list','ts_known_hosts_count','ts_known_hosts_clear']:
     code += function(KNOWN,name)
@@ -312,7 +313,7 @@ code += r'''
     assert(!sessions&&!view_readers&&keys_loaded==keys_freed);arg_freetable((void**)&s_ssh_args,sizeof(s_ssh_args)/sizeof(void*));arg_freetable((void**)&s_hosts_args,sizeof(s_hosts_args)/sizeof(void*));puts("PASS local SSH controls");return 0;
 }
 '''
-headers={}
+headers={'ts_fixed_field.h':source('components/ts_core/include/ts_fixed_field.h')}
 for directory in ['components/ts_security/include','components/ts_automation/include']:
     headers.update({p.name:p.read_text() for p in Path(directory).glob('*.h')})
 argtable=IDF/'components/console/argtable3'

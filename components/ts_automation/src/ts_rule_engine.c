@@ -71,14 +71,9 @@ typedef struct {
     ts_rule_engine_stats_t stats;        // 统计信息
 } ts_rule_engine_ctx_t;
 
-static ts_rule_engine_ctx_t s_rule_ctx = {
-    .rules = NULL,
-    .count = 0,
-    .capacity = 0,
-    .mutex = NULL,
-    .initialized = false,
-    .config_enabled = true,
-};
+/* The per-rule runtime metadata is task-only, like the rule views. Init
+ * starts paused and publication supplies config_enabled before evaluation. */
+static ts_rule_engine_ctx_t s_rule_ctx EXT_RAM_BSS_ATTR;
 
 enum { AUTO_START_RETRY_MS=30000, AUTO_START_WINDOW_MS=360000 };
 
@@ -1017,7 +1012,7 @@ static bool check_action_condition(const ts_auto_action_t *action)
         .op = action->condition.op,
         .value = action->condition.value,
     };
-    strncpy(cond.variable, action->condition.variable, sizeof(cond.variable) - 1);
+    strlcpy(cond.variable, action->condition.variable, sizeof(cond.variable));
 
     bool result = ts_rule_eval_condition(&cond);
 

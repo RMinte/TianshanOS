@@ -117,7 +117,7 @@ for name in ['ssh_connect_error', 'verify_before_auth', 'connect_verified', 'api
 # The production response chain (success / API-not-found / failure) of api_handler, taken from the source.
 web_source = Path('components/ts_webui/src/ts_webui_api.c').read_text()
 start = web_source.index('    if (ret == ESP_OK || result.code == TS_API_OK) {')
-end = web_source.index('\n}\n\nstatic esp_err_t login_handler', start)
+end = web_source.index('\n}', start)
 code += r'''
 static char *http_body;
 static int http_error_status;

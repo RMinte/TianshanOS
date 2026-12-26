@@ -119,7 +119,33 @@ static void failing_connect(ts_ssh_fail_t stage,esp_err_t expected){
  assert(strstr(ts_ssh_get_error(s),"SSH connection failed (code="));   /* the text every caller already knows is unchanged */
  ts_ssh_session_destroy(s);
 }
+static bool watch_cancel(void *context){return *(bool *)context;}
+static void check_transfer(void){
+ reset();
+ ts_ssh_session_t s=create();
+ assert(ts_ssh_connect(s)==ESP_OK);
+ ts_ssh_host_config_t host={.port=22,.auth_type=TS_SSH_HOST_AUTH_KEY};
+ strcpy(host.host,target);strcpy(host.username,"synthetic");
+ char key[]="test";
+ bool stop=false;
+ assert(!ts_ssh_prepare_watch(s,&host,TS_SSH_MANUAL,key,watch_cancel,&stop));
+ s->config.auth_method=TS_SSH_AUTH_PUBLICKEY;
+ s->config.auth.key.private_key=(const uint8_t *)key;
+ assert(!ts_ssh_prepare_watch(s,&host,TS_SSH_AUTOMATION,key,watch_cancel,&stop));
+ host.port++;
+ assert(!ts_ssh_prepare_watch(s,&host,TS_SSH_MANUAL,key,watch_cancel,&stop));
+ host.port--;
+ bool launch_stopped=true;
+ s->config.cancelled=watch_cancel;s->config.cancel_context=&launch_stopped;
+ assert(!ts_ssh_prepare_watch(s,&host,TS_SSH_MANUAL,key,watch_cancel,&stop));
+ launch_stopped=false;
+ assert(ts_ssh_prepare_watch(s,&host,TS_SSH_MANUAL,key,watch_cancel,&stop));
+ assert(s->config.timeout_ms==5000 && s->config.max_output_bytes==128);
+ assert(!ts_ssh_operation_expired(s));stop=true;assert(ts_ssh_operation_expired(s));
+ ts_ssh_session_destroy(s);
+}
 int main(void){
+ check_transfer();
  reset();ts_ssh_session_t interactive=create();
  tracked_password=interactive->password_copy;
  assert(tracked_password && !strcmp(tracked_password,"synthetic-secret"));

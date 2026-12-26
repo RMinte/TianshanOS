@@ -49,6 +49,18 @@ async function createDual(page) {
  await page.waitForFunction(()=>document.getElementById('widget-edit-modal')?.dataset.configurationClosed==='true'&&!dataWidgetsRefreshing);
  return id;
 }
+test('dashboard variable list keeps a safe shared prefix and disables metadata',async()=>{
+ const f=await dualPage('en-US');
+ try{
+  for(const [a,b,prefix] of [['fan.a','fan.b','fan.'],['fan.a','cpu',''],['温度','温控','']]){
+   await f.page.evaluate(([a,b])=>Object.assign(dataWidgets[0],{expression:'${'+a+'}',expression2:'${'+b+'}'}),[a,b]);
+   await f.refresh({[a]:1,[b]:2});
+   const request=f.calls.findLast(c=>c.endpoint==='automation/variables/list');
+   assert.equal(request.method,'POST');assert.deepEqual(request.params,{include_meta:false,prefix});
+  }
+ }finally{await f.close();}
+});
+
 for(const language of ['zh-CN','en-US']) {
  test(`F47 normal: create save edit cancel and reload configuration ${language}`,async()=>{
   const f=await dualPage(language,{create:true});const {page}=f;try{

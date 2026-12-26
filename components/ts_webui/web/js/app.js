@@ -542,12 +542,14 @@ let subscriptionManager = null;  // WebSocket 订阅管理器
 //                         WebSocket 订阅管理器
 // =========================================================================
 
+const SERVICE_CHANGE_TOPIC = 'automation.services.changed';
 class SubscriptionManager {
     constructor(ws) {
         this.ws = ws;
         this.subscriptions = new Map(); // topic -> Set(callbacks)
         this.subscriptionParams = new Map();
-        this.activeSubs = new Set();    // 已激活的 topic
+        this.activeSubs = new Set();    // 已发送订阅请求的 topic
+        this.serviceAckSocket = null;
     }
 
     /**
@@ -596,6 +598,7 @@ class SubscriptionManager {
         if (this.subscriptions.get(topic).size === 0) {
             this.subscriptions.delete(topic);
             this.subscriptionParams.delete(topic);
+            if (topic === SERVICE_CHANGE_TOPIC) this.serviceAckSocket = null;
             if (this.activeSubs.has(topic)) {
                 this.ws.send({
                     type: 'unsubscribe',
@@ -608,6 +611,7 @@ class SubscriptionManager {
     }
 
     restore() {
+        this.serviceAckSocket = null;
         this.subscriptions.forEach((callbacks, topic) => {
             this.ws.send({type: 'subscribe', topic, params: this.subscriptionParams.get(topic)});
         });
@@ -620,6 +624,12 @@ class SubscriptionManager {
     handleMessage(msg) {
         // 处理订阅确认
         if (msg.type === 'subscribed' || msg.type === 'unsubscribed') {
+            if (msg.topic === SERVICE_CHANGE_TOPIC) {
+                const callbacks = this.subscriptions.get(msg.topic);
+                const confirmed = callbacks && msg.type === 'subscribed' && msg.success;
+                this.serviceAckSocket = confirmed ? this.ws.ws : null;
+                if (confirmed) callbacks.forEach(callback => callback(msg));
+            }
             const status = msg.success ? 'OK' : 'Fail';
             console.log(`[SubscriptionMgr] ${msg.type}: ${msg.topic} ${status}`);
             if (!msg.success && msg.error) {
@@ -654,6 +664,7 @@ class SubscriptionManager {
         this.subscriptions.clear();
         this.subscriptionParams.clear();
         this.activeSubs.clear();
+        this.serviceAckSocket = null;
         console.log('[SubscriptionMgr] Cleared all subscriptions');
     }
 }
@@ -1802,6 +1813,7 @@ async function loadSystemPage() {
             if (document.getElementById('quick-actions-grid')) void refreshServiceStates();
         };
         manager.subscribe('security.lock',onLock);
+        watchDashboardServices(manager, router.navigation);
         router.navigation?.onDispose(()=>manager.unsubscribe('security.lock',onLock));
     }
 
@@ -6850,7 +6862,7 @@ async function initDataWidgets() {
 
 /**
  * 刷新所有组件的数据
- * 使用 automation.variables.list 一次获取全部变量，避免 N 次 get 串行调用
+ * 一次读取组件所需的变量，仍按完整名称匹配结果
  */
 async function refreshDataWidgets() {
     const pageCurrent = capturePageValidity();
@@ -6875,11 +6887,18 @@ async function refreshDataWidgets() {
             }
         });
 
-        // 一次 API 调用获取全部变量（替代 N 次 variables.get）
+        // 只用各表达式共有的安全前缀缩小列表。没有共同前缀时仍一次读全表。
+        // 限制长度并避开截断 Unicode 字符，变量名上限见 TS_AUTO_NAME_MAX_LEN。
         const variables = Object.create(null);
         if (varNames.size > 0) {
             try {
-                const resp = await api.call('automation.variables.list', { include_meta: false }, 'GET');
+                let prefix = varNames.values().next().value.match(/^[A-Za-z0-9_.-]{0,63}/)[0];
+                for (const name of varNames) {
+                    while (!name.startsWith(prefix)) prefix = prefix.slice(0, -1);
+                    if (!prefix) break;
+                }
+                // JSON 保留布尔类型，GET 查询串中的 "false" 不会关闭元数据。
+                const resp = await api.call('automation.variables.list', { include_meta: false, prefix }, 'POST');
                 if (!pageCurrent()) return;
                 if (resp.code === 0 && resp.data?.variables) {
                     for (const v of resp.data.variables) {
@@ -7724,9 +7743,14 @@ function renderServiceRuns() {
         });
     }
 }
+// Only target selection waits for one in-flight follow-up. Rendering never waits for the chain.
+async function readServiceTargets() {
+    const loaded = await refreshServiceStates();
+    return serviceStatusRead?.current() ? serviceStatusRead.promise : loaded;
+}
 async function showQuickActionLogs(ruleId, commandIds) {
     const current=capturePageValidity();
-    const loaded=await refreshServiceStates();
+    const loaded=await readServiceTargets();
     if(!current())return;
     if(!loaded){showToast(serviceRunText('recordsUnavailable'),'warning');return;}
     const matches=run=>run.rule_id===ruleId||commandIds.includes(run.command_id);
@@ -7736,7 +7760,7 @@ async function showQuickActionLogs(ruleId, commandIds) {
 }
 async function stopQuickAction(ruleId, commandIds) {
     const current=capturePageValidity();
-    const loaded=await refreshServiceStates();
+    const loaded=await readServiceTargets();
     if(!current())return;
     if(!loaded){showToast(serviceRunText('recordsUnavailable'),'warning');return;}
     const matches=run=>run.state!=='stopped' && (maintenanceLocked
@@ -7761,25 +7785,68 @@ async function showServiceRuns(filter = null) {
     modal.querySelector('[data-service-refresh]').onclick = () => refreshServiceStates();
     modal.onkeydown = event => {if (event.key === 'Escape') {event.stopPropagation();modal.remove();}};
     router.navigation?.onDispose(() => modal.remove());
-    await refreshServiceStates();if(modal.isConnected)startServiceStatusRefresh();
+    if (filter) renderServiceRuns(); // Quick actions have already read the matching records.
+    else await refreshServiceStates();
+    if (modal.isConnected) startServiceStatusRefresh();
 }
+// Generation tickets restart on boot. Only compare across snapshots taken on
+// the same open socket, never across a disconnect or a device restart.
+let serviceSnapshotSocket = null, serviceSnapshotAt = 0;
+const phaseRank = {queued:1, executing:2, succeeded:3, failed:3, expired:3, unconfirmed:3};
+function olderServiceRun(run) {
+    const previous = serviceRuns.get(run.run_id);
+    if (!previous || !serviceSnapshotSocket || serviceSnapshotSocket !== ws?.ws ||
+        serviceSnapshotSocket.readyState !== WebSocket.OPEN) return false;
+
+    const generation = (run.generation ?? 0) - (previous.generation ?? 0);
+    if (generation) return generation < 0;
+    const operation = (run.operation_id ?? 0) - (previous.operation_id ?? 0);
+    if (operation) return operation < 0;
+    const phase = (phaseRank[run.operation_phase] ?? 0) - (phaseRank[previous.operation_phase] ?? 0);
+    if (phase) return phase < 0;
+    return (run.confirmed_ms ?? 0) < (previous.confirmed_ms ?? 0);
+}
+
+function watchDashboardServices(manager, navigation) {
+    const topic = SERVICE_CHANGE_TOPIC;
+    const invalidate = () => {
+        if (document.hidden || !api.isLoggedIn() || !document.querySelector('#quick-actions-grid [data-service-commands]')) return;
+        if (serviceStatusRead?.current()) serviceStatusRead.dirty = true;
+        else void refreshServiceStates();
+    };
+    manager.subscribe(topic, invalidate);
+    document.addEventListener('visibilitychange', invalidate);
+    window.addEventListener('pageshow', invalidate);
+    navigation?.onDispose(() => {
+        manager.unsubscribe(topic, invalidate);
+        document.removeEventListener('visibilitychange', invalidate);
+        window.removeEventListener('pageshow', invalidate);
+    });
+}
+
 function startServiceStatusRefresh() {
     if (serviceStatusRefreshInterval) return;
     serviceStatusRefreshInterval = setInterval(() => {
-        if (!document.getElementById('service-runs-modal') && !document.getElementById('exec-result')?.dataset.serviceRun && !document.querySelector('[data-service-commands]')) {stopServiceStatusRefresh();return;}
+        const details = document.querySelector('#service-runs-modal, #service-run-log-modal, #exec-result[data-service-run]');
+        if (!details && !document.querySelector('[data-service-commands]')) return stopServiceStatusRefresh();
+        // Only an acknowledged, stable dashboard can skip the 3 s check.
+        if (!details && document.querySelector('#quick-actions-grid [data-service-commands]') &&
+            ws?.ws?.readyState === WebSocket.OPEN && subscriptionManager?.serviceAckSocket === ws.ws &&
+            Date.now() - serviceSnapshotAt < 15000 && ![...serviceRuns.values()].some(run =>
+                ['queued','executing'].includes(run.operation_phase) || ['starting','checking','stopping'].includes(run.state))) return;
         refreshServiceStates();
     },3000);
 }
 function stopServiceStatusRefresh() {clearInterval(serviceStatusRefreshInterval);serviceStatusRefreshInterval = null;}
-function refreshServiceStates() {
+function refreshServiceStates(followup = 0) {
     if (document.hidden) return Promise.resolve();
     if (serviceStatusRead?.current()) return serviceStatusRead.promise;
-    const read = {current: capturePageValidity()}, versions = new Map(serviceStateVersions);
+    const read = {current: capturePageValidity(), socket: ws?.ws}, versions = new Map(serviceStateVersions);
     serviceStatusRead = read;
     read.promise = (async () => {
         try {
             const result = requireApiSuccess(await api.call('automation.services.list',{}, 'GET'),'automation.services.list');
-            if (!read.current() || serviceStatusRead !== read) return;
+            if (!read.current() || serviceStatusRead !== read) return true;
             if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
             if (document.querySelector('.page-commands')) {
                 updateAutomationLock();
@@ -7792,16 +7859,23 @@ function refreshServiceStates() {
             }
             const records = new Map();
             for (const run of result.data.items || []) {
-                if (versions.get(run.run_id) !== serviceStateVersions.get(run.run_id)) {
+                if (olderServiceRun(run) || versions.get(run.run_id) !== serviceStateVersions.get(run.run_id)) {
                     const existing = serviceRuns.get(run.run_id); if (existing) records.set(run.run_id,existing);
                 } else {records.set(run.run_id,run);renderServiceOperation(run.run_id,run);}
             }
+            serviceSnapshotSocket = read.socket;
+            serviceSnapshotAt = read.dirty ? 0 : Date.now();
             serviceRuns = records;renderServiceRuns();renderServiceLamps();return true;
         } catch (error) {
-            if (!read.current() || serviceStatusRead !== read) return;
+            if (!read.current() || serviceStatusRead !== read || read.dirty) return;
             const body = document.getElementById('service-runs-body');
             if (body) {body._rows=null;body.innerHTML = failureNote({op:'service.runs',error,endpoint:'automation.services.list',write:false});}
-        } finally {if (serviceStatusRead === read) serviceStatusRead = null;}
+        } finally {
+            if (serviceStatusRead === read) {
+                serviceStatusRead = null;
+                if (read.dirty && read.current() && followup < 3) void refreshServiceStates(followup + 1);
+            }
+        }
     })();return read.promise;
 }
 async function waitServiceOperation(runId, operationId, isCurrent) {
@@ -7811,8 +7885,10 @@ async function waitServiceOperation(runId, operationId, isCurrent) {
         if (!isCurrent()) return null;
         const data = result.data;
         if (data.run_id !== runId || data.operation_id !== operationId) throw pageFailure('service_operation_changed');
-        if (serviceRuns.has(runId)) serviceRuns.set(runId,{...serviceRuns.get(runId),...data});
-        renderServiceOperation(runId,data);renderServiceRuns();
+        if (!olderServiceRun(data)) {
+            if (serviceRuns.has(runId)) serviceRuns.set(runId,{...serviceRuns.get(runId),...data});
+            renderServiceOperation(runId,data);renderServiceRuns();
+        }
         if (data.operation_phase === 'succeeded') return data;
         if (['expired','failed','unconfirmed'].includes(data.operation_phase))
             throw new ApiOperationError({code:4,error:data.operation_reason || 'service_outcome_unknown'},'automation.services.status',{uncertain:data.operation_phase==='unconfirmed'});
@@ -7868,21 +7944,30 @@ async function showServiceRunLog(runId, follow = false) {
     modal.innerHTML = sheet(720,escapeHtml(run.name || run.command_id),`<p class="t-note runs-intro">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${escapeHtml(run.port ?? '')} · ${serviceRunText('logHint')}</p><pre class="term" data-run-log style="height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre><div data-run-log-error class="t-note" role="status" style="margin-top:8px"></div>`,
         `<button type="button" class="btn lg" data-log-close>${t('common.close')}</button><button type="button" class="btn lg" data-log-refresh><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${t('common.refresh')}</button><button type="button" class="btn lg primary" data-log-follow><svg class="i" aria-hidden="true"><use href="#ri-follow-line"/></svg><span>${serviceRunText('follow')}</span></button>`, "this.closest('.sheet').querySelector('[data-log-close]').click()");
     document.body.appendChild(modal);
-    let timer=null, fetching=false, scrollToEndRequested=false;
+    let timer=null, scrollToEndRequested=false, pending=null;
+    const sameRun = () => {
+        const latest = serviceRuns.get(runId);
+        return latest && ['generation','command_id','host','port','username','keyid','log_file']
+            .every(key => latest[key] === run[key]);
+    };
     const current = () => modal.isConnected && document.getElementById(modal.id)===modal;
-    const stop = () => {clearInterval(timer);timer=null;modal.querySelector('[data-log-follow] span').textContent=serviceRunText('follow');};
-    modal._close = () => {stop();modal.remove();if (parent?.isConnected) parent.classList.remove('hidden');};
+    const stop = () => {pending?.abort();clearInterval(timer);timer=null;modal.querySelector('[data-log-follow] span').textContent=serviceRunText('follow');};
+    const offline = () => {stop();modal.querySelector('[data-run-log-error]').textContent=serviceRunText('recordsUnavailable');};
+    window.addEventListener('offline', offline);
+    modal._close = () => {window.removeEventListener('offline', offline);stop();modal.remove();if (parent?.isConnected) parent.classList.remove('hidden');};
     const logOutput = modal.querySelector('[data-run-log]');
     const load = async (scrollToEnd = false) => {
         if (!current() || document.hidden) return;
         scrollToEndRequested ||= scrollToEnd;
-        if (fetching) return;
-        fetching=true;
+        if (pending) return;
+        if (!sameRun()) {modal._close();return;}
+        pending=new AbortController();
         try {
             const file="'"+run.log_file.replace(/'/g,"'\\''")+"'";
             const result = requireApiSuccess(await api.call('ssh.exec',{host:run.host,port:run.port,user:run.username,keyid:run.keyid,
-                command:`if [ ! -e ${file} ]; then exit 44; fi; tail -100 -- ${file}`,timeout_ms:5000}, 'POST'),'ssh.exec');
-            if (!current()) return;
+                command:`if [ ! -e ${file} ]; then exit 44; fi; tail -100 -- ${file}`,timeout_ms:5000}, 'POST', {background:true,signal:pending.signal}),'ssh.exec');
+            if (!current() || pending.signal.aborted) return;
+            if (!sameRun()) {modal._close();return;}
             if(result.data?.exit_code===44){
                 stop();modal.querySelector('[data-run-log]').textContent=serviceRunText('logMissing');
                 modal.querySelector('[data-run-log-error]').textContent='';return;
@@ -7895,8 +7980,8 @@ async function showServiceRunLog(runId, follow = false) {
             scrollToEndRequested = false;
             modal.querySelector('[data-run-log-error]').textContent='';
         } catch (error) {
-            if (current()) {stop();modal.querySelector('[data-run-log-error]').innerHTML=failureNote({op:'home.quicklog',params:{user:run.username},error,endpoint:'ssh.exec',write:false});}
-        } finally {fetching=false;}
+            if (current() && !pending.signal.aborted) {stop();modal.querySelector('[data-run-log-error]').innerHTML=failureNote({op:'home.quicklog',params:{user:run.username},error,endpoint:'ssh.exec',write:false});}
+        } finally {pending=null;}
     };
     const toggle = () => {if (timer) stop();else {modal.querySelector('[data-log-follow] span').textContent=serviceRunText('stopFollow');timer=setInterval(load,2000);load(true);}};
     modal.querySelector('[data-log-close]').focus();
@@ -7968,11 +8053,13 @@ async function triggerQuickAction(ruleId) {
             return;
         }
 
-        const result = await api.call('automation.rules.trigger', {id:ruleId,active_version:configurationVersion('quick-rules')}, 'POST');
+        const service = !!card.querySelector('[data-service-commands]');
+        const result = await api.call('automation.rules.trigger',
+            {id:ruleId,active_version:configurationVersion('quick-rules')}, 'POST', {background:service});
         
         if (!card.isConnected || document.getElementById(card.id) !== card) return;
         if (result.code === 0) {
-            showToast((typeof t === 'function' ? t('toast.operationExecuted') : '操作已执行'), 'success');
+            showToast(service ? t('toast.startAccepted') : t('toast.operationExecuted'), 'success');
             _quickActionLastTriggeredId = ruleId;
             _quickActionTriggerCooldownUntil = Date.now() + 5000;  // 5 秒内勿触发其他规则，避免后端串行导致第二个未执行
             card.classList.add('is-running');

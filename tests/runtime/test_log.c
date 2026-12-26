@@ -64,7 +64,9 @@ static struct {
  _Atomic unsigned capture_dropped,capture_truncated;
 } s_log_ctx;
 static pthread_mutex_t s_capture_lock=PTHREAD_MUTEX_INITIALIZER;
-static struct { bool busy;char text[512];ts_log_entry_t entry;} s_capture[2];
+enum { CAPTURE_SLOTS = 2 };
+static bool s_capture_busy[CAPTURE_SLOTS];
+static struct {char text[512];ts_log_entry_t entry;} s_capture[CAPTURE_SLOTS];
 static char console_output[16384];
 static size_t console_size;
 static int sink_vprintf(const char *format,va_list args) {
@@ -99,8 +101,8 @@ int main(void) {
  emit("\033[32mI (1) tag: room\033[0m\n");assert(!strcmp(entries[5].message,"room"));
  char utf8[8];assert(ts_log_preview(utf8,sizeof(utf8),"你好你好",false));assert(!strcmp(utf8,"你 ..."));
  emit("\n");
- s_capture[0].busy=s_capture[1].busy=true;unsigned before=s_log_ctx.capture_dropped;
- emit("slot exhausted\n");assert(s_log_ctx.capture_dropped==before+1);s_capture[0].busy=s_capture[1].busy=false;
+ s_capture_busy[0]=s_capture_busy[1]=true;unsigned before=s_log_ctx.capture_dropped;
+ emit("slot exhausted\n");assert(s_log_ctx.capture_dropped==before+1);s_capture_busy[0]=s_capture_busy[1]=false;
  pthread_t threads[4];for(int i=0;i<4;++i)pthread_create(&threads[i],NULL,thread,NULL);
  for(int i=0;i<4;++i)pthread_join(threads[i],NULL);
  assert(output_calls==4008);assert(s_log_ctx.capture_truncated==5);

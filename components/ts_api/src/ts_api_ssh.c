@@ -961,7 +961,6 @@ static esp_err_t api_ssh_copyid(const cJSON *params, ts_api_result_t *result)
             .auth_type = TS_SSH_HOST_AUTH_KEY,
             .enabled = true,
         };
-        strncpy(host_config.id, auto_id, sizeof(host_config.id) - 1);
         strncpy(host_config.host, host->valuestring, sizeof(host_config.host) - 1);
         strncpy(host_config.username, user->valuestring, sizeof(host_config.username) - 1);
         strncpy(host_config.keyid, keyid->valuestring, sizeof(host_config.keyid) - 1);
@@ -970,6 +969,7 @@ static esp_err_t api_ssh_copyid(const cJSON *params, ts_api_result_t *result)
             strlen(user->valuestring)>=sizeof(host_config.username)||strlen(keyid->valuestring)>=sizeof(host_config.keyid)){
             add_ret=ESP_ERR_INVALID_ARG;registration_error.reason="configuration_invalid";
         }else{
+            memcpy(host_config.id, auto_id, (size_t)id_length + 1);
             add_ret=ts_auto_config_edit_begin(version,&registration_error);
             if(add_ret==ESP_OK){
                 ts_ssh_host_config_t old;

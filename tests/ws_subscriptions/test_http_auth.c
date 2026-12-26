@@ -98,7 +98,7 @@ static void request(unsigned index,const char *token,bool allowed) {
 #define file_upload_handler upload_handler
 #define ota_firmware_upload_handler upload_handler
 #define ota_www_upload_handler upload_handler
-#define api_handler upload_handler
+#define api_dispatch upload_handler
 #define options_handler upload_handler
 /* Generic API admission is exercised in test_api_prebody.py; this unit
  * isolates the full transport owner, dedicated route roles and body handling. */

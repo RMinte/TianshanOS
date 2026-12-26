@@ -375,6 +375,75 @@ static esp_err_t api_handler(ts_http_request_t *req, void *user_data)
     }
 }
 
+/* One log reader and two independent trigger waiters, no pending queue. Keep the HTTP
+ * response attached to its own connection and recheck access in api_handler. */
+typedef struct {
+    ts_http_request_t request;
+    atomic_bool *occupied;
+} api_work_t;
+
+static void api_worker(void *arg)
+{
+    api_work_t *work = arg;
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+    ts_http_request_t *req = &work->request;
+    if (req->req) {
+        api_handler(req, NULL);
+        free(req->body);
+        httpd_req_async_handler_complete(req->req);
+    }
+    ts_web_request_end();
+    atomic_store(work->occupied, false);
+    free(work);
+    vTaskDelete(NULL);
+}
+
+static esp_err_t api_dispatch(ts_http_request_t *req, void *ctx)
+{
+    static atomic_bool log_busy, trigger_busy[2];
+    atomic_bool *slot = NULL;
+    if (req->method == TS_HTTP_POST && !strcmp(req->uri, API_PREFIX "/ssh/exec"))
+        slot = &log_busy;
+    else if (req->method == TS_HTTP_POST && !strcmp(req->uri, API_PREFIX "/automation/rules/trigger"))
+        slot = trigger_busy;
+    char mode[12];
+    if (!slot || ts_http_get_header(req, "X-TS-Dispatch", mode, sizeof(mode)) != ESP_OK ||
+        strcmp(mode, "background"))
+        return api_handler(req, ctx);
+
+    if (atomic_exchange(slot, true)) {
+        if (slot != trigger_busy || atomic_exchange(&trigger_busy[1], true))
+            return ts_http_send_error(req, 409, "busy");
+        slot = &trigger_busy[1];
+    }
+    if (!ts_web_request_begin()) {
+        atomic_store(slot, false);
+        return ts_http_send_error(req, 409, "busy");
+    }
+
+    /* Create the waiting task first. Completing an async request on the
+     * HTTP task itself can deadlock on HTTPD's control mailbox. */
+    api_work_t *work = TS_API_MALLOC(sizeof(*work));
+    TaskHandle_t worker;
+    if (!work || xTaskCreate(api_worker, slot == &log_busy ? "web_log" : "web_trigger", 10240, work, 4, &worker) != pdPASS) {
+        free(work);
+        ts_web_request_end();
+        atomic_store(slot, false);
+        return ts_http_send_error(req, 503, "no_memory");
+    }
+    work->occupied = slot;
+    work->request = *req;
+    httpd_req_t *copy = NULL;
+    esp_err_t ret = httpd_req_async_handler_begin(req->req, &copy);
+    work->request.req = ret == ESP_OK ? copy : NULL;
+    if (ret == ESP_OK) {
+        work->request.uri = copy->uri;
+        req->body = NULL; /* transfer ownership from http_handler_wrapper */
+    }
+    xTaskNotifyGive(worker);
+    return ret == ESP_OK ? ESP_OK : ts_http_send_error(req, 503, "no_memory");
+}
+
 static esp_err_t login_handler(ts_http_request_t *req, void *user_data)
 {
     (void)user_data;
@@ -824,7 +893,7 @@ esp_err_t ts_webui_api_init(void)
         ts_http_route_t route = {
             .uri = API_PREFIX "/*",
             .method = methods[i],
-            .handler = api_handler,
+            .handler = api_dispatch,
             .admit = api_admit,
             .max_body_bytes = generic_body_limit,
             .body_timeout_ms = 30000,

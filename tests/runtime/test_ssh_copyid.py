@@ -16,6 +16,8 @@ def extract(path, name):
     return source[match.start():source.index('\n}', match.start()) + 2] + '\n'
 
 code = r'''
+#define _DEFAULT_SOURCE
+#define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "platform.h"
 #include "ts_api.h"
@@ -246,7 +248,7 @@ int main(void) {
     puts("PASS production ssh.copyid + HTTP serialization: actual deployment/verification/registration outcomes, default/custom IDs, busy/capacity/storage errors, partial data retained, no repeat or rollback");
 }
 '''
-includes = ['tests/certificate/stubs', 'components/ts_security/include',
+includes = ['tests/certificate/stubs', 'components/ts_core/include', 'components/ts_security/include',
             'components/ts_api/include', 'components/ts_automation/include', 'components/ch405labs_esp_libssh2/libssh2/include',
             str(idf / 'components/json/cJSON')]
 env = {**os.environ, 'DEVELOPER_DIR': '/Library/Developer/CommandLineTools'}
@@ -265,7 +267,7 @@ compile_and_run(code, 'ssh_copyid')
 known_path = 'components/ts_security/src/ts_known_hosts.c'
 known_source = Path(known_path).read_text()
 stored_type = re.search(r'typedef struct \{.*?\} stored_host_t;', known_source, re.S).group()
-known = '#include <libssh2.h>\n' + '\n'.join(re.findall(
+known = '#include "ts_fixed_field.h"\n#include <libssh2.h>\n' + '\n'.join(re.findall(
     r'^#define\s+(?:MAX_HOST_LEN|MAX_FINGERPRINT_LEN)\b.*', known_source, re.M)) + '\n' + stored_type
 known += r'''
 #define ts_maintenance_locked() false

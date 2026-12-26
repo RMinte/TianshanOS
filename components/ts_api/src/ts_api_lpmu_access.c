@@ -12,6 +12,7 @@
 #include "ts_ssh_hosts_config.h"
 #include "ts_storage.h"
 #include "ts_usb_mux.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -94,10 +95,8 @@ static SemaphoreHandle_t s_lpmu_mutex = NULL;
 static TaskHandle_t s_lpmu_task = NULL;
 static uint32_t s_next_run_id = 0;
 static int s_run_log = -1;
-static lpmu_status_t s_status = {
-    .stage = LPMU_STAGE_IDLE,
-    .exit_code = -1,
-};
+/* The status snapshot and its output tail are only used by tasks. */
+static lpmu_status_t s_status EXT_RAM_BSS_ATTR;
 
 static size_t lpmu_archive_size(void)
 {
@@ -646,7 +645,7 @@ static esp_err_t api_lpmu_access_status(const cJSON *params, ts_api_result_t *re
     cJSON_AddNumberToObject(data, "run_id", snap.run_id);
     cJSON_AddBoolToObject(data, "running", snap.running);
     cJSON_AddStringToObject(data, "stage", lpmu_stage_str(snap.stage));
-    cJSON_AddNumberToObject(data, "exit_code", snap.exit_code);
+    cJSON_AddNumberToObject(data, "exit_code", snap.run_id ? snap.exit_code : -1);
     cJSON_AddNumberToObject(data, "esp_error", snap.esp_error);
     cJSON_AddNumberToObject(data, "bytes_transferred", snap.bytes_transferred);
     cJSON_AddNumberToObject(data, "bytes_total", snap.bytes_total);

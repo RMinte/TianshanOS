@@ -76,7 +76,7 @@ for name in ['proxy_http_error', 'automation_state', 'engine_refusal_token', 'ma
     code += extract('components/ts_api/src/ts_api_automation.c', name)
 web_source = Path('components/ts_webui/src/ts_webui_api.c').read_text()
 start = web_source.index('    if (ret == ESP_OK || result.code == TS_API_OK) {')
-end = web_source.index('\n}\n\nstatic esp_err_t login_handler', start)
+end = web_source.index('\n}', start)
 code += r'''
 static char *http_body;
 static esp_err_t ts_http_send_json(void *req,int status,const char *json) {

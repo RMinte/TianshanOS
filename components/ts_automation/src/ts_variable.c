@@ -699,8 +699,8 @@ static esp_err_t variable_get_info_impl(const char *name, ts_variable_info_t *in
     }
 
     memset(info, 0, sizeof(ts_variable_info_t));
-    strncpy(info->name, s_var_ctx.variables[idx].name, sizeof(info->name) - 1);
-    strncpy(info->source_id, s_var_ctx.variables[idx].source_id, sizeof(info->source_id) - 1);
+    strlcpy(info->name, s_var_ctx.variables[idx].name, sizeof(info->name));
+    strlcpy(info->source_id, s_var_ctx.variables[idx].source_id, sizeof(info->source_id));
     info->value = s_var_ctx.variables[idx].value;
     info->flags = s_var_ctx.variables[idx].flags;
     info->last_change_ms = s_var_ctx.variables[idx].last_change_ms;
