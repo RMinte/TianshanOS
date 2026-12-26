@@ -81,7 +81,7 @@ struct ts_ssh_session_s {char host[64],username[32];};
 static char last_target[64],last_command[8192],launched_command[8192];static bool remote_running,fail_transport,invalidate_on_log,ready_log=true;
 static const char *verify_during_log;
 static unsigned log_reads, destroyed;
-enum watch_case { NORMAL, WAIT_READY, DROP, REVOKE, CHANGED, EXPIRE, CANCEL, FAILED, DECLINE, ROTATE };
+enum watch_case { NORMAL, WAIT_READY, DROP, REVOKE, CHANGED, EXPIRE, CANCEL, FAILED, DECLINE, ROTATE, REPLACED };
 static enum watch_case scenario;
 static atomic_bool saw_log;
 bool ts_ssh_is_connected(ts_ssh_session_t session){return session && scenario!=REVOKE;}
@@ -110,7 +110,14 @@ esp_err_t ts_ssh_exec(ts_ssh_session_t session,const char *text,ts_ssh_exec_resu
         bool saved=false;for(unsigned i=0;i<TS_SSH_RUNS_MAX;++i)if(stored_size[i])saved=true;
         assert(saved);strcpy(launched_command,text);++launches;remote_running=true;snprintf(response,sizeof(response),"STARTED %s\n",identity);token=response;
     }else if(strstr(text,"grep -qF")){
+        assert(strstr(text,"check; token=$(") && strstr(text,"result=$?; check;"));
         ++log_reads;
+        if(scenario==REPLACED){
+            result->exit_code=44;
+            result->stdout_data=strdup("READY\n");
+            result->stdout_len=6;
+            return ESP_OK;
+        }
         if(invalidate_on_log){++epoch;invalidate_on_log=false;}
         if(verify_during_log){const char *id=verify_during_log;verify_during_log=NULL;fail_transport=true;
             assert(control(id,TS_SERVICE_VERIFY)==ESP_ERR_TIMEOUT);fail_transport=false;}
@@ -218,6 +225,13 @@ int main(void)
     start(id,false);assert(!strcmp(cached(id).state,"running"));
     ts_ssh_run_record_t saved;ts_ssh_service_status_t status;
     assert(ts_ssh_service_get(0,&saved,&status)==ESP_OK&&strlen(saved.rule)==TS_AUTO_NAME_MAX_LEN-1);
+    char watch_text[3072], quoted[128];
+    memset(quoted, 39, sizeof(quoted)-1);
+    quoted[sizeof(quoted)-1]=0;
+    assert(ts_ssh_service_watch_command(id,status.generation,quoted,quoted,watch_text,sizeof(watch_text)));
+    assert(strstr(watch_text,saved.locator) && strstr(watch_text,saved.instance));
+    assert(!ts_ssh_service_watch_command(id,status.generation,"ready","",watch_text,64));
+    assert(!ts_ssh_service_watch_command(id,status.generation+1,"ready","",watch_text,sizeof(watch_text)));
     assert(strstr(saved.locator,id)&&saved.host.port==22&&!strcmp(saved.config_version,"frozen-version"));
     assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,&reason,TS_SSH_MANUAL)==ESP_ERR_INVALID_STATE&&!strcmp(reason,"service_already_running"));
     ts_ssh_service_observe(id,status.generation,"checking");
@@ -302,7 +316,7 @@ int main(void)
         const char *state;
     } cases[] = {
         {WAIT_READY, 1, 2, "ready"},   {DECLINE, 2, 2, "ready"},
-        {REVOKE, 1, 0, "unknown"},
+        {REVOKE, 1, 0, "unknown"}, {REPLACED, 1, 1, "unknown"},
         {CHANGED, 1, 0, "unknown"},
         {DROP, 2, 3, "ready"},   {ROTATE, 2, 2, "ready"},
         {FAILED, 1, 2, "failed"},  {CANCEL, 1, 1, "unknown"},

@@ -87,6 +87,8 @@ esp_err_t ts_ssh_service_get(unsigned slot, ts_ssh_run_record_t *record, ts_ssh_
 esp_err_t ts_ssh_service_target(const char *run_id, uint32_t generation,
     ts_ssh_host_config_t *host, char log_file[256]);
 esp_err_t ts_ssh_service_verify_instance(const char *run_id, uint32_t generation, ts_ssh_session_t session);
+bool ts_ssh_service_watch_command(const char *id, uint32_t generation, const char *ready,
+                                  const char *fail, char *out, size_t cap);
 void ts_ssh_service_observe(const char *run_id, uint32_t generation, const char *state);
 bool ts_ssh_service_observation_begin(const char *run_id, uint32_t generation, uint64_t *revision);
 bool ts_ssh_service_observe_at(const char *run_id, uint32_t generation, uint64_t revision, const char *state);
