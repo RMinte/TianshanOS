@@ -1,20 +1,19 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")/../.."
-: "${IDF_PATH:?Set IDF_PATH to ESP-IDF v5.5.2}"
+: "${IDF_PATH:?Set IDF_PATH to ESP-IDF v6.1.1}"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+src="$IDF_PATH/components/mbedtls/mbedtls"
 json="$IDF_PATH/components/json/cJSON"
 if [ -z "${MBEDTLS_DIR:-}" ]; then
-    MBEDTLS_DIR="$tmp/mbed"
-    cp -R "$IDF_PATH/components/mbedtls/mbedtls" "$MBEDTLS_DIR"
-    make -s -C "$MBEDTLS_DIR/library" -j4 libmbedcrypto.a > "$tmp/build.log"
+    MBEDTLS_DIR=$(TS_TEST_BUILD_ROOT="$tmp" python3 tests/runtime/host_paths.py)
 fi
 for demo in 0 1; do
     cc -std=gnu11 -Wno-deprecated-declarations -Wall -Wextra -g -fsanitize=address,undefined \
         -DCONFIG_TS_LICENSE_ALLOW_TEST_KEYS=$demo \
         -Icomponents/ts_license/include -Icomponents/ts_license/src -Icomponents/ts_api/include \
-        -Icomponents/ts_security/src -I"$json" -I"$MBEDTLS_DIR/include" \
+        -Icomponents/ts_security/src -I"$json" -I"$src/include" -I"$src/tf-psa-crypto/include" -I"$src/tf-psa-crypto/drivers/builtin/include" \
         tests/license/test.c components/ts_license/src/verify.c "$json/cJSON.c" \
         "$MBEDTLS_DIR/library/libmbedcrypto.a" -lm -o "$tmp/test"
     "$tmp/test"
@@ -32,7 +31,7 @@ cc -std=gnu11 -Wno-deprecated-declarations -g -fsanitize=address,undefined \
     -Icomponents/ts_led/include \
     -Icomponents/ts_storage/include -Icomponents/ts_drivers/include \
     -Icomponents/ts_license/include -Icomponents/ts_license/src -Icomponents/ts_api/include \
-    -Icomponents/ts_security/src -I"$json" -I"$MBEDTLS_DIR/include" \
+    -Icomponents/ts_security/src -I"$json" -I"$src/include" -I"$src/tf-psa-crypto/include" -I"$src/tf-psa-crypto/drivers/builtin/include" \
     tests/license/boot.c components/ts_license/src/{store,verify}.c "$json/cJSON.c" \
     "$MBEDTLS_DIR/library/libmbedcrypto.a" -lm -o "$tmp/boot"
 "$tmp/boot"

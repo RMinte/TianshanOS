@@ -128,7 +128,6 @@ endif()
 include(cmake/security_profile.cmake)
 
 if(NOT ROOT_PASSWORD_RESET)
-    include(cmake/json_limits.cmake)
     include(cmake/httpd_admission.cmake)
     include(cmake/http_transport_polling.cmake)
     include(cmake/dhcps_bindings.cmake)

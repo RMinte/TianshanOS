@@ -29,6 +29,7 @@
 #define TS_LOGE(...) ((void)0)
 #define TS_LOGD(...) ((void)0)
 #define ESP_LOGD(...) ((void)0)
+#define ESP_LOGV(...) ((void)0)
 static void sys_timeout(unsigned ms,void (*fn)(void *),void *arg) {}
 #include "sdk_types.inc"
 #include "sdk_core.inc"
@@ -41,6 +42,7 @@ static void sys_timeout(unsigned ms,void (*fn)(void *),void *arg) {}
 static void get_ip_info(struct netif *n,ip_info_t *info){memset(info,0,sizeof(*info));}
 #define CONFIG_LWIP_DHCPS_ADD_DNS 1
 #include "sdk_offer.inc"
+/* IDF 6 always offers the server IP when no explicit DNS is set. */
 #undef CONFIG_LWIP_DHCPS_ADD_DNS
 #include "sdk_offer_no_dns.inc"
 /* Execute the SDK IPC helpers unchanged, with a synchronous host TCP/IP thread.
@@ -689,7 +691,7 @@ static void check_lifecycle(void) {
     assert(last==ntohl(inet_addr("192.168.4.101")));
     assert(ntohl(option_value(&servers[0],DHCP_OPTION_LEASE_TIME,true))==7200);
     assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,true)==inet_addr("192.168.4.1"));
-    assert(!option_value(&servers[0],DHCP_OPTION_DNS_SERVER,false));
+    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,false)==inet_addr("192.168.4.1"));
     record("AP_defaults_saved_reboot_real_SDK_offer_pool_lease_DNS");
 
     boot_defaults(true);assert(ts_dhcp_server_save_config()==ESP_OK);
@@ -719,7 +721,7 @@ static void check_lifecycle(void) {
     s_state.iface[0].config.pool.dns1[0]=0;assert(ts_dhcp_server_restart(0)==ESP_OK);
     assert(!servers[0].dhcps_dns);
     assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,true)==ip(97).addr);
-    assert(!option_value(&servers[0],DHCP_OPTION_DNS_SERVER,false));
+    assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,false)==ip(97).addr);
     assert(ts_dhcp_server_save_config()==ESP_OK);boot_defaults(false);assert(ts_dhcp_server_load_config()==ESP_OK);interface_up(0);
     assert(option_value(&servers[0],DHCP_OPTION_DNS_SERVER,true)==ip(97).addr);
     record("custom_DNS_to_empty_explicit_disable_save_reboot_SDK_fallback");

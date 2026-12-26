@@ -149,8 +149,8 @@ def prepare(idf_dir, output):
     require_once(dhcps, 'parse_options(dhcps, &m->options[4], len)', 'option start')
     dhcps = replace_once(dhcps, '#include "dhcpserver/dhcpserver.h"',
                          '#include "dhcpserver/dhcpserver.h"\n#include "ts_dhcps_binding_table.h"')
-    dhcps = replace_once(dhcps, '    bool has_declined_ip;\n};',
-                         '    bool has_declined_ip;\n    ts_dhcps_binding_table_t ts_bindings;\n};')
+    dhcps = replace_once(dhcps, '    bool has_declined_ip;',
+                         '    bool has_declined_ip;\n    ts_dhcps_binding_table_t ts_bindings;')
     # dhcps_pool is declared in the SDK public header, not mirrored by the project.
     dhcps = replace_once(dhcps, 'static s16_t parse_msg(dhcps_t *dhcps,',
                          DHCPS_HELPERS + '\nstatic s16_t parse_msg(dhcps_t *dhcps,')

@@ -21,7 +21,7 @@
 #include "esp_http_server.h"
 #include "esp_system.h"
 #include "esp_ota_ops.h"
-#include "mbedtls/sha256.h"
+#include "psa/crypto.h"
 #include "esp_app_format.h"
 #include "esp_timer.h"
 #include <string.h>
@@ -681,7 +681,7 @@ static esp_err_t file_upload_handler(ts_http_request_t *req, void *user_data)
 static bool upload_matches(const void *body, size_t len, const char *hash)
 {
     uint8_t digest[32];
-    if (strlen(hash) != 64 || mbedtls_sha256(body, len, digest, 0)) return false;
+    if (strlen(hash) != 64 || psa_hash_compute(PSA_ALG_SHA_256, body, len, digest, 32, &(size_t){0})) return false;
     const char hex[] = "0123456789abcdef";
     for (unsigned i = 0; i < sizeof(digest); ++i)
         if (hash[i*2] != hex[digest[i] >> 4] || hash[i*2+1] != hex[digest[i] & 15]) return false;

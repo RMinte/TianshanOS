@@ -19,7 +19,7 @@ idf_component_register(
         nvs_flash
         spiffs
         fatfs
-        json
+        espressif__cjson
         vfs
         esp_partition
         ts_event

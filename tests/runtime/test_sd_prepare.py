@@ -1,6 +1,7 @@
 """Real SD preparation and backup logic, on temporary host files only."""
 from pathlib import Path
 import hashlib
+from host_paths import sdk_library_dir
 from test_console_lifecycle import IDF, run_native
 
 root = Path(__file__).resolve().parents[2]
@@ -19,7 +20,7 @@ code = r'''
 #include <stdint.h>
 #include <string.h>
 #include "cJSON.h"
-#include "mbedtls/sha256.h"
+#include "psa/crypto.h"
 #include "esp_err.h"
 #define ESP_ERR_NOT_ALLOWED 0x10d
 #define TS_API_ERR_BUSY 1
@@ -119,7 +120,7 @@ static bool exact(const char *path,const char *expected){
  char buf[128]={0};FILE *f=fopen(path,"rb");if(!f)return false;
  size_t n=fread(buf,1,sizeof(buf),f);fclose(f);return n==strlen(expected)&&!memcmp(buf,expected,n);
 }
-int main(void){
+int main(void){ assert(psa_crypto_init() == PSA_SUCCESS);
  cJSON *fake=cJSON_Parse("{\"root\":true}"),*out=NULL;
  assert(ts_api_sd_eject(fake,1,&out)!=ESP_OK && !strcmp(reason_seen,"permission_denied"));
  assert(!ts_api_sd_eject(NULL,3,&out));cJSON_Delete(out);out=NULL;
@@ -212,4 +213,4 @@ int main(void){
 '''
 code = code.replace('@app@',hashlib.sha256(b'APP').hexdigest()).replace('@web@',hashlib.sha256(b'WWW').hexdigest())
 assert '/sdcard/' not in code
-run_native(code,[IDF/'components/json/cJSON/cJSON.c',mbed/'library/sha256.c',mbed/'library/platform_util.c'],extra_include_dirs=[mbed/'include'])
+run_native(code,[IDF/'components/json/cJSON/cJSON.c',sdk_library_dir(IDF)/'library/libmbedcrypto.a'],extra_include_dirs=[mbed/'tf-psa-crypto/include',mbed/'tf-psa-crypto/drivers/builtin/include'])

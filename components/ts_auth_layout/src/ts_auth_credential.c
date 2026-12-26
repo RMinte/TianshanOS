@@ -1,7 +1,6 @@
 #include "ts_auth_layout.h"
 #include "esp_random.h"
-#include "mbedtls/pkcs5.h"
-#include "mbedtls/sha256.h"
+#include "psa/crypto.h"
 #include "mbedtls/platform_util.h"
 #include <string.h>
 
@@ -36,16 +35,24 @@ static esp_err_t credential_hash(const ts_auth_user_credential_t *credential,
 {
     size_t length = strlen(password);
     if (length > 64) return ESP_ERR_INVALID_ARG;
-    if (credential_format_valid(credential))
-        return mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256,
-            (const unsigned char *)password, length, credential->salt, TS_AUTH_SALT_LEN,
-            credential->rounds, TS_AUTH_HASH_LEN, hash) == 0 ? ESP_OK : ESP_FAIL;
+    if (credential_format_valid(credential)) {
+        psa_key_derivation_operation_t op = PSA_KEY_DERIVATION_OPERATION_INIT;
+        bool ok = !psa_key_derivation_setup(&op, PSA_ALG_PBKDF2_HMAC(PSA_ALG_SHA_256)) &&
+            !psa_key_derivation_input_integer(&op, PSA_KEY_DERIVATION_INPUT_COST, credential->rounds) &&
+            !psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SALT,
+                                            credential->salt, TS_AUTH_SALT_LEN) &&
+            !psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_PASSWORD,
+                                            (const uint8_t *)password, length) &&
+            !psa_key_derivation_output_bytes(&op, hash, TS_AUTH_HASH_LEN);
+        psa_key_derivation_abort(&op);
+        return ok ? ESP_OK : ESP_FAIL;
+    }
     if (credential->format || credential->rounds) return ESP_ERR_INVALID_STATE;
     /* Original v3 password scheme; no new storage format is emitted. */
     unsigned char material[TS_AUTH_SALT_LEN + 64];
     memcpy(material, credential->salt, TS_AUTH_SALT_LEN);
     memcpy(material + TS_AUTH_SALT_LEN, password, length);
-    int result = mbedtls_sha256(material, TS_AUTH_SALT_LEN + length, hash, 0);
+    int result = psa_hash_compute(PSA_ALG_SHA_256, material, TS_AUTH_SALT_LEN + length, hash, 32, &(size_t){0});
     mbedtls_platform_zeroize(material, sizeof(material));
     return result == 0 ? ESP_OK : ESP_FAIL;
 }

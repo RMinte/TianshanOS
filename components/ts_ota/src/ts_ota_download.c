@@ -20,7 +20,7 @@
 #include "esp_app_format.h"
 #include "esp_ota_ops.h"
 #include "ts_ota.h"
-#include "mbedtls/sha256.h"
+#include "psa/crypto.h"
 #include "ts_event.h"
 #include "ts_storage.h"
 #include "cJSON.h"
@@ -35,14 +35,13 @@ static bool backup_matches(const char *path, const char *expected)
     FILE *f = fopen(path, "rb");
     if (!f) return false;
     uint8_t *buf = malloc(4096), digest[32];
-    mbedtls_sha256_context ctx;
-    mbedtls_sha256_init(&ctx);
-    bool ok = buf && mbedtls_sha256_starts(&ctx, 0) == 0;
+    psa_hash_operation_t ctx = PSA_HASH_OPERATION_INIT;
+    bool ok = buf && psa_hash_setup(&ctx, PSA_ALG_SHA_256) == 0;
     size_t n;
     while (ok && (n = fread(buf, 1, 4096, f)) != 0)
-        ok = mbedtls_sha256_update(&ctx, buf, n) == 0;
-    ok = ok && !ferror(f) && mbedtls_sha256_finish(&ctx, digest) == 0;
-    mbedtls_sha256_free(&ctx);
+        ok = psa_hash_update(&ctx, buf, n) == 0;
+    ok = ok && !ferror(f) && psa_hash_finish(&ctx, digest, sizeof(digest), &(size_t){0}) == 0;
+    psa_hash_abort(&ctx);
     free(buf);
     fclose(f);
     const char hex[] = "0123456789abcdef";
@@ -179,28 +178,29 @@ static esp_err_t calculate_file_sha256(const char *path, char *hash_str, size_t 
         return ESP_ERR_NOT_FOUND;
     }
     
-    mbedtls_sha256_context ctx;
-    mbedtls_sha256_init(&ctx);
-    mbedtls_sha256_starts(&ctx, 0);  // 0 = SHA256
+    psa_hash_operation_t ctx = PSA_HASH_OPERATION_INIT;
+    bool ok = psa_hash_setup(&ctx, PSA_ALG_SHA_256) == PSA_SUCCESS;
     
     uint8_t *buffer = OTA_MALLOC(4096);
     if (!buffer) {
         fclose(f);
-        mbedtls_sha256_free(&ctx);
+        psa_hash_abort(&ctx);
         return ESP_ERR_NO_MEM;
     }
     
     size_t read_len;
-    while ((read_len = fread(buffer, 1, 4096, f)) > 0) {
-        mbedtls_sha256_update(&ctx, buffer, read_len);
+    while (ok && (read_len = fread(buffer, 1, 4096, f)) > 0) {
+        ok = psa_hash_update(&ctx, buffer, read_len) == PSA_SUCCESS;
     }
+    ok = ok && !ferror(f);
     
     fclose(f);
     OTA_FREE(buffer);
     
     uint8_t hash[32];
-    mbedtls_sha256_finish(&ctx, hash);
-    mbedtls_sha256_free(&ctx);
+    ok = ok && psa_hash_finish(&ctx, hash, sizeof(hash), &(size_t){0}) == PSA_SUCCESS;
+    psa_hash_abort(&ctx);
+    if (!ok) return ESP_FAIL;
     
     // Convert to hex string
     for (int i = 0; i < 32; i++) {

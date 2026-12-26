@@ -30,9 +30,7 @@ code=r'''
 #include "ts_crypto.h"
 #include "ts_api.h"
 #include "mbedtls/base64.h"
-#include "mbedtls/sha256.h"
-#include "mbedtls/sha512.h"
-#include "mbedtls/pkcs5.h"
+#include "psa/crypto.h"
 #include "mbedtls/platform_util.h"
 #define TS_LOGI(...) ((void)0)
 #define TS_LOGW(...) ((void)0)
@@ -272,12 +270,12 @@ static void original_firmware_accepts(const char *admin,const char *root){
  check(stock_auth_init()==ESP_OK&&!stock_resets&&version==3,"actual original firmware boots without recreating either account");
  check(writes==previous,"stock startup does not replace migrated password records");
  const char *passwords[]={admin,root};
- for(unsigned u=0;u<2;u++){stock_credential_t credential;check(stock_load_user_credential(u?"root":"admin",&credential)==ESP_OK,"original reader accepts exact 60-byte record");unsigned char bytes[80],hash[32];size_t n=strlen(passwords[u]);memcpy(bytes,credential.salt,16);memcpy(bytes+16,passwords[u],n);assert(!mbedtls_sha256(bytes,16+n,hash,0));check(!memcmp(hash,credential.hash,32),"original password algorithm authenticates the same custom password");}
+ for(unsigned u=0;u<2;u++){stock_credential_t credential;check(stock_load_user_credential(u?"root":"admin",&credential)==ESP_OK,"original reader accepts exact 60-byte record");unsigned char bytes[80],hash[32];size_t n=strlen(passwords[u]);memcpy(bytes,credential.salt,16);memcpy(bytes+16,passwords[u],n);assert(!psa_hash_compute(PSA_ALG_SHA_256,bytes,16+n,hash,32,&(size_t){0}));check(!memcmp(hash,credential.hash,32),"original password algorithm authenticates the same custom password");}
  nvs_close(stock_nvs);
 }
 static void prototype_record(unsigned u,const char *password,bool changed){
  memset(&disk[u],0,sizeof(disk[u]));memset(disk[u].salt,31+u,16);disk[u].format=TS_AUTH_CREDENTIAL_MAGIC;disk[u].rounds=10000;disk[u].password_changed=changed;
- assert(!mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA256,(const unsigned char*)password,strlen(password),disk[u].salt,16,10000,32,disk[u].hash));disk_size[u]=68;present[u]=true;version=4;version_present=true;
+ assert(credential_hash(&disk[u],password,disk[u].hash)==ESP_OK);disk_size[u]=68;present[u]=true;version=4;version_present=true;
 }
 
 static void power_cycle(void){
@@ -772,13 +770,13 @@ static int session_race_tests(void){
 }
 """
 
-code+='\nint main(void){return '+{'revocation':'revocation_tests','persistence':'persistence_tests','lockout':'lockout_tests','tokens':'token_tests','session_race':'session_race_tests'}[args.case]+'();}\n'
+code+='\nint main(void){ assert(psa_crypto_init() == PSA_SUCCESS);return '+{'revocation':'revocation_tests','persistence':'persistence_tests','lockout':'lockout_tests','tokens':'token_tests','session_race':'session_race_tests'}[args.case]+'();}\n'
 
 with tempfile.TemporaryDirectory(prefix="ts-auth-persistence-") as tmp:
     c=Path(tmp)/"test.c";exe=Path(tmp)/"test";c.write_text(code)
     mbed=IDF/"components/mbedtls/mbedtls"
     native=sdk_library_dir(IDF)
-    includes=[ROOT/"tests/runtime/storage_stubs",ROOT/"components/ts_security/include",ROOT/"components/ts_api/include",ROOT/"components/ts_auth_layout/include",mbed/"include",IDF/"components/json/cJSON"]
+    includes=[ROOT/"tests/runtime/storage_stubs",ROOT/"components/ts_security/include",ROOT/"components/ts_api/include",ROOT/"components/ts_auth_layout/include",mbed/"include",mbed/"tf-psa-crypto/include",mbed/"tf-psa-crypto/drivers/builtin/include",IDF/"components/json/cJSON"]
     subprocess.run(["cc","-std=gnu11","-O2","-g","-Wno-deprecated-declarations","-fsanitize="+os.environ.get("AUTH_TEST_SANITIZER","address,undefined"),"-fno-sanitize-recover=all",
         *["-I"+str(p) for p in includes],str(c),
         str(native/"library/libmbedcrypto.a"),

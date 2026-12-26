@@ -44,6 +44,6 @@ else()
 
             ts_webui
             ts_automation
-            json  # cJSON for PSRAM hooks
+            espressif__cjson  # cJSON for PSRAM hooks
     )
 endif()

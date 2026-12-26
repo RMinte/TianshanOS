@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IDF_VERSION: v5.5.7
+  IDF_VERSION: v6.1.1
   TARGET: esp32s3
 
 jobs:
@@ -95,16 +95,20 @@ jobs:
           export IDF_PATH="$RUNNER_TEMP/runtime-idf"
           echo "IDF_PATH=$IDF_PATH" >> "$GITHUB_ENV"
           git clone --depth 1 --branch "$IDF_VERSION" --filter=blob:none --sparse https://github.com/espressif/esp-idf.git "$IDF_PATH"
-          git -C "$IDF_PATH" sparse-checkout set components/json components/fatfs/src components/mbedtls components/nvs_flash components/console components/soc components/bootloader_support components/esp_app_format components/esp_http_server components/esp_https_server components/http_parser components/esp_http_client components/esp_system components/esp-tls components/tcp_transport components/spiffs components/vfs components/lwip components/esp_netif
-          git -C "$IDF_PATH" submodule update --init --recursive --depth 1 components/json/cJSON components/mbedtls/mbedtls
+          git -C "$IDF_PATH" sparse-checkout set components/fatfs/src components/mbedtls components/nvs_flash components/console components/soc components/bootloader_support components/esp_app_format components/esp_http_server components/esp_https_server components/http_parser components/esp_http_client components/esp_system components/esp-tls components/tcp_transport components/spiffs components/vfs components/lwip components/esp_netif
+          git -C "$IDF_PATH" submodule update --init --recursive --depth 1 components/mbedtls/mbedtls
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Fetch the managed WebSocket source from this exact build
+      - name: Fetch the managed WebSocket and cJSON sources from this exact build
         uses: actions/download-artifact@v4
         with:
           name: runtime-dependencies-${{ github.sha }}
-          path: managed_components/espressif__esp_websocket_client
+          path: managed_components
+      - name: Expose locked cJSON to the host fixtures in the temporary SDK tree
+        run: |
+          mkdir -p "$IDF_PATH/components/json"
+          ln -s "$GITHUB_WORKSPACE/managed_components/espressif__cjson/cJSON" "$IDF_PATH/components/json/cJSON"
       - run: bash tests/runtime/run_all.sh
       - run: bash tests/ws_subscriptions/run_operation_adapter.sh
       - name: Current WebSocket and lifecycle regressions
@@ -124,9 +128,7 @@ jobs:
           node tests/fan_tti/test_webui_v32.cjs
       - name: Certificate and current service-stop regressions
         run: |
-          cmake -S "$IDF_PATH/components/mbedtls/mbedtls" -B "$RUNNER_TEMP/mbedtls" -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF
-          cmake --build "$RUNNER_TEMP/mbedtls" --parallel 2
-          CERT_TEST_PYTHON=python3 CERT_TEST_BUILD="$RUNNER_TEMP/certificate-tests" CERT_MBEDTLS_BUILD="$RUNNER_TEMP/mbedtls" bash tests/certificate/run_host.sh
+          bash tests/certificate/run_host.sh
 
   build:
     needs: changes
@@ -199,7 +201,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: runtime-dependencies-${{ github.sha }}
-          path: managed_components/espressif__esp_websocket_client/
+          path: |
+            managed_components/espressif__esp_websocket_client/
+            managed_components/espressif__cjson/cJSON/
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7

@@ -22,7 +22,8 @@
 #include "ts_event.h"
 #include "esp_eth.h"
 #include "esp_eth_driver.h"
-#include "esp_eth_mac_spi.h"
+#include "esp_eth_mac_w5500.h"
+#include "esp_eth_phy_w5500.h"
 #include "esp_eth_netif_glue.h"
 #include "esp_event.h"
 #include "esp_mac.h"
@@ -279,7 +280,7 @@ esp_err_t ts_eth_init(const ts_eth_config_t *config)
         return ret;
     }
     
-    // W5500 SPI device configuration (ESP-IDF 5.5 API)
+    // W5500 SPI device configuration
     spi_device_interface_config_t spi_devcfg = {
         .mode = 0,
         .clock_speed_hz = config->spi_clock_mhz * 1000 * 1000,
@@ -287,9 +288,9 @@ esp_err_t ts_eth_init(const ts_eth_config_t *config)
         .queue_size = 20,
     };
     
-    // W5500 MAC driver (ESP-IDF 5.5 API)
+    // W5500 MAC driver
     eth_w5500_config_t w5500_config = ETH_W5500_DEFAULT_CONFIG(config->spi_host, &spi_devcfg);
-    w5500_config.int_gpio_num = config->gpio_int;
+    w5500_config.base.int_gpio_num = config->gpio_int;
     
     eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
     esp_eth_mac_t *mac = esp_eth_mac_new_w5500(&w5500_config, &mac_config);

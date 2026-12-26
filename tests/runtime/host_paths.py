@@ -17,13 +17,24 @@ def build_dir(suite):
 
 def sdk_library_dir(idf):
     """Build the actual SDK crypto libraries once in this run's private root."""
+    import sys
     import shutil
     import subprocess
     native = build_dir("sdk-mbedtls")
     if not all((native / "library" / name).exists() for name in ("libmbedcrypto.a", "libmbedx509.a")):
         cmake = shutil.which("cmake") or "/Users/massif/.espressif/tools/cmake/3.30.2/CMake.app/Contents/bin/cmake"
         env = {**os.environ, "DEVELOPER_DIR": "/Library/Developer/CommandLineTools"}
+        # IDF's TF-PSA sources also include the two legacy header names.
+        builtin = idf / "components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/include/mbedtls/private"
+        compat = native / "host-include"
+        compat.mkdir(exist_ok=True)
+        if not (compat / "mbedtls").exists():
+            (compat / "mbedtls").symlink_to(builtin)
         subprocess.run([cmake, "-S", str(idf / "components/mbedtls/mbedtls"), "-B", str(native),
-                        "-DENABLE_PROGRAMS=OFF", "-DENABLE_TESTING=OFF"], check=True, env=env)
-        subprocess.run([cmake, "--build", str(native), "--target", "mbedcrypto", "mbedx509", "-j", "4"], check=True, env=env)
+                        "-DGEN_FILES=OFF", f"-DCMAKE_C_FLAGS=-I{compat}", "-DENABLE_PROGRAMS=OFF", "-DENABLE_TESTING=OFF"], check=True, env=env, stdout=sys.stderr)
+        subprocess.run([cmake, "--build", str(native), "-j", "4"], check=True, env=env, stdout=sys.stderr)
     return native
+
+
+if __name__ == "__main__":
+    print(sdk_library_dir(Path(os.environ["IDF_PATH"])))

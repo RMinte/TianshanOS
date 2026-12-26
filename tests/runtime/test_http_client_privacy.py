@@ -85,7 +85,7 @@ int main(void){
 expected='Basic '+base64.b64encode(b'synthetic-user:synthetic-password').decode()
 code='#define EXPECTED_BASIC "'+expected+'"\n'+code
 sdk=sdk_library_dir(IDF)
-run_native(code,[sdk/'library/libmbedcrypto.a'],(),[IDF/'components/mbedtls/mbedtls/include'])
+run_native(code,[sdk/'library/libmbedcrypto.a'],(),[IDF/'components/mbedtls/mbedtls/tf-psa-crypto/include',IDF/'components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/include'])
 assert hashlib.sha256(original_path.read_bytes()).hexdigest()==metadata['http_sdk_sha256']
 print('PASS 10 exact SDK diagnostic sites adapted, source drift rejects and shared SDK byte hashes unchanged')
 

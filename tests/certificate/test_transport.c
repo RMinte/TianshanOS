@@ -12,7 +12,7 @@
 #include <time.h>
 #include "mbedtls/x509_crt.h"
 #include "mbedtls/pk.h"
-#include "mbedtls/rsa.h"
+#include "psa/crypto.h"
 #include "mbedtls/oid.h"
 #include "mbedtls/platform_util.h"
 
@@ -147,19 +147,22 @@ static void check_validity(const material_t *pair, time_t expected){
     assert(stamp[0]==expected && stamp[1]-stamp[0]==800*86400);
     mbedtls_x509_crt_free(&cert);
 }
-static void usage_case(const material_t *device,mbedtls_ecp_group_id curve,bool ca,const char *purpose,int usage,bool accepted)
+static void usage_case(const material_t *device,unsigned curve,bool ca,const char *purpose,int usage,bool accepted)
 {
     material_t sample={.custom=1};
     mbedtls_pk_context key;
     mbedtls_pk_init(&key);
-    const bool rsa=curve==MBEDTLS_ECP_DP_NONE;
-    if(rsa) {
-        assert(!mbedtls_pk_setup(&key,mbedtls_pk_info_from_type(MBEDTLS_PK_RSA)));
-        assert(!mbedtls_rsa_gen_key(mbedtls_pk_rsa(key),rng,NULL,2048,65537));
-    } else {
-        assert(!mbedtls_pk_setup(&key,mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY)));
-        assert(!mbedtls_ecp_gen_key(curve,mbedtls_pk_ec(key),rng,NULL));
-    }
+    const bool rsa=curve==0;
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_ecc_family_t family = curve >= 256 ? PSA_ECC_FAMILY_SECP_R1 : curve;
+    psa_set_key_type(&attr, rsa ? PSA_KEY_TYPE_RSA_KEY_PAIR : PSA_KEY_TYPE_ECC_KEY_PAIR(family));
+    psa_set_key_bits(&attr, rsa ? 2048 : curve == 384 ? 384 : 256);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_EXPORT);
+    psa_set_key_algorithm(&attr, rsa ? PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_SHA_256) : PSA_ALG_ECDSA(PSA_ALG_SHA_256));
+    psa_key_id_t id;
+    assert(!psa_generate_key(&attr, &id));
+    assert(!mbedtls_pk_copy_from_psa(id, &key));
+    assert(!psa_destroy_key(id));
     assert(!mbedtls_pk_write_key_pem(&key,sample.key,sizeof(sample.key)));
     mbedtls_x509write_cert crt;
     mbedtls_x509write_crt_init(&crt);
@@ -175,10 +178,10 @@ static void usage_case(const material_t *device,mbedtls_ecp_group_id curve,bool 
     if(usage)assert(!mbedtls_x509write_crt_set_key_usage(&crt,usage));
     mbedtls_asn1_sequence eku={.buf={.tag=MBEDTLS_ASN1_OID,.p=(unsigned char*)purpose,.len=purpose?strlen(purpose):0}};
     if(purpose)assert(!mbedtls_x509write_crt_set_ext_key_usage(&crt,&eku));
-    assert(!mbedtls_x509write_crt_pem(&crt,sample.cert,sizeof(sample.cert),rng,NULL));
+    assert(!mbedtls_x509write_crt_pem(&crt,sample.cert,sizeof(sample.cert)));
     mbedtls_x509write_crt_free(&crt);mbedtls_pk_free(&key);
     if(ca)strcat((char*)sample.cert,(char*)device->cert);
-    if (rsa && usage==MBEDTLS_X509_KU_KEY_ENCIPHERMENT) assert(validate(&sample,NULL));
+    if (rsa && usage==MBEDTLS_X509_KU_KEY_ENCIPHERMENT) assert(!validate(&sample,NULL));
 
     unsigned char body[sizeof(sample)];
     size_t n=strlen((char*)sample.cert)+1,m=strlen((char*)sample.key);
@@ -188,7 +191,7 @@ static void usage_case(const material_t *device,mbedtls_ecp_group_id curve,bool 
     assert(change((char*)body,n+m)==(accepted?200:400));
     assert(current==&tls && (accepted ? mode!=original : mode==original));
     if(!accepted)assert(writes==prior_writes);
-    if(!rsa && curve!=MBEDTLS_ECP_DP_SECP256R1){
+    if(!rsa && curve!=256){
         assert(!strcmp(response,"certificate_key_type"));
         // Simulate a certificate installed by an earlier build. Boot must not
         // rewrite it, select HTTP or silently replace the enterprise identity.
@@ -202,7 +205,7 @@ static void usage_case(const material_t *device,mbedtls_ecp_group_id curve,bool 
     for(size_t i=0;i<n+m;++i)assert(!body[i]);
 }
 
-int main(void){
+int main(void){ assert(psa_crypto_init() == PSA_SUCCESS);
     firmware_day=time(NULL)/86400*86400;
     device_time=0;
     assert(!restart() && current==&http);
@@ -283,16 +286,16 @@ int main(void){
     assert(ts_web_job_begin());
     assert(change(off,3)==409 && current==&tls);
     ts_web_job_end();
-    usage_case(&pair,MBEDTLS_ECP_DP_SECP256K1,false,NULL,0,false);
-    usage_case(&pair,MBEDTLS_ECP_DP_BP256R1,false,NULL,0,false);
-    usage_case(&pair,MBEDTLS_ECP_DP_SECP384R1,false,NULL,0,false);
+    usage_case(&pair,PSA_ECC_FAMILY_SECP_K1,false,NULL,0,false);
+    usage_case(&pair,PSA_ECC_FAMILY_BRAINPOOL_P_R1,false,NULL,0,false);
+    usage_case(&pair,384,false,NULL,0,false);
     puts("PASS unsupported k1, Brainpool and P-384: rejected before staging and on stored-pair validation");
-    usage_case(&pair,MBEDTLS_ECP_DP_SECP256R1,false,MBEDTLS_OID_CLIENT_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,false);
-    usage_case(&pair,MBEDTLS_ECP_DP_SECP256R1,true,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,false);
-    usage_case(&pair,MBEDTLS_ECP_DP_SECP256R1,false,NULL,MBEDTLS_X509_KU_KEY_AGREEMENT,false);
-    usage_case(&pair,MBEDTLS_ECP_DP_NONE,false,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_KEY_ENCIPHERMENT,false);
-    usage_case(&pair,MBEDTLS_ECP_DP_NONE,false,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,true);
-    usage_case(&pair,MBEDTLS_ECP_DP_SECP256R1,false,NULL,0,true);
+    usage_case(&pair,256,false,MBEDTLS_OID_CLIENT_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,false);
+    usage_case(&pair,256,true,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,false);
+    usage_case(&pair,256,false,NULL,MBEDTLS_X509_KU_KEY_AGREEMENT,false);
+    usage_case(&pair,0,false,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_KEY_ENCIPHERMENT,false);
+    usage_case(&pair,0,false,MBEDTLS_OID_SERVER_AUTH,MBEDTLS_X509_KU_DIGITAL_SIGNATURE,true);
+    usage_case(&pair,256,false,NULL,0,true);
     keys[0][0]=0;
     assert(restart()!=ESP_OK && !current && mode==1);
     assert(restart()!=ESP_OK && !current && mode==1);

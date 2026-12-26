@@ -52,7 +52,7 @@ static void import_sample(const char *name)
 }
 
 int main(void)
-{
+{ assert(psa_crypto_init() == PSA_SUCCESS);
     for (int mode = 0; mode <= 1; ++mode) {
         fixture();
         hardware = mode;

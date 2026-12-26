@@ -162,7 +162,8 @@ esp_err_t ts_ssh_client_init(void) {
         return ESP_OK;
     }
 
-    int rc = libssh2_init(0);
+    /* ESP-IDF owns PSA for the entire system, including HTTPS and licensing. */
+    int rc = libssh2_init(LIBSSH2_INIT_NO_CRYPTO);
     if (rc != 0) {
         ESP_LOGE(TAG, "libssh2_init failed: %d", rc);
         return ESP_FAIL;
