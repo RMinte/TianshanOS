@@ -46,7 +46,7 @@ esp_err_t ts_http_server_admit_ws(httpd_req_t *req, unsigned limit) {(void)req;(
 #define CONFIG_TS_LOG_BUFFER_SIZE 16
 #define TS_EVENT_BASE_POWER "power"
 #define TS_EVENT_ANY_ID -1
-typedef struct {const char *uri;int method;esp_err_t (*handler)(httpd_req_t *);void *user_ctx;bool is_websocket,handle_ws_control_frames;} httpd_uri_t;
+typedef struct {const char *uri;int method;esp_err_t (*handler)(httpd_req_t *);esp_err_t (*ws_post_handshake_cb)(httpd_req_t *);void *user_ctx;bool is_websocket,handle_ws_control_frames;} httpd_uri_t;
 static int httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t *u){(void)h;(void)u;return 0;}
 static int httpd_ws_send_frame(httpd_req_t *r,httpd_ws_frame_t *f){return httpd_ws_send_frame_async(r->handle,r->fd,f);}
 static esp_err_t httpd_sess_trigger_close(httpd_handle_t h,int fd){(void)h;if(reqs[fd].sess_ctx)close_peer(fd);return ESP_OK;}

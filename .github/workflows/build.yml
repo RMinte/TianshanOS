@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  IDF_VERSION: v5.5.2
+  IDF_VERSION: v5.5.7
   TARGET: esp32s3
 
 jobs:
@@ -178,14 +178,6 @@ jobs:
           source ~/esp/esp-idf/export.sh
           echo "IDF_PATH=$IDF_PATH" >> $GITHUB_ENV
           echo "$IDF_PATH/tools" >> $GITHUB_PATH
-
-      - name: Cache build directory
-        uses: actions/cache@v4
-        with:
-          path: build
-          key: build-${{ env.TARGET }}-${{ hashFiles('**/CMakeLists.txt', '**/Kconfig*', 'sdkconfig.defaults') }}
-          restore-keys: |
-            build-${{ env.TARGET }}-
 
       - name: Set target
         run: |

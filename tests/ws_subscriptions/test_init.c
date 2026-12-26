@@ -45,7 +45,7 @@ static void*buffer_alloc(size_t n){if(fail_stage==6)return NULL;return malloc(n)
 static void*heap_alloc(size_t n,unsigned caps){(void)caps;return buffer_alloc(n);}
 static int ws_handler(httpd_req_t*r){(void)r;return 0;}
 static void power_policy_event_handler(const ts_event_t*e,void*u){(void)e;(void)u;}
-typedef struct {const char*uri;int method;int(*handler)(httpd_req_t*);void*user_ctx;bool is_websocket,handle_ws_control_frames;} httpd_uri_t;
+typedef struct {const char*uri;int method;int(*handler)(httpd_req_t*);int(*ws_post_handshake_cb)(httpd_req_t*);void*user_ctx;bool is_websocket,handle_ws_control_frames;} httpd_uri_t;
 static int httpd_register_uri_handler(httpd_handle_t h,const httpd_uri_t*u){(void)h;(void)u;return fail_stage==7?ESP_FAIL:0;}
 static int register_event(const char*b,int id,void(*fn)(const ts_event_t*,void*),void*u,void**out){(void)b;(void)id;(void)fn;(void)u;if(fail_stage==8)return ESP_ERR_NO_MEM;*out=(void*)1;return 0;}
 #define xSemaphoreCreateMutex create_mutex

@@ -80,6 +80,7 @@ typedef ip4_addr_t ip_addr_t;
 typedef ip4_addr_t esp_ip4_addr_t;
 struct netif;
 #define ip4_addr_isany(a) ((a)->addr==0)
+#define ip4_addr_netcmp(a,b,mask) (((a)->addr & (mask)->addr) == ((b)->addr & (mask)->addr))
 #define ip4_addr_isany_val(a) ((a).addr==0)
 #define ipaddr_addr inet_addr
 #define ip4addr_aton(s,a) inet_pton(AF_INET,s,&(a)->addr)
@@ -118,7 +119,7 @@ typedef esp_err_t (*esp_netif_callback_fn)(void *);
     (output / 'sdk_dns.inc').write_text(function(netif, 'esp_netif_set_dns_info'))
     sdk_names = ['node_insert_to_list', 'node_remove_from_list', 'ts_dhcps_owner', 'ts_dhcps_reserved', 'ts_dhcps_leased',
                  'ts_dhcps_replace_bindings', 'ts_dhcps_dynamic_candidate', 'ts_dhcps_is_release',
-                 'parse_options', 'parse_msg', 'kill_oldest_dhcps_pool', 'dhcps_tmr']
+                 'dhcps_get_option_msg_type', 'parse_options', 'parse_msg', 'kill_oldest_dhcps_pool', 'dhcps_tmr']
     (output / 'sdk_core.inc').write_text('\n\n'.join(function(sdk, n) for n in sdk_names))
     offer = function(sdk, 'dhcps_option_ip') + '\n' + function(sdk, 'add_offer_options')
     (output / 'sdk_offer.inc').write_text(offer)
@@ -183,7 +184,7 @@ typedef esp_err_t (*esp_netif_callback_fn)(void *);
     drift_cases = [
         (relative_sources[0], '    bool has_declined_ip;', '/* fixture changed SDK anchor */'),
         (relative_sources[1], 'struct array_mac_ip_t {', '/* fixture changed SDK anchor */'),
-        (relative_sources[0], 'state = parse_msg(dhcps, pmsg_dhcps, tlen - 240);',
+        (relative_sources[0], 'state = parse_msg(dhcps, pmsg_dhcps, tlen >= 240 ? (u16_t)(tlen - 240) : 0);',
          'state = parse_msg(dhcps, pmsg_dhcps, tlen - 236);'),
         (relative_sources[0], 'parse_options(dhcps, &m->options[4], len)',
          'parse_options(dhcps, &m->options[8], len)'),
@@ -221,7 +222,7 @@ typedef esp_err_t (*esp_netif_callback_fn)(void *);
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output', type=Path)
-    p.add_argument('--idf-dir', type=Path, default=Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf')))
+    p.add_argument('--idf-dir', type=Path, default=os.environ.get('IDF_PATH'))
     args = p.parse_args()
     if args.output:
         run(args.output, args.idf_dir)

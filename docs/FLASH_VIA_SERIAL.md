@@ -4,18 +4,18 @@
 
 ### 1. 环境准备
 
-- 已安装 **ESP-IDF v5.5+**，并执行过 `install.sh esp32s3`。
+- 已安装 **ESP-IDF v5.5.7**，并执行过 `install.sh esp32s3`。
 - 在终端中激活环境后再进行编译：
 
 ```bash
-# 激活 ESP-IDF（路径按你本机安装位置调整，例如 v5.5、v5.5.2 等）
-source ~/esp/v5.5.2/esp-idf/export.sh
+# 激活 ESP-IDF（按实际安装位置调整路径）
+source ~/esp/v5.5.7/esp-idf/export.sh
 ```
 
 若提示 **Python virtual environment not found**，需先在本机完成一次安装：
 
 ```bash
-cd ~/esp/v5.5.2/esp-idf
+cd ~/esp/v5.5.7/esp-idf
 ./install.sh esp32s3
 ```
 
