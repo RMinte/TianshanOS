@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from host_paths import CJSON
 import re
 import subprocess
 import tempfile
@@ -168,7 +169,7 @@ typedef esp_err_t (*esp_netif_callback_fn)(void *);
     service_names = ['find_service_by_name','start_service_internal','stop_service_internal','set_service_state','check_dependencies','notify_state_change','ts_service_find','ts_service_start','ts_service_stop','ts_service_restart']
     declarations = '\n'.join(function(registry,n).split('\n{')[0]+';' for n in service_names if n.startswith(('find_','start_','stop_','set_','check_','notify_')))
     (output / 'service_core.inc').write_text(declarations+'\n'+'\n'.join(sorted((function(registry,n) for n in service_names),key=registry.index)))
-    command = ['cc', '-I' + str(idf / 'components/json/cJSON'), str(idf / 'components/json/cJSON/cJSON.c'), '-std=c11', '-pthread', '-g', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter',
+    command = ['cc', '-I' + str(CJSON), str(CJSON / 'cJSON.c'), '-std=c11', '-pthread', '-g', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter',
                '-fsanitize=address,undefined', '-I' + str(stubs), '-I' + str(output),
                '-I' + str(idf / 'components/lwip/include/apps'), '-I' + str(ROOT / 'components/ts_net/include'),
                '-I' + str(ROOT / 'components/ts_net/private_include'), '-I' + str(ROOT / 'components/ts_core/ts_service/include'), str(ROOT / 'tests/runtime/dhcp_bindings/test_bindings.c'),

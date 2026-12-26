@@ -1,7 +1,7 @@
 """Actual SD OTA/abort lifecycle, synthetic local image and non-flashing SDK boundaries."""
 from pathlib import Path
 import argparse
-from test_console_lifecycle import RTOS, IDF, body, run_native
+from test_console_lifecycle import CJSON, RTOS, IDF, body, run_native
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source-root',type=Path,default=Path('.'))
@@ -169,4 +169,4 @@ headers={'ts_ota_events.h':Path('components/ts_core/ts_event/include/ts_ota_even
  'esp_app_desc.h':(IDF/'components/esp_app_format/include/esp_app_desc.h').read_text(),
  'esp_assert.h':'#pragma once\n#define ESP_STATIC_ASSERT _Static_assert\n',
  'esp_attr.h':'#pragma once\n#define FORCE_INLINE_ATTR static inline\n'}
-run_native(code,[IDF/'components/json/cJSON/cJSON.c'],headers)
+run_native(code,[CJSON / 'cJSON.c'],headers)

@@ -6,6 +6,10 @@ Standalone Python suites get a private directory retained for diagnosis.
 import os
 from pathlib import Path
 import tempfile
+import sys
+
+# Both IDF Component Manager and the CI dependency artifact populate this path.
+CJSON = Path(__file__).resolve().parents[2] / 'managed_components/espressif__cjson/cJSON'
 
 
 def build_dir(suite):
@@ -17,7 +21,6 @@ def build_dir(suite):
 
 def sdk_library_dir(idf):
     """Build the actual SDK crypto libraries once in this run's private root."""
-    import sys
     import shutil
     import subprocess
     native = build_dir("sdk-mbedtls")
@@ -37,4 +40,4 @@ def sdk_library_dir(idf):
 
 
 if __name__ == "__main__":
-    print(sdk_library_dir(Path(os.environ["IDF_PATH"])))
+    print(CJSON if sys.argv[1:] == ["--cjson"] else sdk_library_dir(Path(os.environ["IDF_PATH"])))

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 src="$IDF_PATH/components/mbedtls/mbedtls"
-json="$IDF_PATH/components/json/cJSON"
+json=$(python3 tests/runtime/host_paths.py --cjson)
 if [ -z "${MBEDTLS_DIR:-}" ]; then
     MBEDTLS_DIR=$(TS_TEST_BUILD_ROOT="$tmp" python3 tests/runtime/host_paths.py)
 fi

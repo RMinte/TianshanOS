@@ -29,8 +29,8 @@ class PolicyTests(unittest.TestCase):
         for fixture in (ROOT/'tests/runtime').glob('*.py'):
             referenced.update(re.findall(r'components/([A-Za-z0-9_-]+)/',fixture.read_text()))
         sdk={name for name in referenced if not name.startswith(('ts_','ch405','espressif__'))}
-        self.assertIn('ln -s "$GITHUB_WORKSPACE/managed_components/espressif__cjson/cJSON" "$IDF_PATH/components/json/cJSON"', runtime)
-        sdk.remove('json')  # Supplied by the build artifact.
+        self.assertNotIn('$IDF_PATH/components/json', runtime)
+        self.assertNotIn('json', sdk)
         self.assertTrue(sdk <= {path.split('/')[1] for path in sparse},'Missing SDK runtime sources: '+str(sorted(sdk-{path.split('/')[1] for path in sparse})))
         self.assertIn('name: runtime-dependencies-${{ github.sha }}',runtime)
         self.assertIn('path: managed_components\n',runtime)

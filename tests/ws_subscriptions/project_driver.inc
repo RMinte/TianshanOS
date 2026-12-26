@@ -21,7 +21,8 @@ int libssh2_init(int f){(void)f;return 0;}
 void libssh2_exit(void){}
 LIBSSH2_SESSION *libssh2_session_init_ex(LIBSSH2_ALLOC_FUNC((*a)),LIBSSH2_FREE_FUNC((*f)),LIBSSH2_REALLOC_FUNC((*r)),void*x){(void)a;(void)f;(void)r;(void)x;driver_sessions++;return calloc(1,sizeof(LIBSSH2_SESSION));}
 int libssh2_channel_free(LIBSSH2_CHANNEL*c){if(driver_close_again && !c->owner->local_closed)return LIBSSH2_ERROR_EAGAIN;assert(c==driver_channel);driver_channel=NULL;driver_channels--;free(c);return 0;}
-int libssh2_session_abort(LIBSSH2_SESSION*s){s->local_closed=true;if(driver_channel){int r=libssh2_channel_free(driver_channel);if(r)return r;}driver_sessions--;free(s);return 0;}
+int libssh2_session_free(LIBSSH2_SESSION*s){if(driver_channel){int r=libssh2_channel_free(driver_channel);if(r)return r;}driver_sessions--;free(s);return 0;}
+int libssh2_session_abort(LIBSSH2_SESSION*s){s->local_closed=true;return libssh2_session_free(s);}
 void libssh2_session_set_blocking(LIBSSH2_SESSION*s,int b){(void)s;assert(!b);}
 int libssh2_session_method_pref(LIBSSH2_SESSION*s,int method,const char*prefs){(void)s;(void)prefs;assert(method==LIBSSH2_METHOD_HOSTKEY);return 0;}
 void *libssh2_session_callback_set(LIBSSH2_SESSION*s,int c,void*f){(void)s;(void)c;(void)f;return NULL;}

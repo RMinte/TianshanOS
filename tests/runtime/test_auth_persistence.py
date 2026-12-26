@@ -3,7 +3,7 @@
 from pathlib import Path
 import argparse,os,re,subprocess,tempfile
 from zipfile import ZipFile
-from host_paths import sdk_library_dir
+from host_paths import CJSON, sdk_library_dir
 
 ROOT=Path(__file__).resolve().parents[2]
 IDF=Path(os.environ.get("IDF_PATH","/Users/massif/esp/v5.5.2/esp-idf"))
@@ -776,9 +776,9 @@ with tempfile.TemporaryDirectory(prefix="ts-auth-persistence-") as tmp:
     c=Path(tmp)/"test.c";exe=Path(tmp)/"test";c.write_text(code)
     mbed=IDF/"components/mbedtls/mbedtls"
     native=sdk_library_dir(IDF)
-    includes=[ROOT/"tests/runtime/storage_stubs",ROOT/"components/ts_security/include",ROOT/"components/ts_api/include",ROOT/"components/ts_auth_layout/include",mbed/"include",mbed/"tf-psa-crypto/include",mbed/"tf-psa-crypto/drivers/builtin/include",IDF/"components/json/cJSON"]
+    includes=[ROOT/"tests/runtime/storage_stubs",ROOT/"components/ts_security/include",ROOT/"components/ts_api/include",ROOT/"components/ts_auth_layout/include",mbed/"include",mbed/"tf-psa-crypto/include",mbed/"tf-psa-crypto/drivers/builtin/include",CJSON]
     subprocess.run(["cc","-std=gnu11","-O2","-g","-Wno-deprecated-declarations","-fsanitize="+os.environ.get("AUTH_TEST_SANITIZER","address,undefined"),"-fno-sanitize-recover=all",
         *["-I"+str(p) for p in includes],str(c),
         str(native/"library/libmbedcrypto.a"),
-        str(IDF/"components/json/cJSON/cJSON.c"),"-pthread","-o",str(exe)],check=True,cwd=ROOT)
+        str(CJSON / 'cJSON.c'),"-pthread","-o",str(exe)],check=True,cwd=ROOT)
     subprocess.run([str(exe)],check=True,cwd=ROOT,timeout=120)

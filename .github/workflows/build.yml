@@ -105,10 +105,6 @@ jobs:
         with:
           name: runtime-dependencies-${{ github.sha }}
           path: managed_components
-      - name: Expose locked cJSON to the host fixtures in the temporary SDK tree
-        run: |
-          mkdir -p "$IDF_PATH/components/json"
-          ln -s "$GITHUB_WORKSPACE/managed_components/espressif__cjson/cJSON" "$IDF_PATH/components/json/cJSON"
       - run: bash tests/runtime/run_all.sh
       - run: bash tests/ws_subscriptions/run_operation_adapter.sh
       - name: Current WebSocket and lifecycle regressions
@@ -119,12 +115,12 @@ jobs:
       - run: bash tests/fan_monitor/run_host.sh
       - name: Fan output and decay regressions
         run: |
-          python3 tests/fan_review/run_host.py --check --cjson-dir "$IDF_PATH/components/json/cJSON" --output "$RUNNER_TEMP/fan-review.jsonl"
+          python3 tests/fan_review/run_host.py --check --output "$RUNNER_TEMP/fan-review.jsonl"
           node tests/fan_review/test_ui.cjs "$RUNNER_TEMP/fan-review.jsonl"
           python3 tests/fan_decay/run_host.py --csv "$RUNNER_TEMP/fan-decay.csv"
           node tests/fan_decay/test_ui.cjs
-          python3 tests/fan_tti/run_host.py --cjson-dir "$IDF_PATH/components/json/cJSON" --period-ms 1000
-          python3 tests/fan_tti/run_host.py --cjson-dir "$IDF_PATH/components/json/cJSON" --period-ms 60000
+          python3 tests/fan_tti/run_host.py --period-ms 1000
+          python3 tests/fan_tti/run_host.py --period-ms 60000
           node tests/fan_tti/test_webui_v32.cjs
       - name: Certificate and current service-stop regressions
         run: |

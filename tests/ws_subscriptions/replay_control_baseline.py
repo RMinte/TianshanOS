@@ -14,6 +14,7 @@ with tempfile.TemporaryDirectory(prefix='ts-control-baseline-') as tmp:
   dest=base/'components/ts_security/include'/path.name
   if not dest.exists():dest.symlink_to(path)
  for src,dst in [('baseline-adapter.c','test_operation_adapter.c'),('baseline-control.c','test_control.c')]:shutil.copyfile(proof/src,base/'tests/ws_subscriptions'/dst)
+ (base/'tests/runtime').symlink_to(root/'tests/runtime',target_is_directory=True)
  shutil.copyfile(root/'tests/ws_subscriptions/run_control.sh',base/'tests/ws_subscriptions/run_control.sh')
  for case in ['v1','v2']:
   r=subprocess.run(['bash','tests/ws_subscriptions/run_control.sh',case],cwd=base,capture_output=True,text=True)

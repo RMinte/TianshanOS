@@ -1,7 +1,7 @@
 """Real SD preparation and backup logic, on temporary host files only."""
 from pathlib import Path
 import hashlib
-from host_paths import sdk_library_dir
+from host_paths import CJSON, sdk_library_dir
 from test_console_lifecycle import IDF, run_native
 
 root = Path(__file__).resolve().parents[2]
@@ -213,4 +213,4 @@ int main(void){ assert(psa_crypto_init() == PSA_SUCCESS);
 '''
 code = code.replace('@app@',hashlib.sha256(b'APP').hexdigest()).replace('@web@',hashlib.sha256(b'WWW').hexdigest())
 assert '/sdcard/' not in code
-run_native(code,[IDF/'components/json/cJSON/cJSON.c',sdk_library_dir(IDF)/'library/libmbedcrypto.a'],extra_include_dirs=[mbed/'tf-psa-crypto/include',mbed/'tf-psa-crypto/drivers/builtin/include'])
+run_native(code,[CJSON / 'cJSON.c',sdk_library_dir(IDF)/'library/libmbedcrypto.a'],extra_include_dirs=[mbed/'tf-psa-crypto/include',mbed/'tf-psa-crypto/drivers/builtin/include'])

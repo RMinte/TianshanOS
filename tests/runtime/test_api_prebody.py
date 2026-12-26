@@ -6,6 +6,7 @@ header/session/SDK I/O and business effects are synthetic. Full real registry,
 body-token handlers and browser flows are separate regression suites.
 """
 from pathlib import Path
+from host_paths import CJSON
 from zipfile import ZipFile
 import argparse,os,re,subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2];os.chdir(ROOT)
@@ -20,7 +21,7 @@ def function(text,name):
  m=re.search(r'^(?:static )?[^\n;]+\b'+name+r'\([^;]+?\)\s*\{',text,re.M);assert m,name
  return text[m.start():text.index('\n}',m.start())+2]+'\n'
 fixture=ROOT/'tests/runtime/test_sensitive_auth.py';text=fixture.read_text();ns={'__name__':'prebody_fixture','__file__':str(fixture)}
-exec(compile(text[:text.index('\nidf = Path(')],str(fixture),'exec'),ns)
+exec(compile(text[:text.index('\ncjson = CJSON')],str(fixture),'exec'),ns)
 code=ns['code'];code=code[:code.index('int main(void) {')]
 # The real auth owner is separately tested; inject role change at receive here.
 code=code.replace('static bool session_live = true;', 'static bool session_live = true;static bool downgrade_after_read,root_downgraded;')
@@ -196,6 +197,6 @@ int main(void){
 }
 '''
 with tempfile.TemporaryDirectory(prefix='ts-prebody-') as tmp:
- t=Path(tmp);(t/'test.c').write_text(code);idf=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))
- subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(idf/'components/json/cJSON'),'-I'+str(ROOT/'components/ts_security/include'),*['-I'+str(p) for p in ns['url_native_includes']],str(t/'test.c'),str(idf/'components/json/cJSON/cJSON.c'),*map(str,ns['url_native_sources']),'-o',str(t/'test')],check=True)
+ t=Path(tmp);(t/'test.c').write_text(code)
+ subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(CJSON),'-I'+str(ROOT/'components/ts_security/include'),*['-I'+str(p) for p in ns['url_native_includes']],str(t/'test.c'),str(CJSON / 'cJSON.c'),*map(str,ns['url_native_sources']),'-o',str(t/'test')],check=True)
  subprocess.run([str(t/'test')],check=True,timeout=30)

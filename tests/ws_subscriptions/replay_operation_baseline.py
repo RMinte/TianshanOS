@@ -3,9 +3,6 @@ from pathlib import Path
 import hashlib, json, os, shutil, subprocess, tarfile, tempfile
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-sdk = os.environ.get('IDF_PATH')
-if not sdk:
-    raise SystemExit('NOT RUN: set IDF_PATH to the project SDK')
 for name,want in json.loads(Path('docs/repair/ws-operation/public-headers.json').read_text()).items():
     assert hashlib.sha256(Path(name).read_bytes()).hexdigest()==want,name
 with tempfile.TemporaryDirectory(prefix='ts-operation-baseline-') as tmp:
@@ -30,7 +27,7 @@ with tempfile.TemporaryDirectory(prefix='ts-operation-baseline-') as tmp:
     # Public business headers are unchanged from HEAD; compile against their real declarations.
     includes = [base/'tests/ws_subscriptions/stubs', base/'components/ts_webui/include', base/'components/ts_webui/src']
     includes += [root/'components'/p/'include' for p in ('ts_security','ts_automation','ts_drivers','ts_console','ts_net')]
-    cjson = Path(sdk)/'components/json/cJSON'
+    cjson = root/'managed_components/espressif__cjson/cJSON'
     cmd = [os.environ.get('CC','cc'), '-std=gnu11','-g','-Wno-deprecated-declarations','-Wno-macro-redefined','-fsanitize=address,undefined']
     cmd += ['-I'+str(p) for p in includes+[cjson]]
     cmd += [str(fixture), str(cjson/'cJSON.c'), '-o', str(base/'baseline')]

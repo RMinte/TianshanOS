@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 : "${IDF_PATH:?NOT RUN: set IDF_PATH to the project SDK}"
 build=$(mktemp -d /tmp/ts-ws-adapter.XXXXXX)
 trap 'rm -rf "$build"' EXIT
-cjson="$IDF_PATH/components/json/cJSON"
+cjson=$(python3 tests/runtime/host_paths.py --cjson)
 extra=()
 if [[ "${PROJECT_BASELINE:-0}" == 1 ]]; then extra+=(-DPROJECT_BASELINE); fi
 python3 - "$build" <<'PYCLI'

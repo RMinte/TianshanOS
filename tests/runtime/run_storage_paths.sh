@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tests/runtime/host_env.sh
-: "${IDF_PATH:=/Users/massif/esp/v5.5.2/esp-idf}"
+cjson=$(python3 tests/runtime/host_paths.py --cjson)
 : "${STORAGE_PATH_TEST_BUILD:=$TS_TEST_BUILD_ROOT/storage-paths}"
 mkdir -p "$STORAGE_PATH_TEST_BUILD"
 python3 - "$STORAGE_PATH_TEST_BUILD/storage_upload.inc" <<'PYTHON'
@@ -23,7 +23,7 @@ PYTHON
 cc -std=c11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wno-deprecated-declarations \
   -Itests/runtime/storage_stubs -Itests/runtime/rule_pack/stubs \
   -Icomponents/ts_storage/include -Icomponents/ts_core/ts_config/include -Icomponents/ts_security/include \
-  -I"$STORAGE_PATH_TEST_BUILD" -Icomponents/ts_api/include -I"$IDF_PATH/components/json/cJSON" \
-  tests/runtime/test_storage_paths.c "$IDF_PATH/components/json/cJSON/cJSON.c" \
+  -I"$STORAGE_PATH_TEST_BUILD" -Icomponents/ts_api/include -I"$cjson" \
+  tests/runtime/test_storage_paths.c "$cjson/cJSON.c" \
   -lpthread -o "$STORAGE_PATH_TEST_BUILD/paths"
 "$STORAGE_PATH_TEST_BUILD/paths"
