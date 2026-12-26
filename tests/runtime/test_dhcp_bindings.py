@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+from host_paths import CJSON
 import re
 import subprocess
 import tempfile
@@ -95,6 +96,7 @@ typedef int esp_err_t;
 #define ESP_ERR_INVALID_SIZE 0x104
 #define ESP_ERR_INVALID_STATE 0x103
 #define ESP_ERR_NOT_FOUND 0x105
+#define ESP_ERR_TIMEOUT 0x107
 #define ESP_ERR_NO_MEM 0x101
 #define ESP_ERR_NOT_SUPPORTED 0x106
 #define ESP_ERR_NOT_FINISHED 0x10c
@@ -121,9 +123,9 @@ typedef esp_err_t (*esp_netif_callback_fn)(void *);
                  'ts_dhcps_replace_bindings', 'ts_dhcps_dynamic_candidate', 'ts_dhcps_is_release',
                  'dhcps_get_option_msg_type', 'parse_options', 'parse_msg', 'kill_oldest_dhcps_pool', 'dhcps_tmr']
     (output / 'sdk_core.inc').write_text('\n\n'.join(function(sdk, n) for n in sdk_names))
-    offer = function(sdk, 'dhcps_option_ip') + '\n' + function(sdk, 'add_offer_options')
-    (output / 'sdk_offer.inc').write_text(offer)
-    (output / 'sdk_offer_no_dns.inc').write_text(offer.replace('dhcps_option_ip', 'dhcps_option_ip_no_dns').replace('add_offer_options', 'add_offer_options_no_dns'))
+    (output / 'sdk_offer.inc').write_text(function(sdk, 'dhcps_option_ip') + '\n' + function(sdk, 'add_offer_options'))
+    (output / 'sdk_nak.inc').write_text('\n'.join(function(sdk, n) for n in
+        ['create_msg', 'add_msg_type', 'add_end', 'send_nak']))
     bridge_names = ['esp_netif_api_cb', 'esp_netif_lwip_ipc_call_msg', 'esp_netif_lwip_ipc_call',
                     'ts_netif_dhcps_replace_bindings_api', 'ts_netif_dhcps_replace_bindings']
     (output / 'bridge_core.inc').write_text('\n\n'.join(function(netif, n) for n in bridge_names))
@@ -165,7 +167,7 @@ typedef esp_err_t (*esp_netif_callback_fn)(void *);
     service_names = ['find_service_by_name','start_service_internal','stop_service_internal','set_service_state','check_dependencies','notify_state_change','ts_service_find','ts_service_start','ts_service_stop','ts_service_restart']
     declarations = '\n'.join(function(registry,n).split('\n{')[0]+';' for n in service_names if n.startswith(('find_','start_','stop_','set_','check_','notify_')))
     (output / 'service_core.inc').write_text(declarations+'\n'+'\n'.join(sorted((function(registry,n) for n in service_names),key=registry.index)))
-    command = ['cc', '-I' + str(idf / 'components/json/cJSON'), str(idf / 'components/json/cJSON/cJSON.c'), '-std=c11', '-pthread', '-g', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter',
+    command = ['cc', '-I' + str(CJSON), str(CJSON / 'cJSON.c'), '-std=c11', '-pthread', '-g', '-Wall', '-Wextra', '-Wno-unused-function', '-Wno-unused-parameter',
                '-fsanitize=address,undefined', '-I' + str(stubs), '-I' + str(output),
                '-I' + str(idf / 'components/lwip/include/apps'), '-I' + str(ROOT / 'components/ts_net/include'),
                '-I' + str(ROOT / 'components/ts_net/private_include'), '-I' + str(ROOT / 'components/ts_core/ts_service/include'), str(ROOT / 'tests/runtime/dhcp_bindings/test_bindings.c'),

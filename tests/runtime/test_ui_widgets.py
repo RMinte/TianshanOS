@@ -1,6 +1,6 @@
 """Check actual widget reads against simulated NVS outcomes."""
 from pathlib import Path
-import os
+from host_paths import CJSON
 import re
 import subprocess
 import tempfile
@@ -64,8 +64,7 @@ int main(void){
  puts("PASS widget reads distinguish absent, I/O, allocation, malformed and saved data");
 }
 '''
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
-cjson = idf / 'components/json/cJSON'
+cjson = CJSON
 with tempfile.TemporaryDirectory(prefix='ts-widget-read-') as directory:
     build = Path(directory)
     (build / 'test.c').write_text(code)

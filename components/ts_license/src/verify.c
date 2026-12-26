@@ -1,7 +1,6 @@
 #include "internal.h"
 #include "ts_license_keys.h"
 #include "ts_api_params.h"
-#include "mbedtls/ecdsa.h"
 
 static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -26,23 +25,16 @@ static int decode(const char *p, uint8_t *out, size_t cap)
 
 static bool verify_p1363(const uint8_t *point, const uint8_t *hash, const uint8_t *sig)
 {
-    mbedtls_ecp_group g;
-    mbedtls_ecp_point q;
-    mbedtls_mpi r, s;
-    mbedtls_ecp_group_init(&g);
-    mbedtls_ecp_point_init(&q);
-    mbedtls_mpi_init(&r);
-    mbedtls_mpi_init(&s);
-    bool ok = !mbedtls_ecp_group_load(&g, MBEDTLS_ECP_DP_SECP256R1) &&
-        !mbedtls_ecp_point_read_binary(&g, &q, point, 65) &&
-        !mbedtls_mpi_read_binary(&r, sig, 32) && !mbedtls_mpi_read_binary(&s, sig + 32, 32) &&
-        mbedtls_mpi_cmp_int(&r, 1) >= 0 && mbedtls_mpi_cmp_mpi(&r, &g.N) < 0 &&
-        mbedtls_mpi_cmp_int(&s, 1) >= 0 && mbedtls_mpi_cmp_mpi(&s, &g.N) < 0 &&
-        !mbedtls_ecdsa_verify(&g, hash, 32, &q, &r, &s);
-    mbedtls_mpi_free(&s);
-    mbedtls_mpi_free(&r);
-    mbedtls_ecp_point_free(&q);
-    mbedtls_ecp_group_free(&g);
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&attr, 256);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_VERIFY_HASH);
+    psa_set_key_algorithm(&attr, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
+    psa_key_id_t key;
+    if (psa_import_key(&attr, point, 65, &key) != PSA_SUCCESS) return false;
+    /* PSA accepts the same fixed-width P1363 r || s signature. */
+    bool ok = psa_verify_hash(key, PSA_ALG_ECDSA(PSA_ALG_SHA_256), hash, 32, sig, 64) == PSA_SUCCESS;
+    psa_destroy_key(key);
     return ok;
 }
 
@@ -62,13 +54,12 @@ static const char *open_envelope(cJSON *env, verified_t *v)
     if (decode(sig, raw, sizeof(raw)) != 64) return FORMAT;
     char prefix[64];
     int n = snprintf(prefix, sizeof(prefix), "tslic.v1\nES256\n%s\n", id);
-    mbedtls_sha256_context sha;
-    mbedtls_sha256_init(&sha);
-    bool ok = !mbedtls_sha256_starts(&sha, 0) &&
-        !mbedtls_sha256_update(&sha, (uint8_t *)prefix, n) &&
-        !mbedtls_sha256_update(&sha, (uint8_t *)body, strlen(body)) &&
-        !mbedtls_sha256_finish(&sha, v->hash);
-    mbedtls_sha256_free(&sha);
+    psa_hash_operation_t sha = PSA_HASH_OPERATION_INIT;
+    bool ok = !psa_hash_setup(&sha, PSA_ALG_SHA_256) &&
+        !psa_hash_update(&sha, (uint8_t *)prefix, n) &&
+        !psa_hash_update(&sha, (uint8_t *)body, strlen(body)) &&
+        !psa_hash_finish(&sha, v->hash, sizeof(v->hash), &(size_t){0});
+    psa_hash_abort(&sha);
     if (!ok || !verify_p1363(license_keys[i].point, v->hash, raw)) return SIGNATURE;
 
     /* Decode in place only after authenticating the exact Base64url text. */

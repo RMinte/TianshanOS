@@ -7,7 +7,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
-#include "mbedtls/sha256.h"
+#include "psa/crypto.h"
 
 #define FIELD(o,k) cJSON_GetObjectItemCaseSensitive(o,k)
 #define TEXT(o,k) cJSON_GetStringValue(FIELD(o,k))

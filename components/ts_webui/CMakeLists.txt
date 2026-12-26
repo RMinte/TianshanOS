@@ -20,7 +20,7 @@ idf_component_register(
         ts_automation
         esp_http_server
     PRIV_REQUIRES
-        json
+        espressif__cjson
         mbedtls
         esp-tls
         ts_license

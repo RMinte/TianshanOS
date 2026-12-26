@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Production filter codecs and LED execution; unified object API persistence is checked by run_config_storage.sh."""
 from pathlib import Path
+from host_paths import CJSON
 import os
 import re
 import subprocess
@@ -228,12 +229,12 @@ with tempfile.TemporaryDirectory(prefix='tianshan-input-repair-') as tmp:
     source.write_text(code)
     includes = ['tests/runtime/stubs','tests/certificate/stubs','components/ts_api/include',
                 'components/ts_automation/include','components/ts_security/include',
-                'components/ts_led/include','components/ts_storage/include','components/ts_automation/src',str(idf/'components/json/cJSON')]
+                'components/ts_led/include','components/ts_storage/include','components/ts_automation/src',str(CJSON)]
     env = {**os.environ,'DEVELOPER_DIR':'/Library/Developer/CommandLineTools','RESOURCE_DIR':str(directory)}
     subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all',
                     *['-I'+p for p in includes],str(source),
                     'components/ts_automation/src/ts_action_codec.c','components/ts_automation/src/ts_action_filter.c',
-                    'components/ts_automation/src/ts_rule_codec.c',str(idf/'components/json/cJSON/cJSON.c'),
+                    'components/ts_automation/src/ts_rule_codec.c',str(CJSON / 'cJSON.c'),
                     str(idf/'components/console/split_argv.c'),
                     '-lpthread','-lm','-o',str(binary)],check=True,env=env)
     subprocess.run([str(binary)],check=True,env=env)

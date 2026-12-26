@@ -1,6 +1,6 @@
 """Actual shared HTTP owner and URL/DNS snapshot; SDK events and clock substituted."""
 from pathlib import Path
-from test_console_lifecycle import IDF, run_native, body
+from test_console_lifecycle import CJSON, IDF, run_native, body
 
 root=Path(__file__).resolve().parents[2]
 code=r'''
@@ -180,4 +180,4 @@ headers.update({'esp_http_client.h':Path('tests/runtime/http_fetch_stubs/esp_htt
  'esp_timer.h':'#pragma once\nint64_t esp_timer_get_time(void);\n',
  'freertos/FreeRTOS.h':'#pragma once\n','freertos/task.h':'#pragma once\nvoid vTaskDelay(unsigned);\n',
  'http_parser.h':(IDF/'components/http_parser/http_parser.h').read_text()})
-run_native(code,[IDF/'components/http_parser/http_parser.c',IDF/'components/json/cJSON/cJSON.c',root/'components/ts_http_fetch/src/ts_http_url.c'],headers)
+run_native(code,[IDF/'components/http_parser/http_parser.c',CJSON / 'cJSON.c',root/'components/ts_http_fetch/src/ts_http_url.c'],headers)

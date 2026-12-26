@@ -24,6 +24,6 @@ idf_component_register(
     PRIV_REQUIRES
         spiffs
         ts_event
-        json
+        espressif__cjson
         esp_timer
 )

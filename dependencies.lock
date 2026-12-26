@@ -1,4 +1,14 @@
 dependencies:
+  espressif/cjson:
+    component_hash: e788323270d90738662d66fffa910bfe1fba019bba087f01557e70c40485b469
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.7.19~2
   espressif/esp_jpeg:
     component_hash: defb83669293cbf86d0fa86b475ba5517aceed04ed70db435388c151ab37b5d7
     dependencies:
@@ -53,27 +63,53 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.9.1
-  espressif/zlib:
-    component_hash: d901723af51f13fc8e5824f39f32239c847956e8fd951a05266588dc5cfbb9ae
+  espressif/w5500:
+    component_hash: f76a95ce7a6029cf93aa39d47067588b24263852031f11c71e5d192ad915ec07
+    dependencies:
+    - name: espressif/wiznet_common
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^1.1.0
+    - name: idf
+      require: private
+      version: '>=6.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 2.0.1
+  espressif/wiznet_common:
+    component_hash: c32814cb872f0dca09f0c97ab231f9264a65bacc13fab6baf65f71959269a73d
     dependencies:
     - name: idf
       require: private
-      version: '>=4.4'
+      version: '>=5.3'
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 1.3.1
+    version: 1.1.0
+  espressif/zlib:
+    component_hash: 93685dbbacd6fd620b2b7bcbfac628c4f1289e64f7a68fc7604e43dec517595e
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.1'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.4.0
   idf:
     source:
       type: idf
-    version: 5.5.7
+    version: 6.1.1
 direct_dependencies:
+- espressif/cjson
 - espressif/esp_jpeg
 - espressif/esp_websocket_client
 - espressif/led_strip
 - espressif/libpng
 - espressif/mdns
+- espressif/w5500
 - idf
-manifest_hash: 2b5faebd99568d9f653d1cc4dc25d09b84f7d921a8c33bb4b494a9077094cc2d
+manifest_hash: c6c957f38573ead927f3424b6213e3d101ea4051252bba54b5c2d06aa25c6b80
 target: esp32s3
-version: 2.0.0
+version: 3.0.0

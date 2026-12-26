@@ -43,7 +43,7 @@ idf_component_register(
     SRCS ${TS_API_SRCS}
     INCLUDE_DIRS "include"
     EMBED_FILES ${TS_API_EMBED_FILES}
-    REQUIRES ts_core ts_drivers ts_led ts_net json ts_storage ts_security ts_ota ts_automation ts_webui
+    REQUIRES ts_core ts_drivers ts_led ts_net espressif__cjson ts_storage ts_security ts_ota ts_automation ts_webui
     PRIV_REQUIRES
         ts_license ts_http_fetch ts_dns tcp_transport mbedtls ts_hal esp_timer esp_app_format spi_flash bootloader_support esp_wifi app_update esp_https_ota esp_http_client espressif__esp_websocket_client
 )

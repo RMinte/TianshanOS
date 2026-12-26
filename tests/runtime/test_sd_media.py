@@ -27,7 +27,7 @@ code = r'''
 #include "diskio.h"
 PARTITION VolToPart[FF_VOLUMES]={{0,0}};
 DWORD get_fattime(void){return 0x5c990000;}
-void* ff_memalloc(unsigned n){return malloc(n);}
+void* ff_memalloc(UINT n){return malloc(n);}
 void ff_memfree(void* a){free(a);}
 int ff_mutex_create(int i){return 1;}
 void ff_mutex_delete(int i){}

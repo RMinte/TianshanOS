@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Production external policy and config handlers; synthetic store/session only."""
 from pathlib import Path
-import argparse,os,re,subprocess,tempfile
+from host_paths import CJSON
+import argparse,re,subprocess,tempfile
 
 ROOT=Path(__file__).resolve().parents[2]
-IDF=Path(os.environ.get("IDF_PATH","/Users/massif/esp/v5.5.2/esp-idf"))
 parser=argparse.ArgumentParser()
 parser.add_argument("--source-ref")
 parser.add_argument("--core-source",type=Path)
@@ -263,10 +263,10 @@ int main(void){
 '''
 includes=[ROOT/"tests/runtime/rule_pack/stubs"]
 includes += [ROOT/("components/"+p+"/include") for p in ["ts_api","ts_security","ts_core/ts_config"]]
-includes += [IDF/"components/json/cJSON"]
+includes += [CJSON]
 with tempfile.TemporaryDirectory(prefix="ts-config-privacy-") as tmp:
     c=Path(tmp)/"test.c";exe=Path(tmp)/"test";c.write_text(code)
     subprocess.run(["cc","-std=gnu11","-g","-fsanitize=address,undefined","-fno-sanitize-recover=all",
         "-Wno-deprecated-declarations",*["-I"+str(p) for p in includes],str(c),
-        str(IDF/"components/json/cJSON/cJSON.c"),"-lm","-o",str(exe)],check=True,cwd=ROOT)
+        str(CJSON / 'cJSON.c'),"-lm","-o",str(exe)],check=True,cwd=ROOT)
     subprocess.run([str(exe)],check=True,cwd=ROOT)

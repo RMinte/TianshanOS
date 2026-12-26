@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse
 import os
-from test_console_lifecycle import body, run_native, IDF
+from test_console_lifecycle import CJSON, body, run_native, IDF
 
 os.chdir(Path(__file__).resolve().parents[2])
 parser = argparse.ArgumentParser(description=__doc__)
@@ -189,4 +189,4 @@ probe += '\nint main(void) {\n'
 for index, case in enumerate(cases):
     probe += 'char *args' + str(index) + '[]={"test","' + case + '"};probe(2,args' + str(index) + ');\n'
 probe += 'return 0;}\n'
-run_native(probe, extra_sources=[IDF / 'components/json/cJSON/cJSON.c'])
+run_native(probe, extra_sources=[CJSON / 'cJSON.c'])

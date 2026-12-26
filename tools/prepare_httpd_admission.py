@@ -2,7 +2,7 @@
 """Build-local HTTPD admission and HTTPS resource ownership.
 
 The SDK installation is read-only. Refuse source drift rather than silently
-building firmware without the admission policy. Tested with ESP-IDF v5.5.7.
+building firmware without the admission policy. Tested with ESP-IDF v6.1.1.
 """
 import argparse
 from pathlib import Path
@@ -144,7 +144,6 @@ esp_err_t ts_httpd_get_single_header(httpd_req_t *r, const char *field,
     # logging is enabled. Keep protocol bytes in their owner, never in logs.
     txrx = (src / 'httpd_txrx.c').read_text()
     ws = (src / 'httpd_ws.c').read_text()
-    ws = replace_once(ws, '            frame->len = (((uint64_t)length_bytes[0] << 56U) |\n                    ((uint64_t)length_bytes[1] << 48U) |\n                    ((uint64_t)length_bytes[2] << 40U) |\n                    ((uint64_t)length_bytes[3] << 32U) |\n                    ((uint64_t)length_bytes[4] << 24U) |\n                    ((uint64_t)length_bytes[5] << 16U) |\n                    ((uint64_t)length_bytes[6] <<  8U) |\n                    ((uint64_t)length_bytes[7]));', '            uint64_t wide_len = (((uint64_t)length_bytes[0] << 56U) |\n                    ((uint64_t)length_bytes[1] << 48U) |\n                    ((uint64_t)length_bytes[2] << 40U) |\n                    ((uint64_t)length_bytes[3] << 32U) |\n                    ((uint64_t)length_bytes[4] << 24U) |\n                    ((uint64_t)length_bytes[5] << 16U) |\n                    ((uint64_t)length_bytes[6] <<  8U) |\n                    ((uint64_t)length_bytes[7]));\n            if (wide_len > SIZE_MAX || wide_len > INT64_MAX) {\n                ESP_LOGW(TAG, "WS wire length is not representable");\n                return ESP_ERR_INVALID_SIZE;\n            }\n            frame->len = (size_t)wide_len;')
     txrx = replace_once(txrx, 'static const char *TAG = "httpd_txrx";',
         '/* TS_RX_BUDGET_BEGIN: task-local, monotonic and independent per listener. */\nstatic _Thread_local uint32_t s_receive_started, s_receive_budget;\nstatic _Thread_local bool s_receive_active, s_receive_body_started;\nstatic bool ts_httpd_receive_expired(void)\n{\n    return s_receive_active && (uint32_t)(esp_log_timestamp()-s_receive_started)>=s_receive_budget;\n}\nvoid ts_httpd_receive_begin(void)\n{\n    s_receive_started=esp_log_timestamp();s_receive_budget=15000;\n    s_receive_active=true;s_receive_body_started=false;\n}\nvoid ts_httpd_receive_end(void)\n{\n    s_receive_active=false;s_receive_body_started=false;s_receive_budget=0;\n}\nvoid ts_httpd_set_body_receive_budget(uint32_t milliseconds)\n{\n    if (!s_receive_active || s_receive_body_started) return;\n    if (!milliseconds) milliseconds=30000;\n    if (milliseconds>300000) milliseconds=300000;\n    s_receive_started=esp_log_timestamp();s_receive_budget=milliseconds;\n    s_receive_body_started=true;\n}\n/* TS_RX_BUDGET_END */\n\nstatic const char *TAG = "httpd_txrx";')
     txrx = replace_once(txrx,
@@ -161,6 +160,8 @@ esp_err_t ts_httpd_get_single_header(httpd_req_t *r, const char *field,
     parse = replace_once(parse, 'ESP_LOG_BUFFER_HEX_LEVEL(TAG, dummy, recv_len, ESP_LOG_DEBUG);', 'ESP_LOGD(TAG, LOG_FMT("purged payload omitted"));')
     parse = replace_once(parse, 'ESP_LOGD(TAG, LOG_FMT("key %s not found"), key);', 'ESP_LOGD(TAG, LOG_FMT("header key not found"));')
     parse = replace_once(parse, 'ESP_LOGD(TAG, LOG_FMT("cookie %s not found"), key);', 'ESP_LOGD(TAG, LOG_FMT("cookie key not found"));')
+    parse = replace_once(parse, 'ESP_LOGW(TAG, "Request auxiliary data is NULL for URI: [%s]", req->uri ? req->uri : "(null)");',
+                         'ESP_LOGW(TAG, "Request auxiliary data is NULL");')
     parse = replace_once(parse, 'ESP_LOGW(TAG, "Cookie not found in header uri:[%s]", req->uri);', 'ESP_LOGW(TAG, "Cookie not found in request header");')
     uri = replace_once(uri, 'ESP_LOGD(TAG, LOG_FMT("request for %s with type %d"), req->uri, req->method);', 'ESP_LOGD(TAG, LOG_FMT("request method %d"), req->method);')
     uri = replace_once(uri, 'ESP_LOGW(TAG, LOG_FMT("URI \'%s\' not found"), req->uri);', 'ESP_LOGW(TAG, LOG_FMT("request route not found"));')
@@ -235,7 +236,7 @@ static void ts_httpd_free_tls_config(esp_tls_cfg_server_t *cfg)
     return ret;""", """exit:
     ts_httpd_free_tls_config(cfg);
     return ret;""")
-    # IDF 5.5.7 already releases the TLS context on startup failure.
+    # IDF 6.1.1 already releases the TLS context on startup failure.
     if '    ret = httpd_start(&handle, &config->httpd);\n' not in source:
         raise ValueError('Unsupported ESP-IDF HTTPS startup')
     output = Path(output)

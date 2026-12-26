@@ -28,6 +28,7 @@ idf_component_register(
     PRIV_INCLUDE_DIRS
         "private_include"
     PRIV_REQUIRES
+        espressif__w5500
         driver
         esp_event
         nvs_flash

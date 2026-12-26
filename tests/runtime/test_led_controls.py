@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 import os
 from zipfile import ZipFile
-from test_console_lifecycle import RTOS, IDF, body, run_native
+from test_console_lifecycle import CJSON, RTOS, IDF, body, run_native
 
 LED = Path('components/ts_led/src')
 CLI = 'components/ts_console/commands/ts_cmd_led.c'
@@ -813,4 +813,4 @@ headers['ts_led_private.h'] = (LED / 'ts_led_private.h').read_text()
 headers['ts_automation_types.h'] = Path('components/ts_automation/include/ts_automation_types.h').read_text()
 headers['qrcodegen.h'] = (LED / 'qrcodegen/qrcodegen.h').read_text()
 headers.update({'led_strip.h':'#pragma once\ntypedef void *led_strip_handle_t;\n','freertos/FreeRTOS.h':'#pragma once\n','freertos/semphr.h':'#pragma once\n'})
-run_native(code,[IDF/'components/json/cJSON/cJSON.c',LED/'qrcodegen/qrcodegen.c',IDF/'components/console/split_argv.c'],headers,['components/ts_core/include'])
+run_native(code,[CJSON / 'cJSON.c',LED/'qrcodegen/qrcodegen.c',IDF/'components/console/split_argv.c'],headers,['components/ts_core/include'])

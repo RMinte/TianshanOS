@@ -1834,9 +1834,6 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
                 ESP_LOGW(TAG, "Failed to start log watch: %s", esp_err_to_name(watch_ret));
             }
         }
-
-        /* Free result strings */
-        ts_ssh_exec_result_free(&exec_result);
     } else {
         snprintf(result->output, sizeof(result->output), 
                  "SSH exec failed: %s", esp_err_to_name(ret));

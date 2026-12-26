@@ -188,8 +188,9 @@ static uint8_t overlay_floor_for(uint8_t min_duty)
 
 static uint8_t overlay_ceiling_for(uint8_t max_duty)
 {
-    return max_duty < CONFIG_TS_DRIVERS_FAN_OVERLAY_MAX_TARGET ?
-           max_duty : CONFIG_TS_DRIVERS_FAN_OVERLAY_MAX_TARGET;
+    const uint8_t ceiling = CONFIG_TS_DRIVERS_FAN_OVERLAY_MAX_TARGET;
+    return max_duty < ceiling ?
+           max_duty : ceiling;
 }
 
 static uint8_t overlay_floor(const fan_instance_t *f)

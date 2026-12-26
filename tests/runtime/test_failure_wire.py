@@ -6,7 +6,7 @@ engine tasks are controlled boundaries here. API reply functions and the HTTP se
 come directly from production. Chrome replays these bytes in the current page flows.
 Use UPDATE_FIXTURES=1 only for an intentional protocol change.
 """
-from host_paths import build_dir
+from host_paths import CJSON, build_dir
 from pathlib import Path
 import json
 import os
@@ -18,7 +18,6 @@ build = build_dir('failure-wire')
 build.mkdir(exist_ok=True)
 wire_dir = build / 'failure-wire'
 wire_dir.mkdir(exist_ok=True)
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
 fixtures = Path('tests/fixtures/failure-wire')
 update = os.environ.get('UPDATE_FIXTURES') == '1'
 
@@ -232,14 +231,14 @@ int main(void) {
 }
 '''
 includes = ['tests/runtime/stubs', 'tests/certificate/stubs', 'components/ts_automation/include', 'components/ts_security/include',
-            'components/ts_api/include', 'components/ts_api/src', str(idf / 'components/json/cJSON')]
+            'components/ts_api/include', 'components/ts_api/src', str(CJSON)]
 env = {**os.environ, 'DEVELOPER_DIR': '/Library/Developer/CommandLineTools', 'WIRE_DIR': str(wire_dir)}
 for stale in wire_dir.glob('*.json'):
     stale.unlink()
 file = build / 'failure_wire.c'
 file.write_text(code)
 subprocess.run(['cc', '-std=c11', '-g', '-Wno-deprecated-declarations', '-fsanitize=address,undefined',
-                *[f'-I{x}' for x in includes], str(file), str(idf / 'components/json/cJSON/cJSON.c'),
+                *[f'-I{x}' for x in includes], str(file), str(CJSON / 'cJSON.c'),
                 '-lm', '-o', str(build / 'failure_wire')], check=True, env=env)
 subprocess.run([str(build / 'failure_wire')], check=True, env=env)
 

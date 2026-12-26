@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Actual API handlers, SDK cJSON, synthetic hardware/storage/clock boundaries."""
 from pathlib import Path
-import argparse, os, re, subprocess, tempfile
+from host_paths import CJSON
+import argparse, re, subprocess, tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser()
 parser.add_argument("--source-ref", help="Read production functions from a git revision for before/after evidence")
 args = parser.parse_args()
-IDF = Path(os.environ.get("IDF_PATH", "/Users/massif/esp/v5.5.2/esp-idf"))
 def body(path, name, optional=False):
     source = subprocess.check_output(["git", "show", f"{args.source_ref}:{path}"], cwd=ROOT, text=True) if args.source_ref else (ROOT/path).read_text()
     m = re.search(r"^(?:static )?[^\n;]+\b"+name+r"\([^;]+?\)\s*\{",source,re.M)
@@ -240,10 +240,10 @@ else:
     code+='static void binding_policy_checks(void){}\\n'
 includes=[ROOT/"tests/runtime/rule_pack/stubs"]
 includes += [ROOT/("components/"+x+"/include") for x in ["ts_api","ts_drivers","ts_led","ts_net","ts_storage","ts_security","ts_automation","ts_core/ts_config"]]
-includes += [IDF/"components/json/cJSON"]
+includes += [CJSON]
 with tempfile.TemporaryDirectory(prefix="ts-api-numeric-") as tmp:
     c=Path(tmp)/"probe.c";exe=Path(tmp)/"probe";c.write_text(code)
     subprocess.run(["cc","-std=gnu11","-g","-fsanitize=address,undefined,float-cast-overflow",
         "-fno-sanitize-recover=all","-Wno-deprecated-declarations",*["-I"+str(p) for p in includes],str(c),
-        str(IDF/"components/json/cJSON/cJSON.c"),"-lm","-o",str(exe)],check=True)
+        str(CJSON / 'cJSON.c'),"-lm","-o",str(exe)],check=True)
     subprocess.run([str(exe)],check=True)

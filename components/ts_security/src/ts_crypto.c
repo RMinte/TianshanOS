@@ -7,19 +7,14 @@
 
 #include "ts_crypto.h"
 #include "ts_core.h"  /* TS_MALLOC_PSRAM, TS_CALLOC_PSRAM */
-#include "mbedtls/sha256.h"
-#include "mbedtls/sha512.h"
+#include "psa/crypto.h"
 #include "mbedtls/base64.h"
 #include "mbedtls/pk.h"
-#include "mbedtls/rsa.h"
-#include "mbedtls/entropy.h"
-#include "mbedtls/ctr_drbg.h"
-#include "esp_log.h"
+#include "mbedtls/asn1.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 
-#define TAG "ts_crypto"
 
 esp_err_t ts_crypto_hash(ts_hash_algo_t algo, const void *data, size_t len,
                           void *hash, size_t hash_len)
@@ -29,13 +24,13 @@ esp_err_t ts_crypto_hash(ts_hash_algo_t algo, const void *data, size_t len,
     switch (algo) {
         case TS_HASH_SHA256:
             if (hash_len < 32) return ESP_ERR_INVALID_SIZE;
-            return mbedtls_sha256(data, len, hash, 0) == 0 ? ESP_OK : ESP_FAIL;
+            return psa_hash_compute(PSA_ALG_SHA_256, data, len, hash, 32, &(size_t){0}) == 0 ? ESP_OK : ESP_FAIL;
         case TS_HASH_SHA384:
             if (hash_len < 48) return ESP_ERR_INVALID_SIZE;
-            return mbedtls_sha512(data, len, hash, 1) == 0 ? ESP_OK : ESP_FAIL;
+            return psa_hash_compute(PSA_ALG_SHA_384, data, len, hash, hash_len, &(size_t){0}) == 0 ? ESP_OK : ESP_FAIL;
         case TS_HASH_SHA512:
             if (hash_len < 64) return ESP_ERR_INVALID_SIZE;
-            return mbedtls_sha512(data, len, hash, 0) == 0 ? ESP_OK : ESP_FAIL;
+            return psa_hash_compute(PSA_ALG_SHA_512, data, len, hash, hash_len, &(size_t){0}) == 0 ? ESP_OK : ESP_FAIL;
         default:
             return ESP_ERR_NOT_SUPPORTED;
     }
@@ -94,95 +89,48 @@ esp_err_t ts_crypto_hex_encode(const void *src, size_t src_len,
 /*===========================================================================*/
 
 struct ts_keypair_s {
-    mbedtls_pk_context pk;
+    psa_key_id_t id;
     ts_crypto_key_type_t type;
 };
-
-/* Random number generator context */
-static mbedtls_entropy_context s_entropy;
-static mbedtls_ctr_drbg_context s_ctr_drbg;
-static bool s_rng_initialized = false;
-
-static esp_err_t init_rng(void)
-{
-    if (s_rng_initialized) return ESP_OK;
-    
-    mbedtls_entropy_init(&s_entropy);
-    mbedtls_ctr_drbg_init(&s_ctr_drbg);
-    
-    const char *pers = "ts_crypto";
-    int ret = mbedtls_ctr_drbg_seed(&s_ctr_drbg, mbedtls_entropy_func, &s_entropy,
-                                     (const unsigned char *)pers, strlen(pers));
-    if (ret != 0) {
-        return ESP_FAIL;
-    }
-    
-    s_rng_initialized = true;
-    return ESP_OK;
-}
 
 esp_err_t ts_crypto_keypair_generate(ts_crypto_key_type_t type, ts_keypair_t *keypair)
 {
     if (!keypair) return ESP_ERR_INVALID_ARG;
     
-    esp_err_t err = init_rng();
-    if (err != ESP_OK) return err;
-    
     struct ts_keypair_s *kp = TS_CALLOC_PSRAM(1, sizeof(struct ts_keypair_s));
     if (!kp) return ESP_ERR_NO_MEM;
     
-    mbedtls_pk_init(&kp->pk);
-    kp->type = type;
-    
-    int ret;
-    
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_EXPORT);
     switch (type) {
         case TS_CRYPTO_KEY_RSA_2048:
-        case TS_CRYPTO_KEY_RSA_4096: {
-            ret = mbedtls_pk_setup(&kp->pk, mbedtls_pk_info_from_type(MBEDTLS_PK_RSA));
-            if (ret != 0) goto error;
-            
-            unsigned int nbits = (type == TS_CRYPTO_KEY_RSA_2048) ? 2048 : 4096;
-            ret = mbedtls_rsa_gen_key(mbedtls_pk_rsa(kp->pk), 
-                                       mbedtls_ctr_drbg_random, &s_ctr_drbg,
-                                       nbits, 65537);
-            if (ret != 0) goto error;
+        case TS_CRYPTO_KEY_RSA_4096:
+            psa_set_key_type(&attr, PSA_KEY_TYPE_RSA_KEY_PAIR);
+            psa_set_key_bits(&attr, type == TS_CRYPTO_KEY_RSA_2048 ? 2048 : 4096);
             break;
-        }
-        
         case TS_CRYPTO_KEY_EC_P256:
-        case TS_CRYPTO_KEY_EC_P384: {
-            ret = mbedtls_pk_setup(&kp->pk, mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY));
-            if (ret != 0) goto error;
-            
-            mbedtls_ecp_group_id grp_id = (type == TS_CRYPTO_KEY_EC_P256) ? 
-                                           MBEDTLS_ECP_DP_SECP256R1 : 
-                                           MBEDTLS_ECP_DP_SECP384R1;
-            ret = mbedtls_ecp_gen_key(grp_id, mbedtls_pk_ec(kp->pk),
-                                       mbedtls_ctr_drbg_random, &s_ctr_drbg);
-            if (ret != 0) goto error;
+        case TS_CRYPTO_KEY_EC_P384:
+            psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+            psa_set_key_bits(&attr, type == TS_CRYPTO_KEY_EC_P256 ? 256 : 384);
             break;
-        }
-        
         default:
             free(kp);
             return ESP_ERR_NOT_SUPPORTED;
     }
-    
+    if (psa_generate_key(&attr, &kp->id) != PSA_SUCCESS) {
+        free(kp);
+        return ESP_FAIL;
+    }
+    kp->type = type;
     *keypair = kp;
     return ESP_OK;
-    
-error:
-    mbedtls_pk_free(&kp->pk);
-    free(kp);
-    return ESP_FAIL;
 }
 
 void ts_crypto_keypair_free(ts_keypair_t keypair)
 {
     if (!keypair) return;
     
-    mbedtls_pk_free(&keypair->pk);
+    psa_destroy_key(keypair->id);
     free(keypair);
 }
 
@@ -208,155 +156,49 @@ static size_t write_ssh_string(uint8_t *buf, const uint8_t *data, size_t len)
     return pos + len;
 }
 
-/**
- * @brief Write SSH-style mpint (big integer with leading zero if MSB is set)
- */
-static size_t write_ssh_mpint(uint8_t *buf, const uint8_t *data, size_t len)
-{
-    /* Skip leading zeros except when all zeros */
-    while (len > 1 && data[0] == 0) {
-        data++;
-        len--;
-    }
-    
-    /* Add leading zero if MSB is set (negative in two's complement) */
-    if (data[0] & 0x80) {
-        size_t pos = write_ssh_uint32(buf, (uint32_t)(len + 1));
-        buf[pos] = 0;
-        memcpy(buf + pos + 1, data, len);
-        return pos + 1 + len;
-    } else {
-        return write_ssh_string(buf, data, len);
-    }
-}
-
 esp_err_t ts_crypto_keypair_export_openssh(ts_keypair_t keypair, char *openssh, size_t *openssh_len, const char *comment)
 {
     if (!keypair || !openssh || !openssh_len) return ESP_ERR_INVALID_ARG;
     
-    mbedtls_pk_type_t pk_type = mbedtls_pk_get_type(&keypair->pk);
-    const char *key_type_str = NULL;
-    uint8_t *blob = NULL;
-    size_t blob_len = 0;
-    esp_err_t result = ESP_FAIL;
-    
-    /* Allocate temporary buffer for binary blob */
-    blob = TS_MALLOC_PSRAM(4096);
+    /* PSA exports RSA as PKCS#1 DER and EC as an uncompressed point. */
+    uint8_t *blob = TS_MALLOC_PSRAM(4096);
     if (!blob) return ESP_ERR_NO_MEM;
-    
-    size_t pos = 0;
-    
-    if (pk_type == MBEDTLS_PK_RSA) {
-        /* RSA public key format:
-         * string    "ssh-rsa"
-         * mpint     e (public exponent)
-         * mpint     n (modulus)
-         */
+    uint8_t *pub = blob + 2048;
+    size_t len, pos = 0;
+    if (psa_export_public_key(keypair->id, pub, 2048, &len) != PSA_SUCCESS) {
+        free(blob);
+        return ESP_FAIL;
+    }
+    const char *key_type_str;
+    if (keypair->type == TS_CRYPTO_KEY_RSA_2048 || keypair->type == TS_CRYPTO_KEY_RSA_4096) {
         key_type_str = "ssh-rsa";
-        mbedtls_rsa_context *rsa = mbedtls_pk_rsa(keypair->pk);
-        
-        /* Write key type */
-        pos += write_ssh_string(blob + pos, (const uint8_t *)"ssh-rsa", 7);
-        
-        /* Get RSA parameters */
-        size_t n_len = mbedtls_rsa_get_len(rsa);
-        uint8_t *n_buf = TS_MALLOC_PSRAM(n_len);
-        uint8_t *e_buf = TS_MALLOC_PSRAM(n_len);  /* e is smaller but reuse buffer size */
-        
-        if (!n_buf || !e_buf) {
-            free(n_buf);
-            free(e_buf);
-            free(blob);
-            return ESP_ERR_NO_MEM;
-        }
-        
-        /* Export N and E */
-        mbedtls_mpi N, E;
-        mbedtls_mpi_init(&N);
-        mbedtls_mpi_init(&E);
-        mbedtls_rsa_export(rsa, &N, NULL, NULL, NULL, &E);
-        
-        size_t e_len = mbedtls_mpi_size(&E);
-        size_t actual_n_len = mbedtls_mpi_size(&N);
-        mbedtls_mpi_write_binary(&E, e_buf, e_len);
-        mbedtls_mpi_write_binary(&N, n_buf, actual_n_len);
-        
-        mbedtls_mpi_free(&N);
-        mbedtls_mpi_free(&E);
-        
-        /* Write E then N (OpenSSH order) */
-        pos += write_ssh_mpint(blob + pos, e_buf, e_len);
-        pos += write_ssh_mpint(blob + pos, n_buf, actual_n_len);
-        
-        ESP_LOGI("ts_crypto", "OpenSSH RSA: e_len=%zu, n_len=%zu, blob_len=%zu", e_len, actual_n_len, pos);
-        ESP_LOGI("ts_crypto", "OpenSSH blob[0..19] = %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x",
-                  blob[0], blob[1], blob[2], blob[3], blob[4], blob[5], blob[6], blob[7], blob[8], blob[9],
-                  blob[10], blob[11], blob[12], blob[13], blob[14], blob[15], blob[16], blob[17], blob[18], blob[19]);
-        
-        free(n_buf);
-        free(e_buf);
-        
-    } else if (pk_type == MBEDTLS_PK_ECKEY || pk_type == MBEDTLS_PK_ECDSA) {
-        /* ECDSA public key format:
-         * string    identifier ("ecdsa-sha2-nistp256" or "ecdsa-sha2-nistp384")
-         * string    curve name ("nistp256" or "nistp384")
-         * string    Q (public point in uncompressed format: 04 || x || y)
-         */
-        mbedtls_ecp_keypair *ec = mbedtls_pk_ec(keypair->pk);
-        mbedtls_ecp_group_id grp_id = ec->private_grp.id;
-        
-        const char *identifier, *curve_name;
-        size_t coord_len;
-        
-        if (grp_id == MBEDTLS_ECP_DP_SECP256R1) {
-            identifier = "ecdsa-sha2-nistp256";
-            curve_name = "nistp256";
-            coord_len = 32;
-        } else if (grp_id == MBEDTLS_ECP_DP_SECP384R1) {
-            identifier = "ecdsa-sha2-nistp384";
-            curve_name = "nistp384";
-            coord_len = 48;
-        } else {
-            free(blob);
-            return ESP_ERR_NOT_SUPPORTED;
-        }
-        
-        key_type_str = identifier;
-        
-        /* Write identifier */
-        pos += write_ssh_string(blob + pos, (const uint8_t *)identifier, strlen(identifier));
-        
-        /* Write curve name */
-        pos += write_ssh_string(blob + pos, (const uint8_t *)curve_name, strlen(curve_name));
-        
-        /* Write public point Q (uncompressed: 0x04 || X || Y) */
-        size_t q_len = 1 + 2 * coord_len;
-        uint8_t *q_buf = TS_MALLOC_PSRAM(q_len);
-        if (!q_buf) {
-            free(blob);
-            return ESP_ERR_NO_MEM;
-        }
-        
-        size_t olen;
-        int ret = mbedtls_ecp_point_write_binary(&ec->private_grp, &ec->private_Q,
-                                                  MBEDTLS_ECP_PF_UNCOMPRESSED,
-                                                  &olen, q_buf, q_len);
-        if (ret != 0) {
-            free(q_buf);
+        const uint8_t *end = pub + len;
+        size_t n_len, e_len;
+        if (mbedtls_asn1_get_tag(&pub, end, &len, MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE) ||
+            mbedtls_asn1_get_tag(&pub, end, &n_len, MBEDTLS_ASN1_INTEGER) || !n_len) {
             free(blob);
             return ESP_FAIL;
         }
-        
-        pos += write_ssh_string(blob + pos, q_buf, olen);
-        free(q_buf);
-        
+        const uint8_t *n = pub;
+        pub += n_len;
+        if (mbedtls_asn1_get_tag(&pub, end, &e_len, MBEDTLS_ASN1_INTEGER) || !e_len) {
+            free(blob);
+            return ESP_FAIL;
+        }
+        pos += write_ssh_string(blob, (const uint8_t *)key_type_str, strlen(key_type_str));
+        /* Positive DER INTEGERs already carry the SSH mpint sign byte. */
+        pos += write_ssh_string(blob + pos, pub, e_len);
+        pos += write_ssh_string(blob + pos, n, n_len);
     } else {
-        free(blob);
-        return ESP_ERR_NOT_SUPPORTED;
+        bool p256 = keypair->type == TS_CRYPTO_KEY_EC_P256;
+        key_type_str = p256 ? "ecdsa-sha2-nistp256" : "ecdsa-sha2-nistp384";
+        const char *curve = p256 ? "nistp256" : "nistp384";
+        pos += write_ssh_string(blob, (const uint8_t *)key_type_str, strlen(key_type_str));
+        pos += write_ssh_string(blob + pos, (const uint8_t *)curve, strlen(curve));
+        pos += write_ssh_string(blob + pos, pub, len);
     }
-    
-    blob_len = pos;
-    
+    size_t blob_len = pos;
+
     /* Base64 encode the blob */
     size_t b64_len = ((blob_len + 2) / 3) * 4 + 1;
     char *b64 = TS_MALLOC_PSRAM(b64_len);
@@ -403,16 +245,18 @@ esp_err_t ts_crypto_keypair_export_openssh(ts_keypair_t keypair, char *openssh, 
     *openssh_len = pos + 1;
     
     free(b64);
-    result = ESP_OK;
-    
-    return result;
+    return ESP_OK;
 }
 
 esp_err_t ts_crypto_keypair_export_private(ts_keypair_t keypair, char *pem, size_t *pem_len)
 {
     if (!keypair || !pem || !pem_len) return ESP_ERR_INVALID_ARG;
     
-    int ret = mbedtls_pk_write_key_pem(&keypair->pk, (unsigned char *)pem, *pem_len);
+    mbedtls_pk_context pk;
+    mbedtls_pk_init(&pk);
+    int ret = mbedtls_pk_copy_from_psa(keypair->id, &pk);
+    if (!ret) ret = mbedtls_pk_write_key_pem(&pk, (unsigned char *)pem, *pem_len);
+    mbedtls_pk_free(&pk);
     if (ret != 0) {
         return ESP_FAIL;
     }
@@ -429,9 +273,6 @@ esp_err_t ts_crypto_random(void *buf, size_t len)
 {
     if (!buf || len == 0) return ESP_ERR_INVALID_ARG;
     
-    esp_err_t err = init_rng();
-    if (err != ESP_OK) return err;
-    
-    int ret = mbedtls_ctr_drbg_random(&s_ctr_drbg, buf, len);
+    int ret = psa_generate_random(buf, len);
     return ret == 0 ? ESP_OK : ESP_FAIL;
 }

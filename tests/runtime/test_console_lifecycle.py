@@ -1,5 +1,6 @@
 """Production console/output/service lifecycle with local linenoise and RTOS/UART fixtures."""
 from pathlib import Path
+from host_paths import CJSON
 import os
 import re
 import subprocess
@@ -148,7 +149,7 @@ def run_native(code, extra_sources=(), extra_headers=None, extra_include_dirs=()
                         *['-I' + str(path) for path in extra_include_dirs],
                         '-Itests/stubs', '-Itests/runtime/rule_pack/stubs', '-Icomponents/ts_core/ts_service/include',
                         '-Icomponents/ts_console/include', '-Icomponents/ts_drivers/include',
-                        '-Icomponents/ts_api/include', '-I' + str(IDF / 'components/json/cJSON'),
+                        '-Icomponents/ts_api/include', '-I' + str(CJSON),
                         '-Icomponents/ts_console/linenoise',
                         str(root / 'test.c'), *map(str, extra_sources), '-pthread', '-lm', '-o', str(root / 'test')], check=True)
         subprocess.run([str(root / 'test')], cwd=root, check=True, timeout=45)
@@ -439,7 +440,7 @@ int main(void) {
         'sdkconfig.h': '#define CONFIG_CONSOLE_UART_DEFAULT 1\n#define CONFIG_IDF_TARGET_LINUX 1\n',
         'esp_heap_caps.h': '#pragma once\n#include <stdlib.h>\n#define MALLOC_CAP_SPIRAM 1\n#define MALLOC_CAP_8BIT 2\n#define heap_caps_malloc(n,c) malloc(n)\n#define heap_caps_calloc(n,s,c) calloc(n,s)\n#define heap_caps_realloc(p,n,c) realloc(p,n)\n',
     }
-    run_native(code, [Path('components/ts_console/linenoise/linenoise.c').resolve(), IDF / 'components/json/cJSON/cJSON.c'], headers)
+    run_native(code, [Path('components/ts_console/linenoise/linenoise.c').resolve(), CJSON / 'cJSON.c'], headers)
 
 
 def check_output():

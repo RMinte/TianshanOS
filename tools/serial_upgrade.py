@@ -77,7 +77,8 @@ def package(build, out):
     manifest = dict(format=1, build_version=json.loads((build / 'project_description.json').read_text())['project_version'],
                     partition_table=args['partition-table']['file'],
                     partition_table_offset=int(args['partition-table']['offset'], 0),
-                    flash_settings=args['write_flash_args'],
+                    # IDF 6 emits esptool 5 flags. The standalone package pins esptool 4.
+                    flash_settings=[arg.replace('--flash-', '--flash_') for arg in args['write_flash_args']],
                     images=[dict(offset=address, file=public_name(name)) for address, name in sorted(images.items())],
                     files={public_name(name): sha256(out / public_name(name)) for name in sorted(set(images.values()))})
     (out / 'upgrade.json').write_text(json.dumps(manifest, indent=2) + '\n')

@@ -1,7 +1,7 @@
 """Production font/overlay and GIF/render ownership, with real temporary media and local hardware stubs."""
 from pathlib import Path
 import re
-from test_console_lifecycle import RTOS, IDF, body, run_native
+from test_console_lifecycle import CJSON, RTOS, body, run_native
 
 LED = Path('components/ts_led/src')
 CLI = 'components/ts_console/commands/ts_cmd_led.c'
@@ -297,4 +297,4 @@ headers = {path.name: path.read_text() for path in Path('components/ts_led/inclu
 headers['ts_led_private.h'] = (LED / 'ts_led_private.h').read_text()
 headers.update({'led_strip.h': '#pragma once\ntypedef void *led_strip_handle_t;\n',
                 'freertos/FreeRTOS.h': '#pragma once\n', 'freertos/semphr.h': '#pragma once\n'})
-run_native(code, [IDF / 'components/json/cJSON/cJSON.c'], headers, ['components/ts_core/include'])
+run_native(code, [CJSON / 'cJSON.c'], headers, ['components/ts_core/include'])

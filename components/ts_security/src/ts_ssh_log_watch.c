@@ -99,11 +99,9 @@ static esp_err_t check_log(watch_slot_t *slot, const char *command, int *match,
                                  cancelled, slot, slot->config->source);
     ts_ssh_session_t session = connection->session;
     if (ret == ESP_OK)
-        ret = ts_ssh_service_verify_instance(slot->config->run_id, slot->config->run_generation, session);
-    if (ret == ESP_OK)
         ret = ts_ssh_exec(session, command, &result);
-    if (ret == ESP_OK)
-        ret = ts_ssh_service_verify_instance(slot->config->run_id, slot->config->run_generation, session);
+    if (ret == ESP_OK && result.exit_code == 44)
+        ret = ESP_ERR_INVALID_STATE;
     if (ret == ESP_OK) {
         if (result.exit_code != 0)
             ret = ESP_FAIL;
@@ -133,8 +131,8 @@ static void worker(void *context) {
     ts_ssh_host_config_t host;char log_file[256];
     if(ts_ssh_service_target(slot->config->run_id,slot->config->run_generation,&host,log_file)!=ESP_OK)goto done;
     command = heap_caps_malloc(3072, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!command || !ts_ssh_log_probe_command(log_file, slot->config->ready_pattern,
-                                              slot->config->fail_pattern, command, 3072)) {
+    if (!command || !ts_ssh_service_watch_command(slot->config->run_id, slot->config->run_generation,
+            slot->config->ready_pattern, slot->config->fail_pattern, command, 3072)) {
         publish(slot, "unknown");
         goto done;
     }

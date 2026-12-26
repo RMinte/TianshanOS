@@ -22,6 +22,7 @@ typedef struct esp_tls_last_error esp_tls_last_error_t;
 typedef struct {const unsigned char *key;size_t key_size;const char *hint;} psk_hint_key_t;
 typedef int esp_tls_addr_family_t;
 typedef int esp_tls_proto_ver_t;
+typedef struct esp_key_config esp_key_config_t;
 struct ifreq;
 #define ESP_TLS_ERR_TYPE_SYSTEM 3
 #define ESP_ERR_ESP_TLS_TCP_CLOSED_FIN 0x7001
@@ -51,7 +52,7 @@ static inline int esp_tls_get_and_clear_error_type(void *h,int t,int *out){(void
 #include "esp_tls_crypto.h"
 #include "ts_dns.h"
 #include "mbedtls/base64.h"
-#include "mbedtls/sha1.h"
+#include "psa/crypto.h"
 static unsigned checks,allocations;static int allocation_budget=-1;static void *live[128];static unsigned live_count;
 static void check(bool v,const char *m){checks++;if(!v){fprintf(stderr,"FAIL %s\n",m);abort();}}
 static void *tracked_malloc(size_t size){if(allocation_budget==0)return NULL;if(allocation_budget>0)allocation_budget--;void *p=malloc(size);if(p){assert(live_count<128);live[live_count++]=p;allocations++;}return p;}
@@ -59,7 +60,7 @@ static void tracked_free(void *p){if(!p)return;unsigned i;for(i=0;i<live_count&&
 static void *tracked_calloc(size_t n,size_t size){void *p=tracked_malloc(n*size);if(p)memset(p,0,n*size);return p;}
 static char *tracked_strdup(const char *s){size_t n=strlen(s)+1;char *p=tracked_malloc(n);if(p)memcpy(p,s,n);return p;}
 int esp_crypto_base64_encode(unsigned char *dst,size_t cap,size_t *written,const unsigned char *src,size_t len){return mbedtls_base64_encode(dst,cap,written,src,len);}
-int esp_crypto_sha1(const unsigned char *in,size_t len,unsigned char out[20]){return mbedtls_sha1(in,len,out);}
+int esp_crypto_sha1(const unsigned char *in,size_t len,unsigned char out[20]){return psa_hash_compute(PSA_ALG_SHA_1,in,len,out,20,&(size_t){0});}
 static ssize_t fixture_random(void *out,size_t len,unsigned flags){(void)flags;for(size_t i=0;i<len;i++)((unsigned char*)out)[i]=(unsigned char)(3+i);return (ssize_t)len;}
 static int64_t now_us;static unsigned dns_calls,async_calls;static bool dns_fail,dns_stall,connect_stall,read_stall,write_stall,bad_accept,slow_header,io_retry;
 static const char *actual_sni;static bool actual_bundle;static char actual_target[64],upgrade_request[2048];
@@ -82,6 +83,7 @@ char *ipaddr_ntoa_r(const ip_addr_t *ip,char *out,int cap){snprintf(out,(size_t)
  code+=r'''
 typedef struct {bool connected;int64_t connect_at,read_at;char wire[1024];size_t wire_len,cursor;} raw_t;
 static raw_t *raw;
+int esp_transport_poll_connection_closed(esp_transport_handle_t t,int timeout){(void)t;(void)timeout;return !raw || !raw->connected;}
 static int raw_close(esp_transport_handle_t t){raw_t *r=esp_transport_get_context_data(t);r->connected=false;return 0;}
 static int raw_destroy(esp_transport_handle_t t){tracked_free(esp_transport_get_context_data(t));raw=NULL;return 0;}
 static int raw_async(esp_transport_handle_t t,const char *host,int port,int timeout){
@@ -114,7 +116,7 @@ void esp_transport_ssl_crt_bundle_attach(esp_transport_handle_t t,esp_err_t(*att
  code+='#include "'+str(root/'components/ts_api/src/ts_api_ws_test_transport.c')+'"\n'
  code+=r'''
 static void reset(void){check(!live_count,"previous test releases every transport/string");now_us=0;dns_calls=async_calls=0;dns_fail=dns_stall=connect_stall=read_stall=write_stall=bad_accept=slow_header=io_retry=false;actual_sni=NULL;actual_bundle=false;upgrade_request[0]=actual_target[0]=0;allocation_budget=-1;}
-int main(void){
+int main(void){ assert(psa_crypto_init() == PSA_SUCCESS);
  for(unsigned secure=0;secure<2;secure++){
   reset();ts_api_ws_test_transport_t owner;const char *uri=secure?"wss://user:synthetic@node.fixture:8443/feed?x=1":"ws://node.fixture:8080/feed?x=1";
   check(ts_api_ws_test_transport_init(&owner,uri,500000)==ESP_OK,"real constructor succeeds");
@@ -135,4 +137,4 @@ int main(void){
  printf("%u checks: actual diagnostic owner+SDK transport/WS handshake/frame/crypto;synthetic raw TCP/TLS,DNS,clock only;no network\n",checks);return 0;
 }
 '''
- run_native(code,[IDF/'components/http_parser/http_parser.c',root/'components/ts_http_fetch/src/ts_http_url.c',sdk/'library/libmbedcrypto.a'],headers,[root/'components/ts_api/src',IDF/'components/mbedtls/mbedtls/include'])
+ run_native(code,[IDF/'components/http_parser/http_parser.c',root/'components/ts_http_fetch/src/ts_http_url.c',sdk/'library/libmbedcrypto.a'],headers,[root/'components/ts_api/src',IDF/'components/mbedtls/mbedtls/tf-psa-crypto/include',IDF/'components/mbedtls/mbedtls/tf-psa-crypto/drivers/builtin/include'])

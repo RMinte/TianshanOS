@@ -2,7 +2,7 @@
 from pathlib import Path
 import os
 import re
-from test_console_lifecycle import RTOS, body, run_native, IDF
+from test_console_lifecycle import CJSON, RTOS, body, run_native, IDF
 root = Path.cwd()
 source = Path(os.environ.get('TS_FORWARD_TEST_SOURCE', 'components/ts_security/src/ts_port_forward.c')).read_text()
 rtos = RTOS.replace('static _Thread_local TaskHandle_t current_task;', r"""
@@ -315,4 +315,4 @@ if os.environ.get('TS_CAPS_DELETE_BASELINE'):
     code=code.replace('vTaskDeleteWithCaps(NULL);','vTaskDelete(NULL);')
 # Whole production forward unit plus actual task bodies; platform I/O/SSH only faked.
 headers={'freertos/FreeRTOS.h':'','freertos/semphr.h':''}
-run_native(code, extra_sources=[IDF/'components/json/cJSON/cJSON.c'],extra_headers=headers)
+run_native(code, extra_sources=[CJSON / 'cJSON.c'],extra_headers=headers)

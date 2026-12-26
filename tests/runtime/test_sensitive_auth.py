@@ -1,5 +1,6 @@
 """Exercise production credentials, sessions and HTTP authorization offline."""
 from pathlib import Path
+from host_paths import CJSON
 import os
 import re
 import subprocess
@@ -702,8 +703,7 @@ int main(void) {
 }
 '''
 
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
-cjson = idf / 'components/json/cJSON'
+cjson = CJSON
 with tempfile.TemporaryDirectory(prefix='ts-sensitive-auth-') as directory:
     build = Path(directory)
     (build / 'test.c').write_text(code)

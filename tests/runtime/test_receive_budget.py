@@ -62,7 +62,10 @@ static int fake_recv(void *handle,int fd,char *out,size_t n,int flags){(void)han
   m=re.search(r'r->content_len = \(\(int\)parser->content_length[\s\S]*?;',parse);assert m
   code+='static bool ts_httpd_decode_content_length(uint64_t wire,bool present,bool chunked,size_t *length){(void)present;(void)chunked;struct{uint32_t content_len;}req,*r=&req;struct{uint64_t content_length;}p={wire},*parser=&p;'+m.group()+'*length=r->content_len;return true;}\n'
  ws=(t/'httpd_ws.c').read_text()
- if 'uint64_t wide_len =' in ws:
+ if 'uint64_t length = (uint64_t)length_bytes' in ws:
+  match=re.search(r'uint64_t length = \(uint64_t\)length_bytes[\s\S]*?frame->len = \(size_t\)length;',ws)
+  code+='\n#define ESP_LOGE(...) ((void)0)\n#define httpd_ws_fail_connection(...) ESP_ERR_INVALID_SIZE\n'
+ elif 'uint64_t wide_len =' in ws:
   match=re.search(r'uint64_t wide_len =[\s\S]*?frame->len = \(size_t\)wide_len;',ws)
  else:match=re.search(r'frame->len = \(\(\(uint64_t\)length_bytes\[0\][\s\S]*?;',ws)
  assert match

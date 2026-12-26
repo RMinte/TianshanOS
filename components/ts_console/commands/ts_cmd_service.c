@@ -24,7 +24,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mbedtls/constant_time.h"
-#include "mbedtls/sha256.h"
+#include "psa/crypto.h"
 #include "factory_verifier.h"
 #include "mbedtls/platform_util.h"
 #include "ts_api.h"
@@ -214,7 +214,7 @@ static int unlock_local(void)
         unsigned char material[sizeof(factory_salt)+32], digest[32];
         memcpy(material,factory_salt,sizeof(factory_salt));
         memcpy(material+sizeof(factory_salt),secret,32);
-        ok=mbedtls_sha256(material,sizeof(material),digest,0)==0 &&
+        ok=psa_hash_compute(PSA_ALG_SHA_256, material, sizeof(material), digest, 32, &(size_t){0})==0 &&
            mbedtls_ct_memcmp(digest,factory_digest,sizeof(digest))==0;
         mbedtls_platform_zeroize(material,sizeof(material));
         mbedtls_platform_zeroize(digest,sizeof(digest));

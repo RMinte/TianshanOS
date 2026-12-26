@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 : "${IDF_PATH:?NOT RUN: set IDF_PATH to the project SDK}"
 build=$(mktemp -d /tmp/ts-ws-adapter.XXXXXX)
 trap 'rm -rf "$build"' EXIT
-cjson="$IDF_PATH/components/json/cJSON"
+cjson=$(python3 tests/runtime/host_paths.py --cjson)
 python3 - "$build" <<'PYCODE'
 from pathlib import Path
 import sys

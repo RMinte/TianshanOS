@@ -1,5 +1,5 @@
 """Production SFTP list API and CLI with controlled remote-directory boundary."""
-from test_console_lifecycle import body, run_native, IDF
+from test_console_lifecycle import CJSON, body, run_native
 from pathlib import Path
 code=r'''
 #include <assert.h>
@@ -58,7 +58,7 @@ int main(void){
  puts("PASS F17 real API/CLI: empty/multiple EOF, first/midstream failure with no success list, next request succeeds, each directory/connection/JSON freed");
 }
 '''
-run_native(code,[IDF/'components/json/cJSON/cJSON.c'])
+run_native(code,[CJSON / 'cJSON.c'])
 
 # Execute the actual F70 connection helpers as well; SSH transport/keystore are
 # leaves. One authentication waits while another request connects and frees its key.
@@ -150,6 +150,6 @@ int main(void){
     puts("PASS F70 real SFTP helpers: overlapping keys, password/path, load/create/auth/open failures, key wiped/freed once and session cleanup");
 }
 '''
-run_native(keys, [IDF/'components/json/cJSON/cJSON.c'], {
+run_native(keys, [CJSON / 'cJSON.c'], {
     name: Path('components/ts_security/include', name).read_text()
     for name in ['ts_ssh_client.h', 'ts_sftp.h']})

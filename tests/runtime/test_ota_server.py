@@ -1,7 +1,7 @@
 """Production OTA server migration and WWW URL resolution through downloader startup."""
 from pathlib import Path
 import re
-from test_console_lifecycle import IDF, body, run_native
+from test_console_lifecycle import CJSON, IDF, body, run_native
 
 source = Path('components/ts_api/src/ts_api_ota.c')
 config = Path('sdkconfig').read_text()
@@ -210,7 +210,7 @@ int main(void) {
 '''
 http_parser = IDF / 'components/http_parser'
 run_native(code, [
-    IDF / 'components/json/cJSON/cJSON.c',
+    CJSON / 'cJSON.c',
     http_parser / 'http_parser.c',
     Path('components/ts_http_fetch/src/ts_http_url.c'),
 ], extra_include_dirs=[

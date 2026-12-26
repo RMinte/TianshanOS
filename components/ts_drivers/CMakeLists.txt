@@ -22,7 +22,7 @@ idf_component_register(
         esp_hw_support
         esp_websocket_client
         esp_http_client
-        json
+        espressif__cjson
         ts_automation
 
 )

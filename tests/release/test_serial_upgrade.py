@@ -42,7 +42,7 @@ class SerialUpgrade(unittest.TestCase):
             dest = self.build / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(table(self.entries) if name.endswith('partition-table.bin') else b'fixture')
-        args = dict(flash_files=files, write_flash_args=['--flash_mode', 'dio', '--flash_size', '16MB'],
+        args = dict(flash_files=files, write_flash_args=['--flash-mode', 'dio', '--flash-size', '16MB', '--flash-freq', '80m'],
                     app=dict(file='TianShanOS.bin'),
                     **{'partition-table': dict(file='partition_table/partition-table.bin', offset='0x8000')})
         (self.build / 'flasher_args.json').write_text(json.dumps(args))
@@ -66,6 +66,7 @@ class SerialUpgrade(unittest.TestCase):
         self.assertEqual([c[1][0] for c in self.calls], ['read_flash', 'erase_region', 'write_flash'])
         self.assertEqual(self.calls[1], ('no_reset', ('erase_region', '0x9b0000', '0x220000')))
         args = self.calls[-1][1]
+        self.assertEqual(args[1:7], ('--flash_mode', 'dio', '--flash_size', '16MB', '--flash_freq', '80m'))
         self.assertIn('0x20000', args)
         self.assertIn('0x320000', args)
         self.assertEqual(args[args.index('0x20000') + 1], args[args.index('0x320000') + 1])

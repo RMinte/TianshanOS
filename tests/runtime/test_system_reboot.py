@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 import tempfile
-from test_console_lifecycle import body, IDF
+from test_console_lifecycle import CJSON, body, IDF
 
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
@@ -123,7 +123,7 @@ int main(int argc,char **argv){
  arg_freetable((void **)&s_system_args,sizeof(s_system_args)/sizeof(void *));assert(ts_api_deinit()==ESP_OK);printf("PASS F60 %s\n",argv[1]);
 }
 '''
-cjson = IDF / 'components/json/cJSON'; argtable = IDF / 'components/console/argtable3'
+cjson = CJSON; argtable = IDF / 'components/console/argtable3'
 with tempfile.TemporaryDirectory(prefix='ts-system-reboot-') as directory:
     build = Path(directory); (build / 'test.c').write_text(code)
     subprocess.run(['cc', '-std=gnu11', '-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all',

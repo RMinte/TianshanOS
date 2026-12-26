@@ -1,7 +1,7 @@
 """Actual legacy monitor lifecycle; HTTP/WS/NVS/temperature outputs stay local."""
 from pathlib import Path
 import re
-from test_console_lifecycle import RTOS, EXTERNAL_STACK_TASKS, body, run_native, IDF
+from test_console_lifecycle import CJSON, RTOS, EXTERNAL_STACK_TASKS, body, run_native
 
 path = 'components/ts_drivers/src/ts_compute_monitor.c'
 # Lifetime belongs to each fixture TaskHandle, including overlapping generations.
@@ -409,4 +409,4 @@ int main(void){
 headers={'ts_http_fetch.h':Path('components/ts_http_fetch/include/ts_http_fetch.h').read_text(),
  'esp_http_client.h':Path('tests/runtime/http_fetch_stubs/esp_http_client.h').read_text()}
 headers['esp_err.h']=Path('tests/runtime/rule_pack/stubs/esp_err.h').read_text()+'\n#define ESP_ERR_NOT_FINISHED 0x10c\n#define ESP_ERR_INVALID_RESPONSE 0x108\n'
-run_native(code, [IDF / 'components/json/cJSON/cJSON.c'],headers)
+run_native(code, [CJSON / 'cJSON.c'],headers)

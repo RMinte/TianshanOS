@@ -36,7 +36,12 @@ static esp_eth_handle_t s_eth_handle=(void*)1;
 static unsigned created_count, destroyed_count, driver_stops, driver_starts;
 static bool driver_running, fail_driver_stop, partial_driver_stop, fail_driver_start;
 static unsigned driver_stop_attempts;
-static bool s_driver_stop_complete;
+static bool s_driver_stop_complete, s_link_polling;
+static void *s_link_mac;
+static bool rx_in_progress;
+static bool ts_w5500_pause_rx(void *mac){assert(mac==s_eth_handle);return !rx_in_progress;}
+static pthread_mutex_t s_socket_mutex=PTHREAD_MUTEX_INITIALIZER;
+static SemaphoreHandle_t s_socket_lock=&s_socket_mutex;
 static void (*driver_stop_hook)(void);
 static esp_netif_ip_info_t created_host;
 static int event_queue[32];static size_t events_count;
@@ -94,7 +99,11 @@ esp_err_t ts_eth_init(const ts_eth_config_t *config){
 }
 esp_netif_t *ts_eth_get_netif(void){return s_eth_netif;}
 esp_err_t ts_eth_deinit(void){ts_eth_stop();s_eth_netif=NULL;eth_netif_exists=false;return ESP_OK;}
+#define xSemaphoreTake(m,ticks) (pthread_mutex_trylock(m)==0)
+#define xSemaphoreGive(m) assert(!pthread_mutex_unlock(m))
 #include "eth_events.inc"
+#undef xSemaphoreGive
+#undef xSemaphoreTake
 esp_err_t ts_net_mdns_start(void){return ESP_OK;}
 static int manager_take(SemaphoreHandle_t mutex,int ticks){
     assert(!on_tcpip&&!project_lock_depth&&!manager_lock_depth);pthread_mutex_lock(mutex);manager_lock_depth++;return pdTRUE;
@@ -198,8 +207,8 @@ static const char *auth_mode_str(wifi_auth_mode_t mode){return "open";}
 static void deliver_events(void){
     for(size_t i=0;i<events_count;i++){
         int event=event_queue[i];
-        if(event==ETHERNET_EVENT_CONNECTED)netifs[1].up=true;
-        if(event==ETHERNET_EVENT_DISCONNECTED||event==ETHERNET_EVENT_STOP)netifs[1].up=false;
+        if(event==ETHERNET_EVENT_CONNECTED){netifs[1].up=true;s_link_mac=s_eth_handle;}
+        if(event==ETHERNET_EVENT_DISCONNECTED||event==ETHERNET_EVENT_STOP){netifs[1].up=false;s_link_mac=NULL;}
         eth_event_handler(s_eth_netif,ETH_EVENT,event,&s_eth_handle);
         net_event_handler(NULL,ETH_EVENT,event,&s_eth_handle);
     }
@@ -226,6 +235,7 @@ static void seed_dhcp_eth(const char *prefix){
 static void hardware_reset(void){
     boot_defaults(false);memset(&manager_state,0,sizeof(manager_state));
     s_state.initialized=false;s_state.mutex=NULL;eth_netif_exists=false;s_eth_netif=NULL;s_link_up=false;
+    s_link_mac=NULL;rx_in_progress=false;
     created_count=destroyed_count=driver_starts=driver_stops=0;events_count=0;driver_running=false;
     driver_stop_hook=NULL;fail_driver_stop=partial_driver_stop=fail_driver_start=false;driver_stop_attempts=0;
     s_driver_stop_complete=false;wifi_present=true;wifi_running=false;wifi_sdk_mode=WIFI_MODE_STA;s_mode=TS_WIFI_MODE_OFF;wifi_failure=-1;scan_failure=0;scan_cleanup_failure=false;memset(wifi_calls,0,sizeof(wifi_calls));reset_registry();
@@ -271,7 +281,7 @@ static void check_eth_lifecycle(void){
     assert(cold_dns.dns1==expected&&dns_writes[0]==(custom?2:1));
     cJSON *visible=cJSON_CreateObject();add_ip_info_to_json(visible,&cold_dns);
     assert(!strcmp(cJSON_GetObjectItem(visible,"dns1")->valuestring,"9.9.9.9"));cJSON_Delete(visible);
-    assert(option_value(&servers[1],DHCP_OPTION_DNS_SERVER,true)==inet_addr(custom?"8.8.8.8":"192.168.50.1"));
+    assert(option_value(&servers[1],DHCP_OPTION_DNS_SERVER)==inet_addr(custom?"8.8.8.8":"192.168.50.1"));
     assert(ts_dhcp_server_load_config()==ESP_OK);
     assert(ts_net_get_ip_info(TS_NET_IF_ETH,&cold_dns)==ESP_OK&&cold_dns.dns1==expected);
     ts_net_if_config_t staged;assert(ts_net_manager_get_config(TS_NET_IF_ETH,&staged)==ESP_OK);
@@ -282,7 +292,7 @@ static void check_eth_lifecycle(void){
     assert(host_resolver[0].addr==inet_addr("223.5.5.5"));
     ts_net_if_status_t observed;assert(ts_net_manager_get_if_status(TS_NET_IF_ETH,&observed)==ESP_OK);
     assert(!strcmp(observed.ip_info.dns1,"223.5.5.5"));
-    assert(option_value(&servers[1],DHCP_OPTION_DNS_SERVER,true)==inet_addr(custom?"8.8.8.8":"192.168.50.1"));
+    assert(option_value(&servers[1],DHCP_OPTION_DNS_SERVER)==inet_addr(custom?"8.8.8.8":"192.168.50.1"));
     assert(ts_dhcp_server_load_config()==ESP_OK&&host_resolver[0].addr==inet_addr("223.5.5.5"));
     }
     record("P2_cold_boot_same_host_DNS_readback_pool_override_empty_offer_and_reload");
@@ -314,7 +324,7 @@ static void check_eth_lifecycle(void){
     record("ETH_valid_custom_host_without_matching_DHCP_pool_is_reachable_failed_resume_not_retried");
     prepare_custom_boot();
     assert(servers[1].server_address.addr==inet_addr("192.168.50.1"));
-    assert(option_value(&servers[1],51,true)==htonl(7200));
+    assert(option_value(&servers[1],51)==htonl(7200));
     assert(created_host.ip.addr!=inet_addr("192.168.50.254")); /* Pool gateway is not host IP. */
     record("ETH_P1_real_manager_create_restore_start_first_OFFER_custom_subnet");
 
@@ -476,6 +486,31 @@ static void pause_driver_stop(void){
 }
 static void *stop_network_thread(void *arg){assert(ts_net_manager_stop(TS_NET_IF_ETH)==ESP_OK);return NULL;}
 static void check_manager_control_boundaries(void){
+    prepare_custom_boot();unsigned attempts=driver_stop_attempts;
+    assert(!pthread_mutex_lock(s_socket_lock));
+    assert(ts_eth_stop()==ESP_ERR_TIMEOUT && driver_stop_attempts==attempts && driver_running);
+    assert(!pthread_mutex_unlock(s_socket_lock));
+    assert(ts_eth_stop()==ESP_OK && !driver_running);
+    record("ETH_busy_SEND_defers_stop_before_SDK_state_change_then_retries");
+    for(unsigned busy_rx=0;busy_rx<2;busy_rx++)for(unsigned disabled=0;disabled<2;disabled++){
+        prepare_custom_boot();
+        if(disabled)assert(ts_dhcp_server_stop(TS_DHCP_IF_ETH)==ESP_OK);
+        esp_netif_dhcp_status_t expected=disabled?ESP_NETIF_DHCP_STOPPED:ESP_NETIF_DHCP_STARTED;
+        if(busy_rx)rx_in_progress=true;else assert(!pthread_mutex_lock(s_socket_lock));
+        assert(do_net_restart("eth")==1);
+        if(busy_rx)rx_in_progress=false;else assert(!pthread_mutex_unlock(s_socket_lock));
+        assert(!driver_stop_attempts&&driver_running&&s_link_up&&s_link_polling&&!events_count);
+        assert(eth_run_requested()==!disabled&&netifs[1].status==expected);
+        if(!disabled){
+            assert(packet(&servers[1],a,DHCPDISCOVER,0,0,DHCPS_STATE_OFFER)==50);
+            assert(packet(&servers[1],b,DHCPDISCOVER,0,0,DHCPS_STATE_OFFER)==100);
+        }
+        assert(do_net_restart("eth")==0&&driver_stop_attempts==1);
+        deliver_events();run_delayed_task();
+        assert(eth_run_requested()==!disabled&&netifs[1].status==expected);
+    }
+    record("ETH_CLI_restart_busy_SEND_preserves_DHCP_offers_or_explicit_stop_and_retries");
+    record("ETH_CLI_restart_busy_RX_preserves_DHCP_offers_or_explicit_stop_and_retries");
     for(unsigned teardown=0;teardown<2;teardown++){
         prepare_custom_boot();control_callbacks=0;callback_start_dhcp=!teardown;
         assert(ts_dhcp_server_register_event_cb(control_callback,NULL)==ESP_OK);

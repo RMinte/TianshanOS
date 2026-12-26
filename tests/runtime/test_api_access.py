@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Actual registry policy lookup: scalar snapshots, no JSON allocation, concurrent updates."""
 from pathlib import Path
+from host_paths import CJSON
 import os,subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2];os.chdir(ROOT)
 fixture=ROOT/'tests/runtime/test_cert_admission.py';text=fixture.read_text();ns={'__name__':'access_fixture','__file__':str(fixture)}
@@ -56,5 +57,5 @@ int main(void){
 '''
 with tempfile.TemporaryDirectory(prefix='ts-api-access-') as tmp:
     c=Path(tmp,'test.c');binary=Path(tmp,'test');c.write_text(code)
-    subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all',*['-I'+str(p) for p in ns['includes']],str(c),str(ns['IDF']/'components/json/cJSON/cJSON.c'),'-lpthread','-o',str(binary)],check=True)
+    subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all',*['-I'+str(p) for p in ns['includes']],str(c),str(CJSON / 'cJSON.c'),'-lpthread','-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True,timeout=30)

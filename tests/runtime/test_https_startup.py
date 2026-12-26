@@ -48,10 +48,10 @@ static void test_free(void *p){if(!p)return;for(unsigned i=0;i<32;i++)if(blocks[
 #define malloc test_malloc
 #define calloc test_calloc
 #define free test_free
-typedef struct {void *userdata;const char **alpn_protos;unsigned tls_handshake_timeout_ms;unsigned char *cacert_buf,*servercert_buf;void *serverkey_buf;size_t cacert_bytes,servercert_bytes,serverkey_bytes;bool use_secure_element;void *ticket_ctx;} esp_tls_cfg_server_t;
+typedef struct {void *userdata;const char **alpn_protos;unsigned tls_handshake_timeout_ms;int tls_version;const int *ciphersuites_list;const void *server_key;unsigned char *cacert_buf,*servercert_buf;void *serverkey_buf;size_t cacert_bytes,servercert_bytes,serverkey_bytes;bool use_secure_element;void *ticket_ctx;} esp_tls_cfg_server_t;
 typedef void *httpd_handle_t;
 typedef struct {void *global_transport_ctx;void(*global_transport_ctx_free_fn)(void*);int(*open_fn)(httpd_handle_t,int);unsigned server_port;} httpd_config_t;
-struct httpd_ssl_config {httpd_config_t httpd;bool session_tickets,use_secure_element,use_ecdsa_peripheral;void *ssl_userdata;const char **alpn_protos;unsigned tls_handshake_timeout_ms;int user_cb;const unsigned char *cacert_pem,*servercert,*prvtkey_pem;size_t cacert_len,servercert_len,prvtkey_len;unsigned port_secure,port_insecure;int transport_mode;};
+struct httpd_ssl_config {httpd_config_t httpd;bool session_tickets,use_secure_element,use_ecdsa_peripheral;void *ssl_userdata;const char **alpn_protos;unsigned tls_handshake_timeout_ms;int tls_version;const int *ciphersuites_list;const void *server_key;int user_cb;const unsigned char *cacert_pem,*servercert,*prvtkey_pem;size_t cacert_len,servercert_len,prvtkey_len;unsigned port_secure,port_insecure;int transport_mode;};
 typedef struct httpd_ssl_ctx {esp_tls_cfg_server_t *tls_cfg;int user_cb;int(*open_fn)(httpd_handle_t,int);} httpd_ssl_ctx_t;
 static int esp_tls_cfg_server_session_tickets_init(esp_tls_cfg_server_t *cfg){cfg->ticket_ctx=malloc(31);return cfg->ticket_ctx?ESP_OK:ESP_ERR_NO_MEM;}
 static void esp_tls_cfg_server_session_tickets_free(esp_tls_cfg_server_t *cfg){if(cfg)free(cfg->ticket_ctx);}

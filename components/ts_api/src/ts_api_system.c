@@ -483,9 +483,13 @@ static esp_err_t api_system_memory_detail(const cJSON *params, ts_api_result_t *
     size_t iram_text_size = (size_t)(&_iram_text_end - &_iram_text_start) * sizeof(uint32_t);
     cJSON_AddNumberToObject(iram, "text_size", iram_text_size);
 
-    /* IRAM heap (8-bit capable internal) */
+    /* Memory protection leaves no executable heap on RM-01. */
+#ifdef MALLOC_CAP_EXEC
     size_t iram_free = heap_caps_get_free_size(MALLOC_CAP_32BIT | MALLOC_CAP_EXEC);
     size_t iram_total = heap_caps_get_total_size(MALLOC_CAP_32BIT | MALLOC_CAP_EXEC);
+#else
+    size_t iram_free = 0, iram_total = 0;
+#endif
     cJSON_AddNumberToObject(iram, "heap_total", iram_total);
     cJSON_AddNumberToObject(iram, "heap_free", iram_free);
 

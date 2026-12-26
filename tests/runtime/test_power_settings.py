@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Local production API/CLI power-setting probes; no hardware or NVS writes."""
 from pathlib import Path
+from host_paths import CJSON
 import argparse
 import os
 import re
@@ -292,7 +293,7 @@ int main(int argc, char **argv) {
     vSemaphoreDelete(s_pp.state_mutex); assert(ts_api_deinit() == ESP_OK); printf("PASS %s\n", argv[1]);
 }
 '''
-cjson = idf / 'components/json/cJSON'
+cjson = CJSON
 argtable = idf / 'components/console/argtable3'
 with tempfile.TemporaryDirectory(prefix='ts-power-settings-') as directory:
     build = Path(directory); (build / 'test.c').write_text(code)

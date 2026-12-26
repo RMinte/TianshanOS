@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Production path guard and API writers; synthetic FS/SSH/LED mutation boundary."""
 from pathlib import Path
+from host_paths import CJSON
 from zipfile import ZipFile
 import argparse,os,re,subprocess,tempfile
 ROOT=Path(__file__).resolve().parents[2]
 p=argparse.ArgumentParser();p.add_argument('--source-package');args=p.parse_args()
-IDF=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))
 def source(path):
     if args.source_package:
         with ZipFile(args.source_package) as z:
@@ -79,6 +79,6 @@ int main(void){
 """
 with tempfile.TemporaryDirectory(prefix='ts-external-writes-') as tmp:
     c=Path(tmp)/'test.c';exe=Path(tmp)/'test';c.write_text(code)
-    includes=[ROOT/'tests/runtime/storage_stubs',ROOT/'components/ts_storage/include',ROOT/'components/ts_core/ts_config/include',ROOT/'components/ts_api/include',IDF/'components/json/cJSON']
-    subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all',*['-I'+str(i) for i in includes],str(c),str(IDF/'components/json/cJSON/cJSON.c'),'-o',str(exe)],check=True,cwd=ROOT)
+    includes=[ROOT/'tests/runtime/storage_stubs',ROOT/'components/ts_storage/include',ROOT/'components/ts_core/ts_config/include',ROOT/'components/ts_api/include',CJSON]
+    subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all',*['-I'+str(i) for i in includes],str(c),str(CJSON / 'cJSON.c'),'-o',str(exe)],check=True,cwd=ROOT)
     subprocess.run([str(exe)],check=True,cwd=ROOT)

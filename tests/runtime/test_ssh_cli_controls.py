@@ -2,7 +2,7 @@
 from pathlib import Path
 import argparse
 import re
-from test_console_lifecycle import RTOS, IDF, body, run_native
+from test_console_lifecycle import CJSON, RTOS, IDF, body, run_native
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source-root', type=Path, default=Path('.'))
@@ -318,4 +318,4 @@ for directory in ['components/ts_security/include','components/ts_automation/inc
     headers.update({p.name:p.read_text() for p in Path(directory).glob('*.h')})
 argtable=IDF/'components/console/argtable3'
 headers['argtable3/argtable3.h']=(argtable/'argtable3.h').read_text()
-run_native(code,[IDF/'components/console/split_argv.c',IDF/'components/json/cJSON/cJSON.c',*sorted(argtable.glob('*.c'))],headers)
+run_native(code,[IDF/'components/console/split_argv.c',CJSON / 'cJSON.c',*sorted(argtable.glob('*.c'))],headers)
