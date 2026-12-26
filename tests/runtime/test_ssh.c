@@ -42,6 +42,12 @@ void libssh2_exit(void){}
 LIBSSH2_SESSION *libssh2_session_init_ex(LIBSSH2_ALLOC_FUNC((*a)),LIBSSH2_FREE_FUNC((*f)),LIBSSH2_REALLOC_FUNC((*r)),void *abstract){++sessions;return calloc(1,sizeof(LIBSSH2_SESSION));}
 int libssh2_session_free(LIBSSH2_SESSION*s){--sessions;free(s);return 0;}
 void libssh2_session_set_blocking(LIBSSH2_SESSION*s,int blocking){assert(!blocking);}
+int libssh2_session_method_pref(LIBSSH2_SESSION*s,int method,const char*prefs){
+ assert(method==LIBSSH2_METHOD_HOSTKEY && !strstr(prefs,"ssh-rsa"));
+ const char *cert=strstr(prefs,"-cert-"),*rsa=strstr(prefs,"rsa-sha2-512,");
+ assert(cert && rsa && rsa<cert && !strncmp(prefs,"ecdsa-sha2-nistp256,",20));
+ return 0;
+}
 int libssh2_session_handshake(LIBSSH2_SESSION*s,libssh2_socket_t fd){return handshake_rc?handshake_rc:phase==1?LIBSSH2_ERROR_EAGAIN:0;}
 int libssh2_session_block_directions(LIBSSH2_SESSION*s){return LIBSSH2_SESSION_BLOCK_INBOUND;}
 void *libssh2_session_callback_set(LIBSSH2_SESSION*s,int cb,void*f){return NULL;}

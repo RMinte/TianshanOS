@@ -23,6 +23,7 @@ LIBSSH2_SESSION *libssh2_session_init_ex(LIBSSH2_ALLOC_FUNC((*a)),LIBSSH2_FREE_F
 int libssh2_channel_free(LIBSSH2_CHANNEL*c){if(driver_close_again && !c->owner->local_closed)return LIBSSH2_ERROR_EAGAIN;assert(c==driver_channel);driver_channel=NULL;driver_channels--;free(c);return 0;}
 int libssh2_session_abort(LIBSSH2_SESSION*s){s->local_closed=true;if(driver_channel){int r=libssh2_channel_free(driver_channel);if(r)return r;}driver_sessions--;free(s);return 0;}
 void libssh2_session_set_blocking(LIBSSH2_SESSION*s,int b){(void)s;assert(!b);}
+int libssh2_session_method_pref(LIBSSH2_SESSION*s,int method,const char*prefs){(void)s;(void)prefs;assert(method==LIBSSH2_METHOD_HOSTKEY);return 0;}
 void *libssh2_session_callback_set(LIBSSH2_SESSION*s,int c,void*f){(void)s;(void)c;(void)f;return NULL;}
 int libssh2_session_handshake(LIBSSH2_SESSION*s,libssh2_socket_t f){(void)s;(void)f;return 0;}
 int libssh2_session_block_directions(LIBSSH2_SESSION*s){(void)s;return LIBSSH2_SESSION_BLOCK_INBOUND;}

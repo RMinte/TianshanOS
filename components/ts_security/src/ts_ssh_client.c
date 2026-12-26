@@ -344,6 +344,17 @@ esp_err_t ts_ssh_connect_with_verifier(ts_ssh_session_t s, ts_ssh_verify_cb_t ve
     s->send_data=libssh2_session_callback_set(s->session,LIBSSH2_CALLBACK_SEND,(void *)checked_send);
     s->recv_data=libssh2_session_callback_set(s->session,LIBSSH2_CALLBACK_RECV,(void *)checked_recv);
     libssh2_session_set_blocking(s->session, 0);
+    /* Existing pins identify the negotiated blob. Prefer the original public
+     * keys when a server also advertises an OpenSSH host certificate. */
+    if (libssh2_session_method_pref(s->session, LIBSSH2_METHOD_HOSTKEY,
+            "ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,"
+            "rsa-sha2-512,rsa-sha2-256,"
+            "ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,"
+            "ecdsa-sha2-nistp521-cert-v01@openssh.com,"
+            "rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com")) {
+        s->fail = TS_SSH_FAIL_HANDSHAKE;
+        goto failed;
+    }
     while ((rc = libssh2_session_handshake(s->session, s->sock)) == LIBSSH2_ERROR_EAGAIN)
         if (ts_ssh_wait_socket(s) < 0)
             goto timeout;
