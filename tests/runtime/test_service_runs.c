@@ -13,6 +13,7 @@
 #endif
 #include "freertos/task.h"
 #include "ts_ssh_service.h"
+#include "ts_known_hosts.h"
 #include "ts_ssh_log_watch.h"
 #include "ts_automation_config.h"
 #include "ts_rule_engine.h"
@@ -72,19 +73,25 @@ esp_err_t ts_ssh_commands_config_get(const char *id,ts_ssh_command_config_t *out
 {if(!definition_present||strcmp(command.id,id))return ESP_ERR_NOT_FOUND;*out=command;return ESP_OK;}
 esp_err_t ts_ssh_hosts_config_get(const char *id,ts_ssh_host_config_t *out)
 {if(strcmp(current_host.id,id))return ESP_ERR_NOT_FOUND;*out=current_host;return ESP_OK;}
-static bool missing_key;
+static bool missing_key, rotated;
 esp_err_t ts_keystore_load_private_key(const char *id,char **key,size_t *length)
-{assert(!strcmp(id,"original-key"));if(missing_key)return ESP_ERR_NOT_FOUND;*key=strdup("PRIVATE SYNTHETIC MATERIAL");*length=strlen(*key);return ESP_OK;}
+{assert(!strcmp(id,"original-key"));if(missing_key)return ESP_ERR_NOT_FOUND;*key=strdup(rotated?"REPLACEMENT FIXTURE":"PRIVATE SYNTHETIC MATERIAL");*length=strlen(*key);return ESP_OK;}
 static ts_ssh_origin_t last_origin;
 struct ts_ssh_session_s {char host[64],username[32];};
 static char last_target[64],last_command[8192],launched_command[8192];static bool remote_running,fail_transport,invalidate_on_log,ready_log=true;
 static const char *verify_during_log;
-static unsigned log_reads;
+static unsigned log_reads, destroyed;
+enum watch_case { NORMAL, WAIT_READY, DROP, REVOKE, CHANGED, EXPIRE, CANCEL, FAILED, DECLINE, ROTATE };
+static enum watch_case scenario;
+static atomic_bool saw_log;
+bool ts_ssh_is_connected(ts_ssh_session_t session){return session && scenario!=REVOKE;}
+esp_err_t ts_known_hosts_verify(ts_ssh_session_t session,ts_host_verify_result_t *status,ts_known_host_t *info)
+{assert(session && !info);*status=scenario==CHANGED?TS_HOST_VERIFY_MISMATCH:TS_HOST_VERIFY_OK;return ESP_OK;}
 static esp_err_t control(const char *id,ts_service_operation_t kind);
 static char identity[96]="abcd-1234:123:456";
 esp_err_t ts_ssh_session_create(const ts_ssh_config_t *cfg,ts_ssh_session_t *out)
 {last_origin=cfg->origin;*out=calloc(1,sizeof(**out));strcpy((*out)->host,cfg->host);strcpy((*out)->username,cfg->username);return ESP_OK;}
-esp_err_t ts_ssh_session_destroy(ts_ssh_session_t session){free(session);return ESP_OK;}
+esp_err_t ts_ssh_session_destroy(ts_ssh_session_t session){++destroyed;free(session);return ESP_OK;}
 esp_err_t ts_ssh_connect(ts_ssh_session_t session){++connections;strcpy(last_target,session->host);return fail_transport?ESP_ERR_TIMEOUT:ESP_OK;}
 const char *ts_ssh_connect_reason(ts_ssh_session_t session,const char **stage){(void)session;*stage=fail_transport?"timeout":"connect";return fail_transport?"ssh_connect_timeout":"ssh_connect_failed";}
 esp_err_t ts_ssh_exec(ts_ssh_session_t session,const char *text,ts_ssh_exec_result_t *result)
@@ -107,13 +114,30 @@ esp_err_t ts_ssh_exec(ts_ssh_session_t session,const char *text,ts_ssh_exec_resu
         if(invalidate_on_log){++epoch;invalidate_on_log=false;}
         if(verify_during_log){const char *id=verify_during_log;verify_during_log=NULL;fail_transport=true;
             assert(control(id,TS_SERVICE_VERIFY)==ESP_ERR_TIMEOUT);fail_transport=false;}
-        token=ready_log?"READY\n":"WAITING\n";
+        saw_log=true;
+        if(scenario==ROTATE)rotated=true;
+        if(scenario==DROP && log_reads==2)return ESP_ERR_TIMEOUT;
+        if(scenario!=NORMAL && log_reads==1)token="WAITING\n";
+        else if(scenario==FAILED)token="FAIL\n";
+        else if(scenario==EXPIRE || scenario==CANCEL)token="WAITING\n";
+        else token=ready_log?"READY\n":"WAITING\n";
     }
     else if(strstr(text,"kill -TERM")){remote_running=false;token="STOPPED\n";}
     else{snprintf(response,sizeof(response),"RUNNING %s\n",identity);token=remote_running?response:"STOPPED\n";}
     result->stdout_data=strdup(token);result->stdout_len=strlen(token);return ESP_OK;
 }
 void ts_ssh_exec_result_free(ts_ssh_exec_result_t *result){free(result->stdout_data);free(result->stderr_data);memset(result,0,sizeof(*result));}
+static bool offer_launch;
+static ts_ssh_session_t offered;
+static char *offered_key;
+bool ts_ssh_prepare_watch(ts_ssh_session_t session, const ts_ssh_host_config_t *host,
+                          ts_ssh_origin_t source, const char *key,
+                          bool (*cancelled)(void *), void *context)
+{
+    assert(session==offered && key==offered_key && !strcmp(host->host,session->host));
+    assert(source==TS_SSH_MANUAL && !cancelled(context));
+    return scenario!=DECLINE;
+}
 #include "../../components/ts_security/src/ts_ssh_service.c"
 
 static ts_ssh_run_origin_t origin(void)
@@ -143,7 +167,9 @@ static void start(char id[32],bool fail_receipt_save)
     ts_ssh_exec_result_t result={0};assert(ts_ssh_exec(session,text,&result)==ESP_OK);
     fail_store=fail_receipt_save;esp_err_t ret=ts_ssh_service_finish(id,generation,result.stdout_data,session);fail_store=false;
     assert(ret==(fail_receipt_save?ESP_FAIL:ESP_OK));ts_ssh_service_complete_operation(id,operation,ret);
-    ts_ssh_exec_result_free(&result);ts_ssh_session_destroy(session);free(key);
+    ts_ssh_exec_result_free(&result);
+    if(offer_launch){offered=session;offered_key=key;return;}
+    ts_ssh_session_destroy(session);free(key);
 }
 static void *reap_remote(void *pid){while(waitpid(-(pid_t)(intptr_t)pid,NULL,0)>0){}return NULL;}
 static int real_remote_cases(void)
@@ -232,6 +258,16 @@ int main(void)
     /* Controller and host restarts leave a record, not a permanent start lock. */
     strcpy(current_host.host,"192.0.2.8");launches=0;start(id,false);remote_running=false;
     reboot_registry();assert(!strcmp(cached(id).state,"unknown"));
+    /* A failed preflight cannot clear a durable launch, even if the
+     * simulated process has in fact exited. Only a later probe can. */
+    unsigned prior_launches=launches;
+    uint32_t prior_generation=cached(id).generation;
+    fail_transport=true;
+    assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,&reason,TS_SSH_MANUAL)==ESP_ERR_TIMEOUT);
+    assert(reason&&!strcmp(reason,"ssh_connect_timeout"));
+    assert(durable_count()==1&&launches==prior_launches&&!cached(id).busy);
+    assert(cached(id).generation==prior_generation&&!strcmp(cached(id).state,"unknown"));
+    fail_transport=false;
     assert(ts_ssh_service_check_start(command.id,&current_host,NULL,0,&reason,TS_SSH_MANUAL)==ESP_OK&&!durable_count());
     launches=0;start(id,false);assert(remote_running);assert(control(id,TS_SERVICE_STOP)==ESP_OK);
 
@@ -252,30 +288,77 @@ int main(void)
     assert(control(id,TS_SERVICE_VERIFY)==ESP_OK&&!strcmp(cached(id).state,"ready"));
     assert(control(id,TS_SERVICE_STOP)==ESP_OK);
 
-    launches=0;start(id,false);status=cached(id);
+    offer_launch=true;launches=0;start(id,false);status=cached(id);
     ts_ssh_log_watch_config_t retry_watch={.run_generation=status.generation,.timeout_sec=1,.check_interval_ms=1};
     strcpy(retry_watch.run_id,id);strcpy(retry_watch.ready_pattern,"ready");
-    verify_during_log=id;log_reads=0;ts_ssh_log_watch_handle_t retry_handle;
-    assert(ts_ssh_log_watch_start(&retry_watch,&retry_handle)==ESP_OK);join_tasks();
+    verify_during_log=id;log_reads=0;
+    assert(ts_ssh_log_watch_start_with_session(&retry_watch,&offered,&offered_key)==ESP_OK);join_tasks();
     assert(log_reads>=2&&!strcmp(cached(id).state,"ready"));
     assert(control(id,TS_SERVICE_STOP)==ESP_OK);
+
+    static const struct {
+        enum watch_case mode;
+        unsigned connects, reads;
+        const char *state;
+    } cases[] = {
+        {WAIT_READY, 1, 2, "ready"},   {DECLINE, 2, 2, "ready"},
+        {REVOKE, 1, 0, "unknown"},
+        {CHANGED, 1, 0, "unknown"},
+        {DROP, 2, 3, "ready"},   {ROTATE, 2, 2, "ready"},
+        {FAILED, 1, 2, "failed"},  {CANCEL, 1, 1, "unknown"},
+        {EXPIRE, 1, 0, "timeout"}
+    };
+    for(unsigned i=0;i<sizeof(cases)/sizeof(cases[0]);++i){
+        unsigned initial=connections,freed=destroyed;
+        scenario=cases[i].mode;
+        rotated=saw_log=false;log_reads=launches=0;
+        start(id,false);
+        strcpy(retry_watch.run_id,id);retry_watch.run_generation=cached(id).generation;
+        retry_watch.check_interval_ms=scenario==EXPIRE?100:scenario==CANCEL?700:2;
+        if(scenario==WAIT_READY){
+            retry_watch.run_generation++;
+            assert(ts_ssh_log_watch_start_with_session(&retry_watch,&offered,&offered_key)==ESP_ERR_INVALID_STATE);
+            assert(offered && offered_key);
+            retry_watch.run_generation--;
+            fail_task_create=true;
+            assert(ts_ssh_log_watch_start_with_session(&retry_watch,&offered,&offered_key)==ESP_ERR_NO_MEM);
+            assert(offered && offered_key);
+            fail_task_create=false;
+        }
+        assert(ts_ssh_log_watch_start_with_session(&retry_watch,&offered,&offered_key)==ESP_OK);
+        if(scenario==DECLINE){assert(offered && offered_key);ts_ssh_session_destroy(offered);free(offered_key);}
+        else assert(!offered && !offered_key);
+        if(scenario==CANCEL){
+            struct timespec delay={0,1000000};
+            for(unsigned j=0;j<500&&!saw_log;++j)nanosleep(&delay,NULL);
+            assert(saw_log && ts_ssh_log_watch_cancel_run(id)==ESP_OK);
+        }
+        join_tasks();
+        assert(launches==1 && connections-initial==cases[i].connects);
+        assert(destroyed-freed==connections-initial);
+        assert(scenario==EXPIRE ? log_reads>1 : log_reads==cases[i].reads);
+        assert(!strcmp(cached(id).state,cases[i].state));
+        assert(control(id,TS_SERVICE_STOP)==ESP_OK);
+    }
+    rotated=false;
+    scenario=NORMAL;
 
     /* Delayed log completion updates the old run, never the new source's vars. */
     launches=0;start(id,false);status=cached(id);before=variable_writes;
     ts_ssh_log_watch_config_t watch={.run_generation=status.generation,.timeout_sec=1,.check_interval_ms=1};
-    strcpy(watch.run_id,id);strcpy(watch.ready_pattern,"ready");strcpy(watch.var_name,"job");invalidate_on_log=true;
-    ts_ssh_log_watch_handle_t old_handle;assert(ts_ssh_log_watch_start(&watch,&old_handle)==ESP_OK);join_tasks();
+    strcpy(watch.run_id,id);strcpy(watch.ready_pattern,"ready");invalidate_on_log=true;
+    char old_id[32];strcpy(old_id,id);assert(ts_ssh_log_watch_start_with_session(&watch,&offered,&offered_key)==ESP_OK);join_tasks();
     assert(!strcmp(cached(id).state,"ready")&&variable_writes==before+1); /* initial checking only */
     assert(control(id,TS_SERVICE_STOP)==ESP_OK);
 
-    /* Cancellation owns worker cleanup; stale handles cannot cancel a new run. */
+    /* Cancelling an earlier run ID must leave the new worker alone. */
     launches=0;start(id,false);status=cached(id);strcpy(watch.run_id,id);watch.run_generation=status.generation;
-    ready_log=false;watch.check_interval_ms=1000;ts_ssh_log_watch_handle_t handle=0;
-    fail_task_create=true;assert(ts_ssh_log_watch_start(&watch,&handle)==ESP_ERR_NO_MEM&&!handle);fail_task_create=false;
-    assert(ts_ssh_log_watch_start(&watch,&handle)==ESP_OK&&handle!=old_handle);
-    assert(ts_ssh_log_watch_stop(old_handle)==ESP_ERR_NOT_FOUND);
-    assert(ts_ssh_log_watch_stop(handle)==ESP_OK);join_tasks();
-    assert(!ts_ssh_log_watch_pending(handle)&&remote_running&&!strcmp(cached(id).state,"unknown"));
+    ready_log=false;watch.check_interval_ms=1000;
+    assert(ts_ssh_log_watch_start_with_session(&watch,&offered,&offered_key)==ESP_OK);
+    assert(ts_ssh_log_watch_cancel_run(old_id)==ESP_OK && cached(id).generation==status.generation);
+    assert(ts_ssh_log_watch_cancel_run(id)==ESP_OK);join_tasks();
+    assert(remote_running&&!strcmp(cached(id).state,"unknown"));
+    offer_launch=false;
     ts_ssh_service_observe(id,status.generation,"ready");assert(!strcmp(cached(id).state,"unknown"));
     assert(control(id,TS_SERVICE_STOP)==ESP_OK);ready_log=true;
 

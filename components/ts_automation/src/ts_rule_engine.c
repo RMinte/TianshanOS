@@ -1012,7 +1012,7 @@ static bool check_action_condition(const ts_auto_action_t *action)
         .op = action->condition.op,
         .value = action->condition.value,
     };
-    memcpy(cond.variable, action->condition.variable, strnlen(action->condition.variable, sizeof(cond.variable) - 1));
+    strlcpy(cond.variable, action->condition.variable, sizeof(cond.variable));
 
     bool result = ts_rule_eval_condition(&cond);
 

@@ -8,6 +8,7 @@
  */
 
 #include "ts_known_hosts.h"
+#include "ts_fixed_field.h"
 #include "ts_maintenance.h"
 #include "ts_ssh_client.h"
 #include "esp_log.h"
@@ -251,10 +252,10 @@ esp_err_t ts_known_hosts_verify(ts_ssh_session_t session,
     /* 填充 host_info */
     if (host_info) {
         memset(host_info,0,sizeof(*host_info));
-        strncpy(host_info->host, host, sizeof(host_info->host) - 1);
+        strlcpy(host_info->host, host, sizeof(host_info->host));
         host_info->port = port;
         host_info->type = key_type;
-        memcpy(host_info->fingerprint, current_fp, strnlen(current_fp, sizeof(host_info->fingerprint) - 1));
+        strlcpy(host_info->fingerprint, current_fp, sizeof(host_info->fingerprint));
         host_info->added_time = 0;
     }
     
@@ -280,6 +281,10 @@ esp_err_t ts_known_hosts_verify(ts_ssh_session_t session,
         return ret;
     }
     
+    if (len != sizeof(stored) || !memchr(stored.fingerprint, 0, sizeof(stored.fingerprint))) {
+        *result = TS_HOST_VERIFY_ERROR;
+        return ESP_ERR_INVALID_SIZE;
+    }
     /* 比较指纹 */
     if (strcmp(current_fp, stored.fingerprint) == 0) {
         *result = TS_HOST_VERIFY_OK;
@@ -388,10 +393,8 @@ esp_err_t ts_known_hosts_add_manual(const char *host, uint16_t port,
         .type = (uint8_t)type,
         .added_time = (uint32_t)time(NULL)
     };
-    strncpy(stored.host, host, sizeof(stored.host) - 1);
-    stored.host[sizeof(stored.host) - 1] = '\0';
-    strncpy(stored.fingerprint, fingerprint, sizeof(stored.fingerprint) - 1);
-    stored.fingerprint[sizeof(stored.fingerprint) - 1] = '\0';
+    strlcpy(stored.host, host, sizeof(stored.host));
+    strlcpy(stored.fingerprint, fingerprint, sizeof(stored.fingerprint));
     
     /* 生成键名 */
     char nvs_key[32];
@@ -481,10 +484,10 @@ esp_err_t ts_known_hosts_get(const char *host, uint16_t port,
     if (ret == ESP_OK && len != sizeof(stored)) return ESP_ERR_INVALID_SIZE;
     if (ret == ESP_OK) {
         memset(info,0,sizeof(*info));
-        strncpy(info->host, host, sizeof(info->host) - 1);
+        strlcpy(info->host, host, sizeof(info->host));
         info->port = port;
         info->type = (ts_host_key_type_t)stored.type;
-        memcpy(info->fingerprint, stored.fingerprint, strnlen(stored.fingerprint, sizeof(info->fingerprint) - 1));
+        TS_COPY_FIXED_FIELD(info->fingerprint, stored.fingerprint);
         info->added_time = stored.added_time;
     }
     
@@ -529,18 +532,17 @@ esp_err_t ts_known_hosts_list(ts_known_host_t *hosts, size_t max_hosts,
             esp_err_t get_ret = nvs_get_blob(s_state.nvs, info.key, &stored, &len);
             ESP_LOGI(TAG, "Reading key '%s': %s, len=%zu", info.key, esp_err_to_name(get_ret), len);
             
-            if (get_ret == ESP_OK) {
+            if (get_ret == ESP_OK && len == sizeof(stored)) {
                 /* 从存储的数据中读取主机信息 */
                 ts_known_host_t *entry = &hosts[*count];
                 memset(entry, 0, sizeof(*entry));
-                memcpy(entry->host, stored.host, strnlen(stored.host, sizeof(entry->host) - 1));
+                TS_COPY_FIXED_FIELD(entry->host, stored.host);
                 entry->port = stored.port;
                 entry->type = (ts_host_key_type_t)stored.type;
-                memcpy(entry->fingerprint, stored.fingerprint,
-                       strnlen(stored.fingerprint, sizeof(entry->fingerprint) - 1));
+                TS_COPY_FIXED_FIELD(entry->fingerprint, stored.fingerprint);
                 entry->added_time = stored.added_time;
                 
-                ESP_LOGI(TAG, "Added host[%zu]: %s:%u", *count, stored.host, stored.port);
+                ESP_LOGI(TAG, "Added host[%zu]: %s:%u", *count, entry->host, entry->port);
                 (*count)++;
             }
         }

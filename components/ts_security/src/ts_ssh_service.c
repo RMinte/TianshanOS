@@ -598,12 +598,6 @@ esp_err_t ts_ssh_service_verify_instance(const char *id,uint32_t generation,ts_s
     bool running=false;char actual[96]={0};esp_err_t ret=probe(session,&record,false,&running,actual);
     return ret==ESP_OK&&(!running||strcmp(actual,record.instance))?ESP_ERR_INVALID_STATE:ret;
 }
-bool ts_ssh_service_observation_valid(const char *id,uint32_t generation)
-{
-    xSemaphoreTake(mutex,portMAX_DELAY);service_t *s=find(id);
-    bool valid=s&&s->status.generation==generation&&s->record.instance[0]&&strcmp(s->status.state,"stopped")&&strcmp(s->status.state,"stopping");
-    xSemaphoreGive(mutex);return valid;
-}
 bool ts_ssh_service_observation_begin(const char *id,uint32_t generation,uint64_t *revision)
 {
     xSemaphoreTake(mutex,portMAX_DELAY);service_t *s=find(id);

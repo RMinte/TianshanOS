@@ -11,6 +11,7 @@
 #include "esp_app_format.h"
 #include "nvs_flash.h"
 #include "nvs.h"
+#include "ts_ota_desc_internal.h"
 #include "ts_ota.h"
 
 static const char *TAG = "ts_ota_rollback";
@@ -37,8 +38,7 @@ esp_err_t ts_ota_get_running_partition_info(ts_ota_partition_info_t *info)
         return ESP_ERR_NOT_FOUND;
     }
 
-    strncpy(info->label, running->label, sizeof(info->label) - 1);
-    info->label[sizeof(info->label) - 1] = '\0';
+    TS_COPY_FIXED_FIELD(info->label, running->label);
     info->address = running->address;
     info->size = running->size;
     info->is_running = true;
@@ -47,15 +47,7 @@ esp_err_t ts_ota_get_running_partition_info(ts_ota_partition_info_t *info)
     // Get version info
     const esp_app_desc_t *desc = esp_app_get_description();
     if (desc) {
-        strncpy(info->version.version, desc->version, sizeof(info->version.version) - 1);
-        strncpy(info->version.project_name, desc->project_name, sizeof(info->version.project_name) - 1);
-        info->version.project_name[sizeof(info->version.project_name) - 1] = '\0';
-        strncpy(info->version.compile_time, desc->time, sizeof(info->version.compile_time) - 1);
-        strncpy(info->version.compile_date, desc->date, sizeof(info->version.compile_date) - 1);
-        info->version.compile_date[sizeof(info->version.compile_date) - 1] = '\0';
-        strncpy(info->version.idf_version, desc->idf_ver, sizeof(info->version.idf_version) - 1);
-        info->version.idf_version[sizeof(info->version.idf_version) - 1] = '\0';
-        info->version.secure_version = desc->secure_version;
+        copy_app_version(&info->version, desc, true);
     }
 
     return ESP_OK;
@@ -78,8 +70,7 @@ esp_err_t ts_ota_get_next_partition_info(ts_ota_partition_info_t *info)
         return ESP_ERR_NOT_FOUND;
     }
 
-    strncpy(info->label, next->label, sizeof(info->label) - 1);
-    info->label[sizeof(info->label) - 1] = '\0';
+    TS_COPY_FIXED_FIELD(info->label, next->label);
     info->address = next->address;
     info->size = next->size;
     info->is_running = false;
@@ -89,15 +80,7 @@ esp_err_t ts_ota_get_next_partition_info(ts_ota_partition_info_t *info)
     esp_err_t ret = esp_ota_get_partition_description(next, &desc);
     if (ret == ESP_OK) {
         info->is_bootable = true;
-        strncpy(info->version.version, desc.version, sizeof(info->version.version) - 1);
-        strncpy(info->version.project_name, desc.project_name, sizeof(info->version.project_name) - 1);
-        info->version.project_name[sizeof(info->version.project_name) - 1] = '\0';
-        strncpy(info->version.compile_time, desc.time, sizeof(info->version.compile_time) - 1);
-        strncpy(info->version.compile_date, desc.date, sizeof(info->version.compile_date) - 1);
-        info->version.compile_date[sizeof(info->version.compile_date) - 1] = '\0';
-        strncpy(info->version.idf_version, desc.idf_ver, sizeof(info->version.idf_version) - 1);
-        info->version.idf_version[sizeof(info->version.idf_version) - 1] = '\0';
-        info->version.secure_version = desc.secure_version;
+        copy_app_version(&info->version, &desc, true);
     } else {
         info->is_bootable = false;
     }
@@ -122,8 +105,7 @@ esp_err_t ts_ota_get_boot_partition_info(ts_ota_partition_info_t *info)
         return ESP_ERR_NOT_FOUND;
     }
 
-    strncpy(info->label, boot->label, sizeof(info->label) - 1);
-    info->label[sizeof(info->label) - 1] = '\0';
+    TS_COPY_FIXED_FIELD(info->label, boot->label);
     info->address = boot->address;
     info->size = boot->size;
 
@@ -135,12 +117,7 @@ esp_err_t ts_ota_get_boot_partition_info(ts_ota_partition_info_t *info)
     esp_err_t ret = esp_ota_get_partition_description(boot, &desc);
     if (ret == ESP_OK) {
         info->is_bootable = true;
-        strncpy(info->version.version, desc.version, sizeof(info->version.version) - 1);
-        strncpy(info->version.project_name, desc.project_name, sizeof(info->version.project_name) - 1);
-        info->version.project_name[sizeof(info->version.project_name) - 1] = '\0';
-        strncpy(info->version.compile_time, desc.time, sizeof(info->version.compile_time) - 1);
-        strncpy(info->version.compile_date, desc.date, sizeof(info->version.compile_date) - 1);
-        info->version.compile_date[sizeof(info->version.compile_date) - 1] = '\0';
+        copy_app_version(&info->version, &desc, false);
     }
 
     return ESP_OK;

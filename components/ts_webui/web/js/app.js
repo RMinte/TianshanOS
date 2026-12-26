@@ -542,12 +542,14 @@ let subscriptionManager = null;  // WebSocket 订阅管理器
 //                         WebSocket 订阅管理器
 // =========================================================================
 
+const SERVICE_CHANGE_TOPIC = 'automation.services.changed';
 class SubscriptionManager {
     constructor(ws) {
         this.ws = ws;
         this.subscriptions = new Map(); // topic -> Set(callbacks)
         this.subscriptionParams = new Map();
-        this.activeSubs = new Set();    // 已激活的 topic
+        this.activeSubs = new Set();    // 已发送订阅请求的 topic
+        this.serviceAckSocket = null;
     }
 
     /**
@@ -596,6 +598,7 @@ class SubscriptionManager {
         if (this.subscriptions.get(topic).size === 0) {
             this.subscriptions.delete(topic);
             this.subscriptionParams.delete(topic);
+            if (topic === SERVICE_CHANGE_TOPIC) this.serviceAckSocket = null;
             if (this.activeSubs.has(topic)) {
                 this.ws.send({
                     type: 'unsubscribe',
@@ -608,6 +611,7 @@ class SubscriptionManager {
     }
 
     restore() {
+        this.serviceAckSocket = null;
         this.subscriptions.forEach((callbacks, topic) => {
             this.ws.send({type: 'subscribe', topic, params: this.subscriptionParams.get(topic)});
         });
@@ -620,9 +624,12 @@ class SubscriptionManager {
     handleMessage(msg) {
         // 处理订阅确认
         if (msg.type === 'subscribed' || msg.type === 'unsubscribed') {
-            // Close the snapshot/subscription gap after a reconnect.
-            if (msg.type === 'subscribed' && msg.success && msg.topic === 'automation.services.changed')
-                this.subscriptions.get(msg.topic)?.forEach(callback => callback(msg));
+            if (msg.topic === SERVICE_CHANGE_TOPIC) {
+                const callbacks = this.subscriptions.get(msg.topic);
+                const confirmed = callbacks && msg.type === 'subscribed' && msg.success;
+                this.serviceAckSocket = confirmed ? this.ws.ws : null;
+                if (confirmed) callbacks.forEach(callback => callback(msg));
+            }
             const status = msg.success ? 'OK' : 'Fail';
             console.log(`[SubscriptionMgr] ${msg.type}: ${msg.topic} ${status}`);
             if (!msg.success && msg.error) {
@@ -657,6 +664,7 @@ class SubscriptionManager {
         this.subscriptions.clear();
         this.subscriptionParams.clear();
         this.activeSubs.clear();
+        this.serviceAckSocket = null;
         console.log('[SubscriptionMgr] Cleared all subscriptions');
     }
 }
@@ -7735,9 +7743,14 @@ function renderServiceRuns() {
         });
     }
 }
+// Only target selection waits for one in-flight follow-up. Rendering never waits for the chain.
+async function readServiceTargets() {
+    const loaded = await refreshServiceStates();
+    return serviceStatusRead?.current() ? serviceStatusRead.promise : loaded;
+}
 async function showQuickActionLogs(ruleId, commandIds) {
     const current=capturePageValidity();
-    const loaded=await refreshServiceStates();
+    const loaded=await readServiceTargets();
     if(!current())return;
     if(!loaded){showToast(serviceRunText('recordsUnavailable'),'warning');return;}
     const matches=run=>run.rule_id===ruleId||commandIds.includes(run.command_id);
@@ -7747,7 +7760,7 @@ async function showQuickActionLogs(ruleId, commandIds) {
 }
 async function stopQuickAction(ruleId, commandIds) {
     const current=capturePageValidity();
-    const loaded=await refreshServiceStates();
+    const loaded=await readServiceTargets();
     if(!current())return;
     if(!loaded){showToast(serviceRunText('recordsUnavailable'),'warning');return;}
     const matches=run=>run.state!=='stopped' && (maintenanceLocked
@@ -7772,21 +7785,30 @@ async function showServiceRuns(filter = null) {
     modal.querySelector('[data-service-refresh]').onclick = () => refreshServiceStates();
     modal.onkeydown = event => {if (event.key === 'Escape') {event.stopPropagation();modal.remove();}};
     router.navigation?.onDispose(() => modal.remove());
-    await refreshServiceStates();if(modal.isConnected)startServiceStatusRefresh();
+    if (filter) renderServiceRuns(); // Quick actions have already read the matching records.
+    else await refreshServiceStates();
+    if (modal.isConnected) startServiceStatusRefresh();
 }
 // Generation tickets restart on boot. Only compare across snapshots taken on
 // the same open socket, never across a disconnect or a device restart.
-let serviceSnapshotSocket = null;
+let serviceSnapshotSocket = null, serviceSnapshotAt = 0;
+const phaseRank = {queued:1, executing:2, succeeded:3, failed:3, expired:3, unconfirmed:3};
 function olderServiceRun(run) {
     const previous = serviceRuns.get(run.run_id);
-    return previous && serviceSnapshotSocket && serviceSnapshotSocket === ws?.ws &&
-        serviceSnapshotSocket.readyState === WebSocket.OPEN &&
-        (run.generation < previous.generation ||
-         (run.generation === previous.generation && run.confirmed_ms < previous.confirmed_ms));
+    if (!previous || !serviceSnapshotSocket || serviceSnapshotSocket !== ws?.ws ||
+        serviceSnapshotSocket.readyState !== WebSocket.OPEN) return false;
+
+    const generation = (run.generation ?? 0) - (previous.generation ?? 0);
+    if (generation) return generation < 0;
+    const operation = (run.operation_id ?? 0) - (previous.operation_id ?? 0);
+    if (operation) return operation < 0;
+    const phase = (phaseRank[run.operation_phase] ?? 0) - (phaseRank[previous.operation_phase] ?? 0);
+    if (phase) return phase < 0;
+    return (run.confirmed_ms ?? 0) < (previous.confirmed_ms ?? 0);
 }
 
 function watchDashboardServices(manager, navigation) {
-    const topic = 'automation.services.changed';
+    const topic = SERVICE_CHANGE_TOPIC;
     const invalidate = () => {
         if (document.hidden || !api.isLoggedIn() || !document.querySelector('#quick-actions-grid [data-service-commands]')) return;
         if (serviceStatusRead?.current()) serviceStatusRead.dirty = true;
@@ -7805,12 +7827,18 @@ function watchDashboardServices(manager, navigation) {
 function startServiceStatusRefresh() {
     if (serviceStatusRefreshInterval) return;
     serviceStatusRefreshInterval = setInterval(() => {
-        if (!document.getElementById('service-runs-modal') && !document.getElementById('exec-result')?.dataset.serviceRun && !document.querySelector('[data-service-commands]')) {stopServiceStatusRefresh();return;}
+        const details = document.querySelector('#service-runs-modal, #service-run-log-modal, #exec-result[data-service-run]');
+        if (!details && !document.querySelector('[data-service-commands]')) return stopServiceStatusRefresh();
+        // Only an acknowledged, stable dashboard can skip the 3 s check.
+        if (!details && document.querySelector('#quick-actions-grid [data-service-commands]') &&
+            ws?.ws?.readyState === WebSocket.OPEN && subscriptionManager?.serviceAckSocket === ws.ws &&
+            Date.now() - serviceSnapshotAt < 15000 && ![...serviceRuns.values()].some(run =>
+                ['queued','executing'].includes(run.operation_phase) || ['starting','checking','stopping'].includes(run.state))) return;
         refreshServiceStates();
     },3000);
 }
 function stopServiceStatusRefresh() {clearInterval(serviceStatusRefreshInterval);serviceStatusRefreshInterval = null;}
-function refreshServiceStates() {
+function refreshServiceStates(followup = 0) {
     if (document.hidden) return Promise.resolve();
     if (serviceStatusRead?.current()) return serviceStatusRead.promise;
     const read = {current: capturePageValidity(), socket: ws?.ws}, versions = new Map(serviceStateVersions);
@@ -7818,10 +7846,7 @@ function refreshServiceStates() {
     read.promise = (async () => {
         try {
             const result = requireApiSuccess(await api.call('automation.services.list',{}, 'GET'),'automation.services.list');
-            if (!read.current() || serviceStatusRead !== read) return;
-            // An invalidation can overtake an older HTTP snapshot. Discard it
-            // and share one follow-up read among all waiting callers.
-            if (read.dirty) return;
+            if (!read.current() || serviceStatusRead !== read) return true;
             if (typeof result.data.maintenance_locked==='boolean') maintenanceLocked=result.data.maintenance_locked;
             if (document.querySelector('.page-commands')) {
                 updateAutomationLock();
@@ -7839,6 +7864,7 @@ function refreshServiceStates() {
                 } else {records.set(run.run_id,run);renderServiceOperation(run.run_id,run);}
             }
             serviceSnapshotSocket = read.socket;
+            serviceSnapshotAt = read.dirty ? 0 : Date.now();
             serviceRuns = records;renderServiceRuns();renderServiceLamps();return true;
         } catch (error) {
             if (!read.current() || serviceStatusRead !== read || read.dirty) return;
@@ -7847,7 +7873,7 @@ function refreshServiceStates() {
         } finally {
             if (serviceStatusRead === read) {
                 serviceStatusRead = null;
-                if (read.dirty && read.current()) return refreshServiceStates();
+                if (read.dirty && read.current() && followup < 3) void refreshServiceStates(followup + 1);
             }
         }
     })();return read.promise;
@@ -7918,7 +7944,7 @@ async function showServiceRunLog(runId, follow = false) {
     modal.innerHTML = sheet(720,escapeHtml(run.name || run.command_id),`<p class="t-note runs-intro">${escapeHtml(run.username)}@${escapeHtml(run.host)}:${escapeHtml(run.port ?? '')} · ${serviceRunText('logHint')}</p><pre class="term" data-run-log style="height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre><div data-run-log-error class="t-note" role="status" style="margin-top:8px"></div>`,
         `<button type="button" class="btn lg" data-log-close>${t('common.close')}</button><button type="button" class="btn lg" data-log-refresh><svg class="i" aria-hidden="true"><use href="#ri-restart-line"/></svg>${t('common.refresh')}</button><button type="button" class="btn lg primary" data-log-follow><svg class="i" aria-hidden="true"><use href="#ri-follow-line"/></svg><span>${serviceRunText('follow')}</span></button>`, "this.closest('.sheet').querySelector('[data-log-close]').click()");
     document.body.appendChild(modal);
-    let timer=null, fetching=false, scrollToEndRequested=false, pending=null;
+    let timer=null, scrollToEndRequested=false, pending=null;
     const sameRun = () => {
         const latest = serviceRuns.get(runId);
         return latest && ['generation','command_id','host','port','username','keyid','log_file']
@@ -7933,9 +7959,8 @@ async function showServiceRunLog(runId, follow = false) {
     const load = async (scrollToEnd = false) => {
         if (!current() || document.hidden) return;
         scrollToEndRequested ||= scrollToEnd;
-        if (fetching) return;
+        if (pending) return;
         if (!sameRun()) {modal._close();return;}
-        fetching=true;
         pending=new AbortController();
         try {
             const file="'"+run.log_file.replace(/'/g,"'\\''")+"'";
@@ -7956,7 +7981,7 @@ async function showServiceRunLog(runId, follow = false) {
             modal.querySelector('[data-run-log-error]').textContent='';
         } catch (error) {
             if (current() && !pending.signal.aborted) {stop();modal.querySelector('[data-run-log-error]').innerHTML=failureNote({op:'home.quicklog',params:{user:run.username},error,endpoint:'ssh.exec',write:false});}
-        } finally {pending=null;fetching=false;}
+        } finally {pending=null;}
     };
     const toggle = () => {if (timer) stop();else {modal.querySelector('[data-log-follow] span').textContent=serviceRunText('stopFollow');timer=setInterval(load,2000);load(true);}};
     modal.querySelector('[data-log-close]').focus();

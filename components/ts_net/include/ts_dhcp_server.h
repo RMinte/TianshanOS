@@ -45,7 +45,7 @@ extern "C" {
 #define TS_DHCP_DEFAULT_DNS         "8.8.8.8"        /* 使用公共DNS */
 #define TS_DHCP_DEFAULT_LEASE_TIME  1440    /**< 默认租约时间24小时(分钟) */
 
-/* Match ESP-IDF 5.5.7 SoftAP defaults; SDK drift is checked by host tests. */
+/* Match ESP-IDF 5.5.2 SoftAP defaults; SDK drift is checked by host tests. */
 #define TS_DHCP_AP_DEFAULT_GATEWAY    "192.168.4.1"
 #define TS_DHCP_AP_DEFAULT_START_IP   "192.168.4.2"
 #define TS_DHCP_AP_DEFAULT_END_IP     "192.168.4.101"

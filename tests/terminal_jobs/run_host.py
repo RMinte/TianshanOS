@@ -67,7 +67,8 @@ with tempfile.TemporaryDirectory() as td:
 
 # Compile the actual known-host getter with a bounded fake NVS record.
 known=(R/'components/ts_security/src/ts_known_hosts.c').read_text()
-kpre=r"""#include <assert.h>
+kpre=r"""#include "ts_fixed_field.h"
+#include <assert.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
@@ -85,10 +86,10 @@ static int short_record;
 static void make_nvs_key(const char*h,int p,char*out,size_t n){(void)h;(void)p;snprintf(out,n,"fixture");}
 static void xSemaphoreTake(int m,int t){(void)m;(void)t;}
 static void xSemaphoreGive(int m){(void)m;}
-static int nvs_get_blob(int nvs,const char*k,stored_host_t*out,size_t*n){(void)nvs;(void)k;memset(out,0,sizeof(*out));memset(out->fingerprint,'a',64);out->type=2;out->added_time=123;*n=sizeof(*out)-(short_record?1:0);return 0;}
+static int nvs_get_blob(int nvs,const char*k,stored_host_t*out,size_t*n){(void)nvs;(void)k;memset(out,0,sizeof(*out));memset(out->fingerprint,'a',sizeof(out->fingerprint));out->type=2;out->added_time=123;*n=sizeof(*out)-(short_record?1:0);return 0;}
 """
 kmain=r"""
 int main(void){ts_known_host_t out;memset(&out,0xa5,sizeof(out));assert(ts_known_hosts_get("fixture",22,&out)==0);assert(strlen(out.fingerprint)==64&&out.fingerprint[64]==0&&!strcmp(out.host,"fixture")&&out.added_time==123);char host[200];memset(host,'b',199);host[199]=0;memset(&out,0xa5,sizeof(out));assert(ts_known_hosts_get(host,22,&out)==0&&out.host[127]==0&&out.fingerprint[64]==0);short_record=1;assert(ts_known_hosts_get("fixture",22,&out)==ESP_ERR_INVALID_SIZE);puts("PASS actual known-host getter: dirty destination, full fingerprint, bounded hostname, malformed record rejected");}
 """
 with tempfile.TemporaryDirectory() as td:
- p=Path(td)/'known';p.with_suffix('.c').write_text(kpre+fun(known,'ts_known_hosts_get')+kmain);subprocess.run(['cc','-std=gnu11','-g','-fsanitize=address,undefined',str(p.with_suffix('.c')),'-o',str(p)],check=True);subprocess.run([str(p)],check=True)
+ p=Path(td)/'known';p.with_suffix('.c').write_text(kpre+fun(known,'ts_known_hosts_get')+kmain);subprocess.run(['cc','-std=gnu11','-g','-fsanitize=address,undefined','-I'+str(R/'components/ts_core/include'),str(p.with_suffix('.c')),'-o',str(p)],check=True);subprocess.run([str(p)],check=True)

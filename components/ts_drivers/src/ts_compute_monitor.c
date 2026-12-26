@@ -563,8 +563,7 @@ esp_err_t ts_compute_monitor_get_status(ts_compute_status_info_t *status)
             ((float)s_ctx->messages_received / total) * 100.0f;
     }
     
-    strncpy(status->last_error, s_ctx->last_error, sizeof(status->last_error) - 1);
-    status->last_error[sizeof(status->last_error) - 1] = '\0';
+    strlcpy(status->last_error, s_ctx->last_error, sizeof(status->last_error));
     
     return ESP_OK;
 }

@@ -44,11 +44,12 @@ with tempfile.TemporaryDirectory(prefix='ts-prebody-sdk-') as sdk_dir:
  else:
   code=code.replace(stub,stub+'\nstatic void ts_httpd_receive_begin(void){}\nstatic void ts_httpd_receive_end(void){}\nstatic uint32_t selected_body_budget(void){return 0;}\n')
 code=code.replace('typedef struct { int content_len;const char *query; } httpd_req_t;',
- 'typedef struct{size_t content_len;const char *query,*uri,*auth;int method;void *user_ctx;} httpd_req_t;')
+ 'typedef struct{size_t content_len;const char *query,*uri,*auth;int method;void *user_ctx;bool background;} httpd_req_t;')
 code=code.replace('.body=body,.body_len=body?strlen(body):0', '.body=(char*)body,.body_len=body?strlen(body):0')
 code=code.replace('int method; const char *body; size_t body_len;', 'int method; char *body; size_t body_len;')
 code=code.replace('(void)key;if (!r->auth) return ESP_ERR_NOT_FOUND;snprintf(out,n,"Bearer %s",r->auth);',
- '(void)key;const char *auth=r->auth?r->auth:r->req?r->req->auth:NULL;if (!auth) return ESP_ERR_NOT_FOUND;snprintf(out,n,"Bearer %s",auth);')
+ 'if(!strcmp(key,"X-TS-Dispatch")){if(!r->req||!r->req->background)return ESP_ERR_NOT_FOUND;snprintf(out,n,"background");return ESP_OK;}'
+ 'const char *auth=r->auth?r->auth:r->req?r->req->auth:NULL;if (!auth) return ESP_ERR_NOT_FOUND;snprintf(out,n,"Bearer %s",auth);')
 header=(ROOT/'components/ts_net/include/ts_http_server.h').read_text();start=header.index('typedef esp_err_t (*ts_http_handler_t)');end=header.index('} ts_http_route_t;',start)+len('} ts_http_route_t;');code+='typedef int ts_http_method_t;\n'+header[start:end]+'\n'
 code+=r'''
 #define HTTP_GET TS_HTTP_GET
@@ -77,11 +78,24 @@ static esp_err_t ts_http_server_register_route(const ts_http_route_t *r){assert(
 '''
 for name in ('login_handler','logout_handler','options_handler','file_upload_handler','ota_firmware_upload_handler','ota_www_upload_handler','ts_web_vault_handler','ts_web_lock_handler','ts_web_tls_status','ts_web_tls_configure','restart_listener'):
  code+='static esp_err_t '+name+'(ts_http_request_t *r,void *u){(void)u;calls++;assert(r->body_len==r->req->content_len);if(body_wire&&r->body_len)assert(!memcmp(r->body,body_wire,r->body_len));status=200;return ESP_OK;}\n'
+if not args.source_package or 'static esp_err_t api_dispatch(' in web:
+ code+='#include <stdatomic.h>\nvoid ts_web_request_end(void);\nstatic bool ts_http_server_is_stopping(void){return s_stopping;}\n'
+ code+=https[https.index('static atomic_bool switching;'):https.index('static int pending')]
+ code+='static ts_http_route_t *generic_route(int method);\n'
+ code+=(ROOT/'tests/runtime/web_background.inc').read_text()
+ code+=web[web.index('typedef struct {\n    ts_http_request_t request;'):web.index('static esp_err_t login_handler')]
+else: # historical --source-package
+ code+='#define api_dispatch api_handler\n#define background_checks() ((void)0)\n'
 code+=function(web,'ts_webui_api_init')
 code+=r'''
+static ts_http_route_t *generic_route(int method){
+ for(unsigned i=0;i<registered_count;i++)
+  if(registered[i].handler==api_dispatch && registered[i].method==method && strstr(registered[i].uri,"/*"))return &registered[i];
+ assert(false);return NULL;
+}
 static void reset(void){ts_httpd_receive_end();ts_httpd_receive_begin();host_chunked_header=false;body_oom=revoke_after_read=downgrade_after_read=root_downgraded=false;session_live=true;receives=body_allocations=0;body_position=0;status=calls=0;free(response);response=NULL;}
 static void request(unsigned transport,const char *uri,const char *auth,int method,const char *body,size_t n,int expected,bool admitted){
- reset();body_wire=body;body_wire_len=n;ts_http_route_t *route=NULL;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler&&registered[i].method==method&&strstr(registered[i].uri,"/*"))route=&registered[i];assert(route);
+ reset();body_wire=body;body_wire_len=n;ts_http_route_t *route=generic_route(method);
  httpd_req_t req={.user_ctx=route,.uri=uri,.method=method,.auth=auth,.content_len=n};const char *q=strchr(uri,'?');req.query=q?q+1:NULL;
  int result=http_handler_wrapper(&req);
  if(status!=expected)fprintf(stderr,"HTTP %s auth=%s transport=%u expected=%d actual=%d allocations=%u reads=%u calls=%d\n",uri,auth?auth:"none",transport,expected,status,body_allocations,receives,calls);
@@ -98,7 +112,8 @@ static void special_request(unsigned transport,ts_http_route_t *route,const char
 }
 int main(void){
  check(ts_webui_api_init()==ESP_OK&&registered_count==19,"actual route registration retained");
- unsigned generic=0;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler){++generic;check(registered[i].admit!=NULL,"every generic method owns pre-body policy");}check(generic==4,"all four generic HTTP methods registered");
+ reset();background_checks();reset();
+ unsigned generic=0;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_dispatch){++generic;check(registered[i].admit!=NULL,"every generic method owns pre-body policy");}check(generic==4,"all four generic HTTP methods registered");
  for(unsigned i=0;i<registered_count;i++){
   if(registered[i].handler==login_handler)check(registered[i].max_body_bytes==16384&&registered[i].body_timeout_ms==10000,"dedicated login has small explicit byte/time limits");
   if(registered[i].handler==file_download_handler)check(registered[i].requires_auth&&registered[i].required_level==TS_PERM_ADMIN,"download route requires Admin");
@@ -150,7 +165,7 @@ int main(void){
   request(w,"/api/v1/log/clear","admin",TS_HTTP_POST,payload,strlen(payload),200,true);
   const char *token="{\"token\":\"body-token-fixture\"}";
   for(unsigned i=0;i<3;i++){const char *names[]={"/api/v1/auth/logout","/api/v1/auth/status","/api/v1/auth/change_password"};request(w,names[i],NULL,TS_HTTP_POST,token,strlen(token),200,true);check(cJSON_IsString(cJSON_GetObjectItem(received_params,"token")),"body-token endpoint forwarded to existing token validator");}
-  reset();ts_http_route_t *route=NULL;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler&&registered[i].method==TS_HTTP_POST)route=&registered[i];assert(route);
+  reset();ts_http_route_t *route=generic_route(TS_HTTP_POST);
   httpd_req_t req={.user_ctx=route,.uri="/api/v1/time/force_sync",.method=TS_HTTP_POST,.auth="root",.content_len=strlen(payload)};body_wire=payload;body_wire_len=strlen(payload);revoke_after_read=true;
   int result=http_handler_wrapper(&req);check(result==ESP_FAIL&&status==401&&calls==0&&body_position==strlen(payload),"revocation during receive rechecked before business");
   reset();body_oom=true;result=http_handler_wrapper(&req);check(result==ESP_FAIL&&status==500&&calls==0&&!receives,"authorized allocation failure has no body read/effect");
@@ -168,7 +183,7 @@ int main(void){
    request(w,h_uris[u],"read",TS_HTTP_POST,h512,512,403,false);
    /* Chunked Transfer-Encoding rejected before body allocation */
    reset();host_chunked_header=true;
-   ts_http_route_t *post_r=NULL;for(unsigned i=0;i<registered_count;i++)if(registered[i].handler==api_handler&&registered[i].method==TS_HTTP_POST)post_r=&registered[i];assert(post_r);
+   ts_http_route_t *post_r=generic_route(TS_HTTP_POST);
    httpd_req_t ch_req={.user_ctx=post_r,.uri=h_uris[u],.method=TS_HTTP_POST,.auth="admin",.content_len=64};
    int ch_ret=http_handler_wrapper(&ch_req);
    check(ch_ret==ESP_FAIL&&status==413&&receives==0&&body_allocations==0&&calls==0,"Channel 2 rejects chunked Transfer-Encoding before body allocation");

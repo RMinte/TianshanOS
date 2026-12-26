@@ -72,7 +72,7 @@ static const char *TAG = "ts_action_mgr";
  * NVS/Flash operations. SPI Flash operations disable cache, and accessing
  * PSRAM with cache disabled causes a crash.
  * Reclaim only the space removed from the common executor frame. Keep
- * the extra headroom gained on SSH paths. See tests/performance/phase2.
+ * the extra headroom gained on SSH paths.
  */
 #define ACTION_TASK_STACK_SIZE      (16384 - 1280)
 
@@ -386,8 +386,7 @@ esp_err_t ts_action_manager_deinit(void)
         return ESP_ERR_INVALID_STATE;
     }
 
-    ts_action_cancel_all();
-    /* Cleanup resources */
+    /* Both counters are zero and admission is closed. The queue is empty. */
     if (s_ctx->action_queue) vQueueDelete(s_ctx->action_queue);
     if (s_ctx->stats_mutex) vSemaphoreDelete(s_ctx->stats_mutex);
     
@@ -705,10 +704,7 @@ static esp_err_t exec_ssh_bound(const ts_auto_action_ssh_t *ssh,const ts_action_
     /* Expand variables in command
      * Use heap allocation to avoid stack overflow with large commands
      */
-    char *expanded_cmd = heap_caps_malloc(TS_SSH_CMD_COMMAND_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!expanded_cmd) {
-        expanded_cmd = malloc(TS_SSH_CMD_COMMAND_MAX);
-    }
+    char *expanded_cmd = TS_MALLOC_PSRAM(TS_SSH_CMD_COMMAND_MAX);
     if (!expanded_cmd) {
         result->status = TS_ACTION_STATUS_FAILED;
         snprintf(result->output, sizeof(result->output), "Out of memory");
@@ -818,13 +814,10 @@ static esp_err_t exec_ssh_bound(const ts_auto_action_ssh_t *ssh,const ts_action_
 
     ts_ssh_exec_result_free(&exec_result);
     /* Cleanup */
-    ts_ssh_disconnect(session);
     ts_ssh_session_destroy(session);
     
     /* Free key data if loaded from keystore */
-    if (key_data) {
-        free(key_data);
-    }
+    free(key_data);
     
     result->duration_ms = (esp_timer_get_time() - start_time) / 1000;
     result->timestamp = esp_timer_get_time() / 1000;
@@ -1319,8 +1312,7 @@ esp_err_t ts_action_exec_log(const ts_auto_action_log_t *log_action,
     }
     
     result->status = TS_ACTION_STATUS_SUCCESS;
-    strncpy(result->output, expanded_msg, sizeof(result->output) - 1);
-    result->output[sizeof(result->output) - 1] = '\0';
+    strlcpy(result->output, expanded_msg, sizeof(result->output));
     result->timestamp = esp_timer_get_time() / 1000;
     
     return ESP_OK;
@@ -1552,11 +1544,9 @@ static esp_err_t exec_ssh_advanced(ts_ssh_session_t session, const char *command
 {
     const ts_ssh_command_config_t *cmd=&binding->command;
     action_ssh_output_t state={.session=session,.command=cmd,.capacity=64*1024};
-    state.output=heap_caps_malloc(state.capacity,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    if(!state.output)state.output=malloc(state.capacity);
+    state.output = TS_MALLOC_PSRAM(state.capacity);
     state.matching.capacity=state.capacity;
-    state.matching.data=heap_caps_malloc(state.capacity,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    if(!state.matching.data)state.matching.data=malloc(state.capacity);
+    state.matching.data = TS_MALLOC_PSRAM(state.capacity);
     if(!state.output || !state.matching.data){
         free(state.output);
         free(state.matching.data);
@@ -1642,10 +1632,7 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
     /* Expand variables in command
      * Use heap allocation to avoid stack overflow with large commands (up to 1024 bytes)
      */
-    char *expanded_cmd = heap_caps_malloc(TS_SSH_CMD_COMMAND_MAX, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!expanded_cmd) {
-        expanded_cmd = malloc(TS_SSH_CMD_COMMAND_MAX);
-    }
+    char *expanded_cmd = TS_MALLOC_PSRAM(TS_SSH_CMD_COMMAND_MAX);
     if (!expanded_cmd) {
         result->status = TS_ACTION_STATUS_FAILED;
         snprintf(result->output, sizeof(result->output), "Out of memory");
@@ -1665,8 +1652,7 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
     char *nohup_cmd = NULL;
     if (cmd_config->nohup) {
         const size_t capacity = TS_SSH_CMD_COMMAND_MAX * 5 + 1024;
-        nohup_cmd = heap_caps_malloc(capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!nohup_cmd) nohup_cmd = malloc(capacity);
+        nohup_cmd = TS_MALLOC_PSRAM(capacity);
         if (!nohup_cmd) {
             free(expanded_cmd);
             result->status = TS_ACTION_STATUS_FAILED;
@@ -1836,14 +1822,10 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
             watch_config.source = config.origin;
             watch_config.run_generation = run_generation;
             strcpy(watch_config.run_id, run_id);
-            strncpy(watch_config.ready_pattern, cmd_config->ready_pattern, sizeof(watch_config.ready_pattern) - 1);
-            watch_config.ready_pattern[sizeof(watch_config.ready_pattern) - 1] = '\0';
-            strncpy(watch_config.fail_pattern, cmd_config->service_fail_pattern, sizeof(watch_config.fail_pattern) - 1);
-            watch_config.fail_pattern[sizeof(watch_config.fail_pattern) - 1] = '\0';
-            strncpy(watch_config.var_name, cmd_config->var_name, sizeof(watch_config.var_name) - 1);
-            watch_config.var_name[sizeof(watch_config.var_name) - 1] = '\0';
+            strlcpy(watch_config.ready_pattern, cmd_config->ready_pattern, sizeof(watch_config.ready_pattern));
+            strlcpy(watch_config.fail_pattern, cmd_config->service_fail_pattern, sizeof(watch_config.fail_pattern));
             
-            esp_err_t watch_ret = ts_ssh_log_watch_start_with_session(&watch_config, NULL, &session, &key_data);
+            esp_err_t watch_ret = ts_ssh_log_watch_start_with_session(&watch_config, &session, &key_data);
             if (watch_ret != ESP_OK)
                 ts_ssh_service_observe(run_id, run_generation, "unknown");
             if (watch_ret == ESP_OK) {
@@ -1867,14 +1849,11 @@ static esp_err_t exec_ssh_ref_bound(const ts_auto_action_ssh_ref_t *ssh_ref,
     }
     /* The watcher may have taken both resources. */
     if (session) {
-        ts_ssh_disconnect(session);
         ts_ssh_session_destroy(session);
     }
     
     /* Free key data if loaded from keystore */
-    if (key_data) {
-        free(key_data);
-    }
+    free(key_data);
     
     result->duration_ms = (esp_timer_get_time() - start_time) / 1000;
     result->timestamp = esp_timer_get_time() / 1000;
@@ -2191,17 +2170,8 @@ static void action_executor_task(void *arg)
     while (s_ctx->running) {
         if (xQueueReceive(s_ctx->action_queue, &entry, pdMS_TO_TICKS(1000)) == pdTRUE) {
             idle_polls = 0;
-            if (!s_ctx->running) {
-                ts_action_snapshot_release(&entry.action);
-                if (entry.result_ptr)
-                    entry.result_ptr->status = TS_ACTION_STATUS_CANCELLED;
-                if (entry.done_sem)
-                    xSemaphoreGive(entry.done_sem);
-                completion_release(entry.completion);
-                entry_finished(&entry, ESP_ERR_INVALID_STATE);
-                break;
-            }
-
+            /* A dequeued item holds a pending credit through entry_finished().
+             * Deinit cannot clear running until that credit is released. */
             if (!entry.result_ptr) memset(&local_result, 0, sizeof(local_result));
             ts_action_result_t *result = entry.result_ptr ? entry.result_ptr : &local_result;
             
@@ -2212,8 +2182,6 @@ static void action_executor_task(void *arg)
                 entry.callback(&entry.action, result, entry.user_data);
             }
             
-            /* Signal completion (sync mode) */
-
             /* Admission checks are not user actions. */
             if (!entry.service_check) {
                 xSemaphoreTake(s_ctx->stats_mutex, portMAX_DELAY);

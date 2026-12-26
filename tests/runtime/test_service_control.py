@@ -30,6 +30,7 @@ static bool locked;
 typedef void *QueueHandle_t;
 '''+typedef('action_manager_ctx_t')+'\n'+typedef('action_binding_t')+'\n'+typedef('action_ssh_output_t')+r'''
 static action_manager_ctx_t context,*s_ctx=&context;
+static esp_err_t ensure_executor_locked(void){return ESP_OK;}
 static ts_action_queue_entry_t queued;static bool has_queue,fail_send;
 static int xQueueSend(void *queue,const void *entry,unsigned timeout){(void)queue;assert(!timeout);if(fail_send||has_queue)return 0;queued=*(const ts_action_queue_entry_t*)entry;has_queue=true;return 1;}
 static esp_err_t action_manager_execute(const ts_auto_action_t *,ts_action_result_t *,bool,bool);
@@ -60,7 +61,6 @@ const ts_auto_document_t *ts_auto_config_definitions(const ts_auto_config_view_t
 }
 
 
-esp_err_t ts_ssh_disconnect(ts_ssh_session_t session){(void)session;return ESP_OK;}
 esp_err_t ts_ssh_commands_config_update_exec_time(const ts_ssh_command_config_t *executed){(void)executed;return ESP_OK;}
 esp_err_t ts_variable_get(const char *name,ts_auto_value_t *out){if(strcmp(name,"value"))return ESP_ERR_NOT_FOUND;out->type=TS_AUTO_VAL_STRING;strcpy(out->str_val,"expanded");return ESP_OK;}
 static esp_err_t exec_cli_bound(const ts_auto_action_cli_t *cli,ts_action_result_t *result,const ts_auto_action_t *origin){(void)cli;(void)result;(void)origin;return ESP_ERR_NOT_SUPPORTED;}
@@ -93,6 +93,14 @@ code+=fn('ts_rule_service_owner',engine)+'\n'
 for suffix,typ in [('led','led'),('gpio','gpio'),('log','log'),('set_var','set_var'),('device','device')]:
  code+=f'\nesp_err_t ts_action_exec_{suffix}(const ts_auto_action_{typ}_t *value,ts_action_result_t *result){{(void)value;(void)result;return ESP_ERR_NOT_SUPPORTED;}}\n'
 code+=re.search(r'^static const char \*const cli_outputs[^;]+;',source,re.M).group(0)+'\n'
+code+=r'''
+static unsigned wrap_requests;
+static void *test_alloc(size_t n) {
+    if(n==TS_SSH_CMD_COMMAND_MAX*5+1024) ++wrap_requests;
+    return malloc(n);
+}
+#define TS_MALLOC_PSRAM(n) test_alloc(n)
+'''
 for name in ['same_host','action_variable','ts_action_snapshot_current','action_result_begin','action_result_end',
              'ts_action_snapshot_release','snapshot_command','ts_action_get_ssh_host','action_finished','direct_service_admit',
              'direct_service_finished','entry_finished','ts_action_manager_check_start','ssh_origin','prepare_run','service_control_allowed','ts_action_service_control','ts_action_expand_variables',
@@ -109,28 +117,29 @@ static esp_err_t action_manager_execute(const ts_auto_action_t *action,ts_action
 }
 static void drain(void){assert(has_queue);has_queue=false;ts_action_result_t result={0};esp_err_t error=execute_entry(&queued,&result);ts_action_snapshot_release(&queued.action);entry_finished(&queued,error);assert(!s_ctx->direct_pending);}
 static void *drain_thread(void *unused){(void)unused;drain();return NULL;}
-static uint32_t submit(ts_service_operation_t kind,const char *id,char run_id[32])
+static uint32_t control_request(ts_service_operation_t kind,const char *id,char *run_id,const char *failure)
 {
-    cJSON *params=cJSON_CreateObject();cJSON_AddStringToObject(params,kind==TS_SERVICE_START?"command_id":"run_id",id);
-    if(kind==TS_SERVICE_START)cJSON_AddStringToObject(params,"active_version","abcdefff000000010000000c00000003");
-    if(kind==TS_SERVICE_VERIFY)cJSON_AddBoolToObject(params,"verify",true);
-    ts_api_result_t result={0};unsigned before=connections;
-    assert((kind==TS_SERVICE_START?api_ssh_service_start(params,&result):service_request(params,&result,kind==TS_SERVICE_STOP))==ESP_OK);
-    assert(result.code==TS_API_OK&&connections==before);
-    strcpy(run_id,cJSON_GetObjectItem(result.data,"run_id")->valuestring);
-    uint32_t operation=cJSON_GetObjectItem(result.data,"operation_id")->valuedouble;
-    cJSON_Delete(params);cJSON_Delete(result.data);free(result.message);return operation;
-}
-static void rejected_control(ts_service_operation_t kind,const char *id,const char *reason)
-{
-    cJSON *params=cJSON_CreateObject();cJSON_AddStringToObject(params,kind==TS_SERVICE_START?"command_id":"run_id",id);
+    cJSON *params=cJSON_CreateObject();
+    cJSON_AddStringToObject(params,kind==TS_SERVICE_START?"command_id":"run_id",id);
     if(kind==TS_SERVICE_START)cJSON_AddStringToObject(params,"active_version","abcdefff000000010000000c00000003");
     if(kind==TS_SERVICE_VERIFY)cJSON_AddBoolToObject(params,"verify",true);
     unsigned before=connections;bool was_queued=has_queue;ts_api_result_t result={0};
-    if(kind==TS_SERVICE_START)api_ssh_service_start(params,&result);else service_request(params,&result,kind==TS_SERVICE_STOP);
-    assert(result.code!=TS_API_OK&&!strcmp(result.message,reason)&&connections==before&&has_queue==was_queued);
-    cJSON_Delete(params);cJSON_Delete(result.data);free(result.message);
+    esp_err_t ret=kind==TS_SERVICE_START?api_ssh_service_start(params,&result):service_request(params,&result,kind==TS_SERVICE_STOP);
+    assert(connections==before);
+    uint32_t operation=0;
+    if(failure){
+        assert(result.code!=TS_API_OK&&!strcmp(result.message,failure)&&has_queue==was_queued);
+    }else{
+        assert(ret==ESP_OK&&result.code==TS_API_OK);
+        strcpy(run_id,cJSON_GetObjectItem(result.data,"run_id")->valuestring);
+        operation=cJSON_GetObjectItem(result.data,"operation_id")->valuedouble;
+    }
+    cJSON_Delete(params);cJSON_Delete(result.data);free(result.message);return operation;
 }
+static uint32_t submit(ts_service_operation_t kind,const char *id,char *run_id)
+{ return control_request(kind,id,run_id,NULL); }
+static void rejected_control(ts_service_operation_t kind,const char *id,const char *reason)
+{ control_request(kind,id,NULL,reason); }
 static ts_ssh_service_status_t cached(const char *id){ts_ssh_service_status_t state;assert(ts_ssh_service_cached(id,&state)==ESP_OK);return state;}
 int main(void)
 {
@@ -157,8 +166,10 @@ int main(void)
     current_host.keyid[0]=0;rejected_control(TS_SERVICE_START,command.id,"service_key_required");strcpy(current_host.keyid,"original-key");
     s_ctx->direct_closed=true;rejected_control(TS_SERVICE_START,command.id,"service_controls_unavailable");s_ctx->direct_closed=false;
     rejected_control(TS_SERVICE_VERIFY,"ffffffffffffffffffffffff","service_record_not_found");
-    char run_id[32],reply_id[32];missing_key=true;
+    char run_id[32],reply_id[32];
+    missing_key=true;
     uint32_t operation=submit(TS_SERVICE_START,command.id,run_id);drain();
+    assert(wrap_requests);
     assert(!connections&&!launches&&!stored_size[0]&&!strcmp(cached(run_id).state,"stopped"));
     assert(!strcmp(cached(run_id).operation_reason,"ssh_key_unavailable"));missing_key=false;
     operation=submit(TS_SERVICE_START,command.id,run_id);
@@ -302,6 +313,7 @@ int main(void)
     /* Ordinary rule commands use the saved options, preserving output, exit
      * status and identity while background and option-free paths stay intact. */
     command.nohup=false;command.service_mode=false;
+    wrap_requests=0;
     strcpy(command.expect_pattern,"READY");strcpy(command.fail_pattern,"ERROR");
     strcpy(command.extract_pattern,"value=(.*)");
     stream_parts[0]="REA";stream_parts[1]="DY value=42\n";stream_parts[2]=NULL;stream_exit=7;stream_result=ESP_OK;
@@ -382,6 +394,8 @@ int main(void)
     unsigned streams_before=stream_calls;assert(snapshot_command(&action,true,NULL)==ESP_OK);result=(ts_action_result_t){0};
     assert(execute_bound_ref(&action,&result)==ESP_OK&&stream_calls==streams_before&&result.status==TS_ACTION_STATUS_SUCCESS);
     ts_action_snapshot_release(&action);
+    assert(!wrap_requests);
+    puts("PASS background wrapper observed and ordinary command avoids wrapper allocation");
     puts("PASS ordinary rule SSH: saved match/extract/stop options, real exit code, timeout, expansion, replaced variables and option-free path");
     puts("PASS service API/executor: queued plan and persistence before launch, stale start cancellation, responsive cached reads, admitted-I/O cleanup, deleted-definition controls, frozen target, expiry, queue rejection and unknown remote state");
 }

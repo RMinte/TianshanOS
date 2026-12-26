@@ -305,7 +305,9 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard has explicit contro
    await card.screenshot({path:path.resolve('output/playwright',`dashboard-controls-${lang}-${width}.png`)});
   }
   assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,0);
+  const triggered=page.waitForRequest('**/api/v1/automation/rules/trigger');
   await card.locator('[data-quick-action="start"]').click();
+  assert.equal((await triggered).headers()['x-ts-dispatch'],'background');
   await page.waitForFunction(()=>!document.getElementById('quick-action-model-rule').classList.contains('triggering'));
   assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,1);
   assert.equal(calls.find(c=>c.endpoint==='automation/rules/trigger').params.active_version,'00000000000000000000000000000001');
@@ -454,5 +456,140 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard and command list sh
   assert.equal(await commandLamp.getAttribute('data-state'),'stopped');assert.equal(await commandLamp.evaluate(el=>el.classList.contains('ok')),false);
   assert.equal(d.state.controls.length,0);assert.equal(d.state.starts.length,0);assert.equal(d.state.logs.length,0);
   assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,0);
+ });
+});
+
+async function withDashboardStatus(check){
+ const d=serviceFixture(),run=d.state.runs.get(NEW);
+ Object.assign(run,{current:true,state:'checking',generation:8,confirmed_ms:500});
+ await kit.withPage('en-US',dashboardFixture(d),async({page})=>{
+  await page.evaluate(async()=>{
+   api.token='fixture';api.username=api.level='admin';
+   router.beginNavigation();
+   window.reconnect=()=>{ws.ws=new WebSocket('ws://fixture');ws.ws.readyState=WebSocket.OPEN;};
+   reconnect();
+   await loadSystemPage();await refreshQuickActions();await refreshServiceStates();
+   stopServiceStatusRefresh();
+   const original=api.call.bind(api);
+   window.reads=0;
+   api.call=async(...args)=>{
+    if(args[0]!=='automation.services.list')return original(...args);
+    ++reads;
+    const result=await original(...args);
+    if(reads<=window.burst){notify();notify();}
+    if(window.hold || reads===window.pauseAt)await new Promise(resolve=>window.releaseRead=resolve);
+    return result;
+   };
+   window.notify=(type='data',success=true)=>handleEvent({type,success,topic:'automation.services.changed',data:{state:'failed'}});
+  });
+  const lamp=page.locator('#quick-action-model-rule [data-service-commands]');
+  const hold=async()=>{
+   await page.evaluate(()=>{window.hold=true;window.releaseRead=null;notify();});
+   await page.waitForFunction(()=>!!window.releaseRead);
+   await page.evaluate(()=>window.hold=false);
+  };
+  assert.equal(await lamp.getAttribute('data-state'),'checking');
+  await check({run,page,lamp,hold,d});
+  assert.equal(d.state.controls.length,0);
+ });
+}
+test('dashboard coalesces overlapping notifications and recovers missed updates',()=>withDashboardStatus(async({run,page,lamp,hold})=>{
+ await hold();run.state='ready';
+ await page.evaluate(async()=>{notify();notify();releaseRead();await serviceStatusRead.promise;await serviceStatusRead?.promise;});
+ assert.equal(await page.evaluate(()=>reads),2);
+ assert.equal(await lamp.getAttribute('data-state'),'ready');
+ run.state='timeout';
+ await page.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});notify();});
+ assert.equal(await page.evaluate(()=>reads),2);
+ await page.evaluate(async()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'));await serviceStatusRead.promise;});
+ assert.equal(await lamp.getAttribute('data-state'),'timeout');
+ run.state='stopped';
+ await page.evaluate(async()=>{notify('subscribed');await serviceStatusRead.promise;});
+ assert.equal(await lamp.getAttribute('data-state'),'stopped');
+ await page.clock.install();
+ run.state='ready';
+ await page.evaluate(()=>startServiceStatusRefresh());
+ const tick=async ms=>{await page.clock.fastForward(ms);await page.evaluate(()=>serviceStatusRead?.promise);};
+ await tick(3001);assert.equal(await lamp.getAttribute('data-state'),'stopped');
+ await tick(12020);assert.equal(await lamp.getAttribute('data-state'),'ready');
+ await page.evaluate(()=>{notify('unsubscribed');notify('subscribed',false);});
+ run.state='checking';await tick(3001);assert.equal(await lamp.getAttribute('data-state'),'checking');
+ await page.evaluate(async()=>{notify('subscribed');await serviceStatusRead.promise;});
+ run.state='ready';await tick(3001);assert.equal(await lamp.getAttribute('data-state'),'ready');
+}));
+test('dashboard rejects older results on one socket and releases listeners on navigation',()=>withDashboardStatus(async({run,page,lamp,hold})=>{
+ await page.evaluate(()=>notify('subscribed',false));
+ assert.equal(await page.evaluate(()=>reads),0);
+ for(const [generation,confirmed_ms] of [[7,501],[8,499]]){
+  Object.assign(run,{generation,confirmed_ms,state:'ready'});
+  await page.evaluate(async()=>{notify();await serviceStatusRead.promise;});
+  assert.equal(await lamp.getAttribute('data-state'),'checking');
+ }
+ for(const [generation,operation_id,operation_phase,confirmed_ms,accepted] of [
+  [8,3,'executing',20,true],[8,3,'queued',999,false],[8,3,'succeeded',10,true],
+  [8,3,'executing',999,false],[8,4,'queued',1,true],[8,3,'failed',999,false],[9,1,'queued',0,true]
+ ]){
+  Object.assign(run,{generation,operation_id,operation_phase,confirmed_ms});
+  const phase=await page.evaluate(async id=>{notify();await serviceStatusRead.promise;return serviceRuns.get(id).operation_phase;},NEW);
+  assert.equal(phase===operation_phase,accepted);
+ }
+ Object.assign(run,{generation:1,operation_id:1,operation_phase:'failed',confirmed_ms:1,state:'failed'});
+ await page.evaluate(async()=>{reconnect();notify('subscribed');await serviceStatusRead.promise;});
+ assert.equal(await lamp.getAttribute('data-state'),'failed');
+ await hold();
+ assert.deepEqual(await page.evaluate(async()=>{
+  const before=reads, pending=serviceStatusRead.promise;
+  notify();router.navigation.dispose();releaseRead();await pending;
+  notify();document.dispatchEvent(new Event('visibilitychange'));
+  return [reads-before,subscriptionManager.subscriptions.has('automation.services.changed')];
+ }),[0,false]);
+}));
+test('a burst returns immediately, caps follow-ups at three and reconciles on the next tick',()=>withDashboardStatus(async({run,page,lamp})=>{
+ await page.clock.install();
+ await page.evaluate(async()=>{notify('subscribed');await serviceStatusRead.promise;startServiceStatusRefresh();});
+ run.state='ready';
+ assert.deepEqual(await page.evaluate(async()=>{
+  window.burst=4;reads=0;
+  const ok=await refreshServiceStates(),first=reads;
+  while(serviceStatusRead)await serviceStatusRead.promise;
+  return [ok,first,reads];
+ }),[true,2,4]);
+ assert.equal(await lamp.getAttribute('data-state'),'ready');
+ await page.clock.fastForward(3001);assert.equal(await page.evaluate(()=>reads),5);
+}));
+test('quick logs wait for one fresh target even when the follow-up is dirty',()=>withDashboardStatus(async({page,hold,d})=>{
+ const next=d.state.runs.get(NEW);d.state.runs.delete(NEW);
+ await hold();await page.locator('[data-quick-action="log"]').first().click();
+ d.state.runs.clear();d.state.runs.set(NEW,next);
+ await page.evaluate(()=>{window.burst=2;window.pauseAt=3;notify();releaseRead();});
+ await page.waitForFunction(()=>document.querySelector('[data-run-log]')?.textContent.includes('frozen-target'));
+ await page.waitForFunction(()=>reads===3);
+ assert.deepEqual(d.state.logs.map(r=>r.host),[next.host]);
+ await page.evaluate(async()=>{releaseRead();await serviceStatusRead.promise;});
+ assert.equal(await page.locator('#service-runs-modal').count(),0);
+}));
+for(const mode of ['offline','new generation','busy'])test('service log background dispatch: '+mode,async()=>{
+ const d=serviceFixture();d.state.runs.get(OLD).generation=10;
+ await kit.withPage('zh-CN',d.respond,async({page})=>{
+  await page.evaluate(()=>showServiceRuns());
+  await page.clock.install();
+  let pending,signal,reads=0;const seen=new Promise(resolve=>signal=resolve);
+  await page.route('**/api/v1/ssh/exec',route=>{reads++;pending=route;signal();});
+  await page.evaluate(id=>{void showServiceRunLog(id,true)},OLD);
+  await seen;
+  assert.equal(pending.request().headers()['x-ts-dispatch'],'background');
+  await page.locator('[data-log-refresh]').click();
+  if(mode==='offline')await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+  if(mode==='new generation')await page.evaluate(id=>{
+   const r=serviceRuns.get(id);
+   serviceRuns.set(id,{...r,generation:r.generation+1});
+  },OLD);
+  await pending.fulfill(mode==='busy'?{status:409,json:{error:'busy'}}:{json:{code:0,data:{exit_code:0,stdout:'STALE_OUTPUT'}}});
+  await page.waitForFunction(()=>!document.querySelector('[data-run-log]') || document.querySelector('[data-run-log-error]')?.textContent.trim());
+  await page.clock.fastForward(2200);
+  assert.equal(reads,1);
+  assert.doesNotMatch(await page.locator('body').innerText(),/STALE_OUTPUT/);
+  if(mode==='new generation')assert.equal(await page.locator('[data-run-log]').count(),0);
+  else assert((await page.locator('[data-run-log-error]').innerText()).trim());
  });
 });

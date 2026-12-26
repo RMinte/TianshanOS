@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include "esp_log.h"
 #include "esp_app_desc.h"
+#include "ts_ota_desc_internal.h"
 #include "ts_ota.h"
 
 static const char *TAG = "ts_ota_version";
@@ -29,15 +30,7 @@ esp_err_t ts_ota_get_running_version(ts_ota_version_info_t *info)
         return ESP_ERR_NOT_FOUND;
     }
 
-    strncpy(info->version, desc->version, sizeof(info->version) - 1);
-    strncpy(info->project_name, desc->project_name, sizeof(info->project_name) - 1);
-    info->project_name[sizeof(info->project_name) - 1] = '\0';
-    strncpy(info->compile_time, desc->time, sizeof(info->compile_time) - 1);
-    strncpy(info->compile_date, desc->date, sizeof(info->compile_date) - 1);
-    info->compile_date[sizeof(info->compile_date) - 1] = '\0';
-    strncpy(info->idf_version, desc->idf_ver, sizeof(info->idf_version) - 1);
-    info->idf_version[sizeof(info->idf_version) - 1] = '\0';
-    info->secure_version = desc->secure_version;
+    copy_app_version(info, desc, true);
 
     return ESP_OK;
 }

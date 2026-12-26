@@ -310,8 +310,7 @@ void ts_led_preset_set_current_animation(const char *device_name, const char *an
     int idx = get_device_index(device_name);
     if (idx >= 0) {
         if (animation) {
-            strncpy(s_current_animation[idx], animation, sizeof(s_current_animation[idx]) - 1);
-            s_current_animation[idx][sizeof(s_current_animation[idx]) - 1] = '\0';
+            strlcpy(s_current_animation[idx], animation, sizeof(s_current_animation[idx]));
             if (idx == MATRIX && animation[0]) {
                 s_current_image_path[0] = '\0';
                 s_current_qrcode[0] = '\0';
@@ -354,8 +353,7 @@ void ts_led_preset_set_current_filter_config(const char *device_name, const ts_l
 void ts_led_preset_set_current_qrcode(const char *device_name, const char *text)
 {
     if (get_device_index(device_name) != MATRIX) return;
-    strncpy(s_current_qrcode, text ? text : "", sizeof(s_current_qrcode) - 1);
-    s_current_qrcode[sizeof(s_current_qrcode) - 1] = '\0';
+    strlcpy(s_current_qrcode, text ? text : "", sizeof(s_current_qrcode));
     if (text) {
         s_current_animation[MATRIX][0] = '\0';
         s_current_image_path[0] = '\0';
@@ -367,8 +365,7 @@ void ts_led_preset_set_current_qrcode(const char *device_name, const char *text)
 void ts_led_preset_set_current_qrcode_bg(const char *device_name, const char *bg_path)
 {
     if (get_device_index(device_name) == MATRIX) {
-        strncpy(s_current_qrcode_bg, bg_path ? bg_path : "", sizeof(s_current_qrcode_bg) - 1);
-        s_current_qrcode_bg[sizeof(s_current_qrcode_bg) - 1] = '\0';
+        strlcpy(s_current_qrcode_bg, bg_path ? bg_path : "", sizeof(s_current_qrcode_bg));
     }
 }
 
@@ -414,8 +411,7 @@ void ts_led_preset_clear_current_color(const char *device_name)
 void ts_led_preset_set_current_image(const char *device_name, const char *path)
 {
     if (get_device_index(device_name) != MATRIX) return;
-    strncpy(s_current_image_path, path ? path : "", sizeof(s_current_image_path) - 1);
-    s_current_image_path[sizeof(s_current_image_path) - 1] = '\0';
+    strlcpy(s_current_image_path, path ? path : "", sizeof(s_current_image_path));
     if (path) {
         s_current_animation[MATRIX][0] = '\0';
         s_current_qrcode[0] = '\0';
