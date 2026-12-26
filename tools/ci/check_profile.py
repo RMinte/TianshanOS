@@ -6,26 +6,24 @@ import re
 import subprocess
 
 UPSTREAM = 'RMinte/TianshanOS'
+READMES = ('README.md', 'README_EN.md')
 TAG = re.compile(r'v\d+\.\d+\.\d+(?:-[A-Za-z0-9.]+)?')
 
 
-def changed_paths(base, head):
-    raw = subprocess.check_output(['git', 'diff', '--name-status', '-z', '-M', '--merge-base', base, head, '--'])
-    fields = raw.decode().split('\0')
-    paths = []
-    at = 0
-    while at < len(fields) - 1:
-        status = fields[at]
-        count = 2 if status.startswith(('R', 'C')) else 1
-        if at + count >= len(fields) - 1:
-            raise ValueError('Incomplete git diff record')
-        paths.extend(fields[at + 1:at + count + 1])
-        at += count + 1
-    return paths
+def changed_paths(base, head, *, merge_base=True):
+    revisions = ['--merge-base', base, head] if merge_base else [base, head]
+    # Count both sides of a move, including moves into a documentation directory.
+    raw = subprocess.check_output(['git', 'diff', '--name-only', '--no-renames', '-z', *revisions, '--'])
+    return os.fsdecode(raw).split('\0')[:-1]
 
 
 def ordinary_document(path):
-    return path in ('README.md', 'README_EN.md') or (path.startswith('docs/') and path.endswith('.md'))
+    return path in READMES or (path.startswith('docs/') and path.endswith('.md'))
+
+
+def affects_firmware(path):
+    return path not in READMES and not path.startswith(
+        ('.github/', 'assets/', 'docs/', 'help/', 'tests/', 'tools/ci/'))
 
 
 def classify(repository, event_name, ref, event, paths=None):
@@ -38,7 +36,8 @@ def classify(repository, event_name, ref, event, paths=None):
     light = event_name == 'pull_request' and bool(paths) and all(ordinary_document(p) for p in paths)
     tag_push = event_name == 'push' and ref.startswith('refs/tags/') and TAG.fullmatch(ref.removeprefix('refs/tags/')) is not None
     eligible = repository == UPSTREAM and (
-        (event_name == 'push' and ref == 'refs/heads/main') or tag_push or
+        (event_name == 'push' and ref == 'refs/heads/main' and any(map(affects_firmware, paths))) or
+        tag_push or
         (event_name == 'release' and event.get('action') == 'published'))
     return {'run_full': not light, 'publish_release': eligible}
 
@@ -46,11 +45,15 @@ def classify(repository, event_name, ref, event, paths=None):
 def main():
     event = json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
     name = os.environ['GITHUB_EVENT_NAME']
+    ref = os.environ['GITHUB_REF']
+    repo = os.environ['GITHUB_REPOSITORY']
     paths = None
     if name == 'pull_request':
         pr = event['pull_request']
         paths = changed_paths(pr['base']['sha'], pr['head']['sha'])
-    result = classify(os.environ['GITHUB_REPOSITORY'], name, os.environ['GITHUB_REF'], event, paths)
+    elif repo == UPSTREAM and name == 'push' and ref == 'refs/heads/main':
+        paths = changed_paths(event['before'], event['after'], merge_base=False)
+    result = classify(repo, name, ref, event, paths)
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         for key, value in result.items():
             output.write(f'{key}={str(value).lower()}\n')
