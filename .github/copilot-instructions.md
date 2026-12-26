@@ -331,7 +331,7 @@ NORMAL → LOW_VOLTAGE → SHUTDOWN → PROTECTED → RECOVERY → NORMAL
 
 ## 命令参考
 
-完整 CLI 命令文档见 `docs/COMMANDS.md`。常用命令：
+CLI 入口见 `docs/COMMAND_REFERENCE.md`，具体选项以目标固件的 help 为准。常用命令：
 - `system --info/--memory/--tasks/--reboot`
 - `service --list/--status/--start/--stop --name <name>`
 - `led --status/--effect/--image --device <touch|board|matrix>`
