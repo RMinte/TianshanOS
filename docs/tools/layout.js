@@ -1,5 +1,5 @@
 // Runs in print media after the standalone HTML has loaded.
-async function paginate({ zh, role, version, brand, landscape, ids }) {
+async function paginate({ zh, role, version, brand, landscape, ids, guide }) {
   const elem = (tag, cls = '', html = '') => {
     const el = document.createElement(tag);
     el.className = cls;
@@ -8,18 +8,30 @@ async function paginate({ zh, role, version, brand, landscape, ids }) {
   };
   const draft = document.querySelector('#draft');
   const headings = [...draft.querySelectorAll('h1,h2,h3')];
-  if (headings.length !== ids.length) throw Error('Unexpected heading markup');
-  headings.forEach((h, i) => (h.id = ids[i]));
+  const api = role === 'api';
+  if (api) {
+    for (const a of draft.querySelectorAll('a[id]')) {
+      const p = a.parentElement;
+      p.nextElementSibling.id = a.id;
+      p.remove();
+    }
+  } else {
+    if (headings.length !== ids.length) throw Error('Unexpected heading markup');
+    headings.forEach((h, i) => (h.id = ids[i]));
+  }
   const root = role === 'root',
-    name = root ? 'Root' : 'Admin';
+    name = api ? 'API' : root ? 'Root' : 'Admin';
   const mast = '<div class="brand">' + brand + '</div>';
   const kids = [...draft.children];
   const [title, meta, intro, links, examples, about] = kids;
-  const date = meta.innerText
-    .split('·')[1]
-    .trim()
-    .replace(/^(Revised|修订日期)\s*/, '');
+  const date = api
+    ? guide.revision
+    : meta.innerText
+        .split('·')[1]
+        .trim()
+        .replace(/^(Revised|修订日期)\s*/, '');
   const roleTitle = title.innerText.split(name).pop().trim();
+  const stamp = api ? (zh ? '文档修订' : 'Revision') : zh ? '修订日期' : 'Revised';
   const cover = elem('div', 'page cover', '<div class="scene">' + landscape + '</div>' + mast);
   title.innerHTML = '<span>' + name + '&#160;</span>' + roleTitle;
   cover.append(
@@ -28,14 +40,14 @@ async function paginate({ zh, role, version, brand, landscape, ids }) {
     elem(
       'div',
       'meta',
-      `<div class="release"><strong>${zh ? '适用版本' : 'Firmware'} &nbsp;${version}</strong><span>${zh ? '修订日期' : 'Revised'} &nbsp;${date}</span></div>
-      <p>${zh ? '后续版本仍可参考本指南。如界面或操作有变化，请以设备页面和发布说明为准。' : 'These instructions may also apply to later versions. If the interface or steps change, check your device and the release notes.'}</p>`,
+      `<div class="release"><strong>${zh ? '适用版本' : 'Firmware'} &nbsp;${version}</strong><span>${stamp} &nbsp;${date}</span></div>
+      <p>${api ? meta.innerText.split('·')[1].trim() : zh ? '后续版本仍可参考本指南。如界面或操作有变化，请以设备页面和发布说明为准。' : 'These instructions may also apply to later versions. If the interface or steps change, check your device and the release notes.'}</p>`,
     ),
   );
-  const toc = headings[2],
+  const toc = api ? document.getElementById('book-contents') : headings[2],
     idx = kids.indexOf(toc),
     cut = kids.findIndex((n) => n.matches('hr'));
-  if (!toc.matches('h2') || !about.matches('h2') || cut < idx)
+  if (!toc.matches('h2') || (!api && !about.matches('h2')) || cut < idx)
     throw Error('Missing introduction or contents');
   const tocText = toc.innerText;
   function page(no) {
@@ -56,6 +68,7 @@ async function paginate({ zh, role, version, brand, landscape, ids }) {
   document.body.append(cover);
   const index = page(2);
   index.classList.add('index');
+  if (api) return paginateApi({ zh, draft, index, page, elem, guide, version });
   intro.className = 'intro';
   links.className = 'links';
   examples.className = 'examples';
