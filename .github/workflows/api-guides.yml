@@ -1,0 +1,28 @@
+name: API guides
+
+on:
+  pull_request:
+    paths:
+      - 'docs/api-guides/**'
+      - 'docs/tools/**'
+      - 'tests/api-guides/**'
+      - '.github/workflows/api-guides.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  guides:
+    name: Check API guides and examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --prefix docs/tools
+      - run: node docs/tools/check.mjs --links-only
+      - run: python3 tests/api-guides/test_guide.py
+      - run: python3 tests/api-guides/test_examples.py
