@@ -27,8 +27,8 @@
 
 | 字段 | 类型 | 要求 | 含义 | 省略时 |
 | --- | --- | --- | --- | --- |
-| `variables` | array | 可选 | 最多 8 个{name,weight}。空数组解除多项绑定。 | 省略时不修改 |
-| `variable` | string / null | 可选 | 单变量兼容形式。null 或空字符串解除。 | 省略时不修改 |
+| `variables` | array | 可选 | 最多 8 个 `{name, weight}`。传 `{"variables":[]}` 解除全部绑定。 | 省略时不修改 |
+| `variable` | string / null | 可选 | 单变量兼容形式。传非空变量名进行绑定，传 `{"variable":null}` 解除绑定。 | 省略时不修改 |
 
 ### 请求示例
 
@@ -49,7 +49,7 @@
 
 ### 使用要点
 
-变量必须已存在且可作数值温度。ADMIN 可省略绑定字段查询。提供 variables 或 variable 修改、解除绑定时必须 ROOT。
+变量必须已存在且可作数值温度。`ADMIN` 可发送 `{}` 查询。修改或解除绑定需要 `ROOT`。每次只传一种形式，两者同时提供时优先处理 `variables` 数组。解除后，确认 `data.bound_variables` 为空数组。
 
 <a id="tempmanual"></a>
 

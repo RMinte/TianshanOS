@@ -27,8 +27,8 @@ Bind/unbind temperature to a system variable
 
 | Field | Type | Requirement | Meaning | If omitted |
 | --- | --- | --- | --- | --- |
-| `variables` | array | Optional | At most 8 {name, weight} entries. An empty array clears multi-variable bindings. | Unchanged |
-| `variable` | string / null | Optional | Legacy single-variable binding. `null` or empty string clears it. | Unchanged |
+| `variables` | array | Optional | Up to 8 `{name, weight}` entries. Send `{"variables":[]}` to clear all bindings. | Unchanged |
+| `variable` | string / null | Optional | For a single variable, supply a nonempty name to bind or send `{"variable":null}` to unbind. | Unchanged |
 
 ### Request example
 
@@ -49,7 +49,7 @@ Bind/unbind temperature to a system variable
 
 ### Usage notes
 
-Variables must exist and be numeric temperatures. ADMIN may query with binding fields omitted. Supplying variables or variable to change or clear bindings requires ROOT.
+Variables must exist and provide numeric temperatures. Send `{}` as `ADMIN` to query. Changes and unbinding require `ROOT`. Use one form per request. If both are present, the `variables` array takes precedence. After unbinding, check that `data.bound_variables` is empty.
 
 <a id="tempmanual"></a>
 

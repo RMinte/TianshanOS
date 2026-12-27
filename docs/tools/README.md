@@ -17,6 +17,31 @@ npm ci --prefix docs/tools
 node docs/tools/check.mjs --links-only
 ```
 
+## 检查与导出 API 指南 · Check and export the API guides
+
+使用 Python 3.9+、Node.js 22+ 和 Git。先按上一步安装依赖。工具按 [API 版本清单](../api-guides/0.8.1/manifest.json) 中的固件提交读取注册表、权限、请求方法和订阅主题。本地 Git 历史需要包含该提交。检查旧版时，传入对应的指南版本即可，无需切换当前分支。
+
+Use Python 3.9+, Node.js 22+ and Git. Install the dependencies above. Keep the firmware commit from the [API manifest](../api-guides/0.8.1/manifest.json) in your local Git history. The checker reads registrations, permissions, methods and topics at that commit, so you can check earlier guides without switching branches.
+
+```sh
+python3 docs/tools/api/check.py --version 0.8.1
+python3 docs/tools/api/check.py --version 0.8.1 --out output/api-guides/0.8.1
+```
+
+第一条只检查。第二条检查通过后，分别生成中英文单文件 Markdown、含两本指南和示例源码的 ZIP、接口清单 `inventory.json` 与 `SHA256SUMS`。清单分别记录固件提交与最近一次修改本版指南的提交。`modified: true` 表示指南目录有未提交的改动。
+
+The first command only checks. The second also exports two standalone Markdown guides, a ZIP containing both guides and example files, `inventory.json` and `SHA256SUMS`. The inventory lists the firmware commit separately from the last commit to change this edition. `modified: true` indicates local changes to the guide directory.
+
+改动 API 指南或工具的 PR 会自动检查链接、导出结果和示例。可在本地运行相同检查。示例采用模拟响应，接口行为和文字说明仍需对照实现审阅。
+
+Pull requests touching the API guides or tooling run these checks automatically. Run them locally to verify links, exports and examples. Examples use simulated responses. Review descriptions of behavior against the actual handlers.
+
+```sh
+node docs/tools/check.mjs --links-only
+python3 tests/api-guides/test_guide.py
+python3 tests/api-guides/test_examples.py
+```
+
 ## 核对四份指南并生成 PDF · Check and build all four guides
 
 先安装上一步的依赖。确认 `docs/guides/0.8.1/` 下有 `zh-CN/`、`en-US/` 和 `images/`。每种语言都需要 `admin.md`、`root.md`、12 张配图和 `source.json`。如果只有工具和旧版文档，可以先检查链接或[生成界面截图](../../tests/guide-screenshots/README.md)。
