@@ -42,6 +42,25 @@ python3 tests/api-guides/test_guide.py
 python3 tests/api-guides/test_examples.py
 ```
 
+## 生成中英文 API 手册 · Build the two API PDFs
+
+安装上面的文档依赖、Google Chrome 和中文字体。构建时会先检查原稿，再按版本清单排版，无需手动合并 Markdown。
+
+Install the documentation dependencies above, Google Chrome and a Chinese font. The build checks the chapter sources and assembles both editions from the manifest.
+
+```sh
+npm ci --prefix tests/prompts
+node docs/tools/build.mjs --source docs/api-guides/0.8.1 --out output/pdf
+```
+
+打开 `output/pdf/` 中的 `TianshanOS-API-User-Guide-0.8.1-zh-CN.pdf` 和 `TianshanOS-API-User-Guide-0.8.1-en-US.pdf`。核对封面版本和修订号，从目录跳到接口索引，点击页码查看参数表和请求示例。复制代码时只选框内正文。附录含完整源码，原稿没有未提交改动时还提供对应提交的文件链接。
+
+Open the `zh-CN` and `en-US` files separately. Check the cover version and revision. Follow the contents to the API index, then click a page number to check the parameter table and request example. Select only the code inside each box. The appendices include full source listings and link to the matching Git commit when the guide has no local changes.
+
+安装 Poppler 后可运行 `python3 tests/api-guides/test_pdf.py output/pdf` 检查成品页码、接口路径和示例。需要逐页检查时，给构建命令加上 `--preview` 保留 HTML 和分页清单。
+
+With Poppler installed, run `python3 tests/api-guides/test_pdf.py output/pdf` to check page numbers, API paths and examples in the PDFs. Add `--preview` to the build command to keep HTML and page data for inspection.
+
 ## 核对四份指南并生成 PDF · Check and build all four guides
 
 先安装上一步的依赖。确认 `docs/guides/0.8.1/` 下有 `zh-CN/`、`en-US/` 和 `images/`。每种语言都需要 `admin.md`、`root.md`、12 张配图和 `source.json`。如果只有工具和旧版文档，可以先检查链接或[生成界面截图](../../tests/guide-screenshots/README.md)。

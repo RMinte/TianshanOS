@@ -5,9 +5,14 @@ export function branding(index) {
   return svgs.join('').replaceAll('#1d1d1f', 'currentColor');
 }
 
-export function mountain(root) {
+export function mountain(role) {
+  const [sky, base, far, middle, near] = {
+    admin: ['#115563', '#083c40', '#51959b', '#26757c', '#1c6267'],
+    root: ['#17506a', '#0b2e46', '#508fa8', '#286789', '#1b526f'],
+    api: ['#294b64', '#162c43', '#789bad', '#466c87', '#34546e'],
+  }[role];
   // Fixed seed so that two language editions always show the same landscape.
-  let seed = root ? 642 : 407;
+  let seed = { admin: 407, root: 642, api: 811 }[role];
   function random() {
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;
@@ -37,7 +42,7 @@ export function mountain(root) {
   <radialGradient id="halo"><stop stop-color="#ffffff" stop-opacity=".95"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
   <linearGradient id="light" x2=".25" y2="1"><stop stop-color="#fff"/><stop offset=".59" stop-color="#d4eaf1"/><stop offset="1" stop-color="#85b6c5"/></linearGradient>
   <linearGradient id="shadow" x2=".25" y2="1"><stop stop-color="#72a5bb"/><stop offset=".5" stop-color="#4b8ca2"/><stop offset="1" stop-color="#96c2c7"/></linearGradient>
-  <linearGradient id="base" x2=".04" y2="1"><stop stop-color="${root ? '#17506a' : '#115563'}"/><stop offset="1" stop-color="${root ? '#0b2e46' : '#083c40'}"/></linearGradient>
+  <linearGradient id="base" x2=".04" y2="1"><stop stop-color="${sky}"/><stop offset="1" stop-color="${base}"/></linearGradient>
   </defs><rect width="794" height="1124" fill="url(#mist)"/>
   <circle cx="619" cy="455" r="248" fill="url(#halo)"/><circle cx="619" cy="455" r="92" fill="#fff" opacity=".63"/>`;
   for (let i = 0; i < 19; i++)
@@ -206,7 +211,7 @@ export function mountain(root) {
       [685, 739],
       [795, 704],
     ],
-    root ? '#508fa8' : '#51959b',
+    far,
     13,
   );
   out += layer(
@@ -221,7 +226,7 @@ export function mountain(root) {
       [713, 675],
       [795, 655],
     ],
-    root ? '#286789' : '#26757c',
+    middle,
     13,
   );
   out += layer(
@@ -235,7 +240,7 @@ export function mountain(root) {
       [662, 774],
       [795, 758],
     ],
-    root ? '#1b526f' : '#1c6267',
+    near,
     9,
   );
   out += layer(

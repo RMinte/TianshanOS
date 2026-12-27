@@ -1,0 +1,227 @@
+/* API editions use the same A4 grid, marks and mountain cover as Admin and Root. */
+html.api {
+  --deep: #182f46;
+  --teal: #285f7d;
+  --line: #c8d9e2;
+  --pale: #eaf2f7;
+}
+.api body {
+  font-size: 15px;
+  line-height: 1.48;
+}
+.api .index .entry {
+  padding: 6px 0;
+}
+.api .index .intro {
+  margin-bottom: 9px;
+}
+.api .index .note {
+  border: none;
+  line-height: 1.55;
+}
+.api footer a + a {
+  margin: 0 auto 0 23px;
+}
+.api #draft,
+.api .flow {
+  overflow-wrap: anywhere;
+}
+.api .flow {
+  display: flow-root;
+  padding-top: 19px;
+}
+.api :is(p, ol, ul) {
+  padding-bottom: 10px;
+}
+.api h2 {
+  gap: 11px;
+  font-size: 27px;
+  margin: 0;
+  padding: 6px 0 15px;
+  font-weight: 650;
+}
+.api h3 {
+  font-size: 19px;
+  padding-top: 7px;
+  padding-bottom: 6px;
+}
+.api .method {
+  border-top: 1.5px solid var(--line);
+  padding-top: 12px;
+  padding-bottom: 4px;
+}
+.api .flow > .method:first-child {
+  border-top: none;
+  padding-top: 3px;
+}
+.api .label + p {
+  padding-bottom: 8px;
+}
+.api .method code {
+  background: none;
+  padding: 0;
+  color: var(--deep);
+  font-weight: 600;
+  font-size: 20px;
+}
+.api .label {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--teal);
+  padding: 4px 0;
+}
+.api .summary {
+  font-size: 15px;
+  font-weight: 550;
+  padding-bottom: 5px;
+}
+.api .route {
+  font-size: 13.5px;
+  line-height: 1.68;
+  color: var(--muted);
+}
+.api .route code {
+  padding: 0;
+  background: none;
+  color: var(--teal);
+  font-size: 14px;
+}
+.api blockquote {
+  font-size: 13.6px;
+  padding: 8px 13px;
+  border-left-width: 2px;
+  border-bottom: 9px solid white;
+}
+.api blockquote p {
+  padding: 0;
+}
+.api li + li {
+  margin-top: 4px;
+}
+.api table {
+  font-size: 13.5px;
+  line-height: 1.37;
+  table-layout: fixed;
+  margin: 0 0 10px;
+}
+.api th,
+.api td {
+  padding: 6px 7px;
+  min-width: 0;
+  width: auto;
+}
+.api th {
+  font-size: 13px;
+}
+.api table:not([class]) th:first-child {
+  width: 28%;
+}
+.api .params th:first-child {
+  width: 23%;
+}
+.api .params th:nth-child(2) {
+  width: 12%;
+}
+.api .params th:nth-child(3) {
+  width: 16%;
+}
+.api .params th:last-child {
+  width: 14%;
+}
+.api .routes th:first-child {
+  width: 11%;
+}
+.api .routes th:nth-child(2) {
+  width: 28%;
+}
+.api .routes td:nth-child(2) code {
+  font-size: 11.6px;
+}
+.api .routes th:nth-child(3) {
+  width: 11%;
+}
+.api :is(.group, .catalog) th:first-child {
+  width: 36%;
+}
+.api .group th:nth-child(3) {
+  width: 17%;
+}
+.api .catalog th:nth-child(3) {
+  width: 17%;
+}
+.api .catalog th:nth-child(4) {
+  width: 12%;
+}
+.api :is(.group, .catalog) :is(th, td):last-child {
+  width: 8%;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.api :is(.group, .catalog) td a {
+  text-decoration: none;
+}
+.api :is(.group, .catalog) td:first-child a {
+  font:
+    12.5px/1.36 Menlo,
+    Consolas,
+    monospace;
+}
+.api pre {
+  margin: 0 0 11px;
+  padding: 0 13px 9px;
+  white-space: pre;
+  background: #f6f9fb;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.api pre::before {
+  content: attr(data-lang);
+  display: block;
+  background: var(--pale);
+  color: var(--teal);
+  font:
+    600 11.5px/1.5 'Helvetica Neue',
+    Arial,
+    'PingFang SC',
+    'Noto Sans CJK SC',
+    sans-serif;
+  padding: 4px 13px;
+  margin: 0 -13px 9px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 6px 6px 0 0;
+}
+.api pre code {
+  display: block;
+  font-size: 12.3px;
+  line-height: 1.42;
+  background: none;
+  color: #17354a;
+  transform-origin: left;
+  padding: 0;
+  font-variant-ligatures: none;
+  width: max-content;
+  white-space: pre;
+}
+
+.api .index .note strong {
+  color: var(--deep);
+}
+.api .index .note p {
+  padding-bottom: 0;
+  color: var(--deep);
+}
+.api .index h2 {
+  margin-top: 19px;
+}
+.api .index .entry:first-of-type {
+  border-top: 1px solid var(--line);
+}
+.api .source {
+  font-size: 14px;
+}
+.api .params td:first-child code {
+  font-size: 11.9px;
+}
+.api .catalog td:nth-child(3) {
+  font-size: 12.6px;
+}
