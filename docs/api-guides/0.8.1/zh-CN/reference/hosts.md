@@ -10,7 +10,7 @@
 | [hosts.info](#hostsinfo) | 查看主机指纹 | READ |
 | [hosts.list](#hostslist) | 列出已记住的主机指纹 | READ |
 | [hosts.remove](#hostsremove) | 删除一条指纹记录 | ADMIN |
-| [hosts.update](#hostsupdate) | 从主机重新取得指纹 | ADMIN |
+| [hosts.update](#hostsupdate) | 移除旧指纹，准备重新验证主机 | ADMIN |
 
 <a id="hostsclear"></a>
 
@@ -133,7 +133,7 @@
 
 ## hosts.update
 
-从主机重新取得指纹
+移除旧指纹，准备重新验证主机
 
 `/api/v1/hosts/update`\
 **HTTP**　POST / PUT / DELETE\
@@ -156,10 +156,10 @@
 
 ### 返回与完成条件
 
-`data.host/port/updated/message`。
+`data.updated=true` 表示已清除 `data.host` 和 `data.port` 对应的旧信任记录。此调用不会连接主机，也不会保存新指纹。下一步见 `data.message`。
 
 ### 使用要点
 
-会实际连接远端更新信任，先通过可信来源核实主机身份。
+先确认主机更换密钥的原因，再清除旧记录。用 [ssh.test](ssh.md#sshtest) 重新连接，通过可信渠道独立核对新指纹。确认一致后，再次调用 `ssh.test`，同时传入 `trust_new=true` 和已核实的 `confirmed_fingerprint`。用 [hosts.info](#hostsinfo) 确认保存的指纹。
 
 [指南首页](../README.md) · [接口索引](README.md) · [调用规则](../conventions.md) · [故障处理](../troubleshooting.md)

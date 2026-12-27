@@ -358,7 +358,7 @@ Pick a group or search for an exact name. The 262 registered names include alias
 | [hosts.info](hosts.md#hostsinfo) | Get known host info | GET / POST | READ |
 | [hosts.list](hosts.md#hostslist) | List all known SSH hosts | GET / POST | READ |
 | [hosts.remove](hosts.md#hostsremove) | Remove a known host | POST / PUT / DELETE | ADMIN |
-| [hosts.update](hosts.md#hostsupdate) | Force update a host fingerprint | POST / PUT / DELETE | ADMIN |
+| [hosts.update](hosts.md#hostsupdate) | Remove the old fingerprint before verifying the host again | POST / PUT / DELETE | ADMIN |
 
 ## General and module configuration
 

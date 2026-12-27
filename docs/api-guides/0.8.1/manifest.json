@@ -1,6 +1,6 @@
 {
   "version": "0.8.1",
-  "revision": 1,
+  "revision": 2,
   "firmware_commit": "139e7e5fd28fdfae1fb4756bd4e168fe09e3a82c",
   "esp_idf": "5.5.7",
   "locales": [

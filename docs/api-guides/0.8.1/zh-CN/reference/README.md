@@ -358,7 +358,7 @@
 | [hosts.info](hosts.md#hostsinfo) | 查看主机指纹 | GET / POST | READ |
 | [hosts.list](hosts.md#hostslist) | 列出已记住的主机指纹 | GET / POST | READ |
 | [hosts.remove](hosts.md#hostsremove) | 删除一条指纹记录 | POST / PUT / DELETE | ADMIN |
-| [hosts.update](hosts.md#hostsupdate) | 从主机重新取得指纹 | POST / PUT / DELETE | ADMIN |
+| [hosts.update](hosts.md#hostsupdate) | 移除旧指纹，准备重新验证主机 | POST / PUT / DELETE | ADMIN |
 
 ## 普通与模块配置接口
 

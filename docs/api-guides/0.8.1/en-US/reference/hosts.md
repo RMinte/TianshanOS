@@ -10,7 +10,7 @@ Examples show POST bodies. For reads, prefer GET with query parameters where sup
 | [hosts.info](#hostsinfo) | Get known host info | READ |
 | [hosts.list](#hostslist) | List all known SSH hosts | READ |
 | [hosts.remove](#hostsremove) | Remove a known host | ADMIN |
-| [hosts.update](#hostsupdate) | Force update a host fingerprint | ADMIN |
+| [hosts.update](#hostsupdate) | Remove the old fingerprint before verifying the host again | ADMIN |
 
 <a id="hostsclear"></a>
 
@@ -133,7 +133,7 @@ Removing trust does not revoke remote users/keys. Verify identity again before t
 
 ## hosts.update
 
-Force update a host fingerprint
+Remove the old fingerprint before verifying the host again
 
 `/api/v1/hosts/update`\
 **HTTP**　POST / PUT / DELETE\
@@ -156,10 +156,10 @@ Force update a host fingerprint
 
 ### Response and completion
 
-`data.host/port/updated/message`.
+`data.updated=true` means the old trust record for `data.host` and `data.port` has been cleared. This call neither connects to the host nor stores a new fingerprint. See `data.message` for the next step.
 
 ### Usage notes
 
-Connects to the remote host and updates trust. Independently verify its identity first.
+Confirm why the host key changed before clearing the old record. Reconnect with [ssh.test](ssh.md#sshtest) and verify the new fingerprint through an independent, trusted channel. Once it matches, repeat `ssh.test` with `trust_new=true` and the verified value in `confirmed_fingerprint`. Check the saved fingerprint with [hosts.info](#hostsinfo).
 
 [Guide](../README.md) · [Index](README.md) · [Request rules](../conventions.md) · [Troubleshooting](../troubleshooting.md)
