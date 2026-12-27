@@ -4,9 +4,11 @@
 
 推理计算机无响应，SSH 也连不上？只要 RM-01 的管理控制器仍有供电、管理网络仍可达，你就能打开浏览器查看电源状态，必要时从控制台或 API 执行硬件复位。平时，同一套系统也让你查看温度和功耗、管理风扇，并按自己的规则自动执行操作。
 
-[用户指南](https://www.rminte.com/) · [下载固件](https://github.com/RMinte/TianshanOS/releases/latest) · [English](README_EN.md)
+[Admin 日常使用指南](docs/guides/0.8.1/zh-CN/admin.md) · [Root 运维指南](docs/guides/0.8.1/zh-CN/root.md) · [文档中心](docs/README.md) · [下载固件](https://github.com/RMinte/TianshanOS/releases/latest) · [English](README_EN.md)
 
-![RM-01 的 TianshanOS 首页，显示控制器状态、供电数据、两台计算机的电源入口和快捷操作](assets/webui-dashboard-zh.png)
+![RM-01 的 TianshanOS 首页，显示控制器状态、供电数据、两台计算机的电源入口和快捷操作](docs/guides/0.8.1/images/zh-CN/02-dashboard-admin.png)
+
+*天山 OS 0.8.1 的 Admin 首页。设备信息、读数和任务均为示例。*
 
 ## 版本维护计划
 
@@ -37,14 +39,14 @@ flowchart TD
 2. **定条件。** 设定高温阈值，用规则的冷却时间限制重复告警的频率。
 3. **加动作。** 让机身 LED 矩阵显示告警，同时写一条日志。
 
-规则也能调用已配置的 SSH 指令。比如，给「启动推理服务」这条规则打开「显示在面板」和「允许手动触发」，就能从首页运行它，并查看运行记录。[了解自动化引擎](docs/AUTOMATION_ENGINE.md)
+规则也能调用已配置的 SSH 指令。比如，在「启动推理服务」规则中打开「在首页显示为快捷操作」和「允许手动触发」，保存并启用规则。现在就能从首页启动服务、查看运行记录。[设置自动规则](docs/guides/0.8.1/zh-CN/root.md#14-编排自动化规则)
 
 ## 日常使用、备份和升级
 
 把 RM-01 接入网络，在同一管理网络中用浏览器打开设备 IP，再用设备账号登录。首页集中显示供电、网络和散热状态，以及已配置的快捷操作。
 
 - **日常操作用 admin，需要管理账号、网页终端或编辑自动化时用 root。** 配置 SSH 主机时核对主机指纹，确认连接的是预期设备。[账号、SSH 与证书指南](docs/guides/security/guide.zh.md)
-- **给自动化留一份应急副本。** 可以把 SD 卡上的规则、数据源和 SSH 配置保存到控制器内部。SD 卡不可用时，系统可以使用有效的内部配置。卡上的图片、字体和日志需要另行备份。[配置保存与恢复](docs/AUTOMATION_STORAGE.md)
+- **给自动化留一份应急副本。** 可以把 SD 卡上的规则、数据源和 SSH 配置保存到控制器内部。SD 卡不可用时，系统可以使用有效的内部配置。副本不含 SSH 私钥。卡上的图片、字体和日志需要另行备份。[配置保存与恢复](docs/guides/0.8.1/zh-CN/root.md#16-自动化配置备份与更换-sd-卡)
 - **升级前先备份，并按当前分区布局选择升级方式。** 固件与 Web 界面资源请使用同一 Release 的配套文件。旧分区布局的设备按发布说明使用 USB／串口升级包。[固件下载与升级说明](https://github.com/RMinte/TianshanOS/releases/latest)
 
 ## 给开发者，从一次状态查询读懂框架

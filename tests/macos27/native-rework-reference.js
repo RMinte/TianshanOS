@@ -1,6 +1,6 @@
 async (page) => {
     const results = [];
-    const url = 'http://127.0.0.1:18781/docs/macos27/reference/approved-macos27-v3.html';
+    const url = 'http://127.0.0.1:18781/docs/design/macos27/reference/approved-macos27-v3.html';
     for (const width of [1440,390]) {
         await page.setViewportSize({width,height:900});
         await page.goto(url);

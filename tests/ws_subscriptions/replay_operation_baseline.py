@@ -3,13 +3,13 @@ from pathlib import Path
 import hashlib, json, os, shutil, subprocess, tarfile, tempfile
 root = Path(__file__).resolve().parents[2]
 os.chdir(root)
-for name,want in json.loads(Path('docs/repair/ws-operation/public-headers.json').read_text()).items():
+for name,want in json.loads(Path('tests/fixtures/repair/ws-operation/public-headers.json').read_text()).items():
     assert hashlib.sha256(Path(name).read_bytes()).hexdigest()==want,name
 with tempfile.TemporaryDirectory(prefix='ts-operation-baseline-') as tmp:
     base = Path(tmp)
-    with tarfile.open('docs/repair/ws-operation/baseline.tar.gz') as archive:
+    with tarfile.open('tests/fixtures/repair/ws-operation/baseline.tar.gz') as archive:
         archive.extractall(base)
-    for name, want in json.loads(Path('docs/repair/ws-operation/baseline.json').read_text())['sha256'].items():
+    for name, want in json.loads(Path('tests/fixtures/repair/ws-operation/baseline.json').read_text())['sha256'].items():
         assert hashlib.sha256((base/name).read_bytes()).hexdigest() == want, name
     print('Frozen production source and original tests SHA256 verified', flush=True)
     source = base/'components/ts_webui/src/ts_webui_ws.c'

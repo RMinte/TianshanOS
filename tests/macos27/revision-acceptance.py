@@ -2,7 +2,7 @@
 import json,collections
 from pathlib import Path
 root=Path('output/macos27-20260929-card-revision')
-source=Path('docs/macos27/acceptance-migration.json')
+source=Path('docs/design/macos27/acceptance-migration.json')
 history=root/'rejected/acceptance-migration.json'
 if not history.exists():history.write_bytes(source.read_bytes())
 rows=json.loads(history.read_text())
@@ -47,5 +47,5 @@ counts=dict(collections.Counter(r['status'] for r in rows))
 (root/'acceptance-counts.json').write_text(json.dumps(counts,indent=2)+'\n')
 lines=['# 当前修订版逐项验收','', '旧条目全部保留；视觉替换关系仍依据 GOAL-PROMPT。结果绑定本次证据，不继承历史 PASS。', '', '| ID | 状态 | 当前结论 |','|---|---|---|']
 lines += [f"| {r['id']} | {r['status']} | {r['result']} |" for r in rows]
-Path('docs/macos27/acceptance-migration.md').write_text('\n'.join(lines)+'\n')
+Path('docs/design/macos27/acceptance-migration.md').write_text('\n'.join(lines)+'\n')
 print(counts)

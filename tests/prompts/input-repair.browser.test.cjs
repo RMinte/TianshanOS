@@ -358,7 +358,7 @@ for (const language of ['zh-CN', 'en-US']) {
     }
 }
 
-const formulaContract=JSON.parse(fs.readFileSync(path.join(__dirname,'../../docs/repair/whole-product-20261031/review-evidence/v3-formula-contract-cases.json'),'utf8'));
+const formulaContract=JSON.parse(fs.readFileSync(path.join(__dirname,'../fixtures/repair/whole-product-20261031/review-evidence/v3-formula-contract-cases.json'),'utf8'));
 test('A03: actual formula evaluator retains all 24 approved math/text cases and the fixed native function contract',async()=>{
  const f=await fixture();try{
   for(const c of formulaContract.positive_cases){

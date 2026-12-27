@@ -8,8 +8,8 @@ const { spawn, execFileSync } = require('node:child_process');
 const REPO = path.resolve(__dirname, '..', '..');
 const PW = '/Users/massif/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright';
 const CPY = '/Users/massif/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3'; // Pillow + numpy
-const BOARDS = path.join(REPO, 'docs/macos27/design-system/boards');
-const QUANTIFY_CSS = path.join(REPO, 'docs/macos27/design-system/demo/assets/quantify.css');
+const BOARDS = path.join(REPO, 'docs/design/macos27/design-system/boards');
+const QUANTIFY_CSS = path.join(REPO, 'docs/design/macos27/design-system/demo/assets/quantify.css');
 const OUT = path.join(REPO, 'output/macos27-r2');
 
 function parseArgs(argv = process.argv.slice(2)) {

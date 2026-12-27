@@ -6,11 +6,11 @@
 
 If the Inference Computer freezes and SSH stops responding, you can still check its power status in your browser as long as the RM-01 management controller has power and is reachable. If you need a hardware reset, use the serial console or the API. Day to day, the same system lets you monitor temperature and power draw, manage cooling, and automate routine tasks.
 
-[User guides](https://www.rminte.com/) · [Firmware downloads](https://github.com/RMinte/TianshanOS/releases/latest) · [简体中文](README.md)
+[Admin User Guide](docs/guides/0.8.1/en-US/admin.md) · [Root Operations Guide](docs/guides/0.8.1/en-US/root.md) · [Documentation](docs/README_EN.md) · [Firmware downloads](https://github.com/RMinte/TianshanOS/releases/latest) · [简体中文](README.md)
 
-![TianshanOS dashboard showing controller health, power readings, controls for both computers, and a quick action](assets/webui-dashboard-zh.png)
+![TianshanOS dashboard showing controller health, power readings, controls for both computers, and a quick action](docs/guides/0.8.1/images/en-US/02-dashboard-admin.png)
 
-*Dashboard captured on an RM-01, shown in Chinese with the local IP address hidden. The web interface is available in English and Chinese.*
+*Admin dashboard in TianshanOS 0.8.1. Device details, readings, and tasks are examples.*
 
 ## Release and support plans
 
@@ -41,14 +41,14 @@ Suppose you want a warning you can see on the machine itself and look up later. 
 2. **Set a threshold.** Trigger the rule when the temperature exceeds your limit. Add a cooldown to control how often the alert can repeat.
 3. **Add actions.** Display a warning on the built-in LED matrix and write an entry to the system log.
 
-Rules can also run saved SSH commands. For example, create a rule called “Start inference service” and turn on **Show on panel** and **Allow manual trigger**. You can then run it from the dashboard and check its run history. [Automation engine documentation (Chinese)](docs/AUTOMATION_ENGINE.md)
+Rules can also run saved SSH commands. For example, create a rule called “Start inference service” and turn on **Show on the System page** and **Allow manual runs**. Save and enable the rule. You can then start the service from the dashboard and check its run history. [Set up a rule](docs/guides/0.8.1/en-US/root.md#14-build-automation-rules)
 
 ## Get connected, back up, and update
 
 Connect your RM-01 to the network. From a device on that same management network, enter the RM-01's IP address in a browser and sign in. The dashboard shows power, network, and cooling status alongside any quick actions you've set up.
 
 - **Use `admin` for everyday tasks and `root` for account management, the browser terminal, or editing automation rules.** When adding an SSH host, verify its fingerprint to confirm you're connecting to the intended machine. [Accounts, SSH, and certificates](docs/guides/security/guide.en.md)
-- **Keep a recovery copy of your automation setup.** Save a copy of your SD card's rules, data sources, and SSH settings to the controller's internal storage. If the card is unavailable, TianshanOS can use a valid internal copy. Back up images, fonts, and logs from the SD card separately. [Configuration backup and recovery (Chinese)](docs/AUTOMATION_STORAGE.md)
+- **Keep a recovery copy of your automation setup.** Save a copy of your SD card's rules, data sources, and SSH settings to the controller's internal storage. If the card is unavailable, TianshanOS can use a valid internal copy. The backup excludes SSH private keys. Save images, fonts, and logs separately. [Back up and restore settings](docs/guides/0.8.1/en-US/root.md#16-back-up-automation-and-replace-an-sd-card)
 - **Back up before updating and check your partition layout.** Use the firmware and web UI image from the same release. If your device still uses the older layout, follow the release notes for the USB serial upgrade package. [Firmware downloads and upgrade notes](https://github.com/RMinte/TianshanOS/releases/latest)
 
 ## Explore the framework through a status check

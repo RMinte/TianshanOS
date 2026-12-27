@@ -4,16 +4,16 @@ cd "$(dirname "$0")/../.."
 build=$(mktemp -d /tmp/ts-ws-f1-f2.XXXXXX)
 trap 'rm -rf "$build"' EXIT
 if [[ "${1:-}" == "--baseline" ]]; then
-  tar -xzf docs/repair/ws-f1-f2/pre-fix-source.tar.gz -C "$build"
+  tar -xzf tests/fixtures/repair/ws-f1-f2/pre-fix-source.tar.gz -C "$build"
   python3 - "$build" <<'HASH'
 import json,hashlib,sys
 from pathlib import Path
-for name,want in json.loads(Path('docs/repair/ws-f1-f2/baseline.json').read_text())['sha256'].items():
+for name,want in json.loads(Path('tests/fixtures/repair/ws-f1-f2/baseline.json').read_text())['sha256'].items():
  assert hashlib.sha256((Path(sys.argv[1])/name).read_bytes()).hexdigest()==want,name
 print('Frozen production snapshot hashes verified')
 HASH
   # Preserve the original harness that matches the historical production ABI.
-  tar -xzf docs/repair/ws-operation/baseline.tar.gz -C "$build" tests/ws_subscriptions/test_f1_f2.c tests/ws_subscriptions/test_reviewer.c tests/ws_subscriptions/run_f1_f2.sh tests/ws_subscriptions/stubs/platform.h
+  tar -xzf tests/fixtures/repair/ws-operation/baseline.tar.gz -C "$build" tests/ws_subscriptions/test_f1_f2.c tests/ws_subscriptions/test_reviewer.c tests/ws_subscriptions/run_f1_f2.sh tests/ws_subscriptions/stubs/platform.h
   if bash "$build/tests/ws_subscriptions/run_f1_f2.sh" > "$build/red.txt" 2>&1; then
     cat "$build/red.txt"; echo 'Unexpected baseline PASS'; exit 1
   fi

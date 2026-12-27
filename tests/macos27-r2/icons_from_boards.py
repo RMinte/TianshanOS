@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """【已被 icons_from_phosphor.py 取代，仅作历史记录】把 index.html 内联精灵里「稿里画过」的图标换成稿的原始图形。
 
-稿（docs/macos27/design-system/boards/*.html）里的图标是内联 <svg class="i" viewBox="0 0 16 16">：16×16、描边 1.35、圆角端点，
+稿（docs/design/macos27/design-system/boards/*.html）里的图标是内联 <svg class="i" viewBox="0 0 16 16">：16×16、描边 1.35、圆角端点，
 样式由 .i（fill:none;stroke:currentColor;stroke-width:1.35;linecap/linejoin:round）提供。共 41 种图形。
 这里把产品里语义相同的图标名（ri-*，id 不变）的 <symbol> 换成稿的图形；稿里没画的 35 个（上/下箭头、搜索、问号、感叹号圆，规则/组件/配置模块/LED 卡用的 28 个装饰图标，以及横向条形图、带行的文档 2 个）按同一风格补画。
 82 个图标至此全部是稿的风格，没有 Remix 残留。
@@ -20,7 +20,7 @@ if '--legacy' not in sys.argv:
 sys.argv = [a for a in sys.argv if a != '--legacy']
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-BOARDS = os.path.join(REPO, 'docs/macos27/design-system/boards')
+BOARDS = os.path.join(REPO, 'docs/design/macos27/design-system/boards')
 INDEX = os.path.join(REPO, 'components/ts_webui/web/index.html')
 
 # 稿里的图形（语义名 → 图形里一段独有的文字；整段取自稿）

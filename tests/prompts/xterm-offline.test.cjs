@@ -52,7 +52,7 @@ for(const language of ['en-US','zh-CN'])test(`${language}: cold offline real xte
   assert.equal(requests.filter(r=>r.url.includes('/vendor/xterm/')).length,3);
   await page.waitForLoadState('networkidle');
   assert(requests.every(r=>r.origin===origin));assert.deepEqual(errors,[]);assert.deepEqual(resourceFailures,[],'Unexpected resource failures');
-  const out=process.env.OFFLINE_RESULTS||'docs/repair/xterm-local';fs.mkdirSync(out,{recursive:true});
+  const out=process.env.OFFLINE_RESULTS||'output/xterm-local';fs.mkdirSync(out,{recursive:true});
   fs.writeFileSync(path.join(out,`requests-${language}.json`),JSON.stringify({requests,errors,resourceFailures,realXterm:true,externalRequests:0},null,2));
  }finally{await context.close();await browser.close();}
 });
