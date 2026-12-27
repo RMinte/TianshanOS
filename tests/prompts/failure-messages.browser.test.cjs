@@ -230,17 +230,18 @@ for (const language of ['zh-CN', 'en-US']) {
         return page.locator('#quick-action-night-off');
     };
 
-    test(`${language}: quick actions: every reason a card cannot start is its own sentence`, async () => {
+    test(`${language}: quick actions: disabled start buttons explain why in the card subtitle`, async () => {
         for (const [extra, token] of [[{enabled: false}, 'rule_disabled'], [{allow_manual_trigger: false}, 'manual_not_allowed'], [{reference_unresolved: true}, 'reference_unresolved'], [{runtime_active: false}, 'rule_not_active']]) {
             await withPage(language, quickDevice(extra), async ({page, calls}) => {
                 const card = await quickPage(page);
                 await card.waitFor();
                 assert.equal(await card.getAttribute('data-allowed'), 'false');
                 assert.equal(await card.getAttribute('data-block'), token);
-                await card.locator('.quick-action-name').click();
-                const expected = await page.evaluate(token => describeFailure({op: 'quick.start', phase: 'blocked', params: {name: document.querySelector('.quick-action-name').textContent}, token}).message, token);
-                await expectToast(page, 'warning', expected);
-                assert(expected.startsWith(zh ? '无法启动“夜间关灯”：' : 'Could not start “Night off”: '), expected);
+                const start = card.locator('[data-quick-action="start"]');
+                assert(await start.isDisabled());
+                const description = card.locator('.quick-action-foot small');
+                assert.equal(await start.getAttribute('aria-describedby'), await description.getAttribute('id'));
+                assert.equal(await description.innerText(), await page.evaluate(k => t('quickActionNotice.' + k), token));
                 assert.equal(calls.filter(c => c.endpoint === 'automation/rules/trigger').length, 0);   // nothing was sent
             });
         }
@@ -280,7 +281,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await withPage(language, quickDevice({}, fixture(file)), async ({page, calls}) => {
                 const card = await quickPage(page);
                 await card.waitFor();
-                await card.locator('.quick-action-name').click();
+                await card.locator('[data-quick-action="start"]').click();
                 await expectToast(page, 'error', zh ? expectedZh : expectedEn);
                 assert.equal(calls.filter(c => c.endpoint === 'automation/rules/trigger').length, 1);
                 // the card is usable again and shows no stuck spinner
@@ -293,7 +294,7 @@ for (const language of ['zh-CN', 'en-US']) {
         await withPage(language, quickDevice({}, fixture('wire-trigger-ok.json')), async ({page}) => {
             const card = await quickPage(page);
             await card.waitFor();
-            await card.locator('.quick-action-name').click();
+            await card.locator('[data-quick-action="start"]').click();
             await expectToast(page, 'success', await page.evaluate(() => t('toast.operationExecuted')));
         });
     });
@@ -302,7 +303,7 @@ for (const language of ['zh-CN', 'en-US']) {
         await withPage(language, quickDevice({}, fixture('wire-trigger-ok.json')), async ({page}) => {
             await quickPage(page);
             await page.evaluate(() => { _quickActionLastTriggeredId = 'other'; _quickActionTriggerCooldownUntil = Date.now() + 5000; });
-            await page.locator('#quick-action-night-off .quick-action-name').click();
+            await page.locator('#quick-action-night-off [data-quick-action="start"]').click();
             await expectToast(page, 'warning', zh ? '刚刚触发过其他快捷操作，请等几秒再试。' : 'Another quick action was just triggered. Wait a few seconds, then try again.');
         });
     });

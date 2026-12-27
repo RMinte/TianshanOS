@@ -73,6 +73,7 @@ static inline int ts_event_post(const char*b,int i,const void*d,size_t s,unsigne
 #endif
 typedef struct {int code;cJSON*data;char*message;} ts_api_result_t;
 int ts_api_call(const char*,const cJSON*,ts_api_result_t*);
+static inline uint32_t ts_api_quick_order_revision(void) { return 0; }
 #ifdef TEST_ALLOC
 extern int test_result_frees;
 #endif

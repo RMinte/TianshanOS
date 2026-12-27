@@ -6,7 +6,8 @@
  * - ui.widgets.get: 获取数据监控组件配置
  * - ui.widgets.set: 保存数据监控组件配置
  * 
- * 监控组件配置保存在系统 NVS：ts_ui / widgets。
+ * - ui.quick_order.get/set: 设备级快捷卡片顺序
+ * 组件与快捷卡片分别保存在系统 NVS 的 ts_ui/widgets 和 ts_ui/quick_order。
  * 升级时旧 SD 配置由系统迁移统一导入；此 API 不再同步 SD。
  *
  * @author TianShanOS Team
@@ -14,42 +15,52 @@
  */
 
 #include "ts_api.h"
+#include "ts_automation_document.h"
+#include "ts_rule_codec.h"
 #include "ts_log.h"
 #include "nvs.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
+#include <stdatomic.h>
 #include <string.h>
 
 #define TAG "api_ui"
 
-/* 配置文件路径 */
-#define UI_WIDGETS_NVS_NS   "ts_ui"
-#define UI_WIDGETS_NVS_KEY  "widgets"
-
-/* 最大配置大小 (NVS blob 限制) */
+#define UI_NVS_NS          "ts_ui"
+#define UI_WIDGETS_NVS_KEY "widgets"
+#define UI_ORDER_NVS_KEY   "quick_order"
 #define UI_WIDGETS_MAX_SIZE 4000
+/* Compact array: each ID byte needs at most two bytes after JSON escaping. */
+#define UI_ORDER_MAX_SIZE (1u + ts_auto_config_limit(TS_AUTO_CONFIG_RULE) * (2u * (TS_AUTO_NAME_MAX_LEN - 1u) + 3u))
+
+static _Atomic uint32_t s_order_revision;
+
+uint32_t ts_api_quick_order_revision(void)
+{
+    return atomic_load_explicit(&s_order_revision, memory_order_acquire);
+}
 
 /*===========================================================================*/
 /*                          Helper Functions                                  */
 /*===========================================================================*/
 
 /**
- * @brief 从 NVS 加载 widgets 配置
+ * @brief 从 NVS 加载一份 UI 配置
  * @return ESP_ERR_NVS_NOT_FOUND only when the configuration does not exist.
  */
-static esp_err_t load_widgets_from_nvs(cJSON **out)
+static esp_err_t load_ui_json(const char *key, size_t max_size, cJSON **out)
 {
     *out = NULL;
     nvs_handle_t handle;
-    esp_err_t ret = nvs_open(UI_WIDGETS_NVS_NS, NVS_READONLY, &handle);
+    esp_err_t ret = nvs_open(UI_NVS_NS, NVS_READONLY, &handle);
     if (ret != ESP_OK) {
         return ret;
     }
     
     /* 获取数据大小 */
     size_t size = 0;
-    ret = nvs_get_blob(handle, UI_WIDGETS_NVS_KEY, NULL, &size);
-    if (ret != ESP_OK || size == 0) {
+    ret = nvs_get_blob(handle, key, NULL, &size);
+    if (ret != ESP_OK || size == 0 || size > max_size) {
         nvs_close(handle);
         return ret == ESP_OK ? ESP_ERR_INVALID_RESPONSE : ret;
     }
@@ -64,7 +75,7 @@ static esp_err_t load_widgets_from_nvs(cJSON **out)
         return ESP_ERR_NO_MEM;
     }
     
-    ret = nvs_get_blob(handle, UI_WIDGETS_NVS_KEY, content, &size);
+    ret = nvs_get_blob(handle, key, content, &size);
     nvs_close(handle);
     
     if (ret != ESP_OK) {
@@ -74,26 +85,12 @@ static esp_err_t load_widgets_from_nvs(cJSON **out)
     content[size] = '\0';
     
     /* 解析 JSON */
-    cJSON *json = cJSON_Parse(content);
+    *out = cJSON_Parse(content);
     free(content);
-    
-    if (!cJSON_IsObject(json) || !cJSON_IsArray(cJSON_GetObjectItem(json, "widgets"))) {
-        cJSON_Delete(json);
-        TS_LOGW(TAG, "Failed to parse NVS config");
-        return ESP_ERR_INVALID_RESPONSE;
-    }
-    
-    TS_LOGI(TAG, "Loaded widgets from NVS");
-    *out = json;
-    return ESP_OK;
+    return *out ? ESP_OK : ESP_ERR_INVALID_RESPONSE;
 }
 
-/**
- * @brief 保存 widgets 配置到 NVS
- * @param json 配置 JSON
- * @return ESP_OK 成功
- */
-static esp_err_t save_widgets_to_nvs(cJSON *json)
+static esp_err_t save_ui_json(const char *key, size_t max_size, const cJSON *json)
 {
     /* 生成 JSON 字符串 */
     char *content = cJSON_PrintUnformatted(json);
@@ -102,15 +99,15 @@ static esp_err_t save_widgets_to_nvs(cJSON *json)
     }
     
     size_t len = strlen(content);
-    if (len > UI_WIDGETS_MAX_SIZE) {
-        TS_LOGW(TAG, "Config too large for NVS: %zu > %d", len, UI_WIDGETS_MAX_SIZE);
+    if (len > max_size) {
+        TS_LOGW(TAG, "Config too large for NVS: %zu > %zu", len, max_size);
         cJSON_free(content);
         return ESP_ERR_INVALID_SIZE;
     }
     
     /* 打开 NVS */
     nvs_handle_t handle;
-    esp_err_t ret = nvs_open(UI_WIDGETS_NVS_NS, NVS_READWRITE, &handle);
+    esp_err_t ret = nvs_open(UI_NVS_NS, NVS_READWRITE, &handle);
     if (ret != ESP_OK) {
         TS_LOGW(TAG, "Failed to open NVS: %s", esp_err_to_name(ret));
         cJSON_free(content);
@@ -118,7 +115,7 @@ static esp_err_t save_widgets_to_nvs(cJSON *json)
     }
     
     /* 写入 blob */
-    ret = nvs_set_blob(handle, UI_WIDGETS_NVS_KEY, content, len);
+    ret = nvs_set_blob(handle, key, content, len);
     if (ret == ESP_OK) {
         ret = nvs_commit(handle);
     }
@@ -127,7 +124,7 @@ static esp_err_t save_widgets_to_nvs(cJSON *json)
     cJSON_free(content);
     
     if (ret == ESP_OK) {
-        TS_LOGI(TAG, "Saved widgets to NVS (%zu bytes)", len);
+        TS_LOGI(TAG, "Saved %s to NVS (%zu bytes)", key, len);
     }
     
     return ret;
@@ -156,9 +153,14 @@ static esp_err_t api_ui_widgets_get(const cJSON *params, ts_api_result_t *result
     cJSON *config = NULL;
     const char *source = "default";
     
-    esp_err_t ret = load_widgets_from_nvs(&config);
-    if (ret == ESP_OK) source = "nvs";
-    else if (ret != ESP_ERR_NVS_NOT_FOUND) {
+    esp_err_t ret = load_ui_json(UI_WIDGETS_NVS_KEY, UI_WIDGETS_MAX_SIZE, &config);
+    if (ret == ESP_OK) {
+        source = "nvs";
+        if (!cJSON_IsObject(config) || !cJSON_IsArray(cJSON_GetObjectItem(config, "widgets")))
+            ret = ESP_ERR_INVALID_RESPONSE;
+    }
+    if (ret != ESP_OK && ret != ESP_ERR_NVS_NOT_FOUND) {
+        cJSON_Delete(config);
         ts_api_result_error(result, ret == ESP_ERR_NO_MEM ? TS_API_ERR_NO_MEM : TS_API_ERR_INTERNAL,
                             "widgets_load_failed");
         return ret;
@@ -229,7 +231,7 @@ static esp_err_t api_ui_widgets_set(const cJSON *params, ts_api_result_t *result
     }
     
     /* 系统设置只写系统配置区。 */
-    esp_err_t nvs_ret = save_widgets_to_nvs(config);
+    esp_err_t nvs_ret = save_ui_json(UI_WIDGETS_NVS_KEY, UI_WIDGETS_MAX_SIZE, config);
     
     cJSON_Delete(config);
     
@@ -248,11 +250,94 @@ static esp_err_t api_ui_widgets_set(const cJSON *params, ts_api_result_t *result
     return ESP_OK;
 }
 
+static bool valid_quick_order(const cJSON *order)
+{
+    if (!cJSON_IsArray(order) || cJSON_GetArraySize(order) > ts_auto_config_limit(TS_AUTO_CONFIG_RULE))
+        return false;
+
+    const cJSON *item;
+    cJSON_ArrayForEach(item, order) {
+        const char *id = cJSON_GetStringValue(item);
+        if (!ts_rule_id_valid(id)) return false;
+        for (const cJSON *prev = order->child; prev != item; prev = prev->next) {
+            if (!strcmp(prev->valuestring, id)) return false;
+        }
+    }
+    return true;
+}
+
+static esp_err_t api_quick_order_get(const cJSON *params, ts_api_result_t *result)
+{
+    (void)params;
+    uint32_t revision = ts_api_quick_order_revision();
+    cJSON *order = NULL;
+    esp_err_t ret = load_ui_json(UI_ORDER_NVS_KEY, UI_ORDER_MAX_SIZE, &order);
+    if (ret == ESP_ERR_NVS_NOT_FOUND) {
+        order = cJSON_CreateArray();
+    } else if (ret != ESP_OK || !valid_quick_order(order)) {
+        cJSON_Delete(order);
+        ts_api_result_error(result, TS_API_ERR_INTERNAL, "quick_order_load_failed");
+        return ESP_FAIL;
+    }
+    cJSON *data = cJSON_CreateObject();
+    if (!data || !cJSON_AddNumberToObject(data, "revision", revision) ||
+        !cJSON_AddItemToObject(data, "order", order)) {
+        cJSON_Delete(order);
+        cJSON_Delete(data);
+        ts_api_result_error(result, TS_API_ERR_NO_MEM, "quick_order_load_failed");
+        return ESP_ERR_NO_MEM;
+    }
+    ts_api_result_ok(result, data);
+    return ESP_OK;
+}
+
+static esp_err_t api_quick_order_set(const cJSON *params, ts_api_result_t *result)
+{
+    const cJSON *order = cJSON_GetObjectItemCaseSensitive(params, "order");
+    if (!valid_quick_order(order)) {
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "invalid_quick_order");
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    /* Allocate the acknowledgement before committing a new order. */
+    cJSON *data = cJSON_CreateObject();
+    cJSON *revision = data ? cJSON_AddNumberToObject(data, "revision", 0) : NULL;
+    if (!revision || !cJSON_AddBoolToObject(data, "nvs_saved", true)) {
+        cJSON_Delete(data);
+        ts_api_result_error(result, TS_API_ERR_NO_MEM, "quick_order_save_failed");
+        return ESP_ERR_NO_MEM;
+    }
+    esp_err_t ret = save_ui_json(UI_ORDER_NVS_KEY, UI_ORDER_MAX_SIZE, order);
+    if (ret != ESP_OK) {
+        cJSON_Delete(data);
+        ts_api_result_error(result, TS_API_ERR_INTERNAL, "quick_order_save_failed");
+        return ret;
+    }
+    uint32_t committed = atomic_fetch_add_explicit(&s_order_revision, 1, memory_order_release) + 1;
+    cJSON_SetNumberValue(revision, committed);
+    ts_api_result_ok(result, data);
+    return ESP_OK;
+}
+
 /*===========================================================================*/
 /*                          Registration                                      */
 /*===========================================================================*/
 
 static const ts_api_endpoint_t ui_endpoints[] = {
+    {
+        .name = "ui.quick_order.get", .external_access=TS_API_ACCESS_ADMIN, .allowed_methods=TS_API_METHOD_READ,
+        .description = "Get dashboard quick action order",
+        .category = TS_API_CAT_SYSTEM,
+        .handler = api_quick_order_get,
+        .requires_auth = true,
+    },
+    {
+        .name = "ui.quick_order.set", .external_access=TS_API_ACCESS_ADMIN, .allowed_methods=TS_API_METHOD_WRITE,
+        .description = "Save dashboard quick action order",
+        .category = TS_API_CAT_SYSTEM,
+        .handler = api_quick_order_set,
+        .requires_auth = true,
+    },
     {
         .name = "ui.widgets.get", .external_access=TS_API_ACCESS_READ, .allowed_methods=TS_API_METHOD_READ,
         .description = "Get data widgets configuration",

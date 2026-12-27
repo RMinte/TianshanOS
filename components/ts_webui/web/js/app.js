@@ -1780,6 +1780,12 @@ async function loadSystemPage() {
     syncSysOtaBadge();
     if (typeof router !== 'undefined') router.navigation?.onDispose(disposeFanPanel);
 
+    const quickGrid = document.getElementById('quick-actions-grid');
+    if (api.isAdmin()) {
+        quickGrid.quickOrder = bindQuickOrder(quickGrid, pageCurrent);
+        window._destroyQuickSort = quickGrid.quickOrder.destroy;
+    }
+
     // 订阅 WebSocket 实时更新 - 使用聚合订阅（system.dashboard）
     if (subscriptionManager) {
         const dashboardCallback = (msg) => {
@@ -1793,6 +1799,7 @@ async function loadSystemPage() {
             const safeUpdate = (label, fn) => {
                 try { fn(); } catch (err) { console.error(`[System Page] ${label} update failed:`, err); }
             };
+            if (quickGrid.quickOrder) safeUpdate('order', () => quickGrid.quickOrder.observe(data.quick_order_rev));
             if (data.info) safeUpdate('info', () => updateSystemInfo(data.info));
             if (data.memory) safeUpdate('memory', () => updateMemoryInfo(data.memory));
             if (data.cpu) safeUpdate('cpu', () => updateCpuInfo(data.cpu));
@@ -1860,7 +1867,6 @@ async function loadSystemPage() {
     if (widgetGrid && typeof initLongPressDragSort === 'function') {
         const { destroy: destroyWidgetSort } = initLongPressDragSort(widgetGrid, {
             itemSelector: '.dw-card',
-            idAttribute: 'data-widget-id',
             holdMs: 1500,
             onReorder(oldIdx, newIdx) {
                 const [moved] = dataWidgets.splice(oldIdx, 1);
@@ -1871,29 +1877,13 @@ async function loadSystemPage() {
         });
         window._destroyWidgetSort = destroyWidgetSort;
     }
-    const quickGrid = document.getElementById('quick-actions-grid');
-    if (quickGrid && typeof initLongPressDragSort === 'function') {
-        const { destroy: destroyQuickSort } = initLongPressDragSort(quickGrid, {
-            itemSelector: '.quick-action-card',
-            idAttribute: 'data-rule-id',
-            holdMs: 1500,
-            updateDOM: true,
-            onReorder() {
-                const newOrder = [...quickGrid.querySelectorAll('.quick-action-card')]
-                    .map(el => el.getAttribute('data-rule-id')).filter(Boolean);
-                try { localStorage.setItem('quick_actions_order', JSON.stringify(newOrder)); }
-                catch (e) { /* 静默忽略 */ }
-            }
-        });
-        window._destroyQuickSort = destroyQuickSort;
-    }
-
     // 首屏先读风扇和供电。两路各自完成后取下一项，卡片不等其他系统信息。
     const reads = [
         refreshFans, refreshPowerReadings,
         async () => {
             // 快捷按钮沿用本次读取的运维锁状态。
             await refreshUsbMuxStatus();
+            if (pageCurrent()) await quickGrid.quickOrder?.start();
             if (pageCurrent()) await refreshQuickActions(true);
         },
         initDataWidgets, refreshAgxPowerState, fetchProtectionStatus,
@@ -7544,14 +7534,173 @@ function startAutomaticStartRefresh() {
     return refresh();
 }
 
+// Touch browsers can retarget the click after pointerup if another device
+// reorders the cards. Match the button itself, including taps on its SVG.
+function guardQuickActionClicks(grid, signal) {
+    let pressed = null;
+    const options = {capture: true, signal};
+    grid.addEventListener('pointerdown', e => {
+        if (!e.isPrimary || e.button !== 0) return;
+        pressed = {id: e.pointerId, button: e.target.closest('[data-quick-action]')};
+    }, options);
+    grid.addEventListener('pointercancel', e => {
+        if (e.isPrimary && e.pointerId === pressed?.id) pressed = null;
+    }, options);
+    grid.addEventListener('click', e => {
+        if (!(e.detail > 0 || e.pointerType)) return; // Keyboard / accessibility activation.
+        const button = e.target.closest('[data-quick-action]');
+        if (button && button !== pressed?.button) {
+            e.preventDefault();
+            e.stopPropagation();
+        }
+        pressed = null;
+    }, options);
+}
+
+function orderedQuickRules(rules, order) {
+    const visible = rules.filter(rule => rule.show_on_dashboard === true);
+    if (!order.length) return visible;
+    const rank = new Map(order.map((id, i) => [id, i]));
+    return visible.sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
+}
+
+function bindQuickOrder(grid, pageCurrent) {
+    const listeners = new AbortController();
+    const current = () => !listeners.signal.aborted && grid.isConnected && pageCurrent();
+    guardQuickActionClicks(grid, listeners.signal);
+    let confirmed = [], revision = -1, attempted = -1, latest = 0;
+    let socket, reqSeq = 0, reading = false, refreshDue = false;
+    let saving = false, pending = null, verify = false, failed = null;
+    const sort = initLongPressDragSort(grid, {
+        itemSelector: '.quick-action-card', holdMs: 500, liveSort: true, updateDOM: true,
+        onReorder() {
+            ++reqSeq;
+            if (reading) attempted = -1;
+            reading = false;
+            pending = [...grid.children].map(el => el.dataset.ruleId);
+            failed = null;
+            if (!saving) void save();
+        },
+        onIdle: sync
+    });
+
+    function apply() {
+        const rules = configurationList('quick-rules')?.items;
+        if (!rules) return;
+        const cards = new Map([...grid.children].map(el => [el.dataset.ruleId, el]));
+        const focus = grid.contains(document.activeElement) && document.activeElement;
+        orderedQuickRules(rules, confirmed).forEach(({id}, i) => {
+            const card = cards.get(id);
+            if (card && card !== grid.children[i]) grid.insertBefore(card, grid.children[i]);
+        });
+        if (focus && document.activeElement !== focus) focus.focus({preventScroll: true});
+    }
+
+    // The attempted revision also covers slow/failed reads. Do not issue a
+    // new GET on every dashboard tick. A new socket starts a new revision scope.
+    function sync() {
+        if (!current() || sort.busy || saving) return;
+        if (failed) {
+            apply();
+            reportFailure({op: 'quick.saveorder', error: failed, write: true});
+            failed = null;
+        }
+        if (refreshDue) {
+            refreshDue = false;
+            void refreshQuickActions();
+        }
+        if (!reading && (verify || latest > Math.max(revision, attempted))) return read();
+    }
+
+    async function read() {
+        const seq = ++reqSeq;
+        reading = true;
+        attempted = latest;
+        const checking = verify;
+        try {
+            const {data} = requireApiSuccess(await api.call('ui.quick_order.get', null, 'GET'), 'ui.quick_order.get');
+            if (!current() || seq !== reqSeq) return;
+            if (sort.busy) {
+                attempted = -1;
+                return;
+            }
+            verify = false;
+            confirmed = data.order;
+            revision = data.revision;
+            apply();
+        } catch (error) {
+            if (!current() || seq !== reqSeq) return;
+            verify = false;
+            if (checking) reportFailure({op: 'quick.saveorder', error, token: 'result_unknown'});
+            else reportFailure({op: 'quick.loadorder', error, write: false});
+        } finally {
+            if (seq === reqSeq) {
+                reading = false;
+                sync();
+            }
+        }
+    }
+
+    async function save() {
+        saving = true;
+        while (pending && current()) {
+            const order = pending, owner = socket;
+            pending = null;
+            try {
+                const {data} = requireApiSuccess(await api.call('ui.quick_order.set', {order}, 'POST'), 'ui.quick_order.set');
+                if (owner !== socket) continue;
+                confirmed = order;
+                revision = data.revision;
+                verify = false;
+            } catch (error) {
+                if (owner !== socket) continue;
+                // An earlier write may have reached the device even if the
+                // last edit was rejected. Resolve that once, after the queue.
+                verify ||= describeFailure({op: 'quick.saveorder', error, write: true}).uncertain;
+                if (!pending && !verify) failed = error;
+            }
+        }
+        saving = false;
+        sync();
+    }
+
+    return {
+        get order() { return confirmed; },
+        start() {
+            socket = ws?.ws ?? null;
+            return read();
+        },
+        observe(remote) {
+            if (socket === undefined || !Number.isInteger(remote)) return;
+            if (socket !== ws?.ws) {
+                socket = ws?.ws;
+                ++reqSeq;
+                reading = false;
+                revision = attempted = -1;
+                latest = 0;
+            }
+            latest = Math.max(latest, remote);
+            sync();
+        },
+        deferRefresh() {
+            if (sort.busy || saving) refreshDue = true;
+            return refreshDue;
+        },
+        destroy() {
+            listeners.abort();
+            sort.destroy();
+        }
+    };
+}
+
 async function refreshQuickActions(initial = false) {
     const valid = configurationRead('quick-rules');
     const container = document.getElementById('quick-actions-grid');
-    if (!container) return;
+    if (!container || container.quickOrder?.deferRefresh()) return;
 
     try {
         const result = await api.call('automation.rules.list', null, 'GET');
-        if (!valid()) return;
+        if (!valid() || container.quickOrder?.deferRefresh()) return;
         if (result.code === 0 && result.data && result.data.rules) {
             if (result.data.loaded !== true) {
                 renderQuickActionNotice(container, result.data.load_error ? 'unavailable' : 'loading', result.data.load_error);
@@ -7559,54 +7708,36 @@ async function refreshQuickActions(initial = false) {
             }
             const allRules = result.data.rules;
             recordConfigurationList('quick-rules', result.data, allRules);
-            const manualRules = allRules.filter(r => r.show_on_dashboard === true);
-            // 按 localStorage 保存的顺序排列快捷操作
-            let savedOrder = [];
-            try {
-                const raw = localStorage.getItem('quick_actions_order');
-                if (raw) {
-                    savedOrder = JSON.parse(raw);
-                    if (!Array.isArray(savedOrder)) savedOrder = [];
-                }
-            } catch (e) {
-                if (!valid()) return; savedOrder = []; }
-            if (savedOrder.length > 0) {
-                manualRules.sort((a, b) => {
-                    const ia = savedOrder.indexOf(a.id);
-                    const ib = savedOrder.indexOf(b.id);
-                    if (ia === -1 && ib === -1) return 0;
-                    if (ia === -1) return 1;
-                    if (ib === -1) return -1;
-                    return ia - ib;
-                });
-            }
-            
-            if (manualRules.length > 0) {
+            const visibleRules = orderedQuickRules(allRules, container.quickOrder?.order ?? []);
+            if (visibleRules.length > 0) {
                 const cardsHtml = [];
-                for (const rule of manualRules) {
-                    const enabled = rule.enabled !== false;
-                    const cardOnClick = configurationHandler('triggerQuickAction', rule.id);
+                for (const rule of visibleRules) {
+                    const block = rule.enabled === false ? 'rule_disabled' : !rule.allow_manual_trigger ? 'manual_not_allowed' :
+                        rule.reference_unresolved ? 'reference_unresolved' : rule.runtime_active === false ? 'rule_not_active' : '';
+                    const subtitle = block ? t('quickActionNotice.' + block) : runtimeText(rule.manual_trigger ? 'manual' : 'automatic');
+                    const startOnClick = configurationHandler('triggerQuickAction', rule.id);
+                    const modeId = 'qa-mode-' + cardsHtml.length;
+                    const startButton = `<button type="button" class="btn icon sm reveal" data-quick-action="start"
+                        onclick="${startOnClick}" title="" aria-label="${t('common.start')}" aria-describedby="${modeId}"
+                        ${block ? 'disabled' : ''}><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${revealLbl(t('common.start'))}</button>`;
                     const cleanName = (rule.name || rule.id).replace(/^[\u{1F300}-\u{1F9FF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}\u{FE00}-\u{FE0F}\u{1F1E0}-\u{1F1FF}\u200D]+\s*/gu, '').trim();
                     cardsHtml.push(`
                         <div class="quick-action-card"
                              id="quick-action-${escapeHtml(rule.id)}"
                              data-rule-id="${escapeHtml(rule.id)}"
-                             data-allowed="${enabled && rule.allow_manual_trigger && !rule.reference_unresolved && rule.runtime_active !== false}"
-                             data-block="${!enabled ? 'rule_disabled' : !rule.allow_manual_trigger ? 'manual_not_allowed' : rule.reference_unresolved ? 'reference_unresolved' : rule.runtime_active === false ? 'rule_not_active' : ''}"
-                             aria-disabled="${rule.runtime_active === false}"
-                             onclick="${cardOnClick}" 
+                             data-allowed="${!block}" data-block="${block}"
                              onmouseenter="syncMarquee(this.querySelector('.quick-action-name'))"
                              onfocusin="syncMarquee(this.querySelector('.quick-action-name'))"
                              title="${escapeHtml(cleanName)}">
                             <div class="quick-action-head">${ruleIcon(rule)}<div class="quick-action-name"><span class="qa-name-txt">${escapeHtml(cleanName)}</span></div>${rule.ssh_commands?.length ? `<span class="state service-lamp" data-service-commands="${escapeHtml(JSON.stringify(rule.ssh_commands))}" aria-live="polite">${t('serviceStatus.unknown')}</span>` : ''}</div>
-                            <div class="quick-action-foot"><small>${runtimeText(!enabled ? 'disabled' : rule.manual_trigger ? 'manual' : 'automatic')}${rule.reference_unresolved ? ' · ' + runtimeText('referenceUnresolved') : ''}</small></div>
+                            <div class="quick-action-foot"><small id="${modeId}">${escapeHtml(subtitle)}</small></div>
                             <p class="t-note" data-rule-start-status="${escapeHtml(rule.id)}" aria-live="polite" style="margin:12px 0;line-height:1.5" ${rule.automatic_start ? '' : 'hidden'}>${escapeHtml(automaticStartMessage(rule.automatic_start))}</p>
-                            <div class="acts quick-action-controls" onclick="event.stopPropagation()">
+                            <div class="acts quick-action-controls">
                                 ${rule.ssh_commands?.length ? `<span class="btn-group sm" title="">
-                                    <button type="button" class="btn icon sm reveal" data-quick-action="start" onclick="${cardOnClick}" title="" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${revealLbl(t('common.start'))}</button>
+                                    ${startButton}
                                     <button type="button" class="btn icon sm reveal" data-quick-action="stop" onclick="${configurationHandler('stopQuickAction',rule.id,rule.ssh_commands)}" title="" aria-label="${t('common.stop')}"><svg class="i" aria-hidden="true"><use href="#ri-stop-line"/></svg>${revealLbl(t('common.stop'))}</button>
                                     <button type="button" class="btn icon sm reveal" data-quick-action="log" onclick="${configurationHandler('showQuickActionLogs',rule.id,rule.ssh_commands)}" title="" aria-label="${t('sshPage.viewLog')}"><svg class="i" aria-hidden="true"><use href="#ri-file-list-line"/></svg>${revealLbl(t('sshPage.viewLog'))}</button>
-                                </span>` : `<button type="button" class="btn icon sm reveal" data-quick-action="start" onclick="${cardOnClick}" title="" aria-label="${t('common.start')}"><svg class="i" aria-hidden="true"><use href="#ri-play-line"/></svg>${revealLbl(t('common.start'))}</button>`}
+                                </span>` : startButton}
                             </div>
                         </div>
                     `);
@@ -7630,7 +7761,7 @@ async function refreshQuickActions(initial = false) {
             container.innerHTML = '<p class="t-note">' + failureNote({ op: 'home.quicklist', result, endpoint: 'automation.rules.list', write: false }) + '</p>';
         }
     } catch (e) {
-        if (!valid()) return;
+        if (!valid() || container.quickOrder?.deferRefresh()) return;
         console.error('Quick actions error:', e);
         container.innerHTML = '<p class="t-note">' + failureNote({ op: 'home.quicklist', error: e, endpoint: 'automation.rules.list', write: false }) + '</p>';
     }

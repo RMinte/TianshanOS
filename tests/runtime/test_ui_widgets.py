@@ -26,7 +26,8 @@ typedef int nvs_handle_t;
 typedef struct {int code;char *message;cJSON *data;} ts_api_result_t;
 enum { ESP_OK=0,ESP_FAIL=1,ESP_ERR_NVS_NOT_FOUND=2,ESP_ERR_NO_MEM=3,ESP_ERR_INVALID_RESPONSE=4,
        TS_API_ERR_NO_MEM=5,TS_API_ERR_INTERNAL=6,NVS_READONLY=0,MALLOC_CAP_SPIRAM=0 };
-#define UI_WIDGETS_NVS_NS "ts_ui"
+#define UI_NVS_NS "ts_ui"
+#define UI_WIDGETS_MAX_SIZE 4000
 #define UI_WIDGETS_NVS_KEY "widgets"
 #define TS_LOGW(...) ((void)0)
 #define TS_LOGI(...) ((void)0)
@@ -47,7 +48,7 @@ static void ts_api_result_error(ts_api_result_t *r,int code,const char *message)
 static void ts_api_result_ok(ts_api_result_t *r,cJSON *data){r->code=0;r->data=data;}
 #define malloc host_malloc
 '''
-code += extract('load_widgets_from_nvs') + extract('api_ui_widgets_get')
+code += extract('load_ui_json') + extract('api_ui_widgets_get')
 code += r'''
 #undef malloc
 static void clear(ts_api_result_t *r){free(r->message);cJSON_Delete(r->data);memset(r,0,sizeof(*r));}

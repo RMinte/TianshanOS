@@ -177,7 +177,7 @@ for filename in ['ts_api_monitor.c','ts_api_ui.c','ts_api_temp.c','ts_api_hosts.
         access=re.search(r'\.external_access\s*=\s*(TS_API_ACCESS_\w+)',block);methods=re.search(r'\.allowed_methods\s*=\s*(TS_API_METHOD_\w+)',block)
         assert access and methods,m[1]
         remaining.append('{"'+m[1]+'",'+access[1]+','+methods[1]+'}')
-assert len(remaining)==72
+assert len(remaining)==74
 metadata+='static const struct {const char *name;unsigned mode,methods;} remaining_policies[]={'+','.join(remaining)+'};\n'
 # Insert declarations before get_info; its metadata decisions come from real tables.
 marker = 'static cJSON *ts_api_get_info'

@@ -1,293 +1,192 @@
-/**
- * 长按拖拽排序工具
- * 用于设备面板的数据组件和快捷操作区域，按住 1.5 秒后进入拖拽模式
- */
+/** Shared long-press gesture for dashboard widgets and quick actions. */
 (function() {
     'use strict';
 
-    const HOLD_MS = 1500;
-    const MOVE_THRESHOLD = 8;
-    const EXCLUDE_SELECTORS = 'button, a, .dw-log-toolbar, .quick-action-nohup-bar';
+    const EXCLUDED = 'button, a, input, textarea, .dw-log-toolbar, .quick-action-nohup-bar';
 
-    /**
-     * @param {HTMLElement} container - 容器元素
-     * @param {Object} options
-     * @param {string} options.itemSelector - 可拖拽子项选择器
-     * @param {string} options.idAttribute - ID 属性名
-     * @param {number} [options.holdMs=1500] - 长按阈值(ms)
-     * @param {number} [options.moveThreshold=8] - 取消长按的移动阈值(px)
-     * @param {boolean} [options.updateDOM=false] - true 时工具函数在 drop 时移动 DOM
-     * @param {function(oldIndex, newIndex)} options.onReorder - 排序完成回调
-     * @returns {{ destroy: function }}
-     */
+    // Return the final position in the original row-major grid. Animated cards
+    // must never feed their intermediate positions back into hit testing.
+    function dropIndex(rects, from, x, y) {
+        const before = rects.findIndex((r, i) => {
+            if (i === from) return false;
+            if (y < r.top) return true;
+            if (y > r.bottom) return false;
+            const sameRow = other => other && Math.abs(other.top - r.top) < 12;
+            return sameRow(rects[i - 1]) || sameRow(rects[i + 1])
+                ? x < r.left + r.width / 2
+                : y < r.top + r.height / 2;
+        });
+        if (before < 0) return rects.length - 1;
+        return before > from ? before - 1 : before;
+    }
+
+    function floatingCopy(item, rect) {
+        const copy = item.cloneNode(true);
+        copy.classList.remove('drag-pending', 'drag-active-source');
+        copy.classList.add('drag-ghost');
+        copy.inert = true;
+        copy.setAttribute('aria-hidden', 'true');
+        for (const el of [copy, ...copy.querySelectorAll('*')]) {
+            for (const attr of [...el.attributes]) {
+                if (attr.name === 'id' || attr.name.startsWith('on') ||
+                    ['data-rule-id', 'data-quick-action', 'data-service-commands', 'data-rule-start-status'].includes(attr.name))
+                    el.removeAttribute(attr.name);
+            }
+        }
+        Object.assign(copy.style, {
+            position: 'fixed', pointerEvents: 'none', zIndex: 9999,
+            width: rect.width + 'px', height: rect.height + 'px',
+            left: rect.left + 'px', top: rect.top + 'px'
+        });
+        document.body.appendChild(copy);
+        return copy;
+    }
+
+    function preview(drag, to) {
+        const {items, from} = drag;
+        const animate = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const before = animate && items.map(el => el.getBoundingClientRect());
+        drag.animations.forEach(a => a.cancel());
+        drag.animations = [];
+        const order = items.slice();
+        const [moved] = order.splice(from, 1);
+        order.splice(to, 0, moved);
+        order.forEach((el, i) => { el.style.order = i; });
+        if (!animate) return;
+        items.forEach((el, i) => {
+            if (i === from) return;
+            const r = el.getBoundingClientRect();
+            const dx = before[i].left - r.left, dy = before[i].top - r.top;
+            if (dx || dy) drag.animations.push(el.animate([
+                {transform: 'translate(' + dx + 'px,' + dy + 'px)'}, {transform: 'none'}
+            ], {duration: 150, easing: 'ease-out'}));
+        });
+    }
+
     window.initLongPressDragSort = function(container, options) {
-        if (!container || !options || !options.itemSelector || !options.onReorder) return { destroy: function() {} };
-
-        const itemSelector = options.itemSelector;
-        const holdMs = options.holdMs ?? HOLD_MS;
-        const moveThreshold = options.moveThreshold ?? MOVE_THRESHOLD;
-        const updateDOM = options.updateDOM ?? false;
-
-        let state = 'IDLE';
-        let holdTimer = null;
-        let dragItem = null;
-        let ghost = null;
-        let startX = 0, startY = 0;
-        let lastOverEl = null;
+        const {itemSelector, holdMs = 1500, moveThreshold = 8, liveSort = false, updateDOM = false,
+            onReorder, onIdle} = options;
+        const listeners = new AbortController();
+        const {signal} = listeners;
+        let drag = null;
         let dragJustEnded = false;
 
-        const boundMove = onDocumentPointerMove;
-        const boundUp = onDocumentPointerUp;
-        const boundCancel = onDocumentPointerCancel;
-        const boundKeyDown = onDocumentKeyDown;
-
-        function startPendingDocumentListeners() {
-            document.addEventListener('pointermove', onContainerPointerMove);
-            document.addEventListener('pointerup', onContainerPointerUp);
-            document.addEventListener('pointercancel', onContainerPointerCancel);
-        }
-
-        function stopPendingDocumentListeners() {
-            document.removeEventListener('pointermove', onContainerPointerMove);
-            document.removeEventListener('pointerup', onContainerPointerUp);
-            document.removeEventListener('pointercancel', onContainerPointerCancel);
-        }
-
-        function clearPendingState() {
-            state = 'IDLE';
-            if (holdTimer) {
-                clearTimeout(holdTimer);
-                holdTimer = null;
-            }
-            if (dragItem) {
-                dragItem.classList.remove('drag-pending');
-                dragItem.style.userSelect = '';
-                dragItem.style.webkitUserSelect = '';
-                dragItem = null;
-            }
-            stopPendingDocumentListeners();
-        }
-
-        function cleanup() {
-            state = 'IDLE';
-            if (holdTimer) {
-                clearTimeout(holdTimer);
-                holdTimer = null;
-            }
-            if (ghost && ghost.parentNode) {
-                ghost.parentNode.removeChild(ghost);
-                ghost = null;
-            }
-            if (dragItem) {
-                dragItem.classList.remove('drag-pending', 'drag-active-source');
-                dragItem.style.userSelect = '';
-                dragItem.style.webkitUserSelect = '';
-                dragItem = null;
-            }
-            if (lastOverEl) {
-                lastOverEl.classList.remove('drag-over-before');
-                lastOverEl = null;
-            }
-            container.style.touchAction = '';
-            document.removeEventListener('pointermove', boundMove);
-            document.removeEventListener('pointerup', boundUp);
-            document.removeEventListener('pointercancel', boundCancel);
-            document.removeEventListener('keydown', boundKeyDown);
-            stopPendingDocumentListeners();
-        }
-
-        function cancelDrag() {
-            cleanup();
-        }
-
-        function computeDropIndex(items, cx, cy) {
-            const rects = items.map(el => el.getBoundingClientRect());
-            for (let i = 0; i < items.length; i++) {
-                if (items[i] === dragItem) continue;
-                const r = rects[i];
-                if (cy < r.top) return i;
-                if (cy <= r.bottom) {
-                    const hasRowSibling = rects.some((o, j) => j !== i && Math.abs(o.top - r.top) < 12);
-                    if (hasRowSibling ? cx < r.left + r.width / 2 : cy < r.top + r.height / 2) {
-                        return i;
-                    }
-                }
-            }
-            return items.length;
-        }
-
-        function onDocumentPointerMove(e) {
-            if (!container.isConnected) {
-                cleanup();
-                return;
-            }
-            if (state !== 'DRAGGING' || !ghost) return;
-            e.preventDefault();
-            ghost.style.left = e.clientX - ghost.offsetWidth / 2 + 'px';
-            ghost.style.top = e.clientY - ghost.offsetHeight / 2 + 'px';
-
-            const items = [...container.querySelectorAll(itemSelector)];
-            const idx = items.indexOf(dragItem);
-            if (idx === -1) return;
-
-            const dropIdx = computeDropIndex(items, e.clientX, e.clientY);
-
-            if (lastOverEl) {
-                lastOverEl.classList.remove('drag-over-before');
-                lastOverEl = null;
-            }
-            if (dropIdx < items.length && items[dropIdx] !== dragItem) {
-                lastOverEl = items[dropIdx];
-                lastOverEl.classList.add('drag-over-before');
-            }
-        }
-
-        function onDocumentPointerUp(e) {
-            if (!container.isConnected) {
-                cleanup();
-                return;
-            }
-            if (state !== 'DRAGGING' || !dragItem) return;
-            e.preventDefault();
-
-            const items = [...container.querySelectorAll(itemSelector)];
-            const oldIdx = items.indexOf(dragItem);
-            if (oldIdx === -1) {
-                cleanup();
-                return;
-            }
-
-            const dropIdx = computeDropIndex(items, e.clientX, e.clientY);
-
-            let adjustedNewIdx = dropIdx;
-            if (dropIdx > oldIdx) adjustedNewIdx = dropIdx - 1;
-            if (adjustedNewIdx === oldIdx) {
-                cleanup();
-                return;
-            }
-
-            if (updateDOM) {
-                const targetItem = dropIdx < items.length ? items[dropIdx] : null;
-                if (targetItem) {
-                    container.insertBefore(dragItem, targetItem);
-                } else {
-                    container.appendChild(dragItem);
-                }
-            }
-
-            dragJustEnded = true;
-            cleanup();
-            options.onReorder(oldIdx, adjustedNewIdx);
-            setTimeout(function() { dragJustEnded = false; }, 0);
-        }
-
-        function onDocumentPointerCancel(e) {
-            if (state !== 'DRAGGING') return;
-            e.preventDefault();
-            cancelDrag();
-        }
-
-        function onDocumentKeyDown(e) {
-            if (e.key === 'Escape' && state === 'DRAGGING') {
-                e.preventDefault();
-                cancelDrag();
-            }
-        }
-
-        function onContainerClick(e) {
-            if (dragJustEnded && container.contains(e.target)) {
-                e.preventDefault();
-                e.stopPropagation();
-                dragJustEnded = false;
-            }
-        }
-
-        function onContainerPointerDown(e) {
-            if (e.button !== 0) return;
-            const target = e.target;
-            if (target.closest(EXCLUDE_SELECTORS)) return;
-
-            const item = target.closest(itemSelector);
+        function begin(e) {
+            if (!e.isPrimary || e.button !== 0 || drag || e.target.closest(EXCLUDED)) return;
+            const item = e.target.closest(itemSelector);
             if (!item || !container.contains(item)) return;
-            if (state !== 'IDLE') return;
-
             const items = [...container.querySelectorAll(itemSelector)];
-            if (items.length <= 1) return;
-
-            state = 'PENDING';
-            dragItem = item;
-            startX = e.clientX;
-            startY = e.clientY;
+            if (items.length < 2) return;
+            const from = items.indexOf(item);
+            // Measure before the pressed style scales the source.
+            const rect = item.getBoundingClientRect();
+            drag = {
+                item, items, from, to: from, id: e.pointerId, x: e.clientX, y: e.clientY,
+                dx: e.clientX - rect.left, dy: e.clientY - rect.top, rect,
+                animations: [], events: new AbortController(), timer: setTimeout(lift, holdMs)
+            };
             item.classList.add('drag-pending');
-            item.style.userSelect = 'none';
-            item.style.webkitUserSelect = 'none';
-            startPendingDocumentListeners();
-
-            holdTimer = setTimeout(function() {
-                holdTimer = null;
-                if (state !== 'PENDING' || !dragItem) return;
-                if (!container.isConnected) {
-                    cleanup();
-                    return;
-                }
-
-                stopPendingDocumentListeners();
-                state = 'DRAGGING';
-                dragItem.classList.remove('drag-pending');
-                dragItem.classList.add('drag-active-source');
-
-                const rect = dragItem.getBoundingClientRect();
-                ghost = dragItem.cloneNode(true);
-                ghost.style.cssText = 'position:fixed;pointer-events:none;opacity:0.7;z-index:9999;' +
-                    'width:' + rect.width + 'px;height:' + rect.height + 'px;' +
-                    'left:' + rect.left + 'px;top:' + rect.top + 'px;transition:none;';
-                ghost.classList.remove('drag-pending', 'drag-active-source', 'drag-over-before');
-                document.body.appendChild(ghost);
-
-                container.style.touchAction = 'none';
-                document.addEventListener('pointermove', boundMove);
-                document.addEventListener('pointerup', boundUp);
-                document.addEventListener('pointercancel', boundCancel);
-                document.addEventListener('keydown', boundKeyDown);
-
-                document.addEventListener('contextmenu', function preventContext(e) {
-                    e.preventDefault();
-                }, { once: true });
-            }, holdMs);
+            const during = {signal: drag.events.signal};
+            document.addEventListener('pointermove', move, during);
+            document.addEventListener('pointerup', release, during);
+            document.addEventListener('pointercancel', cancel, during);
+            document.addEventListener('keydown', escape, during);
         }
 
-        function onContainerPointerMove(e) {
-            if (state !== 'PENDING') return;
-            const dx = e.clientX - startX, dy = e.clientY - startY;
-            if (Math.sqrt(dx * dx + dy * dy) > moveThreshold) {
-                clearPendingState();
+        function lift() {
+            const d = drag;
+            if (!d.item.isConnected) return finish(false);
+            try {
+                container.setPointerCapture(d.id);
+            } catch {
+                return finish(false);
+            }
+            d.rects = d.items.map(el => el === d.item ? d.rect : el.getBoundingClientRect());
+            d.item.classList.remove('drag-pending');
+            d.ghost = floatingCopy(d.item, d.rect);
+            d.item.classList.add('drag-active-source');
+            if (liveSort && navigator.vibrate) navigator.vibrate(8);
+        }
+
+        function move(e) {
+            if (e.pointerId !== drag.id) return;
+            const d = drag;
+            if (!d.ghost) {
+                if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > moveThreshold) finish(false);
+                return;
+            }
+            e.preventDefault();
+            d.ghost.style.left = e.clientX - d.dx + 'px';
+            d.ghost.style.top = e.clientY - d.dy + 'px';
+            const to = dropIndex(d.rects, d.from, e.clientX, e.clientY);
+            if (to === d.to) return;
+            d.to = to;
+            if (liveSort) preview(d, to);
+        }
+
+        function release(e) {
+            if (e.pointerId !== drag.id) return;
+            if (drag.ghost && !liveSort) drag.to = dropIndex(drag.rects, drag.from, e.clientX, e.clientY);
+            finish(!!drag.ghost);
+        }
+        function cancel(e) {
+            if (e.pointerId === drag.id) finish(false);
+        }
+        function escape(e) {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                finish(false);
             }
         }
 
-        function onContainerPointerUp(e) {
-            if (state !== 'PENDING') return;
-            clearPendingState();
+        function finish(commit) {
+            const d = drag;
+            if (!d) return;
+            drag = null;
+            clearTimeout(d.timer);
+            d.events.abort();
+            if (container.hasPointerCapture(d.id)) container.releasePointerCapture(d.id);
+            d.item.classList.remove('drag-pending', 'drag-active-source');
+            d.ghost?.remove();
+            if (liveSort && d.ghost) {
+                d.animations.forEach(a => a.cancel());
+                d.items.forEach(el => el.style.removeProperty('order'));
+            }
+            if (signal.aborted || !container.contains(d.item)) return;
+            if (d.ghost && !liveSort) {
+                // Widget tiles still open their editor on click.
+                dragJustEnded = true;
+                setTimeout(() => { dragJustEnded = false; }, 0);
+            }
+            if (commit && d.to !== d.from) {
+                if (updateDOM) {
+                    const before = d.items[d.to > d.from ? d.to + 1 : d.to];
+                    container.insertBefore(d.item, before || null);
+                }
+                onReorder(d.from, d.to);
+            }
+            onIdle?.();
         }
 
-        function onContainerPointerCancel(e) {
-            if (state !== 'PENDING') return;
-            clearPendingState();
-        }
-
-        container.addEventListener('pointerdown', onContainerPointerDown);
-        container.addEventListener('pointermove', onContainerPointerMove);
-        container.addEventListener('pointerup', onContainerPointerUp);
-        container.addEventListener('pointercancel', onContainerPointerCancel);
-        container.addEventListener('click', onContainerClick, true);
+        container.addEventListener('pointerdown', begin, {signal});
+        container.addEventListener('touchmove', e => {
+            if (drag?.ghost && e.cancelable) e.preventDefault();
+        }, {passive: false, signal});
+        container.addEventListener('contextmenu', e => {
+            if (drag) e.preventDefault();
+        }, {signal});
+        if (!liveSort) container.addEventListener('click', e => {
+            if (!dragJustEnded) return;
+            e.preventDefault();
+            e.stopPropagation();
+            dragJustEnded = false;
+        }, {capture: true, signal});
 
         return {
-            destroy: function() {
-                cleanup();
-                container.removeEventListener('pointerdown', onContainerPointerDown);
-                container.removeEventListener('pointermove', onContainerPointerMove);
-                container.removeEventListener('pointerup', onContainerPointerUp);
-                container.removeEventListener('pointercancel', onContainerPointerCancel);
-                container.removeEventListener('click', onContainerClick, true);
+            get busy() { return !!drag; },
+            destroy() {
+                listeners.abort();
+                finish(false);
             }
         };
     };

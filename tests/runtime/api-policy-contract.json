@@ -1535,6 +1535,18 @@
     14,
     1
   ],
+  "ui.quick_order.get": [
+    4,
+    3,
+    3,
+    1
+  ],
+  "ui.quick_order.set": [
+    4,
+    3,
+    14,
+    1
+  ],
   "ui.widgets.get": [
     2,
     1,

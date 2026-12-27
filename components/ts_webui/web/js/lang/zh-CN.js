@@ -397,6 +397,10 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         typeInvalid: "比较值与原始类型不一致，请检查输入。",
     },
     quickActionNotice: {
+        rule_disabled: '规则已禁用',
+        manual_not_allowed: '未允许手动执行',
+        reference_unresolved: '引用尚未解析',
+        rule_not_active: '重启设备后生效',
         "quickLoadingTitle": "快捷操作正在加载",
         "quickEmptyNeedRoot": "暂无快捷操作，请联系有 root 权限的人员配置自动化规则。",
         "loadingDetails": "设备尚未准备好自动化配置，请在“自动化”页查看状态。",
@@ -3209,6 +3213,8 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
                 testSio: { failed: '连接 Socket.IO“{url}”失败' }
             },
             quick: {
+                loadorder: { failed: '未能读取卡片顺序，请刷新面板' },
+                saveorder: { failed: '顺序未保存，已恢复上次排列', unknown: '无法确认顺序是否已保存，请刷新面板查看' },
                 start: { blocked: '无法启动“{name}”', failed: '启动“{name}”失败', unknown: '暂时无法确认是否已启动“{name}”' },
                 wait: '刚刚触发过其他快捷操作，请等几秒再试。'
             },

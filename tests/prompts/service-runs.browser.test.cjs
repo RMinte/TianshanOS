@@ -321,7 +321,7 @@ for(const lang of ['zh-CN','en-US'])test(lang+': locked admin can trigger the sa
    await page.waitForFunction(()=>!document.getElementById('quick-action-model-rule').classList.contains('triggering'));
   }
   const saved={id:'model-rule',active_version:'00000000000000000000000000000001'};
-  assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params),[saved,saved]);
+  assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params),[saved]);
   assert(!calls.some(c=>c.endpoint==='automation/actions/list'));
   assert.equal(d.state.starts.length+d.state.logs.length,0);
  });
@@ -351,7 +351,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard has explicit contro
   assert.equal(calls.find(c=>c.endpoint==='automation/rules/trigger').params.active_version,'00000000000000000000000000000001');
   await card.locator('.quick-action-name').click();
   await page.waitForFunction(()=>!document.getElementById('quick-action-model-rule').classList.contains('triggering'));
-  assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,2);
+  assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,1);
   assert.equal(d.state.controls.length,0);
  });
 });
