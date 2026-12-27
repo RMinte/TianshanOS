@@ -14937,8 +14937,22 @@ function finishExecObservation(owner,msg) {
 
 /* nohup 相关状态（用于快捷按钮） */
 let currentNohupInfo = {runId: null};
-function nohupViewLog() {if (currentNohupInfo.runId) return showServiceRunLog(currentNohupInfo.runId);}
-function nohupTailLog() {if (currentNohupInfo.runId) return showServiceRunLog(currentNohupInfo.runId,true);}
+async function nohupViewLog(follow = false) {
+    const {runId} = currentNohupInfo;
+    if (!runId) return;
+    if (!serviceRuns.has(runId)) {
+        const owner = execDisplayOwner;
+        const request = owner.logRequest = Symbol('log');
+        const loaded = await refreshServiceStates();
+        if (!ownsExecDisplay(owner) || owner.logRequest !== request) return;
+        if (!loaded) {
+            showToast(serviceRunText('recordsUnavailable'),'warning');
+            return;
+        }
+    }
+    return showServiceRunLog(runId, follow);
+}
+function nohupTailLog() {return nohupViewLog(true);}
 function nohupCheckProcess() {if (currentNohupInfo.runId) return verifyServiceState(currentNohupInfo.runId);}
 function nohupStopProcess() {if (currentNohupInfo.runId) return quickActionStopProcess(currentNohupInfo.runId,false);}
 
@@ -14960,7 +14974,10 @@ async function executeManagedService(cmd, resultPre, host) {
         document.getElementById('nohup-view-log').disabled=false;document.getElementById('nohup-tail-log').disabled=false;
         resultPre.dataset.operationId = String(result.data.operation_id);
         resultPre.textContent += runtimeText('launch_accepted');
-        await refreshServiceStates();startServiceStatusRefresh();
+        // An in-flight list may predate the accepted run.
+        serviceStatusRead = null;
+        await refreshServiceStates();
+        startServiceStatusRefresh();
         await waitServiceOperation(runId,result.data.operation_id,()=>ownsExecDisplay(owner));
     } catch (error) {
         if (ownsExecDisplay(owner)) resultPre.textContent += '\n'+failureText({op:'service.start',params:{name:cmd.name,user:owner.user || ''},error,endpoint:'ssh.services.start',write:true});

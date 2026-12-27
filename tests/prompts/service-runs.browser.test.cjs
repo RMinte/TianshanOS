@@ -65,6 +65,44 @@ for(const index of [0,1])test(`${index===0?'ordinary':'ready-pattern'} backgroun
   assert.match(d.state.logs.at(-1).command,new RegExp(START));
  });
 });
+for(const action of ['view','tail'])test(`first ${action} log waits for the list requested after admission`,async()=>{
+ const d=serviceFixture();
+ await kit.withPage('en-US',d.respond,async({page,calls})=>{
+  await page.evaluate(async()=>{
+   const original=api.call.bind(api);
+   window.releaseList=[];
+   api.call=async(...args)=>{
+    const result=await original(...args);
+    if(args[0]==='automation.services.list')await new Promise(resolve=>releaseList.push(resolve));
+    return result;
+   };
+   await loadCommandsPage();
+   stopServiceStatusRefresh();
+   window.oldList=serviceStatusRead.promise;
+  });
+  await page.waitForFunction(()=>releaseList.length===1);
+  await page.evaluate(()=>{window.started=executeCommand(0);});
+  await page.waitForFunction(id=>document.getElementById('exec-result').dataset.serviceRun===id,START);
+  assert(await page.evaluate(()=>serviceStatusRead.promise!==oldList));
+  await page.waitForFunction(()=>releaseList.length===2);
+  await page.locator(`#nohup-${action}-log`).click();
+  assert.equal(d.state.logs.length,0);
+  await page.evaluate(async()=>{
+   selectHost('host-two');
+   releaseList[1]();
+   await started;
+   releaseList[0]();
+   await oldList;
+  });
+  await page.waitForFunction(()=>document.querySelector('[data-run-log]')?.textContent.includes('frozen-target'));
+  assert(await page.evaluate(id=>serviceRuns.has(id),START));
+  const label=await page.evaluate(key=>serviceRunText(key),action==='tail'?'stopFollow':'follow');
+  assert.equal(await page.locator('[data-log-follow] span').innerText(),label);
+  assert.equal(calls.filter(c=>c.endpoint==='automation/services/list').length,2);
+  assert.deepEqual(d.state.logs.map(log=>log.host),['192.0.2.10']);
+  assert.match(d.state.logs[0].command,new RegExp(START));
+ });
+});
 test('foreground commands keep the streaming execution path',async()=>{
  const d=serviceFixture();
  await kit.withPage('en-US',d.respond,async({page,calls})=>{
