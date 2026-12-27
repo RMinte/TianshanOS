@@ -1233,7 +1233,7 @@ esp_err_t ts_api_automation_proxy_fetch_for_session(const cJSON *params, uint32_
         (timeout_json && (!cJSON_IsNumber(timeout_json) || !isfinite(timeout_json->valuedouble) ||
             timeout_json->valuedouble < 1 || timeout_json->valuedouble > 30000 ||
             timeout_json->valuedouble != (int)timeout_json->valuedouble))) {
-        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "Invalid HTTP target, headers or timeout");
+        ts_api_result_error(result, TS_API_ERR_INVALID_ARG, "proxy_invalid_request");
         return ESP_ERR_INVALID_ARG;
     }
     if (timeout_json) timeout_ms = (int)timeout_json->valuedouble;
@@ -1376,8 +1376,12 @@ esp_err_t ts_api_automation_proxy_fetch_for_session(const cJSON *params, uint32_
             ts_api_result_error(result, TS_API_ERR_NO_PERMISSION, "Root permission required");
             return ESP_ERR_NOT_ALLOWED;
         }
-        ts_api_result_reason(result, error == ESP_ERR_INVALID_ARG ? TS_API_ERR_INVALID_ARG : TS_API_ERR_CONNECTION,
-            "proxy_connect_failed", esp_err_to_name(error));
+        if (error == ESP_ERR_HTTP_HEADER_TOO_LONG)
+            ts_api_result_reason(result, TS_API_ERR_INVALID_ARG, "proxy_header_too_long", esp_err_to_name(error));
+        else if (error == ESP_ERR_INVALID_ARG)
+            ts_api_result_reason(result, TS_API_ERR_INVALID_ARG, "proxy_invalid_request", esp_err_to_name(error));
+        else
+            ts_api_result_reason(result, TS_API_ERR_CONNECTION, "proxy_connect_failed", esp_err_to_name(error));
         return ESP_OK;
     }
     if (!proxy_fetch_current((void *)(uintptr_t)session_id)) {

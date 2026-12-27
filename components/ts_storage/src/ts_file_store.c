@@ -1,6 +1,7 @@
 #include "ts_file_store.h"
 #include "esp_log.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -25,18 +26,26 @@ static bool store_remove(const char *path)
     return unlink(path) == 0 || errno == ENOENT;
 }
 
-static esp_err_t store_prepare(const char *path, const void *bytes, size_t length, bool *created)
+static esp_err_t store_prepare(const char *path, const void *bytes, size_t length)
 {
     /* Recovery/selection established that the pending name is unused. Never
      * truncate a racing or unrelated file which acquired that name meanwhile. */
-    *created = false;
-    FILE *file = fopen(path, "wbx");
-    if (!file) return store_io_error();
-    *created = true;
-    esp_err_t ret = !length || fwrite(bytes, 1, length, file) == length ? ESP_OK : store_io_error();
-    if (fflush(file) != 0 && ret == ESP_OK) ret = store_io_error();
-    if (fsync(fileno(file)) != 0 && ret == ESP_OK) ret = store_io_error();
-    if (fclose(file) != 0 && ret == ESP_OK) ret = store_io_error();
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0666);
+    if (fd < 0) return store_io_error();
+    esp_err_t ret = ESP_OK;
+    size_t offset = 0;
+    while (offset < length) {
+        ssize_t n = write(fd, (const char *)bytes + offset, length - offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            ret = n < 0 ? store_io_error() : ESP_FAIL;
+            break;
+        }
+        offset += (size_t)n;
+    }
+    if (ret == ESP_OK && fsync(fd) != 0) ret = store_io_error();
+    if (close(fd) != 0 && ret == ESP_OK) ret = store_io_error();
+    if (ret != ESP_OK) store_remove(path);
     return ret;
 }
 
@@ -73,13 +82,8 @@ esp_err_t ts_file_store_replace(const ts_file_store_paths_t *p,
     if (ret != ESP_OK) return ret;
     int current = store_file_state(p->current);
     if (current < 0) return ESP_ERR_NOT_FINISHED;
-    bool created;
-    ret = store_prepare(p->pending, bytes, length, &created);
-    if (ret != ESP_OK) {
-        if (!created) return ret; /* Never clean up a failed exclusive open. */
-        store_remove(p->pending);
-        return ret;
-    }
+    ret = store_prepare(p->pending, bytes, length);
+    if (ret != ESP_OK) return ret;
     if (current && rename(p->current, p->previous) != 0) {
         ret = store_io_error();
         store_remove(p->pending);

@@ -42,6 +42,24 @@ for(const spec of [
    await page.waitForFunction(()=>sourceDone.includes('second'));
    assert.equal(await page.locator(`#btn-test-${spec.type}`).isDisabled(),false);
    assert.match(await page.locator(`#${spec.type}-var-selector`).innerText(),/latestField/);
+   if(spec.type==='rest'){
+    const preview=page.locator('#rest-json-preview');
+    await page.evaluate(()=>toggleJsonPreview());
+    assert(await preview.isVisible());
+    await page.selectOption('#source-rest-method','POST');
+    assert(!await page.locator('#rest-test-result').isVisible());
+    next=arrival();
+    await page.evaluate(()=>{window.pendingRest=testRestConnection();});
+    await next;
+    assert(!await preview.isVisible());
+    await page.fill('#source-rest-auth','changed');
+    assert(!await page.isDisabled('#btn-test-rest'));
+    await routes[2].fulfill({json:{code:0,data:spec.data('obsolete')}});
+    await page.evaluate(()=>window.pendingRest);
+    assert.equal(await page.locator('#rest-test-result .test-status').textContent(),'');
+    assert.equal(await preview.textContent(),'');
+    assert.equal(await page.locator('#rest-var-selector button').count(),0);
+   }
   });
  });
 }

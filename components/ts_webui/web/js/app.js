@@ -17085,6 +17085,15 @@ async function saveSshHostEdit() {
         requireApiSuccess(result, 'ssh.hosts.update');closeModal(modal.id);showToast(configText('changesSaved'), 'success');
     } catch (error) {if (modal._configuration.current()) reportFailure({error, endpoint: 'ssh.hosts.update', write: true});}
 }
+const REST_AUTH_BYTES = 47;
+const restAuthHint = () => configText('sourceAuthLimit', {max: REST_AUTH_BYTES});
+function validRestAuth(input, value) {
+    if (/[\x00-\x1f\x7f]/.test(value)) {
+        fieldError(input, configText('sourceAuthControl'));
+        return false;
+    }
+    return validBytes(input, REST_AUTH_BYTES, value);
+}
 function editSource(id) {
     if (maintenanceLocked) return;
     const view = configurationList('sources'), source = view?.items.find(item => item.id === id);
@@ -17093,13 +17102,13 @@ function editSource(id) {
     const modal = document.createElement('div');modal.id = 'source-edit-modal';modal.className = 'modal show';
     const fields = [{key:'label', label:t('automation.sourceLabel')}];
     if (source.type === 'rest' || source.type === 'variable') fields.push({key:'poll_interval_ms', label:configText('collectionInterval'), type:'number', scale:1000});
-    if (source.type === 'rest') fields.push({key:'rest_url',label:t('automation.requestUrlReq')},{key:'rest_auth',label:configText('sourceAuth')});
+    if (source.type === 'rest') fields.push({key:'rest_url',label:t('automation.requestUrlReq')},{key:'rest_auth',label:configText('sourceAuth'),note:restAuthHint()});
     if (source.type === 'websocket') fields.push({key:'ws_uri',label:t('automation.wsAddressReq')},{key:'reconnect_ms',label:configText('reconnectInterval'),type:'number',scale:1000});
     if (source.type === 'socketio') fields.push({key:'sio_url',label:t('automation.sioServerReq')},{key:'sio_event',label:t('automation.eventNameLabel')},{key:'reconnect_ms',label:configText('reconnectInterval'),type:'number',scale:1000});
     if (source.type === 'variable' && !source.ssh_host_id) fields.push({key:'var_prefix',label:configText('watchPrefix')},{key:'var_name',label:configText('watchVariable')});
     const input = field => `<input class="field ${field.type === 'number' ? 'num' : ''}" id="source-edit-${field.key}" type="${field.type || 'text'}" value="${escapeHtml(String(field.scale ? (source[field.key] ?? 0) / field.scale : source[field.key] ?? ''))}" style="width:240px" ${field.type === 'number' ? 'min="0" step="0.001"' : ''}>`;
     modal.innerHTML = sheet(660, configText('editSource'), grp(
-        fields.map(field => row(field.label, input(field))).join('') +
+        fields.map(field => row(field.label, input(field), field.note)).join('') +
         row(t('common.enable'), swc('source-edit-enabled', !!source.enabled)) +
         (source.type === 'variable' ? '' : row(configText('discoverFields'), swc('source-edit-auto', source.auto_discover !== false)))) +
         (source.type === 'variable' && source.ssh_host_id ? grp(row(t('automation.sshHostReq'),escapeHtml(automationHostName(source.ssh_host_id))) +
@@ -17130,7 +17139,9 @@ async function saveSourceEdit() {
         if (input.value === input.defaultValue) continue;
         const value = field.type === 'number' ? Math.round(input.valueAsNumber * field.scale) : input.value.trim();
         if (field.type === 'number' && (!input.value || !input.validity.valid || !Number.isInteger(value) || value < 0)) {fieldError(input.id, configText('intervalInvalid'));return;}
-        if (field.type !== 'number' && !validBytes(input,['rest_auth','label'].includes(field.key) ? 47 : ['sio_event','var_name','var_prefix'].includes(field.key) ? 63 : 95)) return;
+        if (field.key === 'rest_auth') {
+            if (!validRestAuth(input, value)) return;
+        } else if (field.type !== 'number' && !validBytes(input,field.key === 'label' ? 47 : ['sio_event','var_name','var_prefix'].includes(field.key) ? 63 : 95)) return;
         if (field.type === 'number' && value > (field.key === 'reconnect_ms' ? 65535 : 4294967295)) {fieldError(input,configText('intervalInvalid'));return;}
         if (['rest_url','ws_uri','sio_url','sio_event'].includes(field.key) && !value) {fieldError(input.id, configText('requiredField'));return;}
         params[field.key] = value;
@@ -20517,8 +20528,8 @@ async function copyTechnicalId(button) {
         showToast(shortcutText('copied'), 'success');
     } catch { showToast(shortcutText('copyFailed'), 'error'); }
 }
-function validBytes(input, max) {
-    if (!input.value.includes('\0') && new TextEncoder().encode(input.value).length <= max) return true;
+function validBytes(input, max, value = input.value) {
+    if (!value.includes('\0') && new TextEncoder().encode(value).length <= max) return true;
     fieldError(input, shortcutText('tooLong', {max}));
     return false;
 }
@@ -22649,7 +22660,7 @@ function showAddSourceModal() {
                 testRow(t('automation.requestUrlReq'), 'source-rest-url', 'http://192.168.1.100/api/status', 'btn-test-rest', 'testRestConnection', 'rest', 'toggleJsonPreview') +
                 row(t('sshPage.method'), `<select id="source-rest-method" class="field" style="width:100px"><option value="GET">GET</option><option value="POST">POST</option></select>`) +
                 row(t('automation.pollIntervalMs'), num('source-interval', 100, 5000, 'min="500" max="4294967295"')) +
-                row(t('automation.authHeaderShort'), inp('source-rest-auth', 200, t('automation.authPlaceholder')), t('automation.optionalTag')) +
+                row(t('automation.authHeaderShort'), inp('source-rest-auth', 200, t('automation.authPlaceholder')), t('automation.optionalTag') + ' · ' + restAuthHint()) +
                 row(t('automation.jsonPathLabel'), inp('source-rest-path', 200, 'data.temperature', 'mono'), t('automation.jsonPathNoteRest')))}
         </div>
         <div id="source-websocket-config" style="display:none">
@@ -22687,6 +22698,10 @@ function showAddSourceModal() {
         `<button class="btn lg" onclick="closeModal('add-source-modal')">${t('common.cancel')}</button><button class="btn lg primary" onclick="submitAddSource()">${t('automation.addSource')}</button>`, "closeModal('add-source-modal')");
     
     for (const type of ['rest','websocket','socketio']) mountMappings(modal.querySelector('#source-'+type+'-config'),[]);
+    const restPanel = modal.querySelector('#rest-test-result');
+    const invalidate = () => {if (restPanel.style.display !== 'none') resetRestTest(modal);};
+    for (const field of modal.querySelectorAll('#source-rest-url, #source-rest-method, #source-rest-auth'))
+        field.addEventListener(field.tagName === 'SELECT' ? 'change' : 'input', invalidate);
     document.body.appendChild(modal);
     bindConfigurationEditor(modal, 'sources');
 }
@@ -22700,23 +22715,36 @@ function sourceTestRequest(modal, type) {
         document.getElementById('add-source-modal') === modal && requests[type] === sequence;
 }
 
+function resetRestTest(modal) {
+    const panel = modal.querySelector('#rest-test-result');
+    panel.style.display = 'none';
+    panel.querySelector('pre').style.display = 'none';
+    panel.querySelectorAll('.test-status, pre, .var-list').forEach(el => el.replaceChildren());
+    const btn = modal.querySelector('#btn-test-rest');
+    btn.disabled = false;
+    btn.querySelector('span').textContent = t('common.test');
+    return sourceTestRequest(modal, 'rest');
+}
+
 /**
  * 测试 REST API 连接
  */
 async function testRestConnection() {
     const modal = document.getElementById('add-source-modal');
+    const current = resetRestTest(modal);
     const url = modal.querySelector('#source-rest-url').value.trim();
     const method = modal.querySelector('#source-rest-method').value;
-    const auth = modal.querySelector('#source-rest-auth').value.trim();
     
     if (!url) {
         fieldError('source-rest-url', t('ui.alertEnterApiAddress'));
         return;
     }
     
-    const current = sourceTestRequest(modal, 'rest');
-    const btn = modal.querySelector('#btn-test-rest');
+    const authInput = modal.querySelector('#source-rest-auth');
+    const auth = authInput.value.trim();
+    if (!validRestAuth(authInput, auth)) return;
     const resultPanel = modal.querySelector('#rest-test-result');
+    const btn = modal.querySelector('#btn-test-rest');
     const statusSpan = resultPanel.querySelector('.test-status');
     
     btn.disabled = true;
@@ -22751,12 +22779,10 @@ async function testRestConnection() {
         } else {
             // a test changes nothing: write:false, so a lost connection is "cannot reach", not "result unconfirmed"
             statusSpan.innerHTML = `<span class="state bad">${failureNote({ op: 'source.testRest', params: { url: shortUrl(url) }, result, endpoint: 'automation.proxy.fetch', write: false })}</span>`;
-            modal.querySelector('#rest-var-selector .var-list').innerHTML = '';
         }
     } catch (error) {
         if (!current()) return;
         statusSpan.innerHTML = `<span class="state bad">${failureNote({ op: 'source.testRest', params: { url: shortUrl(url) }, error, endpoint: 'automation.proxy.fetch', write: false })}</span>`;
-        modal.querySelector('#rest-var-selector .var-list').innerHTML = '';
     } finally {
         if (current()) { btn.disabled = false; btn.querySelector('span').textContent = t('common.test'); }
     }
@@ -23276,8 +23302,9 @@ async function submitAddSource() {
     if (type !== 'variable') {
         const area = document.getElementById('source-'+type+'-config');
         for (const field of area.querySelectorAll('input.field:not([type=number])')) {
-            const max = field.id.endsWith('-auth') ? 47 : field.id.endsWith('-event') ? 63 : field.id.endsWith('-path') ? 62-id.length : 95;
-            if (!validBytes(field,max)) return;
+            const max = field.id.endsWith('-event') ? 63 : field.id.endsWith('-path') ? 62-id.length : 95;
+            const valid = field.id.endsWith('-auth') ? validRestAuth(field, params.auth_header) : validBytes(field,max);
+            if (!valid) return;
         }
         const mappings = readSourceMappings(area);
         if (!mappings) return;

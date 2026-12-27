@@ -3081,6 +3081,8 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         "collectionInterval": "Polling interval (s)",
         "reconnectInterval": "Reconnect interval (s)",
         "sourceAuth": "Authorization header (optional)",
+        "sourceAuthLimit": "Up to {max} UTF-8 bytes, including Bearer and the space.",
+        "sourceAuthControl": "Remove tabs and other control characters.",
         "discoverFields": "Detect all JSON fields",
         "userVariables": "User variables",
         "userVariablesHint": "The list shows each variable’s initial value. You can check where a variable is used before deleting it.",
@@ -3350,6 +3352,8 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
             // -- Automation: testing a data source's connection --
             proxy_init_failed: { why: 'the device could not start this connection', hint: 'Check the server address.' },
             proxy_connect_failed: { why: 'the device cannot connect to this address', hint: 'Check the address and port. Make sure the server is online and the device can reach it.' },
+            proxy_header_too_long: { why: 'the HTTP request headers are too long', hint: 'Shorten individual headers or reduce their total size to 4,096 bytes or less.' },
+            proxy_invalid_request: { why: 'the HTTP request contains an invalid parameter', hint: 'Check the URL, request headers and timeout.' },
             proxy_http_error: { why: 'the server returned HTTP {status}', hint: 'Check the URL path and authorization header. Select Details to view the server response.' },
             ws_start_failed: { why: 'the device could not start the WebSocket connection', hint: 'Check the WebSocket URL.' },
             ws_connect_failed: { why: 'the server refused the connection or did not respond', hint: 'Check the address and port. Make sure the server supports WebSocket.' },
