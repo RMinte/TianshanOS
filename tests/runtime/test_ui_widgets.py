@@ -56,12 +56,24 @@ int main(void){
  ts_api_result_t result={0};
  for(scenario=1;scenario<=3;scenario+=2){api_ui_widgets_get(NULL,&result);assert(!result.code&&!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(result.data,"source")),"default"));clear(&result);}
  for(scenario=2;scenario<=6;++scenario){if(scenario==3)continue;blob="{\"widgets\":[]}";api_ui_widgets_get(NULL,&result);assert(result.code!=0&&!result.data);clear(&result);}
- scenario=0;blob="invalid";api_ui_widgets_get(NULL,&result);assert(result.code!=0&&!result.data);clear(&result);
+ scenario=0;blob="";api_ui_widgets_get(NULL,&result);assert(result.code!=0&&!result.data);clear(&result);
+ blob="invalid";api_ui_widgets_get(NULL,&result);assert(result.code!=0&&!result.data);clear(&result);
  blob="{\"widgets\":\"invalid\"}";api_ui_widgets_get(NULL,&result);assert(result.code!=0&&!result.data);clear(&result);
  blob="{\"widgets\":[{\"id\":\"saved\"}],\"refresh_interval\":1234}";
  assert(api_ui_widgets_get(NULL,&result)==ESP_OK&&!result.code);
  assert(!strcmp(cJSON_GetStringValue(cJSON_GetObjectItem(result.data,"source")),"nvs"));
  assert(cJSON_GetArraySize(cJSON_GetObjectItem(result.data,"widgets"))==1);clear(&result);
+ /* SD migration preserves whitespace even beyond the compact write limit. */
+ char legacy[UI_WIDGETS_MAX_SIZE+2];
+ memset(legacy,' ',sizeof(legacy));
+ memcpy(legacy,blob,strlen(blob));
+ blob=legacy;
+ for(size_t n=UI_WIDGETS_MAX_SIZE;n<=UI_WIDGETS_MAX_SIZE+1;++n){
+  legacy[n]='\0';
+  assert(api_ui_widgets_get(NULL,&result)==ESP_OK&&!result.code);
+  assert(cJSON_GetArraySize(cJSON_GetObjectItem(result.data,"widgets"))==1);
+  clear(&result);legacy[n]=' ';
+ }
  puts("PASS widget reads distinguish absent, I/O, allocation, malformed and saved data");
 }
 '''

@@ -1888,7 +1888,12 @@ async function loadSystemPage() {
             if (pageCurrent()) await refreshQuickActions(true);
         },
         initDataWidgets, refreshAgxPowerState, fetchProtectionStatus,
-        refreshSystemOverview, refreshServicesAndLeds
+        refreshSystemOverview, refreshServicesAndLeds,
+        // Probe last on the first available worker, even if order loading is still pending.
+        async () => {
+            await refreshLpmuState();
+            if (pageCurrent()) startDeviceStateMonitor();
+        }
     ];
     async function loadNext() {
         while (pageCurrent() && reads.length) {
@@ -1897,11 +1902,6 @@ async function loadSystemPage() {
         }
     }
     await Promise.all([loadNext(), loadNext()]);
-    if (!pageCurrent()) return;
-
-    // 应用计算机的在线检测可能等待一秒，留到首屏加载完再做。
-    await refreshLpmuState();
-    if (pageCurrent()) startDeviceStateMonitor();
 }
 
 async function refreshSystemOverview() {
@@ -7509,9 +7509,12 @@ function automaticStartMessage(start) {
     const why=t('failure.reasons.'+start.reason+'.why');
     return t('automaticStart.failed',{reason:why&&!why.startsWith('failure.reasons.')?why:t('automaticStart.unknownReason')});
 }
-function renderAutomaticStarts(items) {
+function renderAutomaticStarts(items, scope = document) {
+    const grid = document.getElementById('quick-actions-grid');
+    const deferred = grid?.quickOrder?.deferStarts(items);
     const states=new Map(items.map(item=>[item.id,item]));
-    document.querySelectorAll('[data-rule-start-status]').forEach(note=>{
+    scope.querySelectorAll('[data-rule-start-status]').forEach(note=>{
+        if (deferred && grid.contains(note)) return;
         note.textContent=automaticStartMessage(states.get(note.dataset.ruleStartStatus));
         note.hidden=!note.textContent;
     });
@@ -7593,8 +7596,8 @@ function bindQuickOrder(grid, pageCurrent) {
     guardQuickActionClicks(grid, listeners.signal);
     let confirmed = [], revision = -1, attempted = -1, latest = 0;
     let socket, reqSeq = 0, reading = false, refreshDue = false;
-    let verify = false, failed = null;
-    const sort = initLongPressDragSort(grid, {
+    let verify = false, failed = null, pendingStarts = null;
+    const sort = typeof initLongPressDragSort === 'function' ? initLongPressDragSort(grid, {
         itemSelector: '.quick-action-card', holdMs: 500, liveSort: true, updateDOM: true,
         onReorder() {
             ++reqSeq;
@@ -7604,8 +7607,14 @@ function bindQuickOrder(grid, pageCurrent) {
             failed = null;
             if (!writes.tail) writes.tail = flushQuickOrder(writes);
         },
-        onIdle: sync
-    });
+        onIdle() {
+            if (pendingStarts && current()) {
+                renderAutomaticStarts(pendingStarts, grid);
+                pendingStarts = null;
+            }
+            sync();
+        }
+    }) : null;
 
     function apply() {
         const rules = configurationList('quick-rules')?.items;
@@ -7622,7 +7631,7 @@ function bindQuickOrder(grid, pageCurrent) {
     // The attempted revision also covers slow/failed reads. Do not issue a
     // new GET on every dashboard tick. A new socket starts a new revision scope.
     function sync() {
-        if (!current() || sort.busy || writes.tail) return;
+        if (!current() || sort?.busy || writes.tail) return;
         if (failed) {
             apply();
             reportFailure({op: 'quick.saveorder', error: failed, write: true});
@@ -7643,7 +7652,7 @@ function bindQuickOrder(grid, pageCurrent) {
         try {
             const {data} = requireApiSuccess(await api.call('ui.quick_order.get', null, 'GET'), 'ui.quick_order.get');
             if (!current() || seq !== reqSeq) return;
-            if (sort.busy) {
+            if (sort?.busy) {
                 attempted = -1;
                 return;
             }
@@ -7698,15 +7707,27 @@ function bindQuickOrder(grid, pageCurrent) {
             latest = Math.max(latest, remote);
             sync();
         },
+        deferStarts(items) {
+            if (!sort?.busy) return false;
+            pendingStarts = items;
+            return true;
+        },
         deferRefresh() {
             if (socket === undefined) return true;
-            if (sort.busy || writes.tail) refreshDue = true;
+            if (sort?.busy || writes.tail) refreshDue = true;
             return refreshDue;
         },
         destroy() {
             writes.onResult = null;
             listeners.abort();
-            sort.destroy();
+            sort?.destroy();
+            // An in-flight save owns the final notice, even when pending is empty.
+            if (writes.token === api.token && !writes.tail) {
+                if (failed) reportFailure({op: 'quick.saveorder', phase: 'away', error: failed, write: true});
+                else if (verify) reportFailure({op: 'quick.saveorder', token: 'result_unknown'});
+            }
+            failed = pendingStarts = null;
+            verify = false;
         }
     };
 }

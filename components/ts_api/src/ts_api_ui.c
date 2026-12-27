@@ -60,7 +60,7 @@ static esp_err_t load_ui_json(const char *key, size_t max_size, cJSON **out)
     /* 获取数据大小 */
     size_t size = 0;
     ret = nvs_get_blob(handle, key, NULL, &size);
-    if (ret != ESP_OK || size == 0 || size > max_size) {
+    if (ret != ESP_OK || size == 0 || (max_size && size > max_size)) {
         nvs_close(handle);
         return ret == ESP_OK ? ESP_ERR_INVALID_RESPONSE : ret;
     }
@@ -153,7 +153,8 @@ static esp_err_t api_ui_widgets_get(const cJSON *params, ts_api_result_t *result
     cJSON *config = NULL;
     const char *source = "default";
     
-    esp_err_t ret = load_ui_json(UI_WIDGETS_NVS_KEY, UI_WIDGETS_MAX_SIZE, &config);
+    /* Legacy SD imports preserve the full file. Only compact writes are capped. */
+    esp_err_t ret = load_ui_json(UI_WIDGETS_NVS_KEY, 0, &config);
     if (ret == ESP_OK) {
         source = "nvs";
         if (!cJSON_IsObject(config) || !cJSON_IsArray(cJSON_GetObjectItem(config, "widgets")))

@@ -4,11 +4,10 @@
 
     const EXCLUDED = 'button, a, input, textarea, .dw-log-toolbar, .quick-action-nohup-bar';
 
-    // Return the final position in the original row-major grid. Animated cards
-    // must never feed their intermediate positions back into hit testing.
-    function dropIndex(rects, from, x, y) {
+    // Skip the slot occupied by the dragged card in this layout.
+    function dropIndex(rects, slot, x, y) {
         const before = rects.findIndex((r, i) => {
-            if (i === from) return false;
+            if (i === slot) return false;
             if (y < r.top) return true;
             if (y > r.bottom) return false;
             const sameRow = other => other && Math.abs(other.top - r.top) < 12;
@@ -17,7 +16,7 @@
                 : y < r.top + r.height / 2;
         });
         if (before < 0) return rects.length - 1;
-        return before > from ? before - 1 : before;
+        return before > slot ? before - 1 : before;
     }
 
     function floatingCopy(item, rect) {
@@ -46,21 +45,32 @@
         d.ghost.style.top = d.rect.top + d.dy + 'px';
     }
 
-    function preview(drag, to) {
+    function measureSlots(order, origin) {
+        return order.map(el => {
+            const r = el.getBoundingClientRect();
+            return new DOMRect(r.left - origin.left, r.top - origin.top, r.width, r.height);
+        });
+    }
+
+    function preview(container, drag, to) {
         const {items, from} = drag;
         const animate = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-        const before = animate && items.map(el => el.getBoundingClientRect());
+        const before = animate && new Map(items.map(el => [el, el.getBoundingClientRect()]));
         drag.animations.forEach(a => a.cancel());
         drag.animations = [];
         const order = items.slice();
         const [moved] = order.splice(from, 1);
         order.splice(to, 0, moved);
         order.forEach((el, i) => { el.style.order = i; });
+        // Moving a tall card changes row heights. Measure the new visual order
+        // before starting any transforms, even when motion is disabled.
+        const origin = container.getBoundingClientRect();
+        drag.rects = measureSlots(order, origin);
         if (!animate) return;
-        items.forEach((el, i) => {
-            if (i === from) return;
-            const r = el.getBoundingClientRect();
-            const dx = before[i].left - r.left, dy = before[i].top - r.top;
+        order.forEach((el, i) => {
+            if (i === to) return;
+            const old = before.get(el), r = drag.rects[i];
+            const dx = old.left - origin.left - r.left, dy = old.top - origin.top - r.top;
             if (dx || dy) drag.animations.push(el.animate([
                 {transform: 'translate(' + dx + 'px,' + dy + 'px)'}, {transform: 'none'}
             ], {duration: 150, easing: 'ease-out'}));
@@ -105,12 +115,25 @@
             } catch {
                 return finish(false);
             }
-            // Snapshot every slot in the same viewport, without the pressed scale.
             d.item.classList.replace('drag-pending', 'drag-active-source');
-            d.rects = d.items.map(el => el.getBoundingClientRect());
+            if (liveSort) {
+                d.gridWidth = container.clientWidth;
+                d.rects = measureSlots(d.items, container.getBoundingClientRect());
+            }
             d.ghost = floatingCopy(d.item, d.rect);
             positionGhost(d);
             if (liveSort && navigator.vibrate) navigator.vibrate(8);
+        }
+
+        function liveTarget(d, e) {
+            if (container.clientWidth !== d.gridWidth) return -1;
+            const origin = container.getBoundingClientRect();
+            const x = e.clientX - origin.left, y = e.clientY - origin.top;
+            // Releasing without relative movement keeps the last visible preview.
+            if (x === d.lastX && y === d.lastY) return d.to;
+            d.lastX = x;
+            d.lastY = y;
+            return dropIndex(d.rects, d.to, x, y);
         }
 
         function move(e) {
@@ -124,16 +147,22 @@
             }
             e.preventDefault();
             positionGhost(d);
-            const to = dropIndex(d.rects, d.from, e.clientX, e.clientY);
+            if (!liveSort) return;
+            const to = liveTarget(d, e);
+            if (to < 0) return finish(false);
             if (to === d.to) return;
             d.to = to;
-            if (liveSort) preview(d, to);
+            preview(container, d, to);
         }
 
         function release(e) {
             if (e.pointerId !== drag.id) return;
-            if (drag.ghost && !liveSort) drag.to = dropIndex(drag.rects, drag.from, e.clientX, e.clientY);
-            finish(!!drag.ghost);
+            if (!drag.ghost) return finish(false);
+            if (liveSort) return finish(liveTarget(drag, e) === drag.to);
+            const items = [...container.querySelectorAll(itemSelector)];
+            drag.from = items.indexOf(drag.item);
+            drag.to = dropIndex(items.map(el => el.getBoundingClientRect()), drag.from, e.clientX, e.clientY);
+            finish(true);
         }
         function cancel(e) {
             if (e.pointerId === drag.id) finish(false);
