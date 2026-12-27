@@ -9,7 +9,7 @@
 """
 import argparse, json, os, re, collections
 
-REPO = '/Users/massif/TianshanOS'
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 OUT = os.path.join(REPO, 'output/macos27-r2')
 REL = 'output/macos27-r2'
 
@@ -139,7 +139,7 @@ def main():
     os.makedirs(f'{OUT}/reports', exist_ok=True)
     summary_rows = []
     for g, gname, pages in PAGES:
-        lines = [f'# 对照报告 · 组 {g}：{gname}', '', '> 稿 = `docs/macos27/design-system/boards/*.html`；页面 = 本机替身（127.0.0.1）上的产品页面，Chrome 无头 1440 宽。**未在真机验证。**', '']
+        lines = [f'# 对照报告 · 组 {g}：{gname}', '', '> 稿 = `docs/design/macos27/design-system/boards/*.html`；页面 = 本机替身（127.0.0.1）上的产品页面，Chrome 无头 1440 宽。**未在真机验证。**', '']
         for tag, board, route, name in pages:
             sec, s = page_section(a.pages, tag, board, route, name)
             lines += sec

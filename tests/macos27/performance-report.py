@@ -52,5 +52,5 @@ for route in ['/network','/files','/automation','/','modal']:
 lines += ['', '补测/files的驱动中位数A=100ms、B=83ms，与首轮A=84ms、B=99ms方向相反；浏览器内A=63.90ms、B=48.10ms。说明首轮单个分位增量不能直接归因于换肤。保留两轮全部样本，不挑有利结果，也不把该诊断等同所有环境零回退。', '实体诊断中B的Layerize累计中位仍高于A，不能只把差异归为blur；帧间隔样本未显示对应退化，但完整GPU/设备证据不足。']
 
 lines += ['','原始证据：`performance/final-v3/raw.json`、`performance/scroll.json`、`performance/trace-*.json`、`performance/diagnostic-solid-trace-*.json`、`asset-transfer.json`。旧批次、选择器失败及中途改变配置的结果均不进入最终驻留结论。']
-Path('docs/macos27/PERFORMANCE.md').write_text('\n'.join(lines)+'\n')
+Path('docs/design/macos27/PERFORMANCE.md').write_text('\n'.join(lines)+'\n')
 print(json.dumps({'completed':result['completed'],'configurationUnchanged':result['configurationUnchanged'],'labels':{l:{k:result['labels'][l][k]for k in ['coldReadyMs','cycles','durationMs','actualArtifactTransfer']}for l in ['A','B']}},indent=2))

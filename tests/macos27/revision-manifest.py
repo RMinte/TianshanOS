@@ -11,7 +11,7 @@ for label in ['A','B']:
  assert len(raw['residency'][label]['cycles'])>=50
 source=json.loads((root/'source-integrity.json').read_text())
 assert all(sha(Path(p))==h for p,h in source['files'].items())
-reviewPaths=sorted(p for base in ['tests/macos27','docs/macos27'] for p in Path(base).rglob('*') if p.is_file() and '__pycache__' not in p.parts)
+reviewPaths=sorted(p for base in ['tests/macos27','docs/design/macos27'] for p in Path(base).rglob('*') if p.is_file() and '__pycache__' not in p.parts)
 review={'scope':'Reviewed current local tools, docs, inventory and frozen references; identity is not a PASS claim. Historical tools remain identifiable and are not rerun as current report generators.','files':{str(p):sha(p) for p in reviewPaths}}
 (root/'review-source-scope.json').write_text(json.dumps(review,ensure_ascii=False,indent=2)+'\n')
 files=sorted(p for p in root.rglob('*') if p.is_file() and p.name!='final-manifest.json' and not any(part.startswith('performance-superseded') or part=='rejected' for part in p.parts))

@@ -1,6 +1,7 @@
 """Read-only scope verification and rollback proof in a disposable copy."""
 import hashlib,json,subprocess,tempfile,shutil
 from pathlib import Path
+from reference_manifest import reference_files
 base=Path('output/macos27-20260928'); allowed=['components/ts_webui/web/css/style.css','components/ts_webui/web/index.html','components/ts_webui/web/js/app.js']
 sha=lambda p:hashlib.sha256(Path(p).read_bytes()).hexdigest()
 frozen=json.loads((base/'baseline/tracked-hashes.json').read_text())
@@ -19,6 +20,6 @@ with tempfile.TemporaryDirectory(prefix='macos27-rollback-') as temp:
  subprocess.run(['git','apply',str((base/'rollback-visual.patch').resolve())],cwd=temp,check=True)
  restored={p:sha(Path(temp)/p)==frozen[p] for p in allowed};assert all(restored.values())
  (base/'rollback-proof.json').write_text(json.dumps({'status':'PASS','method':'git apply --check in actual checkout; actual reverse apply ONLY in disposable copy, then compare baseline SHA-256','restored':restored},indent=2))
-manifest=json.loads(Path('docs/macos27/reference/manifest.json').read_text());assert all(sha(p)==h for p,h in manifest.items())
+assert all(sha(p)==h for p,h in reference_files())
 config=json.loads((base/'final-configuration.json').read_text());assert all(sha(p)==h for p,h in config['files'].items())
 print(json.dumps({**identity,'referenceHashes':'PASS','finalConfiguration':'PASS','rollback':'PASS'}))

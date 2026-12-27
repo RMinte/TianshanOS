@@ -2,7 +2,8 @@
 """Local suite entry; no device access. Preserve every subprocess exit status."""
 import json, os, pathlib, subprocess, sys
 root=pathlib.Path(__file__).resolve().parents[2]
-out=pathlib.Path(os.environ.get('V3_RESULTS',str(root/'docs/repair/ws-project-v3/results')));out.mkdir(parents=True,exist_ok=True)
+out=pathlib.Path(os.environ.get('V3_RESULTS',root/'output/ws-project-v3'))
+out.mkdir(parents=True,exist_ok=True)
 commands=[('host',['bash','tests/ws_subscriptions/run_host.sh']),('operation',['bash','tests/ws_subscriptions/run_operation.sh']),('adapter',['bash','tests/ws_subscriptions/run_operation_adapter.sh']),('control',['bash','tests/ws_subscriptions/run_control.sh']),('reviewer',['bash','tests/ws_subscriptions/run_reviewer.sh']),('f1_f2',['bash','tests/ws_subscriptions/run_f1_f2.sh']),('runtime',['bash','tests/runtime/run_all.sh']),('certificate',['bash','tests/certificate/run_host.sh']),('prompts',['npm','test','--prefix','tests/prompts']),('release',['python3','tests/release/test_release.py']),('shell_driver',['bash','tests/ws_subscriptions/run_shell_driver.sh'])]
 if '--browser' in sys.argv: commands=[('browser',['npm','run','test:browser','--prefix','tests/prompts'])]
 results=[]

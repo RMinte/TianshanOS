@@ -1,6 +1,6 @@
 from pathlib import Path
 import hashlib,json,os,shutil,subprocess,tarfile,tempfile
-root=Path(__file__).resolve().parents[2]; proof=root/'docs/repair/ws-control'
+root=Path(__file__).resolve().parents[2]; proof=root/'tests/fixtures/repair/ws-control'
 for f,h in json.loads((proof/'baseline-evidence.json').read_text()).items():
  assert hashlib.sha256((proof/f).read_bytes()).hexdigest()==h,f
 with tempfile.TemporaryDirectory(prefix='ts-control-baseline-') as tmp:

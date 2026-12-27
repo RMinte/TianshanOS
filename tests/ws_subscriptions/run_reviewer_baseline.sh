@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
-fixture=docs/repair/ws-subscriptions/reviewer-fixes
+fixture=tests/fixtures/repair/ws-subscriptions/reviewer-fixes
 build=$(mktemp -d /tmp/ts-ws-pre-fix.XXXXXX)
 trap 'rm -rf "$build"' EXIT
 tar -xzf "$fixture/pre-fix-source.tar.gz" -C "$build"

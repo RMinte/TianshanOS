@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),zlib=require('node:zlib'),{execFileSync}=require('node:child_process');
 test('fixed vendor integrity, skip minify, gzip identity, local loader only',()=>{
- const root='components/ts_webui/web',records=JSON.parse(fs.readFileSync('docs/repair/xterm-local/vendor.json'));
+ const root='components/ts_webui/web',records=JSON.parse(fs.readFileSync('tests/fixtures/repair/xterm-local/vendor.json'));
  assert.equal(records.length,5);assert.deepEqual(fs.readdirSync(root+'/vendor/xterm').sort(),records.map(r=>r.file).sort());
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'ts-xterm-'));
  try{

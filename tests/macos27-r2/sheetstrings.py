@@ -3,10 +3,10 @@
 用法：python3 sheetstrings.py <稿名> <序号|标题片段>"""
 import json, os, re, subprocess, sys
 from html.parser import HTMLParser
-REPO = '/Users/massif/TianshanOS'
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
 sys.path.insert(0, os.path.dirname(__file__))
 board, sel = sys.argv[1], sys.argv[2]
-src = open(f'{REPO}/docs/macos27/design-system/boards/{board}.html', encoding='utf-8').read()
+src = open(f'{REPO}/docs/design/macos27/design-system/boards/{board}.html', encoding='utf-8').read()
 # 找出各 .sheet 起止（按 div 嵌套深度）
 starts = [m.start() for m in re.finditer(r'<div class="[^"]*\bsheet\b[^"]*"', src)]
 def extract(i):

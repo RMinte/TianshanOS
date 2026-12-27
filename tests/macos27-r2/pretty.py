@@ -2,6 +2,7 @@
 """把稿 HTML 排成缩进格式并缩写 svg 路径，便于阅读。python pretty.py <Board> [--full-svg] -> 打印"""
 import re, sys
 from html.parser import HTMLParser
+from pathlib import Path
 VOID={'input','br','img','hr','meta','link','path','circle','rect','line','polyline','polygon','ellipse','use','stop'}
 class P(HTMLParser):
     def __init__(s): super().__init__(convert_charrefs=False); s.out=[]; s.d=0; s.pending=''
@@ -29,7 +30,7 @@ class P(HTMLParser):
     def handle_charref(s,n): s.pending+=f'&#{n};'
 FULL='--full-svg' in sys.argv
 name=sys.argv[1]
-src=open(f'/Users/massif/TianshanOS/docs/macos27/design-system/boards/{name}.html',encoding='utf-8').read()
+src=open(Path(__file__).resolve().parents[2] / f'docs/design/macos27/design-system/boards/{name}.html',encoding='utf-8').read()
 src=re.sub(r'<svg viewBox="0 -760[^>]*>.*?</svg>','<svg WORDMARK/>',src,flags=re.S)
 p=P(); p.feed(src); p.flush()
 lines=p.out; out=[]; i=0

@@ -1,10 +1,10 @@
 """Explicit, conservative disposition of every retained legacy requirement."""
 import json
 from pathlib import Path
-root=Path('docs/macos27');base='output/macos27-20260928/'
+root=Path('docs/design/macos27');base='output/macos27-20260928/'
 rows=json.loads((root/'acceptance-migration.json').read_text())
 groups={
-'B':('基线身份、完整模板/字段/事件/条件/存储逐项映射；运行证据仅限规定替身。',['baseline/identity.json','protected-final.json','../..//docs/macos27/field-mapping.json','after/contract.json']),
+'B':('基线身份、完整模板/字段/事件/条件/存储逐项映射；运行证据仅限规定替身。',['baseline/identity.json','protected-final.json','../..//docs/design/macos27/field-mapping.json','after/contract.json']),
 'F':('原入口、所属区域、顺序和业务AST保持；实际生产UI分支与合成后端回归。真实设备执行结果未验收。',['runtime-entry-summary.json','after/contract.json','after/responsive-replay.json']),
 'V':('按批准第三版实际浏览器样板和逐页对照；非全平台视觉认证。',['stage1/material-audit.json','screenshot-catalog.json','control-contrast.json']),
 'T':('系统字体、实际文字节点字号/长文本/技术值与逐块diff检查。',['after/responsive-replay.json','after/nested-surfaces-replay.json','after/error-long-replay.json']),
@@ -48,12 +48,12 @@ exceptions={
 'D-04':('INCONCLUSIVE','本地证据完整登记，关键设备/平台/输入和性能缺口明确保留；发布验收未完成。'),
 'D-08':('PASS','本地玻璃默认开启；无提交/推送/部署/刷机授权。总体仅报告本地实施状态与验收缺口。')}
 for x in rows:
- note,paths=groups[x['id'][0]];x['status']='PASS';x['result']=note;x['evidence']=[base+p if not p.startswith('../') else 'docs/macos27/field-mapping.json' for p in paths]
+ note,paths=groups[x['id'][0]];x['status']='PASS';x['result']=note;x['evidence']=[base+p if not p.startswith('../') else 'docs/design/macos27/field-mapping.json' for p in paths]
  if x['id'] in exceptions:x['status'],x['result']=exceptions[x['id']]
  if x['id']=='R-06':x['evidence'].append(base+'target-size.json')
  if x['id']=='F-17':x['evidence'].append(base+'lifecycle-input.json')
  if x['id']=='F-12':x['evidence'] += [base+'after/terminal-replay.json',base+'final-browser.json']
- if x['id']=='D-06':x['result']='当前代理在作者阶段后完整逐块复查生产diff、全部新增工具和文档；不声称独立人工/第二代理审查。';x['evidence'].append('docs/macos27/REVIEW.md')
+ if x['id']=='D-06':x['result']='当前代理在作者阶段后完整逐块复查生产diff、全部新增工具和文档；不声称独立人工/第二代理审查。';x['evidence'].append('docs/design/macos27/REVIEW.md')
  if x['id']=='P-16':x['result']='缺设备和不确定项目未算PASS；以逐项实际边界报告。'
  if x['id']=='S-02':x['status']='PASS';x['result']='清理与监听源码保持；最终本地50循环/30分钟窗口内稳定期DOM/监听/活动socket计数稳定。不是任意时长或所有路径无泄漏证明。';x['evidence'].append(base+'performance/summary.json')
  for p in x['evidence']:assert Path(p).exists(),p
