@@ -20,10 +20,12 @@ If you forgot the `admin` password, ask the `root` user to set a new one in **Se
 
 ## Development and maintenance
 
+[API User Guide](api-guides/README_EN.md) · [First connection](api-guides/0.8.1/en-US/quickstart.md) · [API index](api-guides/0.8.1/en-US/reference/README.md)
+
 The technical notes below are in Chinese. The linked source and test files are available in the same checkout.
 
 - [Architecture](ARCHITECTURE_DESIGN.md) · [Automation](AUTOMATION_ENGINE.md) · [Lighting](LED_ARCHITECTURE.md)
-- [API](API_REFERENCE.md) · [Terminal commands](COMMAND_REFERENCE.md) · [Configuration](CONFIGURATION_GUIDE.md)
+- [API implementation and permissions](API_REFERENCE.md) · [Terminal commands](COMMAND_REFERENCE.md) · [Configuration](CONFIGURATION_GUIDE.md)
 - [Board configuration](BOARD_CONFIGURATION.md) · [Pin assignments and power control](GPIO_MAPPING.md)
 - [Testing](TEST_PLAN.md) · [Runtime tests](../tests/runtime/README.md) · [Build and release workflow](../.github/workflows/build.yml)
 

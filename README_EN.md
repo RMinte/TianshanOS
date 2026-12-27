@@ -6,7 +6,7 @@
 
 If the Inference Computer freezes and SSH stops responding, you can still check its power status in your browser as long as the RM-01 management controller has power and is reachable. If you need a hardware reset, use the serial console or the API. Day to day, the same system lets you monitor temperature and power draw, manage cooling, and automate routine tasks.
 
-[Admin User Guide](docs/guides/0.8.1/en-US/admin.md) · [Root Operations Guide](docs/guides/0.8.1/en-US/root.md) · [Documentation](docs/README_EN.md) · [Firmware downloads](https://github.com/RMinte/TianshanOS/releases/latest) · [简体中文](README.md)
+[Admin User Guide](docs/guides/0.8.1/en-US/admin.md) · [Root Operations Guide](docs/guides/0.8.1/en-US/root.md) · [API User Guide](docs/api-guides/README_EN.md) · [Documentation](docs/README_EN.md) · [Firmware downloads](https://github.com/RMinte/TianshanOS/releases/latest) · [简体中文](README.md)
 
 ![TianshanOS dashboard showing controller health, power readings, controls for both computers, and a quick action](docs/guides/0.8.1/images/en-US/02-dashboard-admin.png)
 
