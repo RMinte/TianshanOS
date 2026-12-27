@@ -18799,7 +18799,6 @@ async function loadOtaPage() {
                         </div>
                         <div class="ota-opts">
                             <label><input type="checkbox" id="ota-url-include-www" checked>${t('ota.includeWww')}</label>
-                            <label><input type="checkbox" id="ota-url-skip-verify">${t('ota.skipCertVerify')}</label>
                         </div>
                     </div>
                     <hr class="sep">
@@ -19174,8 +19173,7 @@ async function startWwwOta() {
             Object.assign(upgrade, {
                 firmwareSource: sourceAttempt.firmwareSource,
                 wwwSource,
-                fromSdcard: isFromSdcard,
-                skipVerify: sourceAttempt.skipVerify
+                fromSdcard: isFromSdcard
             });
         }
         upgrade.firmwareWritten = true;
@@ -19196,10 +19194,7 @@ async function startWwwOta() {
             }, 'POST');
         } else {
             // HTTP 方式
-            result = await api.call('ota.www.start', {
-                url: wwwSource,
-                skip_verify: upgrade.skipVerify
-            }, 'POST');
+            result = await api.call('ota.www.start', {url: wwwSource}, 'POST');
         }
         if (otaUpgrade !== upgrade || upgrade.phase !== 'www') return;
         
@@ -19376,21 +19371,18 @@ async function otaFromUrl() {
         return;
     }
     
-    const skipVerify = document.getElementById('ota-url-skip-verify').checked;
     const includeWww = document.getElementById('ota-url-include-www').checked;
     
     const params = {
         url: url,
-        no_reboot: true,  // 不自动重启，由前端控制流程
-        skip_verify: skipVerify
+        no_reboot: true  // 不自动重启，由前端控制流程
     };
     const upgrade = beginOtaUpgrade('device');
     if (!upgrade) return;
     Object.assign(upgrade, {
         firmwareSource: url,
         wwwSource: inferUrlWwwSource(url),
-        fromSdcard: false,
-        skipVerify
+        fromSdcard: false
     });
     
     // 设置 OTA 步骤
@@ -19463,8 +19455,7 @@ async function otaFromFile() {
     Object.assign(upgrade, {
         firmwareSource: paths.firmware,
         wwwSource: paths.www,
-        fromSdcard: true,
-        skipVerify: false
+        fromSdcard: true
     });
     
     // 立即显示进度区域

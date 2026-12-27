@@ -141,7 +141,6 @@ static const char *TAG = "ts_ota_download";
 typedef struct {
     char *url;                      // 下载 URL（PSRAM 分配）
     char *dest_path;                // 目标路径
-    bool skip_cert_verify;          // 跳过证书验证
     ts_ota_progress_cb_t cb;        // 进度回调
     void *user_data;                // 回调用户数据
     size_t total_size;              // 总大小
@@ -155,8 +154,7 @@ static download_ctx_t s_download_ctx = {0};
 
 /* Forward declarations */
 static void download_task(void *arg);
-static esp_err_t download_file_to_sdcard(const char *url, const char *dest_path, 
-                                          bool skip_cert_verify, size_t *out_size);
+static esp_err_t download_file_to_sdcard(const char *url, const char *dest_path, size_t *out_size);
 static esp_err_t read_firmware_file_version(const char *path, char *version, size_t version_len);
 static esp_err_t verify_firmware_file(const char *path, char *version, size_t version_len);
 static esp_err_t create_manifest_file(const char *firmware_version, const char *www_name, bool force, bool armed);
@@ -205,13 +203,12 @@ static esp_err_t calculate_file_sha256(const char *path, char *hash_str, size_t 
  * 旧版显式恢复下载。普通 URL 升级直接使用 HTTPS OTA。
  *
  * @param url 固件下载 URL
- * @param skip_cert_verify 跳过 SSL 证书验证
  * @param progress_cb 进度回调
  * @param user_data 回调用户数据
  * @param auto_flash 下载后自动刷入
  * @return ESP_OK 成功
  */
-esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
+esp_err_t ts_ota_download_firmware(const char *url,
                                     ts_ota_progress_cb_t progress_cb, void *user_data,
                                     bool auto_flash)
 {
@@ -238,7 +235,6 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
     strcpy(s_download_ctx.url, url);
     
     s_download_ctx.dest_path = RECOVERY_FIRMWARE;
-    s_download_ctx.skip_cert_verify = skip_cert_verify;
     s_download_ctx.cb = progress_cb;
     s_download_ctx.user_data = user_data;
     s_download_ctx.is_firmware = true;
@@ -453,8 +449,7 @@ static void download_task(void *arg)
     
     // 下载文件
     size_t file_size = 0;
-    ret = download_file_to_sdcard(s_download_ctx.url, s_download_ctx.dest_path,
-                                   s_download_ctx.skip_cert_verify, &file_size);
+    ret = download_file_to_sdcard(s_download_ctx.url, s_download_ctx.dest_path, &file_size);
     
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Download failed: %s", esp_err_to_name(ret));
@@ -579,8 +574,7 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt)
 /**
  * @brief 下载文件到 SD 卡
  */
-static esp_err_t download_file_to_sdcard(const char *url, const char *dest_path,
-                                          bool skip_cert_verify, size_t *out_size)
+static esp_err_t download_file_to_sdcard(const char *url, const char *dest_path, size_t *out_size)
 {
     // 判断协议
     bool is_http = (strncmp(url, "http://", 7) == 0);
@@ -604,12 +598,7 @@ static esp_err_t download_file_to_sdcard(const char *url, const char *dest_path,
         config.transport_type = HTTP_TRANSPORT_OVER_TCP;
         ESP_LOGW(TAG, "Using plain HTTP (insecure)");
     } else {
-        if (!skip_cert_verify) {
-            config.crt_bundle_attach = esp_crt_bundle_attach;
-        } else {
-            config.skip_cert_common_name_check = true;
-            ESP_LOGW(TAG, "SSL certificate verification disabled");
-        }
+        config.crt_bundle_attach = esp_crt_bundle_attach;
     }
     
     esp_http_client_handle_t client = esp_http_client_init(&config);

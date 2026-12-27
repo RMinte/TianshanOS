@@ -195,7 +195,7 @@ int main(void) {
     check_www(NULL, NULL);
     check_www(boundary_url, NULL);
     unsigned previous_starts = www_task_starts;
-    assert(ts_ota_www_start(boundary_url, false, NULL, NULL) == ESP_ERR_INVALID_ARG);
+    assert(ts_ota_www_start(boundary_url, NULL, NULL) == ESP_ERR_INVALID_ARG);
     assert(www_task_starts == previous_starts && !s_www_ota_running && !s_www_config.url[0]);
 
     /* A 255-byte firmware URL can still be replaced with its shorter companion URL. */

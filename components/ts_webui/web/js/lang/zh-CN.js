@@ -1159,7 +1159,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     // OTA 升级
     ota: {
         includeWww: '同时更新 WebUI',
-        skipCertVerify: '跳过证书校验',
         fromFile: '从文件升级',
         firmwareUpgrade: '固件升级',
         currentVersion: '当前版本',

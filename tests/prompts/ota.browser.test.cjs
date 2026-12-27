@@ -445,7 +445,6 @@ for (const language of ['zh-CN', 'en-US']) {
                 const selected = url ? 'https://ota.fixture.invalid/B/firmware.bin' : '/sdcard/B/TianShanOS.bin';
                 const next = url ? 'https://ota.fixture.invalid/C/firmware.bin' : '/sdcard/C/TianShanOS.bin';
                 await page.locator(selector).fill(selected);
-                await page.locator('#ota-url-skip-verify').setChecked(true);
                 // The UI enters 'app' before the start request reaches the fixture.
                 const appStarted = page.waitForResponse(response =>
                     new URL(response.url()).pathname === `/api/v1/${appEndpoint}`);
@@ -455,7 +454,6 @@ for (const language of ['zh-CN', 'en-US']) {
                 assert.equal(calls.find(call => call.endpoint === appEndpoint).params[field], selected);
                 await page.locator(selector).fill(next);
                 await page.locator('#ota-server-input').fill('https://ota.fixture.invalid/C');
-                await page.locator('#ota-url-skip-verify').setChecked(false);
                 state.wwwStart = 7; state.app = 'pending_reboot';
                 await page.evaluate(() => refreshOtaProgress());
                 await page.locator('[onclick="startWwwOta()"]').click();
@@ -467,7 +465,6 @@ for (const language of ['zh-CN', 'en-US']) {
                 assert.equal(starts.length, 3);
                 for (const call of starts) {
                     assert.equal(call.params[field], url ? 'https://ota.fixture.invalid/B/www.bin' : '/sdcard/B/www.bin');
-                    if (url) assert.equal(call.params.skip_verify, true);
                 }
                 assert.equal(calls.filter(call => call.endpoint === 'system/reboot').length, 0);
                 state.www = 'completed'; state.wwwBusy = false;
@@ -501,7 +498,6 @@ for (const language of ['zh-CN', 'en-US']) {
                 assert.equal(completedStarts.length, 4);
                 const last = completedStarts.at(-1);
                 assert.equal(last.params[field], url ? 'https://ota.fixture.invalid/C/www.bin' : '/sdcard/C/www.bin');
-                if (url) assert.equal(last.params.skip_verify, false);
             });
         });
     }

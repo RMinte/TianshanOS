@@ -100,7 +100,6 @@ typedef struct {
     ts_ota_source_t source;         ///< Update source type
     const char *url;                ///< HTTPS URL or file path
     const char *cert_pem;           ///< Server certificate (NULL for default)
-    bool skip_cert_verify;          ///< Skip certificate verification (debug only)
     bool auto_reboot;               ///< Automatically reboot after update
     bool allow_downgrade;           ///< Allow downgrade to older version
     ts_ota_progress_cb_t progress_cb; ///< Progress callback (optional)
@@ -446,12 +445,11 @@ esp_err_t ts_ota_www_init(void);
  * This is typically the second step after app OTA completes.
  *
  * @param url URL to download www.bin from (up to TS_OTA_WWW_URL_MAX_LEN bytes)
- * @param skip_cert_verify Skip SSL certificate verification
  * @param progress_cb Progress callback (optional)
  * @param user_data User data for callback
  * @return ESP_OK if started successfully
  */
-esp_err_t ts_ota_www_start(const char *url, bool skip_cert_verify,
+esp_err_t ts_ota_www_start(const char *url,
                             ts_ota_progress_cb_t progress_cb, void *user_data);
 
 /**
@@ -578,13 +576,12 @@ esp_err_t ts_ota_write_recovery_manifest_from_files(bool include_www, bool force
  * Files are saved to /sdcard/recovery/ then flashed using sd card OTA.
  *
  * @param url Firmware download URL (http:// or https://)
- * @param skip_cert_verify Skip SSL certificate verification
  * @param progress_cb Progress callback (optional)
  * @param user_data User data for callback
  * @param auto_flash Automatically flash after download
  * @return ESP_OK if download started successfully
  */
-esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
+esp_err_t ts_ota_download_firmware(const char *url,
                                     ts_ota_progress_cb_t progress_cb, void *user_data,
                                     bool auto_flash);
 

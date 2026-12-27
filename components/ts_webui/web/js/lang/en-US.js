@@ -1158,7 +1158,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
     // OTA Update
     ota: {
         includeWww: 'Also update WebUI',
-        skipCertVerify: 'Skip certificate verification',
         fromFile: 'Update from file',
         firmwareUpgrade: 'Firmware update',
         currentVersion: 'Current version',

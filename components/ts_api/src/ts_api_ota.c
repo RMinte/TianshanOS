@@ -427,7 +427,7 @@ static esp_err_t api_ota_partitions_for_session(const cJSON *params, uint32_t se
 /**
  * @brief Start OTA from URL
  * API: ota.start_url
- * Params: url (required), auto_reboot, allow_downgrade, skip_verify
+ * Params: url (required), auto_reboot, allow_downgrade
  */
 static esp_err_t api_ota_start_url(const cJSON *params, ts_api_result_t *result)
 {
@@ -453,7 +453,6 @@ static esp_err_t api_ota_start_url(const cJSON *params, ts_api_result_t *result)
         .url = url_item->valuestring,
         .auto_reboot = true,
         .allow_downgrade = false,
-        .skip_cert_verify = false,
     };
 
     // Optional parameters
@@ -471,11 +470,6 @@ static esp_err_t api_ota_start_url(const cJSON *params, ts_api_result_t *result)
     cJSON *allow_downgrade = cJSON_GetObjectItem(params, "allow_downgrade");
     if (allow_downgrade && cJSON_IsBool(allow_downgrade)) {
         config.allow_downgrade = cJSON_IsTrue(allow_downgrade);
-    }
-
-    cJSON *skip_verify = cJSON_GetObjectItem(params, "skip_verify");
-    if (skip_verify && cJSON_IsBool(skip_verify)) {
-        config.skip_cert_verify = cJSON_IsTrue(skip_verify);
     }
 
     esp_err_t ret = ts_ota_start(&config);
@@ -497,7 +491,7 @@ static esp_err_t api_ota_start_url(const cJSON *params, ts_api_result_t *result)
 /**
  * @brief Start OTA from SD card file
  * API: ota.start_file
- * Params: file (required), auto_reboot, no_reboot, allow_downgrade, skip_verify
+ * Params: file (required), auto_reboot, no_reboot, allow_downgrade
  */
 static esp_err_t api_ota_start_file(const cJSON *params, ts_api_result_t *result)
 {
@@ -521,7 +515,6 @@ static esp_err_t api_ota_start_file(const cJSON *params, ts_api_result_t *result
         .url = path_item->valuestring,  // url 字段用于存储文件路径
         .auto_reboot = true,
         .allow_downgrade = false,
-        .skip_cert_verify = false,
     };
 
     // Optional parameters
@@ -541,11 +534,6 @@ static esp_err_t api_ota_start_file(const cJSON *params, ts_api_result_t *result
         config.allow_downgrade = cJSON_IsTrue(allow_downgrade);
     }
     
-    cJSON *skip_verify = cJSON_GetObjectItem(params, "skip_verify");
-    if (skip_verify && cJSON_IsBool(skip_verify)) {
-        config.skip_cert_verify = cJSON_IsTrue(skip_verify);
-    }
-
     esp_err_t ret = ts_ota_start(&config);
     if (ret == ESP_ERR_NOT_FOUND) {
         ts_api_result_error(result, TS_API_ERR_NOT_FOUND, "文件不存在");
@@ -724,7 +712,7 @@ static esp_err_t api_ota_upload_abort(const cJSON *params, ts_api_result_t *resu
 /**
  * @brief Start WWW partition OTA from URL
  * API: ota.www.start
- * Params: url (optional if the OTA server is configured), skip_verify (optional)
+ * Params: url (optional if the OTA server is configured)
  */
 static esp_err_t api_ota_www_start(const cJSON *params, ts_api_result_t *result)
 {
@@ -779,16 +767,9 @@ static esp_err_t api_ota_www_start(const cJSON *params, ts_api_result_t *result)
     memmove(url, prefix, prefix_len);
     memcpy(url + prefix_len, suffix, suffix_len + 1);
 
-    // Get skip_verify option
-    bool skip_verify = false;
-    cJSON *skip_item = cJSON_GetObjectItem(params, "skip_verify");
-    if (skip_item && cJSON_IsBool(skip_item)) {
-        skip_verify = cJSON_IsTrue(skip_item);
-    }
-
     ESP_LOGI(TAG, "Starting WWW OTA from: %s", url);
 
-    esp_err_t ret = ts_ota_www_start(url, skip_verify, NULL, NULL);
+    esp_err_t ret = ts_ota_www_start(url, NULL, NULL);
     if (ret == ESP_ERR_INVALID_STATE) {
         ts_api_result_error(result, TS_API_ERR_BUSY, "WWW OTA 已在运行");
         return ret;

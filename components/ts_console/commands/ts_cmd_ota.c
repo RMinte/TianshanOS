@@ -45,7 +45,6 @@ static struct {
     struct arg_lit *abort_ota;
     struct arg_lit *no_reboot;
     struct arg_lit *allow_downgrade;
-    struct arg_lit *skip_verify;
     struct arg_lit *save;
     struct arg_lit *json;
     struct arg_lit *help;
@@ -345,7 +344,6 @@ static int cmd_ota_handler(int argc, char **argv)
         cJSON_AddStringToObject(params, "url", url);
         cJSON_AddBoolToObject(params, "auto_reboot", s_ota_args.no_reboot->count == 0);
         cJSON_AddBoolToObject(params, "allow_downgrade", s_ota_args.allow_downgrade->count > 0);
-        cJSON_AddBoolToObject(params, "skip_verify", s_ota_args.skip_verify->count > 0);
 
         printf("正在从 URL 启动 OTA...\n");
         printf("URL: %s\n", url);
@@ -469,7 +467,6 @@ void ts_cmd_ota_print_help(ts_language_t lang)
     ts_help_line(lang, "--abort", "Stop the update", "中止升级");
     ts_help_line(lang, "--no-reboot", "Skip automatic restart after installation", "升级后不自动重启");
     ts_help_line(lang, "--allow-downgrade", "Allow an older version", "允许降级");
-    ts_help_line(lang, "--skip-verify", "Skip certificate verification (debug only)", "跳过证书校验（仅限调试）");
     ts_help_line(lang, "-j, --json", "Print JSON", "输出 JSON");
     ts_help_line(lang, "-h, --help", "Show this help", "显示帮助");
     ts_help_examples(lang,
@@ -491,7 +488,6 @@ esp_err_t ts_cmd_ota_register(void)
     s_ota_args.abort_ota = arg_lit0(NULL, "abort", "中止升级");
     s_ota_args.no_reboot = arg_lit0(NULL, "no-reboot", "升级后不自动重启");
     s_ota_args.allow_downgrade = arg_lit0(NULL, "allow-downgrade", "允许降级");
-    s_ota_args.skip_verify = arg_lit0(NULL, "skip-verify", "跳过证书验证");
     s_ota_args.save = arg_lit0(NULL, "save", "持久化配置到 NVS");
     s_ota_args.json = arg_lit0("j", "json", "JSON 格式输出");
     s_ota_args.help = arg_lit0("h", "help", "显示帮助");

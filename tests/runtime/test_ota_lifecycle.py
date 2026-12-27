@@ -63,7 +63,7 @@ static void esp_restart(void) {++restarts;}
 bool ts_ota_https_is_running(void) {return https_running;}
 void ts_ota_abort_https(void) {++https_aborts;}
 esp_err_t ts_ota_start_https(const ts_ota_config_t *config) {(void)config;assert(false);return ESP_FAIL;}
-esp_err_t ts_ota_download_firmware(const char *url,bool skip,ts_ota_progress_cb_t cb,void *ctx,bool reboot) {(void)url;(void)skip;(void)cb;(void)ctx;(void)reboot;assert(false);return ESP_FAIL;}
+esp_err_t ts_ota_download_firmware(const char *url,ts_ota_progress_cb_t cb,void *ctx,bool reboot) {(void)url;(void)cb;(void)ctx;(void)reboot;assert(false);return ESP_FAIL;}
 static void event_pause(int event) {if(event==TS_EVENT_OTA_COMPLETED)maybe_pause(PAUSE_COMPLETED);}
 struct sd_job {void (*fn)(void *);void *arg;};
 static void sd_proxy(void *p) {struct sd_job job=*(struct sd_job*)p;free(p);maybe_pause(PAUSE_QUEUED);job.fn(job.arg);}
