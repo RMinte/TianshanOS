@@ -20,8 +20,10 @@ RM-01 · 0.8.1　[English](README_EN.md) · [项目首页](../README.md)
 
 ## 开发与维护
 
+[API 用户指南](api-guides/README.md) · [快速接入](api-guides/0.8.1/zh-CN/quickstart.md) · [接口索引](api-guides/0.8.1/zh-CN/reference/README.md)
+
 - [架构与服务](ARCHITECTURE_DESIGN.md) · [自动化](AUTOMATION_ENGINE.md) · [灯光与点阵屏](LED_ARCHITECTURE.md)
-- [接口参考](API_REFERENCE.md) · [终端命令](COMMAND_REFERENCE.md) · [运行时配置](CONFIGURATION_GUIDE.md)
+- [从代码核对接口与权限](API_REFERENCE.md) · [终端命令](COMMAND_REFERENCE.md) · [运行时配置](CONFIGURATION_GUIDE.md)
 - [板级配置](BOARD_CONFIGURATION.md) · [引脚与电源控制](GPIO_MAPPING.md)
 - [测试入口](TEST_PLAN.md) · [运行时测试](../tests/runtime/README.md) · [构建与发布流程](../.github/workflows/build.yml)
 

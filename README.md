@@ -4,7 +4,7 @@
 
 推理计算机无响应，SSH 也连不上？只要 RM-01 的管理控制器仍有供电、管理网络仍可达，你就能打开浏览器查看电源状态，必要时从控制台或 API 执行硬件复位。平时，同一套系统也让你查看温度和功耗、管理风扇，并按自己的规则自动执行操作。
 
-[Admin 日常使用指南](docs/guides/0.8.1/zh-CN/admin.md) · [Root 运维指南](docs/guides/0.8.1/zh-CN/root.md) · [文档中心](docs/README.md) · [下载固件](https://github.com/RMinte/TianshanOS/releases/latest) · [English](README_EN.md)
+[Admin 日常使用指南](docs/guides/0.8.1/zh-CN/admin.md) · [Root 运维指南](docs/guides/0.8.1/zh-CN/root.md) · [API 用户指南](docs/api-guides/README.md) · [文档中心](docs/README.md) · [下载固件](https://github.com/RMinte/TianshanOS/releases/latest) · [English](README_EN.md)
 
 ![RM-01 的 TianshanOS 首页，显示控制器状态、供电数据、两台计算机的电源入口和快捷操作](docs/guides/0.8.1/images/zh-CN/02-dashboard-admin.png)
 

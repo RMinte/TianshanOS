@@ -2,6 +2,8 @@
 
 RM-01 · 天山 OS 0.8.1　[文档中心](README.md)
 
+接入设备请阅读 [API 用户指南](api-guides/README.md) 或 [English API User Guide](api-guides/README_EN.md)。按名称查找请求示例和最低权限，请打开[接口索引](api-guides/0.8.1/zh-CN/reference/README.md)。
+
 `admin` 能补齐 SD 卡上的目录。要格式化整张卡，必须使用 `root`，并先解除运维锁定。
 
 | 任务 | 接口 | 注意事项 |
