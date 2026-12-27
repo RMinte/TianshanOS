@@ -7648,12 +7648,11 @@ function bindQuickOrder(grid, pageCurrent) {
             pending = null;
             try {
                 const {data} = requireApiSuccess(await api.call('ui.quick_order.set', {order}, 'POST'), 'ui.quick_order.set');
-                if (owner !== socket) continue;
                 confirmed = order;
-                revision = data.revision;
+                // Only the revision belongs to a socket. The HTTP result still applies after reconnect.
+                if (owner === socket) revision = data.revision;
                 verify = false;
             } catch (error) {
-                if (owner !== socket) continue;
                 // An earlier write may have reached the device even if the
                 // last edit was rejected. Resolve that once, after the queue.
                 verify ||= describeFailure({op: 'quick.saveorder', error, write: true}).uncertain;

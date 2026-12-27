@@ -276,8 +276,9 @@ static esp_err_t api_quick_order_get(const cJSON *params, ts_api_result_t *resul
         order = cJSON_CreateArray();
     } else if (ret != ESP_OK || !valid_quick_order(order)) {
         cJSON_Delete(order);
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "quick_order_load_failed");
-        return ESP_FAIL;
+        ts_api_result_error(result, ret == ESP_ERR_NO_MEM ? TS_API_ERR_NO_MEM : TS_API_ERR_INTERNAL,
+                            "quick_order_load_failed");
+        return ret == ESP_OK ? ESP_ERR_INVALID_RESPONSE : ret;
     }
     cJSON *data = cJSON_CreateObject();
     if (!data || !cJSON_AddNumberToObject(data, "revision", revision) ||
@@ -310,7 +311,8 @@ static esp_err_t api_quick_order_set(const cJSON *params, ts_api_result_t *resul
     esp_err_t ret = save_ui_json(UI_ORDER_NVS_KEY, UI_ORDER_MAX_SIZE, order);
     if (ret != ESP_OK) {
         cJSON_Delete(data);
-        ts_api_result_error(result, TS_API_ERR_INTERNAL, "quick_order_save_failed");
+        ts_api_result_error(result, ret == ESP_ERR_NO_MEM ? TS_API_ERR_NO_MEM : TS_API_ERR_INTERNAL,
+                            "quick_order_save_failed");
         return ret;
     }
     uint32_t committed = atomic_fetch_add_explicit(&s_order_revision, 1, memory_order_release) + 1;

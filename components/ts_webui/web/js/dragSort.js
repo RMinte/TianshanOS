@@ -35,11 +35,15 @@
         }
         Object.assign(copy.style, {
             position: 'fixed', pointerEvents: 'none', zIndex: 9999,
-            width: rect.width + 'px', height: rect.height + 'px',
-            left: rect.left + 'px', top: rect.top + 'px'
+            width: rect.width + 'px', height: rect.height + 'px'
         });
         document.body.appendChild(copy);
         return copy;
+    }
+
+    function positionGhost(d) {
+        d.ghost.style.left = d.rect.left + d.dx + 'px';
+        d.ghost.style.top = d.rect.top + d.dy + 'px';
     }
 
     function preview(drag, to) {
@@ -82,7 +86,7 @@
             const rect = item.getBoundingClientRect();
             drag = {
                 item, items, from, to: from, id: e.pointerId, x: e.clientX, y: e.clientY,
-                dx: e.clientX - rect.left, dy: e.clientY - rect.top, rect,
+                rect, dx: 0, dy: 0,
                 animations: [], events: new AbortController(), timer: setTimeout(lift, holdMs)
             };
             item.classList.add('drag-pending');
@@ -101,23 +105,25 @@
             } catch {
                 return finish(false);
             }
-            d.rects = d.items.map(el => el === d.item ? d.rect : el.getBoundingClientRect());
-            d.item.classList.remove('drag-pending');
+            // Snapshot every slot in the same viewport, without the pressed scale.
+            d.item.classList.replace('drag-pending', 'drag-active-source');
+            d.rects = d.items.map(el => el.getBoundingClientRect());
             d.ghost = floatingCopy(d.item, d.rect);
-            d.item.classList.add('drag-active-source');
+            positionGhost(d);
             if (liveSort && navigator.vibrate) navigator.vibrate(8);
         }
 
         function move(e) {
             if (e.pointerId !== drag.id) return;
             const d = drag;
+            d.dx = e.clientX - d.x;
+            d.dy = e.clientY - d.y;
             if (!d.ghost) {
-                if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > moveThreshold) finish(false);
+                if (Math.hypot(d.dx, d.dy) > moveThreshold) finish(false);
                 return;
             }
             e.preventDefault();
-            d.ghost.style.left = e.clientX - d.dx + 'px';
-            d.ghost.style.top = e.clientY - d.dy + 'px';
+            positionGhost(d);
             const to = dropIndex(d.rects, d.from, e.clientX, e.clientY);
             if (to === d.to) return;
             d.to = to;
