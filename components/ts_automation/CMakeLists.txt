@@ -23,7 +23,7 @@ idf_component_register(
     REQUIRES
         ts_core
         ts_storage
-        json
+        espressif__cjson
     PRIV_REQUIRES
         ts_http_fetch
         ts_api

@@ -1,10 +1,10 @@
 """Actual API -> queue admission -> executor entry -> SSH -> durable run registry.
 Only transport, driver storage and RTOS scheduling are simulated.
 """
-from host_paths import build_dir
+from host_paths import CJSON, build_dir
 from pathlib import Path
 import os,re,subprocess
-root=Path.cwd();sdk=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'))/'components/json/cJSON'
+root=Path.cwd()
 source=Path('components/ts_automation/src/ts_action_manager.c').read_text()
 def fn(name,src=source):
  m=re.search(r'^(?:static )?(?:esp_err_t|void|bool|int|uint32_t|uint64_t|ts_ssh_origin_t|cJSON \*)\s*'+name+r'\([^;]+?\)\s*\{',src,re.M);assert m,name
@@ -402,6 +402,6 @@ int main(void)
 '''
 build=Path(os.environ['SERVICE_TEST_BUILD']) if os.environ.get('SERVICE_TEST_BUILD') else build_dir('service-runs');build.mkdir(exist_ok=True);(build/'service_control.c').write_text(code)
 args=['cc','-std=c11','-D_DEFAULT_SOURCE','-g','-fsanitize=address,undefined','-Wno-deprecated-declarations']
-for path in ['tests/runtime/state_stubs','tests/runtime/ssh_stubs','tests/runtime/stubs','tests/runtime/storage_stubs','tests/certificate/stubs','components/ts_security/include','components/ts_security/src','components/ts_automation/include','components/ts_automation/src','components/ts_api/include',str(sdk)]:args+=['-I'+path]
-args += [str(build/'service_control.c'),'components/ts_security/src/ts_ssh_service.c','components/ts_security/src/ts_ssh_run_store.c','components/ts_security/src/ts_ssh_log_watch.c','components/ts_security/src/ts_ssh_probe.c','components/ts_security/src/ts_ssh_pattern.c',str(sdk/'cJSON.c'),'-lpthread','-lm','-o',str(build/'service_control')]
+for path in ['tests/runtime/state_stubs','tests/runtime/ssh_stubs','tests/runtime/stubs','tests/runtime/storage_stubs','tests/certificate/stubs','components/ts_security/include','components/ts_security/src','components/ts_automation/include','components/ts_automation/src','components/ts_api/include',str(CJSON)]:args+=['-I'+path]
+args += [str(build/'service_control.c'),'components/ts_security/src/ts_ssh_service.c','components/ts_security/src/ts_ssh_run_store.c','components/ts_security/src/ts_ssh_log_watch.c','components/ts_security/src/ts_ssh_probe.c','components/ts_security/src/ts_ssh_pattern.c',str(CJSON/'cJSON.c'),'-lpthread','-lm','-o',str(build/'service_control')]
 subprocess.run(args,check=True);subprocess.run([str(build/'service_control')],check=True)

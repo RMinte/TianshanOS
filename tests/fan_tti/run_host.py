@@ -2,7 +2,6 @@
 """Host ASan+UBSan acceptance suite for TianshanOS v3.2 (F1-F11)."""
 from pathlib import Path
 import argparse
-import os
 import re
 import subprocess
 import tempfile
@@ -100,15 +99,7 @@ def main():
         watch_public = '\n\n'.join(function(var_src, n) for n in ['ts_variable_watch_set', 'ts_variable_watch_read'])
         (out / 'var_watch_core.inc').write_text(var_src[w_start:w_end] + '\n\n' + watch_public)
 
-        cjson = args.cjson_dir
-        if not cjson:
-            cjson = ROOT / 'managed_components/espressif__cjson'
-            if not (cjson / 'cJSON.c').exists():
-                idf_path = os.environ.get('IDF_PATH')
-                if idf_path:
-                    cjson = Path(idf_path) / 'components/json/cJSON'
-                else:
-                    cjson = Path('/Users/massif/esp/v5.5.2/esp-idf/components/json/cJSON')
+        cjson = args.cjson_dir or ROOT / 'managed_components/espressif__cjson/cJSON'
 
         exe = out / 'test_tti_v32'
         cmd = [

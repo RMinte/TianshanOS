@@ -229,18 +229,13 @@ esp_err_t ts_ssh_service_import_legacy(const ts_ssh_command_config_t *command,co
     xSemaphoreGive(mutex);return ret;
 }
 
-/* A locator identifies one launch. Legacy PID-only files are adopted by an
- * explicit verification before their first stop; new launches always use groups. */
-static esp_err_t probe(ts_ssh_session_t session,const ts_ssh_run_record_t *record,bool stop,bool *running,char instance[96])
+static int instance_script(const ts_ssh_run_record_t *record, char *command, size_t cap)
 {
-    if(stop&&record->kind==TS_SSH_RUN_LEGACY_PID&&!record->instance[0])return ESP_ERR_INVALID_STATE;
-    char *command=heap_caps_malloc(3072,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
-    if(!command)return ESP_ERR_NO_MEM;
     const char *path=record->kind==TS_SSH_RUN_LEGACY_PID?"f=/tmp/ts_nohup_%s.pid; d=; ":
         record->kind==TS_SSH_RUN_LEGACY_GROUP?
         "d=/tmp/ts_nohup_%s.lock; f=$d/pid; if [ ! -d \"$d\" ]; then f=${d%%.lock}.pid; fi; ":
         "d=/tmp/ts_nohup_%s.lock; f=$d/pid; if [ -d \"$d\" ] && [ ! -f \"$f\" ]; then exit 2; fi; ";
-    int n=snprintf(command,3072,path,record->locator);
+    int n=snprintf(command,cap,path,record->locator);
     const char *body=
         "if [ ! -f \"$f\" ]; then echo STOPPED; exit 0; fi; "
         "read p stamp < \"$f\" || exit 2; case $p in ''|*[!0-9]*) exit 2;; esac; [ \"$p\" -gt 1 ] || exit 2; "
@@ -249,8 +244,20 @@ static esp_err_t probe(ts_ssh_session_t session,const ts_ssh_run_record_t *recor
         "info=$(sed 's/^.*) //' /proc/$p/stat) || exit 2; set -- $info; pg=$3; shift 19; actual=$1; "
         "[ -z \"$stamp\" ] || [ \"$stamp\" = \"$actual\" ] || exit 2; "
         "boot=$(cat /proc/sys/kernel/random/boot_id) || exit 2; identity=$boot:$p:$actual; ";
-    if(n<0||(size_t)n>=3072||strlen(body)>=3072-(size_t)n){free(command);return ESP_ERR_INVALID_SIZE;}
+    if(n<0||(size_t)n>=cap||strlen(body)>=cap-(size_t)n)return -1;
     strcpy(command+n,body);n+=strlen(body);
+    return n;
+}
+
+/* A locator identifies one launch. Legacy PID-only files are adopted by an
+ * explicit verification before their first stop; new launches always use groups. */
+static esp_err_t probe(ts_ssh_session_t session,const ts_ssh_run_record_t *record,bool stop,bool *running,char instance[96])
+{
+    if(stop&&record->kind==TS_SSH_RUN_LEGACY_PID&&!record->instance[0])return ESP_ERR_INVALID_STATE;
+    char *command=heap_caps_malloc(3072,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    if(!command)return ESP_ERR_NO_MEM;
+    int n=instance_script(record,command,3072);
+    if(n<0){free(command);return ESP_ERR_INVALID_SIZE;}
     if(stop){
         if(record->instance[0])n+=snprintf(command+n,3072-n,"[ \"$identity\" = '%s' ] || exit 2; ",record->instance);
         if(record->kind!=TS_SSH_RUN_LEGACY_PID)n+=snprintf(command+n,3072-n,"[ -n \"$stamp\" ] && [ \"$pg\" = \"$p\" ] || exit 2; ");
@@ -598,6 +605,44 @@ esp_err_t ts_ssh_service_verify_instance(const char *id,uint32_t generation,ts_s
     bool running=false;char actual[96]={0};esp_err_t ret=probe(session,&record,false,&running,actual);
     return ret==ESP_OK&&(!running||strcmp(actual,record.instance))?ESP_ERR_INVALID_STATE:ret;
 }
+
+/* Generation fixes the locator and process identity. Only release the log
+ * token once both checks have matched, even if the channel closes early. */
+bool ts_ssh_service_watch_command(const char *id, uint32_t generation, const char *ready,
+                                  const char *fail, char *out, size_t cap)
+{
+    if (!id || !out || !initialized) return false;
+    ts_ssh_run_record_t record;
+    xSemaphoreTake(mutex, portMAX_DELAY);
+    service_t *s = find(id);
+    bool valid = s && s->status.generation == generation && s->record.instance[0] &&
+                 strcmp(s->status.state, "stopped") && strcmp(s->status.state, "stopping");
+    if (valid) record = s->record;
+    xSemaphoreGive(mutex);
+    if (!valid) return false;
+    const char start[] = "check() { actual_id=$( ";
+    if (cap <= sizeof(start)) return false;
+    strcpy(out, start);
+    size_t used = sizeof(start) - 1;
+    int n = instance_script(&record, out + used, cap - used);
+    if (n < 0) return false;
+    used += n;
+    n = snprintf(out + used, cap - used,
+        "printf '%%s' \"$identity\" ) || exit 2; "
+        "[ \"$actual_id\" = '%s' ] || exit 44; }; check; token=$( ", record.instance);
+    if (n < 0 || (size_t)n >= cap - used) return false;
+    used += n;
+    char path[64];
+    snprintf(path, sizeof(path), "/tmp/ts_nohup_%s.log", record.locator);
+    if (!ts_ssh_log_probe_command(path, ready, fail, out + used, cap - used))
+        return false;
+    used += strlen(out + used);
+    const char finish[] = " ); result=$?; check; [ \"$result\" = 0 ] || exit 2; printf '%s\\n' \"$token\"";
+    if (sizeof(finish) > cap - used) return false;
+    memcpy(out + used, finish, sizeof(finish));
+    return true;
+}
+
 bool ts_ssh_service_observation_begin(const char *id,uint32_t generation,uint64_t *revision)
 {
     xSemaphoreTake(mutex,portMAX_DELAY);service_t *s=find(id);

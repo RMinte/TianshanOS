@@ -29,12 +29,15 @@ class PolicyTests(unittest.TestCase):
         for fixture in (ROOT/'tests/runtime').glob('*.py'):
             referenced.update(re.findall(r'components/([A-Za-z0-9_-]+)/',fixture.read_text()))
         sdk={name for name in referenced if not name.startswith(('ts_','ch405','espressif__'))}
+        self.assertNotIn('$IDF_PATH/components/json', runtime)
+        self.assertNotIn('json', sdk)
         self.assertTrue(sdk <= {path.split('/')[1] for path in sparse},'Missing SDK runtime sources: '+str(sorted(sdk-{path.split('/')[1] for path in sparse})))
         self.assertIn('name: runtime-dependencies-${{ github.sha }}',runtime)
-        self.assertIn('path: managed_components/espressif__esp_websocket_client',runtime)
+        self.assertIn('path: managed_components\n',runtime)
         build=workflow.split('\n  build:\n',1)[1].split('\n  web-artifacts:\n',1)[0]
         self.assertIn('name: runtime-dependencies-${{ github.sha }}',build)
-        self.assertIn('path: managed_components/espressif__esp_websocket_client/',build)
+        self.assertIn('managed_components/espressif__esp_websocket_client/',build)
+        self.assertIn('managed_components/espressif__cjson/cJSON/',build)
         self.assertIn('include-hidden-files: true',build)
         self.assertIn('if-no-files-found: error',build)
 

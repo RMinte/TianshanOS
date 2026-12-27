@@ -13,6 +13,7 @@
 #include "lwip/inet.h"
 #include "mbedtls/x509_crt.h"
 #include "mbedtls/pk.h"
+#include "psa/crypto.h"
 #include "mbedtls/platform_util.h"
 #include "nvs.h"
 #include <stdatomic.h>
@@ -69,13 +70,6 @@ static void dispose(material_t *p)
     if (p) mbedtls_platform_zeroize(p, sizeof(*p));
     free(p);
 }
-static int rng(void *ctx, unsigned char *out, size_t n)
-{
-    (void)ctx;
-    esp_fill_random(out, n);
-    return 0;
-}
-
 static bool generate(material_t *p, const char *host)
 {
     mbedtls_pk_context key;
@@ -97,9 +91,16 @@ static bool generate(material_t *p, const char *host)
         .tag = MBEDTLS_ASN1_OID, .len = MBEDTLS_OID_SIZE(MBEDTLS_OID_SERVER_AUTH),
         .p = (unsigned char *)MBEDTLS_OID_SERVER_AUTH
     }};
-    if (mbedtls_pk_setup(&key,mbedtls_pk_info_from_type(MBEDTLS_PK_ECKEY)) ||
-        mbedtls_ecp_gen_key(MBEDTLS_ECP_DP_SECP256R1,mbedtls_pk_ec(key),rng,NULL) ||
-        mbedtls_pk_write_key_pem(&key,p->key,sizeof(p->key))) goto done;
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&attr, 256);
+    psa_set_key_algorithm(&attr, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_EXPORT | PSA_KEY_USAGE_SIGN_HASH);
+    psa_key_id_t id;
+    if (psa_generate_key(&attr, &id) != PSA_SUCCESS) goto done;
+    int ret = mbedtls_pk_copy_from_psa(id, &key);
+    psa_destroy_key(id);
+    if (ret || mbedtls_pk_write_key_pem(&key,p->key,sizeof(p->key))) goto done;
     mbedtls_x509write_crt_set_md_alg(&crt,MBEDTLS_MD_SHA256);
     mbedtls_x509write_crt_set_subject_key(&crt,&key);
     mbedtls_x509write_crt_set_issuer_key(&crt,&key);
@@ -118,7 +119,7 @@ static bool generate(material_t *p, const char *host)
         mbedtls_x509write_crt_set_basic_constraints(&crt,0,0) ||
         mbedtls_x509write_crt_set_key_usage(&crt,MBEDTLS_X509_KU_DIGITAL_SIGNATURE) ||
         mbedtls_x509write_crt_set_subject_alternative_name(&crt,&san) ||
-        mbedtls_x509write_crt_pem(&crt,p->cert,sizeof(p->cert),rng,NULL)) goto done;
+        mbedtls_x509write_crt_pem(&crt,p->cert,sizeof(p->cert))) goto done;
     ok = true;
 done:
     mbedtls_x509write_crt_free(&crt);
@@ -128,16 +129,11 @@ done:
 
 /* Validate the first certificate (the server leaf). Missing KU/EKU means
  * unrestricted. New uploads must work with TLS 1.2 ECDHE signatures. */
-static bool server_usage(const mbedtls_x509_crt *crt, bool installed)
+static bool server_usage(const mbedtls_x509_crt *crt)
 {
     if (mbedtls_x509_crt_get_ca_istrue(crt) || mbedtls_x509_crt_check_extended_key_usage(
             crt, MBEDTLS_OID_SERVER_AUTH, MBEDTLS_OID_SIZE(MBEDTLS_OID_SERVER_AUTH))) return false;
-    if (!mbedtls_x509_crt_check_key_usage(crt, MBEDTLS_X509_KU_DIGITAL_SIGNATURE)) return true;
-#if defined(CONFIG_MBEDTLS_KEY_EXCHANGE_RSA) && defined(CONFIG_MBEDTLS_SSL_PROTO_TLS1_2)
-    if (installed && mbedtls_pk_can_do(&crt->pk, MBEDTLS_PK_RSA))
-        return !mbedtls_x509_crt_check_key_usage(crt, MBEDTLS_X509_KU_KEY_ENCIPHERMENT);
-#endif
-    return false;
+    return !mbedtls_x509_crt_check_key_usage(crt, MBEDTLS_X509_KU_DIGITAL_SIGNATURE);
 }
 
 static bool validate_pair(material_t *p, char *date, bool installed, const char **reason, mbedtls_x509_time *until)
@@ -148,17 +144,18 @@ static bool validate_pair(material_t *p, char *date, bool installed, const char 
     mbedtls_x509_crt_init(&crt);
     mbedtls_pk_init(&key);
     bool ok = !mbedtls_x509_crt_parse(&crt,p->cert,strlen((char *)p->cert)+1) &&
-        !mbedtls_pk_parse_key(&key,p->key,strlen((char *)p->key)+1,NULL,0,rng,NULL) &&
-        !mbedtls_pk_check_pair(&crt.pk,&key,rng,NULL);
+        !mbedtls_pk_parse_key(&key,p->key,strlen((char *)p->key)+1,NULL,0) &&
+        !mbedtls_pk_check_pair(&crt.pk,&key);
     if (ok) {
         // The SDK enables several distinct 256-bit curves. WebUI uses P-256.
-        if (mbedtls_pk_can_do(&key,MBEDTLS_PK_ECDSA))
-            ok = mbedtls_ecp_keypair_get_group_id(mbedtls_pk_ec(key)) == MBEDTLS_ECP_DP_SECP256R1;
+        psa_key_type_t type = mbedtls_pk_get_key_type(&key);
+        if (type == PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1))
+            ok = mbedtls_pk_get_bitlen(&key) == 256;
         else
-            ok = p->custom && mbedtls_pk_can_do(&key,MBEDTLS_PK_RSA) && mbedtls_pk_get_bitlen(&key)>=2048;
+            ok = p->custom && type == PSA_KEY_TYPE_RSA_KEY_PAIR && mbedtls_pk_get_bitlen(&key) >= 2048;
         if (!ok && reason) *reason = "certificate_key_type";
     }
-    if (ok && !server_usage(&crt, installed)) {
+    if (ok && !server_usage(&crt)) {
         if (reason) *reason = "certificate_usage";
         ok = false;
     }

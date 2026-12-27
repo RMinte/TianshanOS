@@ -228,20 +228,35 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.locator('#source-rest-path').fill('port');
             await page.locator('#source-interval').fill('60000');
             await page.locator('#source-enabled').uncheck();
+            const auth = page.locator('#source-rest-auth'), limit = 'Bearer ' + 'a'.repeat(37) + '界';
+            for (const [value, message] of [[limit + 'x', /47/], ['a\tb', /制表符|tabs/]]) {
+                await auth.fill(value);
+                await page.evaluate(async () => {await testRestConnection();await submitAddSource();});
+                assert(!seen.some(c => c.endpoint === 'automation/proxy/fetch' || c.endpoint === 'automation/sources/add'));
+                assert.match(await page.locator('#add-source-modal .form-error').innerText(), message);
+            }
+            await auth.fill(' ' + limit + ' ');
             await page.locator('#btn-test-rest').click();
             await page.locator('#rest-test-result .state.ok').waitFor();
-            assert.equal(seen.find(call => call.endpoint === 'automation/proxy/fetch').params.url, first);
+            const tested = seen.find(call => call.endpoint === 'automation/proxy/fetch').params;
+            assert.equal(tested.url, first); assert.equal(tested.headers.Authorization, limit);
             await page.locator('[onclick="submitAddSource()"]').click();
             await page.waitForFunction(() => !document.getElementById('add-source-modal'));
             const created = seen.find(call => call.endpoint === 'automation/sources/add');
+            assert.equal(created.params.auth_header, limit);
             assert.equal(created.params.url, first); assert.equal(created.params.poll_interval_ms, 60000); assert.equal(created.params.enabled, false);
             await page.locator('#sources-list [onclick*="editSource"]').click();
             assert.equal(await page.locator('#source-edit-rest_url').inputValue(), first);
             await page.locator('#source-edit-rest_url').fill(next);
+            await page.fill('#source-edit-rest_auth', 'a'.repeat(48));
+            await page.evaluate(() => saveSourceEdit());
+            assert(!seen.some(c => c.endpoint === 'automation/sources/update'));
+            await page.fill('#source-edit-rest_auth', '');
             await page.locator('#source-edit-enabled').check();
             await page.locator('#source-edit-modal .sf .primary').click();
             await page.waitForFunction(() => !document.getElementById('source-edit-modal'));
             const updated = seen.find(call => call.endpoint === 'automation/sources/update');
+            assert.equal(updated.params.rest_auth, '');
             assert.equal(updated.params.rest_url, next); assert.equal(updated.params.enabled, true); assert.equal(sources[0].rest_path, 'port');
             await page.locator('#sources-list [onclick*="showSourceVariables"]').click();
             await page.waitForFunction(id => document.getElementById('source-variables-body')?.textContent.includes(id+'.port'),sourceId);

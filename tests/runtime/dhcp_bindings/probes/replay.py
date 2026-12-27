@@ -10,8 +10,10 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / 'tests/runtime'))
 spec = importlib.util.spec_from_file_location('dhcp_suite', ROOT / 'tests/runtime/test_dhcp_bindings.py')
 suite = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(suite)
@@ -41,6 +43,8 @@ def replay(output, idf):
     manifest = json.loads((output / 'result.json').read_text())
     harness = (ROOT / 'tests/runtime/dhcp_bindings/test_bindings.c').read_text()
     prelude = harness[:harness.index('#include "project_core.inc"')]
+    # The shared TCP/IP dispatcher references this callback even in the AP-only probe.
+    prelude += '#include "ts_net.h"\n' + suite.function((output / 'network_setter.inc').read_text(), 'read_eth_host_dns') + '\n'
     support = harness[:harness.index('static void check_transitions_and_queries')]
     lifecycle = (ROOT / 'tests/runtime/dhcp_bindings/test_eth_lifecycle.inc').read_text()
     legacy = ['apply_candidate_to_host', 'restore_error', 'apply_config_to_netif', 'restore_static_bindings']

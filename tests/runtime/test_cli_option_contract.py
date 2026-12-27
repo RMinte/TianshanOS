@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
-from test_console_lifecycle import RTOS, IDF, body, run_native
+from test_console_lifecycle import CJSON, RTOS, IDF, body, run_native
 
 code=RTOS+r'''
 #include "ts_api.h"
@@ -136,4 +136,4 @@ with tempfile.TemporaryDirectory(prefix='ts-argtable-host-') as directory:
                         '-I'+str(argtable),'-c',str(argtable/name),'-o',str(obj)],check=True)
         objects.append(obj)
     sources=[p for p in sorted(argtable.glob('*.c')) if p.name not in ['arg_end.c','argtable3.c']]
-    run_native(code,[IDF/'components/json/cJSON/cJSON.c',*sources,*objects],headers)
+    run_native(code,[CJSON / 'cJSON.c',*sources,*objects],headers)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Actual registry and SSH descriptors prove verified C context dispatch, including concurrency."""
 from pathlib import Path
+from host_paths import CJSON
 from c_source import masked, endbrace
 from zipfile import ZipFile
 import argparse,os,sys,re,subprocess,tempfile
@@ -62,5 +63,5 @@ int main(void){
 """
 with tempfile.TemporaryDirectory(prefix='ts-api-context-') as tmp:
     c=Path(tmp)/'probe.c';exe=Path(tmp)/'probe';c.write_text(code)
-    subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all',*['-I'+str(p) for p in ns['includes']],str(c),str(ns['IDF']/'components/json/cJSON/cJSON.c'),'-lpthread','-o',str(exe)],check=True)
+    subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all',*['-I'+str(p) for p in ns['includes']],str(c),str(CJSON / 'cJSON.c'),'-lpthread','-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True,timeout=30)

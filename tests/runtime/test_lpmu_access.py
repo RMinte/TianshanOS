@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
 """Exercise production LPMU API/task with synthetic SSH, no device writes."""
 from pathlib import Path
+from host_paths import CJSON
 from hashlib import sha256
 import json
-import os
 import re
 import subprocess
 import tarfile
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
 assets = root / 'components/ts_api/assets'
 archive = assets / 'lpmu-agx-network-setup.tar.gz'
 checksums = (assets / 'lpmu-agx-network-setup.sha256').read_text()
@@ -425,8 +424,8 @@ with tempfile.TemporaryDirectory(prefix='ts-lpmu-test-') as tmp:
                '-I' + str(root / 'tests/certificate/stubs'),
                '-I' + str(root / 'components/ts_api/include'),
                '-I' + str(root / 'components/ts_security/include'),
-               '-I' + str(idf / 'components/json/cJSON'),
-               str(path / 'test.c'), str(idf / 'components/json/cJSON/cJSON.c'),
+               '-I' + str(CJSON),
+               str(path / 'test.c'), str(CJSON / 'cJSON.c'),
                '-lpthread', '-o', str(path / 'test')]
     subprocess.run(command, check=True)
     subprocess.run([str(path / 'test')], check=True)

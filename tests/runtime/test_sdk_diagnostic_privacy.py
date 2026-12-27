@@ -6,6 +6,7 @@ normal product log threshold. Socket/TLS and Admin HTTP retrieval are not run.
 Other sink statements are replayed without claiming full protocol execution.
 """
 from pathlib import Path
+from host_paths import sdk_library_dir
 import argparse, os, re, subprocess, tempfile
 from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
@@ -140,5 +141,5 @@ int main(void){
 """
     c=t/'test.c';c.write_text(code);mbed=IDF/'components/mbedtls/mbedtls'
     subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize='+os.environ.get('SDK_PRIVACY_SANITIZER','address,undefined'),'-fno-sanitize-recover=all',
-        *['-I'+str(path) for path in [t,ROOT/'tests/runtime/storage_stubs',ROOT/'components/ts_security/include',ROOT/'components/ts_core/ts_log/src',mbed/'include']],str(c),str(mbed/'library/base64.c'),'-pthread','-o',str(t/'test')],check=True)
+        *['-I'+str(path) for path in [t,ROOT/'tests/runtime/storage_stubs',ROOT/'components/ts_security/include',ROOT/'components/ts_core/ts_log/src',mbed/'tf-psa-crypto/include',mbed/'tf-psa-crypto/drivers/builtin/include']],str(c),str(sdk_library_dir(IDF)/'library/libmbedcrypto.a'),'-pthread','-o',str(t/'test')],check=True)
     subprocess.run([str(t/'test')],check=True,timeout=30)

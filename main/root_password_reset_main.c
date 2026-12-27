@@ -16,7 +16,6 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "mbedtls/sha256.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "ts_auth_layout.h"

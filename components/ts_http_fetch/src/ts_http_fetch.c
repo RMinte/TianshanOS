@@ -11,6 +11,9 @@
 
 #define FETCH_BODY_LIMIT (64U * 1024U)
 #define FETCH_HEADER_LIMIT 4096U
+#define FETCH_TX_BUFFER_SIZE 1024U
+/* IDF packs "name: value", CRLF, a final CRLF and a terminating NUL. */
+#define FETCH_HEADER_LINE_LIMIT (FETCH_TX_BUFFER_SIZE - sizeof(": \r\n\r\n"))
 
 typedef struct {
     const ts_http_fetch_config_t *request;
@@ -101,36 +104,53 @@ static esp_err_t receive(esp_http_client_event_t *event)
     return ESP_OK;
 }
 
-static bool header_text(const char *text, bool name, size_t *bytes)
+static bool header_name_valid(const char *name, size_t length)
 {
-    if (!text) return false;
-    size_t length = strnlen(text, FETCH_HEADER_LIMIT + 1);
-    if ((name && !length) || length > FETCH_HEADER_LIMIT || length > FETCH_HEADER_LIMIT - *bytes) return false;
+    if (!length) return false;
     for (size_t i = 0; i < length; ++i) {
-        unsigned char c = (unsigned char)text[i];
+        unsigned char c = (unsigned char)name[i];
         bool token = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
             (c >= 'A' && c <= 'Z') || strchr("!#$%&'*+-.^_`|~", c);
-        if (c < 0x20 || c == 0x7f || (name && !token)) return false;
+        if (!token) return false;
     }
-    *bytes += length;
-    return true;
+    return strcasecmp(name, "Host") && strcasecmp(name, "Content-Length") &&
+           strcasecmp(name, "Transfer-Encoding") && strcasecmp(name, "Connection");
 }
 
-static bool headers_valid(const ts_http_fetch_config_t *request)
+static esp_err_t check_header(const char *name, const char *value, bool custom, size_t *bytes)
+{
+    if (!name || !value) return ESP_ERR_INVALID_ARG;
+    size_t name_length = strnlen(name, FETCH_HEADER_LINE_LIMIT + 1);
+    size_t value_length = strnlen(value, FETCH_HEADER_LINE_LIMIT + 1);
+    /* The aggregate budget counts caller-supplied bytes. The wire always includes the name. */
+    *bytes += value_length + (custom ? name_length : 0);
+    if (name_length + value_length > FETCH_HEADER_LINE_LIMIT || *bytes > FETCH_HEADER_LIMIT)
+        return ESP_ERR_HTTP_HEADER_TOO_LONG;
+    if (custom && !header_name_valid(name, name_length)) return ESP_ERR_INVALID_ARG;
+    return ts_http_header_value_valid(value) ? ESP_OK : ESP_ERR_INVALID_ARG;
+}
+
+static esp_err_t check_headers(const ts_http_fetch_config_t *request)
 {
     size_t bytes = 0, count = 0;
-    if (request->authorization && !header_text(request->authorization, false, &bytes)) return false;
-    if (request->content_type && !header_text(request->content_type, false, &bytes)) return false;
-    if (!request->headers) return true;
-    if (!cJSON_IsObject(request->headers)) return false;
+    esp_err_t error;
+    if (request->authorization) {
+        error = check_header("Authorization", request->authorization, false, &bytes);
+        if (error != ESP_OK) return error;
+    }
+    if (request->content_type) {
+        error = check_header("Content-Type", request->content_type, false, &bytes);
+        if (error != ESP_OK) return error;
+    }
+    if (!request->headers) return ESP_OK;
+    if (!cJSON_IsObject(request->headers)) return ESP_ERR_INVALID_ARG;
     const cJSON *header;
     cJSON_ArrayForEach(header, request->headers) {
-        if (++count > 16 || !cJSON_IsString(header) || !header_text(header->string, true, &bytes) ||
-            !header_text(header->valuestring, false, &bytes) ||
-            !strcasecmp(header->string, "Host") || !strcasecmp(header->string, "Content-Length") ||
-            !strcasecmp(header->string, "Transfer-Encoding") || !strcasecmp(header->string, "Connection")) return false;
+        if (++count > 16 || !cJSON_IsString(header)) return ESP_ERR_INVALID_ARG;
+        error = check_header(header->string, header->valuestring, true, &bytes);
+        if (error != ESP_OK) return error;
     }
-    return true;
+    return ESP_OK;
 }
 
 /* SDK set_url keeps credentials when Location omits userinfo. A username-only
@@ -194,7 +214,7 @@ static esp_err_t fetch_hop(fetch_t *owner, const char *url)
     }
     esp_http_client_config_t config = {.url = target.url, .method = request->method,
         .is_async = true, .timeout_ms = 1, .disable_auto_redirect = true,
-        .buffer_size = 2048, .buffer_size_tx = 1024,
+        .buffer_size = 2048, .buffer_size_tx = FETCH_TX_BUFFER_SIZE,
         .event_handler = receive, .user_data = owner,
         .cert_pem = request->cert_pem, .common_name = target.secure ? target.hostname : NULL,
         .crt_bundle_attach = request->cert_pem ? NULL : esp_crt_bundle_attach,
@@ -244,8 +264,9 @@ esp_err_t ts_http_fetch(const ts_http_fetch_config_t *request, ts_http_fetch_res
         !request->maximum_body || request->maximum_body > FETCH_BODY_LIMIT ||
         (request->method != HTTP_METHOD_GET && request->method != HTTP_METHOD_POST &&
          request->method != HTTP_METHOD_PUT && request->method != HTTP_METHOD_DELETE) ||
-        (request->body && strnlen(request->body, FETCH_HEADER_LIMIT + 1) > FETCH_HEADER_LIMIT) ||
-        !headers_valid(request)) return ESP_ERR_INVALID_ARG;
+        (request->body && strnlen(request->body, FETCH_HEADER_LIMIT + 1) > FETCH_HEADER_LIMIT)) return ESP_ERR_INVALID_ARG;
+    esp_err_t error = check_headers(request);
+    if (error != ESP_OK) return error;
     struct http_parser_url parsed;
     if (!ts_http_url_parse(request->url, &parsed) ||
         (request->cert_pem && (parsed.field_data[UF_SCHEMA].len != 5 ||
@@ -253,7 +274,7 @@ esp_err_t ts_http_fetch(const ts_http_fetch_config_t *request, ts_http_fetch_res
     int64_t started = esp_timer_get_time();
     fetch_t owner = {.request = request, .result = result, .started = started,
         .deadline = started + (int64_t)request->timeout_ms * 1000};
-    esp_err_t error = current(&owner);
+    error = current(&owner);
     if (error != ESP_OK) return error;
     if (!request->headers_only) {
         result->body = heap_caps_malloc(request->maximum_body + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

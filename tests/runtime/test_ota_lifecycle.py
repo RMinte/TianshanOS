@@ -1,7 +1,7 @@
 """Actual SD OTA/abort lifecycle, synthetic local image and non-flashing SDK boundaries."""
 from pathlib import Path
 import argparse
-from test_console_lifecycle import RTOS, IDF, body, run_native
+from test_console_lifecycle import CJSON, RTOS, IDF, body, run_native
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source-root',type=Path,default=Path('.'))
@@ -63,7 +63,7 @@ static void esp_restart(void) {++restarts;}
 bool ts_ota_https_is_running(void) {return https_running;}
 void ts_ota_abort_https(void) {++https_aborts;}
 esp_err_t ts_ota_start_https(const ts_ota_config_t *config) {(void)config;assert(false);return ESP_FAIL;}
-esp_err_t ts_ota_download_firmware(const char *url,bool skip,ts_ota_progress_cb_t cb,void *ctx,bool reboot) {(void)url;(void)skip;(void)cb;(void)ctx;(void)reboot;assert(false);return ESP_FAIL;}
+esp_err_t ts_ota_download_firmware(const char *url,ts_ota_progress_cb_t cb,void *ctx,bool reboot) {(void)url;(void)cb;(void)ctx;(void)reboot;assert(false);return ESP_FAIL;}
 static void event_pause(int event) {if(event==TS_EVENT_OTA_COMPLETED)maybe_pause(PAUSE_COMPLETED);}
 struct sd_job {void (*fn)(void *);void *arg;};
 static void sd_proxy(void *p) {struct sd_job job=*(struct sd_job*)p;free(p);maybe_pause(PAUSE_QUEUED);job.fn(job.arg);}
@@ -169,4 +169,4 @@ headers={'ts_ota_events.h':Path('components/ts_core/ts_event/include/ts_ota_even
  'esp_app_desc.h':(IDF/'components/esp_app_format/include/esp_app_desc.h').read_text(),
  'esp_assert.h':'#pragma once\n#define ESP_STATIC_ASSERT _Static_assert\n',
  'esp_attr.h':'#pragma once\n#define FORCE_INLINE_ATTR static inline\n'}
-run_native(code,[IDF/'components/json/cJSON/cJSON.c'],headers)
+run_native(code,[CJSON / 'cJSON.c'],headers)

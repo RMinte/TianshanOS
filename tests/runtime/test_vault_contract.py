@@ -1,8 +1,8 @@
 """Exercise production reply parsing with fragmented local transport."""
-import os
 import subprocess
 import tempfile
 from pathlib import Path
+from host_paths import CJSON
 
 src = Path('components/ts_webui/src/ts_vault.c').read_text()
 assert 'http://' not in src and src.count('nvs_set_') == 1 and 'ESP_LOG' not in src
@@ -129,7 +129,7 @@ int main(void) {
     puts("PASS explicit and later receipts, restart, hardware binding, single and dual delivery");
 }
 '''
-json = Path(os.environ['IDF_PATH']) / 'components/json/cJSON'
+json = CJSON
 with tempfile.TemporaryDirectory() as tmp:
     p = Path(tmp) / 'vault.c'
     p.write_text(code)

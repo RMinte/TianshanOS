@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Actual HTTP/login/local-proxy admission; effects, allocation and HTTP I/O synthetic."""
 from pathlib import Path
+from host_paths import CJSON
 from zipfile import ZipFile
 import argparse,os,subprocess,tempfile,re
 ROOT=Path(__file__).resolve().parents[2]
@@ -8,7 +9,7 @@ os.chdir(ROOT)
 parser=argparse.ArgumentParser();parser.add_argument('--source-package');args=parser.parse_args()
 fixture=ROOT/'tests/runtime/test_sensitive_auth.py'
 text=fixture.read_text();ns={'__name__':'params_fixture','__file__':str(fixture)}
-exec(compile(text[:text.index("\nidf = Path(")],str(fixture),'exec'),ns)
+exec(compile(text[:text.index("\ncjson = CJSON")],str(fixture),'exec'),ns)
 code=ns['code'];code=code[:code.index('int main(void) {')]
 def source(path):
     if args.source_package:
@@ -97,7 +98,7 @@ int main(void){
  return failures?1:0;
 }
 '''
-IDF=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'));cjson=IDF/'components/json/cJSON'
+cjson=CJSON
 with tempfile.TemporaryDirectory(prefix='ts-request-params-') as tmp:
     c=Path(tmp)/'test.c';exe=Path(tmp)/'test';c.write_text(code)
     subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(cjson),*['-I'+str(p) for p in ns['url_native_includes']],str(c),str(cjson/'cJSON.c'),*map(str,ns['url_native_sources']),'-o',str(exe)],check=True)

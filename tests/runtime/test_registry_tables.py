@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise production registry lookups and their caller-visible results."""
 from pathlib import Path
+from host_paths import CJSON
 import argparse
 import os
 import re
@@ -14,7 +15,7 @@ parser.add_argument('--source-ref', help='Replay a local Git revision without ch
 parser.add_argument('--only', choices=['categories', 'modules', 'pins'], help='Run one registry regression')
 args = parser.parse_args()
 idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
-cjson = idf / 'components/json/cJSON'
+cjson = CJSON
 
 
 def source(path):

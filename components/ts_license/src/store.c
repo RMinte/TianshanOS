@@ -1,5 +1,4 @@
 #include "internal.h"
-#include "mbedtls/md.h"
 #include <stddef.h>
 
 static uint8_t board_key[32], active;
@@ -32,7 +31,7 @@ static bool binding_id(const uint8_t uid[16], char out[25])
         uint8_t input[sizeof(domain)-1 + 16];
         memcpy(input, domain, sizeof(domain)-1);
         memcpy(input + sizeof(domain)-1, uid, 16);
-        if (mbedtls_sha256(input, sizeof(input), raw, 0)) return false;
+        if (psa_hash_compute(PSA_ALG_SHA_256, input, sizeof(input), raw, 32, &(size_t){0})) return false;
     } else {
         size_t n = 8;
         read_result_t r = license_read("bind_id", raw, &n);
@@ -86,8 +85,17 @@ static uint32_t crc32(const void *data, size_t n)
 
 static bool seal(const record_t *r, size_t n, uint8_t out[32])
 {
-    return !mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), board_key, 32,
-                            (const uint8_t *)&r->crc, n - sizeof(r->seal), out);
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_set_key_type(&attr, PSA_KEY_TYPE_HMAC);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_MESSAGE);
+    psa_set_key_algorithm(&attr, PSA_ALG_HMAC(PSA_ALG_SHA_256));
+    psa_key_id_t key;
+    if (psa_import_key(&attr, board_key, sizeof(board_key), &key) != PSA_SUCCESS) return false;
+    size_t len;
+    bool ok = psa_mac_compute(key, PSA_ALG_HMAC(PSA_ALG_SHA_256), (const uint8_t *)&r->crc,
+                              n - sizeof(r->seal), out, 32, &len) == PSA_SUCCESS;
+    psa_destroy_key(key);
+    return ok;
 }
 
 static bool valid(const record_t *r, size_t n)
@@ -109,7 +117,7 @@ bool license_load(license_t *s, char binding[25])
     memcpy(input, domain, sizeof(domain)-1);
     uint8_t *mac = input + sizeof(domain)-1, *uid = mac + 6;
     if (!license_platform_init(uid, mac) || !binding_id(uid, binding) ||
-        mbedtls_sha256(input, sizeof(input), board_key, 0)) return false;
+        psa_hash_compute(PSA_ALG_SHA_256, input, sizeof(input), board_key, 32, &(size_t){0})) return false;
     memcpy(local_binding, binding, 25);
     record_t *r = calloc(1, sizeof(*r));
     if (!r) return false;

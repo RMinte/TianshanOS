@@ -28,7 +28,7 @@ idf_component_register(
         nvs_flash
         lwip
         ch405labs_esp_libssh2
-        json
+        espressif__cjson
     PRIV_REQUIRES
         app_update
         ts_storage

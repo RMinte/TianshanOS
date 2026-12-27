@@ -1,5 +1,6 @@
 #include "ts_api_auto_config.h"
 #include "ts_action_codec.h"
+#include "ts_http_fetch.h"
 #include "ts_ssh_config_codec.h"
 #include "ts_rule_codec.h"
 #include "ts_source_manager.h"
@@ -9,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 
 static cJSON *config_reply_buffer(cJSON *object,const char *key,size_t capacity)
@@ -94,6 +96,39 @@ static void edit_finish(ts_api_result_t *result,esp_err_t ret,ts_auto_config_err
 static esp_err_t invalid(ts_auto_config_error_t *error,const char *reason,esp_err_t ret)
 { error->reason=reason;return ret; }
 
+/* The draft contains only this request. Resolve aliases before merging saved fields. */
+static esp_err_t prepare_source_auth(cJSON *draft, const cJSON *old)
+{
+    /* Only an exact "type" field replaces the saved type during an update. */
+    const cJSON *type = cJSON_GetObjectItemCaseSensitive(draft, "type");
+    if (!type) type = cJSON_GetObjectItem(old ? old : draft, "type");
+    if (cJSON_IsString(type) && !strcmp(type->valuestring, "automation_source")) {
+        if (cJSON_HasObjectItem(draft, "auth_header") || cJSON_HasObjectItem(draft, "rest_auth"))
+            return ESP_ERR_INVALID_ARG;
+        draft = cJSON_GetObjectItemCaseSensitive(draft, "source");
+        type = cJSON_GetObjectItem(draft, "type");
+    }
+    bool rest = (cJSON_IsString(type) && !strcmp(type->valuestring, "rest")) ||
+                (cJSON_IsNumber(type) && type->valueint == TS_AUTO_SRC_REST);
+    if (!rest) return ESP_OK;
+
+    cJSON *auth = NULL, *field;
+    cJSON_ArrayForEach(field, draft) {
+        if (strcasecmp(field->string, "auth_header") && strcasecmp(field->string, "rest_auth")) continue;
+        if (auth || !cJSON_IsString(field)) return ESP_ERR_INVALID_ARG;
+        auth = field;
+    }
+    if (!auth) return ESP_OK;
+    char *value = auth->valuestring;
+    if (!ts_http_header_value_valid(value)) return ESP_ERR_INVALID_ARG;
+    const char *start = value + strspn(value, " ");
+    size_t len = strlen(start);
+    while (len && start[len - 1] == ' ') --len;
+    memmove(value, start, len);
+    value[len] = 0;
+    return put(draft, "rest_auth", cJSON_DetachItemViaPointer(draft, auth)) ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
 /* Source API aliases/defaults are converted here; the owner stores one format. */
 static esp_err_t source_defaults(cJSON *input)
 {
@@ -109,12 +144,12 @@ static esp_err_t source_defaults(cJSON *input)
         type&&!strcmp(type,"rest")?TS_AUTO_SRC_REST:type&&!strcmp(type,"websocket")?TS_AUTO_SRC_WEBSOCKET:
         type&&!strcmp(type,"socketio")?TS_AUTO_SRC_SOCKETIO:-1;
     if(source_type>=0) {
-        const char *aliases[][2]={{"url","rest_url"},{"method","rest_method"},{"auth_header","rest_auth"},{"json_path","rest_path"},
+        const char *aliases[][2]={{"url","rest_url"},{"method","rest_method"},{"json_path","rest_path"},
             {"uri","ws_uri"},{"url","ws_uri"},{"json_path","ws_path"},{"url","sio_url"},{"uri","sio_url"},{"event","sio_event"}};
         unsigned begin=0,end=0;
-        if(source_type==TS_AUTO_SRC_REST){begin=0;end=4;}
-        else if(source_type==TS_AUTO_SRC_WEBSOCKET){begin=4;end=7;}
-        else if(source_type==TS_AUTO_SRC_SOCKETIO){begin=7;end=10;}
+        if(source_type==TS_AUTO_SRC_REST){begin=0;end=3;}
+        else if(source_type==TS_AUTO_SRC_WEBSOCKET){begin=3;end=6;}
+        else if(source_type==TS_AUTO_SRC_SOCKETIO){begin=6;end=9;}
         for(unsigned i=begin;i<end;++i) {
             const cJSON *value=cJSON_GetObjectItemCaseSensitive(input,aliases[i][0]);
             if(value&&!put(input,aliases[i][1],cJSON_Duplicate(value,true)))return ESP_ERR_NO_MEM;
@@ -146,11 +181,13 @@ static esp_err_t source_defaults(cJSON *input)
     }
     return ESP_OK;
 }
-static cJSON *canonical(ts_auto_config_kind_t kind,const cJSON *params,esp_err_t *ret)
+/* Consume the private draft and return the canonical row. */
+static cJSON *canonical(ts_auto_config_kind_t kind, cJSON *input, esp_err_t *ret)
 {
-    cJSON *input=cJSON_Duplicate(params,true),*output=NULL;*ret=input?ESP_OK:ESP_ERR_NO_MEM;
-    if(!input)return NULL;
-    if(kind==TS_AUTO_CONFIG_SOURCE)*ret=source_defaults(input);
+    cJSON *output = NULL;
+    *ret = input ? ESP_OK : ESP_ERR_NO_MEM;
+    if (!input) return NULL;
+    if (kind == TS_AUTO_CONFIG_SOURCE) *ret = source_defaults(input);
     if(kind==TS_AUTO_CONFIG_COMMAND&&!default_field(input,"icon",cJSON_CreateString("🚀")))*ret=ESP_ERR_NO_MEM;
     if(*ret==ESP_OK&&kind==TS_AUTO_CONFIG_VARIABLE){
         const cJSON *value=cJSON_GetObjectItemCaseSensitive(input,"value");
@@ -201,17 +238,23 @@ esp_err_t ts_api_auto_write(ts_auto_config_kind_t kind,const cJSON *params,ts_ap
             ts_auto_config_release(view);ts_api_auto_reply_finish(result,ret,&error);ts_auto_config_edit_end();return ESP_OK;
         }
     }
-    cJSON *input = ret == ESP_OK && mode == TS_API_AUTO_UPDATE &&
-        (kind == TS_AUTO_CONFIG_SOURCE || kind == TS_AUTO_CONFIG_HOST) ? cJSON_Duplicate(old, true) : NULL;
+    cJSON *input = ret == ESP_OK ? cJSON_Duplicate(params, true) : NULL;
+    if (ret == ESP_OK && !input) ret = ESP_ERR_NO_MEM;
+    if (ret == ESP_OK && kind == TS_AUTO_CONFIG_SOURCE) ret = prepare_source_auth(input, old);
     if (ret == ESP_OK && mode == TS_API_AUTO_UPDATE &&
         (kind == TS_AUTO_CONFIG_SOURCE || kind == TS_AUTO_CONFIG_HOST)) {
-        if (!input) ret = ESP_ERR_NO_MEM;
-        const cJSON *field;
-        cJSON_ArrayForEach(field, params)
-            if (ret == ESP_OK && !put(input, field->string, cJSON_Duplicate(field, true))) ret = ESP_ERR_NO_MEM;
+        cJSON *merged = cJSON_Duplicate(old, true);
+        if (!merged) ret = ESP_ERR_NO_MEM;
+        while (ret == ESP_OK && input->child) {
+            cJSON *field = cJSON_DetachItemViaPointer(input, input->child);
+            if (!put(merged, field->string, field)) ret = ESP_ERR_NO_MEM;
+        }
+        cJSON_Delete(input);
+        input = merged;
     }
-    cJSON *value=ret==ESP_OK?canonical(kind,input?input:params,&ret):NULL;
-    cJSON_Delete(input);
+    cJSON *value = NULL;
+    if (ret == ESP_OK) value = canonical(kind, input, &ret);
+    else cJSON_Delete(input);
     if(ret==ESP_OK&&kind==TS_AUTO_CONFIG_RULE&&old){
         cJSON *merged=cJSON_Duplicate(old,true);
         if(!merged)ret=ESP_ERR_NO_MEM;
@@ -370,7 +413,7 @@ esp_err_t ts_api_auto_mapping(const cJSON *params,bool remove,ts_api_result_t *r
     ts_auto_config_error_t error={0};if(!edit_begin(params,result,&error))return ESP_OK;
     const ts_auto_config_view_t *view=ts_auto_config_acquire();const cJSON *row=find_row(ts_auto_config_json(view),TS_AUTO_CONFIG_SOURCE,text(params,"id"));
     esp_err_t ret=row?ESP_OK:ESP_ERR_NOT_FOUND;
-    cJSON *copy=row?canonical(TS_AUTO_CONFIG_SOURCE,row,&ret):NULL;
+    cJSON *copy=row?canonical(TS_AUTO_CONFIG_SOURCE,cJSON_Duplicate(row,true),&ret):NULL;
     ts_auto_config_release(view);
     cJSON *mappings=cJSON_GetObjectItemCaseSensitive(copy,"mappings");
     if(ret==ESP_OK&&!mappings)mappings=cJSON_AddArrayToObject(copy,"mappings");

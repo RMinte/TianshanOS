@@ -3,7 +3,7 @@ Checks admission, direct no-card writes, optional paired backups and precise fai
 Never opens a device or a real /sdcard path.
 """
 from pathlib import Path
-from test_console_lifecycle import RTOS, IDF, body, run_native
+from test_console_lifecycle import CJSON, RTOS, IDF, body, run_native
 root=Path(__file__).resolve().parents[2]
 code=RTOS+r"""
 #include "cJSON.h"
@@ -95,4 +95,4 @@ int main(void){
 }
 """
 headers={'esp_partition.h':'#pragma once\n#include <stdint.h>\ntypedef struct {char label[17];uint32_t address,size;} esp_partition_t;\n','esp_app_format.h':(IDF/'components/bootloader_support/include/esp_app_format.h').read_text(),'esp_app_desc.h':(IDF/'components/esp_app_format/include/esp_app_desc.h').read_text(),'esp_assert.h':'#pragma once\n#define ESP_STATIC_ASSERT _Static_assert\n','esp_attr.h':'#pragma once\n#define FORCE_INLINE_ATTR static inline\n'}
-run_native(code,[IDF/'components/json/cJSON/cJSON.c'],headers,[root/'components/ts_ota/include',root/'components/ts_security/include',root/'components/ts_core/ts_event/include'])
+run_native(code,[CJSON / 'cJSON.c'],headers,[root/'components/ts_ota/include',root/'components/ts_security/include',root/'components/ts_core/ts_event/include'])

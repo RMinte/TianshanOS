@@ -12,6 +12,7 @@
 
 #include "ts_maintenance.h"
 #include "ts_storage.h"
+#include "ts_stdio.h"
 #include "ts_sftp.h"
 #include "ts_ssh_client.h"
 #include "ts_core.h"  /* TS_MALLOC_PSRAM, TS_CALLOC_PSRAM */
@@ -672,6 +673,7 @@ esp_err_t ts_sftp_get(ts_sftp_session_t sftp, const char *remote_path,
     ts_sftp_file_t remote_file = NULL;
     FILE *local_file = NULL;
     uint8_t *buffer = NULL;
+    uint64_t transferred = 0;
     
     /* 获取远程文件大小 */
     ts_sftp_attr_t attrs;
@@ -702,7 +704,6 @@ esp_err_t ts_sftp_get(ts_sftp_session_t sftp, const char *remote_path,
     }
     
     /* 传输数据 */
-    uint64_t transferred = 0;
     while (1) {
         size_t bytes_read;
         ret = ts_sftp_file_read(remote_file, buffer, SFTP_BUFFER_SIZE, &bytes_read);
@@ -732,13 +733,12 @@ esp_err_t ts_sftp_get(ts_sftp_session_t sftp, const char *remote_path,
         taskYIELD();
     }
     
-    ESP_LOGI(TAG, "Downloaded %llu bytes to %s", (unsigned long long)transferred, local_path);
-    
 cleanup:
     if (buffer) free(buffer);
-    if (local_file && fclose(local_file) != 0 && ret == ESP_OK) ret = ESP_FAIL;
+    if (local_file && ts_fclose_write(local_file) != 0 && ret == ESP_OK) ret = ESP_FAIL;
     if (remote_file) ts_sftp_file_close(remote_file);
-    
+    if (ret == ESP_OK)
+        ESP_LOGI(TAG, "Downloaded %llu bytes to %s", (unsigned long long)transferred, local_path);
     return ret;
 }
 

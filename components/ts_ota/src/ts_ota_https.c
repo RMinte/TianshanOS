@@ -165,9 +165,6 @@ static void https_ota_task(void *arg)
         .timeout_ms = 30000,
         .buffer_size = CONFIG_TS_OTA_BUFFER_SIZE,           // Receive buffer (default 512 is too small)
         .buffer_size_tx = 1024,                              // Transmit buffer
-        // For HTTP: must set skip_cert_common_name_check to pass esp_https_ota validation
-        // For HTTPS: will be configured below based on certificate settings
-        .skip_cert_common_name_check = is_http ? true : s_ota_config.skip_cert_verify,
     };
     
     // For plain HTTP, bypass SSL entirely
@@ -178,13 +175,9 @@ static void https_ota_task(void *arg)
         // Certificate configuration (only for HTTPS)
         if (s_ota_config.cert_pem) {
             http_config.cert_pem = s_ota_config.cert_pem;
-        } else if (!s_ota_config.skip_cert_verify) {
+        } else {
             // Use certificate bundle for verification
             http_config.crt_bundle_attach = esp_crt_bundle_attach;
-        }
-
-        if (s_ota_config.skip_cert_verify) {
-            ESP_LOGW(TAG, "Certificate verification disabled - NOT RECOMMENDED for production!");
         }
     } else {
         ESP_LOGE(TAG, "Invalid URL scheme, must be http:// or https://");
@@ -200,9 +193,8 @@ static void https_ota_task(void *arg)
     esp_https_ota_handle_t https_ota_handle = NULL;
     
     ESP_LOGI(TAG, "Calling esp_https_ota_begin with URL: %s", s_ota_config.url);
-    ESP_LOGI(TAG, "HTTP config: timeout=%d, buffer_size=%d, skip_cert=%d",
-             (int)http_config.timeout_ms, (int)http_config.buffer_size,
-             (int)http_config.skip_cert_common_name_check);
+    ESP_LOGI(TAG, "HTTP config: timeout=%d, buffer_size=%d",
+             (int)http_config.timeout_ms, (int)http_config.buffer_size);
     
     ret = esp_https_ota_begin(&ota_config, &https_ota_handle);
     if (ret != ESP_OK) {

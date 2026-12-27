@@ -12,7 +12,7 @@ idf_component_register(
     INCLUDE_DIRS
         "include"
     REQUIRES
-        json
+        espressif__cjson
     PRIV_REQUIRES
         esp_common
 )

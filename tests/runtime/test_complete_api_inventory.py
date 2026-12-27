@@ -8,6 +8,7 @@ Raw legacy flags are checked only where the old probes checked them; normalized
 auth metadata and independent role/method admission are checked for every API.
 """
 from pathlib import Path
+from host_paths import CJSON
 from c_source import masked, endbrace
 from zipfile import ZipFile
 import argparse,json,os,sys,re,subprocess,tempfile
@@ -110,7 +111,7 @@ code+=r"""
 """
 with tempfile.TemporaryDirectory(prefix='ts-auth-policy-') as tmp:
     c=Path(tmp)/'probe.c';exe=Path(tmp)/'probe';c.write_text(code)
-    subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all',*['-I'+str(p) for p in ns['includes']],str(c),str(ns['IDF']/'components/json/cJSON/cJSON.c'),'-lpthread','-o',str(exe)],check=True)
+    subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all',*['-I'+str(p) for p in ns['includes']],str(c),str(CJSON / 'cJSON.c'),'-lpthread','-o',str(exe)],check=True)
     result=subprocess.run([str(exe)],timeout=20,capture_output=True,text=True)
     print(result.stdout,end='');print(result.stderr,end='',file=sys.stderr)
     result.check_returncode()

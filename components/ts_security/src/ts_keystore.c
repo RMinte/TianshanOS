@@ -14,6 +14,7 @@
  */
 
 #include "ts_storage.h"
+#include "ts_stdio.h"
 #include "ts_keystore.h"
 #include "ts_maintenance.h"
 #include "ts_crypto.h"
@@ -903,7 +904,7 @@ esp_err_t ts_keystore_export_private_key_to_file(const char *id, const char *pat
     chmod(path, 0600);
 #endif
     size_t written = fwrite(priv_key, 1, priv_len, file);
-    int closed = fclose(file);
+    int closed = ts_fclose_write(file);
     secure_free_key(priv_key, priv_len);
     if (written != priv_len || closed != 0) return ESP_FAIL;
 

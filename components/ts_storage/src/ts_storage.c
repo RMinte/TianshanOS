@@ -8,6 +8,7 @@
  */
 
 #include "ts_storage.h"
+#include "ts_stdio.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -219,7 +220,7 @@ static esp_err_t write_file_unchecked(const char *path, const void *data, size_t
     }
     
     size_t written = fwrite(data, 1, size, f);
-    int closed = fclose(f);
+    int closed = ts_fclose_write(f);
     
     if (written != size || closed != 0) {
         ESP_LOGE(TAG, "Write error: %zu of %zu bytes", written, size);
@@ -257,7 +258,7 @@ static esp_err_t append_unchecked(const char *path, const void *data, size_t siz
     }
     
     size_t written = fwrite(data, 1, size, f);
-    int closed = fclose(f);
+    int closed = ts_fclose_write(f);
     
     if (written != size || closed != 0) {
         return ESP_FAIL;
@@ -346,7 +347,7 @@ static esp_err_t copy_unchecked(const char *src_path, const char *dst_path)
     
     if (ferror(src)) ret = ESP_FAIL;
     fclose(src);
-    if (fclose(dst) != 0) ret = ESP_FAIL;
+    if (ts_fclose_write(dst) != 0) ret = ESP_FAIL;
     
     if (ret != ESP_OK) {
         unlink(dst_path);

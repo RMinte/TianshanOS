@@ -46,6 +46,7 @@
 
 // 内部头文件
 #include "ts_ota.h"
+#include "ts_stdio.h"
 
 static const char *TAG = "ts_recovery";
 
@@ -369,7 +370,7 @@ static void recovery_result(const char *version, const char *message)
     FILE *f = fopen(RECOVERY_DIR "/RESULT.txt", "w");
     if (!f) return;
     int n = fprintf(f, "RM-01 | %s\r\n%s\r\n", *version ? version : "?", message);
-    if (fclose(f) || n < 0) ESP_LOGW(TAG, "Could not save recovery result");
+    if (ts_fclose_write(f) || n < 0) ESP_LOGW(TAG, "Could not save recovery result");
 }
 
 static esp_err_t check_recovery(void)

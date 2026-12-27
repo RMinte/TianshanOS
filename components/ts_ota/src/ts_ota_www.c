@@ -33,7 +33,6 @@ static _Atomic bool s_www_ota_abort_requested;
 // Configuration for current www OTA
 typedef struct {
     char url[TS_OTA_WWW_URL_MAX_LEN + 1];  // URL or file path
-    bool skip_cert_verify;
     bool from_sdcard;        // true = SD card file, false = HTTP URL
     ts_ota_progress_cb_t progress_cb;
     void *user_data;
@@ -125,7 +124,7 @@ esp_err_t ts_ota_www_abort(void)
     return allowed ? ESP_OK : ESP_ERR_INVALID_STATE;
 }
 
-static esp_err_t start_www(const char *source, bool from_sdcard, bool skip_cert_verify,
+static esp_err_t start_www(const char *source, bool from_sdcard,
                            ts_ota_progress_cb_t cb, void *user)
 {
     if (!source || !*source || strlen(source) > TS_OTA_WWW_URL_MAX_LEN) return ESP_ERR_INVALID_ARG;
@@ -143,7 +142,6 @@ static esp_err_t start_www(const char *source, bool from_sdcard, bool skip_cert_
     s_www_ota_abort_requested = false;
     strcpy(s_www_config.url, source);
     s_www_config.from_sdcard = from_sdcard;
-    s_www_config.skip_cert_verify = skip_cert_verify;
     s_www_config.progress_cb = cb;
     s_www_config.user_data = user;
     /* The worker owns the OTA job even if it finishes before
@@ -155,14 +153,14 @@ static esp_err_t start_www(const char *source, bool from_sdcard, bool skip_cert_
     return ESP_OK;
 }
 
-esp_err_t ts_ota_www_start(const char *url, bool skip_cert_verify, ts_ota_progress_cb_t cb, void *user)
+esp_err_t ts_ota_www_start(const char *url, ts_ota_progress_cb_t cb, void *user)
 {
-    return start_www(url, false, skip_cert_verify, cb, user);
+    return start_www(url, false, cb, user);
 }
 
 esp_err_t ts_ota_www_start_sdcard(const char *path, ts_ota_progress_cb_t cb, void *user)
 {
-    return start_www(path, true, false, cb, user);
+    return start_www(path, true, cb, user);
 }
 
 static esp_err_t open_download(esp_http_client_handle_t *client, size_t *size)
@@ -170,10 +168,9 @@ static esp_err_t open_download(esp_http_client_handle_t *client, size_t *size)
     bool http = !strncmp(s_www_config.url, "http://", 7);
     esp_http_client_config_t cfg = {
         .url = s_www_config.url, .timeout_ms = 30000, .buffer_size = WWW_FLASH_BUFFER_SIZE,
-        .skip_cert_common_name_check = http || s_www_config.skip_cert_verify,
     };
     if (http) cfg.transport_type = HTTP_TRANSPORT_OVER_TCP;
-    else if (!s_www_config.skip_cert_verify) cfg.crt_bundle_attach = esp_crt_bundle_attach;
+    else cfg.crt_bundle_attach = esp_crt_bundle_attach;
 
     *client = esp_http_client_init(&cfg);
     if (!*client) return ESP_ERR_NO_MEM;

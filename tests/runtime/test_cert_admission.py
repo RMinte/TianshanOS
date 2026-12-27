@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Production registry and dispatcher, synthetic management endpoints and sessions."""
 from pathlib import Path
-import argparse,os,re,subprocess,tempfile
+from host_paths import CJSON
+import argparse,re,subprocess,tempfile
 
 ROOT=Path(__file__).resolve().parents[2]
-IDF=Path(os.environ.get("IDF_PATH","/Users/massif/esp/v5.5.2/esp-idf"))
 parser=argparse.ArgumentParser()
 parser.add_argument("--source-ref")
 args=parser.parse_args()
@@ -164,10 +164,10 @@ int main(void){
 }
 '''
 includes=[ROOT/"tests/runtime/storage_stubs",ROOT/"components/ts_api/include",
-    ROOT/"components/ts_security/include",ROOT/"components/ts_core/ts_config/include",IDF/"components/json/cJSON"]
+    ROOT/"components/ts_security/include",ROOT/"components/ts_core/ts_config/include",CJSON]
 with tempfile.TemporaryDirectory(prefix="ts-cert-admission-") as tmp:
     c=Path(tmp)/"test.c";binary=Path(tmp)/"test";c.write_text(code)
     subprocess.run(["cc","-std=gnu11","-g","-Wno-deprecated-declarations",
         "-fsanitize=address,undefined","-fno-sanitize-recover=all",*["-I"+str(p) for p in includes],
-        str(c),str(IDF/"components/json/cJSON/cJSON.c"),"-lpthread","-o",str(binary)],check=True,cwd=ROOT)
+        str(c),str(CJSON / 'cJSON.c'),"-lpthread","-o",str(binary)],check=True,cwd=ROOT)
     subprocess.run([str(binary)],check=True,cwd=ROOT)

@@ -1159,7 +1159,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     // OTA 升级
     ota: {
         includeWww: '同时更新 WebUI',
-        skipCertVerify: '跳过证书校验',
         fromFile: '从文件升级',
         firmwareUpgrade: '固件升级',
         currentVersion: '当前版本',
@@ -3091,6 +3090,8 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         "collectionInterval": "采集间隔（秒）",
         "reconnectInterval": "重新连接间隔（秒）",
         "sourceAuth": "认证信息（选填）",
+        "sourceAuthLimit": "最多 {max} 个 UTF-8 字节，含 Bearer 和空格。",
+        "sourceAuthControl": "请移除制表符和其他控制字符。",
         "discoverFields": "自动识别采集字段",
         "userVariables": "用户变量",
         "userVariablesHint": "这里列出你保存的变量和初始值。设备实时采集的数据不在此列表中。删除前会列出受影响的配置。",
@@ -3359,6 +3360,8 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
             // —— 自动化：数据源的连接测试 ——
             proxy_init_failed: { why: '设备没能发起这次连接', hint: '请检查地址的写法是否正确。' },
             proxy_connect_failed: { why: '设备连不上这个地址', hint: '请检查地址和端口是否正确、对方是否在线，以及设备自己的网络（含 DNS）是否正常。' },
+            proxy_header_too_long: { why: 'HTTP 请求头过长', hint: '请缩短单行请求头，或将请求头总长度减至 4096 字节以内。' },
+            proxy_invalid_request: { why: 'HTTP 请求参数有误', hint: '请检查地址、请求头和超时时间。' },
             proxy_http_error: { why: '对方返回了错误状态 HTTP {status}', hint: '请检查地址的路径和认证头是否正确；点“详情”可以看到对方返回的内容。' },
             ws_start_failed: { why: '设备没能启动 WebSocket 连接', hint: '请检查地址的写法是否正确。' },
             ws_connect_failed: { why: '没能建立连接（对方没有响应，或拒绝了连接）', hint: '请检查地址和端口，以及对方是否支持 WebSocket。' },

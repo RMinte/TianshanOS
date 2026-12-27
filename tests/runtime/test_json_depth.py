@@ -1,12 +1,12 @@
-"""Compile the real SDK JSON target under the actual application CMake policy.
-The baseline option compiles unchanged SDK defaults for a negative comparison.
+"""Compile managed cJSON with the application nesting limit.
+The baseline option compiles upstream defaults for a negative comparison.
 No SDK source edits, devices or network are involved.
 """
 from pathlib import Path
-import argparse, os, shutil, subprocess, tempfile
+from host_paths import CJSON
+import argparse, shutil, subprocess, tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-IDF = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--baseline', action='store_true')
 args = parser.parse_args()
@@ -51,17 +51,12 @@ int main(void) {
 with tempfile.TemporaryDirectory(prefix='ts-json-depth-') as folder:
     temp = Path(folder)
     (temp/'test.c').write_text(code)
-    policy = '' if args.baseline else f'include("{ROOT}/cmake/json_limits.cmake")\n'
+    limit = next(line.removeprefix('CONFIG_') for line in (ROOT/'sdkconfig.defaults').read_text().splitlines() if line.startswith('CONFIG_CJSON_NESTING_LIMIT='))
+    policy = '' if args.baseline else f'target_compile_definitions(sdk_json PUBLIC {limit})\n'
     (temp/'CMakeLists.txt').write_text(f'''cmake_minimum_required(VERSION 3.16)
 project(ts_json_depth C)
-add_library(sdk_json STATIC "{IDF}/components/json/cJSON/cJSON.c" "{IDF}/components/json/cJSON/cJSON_Utils.c")
-target_include_directories(sdk_json PUBLIC "{IDF}/components/json/cJSON")
-function(idf_component_get_property result component property)
-  if(NOT component STREQUAL "json" OR NOT property STREQUAL "COMPONENT_LIB")
-    message(FATAL_ERROR "Unexpected SDK component policy target")
-  endif()
-  set(${{result}} sdk_json PARENT_SCOPE)
-endfunction()
+add_library(sdk_json STATIC "{CJSON}/cJSON.c" "{CJSON}/cJSON_Utils.c")
+target_include_directories(sdk_json PUBLIC "{CJSON}")
 {policy}add_executable(json_depth test.c)
 target_link_libraries(json_depth PRIVATE sdk_json m)
 target_compile_options(sdk_json PRIVATE -g -fsanitize=address,undefined)

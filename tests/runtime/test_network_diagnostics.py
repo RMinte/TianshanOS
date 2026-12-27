@@ -1,6 +1,7 @@
 """Actual network diagnostic handlers; deterministic sockets/clock, no network."""
 from pathlib import Path
-import os,re,subprocess,tempfile
+from host_paths import CJSON
+import re,subprocess,tempfile
 root=Path(__file__).resolve().parents[2]
 def function(text,name):
  m=re.search(r'^(?:static )?[^\n;]+\b'+name+r'\([^;]+?\)\s*\{',text,re.M);assert m,name
@@ -88,7 +89,7 @@ int main(void){
 }
 '''
 with tempfile.TemporaryDirectory(prefix='ts-network-diagnostics-') as td:
- d=Path(td);(d/'test.c').write_text(code);idf=Path(os.environ.get('IDF_PATH','/Users/massif/esp/v5.5.2/esp-idf'));cjson=idf/'components/json/cJSON'
+ d=Path(td);(d/'test.c').write_text(code);cjson=CJSON
  subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(cjson),str(d/'test.c'),str(cjson/'cJSON.c'),'-lm','-o',str(d/'test')],check=True)
  subprocess.run([str(d/'test')],check=True,timeout=15)
 
@@ -130,7 +131,7 @@ int main(void){
  printf("%u checks: actual OTA diagnostic->shared HTTP/DNS/URL owner;synthetic transport/time,no network\n",checks);return 0;
 }
 '''
-ns['run_native'](http_code,[ns['IDF']/'components/http_parser/http_parser.c',ns['IDF']/'components/json/cJSON/cJSON.c',root/'components/ts_http_fetch/src/ts_http_url.c'],ns['headers'])
+ns['run_native'](http_code,[ns['IDF']/'components/http_parser/http_parser.c',CJSON / 'cJSON.c',root/'components/ts_http_fetch/src/ts_http_url.c'],ns['headers'])
 
 # Same API result fixture; execute both existing scan APIs through their real
 # WiFi owner. Only the radio SDK and its completion/timeout are substituted.
@@ -177,6 +178,6 @@ int main(void){
 }
 '''
 with tempfile.TemporaryDirectory(prefix='ts-wifi-diagnostics-') as td:
- d=Path(td);(d/'test.c').write_text(wifi_code);cjson=ns['IDF']/'components/json/cJSON'
+ d=Path(td);(d/'test.c').write_text(wifi_code);cjson=CJSON
  subprocess.run(['cc','-std=gnu11','-g','-Wno-deprecated-declarations','-fsanitize=address,undefined','-fno-sanitize-recover=all','-I'+str(cjson),str(d/'test.c'),str(cjson/'cJSON.c'),'-lm','-o',str(d/'test')],check=True)
  subprocess.run([str(d/'test')],check=True,timeout=15)

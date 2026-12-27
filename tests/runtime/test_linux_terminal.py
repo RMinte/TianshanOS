@@ -2,7 +2,7 @@
 from pathlib import Path
 import re
 import unicodedata
-from test_console_lifecycle import IDF, body, run_native
+from test_console_lifecycle import CJSON, IDF, body, run_native
 
 console = Path('components/ts_console')
 builtin = console / 'src/ts_console_builtin.c'
@@ -314,7 +314,7 @@ int main(void){
 '''
 security=Path('components/ts_security')
 argtable=IDF/'components/console/argtable3'
-run_native(code,[*sorted(argtable.glob('*.c')),IDF/'components/console/split_argv.c',IDF/'components/json/cJSON/cJSON.c',
+run_native(code,[*sorted(argtable.glob('*.c')),IDF/'components/console/split_argv.c',CJSON / 'cJSON.c',
                  security/'src/ts_ssh_probe.c'],extra_include_dirs=[security/'include',console/'commands'],
            extra_headers={'esp_console.h':'typedef int (*esp_console_cmd_func_t)(int,char **);',
                           'argtable3/argtable3.h':(argtable/'argtable3.h').read_text()})

@@ -18,6 +18,8 @@ with tempfile.TemporaryDirectory(prefix='ts-v3-baseline-') as name:
  for p in (root/'components').iterdir():
   if not (dst/'components'/p.name).exists():(dst/'components'/p.name).symlink_to(p,target_is_directory=p.is_dir())
  with tarfile.open(fixture/'baseline-fixture.tar.gz') as t:t.extractall(dst,filter='data')
+ (dst/'tests/runtime').symlink_to(root/'tests/runtime',target_is_directory=True)
+ shutil.copy2(root/'tests/ws_subscriptions/run_project_bridge.sh',dst/'tests/ws_subscriptions/run_project_bridge.sh')
  p=subprocess.run(['node','tests/prompts/project-cross.cjs','--baseline'],cwd=dst,env=dict(os.environ,CROSS_OUTPUT=str(out/'baseline-h1.json')),capture_output=True,text=True)
  (out/'baseline-h1.txt').write_text(p.stdout+p.stderr);assert p.returncode==0 and 'CONFIRMED H1' in p.stdout,p.stdout+p.stderr
  # Same current lower-driver assertions against the frozen production, separate from H1.

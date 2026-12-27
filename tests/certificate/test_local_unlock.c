@@ -4,7 +4,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "mbedtls/platform_util.h"
-#include "mbedtls/sha256.h"
+#include "psa/crypto.h"
 #include "mbedtls/constant_time.h"
 #include "factory_verifier.h"
 #define ESP_OK 0
@@ -34,7 +34,7 @@ static int ts_auth_verify_password(const char *user,const char *pwd,int *level){
     *level=TS_PERM_ROOT;return 0;
 }
 #include "unlock.inc"
-int main(void){
+int main(void){ assert(psa_crypto_init() == PSA_SUCCESS);
     assert(unlock_local()!=0 && !calls && !reads && locked);
     input="local";busy=true;
     assert(unlock_local()!=0 && !reads && locked);

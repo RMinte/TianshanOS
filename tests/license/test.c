@@ -113,7 +113,7 @@ static void serve(void)
 }
 
 int main(int argc, char **argv)
-{
+{ assert(psa_crypto_init() == PSA_SUCCESS);
     for (int i = 0; i < 16; ++i) uid[i] = i+1;
     assert(boot(true) && !strcmp(binding, "TSD1-1ADK-VX6G-NQX3-SZ3B") && writes == 0);
     if (argc == 2 && !strcmp(argv[1], "--serve")) { serve(); return 0; }

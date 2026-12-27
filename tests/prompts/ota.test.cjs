@@ -21,7 +21,7 @@ async function device(language = 'zh-CN', includeWww = true) {
     } else h.load();
     for (const id of ['ota-progress-section', 'ota-state-text', 'ota-progress-bar',
         'ota-progress-percent', 'ota-progress-size', 'ota-message', 'ota-abort-btn',
-        'ota-url-include-www', 'ota-server-input', 'ota-url-input', 'ota-url-skip-verify',
+        'ota-url-include-www', 'ota-server-input', 'ota-url-input',
         'ota-file-input', 'ota-file-include-www', 'ota-manual', 'reboot-countdown']) h.el(id);
     h.el('ota-url-include-www').checked = includeWww;
     h.el('ota-file-include-www').checked = includeWww;
@@ -520,7 +520,7 @@ test('a late WWW start error cannot overwrite an acknowledged manual abort', asy
 
 
 for (const language of ['zh-CN', 'en-US']) for (const source of ['URL', 'SD card']) {
-    test(`${language}: ${source} companion retries keep source B and options until a new attempt C`, async () => {
+    test(`${language}: ${source} companion retries keep source B until a new attempt C`, async () => {
         const d = await device(language);
         const url = source === 'URL';
         const input = d.h.el(url ? 'ota-url-input' : 'ota-file-input');
@@ -529,14 +529,12 @@ for (const language of ['zh-CN', 'en-US']) for (const source of ['URL', 'SD card
         const endpoint = url ? 'ota.www.start' : 'ota.www.start_sdcard';
         const field = url ? 'url' : 'file';
         input.value = selected;
-        d.h.el('ota-url-skip-verify').checked = true;
         await d.h.run(url ? 'otaFromUrl()' : 'otaFromFile()');
         const app = d.calls.find(call => call.endpoint === (url ? 'ota.upgrade_url' : 'ota.upgrade_file'));
         assert.equal(app.params[field], selected);
         assert.equal(app.params.no_reboot, true);
         input.value = next;
         d.h.el('ota-server-input').value = 'https://ota.fixture.invalid/C';
-        d.h.el('ota-url-skip-verify').checked = false;
         d.state.wwwStart = 7;
         d.state.app = 'pending_reboot';
         await d.h.run('refreshOtaProgress()');
@@ -547,7 +545,6 @@ for (const language of ['zh-CN', 'en-US']) for (const source of ['URL', 'SD card
         assert.equal(starts.length, 3);
         for (const call of starts) {
             assert.equal(call.params[field], url ? 'https://ota.fixture.invalid/B/www.bin' : '/sdcard/B/www.bin');
-            if (url) assert.equal(call.params.skip_verify, true);
         }
         assert.equal(d.count('system.reboot'), 0);
         d.state.www = 'completed'; d.state.wwwBusy = false;
@@ -561,7 +558,6 @@ for (const language of ['zh-CN', 'en-US']) for (const source of ['URL', 'SD card
         await d.h.run('refreshOtaProgress()');
         const last = d.calls.filter(call => call.endpoint === endpoint).at(-1);
         assert.equal(last.params[field], url ? 'https://ota.fixture.invalid/C/www.bin' : '/sdcard/C/www.bin');
-        if (url) assert.equal(last.params.skip_verify, false);
     });
 }
 

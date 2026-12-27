@@ -1,190 +1,282 @@
-/* Copyright (c) 2016, Art <https://github.com/wildart>
+/* Copyright (C) Art <https://github.com/wildart>
  * All rights reserved.
  *
- * Redistribution and use in source and binary forms,
- * with or without modification, are permitted provided
- * that the following conditions are met:
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
  *
- *   Redistributions of source code must retain the above
- *   copyright notice, this list of conditions and the
- *   following disclaimer.
+ * 1. Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
  *
- *   Redistributions in binary form must reproduce the above
- *   copyright notice, this list of conditions and the following
- *   disclaimer in the documentation and/or other materials
- *   provided with the distribution.
+ * 2. Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
  *
- *   Neither the name of the copyright holder nor the names
- *   of any other contributors may be used to endorse or
- *   promote products derived from this software without
- *   specific prior written permission.
+ * 3. Neither the name of the copyright holder nor the names of its
+ *    contributors may be used to endorse or promote products derived from this
+ *    software without specific prior written permission.
  *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
- * CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
- * INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
- * OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
- * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING,
- * BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
- * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- * WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
- * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
- * USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY
- * OF SUCH DAMAGE.
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ * SPDX-License-Identifier: BSD-3-Clause
  */
 
 #include "libssh2_priv.h"
 
-#ifdef LIBSSH2_MBEDTLS /* compile only if we build with mbedtls */
+#ifdef LIBSSH2_MBEDTLS
 
-/* ESP-IDF debug logging */
-#ifdef ESP_PLATFORM
-#include "esp_log.h"
-#define MBEDTLS_DEBUG_TAG "libssh2_mbedtls"
-#define MBEDTLS_DEBUG(fmt, ...) ESP_LOGD(MBEDTLS_DEBUG_TAG, fmt, ##__VA_ARGS__)
-#define MBEDTLS_ERROR(fmt, ...) ESP_LOGE(MBEDTLS_DEBUG_TAG, fmt, ##__VA_ARGS__)
-#else
-#define MBEDTLS_DEBUG(fmt, ...) 
-#define MBEDTLS_ERROR(fmt, ...)
-#endif
-
-#if MBEDTLS_VERSION_NUMBER < 0x03000000
-#define mbedtls_cipher_info_get_key_bitlen(c) (c->key_bitlen)
-#define mbedtls_cipher_info_get_iv_size(c)    (c->iv_size)
-#define mbedtls_rsa_get_len(rsa)              (rsa->len)
-
-#define MBEDTLS_PRIVATE(m) m
-#endif
+#include <stdlib.h>
 
 /*******************************************************************/
 /*
  * mbedTLS backend: Global context handles
  */
 
-static mbedtls_entropy_context  _libssh2_mbedtls_entropy;
-static mbedtls_ctr_drbg_context _libssh2_mbedtls_ctr_drbg;
+#if MBEDTLS_VERSION_NUMBER < 0x04000000
+static mbedtls_entropy_context mbed_entropy;
+static mbedtls_ctr_drbg_context mbed_ctr_drbg;
+#define MBEDTLS_PK_PARSE_KEY(a, b, c, d, e) mbedtls_pk_parse_key(a, b, c, d, \
+    e, mbedtls_ctr_drbg_random, &mbed_ctr_drbg)
+#define MBEDTLS_PK_PARSE_KEYFILE(a, b, c)   mbedtls_pk_parse_keyfile(a, b, c, \
+    mbedtls_ctr_drbg_random, &mbed_ctr_drbg)
+#else
+#define MBEDTLS_PK_PARSE_KEY(a, b, c, d, e) mbedtls_pk_parse_key(a, b, c, d, e)
+#define MBEDTLS_PK_PARSE_KEYFILE(a, b, c)   mbedtls_pk_parse_keyfile(a, b, c)
+#endif
 
 /*******************************************************************/
 /*
  * mbedTLS backend: Generic functions
  */
 
-void
-_libssh2_mbedtls_init(void)
+void ssh2_crypto_init(void)
 {
-    int ret;
+    (void)psa_crypto_init();
 
-    mbedtls_entropy_init(&_libssh2_mbedtls_entropy);
-    mbedtls_ctr_drbg_init(&_libssh2_mbedtls_ctr_drbg);
+#if MBEDTLS_VERSION_NUMBER < 0x04000000
+    mbedtls_entropy_init(&mbed_entropy);
+    mbedtls_ctr_drbg_init(&mbed_ctr_drbg);
 
-    ret = mbedtls_ctr_drbg_seed(&_libssh2_mbedtls_ctr_drbg,
-                                mbedtls_entropy_func,
-                                &_libssh2_mbedtls_entropy, NULL, 0);
-    if(ret != 0)
-        mbedtls_ctr_drbg_free(&_libssh2_mbedtls_ctr_drbg);
-}
-
-void
-_libssh2_mbedtls_free(void)
-{
-    mbedtls_ctr_drbg_free(&_libssh2_mbedtls_ctr_drbg);
-    mbedtls_entropy_free(&_libssh2_mbedtls_entropy);
-}
-
-int
-_libssh2_mbedtls_random(unsigned char *buf, int len)
-{
-    int ret;
-    ret = mbedtls_ctr_drbg_random(&_libssh2_mbedtls_ctr_drbg, buf, len);
-    return ret == 0 ? 0 : -1;
-}
-
-static void
-_libssh2_mbedtls_safe_free(void *buf, int len)
-{
-#ifndef LIBSSH2_CLEAR_MEMORY
-    (void)len;
+    if(mbedtls_ctr_drbg_seed(&mbed_ctr_drbg, mbedtls_entropy_func,
+                             &mbed_entropy, NULL, 0))
+        mbedtls_ctr_drbg_free(&mbed_ctr_drbg);
 #endif
-
-    if(!buf)
-        return;
-
-#ifdef LIBSSH2_CLEAR_MEMORY
-    if(len > 0)
-        _libssh2_explicit_zero(buf, len);
-#endif
-
-    mbedtls_free(buf);
 }
 
-int
-_libssh2_mbedtls_cipher_init(_libssh2_cipher_ctx *ctx,
-                             _libssh2_cipher_type(algo),
-                             unsigned char *iv,
-                             unsigned char *secret,
-                             int encrypt)
+void ssh2_crypto_exit(void)
+{
+    mbedtls_psa_crypto_free();
+
+#if MBEDTLS_VERSION_NUMBER < 0x04000000
+    mbedtls_ctr_drbg_free(&mbed_ctr_drbg);
+    mbedtls_entropy_free(&mbed_entropy);
+#endif
+}
+
+int ssh2_random(unsigned char *buf, size_t len)
+{
+    return psa_generate_random(buf, len) == PSA_SUCCESS ? 0 : -1;
+}
+
+int ssh2_cipher_init(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
+                     unsigned char *iv, unsigned char *secret, int encrypt)
 {
     const mbedtls_cipher_info_t *cipher_info;
-    int ret, op;
+    mbedtls_operation_t op;
+    int ret;
 
     if(!ctx)
         return -1;
 
-    op = encrypt == 0 ? MBEDTLS_ENCRYPT : MBEDTLS_DECRYPT;
+    memset(ctx, 0, sizeof(*ctx));
+
+#if LIBSSH2_AES_GCM
+    /* Check if this is a GCM algorithm */
+    if(algo == MBEDTLS_CIPHER_AES_128_GCM ||
+       algo == MBEDTLS_CIPHER_AES_256_GCM) {
+        unsigned int keybits;
+
+        ctx->is_aesgcm = 1;
+
+        /* Store the initial IV (will be incremented per packet) */
+        memcpy(ctx->u.gcm.iv, iv, sizeof(ctx->u.gcm.iv));
+
+        /* Initialize GCM context */
+        mbedtls_gcm_init(&ctx->u.gcm.ctx);
+
+        /* Set key length based on algorithm */
+        if(algo == MBEDTLS_CIPHER_AES_128_GCM)
+            keybits = 128;
+        else /* MBEDTLS_CIPHER_AES_256_GCM */
+            keybits = 256;
+
+        /* Setup GCM with AES cipher and key */
+        if(mbedtls_gcm_setkey(&ctx->u.gcm.ctx, MBEDTLS_CIPHER_ID_AES,
+                              secret, keybits)) {
+            mbedtls_gcm_free(&ctx->u.gcm.ctx);
+            return -1;
+        }
+
+        return 0;
+    }
+#endif
+
+    /* Non-GCM algorithms: use cipher API */
+    op = encrypt ? MBEDTLS_ENCRYPT : MBEDTLS_DECRYPT;
 
     cipher_info = mbedtls_cipher_info_from_type(algo);
     if(!cipher_info)
         return -1;
 
-    mbedtls_cipher_init(ctx);
-    ret = mbedtls_cipher_setup(ctx, cipher_info);
-    if(!ret)
-        ret = mbedtls_cipher_setkey(ctx,
-                  secret,
-                  mbedtls_cipher_info_get_key_bitlen(cipher_info),
-                  op);
+    mbedtls_cipher_init(&ctx->u.cipher);
+    ret = mbedtls_cipher_setup(&ctx->u.cipher, cipher_info);
+
+    /* libssh2 computes and adds SSH packet padding itself, so for CBC
+       tell mbedTLS to expect no padding on the cipher layer. Only call
+       set_padding_mode for CBC ciphers since other modes (CTR, stream)
+       are not applicable and causes an error. */
+    if(!ret &&
+       (algo == MBEDTLS_CIPHER_AES_128_CBC ||
+        algo == MBEDTLS_CIPHER_AES_192_CBC ||
+        algo == MBEDTLS_CIPHER_AES_256_CBC
+#if LIBSSH2_3DES
+        || algo == MBEDTLS_CIPHER_DES_EDE3_CBC
+#endif
+       )
+      )
+        ret = mbedtls_cipher_set_padding_mode(&ctx->u.cipher,
+                                              MBEDTLS_PADDING_NONE);
 
     if(!ret)
-        ret = mbedtls_cipher_set_iv(ctx, iv,
+        ret = mbedtls_cipher_setkey(&ctx->u.cipher, secret,
+                  (int)mbedtls_cipher_info_get_key_bitlen(cipher_info), op);
+
+    if(!ret)
+        ret = mbedtls_cipher_set_iv(&ctx->u.cipher, iv,
                   mbedtls_cipher_info_get_iv_size(cipher_info));
+
+    if(ret)
+        mbedtls_cipher_free(&ctx->u.cipher);
 
     return ret == 0 ? 0 : -1;
 }
 
-int
-_libssh2_mbedtls_cipher_crypt(_libssh2_cipher_ctx *ctx,
-                              _libssh2_cipher_type(algo),
-                              int encrypt,
-                              unsigned char *block,
-                              size_t blocklen)
+int ssh2_cipher_crypt(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
+                      int encrypt, unsigned char *block, size_t blocksize,
+                      int firstlast)
 {
     int ret;
     unsigned char *output;
     size_t osize, olen, finish_olen;
 
-    (void) encrypt;
-    (void) algo;
+    if(!ctx)
+        return -1;
 
-    osize = blocklen + mbedtls_cipher_get_block_size(ctx);
+    (void)algo;
 
-    output = (unsigned char *)mbedtls_calloc(osize, sizeof(char));
+#if LIBSSH2_AES_GCM
+    if(ctx->is_aesgcm) {
+        unsigned char buf[32];
+        unsigned char tag[16];  /* GCM authentication tag */
+        const int authlen = sizeof(tag);
+        const int aadlen = IS_FIRST(firstlast) ? 4 : 0;
+        const int authenticationtag = IS_LAST(firstlast) ? authlen : 0;
+        size_t cryptlen; /* length of encrypt */
+
+        if(blocksize > sizeof(buf) ||
+           blocksize < (size_t)(aadlen + authenticationtag))
+            return -1;
+
+        cryptlen = blocksize - aadlen - authenticationtag;
+
+        /* First block: start GCM operation */
+        if(IS_FIRST(firstlast)) {
+            if(mbedtls_gcm_starts(&ctx->u.gcm.ctx,
+                                  encrypt ? MBEDTLS_GCM_ENCRYPT
+                                          : MBEDTLS_GCM_DECRYPT,
+                                  ctx->u.gcm.iv, sizeof(ctx->u.gcm.iv)))
+                return -1;
+
+            /* Process AAD (Additional Authenticated Data) */
+            if(aadlen && mbedtls_gcm_update_ad(&ctx->u.gcm.ctx, block, aadlen))
+                return -1;
+        }
+
+        /* Process payload */
+        if(cryptlen > 0) {
+            olen = 0;
+            if(mbedtls_gcm_update(&ctx->u.gcm.ctx,
+                                  block + aadlen, cryptlen,
+                                  buf, cryptlen, &olen))
+                return -1;
+            memcpy(block + aadlen, buf, olen);
+        }
+
+        ret = 0;
+
+        /* Last block: finalize and handle authentication tag */
+        if(IS_LAST(firstlast)) {
+            unsigned char finish_buf[16];
+            int i;
+
+            finish_olen = 0;
+            if(mbedtls_gcm_finish(&ctx->u.gcm.ctx,
+                                  finish_buf, sizeof(finish_buf),
+                                  &finish_olen, tag, authlen))
+                return -1;
+
+            if(encrypt)
+                memcpy(block + blocksize - authlen, tag, authlen);
+            else if(ssh2_timingsafe_bcmp(tag, block + blocksize - authlen,
+                                         authlen))
+                ret = -1;  /* GCM auth failed */
+
+            /* Increment IV for next packet */
+            for(i = 11; i >= 4; i--)
+                if(++ctx->u.gcm.iv[i])
+                    break;
+        }
+
+        return ret;
+    }
+#else
+    (void)encrypt;
+    (void)algo;
+    (void)firstlast;
+#endif
+
+    /* Non-GCM algorithms: use standard cipher API */
+    osize = blocksize + mbedtls_cipher_get_block_size(&ctx->u.cipher);
+
+    output = mbedtls_calloc(osize, sizeof(char));
     if(output) {
-        ret = mbedtls_cipher_reset(ctx);
+        olen = 0;
+        finish_olen = 0;
 
+        ret = mbedtls_cipher_reset(&ctx->u.cipher);
         if(!ret)
-            ret = mbedtls_cipher_update(ctx, block, blocklen, output, &olen);
-
+            ret = mbedtls_cipher_update(&ctx->u.cipher, block,
+                                        blocksize, output, &olen);
         if(!ret)
-            ret = mbedtls_cipher_finish(ctx, output + olen, &finish_olen);
-
+            ret = mbedtls_cipher_finish(&ctx->u.cipher,
+                                        output + olen, &finish_olen);
         if(!ret) {
             olen += finish_olen;
             memcpy(block, output, olen);
         }
 
-        _libssh2_mbedtls_safe_free(output, osize);
+        if(osize)
+            ssh2_explicit_zero(output, osize * sizeof(char));
+        mbedtls_free(output);
     }
     else
         ret = -1;
@@ -192,64 +284,74 @@ _libssh2_mbedtls_cipher_crypt(_libssh2_cipher_ctx *ctx,
     return ret == 0 ? 0 : -1;
 }
 
-void
-_libssh2_mbedtls_cipher_dtor(_libssh2_cipher_ctx *ctx)
+void ssh2_cipher_dtor(ssh2_cipher_ctx *ctx)
 {
-    mbedtls_cipher_free(ctx);
+    if(!ctx)
+        return;
+
+#if LIBSSH2_AES_GCM
+    if(ctx->is_aesgcm) {
+        mbedtls_gcm_free(&ctx->u.gcm.ctx);
+        return;
+    }
+#endif
+
+    mbedtls_cipher_free(&ctx->u.cipher);
 }
 
-
-int
-_libssh2_mbedtls_hash_init(mbedtls_md_context_t *ctx,
-                          mbedtls_md_type_t mdtype,
-                          const unsigned char *key, unsigned long keylen)
+int ssh2_hash_init(ssh2_hash_ctx *ctx, ssh2_hash_alg alg)
 {
-    const mbedtls_md_info_t *md_info;
-    int ret, hmac;
+    *ctx = psa_hash_operation_init();
+    return psa_hash_setup(ctx, alg) == PSA_SUCCESS;
+}
 
-    md_info = mbedtls_md_info_from_type(mdtype);
-    if(!md_info)
+int ssh2_hash_final(ssh2_hash_ctx *ctx, void *digest, size_t digest_len)
+{
+    size_t actual_len;
+    return psa_hash_finish(ctx, digest, digest_len,
+                           &actual_len) == PSA_SUCCESS;
+}
+
+int ssh2_hmac_ctx_init(ssh2_hmac_ctx *ctx)
+{
+    ctx->mac = psa_mac_operation_init();
+    ctx->key_id = PSA_KEY_ID_NULL;
+    return 1;
+}
+
+int ssh2_hmac_init(ssh2_hmac_ctx *ctx, ssh2_hmac_alg alg,
+                   void *key, size_t key_len)
+{
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    psa_algorithm_t alg_hmac = PSA_ALG_HMAC(alg);
+
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_MESSAGE);
+    psa_set_key_algorithm(&attr, alg_hmac);
+    psa_set_key_type(&attr, PSA_KEY_TYPE_HMAC);
+
+    if(psa_import_key(&attr, key, key_len, &ctx->key_id) != PSA_SUCCESS)
         return 0;
 
-    hmac = key == NULL ? 0 : 1;
-
-    mbedtls_md_init(ctx);
-    ret = mbedtls_md_setup(ctx, md_info, hmac);
-    if(!ret) {
-        if(hmac)
-            ret = mbedtls_md_hmac_starts(ctx, key, keylen);
-        else
-            ret = mbedtls_md_starts(ctx);
+    if(psa_mac_sign_setup(&ctx->mac, ctx->key_id, alg_hmac) != PSA_SUCCESS) {
+        ssh2_hmac_cleanup(ctx);
+        return 0;
     }
 
-    return ret == 0 ? 1 : 0;
+    return 1;
 }
 
-int
-_libssh2_mbedtls_hash_final(mbedtls_md_context_t *ctx, unsigned char *hash)
+int ssh2_hmac_final(ssh2_hmac_ctx *ctx, void *mac, size_t mac_len)
 {
-    int ret;
-
-    ret = mbedtls_md_finish(ctx, hash);
-    mbedtls_md_free(ctx);
-
-    return ret == 0 ? 0 : -1;
+    size_t actual_len;
+    return psa_mac_sign_finish(&ctx->mac, mac, mac_len,
+                               &actual_len) == PSA_SUCCESS;
 }
 
-int
-_libssh2_mbedtls_hash(const unsigned char *data, unsigned long datalen,
-                      mbedtls_md_type_t mdtype, unsigned char *hash)
+void ssh2_hmac_cleanup(ssh2_hmac_ctx *ctx)
 {
-    const mbedtls_md_info_t *md_info;
-    int ret;
-
-    md_info = mbedtls_md_info_from_type(mdtype);
-    if(!md_info)
-        return 0;
-
-    ret = mbedtls_md(md_info, data, datalen, hash);
-
-    return ret == 0 ? 0 : -1;
+    (void)psa_mac_abort(&ctx->mac);
+    psa_destroy_key(ctx->key_id);
+    ctx->key_id = PSA_KEY_ID_NULL;
 }
 
 /*******************************************************************/
@@ -257,21 +359,18 @@ _libssh2_mbedtls_hash(const unsigned char *data, unsigned long datalen,
  * mbedTLS backend: BigNumber functions
  */
 
-_libssh2_bn *
-_libssh2_mbedtls_bignum_init(void)
+ssh2_bn *ssh2_bn_init(void)
 {
-    _libssh2_bn *bignum;
+    ssh2_bn *bignum;
 
-    bignum = (_libssh2_bn *)mbedtls_calloc(1, sizeof(_libssh2_bn));
-    if(bignum) {
+    bignum = mbedtls_calloc(1, sizeof(ssh2_bn));
+    if(bignum)
         mbedtls_mpi_init(bignum);
-    }
 
     return bignum;
 }
 
-void
-_libssh2_mbedtls_bignum_free(_libssh2_bn *bn)
+void ssh2_bn_free(ssh2_bn *bn)
 {
     if(bn) {
         mbedtls_mpi_free(bn);
@@ -279,688 +378,578 @@ _libssh2_mbedtls_bignum_free(_libssh2_bn *bn)
     }
 }
 
-static int
-_libssh2_mbedtls_bignum_random(_libssh2_bn *bn, int bits, int top, int bottom)
+int ssh2_bn_from_bin(ssh2_bn **bn, const unsigned char *bin, size_t len)
 {
+    if(!bn || !bin || !len)
+        return -1;
+
+    if(!*bn) {
+        *bn = ssh2_bn_init();
+        if(!*bn)
+            return -1;
+    }
+
+    return mbedtls_mpi_read_binary(*bn, bin, len);
+}
+
+static int mbed_bn_random(ssh2_bn *bn, int bits, int top, int bottom)
+{
+    uint8_t *buf;
     size_t len;
-    int err;
-    int i;
+    size_t i;
+    int ret;
 
     if(!bn || bits <= 0)
         return -1;
 
     len = (bits + 7) >> 3;
-    err = mbedtls_mpi_fill_random(bn, len, mbedtls_ctr_drbg_random,
-                                  &_libssh2_mbedtls_ctr_drbg);
-    if(err)
+
+    buf = mbedtls_calloc(1, len);
+    if(!buf)
         return -1;
 
-    /* Zero unused bits above the most significant bit*/
-    for(i = len*8 - 1; bits <= i; --i) {
-        err = mbedtls_mpi_set_bit(bn, i, 0);
-        if(err)
-            return -1;
+    if(psa_generate_random(buf, len) != PSA_SUCCESS) {
+        ssh2_explicit_zero(buf, len);
+        mbedtls_free(buf);
+        return -1;
     }
+
+    ret = mbedtls_mpi_read_binary(bn, buf, len);
+    ssh2_explicit_zero(buf, len);
+    mbedtls_free(buf);
+    if(ret)
+        return -1;
+
+    /* Zero unused bits above the most significant bit */
+    for(i = (len * 8) - 1; (size_t)bits <= i; --i)
+        if(mbedtls_mpi_set_bit(bn, i, 0))
+            return -1;
 
     /* If `top` is -1, the most significant bit of the random number can be
        zero.  If top is 0, the most significant bit of the random number is
        set to 1, and if top is 1, the two most significant bits of the number
-       will be set to 1, so that the product of two such random numbers will
-       always have 2*bits length.
-    */
-    for(i = 0; i <= top; ++i) {
-        err = mbedtls_mpi_set_bit(bn, bits-i-1, 1);
-        if(err)
-            return -1;
-    }
+       is set to 1, so that the product of two such random numbers always
+       have 2 * bits length. */
+    if(top >= 0)
+        for(i = 0; i <= (size_t)top; ++i)
+            if(mbedtls_mpi_set_bit(bn, bits - i - 1, 1))
+                return -1;
 
     /* make odd by setting first bit in least significant byte */
-    if(bottom) {
-        err = mbedtls_mpi_set_bit(bn, 0, 1);
-        if(err)
-            return -1;
-    }
+    if(bottom && mbedtls_mpi_set_bit(bn, 0, 1))
+        return -1;
 
     return 0;
 }
 
+/* Import a parsed private key into PSA as a signing key of the expected
+   type. Attributes (including the key size) come from the key itself. */
+static int mbed_pk_to_psa(const mbedtls_pk_context *pkey,
+                          psa_key_type_t type, psa_algorithm_t alg,
+                          psa_key_id_t *key_id)
+{
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    int ret = -1;
+
+    if(mbedtls_pk_get_psa_attributes(pkey, PSA_KEY_USAGE_SIGN_HASH,
+                                     &attr) == 0 &&
+       psa_get_key_type(&attr) == type) {
+        psa_set_key_algorithm(&attr, alg);
+        if(mbedtls_pk_import_into_psa(pkey, &attr, key_id) == 0)
+            ret = 0;
+    }
+    psa_reset_key_attributes(&attr);
+
+    return ret;
+}
+
+/* Write a big-endian unsigned integer as an SSH mpint (uint32 length +
+   minimal two's complement bytes). Needs up to len + 5 bytes at p. */
+static unsigned char *mbed_write_mpint(unsigned char *p,
+                                       const unsigned char *bn, size_t len)
+{
+    while(len > 0 && *bn == 0) {
+        bn++;
+        len--;
+    }
+    if(len > 0 && (*bn & 0x80)) {
+        ssh2_htonu32(p, (uint32_t)(len + 1));
+        p += 4;
+        *p++ = 0;
+    }
+    else {
+        ssh2_htonu32(p, (uint32_t)len);
+        p += 4;
+    }
+    if(len)
+        memcpy(p, bn, len);
+    return p + len;
+}
 
 /*******************************************************************/
 /*
  * mbedTLS backend: RSA functions
  */
 
-int
-_libssh2_mbedtls_rsa_new(libssh2_rsa_ctx **rsa,
-                        const unsigned char *edata,
-                        unsigned long elen,
-                        const unsigned char *ndata,
-                        unsigned long nlen,
-                        const unsigned char *ddata,
-                        unsigned long dlen,
-                        const unsigned char *pdata,
-                        unsigned long plen,
-                        const unsigned char *qdata,
-                        unsigned long qlen,
-                        const unsigned char *e1data,
-                        unsigned long e1len,
-                        const unsigned char *e2data,
-                        unsigned long e2len,
-                        const unsigned char *coeffdata,
-                        unsigned long coefflen)
+#if LIBSSH2_RSA
+int ssh2_rsa_new(ssh2_rsa_ctx **rsa, LIBSSH2_SESSION *session,
+                 const unsigned char *edata, size_t elen,
+                 const unsigned char *ndata, size_t nlen,
+                 const unsigned char *ddata, size_t dlen,
+                 const unsigned char *pdata, size_t plen,
+                 const unsigned char *qdata, size_t qlen,
+                 const unsigned char *e1data, size_t e1len,
+                 const unsigned char *e2data, size_t e2len,
+                 const unsigned char *coeffdata, size_t coefflen)
 {
-    int ret;
-    libssh2_rsa_ctx *ctx;
+    int ret = -1;
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    mbedtls_mpi mpi;
 
-    ctx = (libssh2_rsa_ctx *) mbedtls_calloc(1, sizeof(libssh2_rsa_ctx));
-    if(ctx != NULL) {
-#if MBEDTLS_VERSION_NUMBER >= 0x03000000
-        mbedtls_rsa_init(ctx);
-#else
-        mbedtls_rsa_init(ctx, MBEDTLS_RSA_PKCS_V15, 0);
-#endif
-    }
-    else
-        return -1;
+    unsigned char buf[PSA_EXPORT_KEY_PAIR_MAX_SIZE];
+    unsigned char *start = buf;
+    unsigned char *p = buf + sizeof(buf); /* write backwards ending at p */
 
-    /* !checksrc! disable ASSIGNWITHINCONDITION 1 */
-    if((ret = mbedtls_mpi_read_binary(&(ctx->MBEDTLS_PRIVATE(E)),
-                                      edata, elen) ) != 0 ||
-       (ret = mbedtls_mpi_read_binary(&(ctx->MBEDTLS_PRIVATE(N)),
-                                      ndata, nlen) ) != 0) {
-        ret = -1;
+    mbedtls_mpi_init(&mpi);
+
+    *rsa = SSH2_CALLOC(session, sizeof(**rsa));
+    if(!*rsa)
+        goto failed;
+
+    **rsa = PSA_KEY_ID_NULL;
+
+    if(ddata)
+        if(mbedtls_mpi_read_binary(&mpi, coeffdata, coefflen) != 0 ||
+           mbedtls_asn1_write_mpi(&p, start, &mpi) < 0 ||
+           mbedtls_mpi_read_binary(&mpi, e2data, e2len) != 0 ||
+           mbedtls_asn1_write_mpi(&p, start, &mpi) < 0 ||
+           mbedtls_mpi_read_binary(&mpi, e1data, e1len) != 0 ||
+           mbedtls_asn1_write_mpi(&p, start, &mpi) < 0 ||
+           mbedtls_mpi_read_binary(&mpi, qdata, qlen) != 0 ||
+           mbedtls_asn1_write_mpi(&p, start, &mpi) < 0 ||
+           mbedtls_mpi_read_binary(&mpi, pdata, plen) != 0 ||
+           mbedtls_asn1_write_mpi(&p, start, &mpi) < 0 ||
+           mbedtls_mpi_read_binary(&mpi, ddata, dlen) != 0 ||
+           mbedtls_asn1_write_mpi(&p, start, &mpi) < 0)
+            goto failed;
+
+    if(mbedtls_mpi_read_binary(&mpi, edata, elen) != 0 ||
+       mbedtls_asn1_write_mpi(&p, start, &mpi) < 0 ||
+       mbedtls_mpi_read_binary(&mpi, ndata, nlen) != 0 ||
+       mbedtls_asn1_write_mpi(&p, start, &mpi) < 0 ||
+       (ddata && mbedtls_asn1_write_int(&p, start, 0) < 0))
+        goto failed;
+
+    mbedtls_mpi_free(&mpi);
+
+    /* Wrap all content into a SEQUENCE with header tag + content length */
+    if(mbedtls_asn1_write_len(&p, start, buf + sizeof(buf) - p) < 0 ||
+       mbedtls_asn1_write_tag(&p, start, 0x30) < 0)
+        goto failed;
+
+    psa_set_key_usage_flags(&attr, ddata ? PSA_KEY_USAGE_SIGN_HASH
+                                         : PSA_KEY_USAGE_VERIFY_MESSAGE);
+    psa_set_key_algorithm(&attr, PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_ANY_HASH));
+    psa_set_key_type(&attr, ddata ? PSA_KEY_TYPE_RSA_KEY_PAIR
+                                  : PSA_KEY_TYPE_RSA_PUBLIC_KEY);
+    if(psa_import_key(&attr, p, buf + sizeof(buf) - p, *rsa) == PSA_SUCCESS)
+        ret = 0;
+
+failed:
+
+    if(ret && *rsa) {
+        ssh2_rsa_free(*rsa, session);
+        *rsa = NULL;
     }
 
-    if(!ret) {
-        ctx->MBEDTLS_PRIVATE(len) =
-            mbedtls_mpi_size(&(ctx->MBEDTLS_PRIVATE(N)));
-    }
+    mbedtls_mpi_free(&mpi);
+    if(ddata)
+        ssh2_explicit_zero(buf, sizeof(buf));
 
-    if(!ret && ddata) {
-        /* !checksrc! disable ASSIGNWITHINCONDITION 1 */
-        if((ret = mbedtls_mpi_read_binary(&(ctx->MBEDTLS_PRIVATE(D)),
-                                          ddata, dlen) ) != 0 ||
-           (ret = mbedtls_mpi_read_binary(&(ctx->MBEDTLS_PRIVATE(P)),
-                                          pdata, plen) ) != 0 ||
-           (ret = mbedtls_mpi_read_binary(&(ctx->MBEDTLS_PRIVATE(Q)),
-                                          qdata, qlen) ) != 0 ||
-           (ret = mbedtls_mpi_read_binary(&(ctx->MBEDTLS_PRIVATE(DP)),
-                                          e1data, e1len) ) != 0 ||
-           (ret = mbedtls_mpi_read_binary(&(ctx->MBEDTLS_PRIVATE(DQ)),
-                                          e2data, e2len) ) != 0 ||
-           (ret = mbedtls_mpi_read_binary(&(ctx->MBEDTLS_PRIVATE(QP)),
-                                          coeffdata, coefflen) )
-           != 0) {
-            ret = -1;
-        }
-        ret = mbedtls_rsa_check_privkey(ctx);
-    }
-    else if(!ret) {
-        ret = mbedtls_rsa_check_pubkey(ctx);
-    }
-
-    if(ret && ctx) {
-        _libssh2_mbedtls_rsa_free(ctx);
-        ctx = NULL;
-    }
-    *rsa = ctx;
     return ret;
 }
 
-int
-_libssh2_mbedtls_rsa_new_private(libssh2_rsa_ctx **rsa,
-                                LIBSSH2_SESSION *session,
-                                const char *filename,
-                                const unsigned char *passphrase)
+int ssh2_rsa_new_priv(ssh2_rsa_ctx **rsa,
+                      LIBSSH2_SESSION *session,
+                      const char *filename,
+                      const char *blob, size_t blob_len,
+                      const char *passphrase)
 {
-    int ret;
+    int ret = -1;
     mbedtls_pk_context pkey;
-    mbedtls_rsa_context *pk_rsa;
+    (void)session;
 
-    *rsa = (libssh2_rsa_ctx *) LIBSSH2_ALLOC(session, sizeof(libssh2_rsa_ctx));
-    if(*rsa == NULL)
-        return -1;
+    *rsa = SSH2_CALLOC(session, sizeof(**rsa));
+    if(!*rsa)
+        goto failed;
 
-#if MBEDTLS_VERSION_NUMBER >= 0x03000000
-    mbedtls_rsa_init(*rsa);
-#else
-    mbedtls_rsa_init(*rsa, MBEDTLS_RSA_PKCS_V15, 0);
-#endif
-    mbedtls_pk_init(&pkey);
+    **rsa = PSA_KEY_ID_NULL;
 
-#if MBEDTLS_VERSION_NUMBER >= 0x03000000
-    ret = mbedtls_pk_parse_keyfile(&pkey, filename, (char *)passphrase,
-                                   mbedtls_ctr_drbg_random,
-                                   &_libssh2_mbedtls_ctr_drbg);
-#else
-    ret = mbedtls_pk_parse_keyfile(&pkey, filename, (char *)passphrase);
-#endif
-    if(ret != 0 || mbedtls_pk_get_type(&pkey) != MBEDTLS_PK_RSA) {
-        mbedtls_pk_free(&pkey);
-        mbedtls_rsa_free(*rsa);
-        LIBSSH2_FREE(session, *rsa);
-        *rsa = NULL;
-        return -1;
+    if(filename) {
+        mbedtls_pk_init(&pkey);
+        ret = MBEDTLS_PK_PARSE_KEYFILE(&pkey, filename, passphrase);
+        if(!ret)
+            ret = mbed_pk_to_psa(&pkey, PSA_KEY_TYPE_RSA_KEY_PAIR,
+                                 PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_ANY_HASH),
+                                 *rsa);
+    }
+    else {
+        /* mbedTLS checks in "mbedtls/pkparse.c:1184" if
+              "key[keylen - 1] != '\0'"
+           private-key from memory fails if the last byte is not a null byte */
+        unsigned char *data_nullterm = SSH2_CALLOC(session, blob_len + 1);
+        if(!data_nullterm)
+            goto failed;
+        memcpy(data_nullterm, blob, blob_len);
+        data_nullterm[blob_len] = '\0';
+
+        mbedtls_pk_init(&pkey);
+        ret = MBEDTLS_PK_PARSE_KEY(&pkey, data_nullterm, blob_len + 1,
+                                   (const unsigned char *)passphrase,
+                                   passphrase ? strlen(passphrase) : 0);
+        ssh2_zero_free(session, data_nullterm, blob_len + 1);
+
+        if(!ret)
+            ret = mbed_pk_to_psa(&pkey, PSA_KEY_TYPE_RSA_KEY_PAIR,
+                                 PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_ANY_HASH),
+                                 *rsa);
     }
 
-    pk_rsa = mbedtls_pk_rsa(pkey);
-    mbedtls_rsa_copy(*rsa, pk_rsa);
     mbedtls_pk_free(&pkey);
 
-    return 0;
+failed:
+
+    if(ret && *rsa) {
+        ssh2_rsa_free(*rsa, session);
+        *rsa = NULL;
+    }
+
+    return ret;
 }
 
-int
-_libssh2_mbedtls_rsa_new_private_frommemory(libssh2_rsa_ctx **rsa,
-                                           LIBSSH2_SESSION *session,
-                                           const char *filedata,
-                                           size_t filedata_len,
-                                           unsigned const char *passphrase)
-{
-    int ret;
-    mbedtls_pk_context pkey;
-    mbedtls_rsa_context *pk_rsa;
-    void *filedata_nullterm;
-    size_t pwd_len;
-
-    MBEDTLS_DEBUG("rsa_new_private_frommemory: filedata_len=%zu", filedata_len);
-
-    *rsa = (libssh2_rsa_ctx *) mbedtls_calloc(1, sizeof(libssh2_rsa_ctx));
-    if(*rsa == NULL)
-        return -1;
-
-    /*
-    mbedtls checks in "mbedtls/pkparse.c:1184" if "key[keylen - 1] != '\0'"
-    private-key from memory will fail if the last byte is not a null byte
-    */
-    filedata_nullterm = mbedtls_calloc(filedata_len + 1, 1);
-    if(filedata_nullterm == NULL) {
-        mbedtls_free(*rsa);
-        *rsa = NULL;
-        return -1;
-    }
-    memcpy(filedata_nullterm, filedata, filedata_len);
-
-    MBEDTLS_DEBUG("calling mbedtls_pk_parse_key with len=%zu", filedata_len + 1);
-
-    mbedtls_pk_init(&pkey);
-
-    pwd_len = passphrase != NULL ? strlen((const char *)passphrase) : 0;
-#if MBEDTLS_VERSION_NUMBER >= 0x03000000
-    ret = mbedtls_pk_parse_key(&pkey, (unsigned char *)filedata_nullterm,
-                               filedata_len + 1,
-                               passphrase, pwd_len,
-                               mbedtls_ctr_drbg_random,
-                               &_libssh2_mbedtls_ctr_drbg);
-#else
-    ret = mbedtls_pk_parse_key(&pkey, (unsigned char *)filedata_nullterm,
-                               filedata_len + 1,
-                               passphrase, pwd_len);
-#endif
-
-    if(ret != 0) {
-        MBEDTLS_ERROR("mbedtls_pk_parse_key failed: ret=%d (0x%04x)", ret, (unsigned int)-ret);
-    } else {
-        MBEDTLS_DEBUG("mbedtls_pk_parse_key success, type=%d (RSA=%d)", 
-                mbedtls_pk_get_type(&pkey), MBEDTLS_PK_RSA);
-    }
-
-    _libssh2_mbedtls_safe_free(filedata_nullterm, filedata_len);
-
-    if(ret != 0 || mbedtls_pk_get_type(&pkey) != MBEDTLS_PK_RSA) {
-        mbedtls_pk_free(&pkey);
-        mbedtls_rsa_free(*rsa);
-        LIBSSH2_FREE(session, *rsa);
-        *rsa = NULL;
-        return -1;
-    }
-
-    pk_rsa = mbedtls_pk_rsa(pkey);
-    mbedtls_rsa_copy(*rsa, pk_rsa);
-    mbedtls_pk_free(&pkey);
-
-    return 0;
-}
-
-int
-_libssh2_mbedtls_rsa_sha2_verify(libssh2_rsa_ctx * rsactx,
+int ssh2_rsa_sha2_verify(ssh2_rsa_ctx *rsa, LIBSSH2_SESSION *session,
                          size_t hash_len,
-                         const unsigned char *sig,
-                         unsigned long sig_len,
-                         const unsigned char *m, unsigned long m_len)
+                         const unsigned char *sig, size_t sig_len,
+                         const unsigned char *m, size_t m_len)
 {
-    int ret;
-    int md_type;
-    unsigned char *hash = malloc(hash_len);
-    if(hash == NULL)
-        return -1;
+    ssh2_hash_alg hash_alg;
 
-    if(hash_len == SHA_DIGEST_LENGTH) {
-        md_type = MBEDTLS_MD_SHA1;
-    }
-    else if(hash_len == SHA256_DIGEST_LENGTH) {
-        md_type = MBEDTLS_MD_SHA256;
-    }
-    else if(hash_len == SHA512_DIGEST_LENGTH) {
-        md_type = MBEDTLS_MD_SHA512;
-    }
-    else{
-        free(hash);
+    (void)session;
+
+#if LIBSSH2_RSA_SHA1
+    if(hash_len == SSH2_SHA1_DIG_LEN)
+        hash_alg = SSH2_SHA1_ALG;
+    else
+#endif
+    if(hash_len == SSH2_SHA256_DIG_LEN)
+        hash_alg = SSH2_SHA256_ALG;
+    else if(hash_len == SSH2_SHA512_DIG_LEN)
+        hash_alg = SSH2_SHA512_ALG;
+    else {
         return -1; /* unsupported digest */
     }
-    ret = _libssh2_mbedtls_hash(m, m_len, md_type, hash);
 
-    if(ret != 0) {
-        free(hash);
-        return -1; /* failure */
-    }
-
-#if MBEDTLS_VERSION_NUMBER >= 0x03000000
-    ret = mbedtls_rsa_pkcs1_verify(rsactx,
-                                   md_type, hash_len,
-                                   hash, sig);
-#else
-    ret = mbedtls_rsa_pkcs1_verify(rsactx, NULL, NULL, MBEDTLS_RSA_PUBLIC,
-                                   md_type, hash_len,
-                                   hash, sig);
-#endif
-    free(hash);
-
-    return (ret == 0) ? 0 : -1;
-}
-
-int
-_libssh2_mbedtls_rsa_sha1_verify(libssh2_rsa_ctx * rsactx,
-                         const unsigned char *sig,
-                         unsigned long sig_len,
-                         const unsigned char *m, unsigned long m_len)
-{
-    return _libssh2_mbedtls_rsa_sha2_verify(rsactx, SHA_DIGEST_LENGTH,
-                                            sig, sig_len, m, m_len);
-}
-
-int
-_libssh2_mbedtls_rsa_sha2_sign(LIBSSH2_SESSION *session,
-                              libssh2_rsa_ctx *rsa,
-                              const unsigned char *hash,
-                              size_t hash_len,
-                              unsigned char **signature,
-                              size_t *signature_len)
-{
-    int ret;
-    unsigned char *sig;
-    unsigned int sig_len;
-    int md_type;
-    (void)hash_len;
-
-    sig_len = mbedtls_rsa_get_len(rsa);
-    sig = LIBSSH2_ALLOC(session, sig_len);
-    if(!sig) {
+    if(psa_verify_message(*rsa, PSA_ALG_RSA_PKCS1V15_SIGN(hash_alg),
+                          m, m_len, sig, sig_len) != PSA_SUCCESS)
         return -1;
-    }
-    ret = 0;
-    if(hash_len == SHA_DIGEST_LENGTH) {
-        md_type = MBEDTLS_MD_SHA1;
-    }
-    else if(hash_len == SHA256_DIGEST_LENGTH) {
-        md_type = MBEDTLS_MD_SHA256;
-    }
-    else if(hash_len == SHA512_DIGEST_LENGTH) {
-        md_type = MBEDTLS_MD_SHA512;
-    }
-    else {
-        _libssh2_error(session, LIBSSH2_ERROR_PROTO,
-                       "Unsupported hash digest length");
-        ret = -1;
-    }
-    if(ret == 0) {
-#if MBEDTLS_VERSION_NUMBER >= 0x03000000
-        ret = mbedtls_rsa_pkcs1_sign(rsa,
-                                     mbedtls_ctr_drbg_random,
-                                     &_libssh2_mbedtls_ctr_drbg,
-                                     md_type, hash_len,
-                                     hash, sig);
-#else
-        ret = mbedtls_rsa_pkcs1_sign(rsa, NULL, NULL, MBEDTLS_RSA_PRIVATE,
-                                     md_type, hash_len,
-                                     hash, sig);
-#endif
-    }
-    if(ret) {
-        LIBSSH2_FREE(session, sig);
-        return -1;
-    }
 
-    *signature = sig;
-    *signature_len = sig_len;
-
-    return (ret == 0) ? 0 : -1;
+    return 0;
 }
 
-int
-_libssh2_mbedtls_rsa_sha1_sign(LIBSSH2_SESSION * session,
-                       libssh2_rsa_ctx * rsactx,
-                       const unsigned char *hash,
-                       size_t hash_len,
+int ssh2_rsa_sha2_sign(ssh2_rsa_ctx *rsa, LIBSSH2_SESSION *session,
+                       const unsigned char *hash, size_t hash_len,
                        unsigned char **signature, size_t *signature_len)
 {
-    return _libssh2_mbedtls_rsa_sha2_sign(session, rsactx, hash, hash_len,
-                                  signature, signature_len);
-}
+    size_t sig_len = PSA_SIGNATURE_MAX_SIZE;
+    ssh2_hash_alg hash_alg;
 
-void
-_libssh2_mbedtls_rsa_free(libssh2_rsa_ctx *ctx)
-{
-    mbedtls_rsa_free(ctx);
-    mbedtls_free(ctx);
-}
-
-static unsigned char *
-gen_publickey_from_rsa(LIBSSH2_SESSION *session,
-                      mbedtls_rsa_context *rsa,
-                      size_t *keylen)
-{
-    int            e_bytes, n_bytes;
-    int            e_pad = 0, n_pad = 0;
-    unsigned long  len;
-    unsigned char *key;
-    unsigned char *p;
-
-    e_bytes = mbedtls_mpi_size(&rsa->MBEDTLS_PRIVATE(E));
-    n_bytes = mbedtls_mpi_size(&rsa->MBEDTLS_PRIVATE(N));
-
-    /* SSH mpint format requires a leading zero byte if the high bit is set
-     * (to indicate a positive number in two's complement).
-     * 
-     * Use mbedtls_mpi_bitlen to check if the MSB is set:
-     * If bitlen == bytes * 8, then the MSB of the highest byte is set.
-     */
-    if(e_bytes > 0) {
-        size_t e_bitlen = mbedtls_mpi_bitlen(&rsa->MBEDTLS_PRIVATE(E));
-        if(e_bitlen == (size_t)e_bytes * 8)
-            e_pad = 1;
-    }
-    if(n_bytes > 0) {
-        size_t n_bitlen = mbedtls_mpi_bitlen(&rsa->MBEDTLS_PRIVATE(N));
-        if(n_bitlen == (size_t)n_bytes * 8)
-            n_pad = 1;
-    }
-
-    MBEDTLS_DEBUG("gen_publickey_from_rsa: e_bytes=%d, n_bytes=%d, e_pad=%d, n_pad=%d",
-                  e_bytes, n_bytes, e_pad, n_pad);
-
-    /* Key form is "ssh-rsa" + e + n. */
-    len = 4 + 7 + 4 + e_pad + e_bytes + 4 + n_pad + n_bytes;
-
-    key = LIBSSH2_ALLOC(session, len);
-    if(!key) {
-        return NULL;
-    }
-
-    /* Process key encoding. */
-    p = key;
-
-    _libssh2_htonu32(p, 7);  /* Key type. */
-    p += 4;
-    memcpy(p, "ssh-rsa", 7);
-    p += 7;
-
-    /* Write E with padding if needed */
-    _libssh2_htonu32(p, e_bytes + e_pad);
-    p += 4;
-    if(e_pad) {
-        *p++ = 0;
-    }
-    mbedtls_mpi_write_binary(&rsa->MBEDTLS_PRIVATE(E), p, e_bytes);
-    p += e_bytes;
-
-    /* Write N with padding if needed */
-    _libssh2_htonu32(p, n_bytes + n_pad);
-    p += 4;
-    if(n_pad) {
-        *p++ = 0;
-    }
-    mbedtls_mpi_write_binary(&rsa->MBEDTLS_PRIVATE(N), p, n_bytes);
-    p += n_bytes;
-
-    *keylen = (size_t)(p - key);
-    MBEDTLS_DEBUG("gen_publickey_from_rsa: total keylen=%zu (expected len=%lu)", *keylen, len);
-    
-    /* Debug: print first 20 bytes of generated key */
-    MBEDTLS_DEBUG("gen_publickey_from_rsa: key[0..19] = %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x",
-                  key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7], key[8], key[9],
-                  key[10], key[11], key[12], key[13], key[14], key[15], key[16], key[17], key[18], key[19]);
-    
-    return key;
-}
-
-static int
-_libssh2_mbedtls_pub_priv_key(LIBSSH2_SESSION *session,
-                               unsigned char **method,
-                               size_t *method_len,
-                               unsigned char **pubkeydata,
-                               size_t *pubkeydata_len,
-                               mbedtls_pk_context *pkey)
-{
-    unsigned char *key = NULL, *mth = NULL;
-    size_t keylen = 0, mthlen = 0;
-    int ret = 0;  /* BUG FIX: initialize ret to 0 */
-    mbedtls_rsa_context *rsa;
-
-    MBEDTLS_DEBUG("pub_priv_key: pk_type=%d (RSA=%d)", 
-                  mbedtls_pk_get_type(pkey), MBEDTLS_PK_RSA);
-
-    if(mbedtls_pk_get_type(pkey) != MBEDTLS_PK_RSA) {
-        mbedtls_pk_free(pkey);
-        MBEDTLS_ERROR("pub_priv_key: Key type not supported");
-        return _libssh2_error(session, LIBSSH2_ERROR_FILE,
-                              "Key type not supported");
-    }
-
-    /* write method */
-    mthlen = 7;
-    mth = LIBSSH2_ALLOC(session, mthlen);
-    if(mth) {
-        memcpy(mth, "ssh-rsa", mthlen);
-    }
-    else {
-        ret = -1;
-    }
-
-    rsa = mbedtls_pk_rsa(*pkey);
-    key = gen_publickey_from_rsa(session, rsa, &keylen);
-    if(key == NULL) {
-        MBEDTLS_ERROR("pub_priv_key: gen_publickey_from_rsa failed");
-        ret = -1;
-    } else {
-        MBEDTLS_DEBUG("pub_priv_key: generated pubkey, keylen=%zu", keylen);
-    }
-
-    /* write output */
-    if(ret) {
-        MBEDTLS_ERROR("pub_priv_key: returning error ret=%d", ret);
-        if(mth)
-            LIBSSH2_FREE(session, mth);
-        if(key)
-            LIBSSH2_FREE(session, key);
-    }
-    else {
-        MBEDTLS_DEBUG("pub_priv_key: success, method=%.*s, keylen=%zu", 
-                      (int)mthlen, mth, keylen);
-        *method = mth;
-        *method_len = mthlen;
-        *pubkeydata = key;
-        *pubkeydata_len = keylen;
-    }
-
-    return ret;
-}
-
-int
-_libssh2_mbedtls_pub_priv_keyfile(LIBSSH2_SESSION *session,
-                                 unsigned char **method,
-                                 size_t *method_len,
-                                 unsigned char **pubkeydata,
-                                 size_t *pubkeydata_len,
-                                 const char *privatekey,
-                                 const char *passphrase)
-{
-    mbedtls_pk_context pkey;
-    char buf[1024];
-    int ret;
-
-    mbedtls_pk_init(&pkey);
-#if MBEDTLS_VERSION_NUMBER >= 0x03000000
-    ret = mbedtls_pk_parse_keyfile(&pkey, privatekey, passphrase,
-                                   mbedtls_ctr_drbg_random,
-                                   &_libssh2_mbedtls_ctr_drbg);
-#else
-    ret = mbedtls_pk_parse_keyfile(&pkey, privatekey, passphrase);
+#if LIBSSH2_RSA_SHA1
+    if(hash_len == SSH2_SHA1_DIG_LEN)
+        hash_alg = SSH2_SHA1_ALG;
+    else
 #endif
-    if(ret != 0) {
-        mbedtls_strerror(ret, (char *)buf, sizeof(buf));
-        mbedtls_pk_free(&pkey);
-        return _libssh2_error(session, LIBSSH2_ERROR_FILE, buf);
-    }
-
-    ret = _libssh2_mbedtls_pub_priv_key(session, method, method_len,
-                                       pubkeydata, pubkeydata_len, &pkey);
-
-    mbedtls_pk_free(&pkey);
-
-    return ret;
-}
-
-int
-_libssh2_mbedtls_pub_priv_keyfilememory(LIBSSH2_SESSION *session,
-                                       unsigned char **method,
-                                       size_t *method_len,
-                                       unsigned char **pubkeydata,
-                                       size_t *pubkeydata_len,
-                                       const char *privatekeydata,
-                                       size_t privatekeydata_len,
-                                       const char *passphrase)
-{
-    mbedtls_pk_context pkey;
-    char buf[1024];
-    int ret;
-    void *privatekeydata_nullterm;
-    size_t pwd_len;
-
-    MBEDTLS_DEBUG("pub_priv_keyfilememory: privatekeydata_len=%zu", privatekeydata_len);
-
-    /*
-    mbedtls checks in "mbedtls/pkparse.c:1184" if "key[keylen - 1] != '\0'"
-    private-key from memory will fail if the last byte is not a null byte
-    */
-    privatekeydata_nullterm = mbedtls_calloc(privatekeydata_len + 1, 1);
-    if(privatekeydata_nullterm == NULL) {
-        MBEDTLS_ERROR("pub_priv_keyfilememory: calloc failed");
+    if(hash_len == SSH2_SHA256_DIG_LEN)
+        hash_alg = SSH2_SHA256_ALG;
+    else if(hash_len == SSH2_SHA512_DIG_LEN)
+        hash_alg = SSH2_SHA512_ALG;
+    else {
+        ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                 "Unsupported hash digest length");
         return -1;
     }
-    memcpy(privatekeydata_nullterm, privatekeydata, privatekeydata_len);
 
-    mbedtls_pk_init(&pkey);
+    *signature = SSH2_ALLOC(session, sig_len);
+    if(!*signature)
+        return -1;
 
-    pwd_len = passphrase != NULL ? strlen((const char *)passphrase) : 0;
-    MBEDTLS_DEBUG("calling mbedtls_pk_parse_key with total_len=%zu", privatekeydata_len + 1);
-    
-#if MBEDTLS_VERSION_NUMBER >= 0x03000000
-    ret = mbedtls_pk_parse_key(&pkey,
-                               (unsigned char *)privatekeydata_nullterm,
-                               privatekeydata_len + 1,
-                               (const unsigned char *)passphrase, pwd_len,
-                               mbedtls_ctr_drbg_random,
-                               &_libssh2_mbedtls_ctr_drbg);
-#else
-    ret = mbedtls_pk_parse_key(&pkey,
-                               (unsigned char *)privatekeydata_nullterm,
-                               privatekeydata_len + 1,
-                               (const unsigned char *)passphrase, pwd_len);
+    if(psa_sign_hash(*rsa, PSA_ALG_RSA_PKCS1V15_SIGN(hash_alg), hash, hash_len,
+                     *signature, sig_len, signature_len) != PSA_SUCCESS) {
+        SSH2_SAFEFREE(session, *signature);
+        return -1;
+    }
+
+    /* PKCS#1 v1.5 output is already in the SSH wire format */
+
+    return 0;
+}
+
+#if LIBSSH2_RSA_SHA1
+int ssh2_rsa_sha1_verify(ssh2_rsa_ctx *rsa, LIBSSH2_SESSION *session,
+                         const unsigned char *sig, size_t sig_len,
+                         const unsigned char *m, size_t m_len)
+{
+    return ssh2_rsa_sha2_verify(rsa, session, SSH2_SHA1_DIG_LEN,
+                                sig, sig_len, m, m_len);
+}
+
+int ssh2_rsa_sha1_sign(ssh2_rsa_ctx *rsa, LIBSSH2_SESSION *session,
+                       const unsigned char *hash, size_t hash_len,
+                       unsigned char **signature, size_t *signature_len)
+{
+    return ssh2_rsa_sha2_sign(rsa, session, hash, hash_len,
+                              signature, signature_len);
+}
 #endif
 
-    if(ret != 0) {
-        MBEDTLS_ERROR("mbedtls_pk_parse_key failed: ret=%d (0x%04x)", ret, (unsigned int)-ret);
-    } else {
-        MBEDTLS_DEBUG("mbedtls_pk_parse_key success, pk_type=%d", mbedtls_pk_get_type(&pkey));
+void ssh2_rsa_free(ssh2_rsa_ctx *rsa, LIBSSH2_SESSION *session)
+{
+    if(rsa) {
+        psa_destroy_key(*rsa);
+        SSH2_FREE(session, rsa);
+    }
+}
+#endif /* LIBSSH2_RSA */
+
+static int mbed_pub_priv_key(LIBSSH2_SESSION *session, char **method,
+                             unsigned char **pubkeydata,
+                             size_t *pubkeydata_len,
+                             const mbedtls_pk_context *pkey)
+{
+    static const char method_name[] = "ssh-rsa";
+    int ret = -1;
+    psa_key_id_t rsa = PSA_KEY_ID_NULL;
+    unsigned char der[PSA_EXPORT_PUBLIC_KEY_MAX_SIZE];
+    unsigned char *der_p, *der_end, *n, *e;
+    size_t der_len, n_len, e_len, key_len;
+    char *method_buf = NULL;
+    unsigned char *key = NULL, *kp;
+
+    /* TianshanOS supplies PEM private keys without a separate .pub file.
+       PR 2284 only derives the RSA public blob in this path. */
+    if(mbedtls_pk_get_key_type(pkey) ==
+       PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1)) {
+        size_t bits = mbedtls_pk_get_bitlen(pkey);
+        const char *name = bits == 256 ? "ecdsa-sha2-nistp256" :
+                           bits == 384 ? "ecdsa-sha2-nistp384" :
+                           bits == 521 ? "ecdsa-sha2-nistp521" : NULL;
+        if(!name || mbedtls_pk_write_pubkey_psa(pkey, der, sizeof(der),
+                                                &der_len))
+            goto cleanup;
+
+        method_buf = SSH2_ALLOC(session, strlen(name) + 1);
+        key = SSH2_ALLOC(session, 3 * 4 + strlen(name) + 8 + der_len);
+        if(!method_buf || !key)
+            goto cleanup;
+        memcpy(method_buf, name, strlen(name) + 1);
+        kp = key;
+        ssh2_store_str(&kp, name, strlen(name));
+        ssh2_store_str(&kp, name + sizeof("ecdsa-sha2-") - 1, 8);
+        ssh2_store_str(&kp, der, der_len);
+        *method = method_buf;
+        *pubkeydata = key;
+        *pubkeydata_len = (size_t)(kp - key);
+        return 0;
     }
 
-    _libssh2_mbedtls_safe_free(privatekeydata_nullterm, privatekeydata_len);
-
-    if(ret != 0) {
-        mbedtls_strerror(ret, (char *)buf, sizeof(buf));
-        mbedtls_pk_free(&pkey);
-        return _libssh2_error(session, LIBSSH2_ERROR_FILE, buf);
+    if(mbed_pk_to_psa(pkey, PSA_KEY_TYPE_RSA_KEY_PAIR,
+                      PSA_ALG_RSA_PKCS1V15_SIGN(PSA_ALG_ANY_HASH), &rsa)) {
+        ret = ssh2_err(session, LIBSSH2_ERROR_FILE, "Key type not supported");
+        goto cleanup;
     }
 
-    ret = _libssh2_mbedtls_pub_priv_key(session, method, method_len,
-                                       pubkeydata, pubkeydata_len, &pkey);
+    /* DER RSAPublicKey ::= SEQUENCE { modulus INTEGER, exponent INTEGER } */
+    if(psa_export_public_key(rsa, der, sizeof(der), &der_len) != PSA_SUCCESS)
+        goto cleanup;
+
+    der_p = der;
+    der_end = der + der_len;
+    if(mbedtls_asn1_get_tag(&der_p, der_end, &key_len,
+                            MBEDTLS_ASN1_CONSTRUCTED | MBEDTLS_ASN1_SEQUENCE))
+        goto cleanup;
+    if(mbedtls_asn1_get_tag(&der_p, der_end, &n_len, MBEDTLS_ASN1_INTEGER))
+        goto cleanup;
+    n = der_p;
+    der_p += n_len;
+    if(mbedtls_asn1_get_tag(&der_p, der_end, &e_len, MBEDTLS_ASN1_INTEGER))
+        goto cleanup;
+    e = der_p;
+
+    method_buf = SSH2_ALLOC(session, sizeof(method_name));
+    if(!method_buf)
+        goto cleanup;
+    memcpy(method_buf, method_name, sizeof(method_name));
+
+    /* Key form is "ssh-rsa" + e + n. */
+    key_len = 4 + sizeof(method_name) - 1 + (4 + 1 + e_len) + (4 + 1 + n_len);
+    key = SSH2_ALLOC(session, key_len);
+    if(!key)
+        goto cleanup;
+
+    kp = key;
+    ssh2_htonu32(kp, sizeof(method_name) - 1);
+    kp += 4;
+    memcpy(kp, method_name, sizeof(method_name) - 1);
+    kp += sizeof(method_name) - 1;
+    kp = mbed_write_mpint(kp, e, e_len);
+    kp = mbed_write_mpint(kp, n, n_len);
+
+    *method = method_buf;
+    *pubkeydata = key;
+    *pubkeydata_len = (size_t)(kp - key);
+    ret = 0;
+
+cleanup:
+
+    if(ret) {
+        if(key)
+            SSH2_FREE(session, key);
+        if(method_buf)
+            SSH2_FREE(session, method_buf);
+    }
+
+    psa_destroy_key(rsa);
+
+    return ret;
+}
+
+int ssh2_pub_privkey(LIBSSH2_SESSION *session, char **method,
+                     unsigned char **pubkeydata, size_t *pubkeydata_len,
+                     const char *privkeyfile,
+                     const char *privkeyblob, size_t privkeyblob_len,
+                     const char *passphrase)
+{
+    mbedtls_pk_context pkey;
+    int ret;
+    unsigned char *data_nullterm = NULL;
+
+    if(!privkeyfile) {
+        /* mbedTLS checks in "mbedtls/pkparse.c:1184" if
+             "key[keylen - 1] != '\0'"
+           private-key from memory fails if the last byte is not a null byte */
+        data_nullterm = SSH2_CALLOC(session, privkeyblob_len + 1);
+        if(!data_nullterm)
+            return -1;
+
+        memcpy(data_nullterm, privkeyblob, privkeyblob_len);
+        data_nullterm[privkeyblob_len] = '\0';
+    }
+
+    mbedtls_pk_init(&pkey);
+    if(!privkeyfile) {
+        ret = MBEDTLS_PK_PARSE_KEY(&pkey, data_nullterm, privkeyblob_len + 1,
+                                   (unsigned const char *)passphrase,
+                                   passphrase ? strlen(passphrase) : 0);
+        ssh2_zero_free(session, data_nullterm, privkeyblob_len + 1);
+    }
+    else
+        ret = MBEDTLS_PK_PARSE_KEYFILE(&pkey, privkeyfile, passphrase);
+
+    if(ret)
+        ret = ssh2_err(session, LIBSSH2_ERROR_FILE,
+                       "Failed parsing private key file/blob");
+    else
+        ret = mbed_pub_priv_key(session, method,
+                                pubkeydata, pubkeydata_len, &pkey);
 
     mbedtls_pk_free(&pkey);
 
     return ret;
 }
-
-int
-_libssh2_mbedtls_sk_pub_keyfilememory(LIBSSH2_SESSION *session,
-                                      unsigned char **method,
-                                      size_t *method_len,
-                                      unsigned char **pubkeydata,
-                                      size_t *pubkeydata_len,
-                                      int *algorithm,
-                                      unsigned char *flags,
-                                      const char **application,
-                                      const unsigned char **key_handle,
-                                      size_t *handle_len,
-                                      const char *privatekeydata,
-                                      size_t privatekeydata_len,
-                                      const char *passphrase)
-{
-    return _libssh2_error(session, LIBSSH2_ERROR_FILE,
-                    "Unable to extract public SK key from private key file: "
-                    "Method unimplemented in mbedTLS backend");
-}
-
-void _libssh2_init_aes_ctr(void)
-{
-    /* no implementation */
-}
-
 
 /*******************************************************************/
 /*
  * mbedTLS backend: Diffie-Hellman functions
  */
 
-void
-_libssh2_dh_init(_libssh2_dh_ctx *dhctx)
+void ssh2_dh_init(ssh2_dh_ctx *dhctx)
 {
-    *dhctx = _libssh2_mbedtls_bignum_init();    /* Random from client */
+    *dhctx = ssh2_bn_init(); /* Random from client */
 }
 
-int
-_libssh2_dh_key_pair(_libssh2_dh_ctx *dhctx, _libssh2_bn *public,
-                     _libssh2_bn *g, _libssh2_bn *p, int group_order)
+int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
+                     const ssh2_bn *p, int group_order, ssh2_bn_ctx *bnctx)
 {
+    (void)bnctx;
+
+    if(group_order <= 0)
+        return -1;
+
     /* Generate x and e */
-    _libssh2_mbedtls_bignum_random(*dhctx, group_order * 8 - 1, 0, -1);
-    mbedtls_mpi_exp_mod(public, g, *dhctx, p, NULL);
+    if(mbed_bn_random(*dhctx, (group_order * 8) - 1, 0, -1) ||
+       mbedtls_mpi_exp_mod(pub, g, *dhctx, p, NULL))
+        return -1;
     return 0;
 }
 
-int
-_libssh2_dh_secret(_libssh2_dh_ctx *dhctx, _libssh2_bn *secret,
-                   _libssh2_bn *f, _libssh2_bn *p)
+int ssh2_dh_validate(const ssh2_bn *f, const ssh2_bn *p)
 {
+    mbedtls_mpi one, tmp;
+    size_t n, i, bits_set;
+
+    /* Verify if valid */
+    mbedtls_mpi_init(&one);
+    if(mbedtls_mpi_lset(&one, 1)) {
+        mbedtls_mpi_free(&one);
+        return -4;
+    }
+    if(mbedtls_mpi_cmp_mpi(f, &one) != 1) {
+        mbedtls_mpi_free(&one);
+        return -1;  /* f <= 1 */
+    }
+
+    mbedtls_mpi_init(&tmp);
+    if(mbedtls_mpi_copy(&tmp, p) ||  /* tmp = p */
+       mbedtls_mpi_sub_int(&tmp, &tmp, 2)) {  /* tmp -= 2 */
+        mbedtls_mpi_free(&tmp);
+        mbedtls_mpi_free(&one);
+        return -5;
+    }
+    if(mbedtls_mpi_cmp_mpi(f, &tmp) == 1) {
+        mbedtls_mpi_free(&tmp);
+        mbedtls_mpi_free(&one);
+        return -2;  /* f >= p - 1 (== f > p - 2) */
+    }
+
+    mbedtls_mpi_free(&tmp);
+    mbedtls_mpi_free(&one);
+
+    for(i = 0, n = mbedtls_mpi_bitlen(f), bits_set = 0; i < n; ++i)
+        if(mbedtls_mpi_get_bit(f, i))
+            ++bits_set;
+
+    if(bits_set < 4)
+        return -3;
+
+    return 0;
+}
+
+int ssh2_dh_secret(ssh2_dh_ctx *dhctx, ssh2_bn *secret,
+                   const ssh2_bn *f, const ssh2_bn *p, ssh2_bn_ctx *bnctx)
+{
+    (void)bnctx;
+
+    if(ssh2_dh_validate(f, p))  /* Verify if parameters are valid */
+        return -1;
+
     /* Compute the shared secret */
-    mbedtls_mpi_exp_mod(secret, f, *dhctx, p, NULL);
+    if(mbedtls_mpi_exp_mod(secret, f, *dhctx, p, NULL))
+        return -1;
     return 0;
 }
 
-void
-_libssh2_dh_dtor(_libssh2_dh_ctx *dhctx)
+void ssh2_dh_dtor(ssh2_dh_ctx *dhctx)
 {
-    _libssh2_mbedtls_bignum_free(*dhctx);
+    ssh2_bn_free(*dhctx);
     *dhctx = NULL;
 }
 
@@ -972,565 +961,390 @@ _libssh2_dh_dtor(_libssh2_dh_ctx *dhctx)
  */
 
 /*
- * _libssh2_ecdsa_create_key
- *
  * Creates a local private key based on input curve
  * and returns octal value and octal length
- *
  */
-
-int
-_libssh2_mbedtls_ecdsa_create_key(LIBSSH2_SESSION *session,
-                                  _libssh2_ec_key **privkey,
-                                  unsigned char **pubkey_oct,
-                                  size_t *pubkey_oct_len,
-                                  libssh2_curve_type curve)
+int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
+                          unsigned char **out_public_key_octal,
+                          size_t *out_public_key_octal_len,
+                          ssh2_curve_type curve)
 {
     size_t plen = 0;
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
 
-    *privkey = LIBSSH2_ALLOC(session, sizeof(mbedtls_ecp_keypair));
-
-    if(*privkey == NULL)
+    *ec_ctx = SSH2_CALLOC(session, sizeof(**ec_ctx));
+    if(!*ec_ctx)
         goto failed;
 
-    mbedtls_ecdsa_init(*privkey);
+    **ec_ctx = PSA_KEY_ID_NULL;
 
-    if(mbedtls_ecdsa_genkey(*privkey, (mbedtls_ecp_group_id)curve,
-                            mbedtls_ctr_drbg_random,
-                            &_libssh2_mbedtls_ctr_drbg) != 0)
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_DERIVE);
+    psa_set_key_algorithm(&attr, PSA_ALG_ECDH);
+    psa_set_key_type(&attr,
+                     PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&attr, (size_t)curve);
+    if(psa_generate_key(&attr, *ec_ctx) != PSA_SUCCESS)
         goto failed;
 
-    plen = 2 * mbedtls_mpi_size(&(*privkey)->MBEDTLS_PRIVATE(grp).P) + 1;
-    *pubkey_oct = LIBSSH2_ALLOC(session, plen);
-
-    if(*pubkey_oct == NULL)
+    plen = PSA_EXPORT_KEY_OUTPUT_SIZE(PSA_KEY_TYPE_PUBLIC_KEY_OF_KEY_PAIR(
+               PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1)),
+               (size_t)curve);
+    *out_public_key_octal = SSH2_ALLOC(session, plen);
+    if(!*out_public_key_octal)
         goto failed;
 
-    if(mbedtls_ecp_point_write_binary(&(*privkey)->MBEDTLS_PRIVATE(grp),
-                                      &(*privkey)->MBEDTLS_PRIVATE(Q),
-                                      MBEDTLS_ECP_PF_UNCOMPRESSED,
-                                      pubkey_oct_len, *pubkey_oct, plen) == 0)
+    if(psa_export_public_key(**ec_ctx, *out_public_key_octal, plen,
+                             out_public_key_octal_len) == PSA_SUCCESS)
         return 0;
 
 failed:
 
-    _libssh2_mbedtls_ecdsa_free(*privkey);
-    _libssh2_mbedtls_safe_free(*pubkey_oct, plen);
-    *privkey = NULL;
+    if(*ec_ctx) {
+        ssh2_ecdsa_free(*ec_ctx, session);
+        *ec_ctx = NULL;
+    }
+
+    ssh2_zero_free(session, *out_public_key_octal, plen);
+    *out_public_key_octal = NULL;
 
     return -1;
 }
 
-/* _libssh2_ecdsa_curve_name_with_octal_new
- *
+/*
  * Creates a new public key given an octal string, length and type
- *
  */
-
-int
-_libssh2_mbedtls_ecdsa_curve_name_with_octal_new(libssh2_ecdsa_ctx **ctx,
-                                                 const unsigned char *k,
-                                                 size_t k_len,
-                                                 libssh2_curve_type curve)
+int ssh2_ecdsa_curve_name_with_octal_new(
+    ssh2_ecdsa_ctx **ec_ctx, LIBSSH2_SESSION *session,
+    const unsigned char *publickey_encoded, size_t publickey_encoded_len,
+    ssh2_curve_type curve)
 {
-    *ctx = mbedtls_calloc(1, sizeof(mbedtls_ecp_keypair));
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
 
-    if(*ctx == NULL)
+    (void)session;
+
+    *ec_ctx = SSH2_CALLOC(session, sizeof(**ec_ctx));
+    if(!*ec_ctx)
         goto failed;
 
-    mbedtls_ecdsa_init(*ctx);
+    **ec_ctx = PSA_KEY_ID_NULL;
 
-    if(mbedtls_ecp_group_load(&(*ctx)->MBEDTLS_PRIVATE(grp),
-                              (mbedtls_ecp_group_id)curve) != 0)
-        goto failed;
-
-    if(mbedtls_ecp_point_read_binary(&(*ctx)->MBEDTLS_PRIVATE(grp),
-                                     &(*ctx)->MBEDTLS_PRIVATE(Q),
-                                     k, k_len) != 0)
-        goto failed;
-
-    if(mbedtls_ecp_check_pubkey(&(*ctx)->MBEDTLS_PRIVATE(grp),
-                                &(*ctx)->MBEDTLS_PRIVATE(Q)) == 0)
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_VERIFY_MESSAGE);
+    psa_set_key_algorithm(&attr, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
+    psa_set_key_type(&attr,
+                     PSA_KEY_TYPE_ECC_PUBLIC_KEY(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&attr, (size_t)curve);
+    if(psa_import_key(&attr, publickey_encoded, publickey_encoded_len,
+                      *ec_ctx) == PSA_SUCCESS)
         return 0;
 
 failed:
 
-    _libssh2_mbedtls_ecdsa_free(*ctx);
-    *ctx = NULL;
+    if(*ec_ctx) {
+        ssh2_ecdsa_free(*ec_ctx, session);
+        *ec_ctx = NULL;
+    }
 
     return -1;
 }
 
-/* _libssh2_ecdh_gen_k
- *
+/*
  * Computes the shared secret K given a local private key,
  * remote public key and length
  */
-
-int
-_libssh2_mbedtls_ecdh_gen_k(_libssh2_bn **k,
-                            _libssh2_ec_key *privkey,
-                            const unsigned char *server_pubkey,
-                            size_t server_pubkey_len)
+int ssh2_ecdh_gen_k(ssh2_bn **k, LIBSSH2_SESSION *session,
+                    ssh2_ec_key *private_key,
+                    const unsigned char *server_public_key,
+                    size_t server_public_key_len)
 {
-    mbedtls_ecp_point pubkey;
-    int rc = 0;
+    uint8_t shared_k[PSA_RAW_KEY_AGREEMENT_OUTPUT_MAX_SIZE];
+    size_t shared_k_len;
+    psa_status_t ps;
+    int ms;
 
-    if(*k == NULL)
+    (void)session;
+
+    if(!*k)
         return -1;
 
-    mbedtls_ecp_point_init(&pubkey);
-
-    if(mbedtls_ecp_point_read_binary(&privkey->MBEDTLS_PRIVATE(grp),
-                                     &pubkey,
-                                     server_pubkey, server_pubkey_len) != 0) {
-        rc = -1;
-        goto cleanup;
+    ps = psa_raw_key_agreement(PSA_ALG_ECDH, *private_key,
+                               server_public_key, server_public_key_len,
+                               shared_k, sizeof(shared_k),
+                               &shared_k_len);
+    if(ps != PSA_SUCCESS) {
+        ssh2_explicit_zero(shared_k, sizeof(shared_k));
+        ssh2_deb((session, LIBSSH2_TRACE_ERROR,
+                  "ssh2_ecdh_gen_k(): psa_raw_key_agreement()->|%d|", ps));
+        return -1;
     }
 
-    if(mbedtls_ecdh_compute_shared(&privkey->MBEDTLS_PRIVATE(grp), *k,
-                                   &pubkey,
-                                   &privkey->MBEDTLS_PRIVATE(d),
-                                   mbedtls_ctr_drbg_random,
-                                   &_libssh2_mbedtls_ctr_drbg) != 0) {
-        rc = -1;
-        goto cleanup;
-    }
-
-    if(mbedtls_ecp_check_privkey(&privkey->MBEDTLS_PRIVATE(grp), *k) != 0)
-        rc = -1;
-
-cleanup:
-
-    mbedtls_ecp_point_free(&pubkey);
-
-    return rc;
-}
-
-#define LIBSSH2_MBEDTLS_ECDSA_VERIFY(digest_type)                      \
-{                                                                      \
-    unsigned char hsh[SHA##digest_type##_DIGEST_LENGTH];               \
-                                                                       \
-    if(libssh2_sha##digest_type(m, m_len, hsh) == 0) {                 \
-        rc = mbedtls_ecdsa_verify(&ctx->MBEDTLS_PRIVATE(grp), hsh,     \
-                                  SHA##digest_type##_DIGEST_LENGTH,    \
-                                  &ctx->MBEDTLS_PRIVATE(Q), &pr, &ps); \
-    }                                                                  \
-                                                                       \
-}
-
-/* _libssh2_ecdsa_sign
- *
- * Verifies the ECDSA signature of a hashed message
- *
- */
-
-int
-_libssh2_mbedtls_ecdsa_verify(libssh2_ecdsa_ctx *ctx,
-                              const unsigned char *r, size_t r_len,
-                              const unsigned char *s, size_t s_len,
-                              const unsigned char *m, size_t m_len)
-{
-    mbedtls_mpi pr, ps;
-    int rc = -1;
-
-    mbedtls_mpi_init(&pr);
-    mbedtls_mpi_init(&ps);
-
-    if(mbedtls_mpi_read_binary(&pr, r, r_len) != 0)
-        goto cleanup;
-
-    if(mbedtls_mpi_read_binary(&ps, s, s_len) != 0)
-        goto cleanup;
-
-    switch(_libssh2_ecdsa_get_curve_type(ctx)) {
-    case LIBSSH2_EC_CURVE_NISTP256:
-        LIBSSH2_MBEDTLS_ECDSA_VERIFY(256);
-        break;
-    case LIBSSH2_EC_CURVE_NISTP384:
-        LIBSSH2_MBEDTLS_ECDSA_VERIFY(384);
-        break;
-    case LIBSSH2_EC_CURVE_NISTP521:
-        LIBSSH2_MBEDTLS_ECDSA_VERIFY(512);
-        break;
-    default:
-        rc = -1;
-    }
-
-cleanup:
-
-    mbedtls_mpi_free(&pr);
-    mbedtls_mpi_free(&ps);
-
-    return (rc == 0) ? 0 : -1;
-}
-
-static int
-_libssh2_mbedtls_parse_eckey(libssh2_ecdsa_ctx **ctx,
-                             mbedtls_pk_context *pkey,
-                             LIBSSH2_SESSION *session,
-                             const unsigned char *data,
-                             size_t data_len,
-                             const unsigned char *pwd)
-{
-    size_t pwd_len;
-
-    pwd_len = pwd ? strlen((const char *) pwd) : 0;
-
-#if MBEDTLS_VERSION_NUMBER >= 0x03000000
-    if(mbedtls_pk_parse_key(pkey, data, data_len, pwd, pwd_len,
-                            mbedtls_ctr_drbg_random,
-                            &_libssh2_mbedtls_ctr_drbg) != 0)
-
-        goto failed;
-#else
-    if(mbedtls_pk_parse_key(pkey, data, data_len, pwd, pwd_len) != 0)
-        goto failed;
-#endif
-
-    if(mbedtls_pk_get_type(pkey) != MBEDTLS_PK_ECKEY)
-        goto failed;
-
-    *ctx = LIBSSH2_ALLOC(session, sizeof(libssh2_ecdsa_ctx));
-
-    if(*ctx == NULL)
-        goto failed;
-
-    mbedtls_ecdsa_init(*ctx);
-
-    if(mbedtls_ecdsa_from_keypair(*ctx, mbedtls_pk_ec(*pkey)) == 0)
+    ms = mbedtls_mpi_read_binary(*k, shared_k, shared_k_len);
+    ssh2_explicit_zero(shared_k, sizeof(shared_k));
+    if(ms == 0)
         return 0;
 
-failed:
-
-    _libssh2_mbedtls_ecdsa_free(*ctx);
-    *ctx = NULL;
+    ssh2_deb((session, LIBSSH2_TRACE_ERROR,
+              "ssh2_ecdh_gen_k(): mbedtls_mpi_read_binary()->|%d| "
+              "shared_k_len=|%lu|", ms, (unsigned long)shared_k_len));
 
     return -1;
 }
 
-static int
-_libssh2_mbedtls_parse_openssh_key(libssh2_ecdsa_ctx **ctx,
-                                   LIBSSH2_SESSION *session,
-                                   const unsigned char *data,
-                                   size_t data_len,
-                                   const unsigned char *pwd)
+/*
+ * Verifies the ECDSA signature of a hashed message
+ */
+int ssh2_ecdsa_verify(ssh2_ecdsa_ctx *ec_ctx, LIBSSH2_SESSION *session,
+                      const unsigned char *r, size_t r_len,
+                      const unsigned char *s, size_t s_len,
+                      const unsigned char *m, size_t m_len)
 {
-    libssh2_curve_type type;
-    unsigned char *name = NULL;
+    ssh2_hash_alg hash_alg;
+    ssh2_curve_type curve = ssh2_ecdsa_get_curve_type(ec_ctx);
+    /* PSA expects the raw r || s format, each padded to the curve size */
+    unsigned char sig[PSA_BITS_TO_BYTES(521) * 2];
+    size_t n;
+
+    (void)session;
+
+    switch(curve) {
+    case SSH2_EC_CURVE_NISTP256:
+        hash_alg = SSH2_SHA256_ALG;
+        break;
+    case SSH2_EC_CURVE_NISTP384:
+        hash_alg = SSH2_SHA384_ALG;
+        break;
+    case SSH2_EC_CURVE_NISTP521:
+        hash_alg = SSH2_SHA512_ALG;
+        break;
+    default:
+        return -1;
+    }
+
+    n = PSA_BITS_TO_BYTES((size_t)curve);
+
+    while(r_len > n && *r == 0) {
+        r++;
+        r_len--;
+    }
+    while(s_len > n && *s == 0) {
+        s++;
+        s_len--;
+    }
+    if(r_len > n || s_len > n)
+        return -1;
+
+    memset(sig, 0, 2 * n);
+    memcpy(sig + n - r_len, r, r_len);
+    memcpy(sig + 2 * n - s_len, s, s_len);
+
+    if(psa_verify_message(*ec_ctx, PSA_ALG_ECDSA(hash_alg),
+                          m, m_len, sig, 2 * n) != PSA_SUCCESS)
+        return -1;
+
+    return 0;
+}
+
+/*
+ * returns key curve type that maps to ssh2_curve_type
+ */
+ssh2_curve_type ssh2_ecdsa_get_curve_type(const ssh2_ecdsa_ctx *ec_ctx)
+{
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+
+    if(psa_get_key_attributes(*ec_ctx, &attr) == PSA_SUCCESS) {
+        size_t bits = psa_get_key_bits(&attr);
+        psa_reset_key_attributes(&attr);
+
+        if(bits == 256)
+            return SSH2_EC_CURVE_NISTP256;
+        else if(bits == 384)
+            return SSH2_EC_CURVE_NISTP384;
+        else if(bits == 521)
+            return SSH2_EC_CURVE_NISTP521;
+    }
+
+    return SSH2_EC_CURVE_NONE;
+}
+
+static int mbed_parse_openssh_key(ssh2_ecdsa_ctx **ec_ctx,
+                                  LIBSSH2_SESSION *session,
+                                  const char *data, size_t data_len,
+                                  const char *passphrase)
+{
+    int ret = -1;
     struct string_buf *decrypted = NULL;
-    size_t curvelen, exponentlen, pointlen;
-    unsigned char *curve, *exponent, *point_buf;
+    char *name = NULL;
+    unsigned char *curvebuf, *exponent, *pointbuf;
+    size_t name_len, curvebuf_len, exponent_len, pointbuf_len;
+    ssh2_curve_type curve;
+    psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
+    unsigned char priv[PSA_BITS_TO_BYTES(521)];
+    size_t priv_len;
 
-    if(_libssh2_openssh_pem_parse_memory(session, pwd,
-                                         (const char *)data, data_len,
-                                         &decrypted) != 0)
-        goto failed;
-
-    if(_libssh2_get_string(decrypted, &name, NULL) != 0)
-        goto failed;
-
-    if(_libssh2_mbedtls_ecdsa_curve_type_from_name((const char *)name,
-                                                   &type) != 0)
-        goto failed;
-
-    if(_libssh2_get_string(decrypted, &curve, &curvelen) != 0)
-        goto failed;
-
-    if(_libssh2_get_string(decrypted, &point_buf, &pointlen) != 0)
-        goto failed;
-
-    if(_libssh2_get_bignum_bytes(decrypted, &exponent, &exponentlen) != 0)
-        goto failed;
-
-    *ctx = LIBSSH2_ALLOC(session, sizeof(libssh2_ecdsa_ctx));
-
-    if(*ctx == NULL)
-        goto failed;
-
-    mbedtls_ecdsa_init(*ctx);
-
-    if(mbedtls_ecp_group_load(&(*ctx)->MBEDTLS_PRIVATE(grp),
-                              (mbedtls_ecp_group_id)type) != 0)
-        goto failed;
-
-    if(mbedtls_mpi_read_binary(&(*ctx)->MBEDTLS_PRIVATE(d),
-                               exponent, exponentlen) != 0)
-        goto failed;
-
-    if(mbedtls_ecp_mul(&(*ctx)->MBEDTLS_PRIVATE(grp),
-                       &(*ctx)->MBEDTLS_PRIVATE(Q),
-                       &(*ctx)->MBEDTLS_PRIVATE(d),
-                       &(*ctx)->MBEDTLS_PRIVATE(grp).G,
-                       mbedtls_ctr_drbg_random,
-                       &_libssh2_mbedtls_ctr_drbg) != 0)
-        goto failed;
-
-    if(mbedtls_ecp_check_privkey(&(*ctx)->MBEDTLS_PRIVATE(grp),
-                                 &(*ctx)->MBEDTLS_PRIVATE(d)) == 0)
+    *ec_ctx = SSH2_CALLOC(session, sizeof(**ec_ctx));
+    if(!*ec_ctx)
         goto cleanup;
 
-failed:
+    **ec_ctx = PSA_KEY_ID_NULL;
 
-    _libssh2_mbedtls_ecdsa_free(*ctx);
-    *ctx = NULL;
+    if(ssh2_openssh_pem_parse(session, NULL, data, data_len,
+                              passphrase, &decrypted))
+        goto cleanup;
+
+    if(ssh2_get_chars(decrypted, &name, &name_len))
+        goto cleanup;
+    if(ssh2_pem_ecdsa_curve_type_from_name(name, name_len, &curve))
+        goto cleanup;
+    if(ssh2_get_string(decrypted, &curvebuf, &curvebuf_len))
+        goto cleanup;
+    if(ssh2_get_string(decrypted, &pointbuf, &pointbuf_len))
+        goto cleanup;
+    if(ssh2_get_bignum_bytes(decrypted, &exponent, &exponent_len))
+        goto cleanup;
+
+    /* PSA wants the private scalar left-padded to the full curve size,
+       ssh2_get_bignum_bytes() strips leading zeros */
+    priv_len = PSA_BITS_TO_BYTES((size_t)curve);
+    if(exponent_len > priv_len)
+        goto cleanup;
+    memset(priv, 0, priv_len - exponent_len);
+    memcpy(priv + priv_len - exponent_len, exponent, exponent_len);
+
+    psa_set_key_type(&attr, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&attr, (size_t)curve);
+    psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_HASH);
+    psa_set_key_algorithm(&attr, PSA_ALG_ECDSA(PSA_ALG_ANY_HASH));
+    if(psa_import_key(&attr, priv, priv_len, *ec_ctx) == PSA_SUCCESS)
+        ret = 0;
+    psa_reset_key_attributes(&attr);
+    ssh2_explicit_zero(priv, sizeof(priv));
 
 cleanup:
 
-    if(decrypted) {
-        _libssh2_string_buf_free(session, decrypted);
-    }
+    if(decrypted)
+        ssh2_string_buf_free(session, decrypted);
 
-    return (*ctx == NULL) ? -1 : 0;
-}
-
-/* _libssh2_ecdsa_new_private
- *
- * Creates a new private key given a file path and password
- *
- */
-
-/* Force-expose internal mbedTLS function */
-#if MBEDTLS_VERSION_NUMBER >= 0x03060000
-int mbedtls_pk_load_file(const char *path, unsigned char **buf, size_t *n);
-#endif
-
-int
-_libssh2_mbedtls_ecdsa_new_private(libssh2_ecdsa_ctx **ctx,
-                                   LIBSSH2_SESSION *session,
-                                   const char *filename,
-                                   const unsigned char *pwd)
-{
-    mbedtls_pk_context pkey;
-    unsigned char *data;
-    size_t data_len;
-
-
-    if(mbedtls_pk_load_file(filename, &data, &data_len) != 0)
-        goto cleanup;
-
-    mbedtls_pk_init(&pkey);
-
-    if(_libssh2_mbedtls_parse_eckey(ctx, &pkey, session,
-                                    data, data_len, pwd) == 0)
-        goto cleanup;
-
-    _libssh2_mbedtls_parse_openssh_key(ctx, session, data, data_len, pwd);
-
-cleanup:
-
-    mbedtls_pk_free(&pkey);
-
-    _libssh2_mbedtls_safe_free(data, data_len);
-
-    return (*ctx == NULL) ? -1 : 0;
-}
-
-/* _libssh2_ecdsa_new_private
- *
- * Creates a new private key given a file data and password
- *
- */
-
-int
-_libssh2_mbedtls_ecdsa_new_private_frommemory(libssh2_ecdsa_ctx **ctx,
-                                              LIBSSH2_SESSION *session,
-                                              const char *data,
-                                              size_t data_len,
-                                              const unsigned char *pwd)
-{
-    unsigned char *ntdata;
-    mbedtls_pk_context pkey;
-
-    mbedtls_pk_init(&pkey);
-
-    ntdata = LIBSSH2_ALLOC(session, data_len + 1);
-
-    if(ntdata == NULL)
-        goto cleanup;
-
-    memcpy(ntdata, data, data_len);
-
-    if(_libssh2_mbedtls_parse_eckey(ctx, &pkey, session,
-                                    ntdata, data_len + 1, pwd) == 0)
-        goto cleanup;
-
-    _libssh2_mbedtls_parse_openssh_key(ctx, session,
-                                       ntdata, data_len + 1, pwd);
-
-cleanup:
-
-    mbedtls_pk_free(&pkey);
-
-    _libssh2_mbedtls_safe_free(ntdata, data_len);
-
-    return (*ctx == NULL) ? -1 : 0;
-}
-
-static unsigned char *
-_libssh2_mbedtls_mpi_write_binary(unsigned char *buf,
-                                  const mbedtls_mpi *mpi,
-                                  size_t bytes)
-{
-    unsigned char *p = buf;
-
-    if(sizeof(&p) / sizeof(p[0]) < 4) {
-        goto done;
-    }
-
-    p += 4;
-    *p = 0;
-
-    if(bytes > 0) {
-        mbedtls_mpi_write_binary(mpi, p + 1, bytes - 1);
-    }
-
-    if(bytes > 0 && !(*(p + 1) & 0x80)) {
-        memmove(p, p + 1, --bytes);
-    }
-
-    _libssh2_htonu32(p - 4, bytes);
-
-done:
-
-    return p + bytes;
-}
-
-/* _libssh2_ecdsa_sign
- *
- * Computes the ECDSA signature of a previously-hashed message
- *
- */
-
-int
-_libssh2_mbedtls_ecdsa_sign(LIBSSH2_SESSION *session,
-                            libssh2_ecdsa_ctx *ctx,
-                            const unsigned char *hash,
-                            unsigned long hash_len,
-                            unsigned char **sign,
-                            size_t *sign_len)
-{
-    size_t r_len, s_len, tmp_sign_len = 0;
-    unsigned char *sp, *tmp_sign = NULL;
-    mbedtls_mpi pr, ps;
-
-    mbedtls_mpi_init(&pr);
-    mbedtls_mpi_init(&ps);
-
-    if(mbedtls_ecdsa_sign(&ctx->MBEDTLS_PRIVATE(grp), &pr, &ps,
-                          &ctx->MBEDTLS_PRIVATE(d),
-                          hash, hash_len,
-                          mbedtls_ctr_drbg_random,
-                          &_libssh2_mbedtls_ctr_drbg) != 0)
-        goto cleanup;
-
-    r_len = mbedtls_mpi_size(&pr) + 1;
-    s_len = mbedtls_mpi_size(&ps) + 1;
-    tmp_sign_len = r_len + s_len + 8;
-
-    tmp_sign = LIBSSH2_CALLOC(session, tmp_sign_len);
-
-    if(tmp_sign == NULL)
-        goto cleanup;
-
-    sp = tmp_sign;
-    sp = _libssh2_mbedtls_mpi_write_binary(sp, &pr, r_len);
-    sp = _libssh2_mbedtls_mpi_write_binary(sp, &ps, s_len);
-
-    *sign_len = (size_t)(sp - tmp_sign);
-
-    *sign = LIBSSH2_CALLOC(session, *sign_len);
-
-    if(*sign == NULL)
-        goto cleanup;
-
-    memcpy(*sign, tmp_sign, *sign_len);
-
-cleanup:
-
-    mbedtls_mpi_free(&pr);
-    mbedtls_mpi_free(&ps);
-
-    _libssh2_mbedtls_safe_free(tmp_sign, tmp_sign_len);
-
-    return (*sign == NULL) ? -1 : 0;
-}
-
-/* _libssh2_ecdsa_get_curve_type
- *
- * returns key curve type that maps to libssh2_curve_type
- *
- */
-
-libssh2_curve_type
-_libssh2_mbedtls_ecdsa_get_curve_type(libssh2_ecdsa_ctx *ctx)
-{
-    return (libssh2_curve_type) ctx->MBEDTLS_PRIVATE(grp).id;
-}
-
-/* _libssh2_ecdsa_curve_type_from_name
- *
- * returns 0 for success, key curve type that maps to libssh2_curve_type
- *
- */
-
-int
-_libssh2_mbedtls_ecdsa_curve_type_from_name(const char *name,
-                                            libssh2_curve_type *out_type)
-{
-    int ret = 0;
-    libssh2_curve_type type;
-
-    if(name == NULL || strlen(name) != 19)
-        return -1;
-
-    if(strcmp(name, "ecdsa-sha2-nistp256") == 0)
-        type = LIBSSH2_EC_CURVE_NISTP256;
-    else if(strcmp(name, "ecdsa-sha2-nistp384") == 0)
-        type = LIBSSH2_EC_CURVE_NISTP384;
-    else if(strcmp(name, "ecdsa-sha2-nistp521") == 0)
-        type = LIBSSH2_EC_CURVE_NISTP521;
-    else {
-        return -1;
-    }
-
-    if(ret == 0 && out_type) {
-        *out_type = type;
+    if(ret && *ec_ctx) {
+        ssh2_ecdsa_free(*ec_ctx, session);
+        *ec_ctx = NULL;
     }
 
     return ret;
 }
 
-void
-_libssh2_mbedtls_ecdsa_free(libssh2_ecdsa_ctx *ctx)
-{
-    mbedtls_ecdsa_free(ctx);
-    mbedtls_free(ctx);
-}
-
-
-/* _libssh2_supported_key_sign_algorithms
- *
- * Return supported key hash algo upgrades, see crypto.h
- *
+/*
+ * Creates a new private key given a file path and password
  */
-
-const char *
-_libssh2_supported_key_sign_algorithms(LIBSSH2_SESSION *session,
-                                       unsigned char *key_method,
-                                       size_t key_method_len)
+int ssh2_ecdsa_new_priv(ssh2_ecdsa_ctx **ec_ctx,
+                        LIBSSH2_SESSION *session,
+                        const char *filename,
+                        const char *blob, size_t blob_len,
+                        const char *passphrase)
 {
-    (void)session;
+    mbedtls_pk_context pkey;
+    char *data_nullterm = NULL;
+    size_t data_len = 0;
 
-#if LIBSSH2_RSA_SHA2
-    if(key_method_len == 7 &&
-       memcmp(key_method, "ssh-rsa", key_method_len) == 0) {
-        return "rsa-sha2-512,rsa-sha2-256,ssh-rsa";
+    mbedtls_pk_init(&pkey);
+
+    if(filename) {
+        if(ssh2_file_to_blob(session, filename, &data_nullterm, &data_len))
+            goto cleanup;
     }
-#endif
+    else {
+        data_len = blob_len;
+        data_nullterm = SSH2_ALLOC(session, data_len + 1);
+        if(!data_nullterm)
+            goto cleanup;
+        memcpy(data_nullterm, blob, blob_len);
+        data_nullterm[data_len] = '\0';  /* for mbedtls_pk_parse_key() */
+    }
 
-    return NULL;
+    /* try mbedTLS parser */
+
+    /* data_len + 1: mbedTLS needs the terminating NUL counted for PEM */
+    if(MBEDTLS_PK_PARSE_KEY(&pkey,
+                            (const unsigned char *)data_nullterm, data_len + 1,
+                            (const unsigned char *)passphrase,
+                            passphrase ? strlen(passphrase) : 0) == 0) {
+        *ec_ctx = SSH2_CALLOC(session, sizeof(**ec_ctx));
+        if(*ec_ctx) {
+            **ec_ctx = PSA_KEY_ID_NULL;
+
+            if(!mbed_pk_to_psa(&pkey,
+                    PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1),
+                    PSA_ALG_ECDSA(PSA_ALG_ANY_HASH), *ec_ctx))
+                goto cleanup;  /* success */
+        }
+
+        ssh2_ecdsa_free(*ec_ctx, session);
+        *ec_ctx = NULL;
+    }
+
+    /* try local parser */
+
+    mbed_parse_openssh_key(ec_ctx, session, data_nullterm, data_len,
+                           passphrase);
+
+cleanup:
+
+    ssh2_zero_free(session, data_nullterm, data_len + 1);
+
+    mbedtls_pk_free(&pkey);
+
+    return *ec_ctx ? 0 : -1;
 }
 
+/*
+ * Computes the ECDSA signature of a previously-hashed message
+ */
+int ssh2_ecdsa_sign(ssh2_ecdsa_ctx *ec_ctx, LIBSSH2_SESSION *session,
+                    const unsigned char *hash, size_t hash_len,
+                    unsigned char **signature, size_t *signature_len)
+{
+    /* PSA returns the raw r || s format, each padded to the curve size */
+    unsigned char raw[PSA_ECDSA_SIGNATURE_SIZE(521)];
+    size_t raw_len, n;
+    unsigned char *p;
+    ssh2_hash_alg hash_alg;
+
+    if(hash_len == SSH2_SHA256_DIG_LEN)
+        hash_alg = SSH2_SHA256_ALG;
+    else if(hash_len == SSH2_SHA384_DIG_LEN)
+        hash_alg = SSH2_SHA384_ALG;
+    else if(hash_len == SSH2_SHA512_DIG_LEN)
+        hash_alg = SSH2_SHA512_ALG;
+    else {
+        ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                 "Unsupported hash digest length");
+        return -1;
+    }
+
+    if(psa_sign_hash(*ec_ctx, PSA_ALG_ECDSA(hash_alg), hash, hash_len,
+                     raw, sizeof(raw), &raw_len) != PSA_SUCCESS ||
+       raw_len % 2)
+        return -1;
+
+    n = raw_len / 2;
+
+    /* SSH wire format: mpint r, mpint s */
+    *signature = SSH2_ALLOC(session, 2 * (4 + 1 + n));
+    if(!*signature)
+        return -1;
+
+    p = mbed_write_mpint(*signature, raw, n);
+    p = mbed_write_mpint(p, raw + n, n);
+    *signature_len = (size_t)(p - *signature);
+
+    return 0;
+}
+
+void ssh2_ecdsa_free(ssh2_ecdsa_ctx *ec_ctx, LIBSSH2_SESSION *session)
+{
+    if(ec_ctx) {
+        psa_destroy_key(*ec_ctx);
+        SSH2_FREE(session, ec_ctx);
+    }
+}
 #endif /* LIBSSH2_ECDSA */
+
 #endif /* LIBSSH2_MBEDTLS */

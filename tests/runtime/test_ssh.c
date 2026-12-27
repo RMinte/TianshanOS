@@ -42,6 +42,12 @@ void libssh2_exit(void){}
 LIBSSH2_SESSION *libssh2_session_init_ex(LIBSSH2_ALLOC_FUNC((*a)),LIBSSH2_FREE_FUNC((*f)),LIBSSH2_REALLOC_FUNC((*r)),void *abstract){++sessions;return calloc(1,sizeof(LIBSSH2_SESSION));}
 int libssh2_session_free(LIBSSH2_SESSION*s){--sessions;free(s);return 0;}
 void libssh2_session_set_blocking(LIBSSH2_SESSION*s,int blocking){assert(!blocking);}
+int libssh2_session_method_pref(LIBSSH2_SESSION*s,int method,const char*prefs){
+ assert(method==LIBSSH2_METHOD_HOSTKEY && !strstr(prefs,"ssh-rsa"));
+ const char *cert=strstr(prefs,"-cert-"),*rsa=strstr(prefs,"rsa-sha2-512,");
+ assert(cert && rsa && rsa<cert && !strncmp(prefs,"ecdsa-sha2-nistp256,",20));
+ return 0;
+}
 int libssh2_session_handshake(LIBSSH2_SESSION*s,libssh2_socket_t fd){return handshake_rc?handshake_rc:phase==1?LIBSSH2_ERROR_EAGAIN:0;}
 int libssh2_session_block_directions(LIBSSH2_SESSION*s){return LIBSSH2_SESSION_BLOCK_INBOUND;}
 void *libssh2_session_callback_set(LIBSSH2_SESSION*s,int cb,void*f){return NULL;}
@@ -68,10 +74,14 @@ esp_err_t ts_known_hosts_verify(ts_ssh_session_t s,ts_host_verify_result_t *out,
 static LIBSSH2_CHANNEL *owned_channel;
 static LIBSSH2_CHANNEL *tracked_open(LIBSSH2_SESSION*s,const char*t,unsigned int tl,unsigned int w,unsigned int p,const char*m,unsigned int ml){owned_channel=libssh2_channel_open_ex(s,t,tl,w,p,m,ml);return owned_channel;}
 static int tracked_free_channel(LIBSSH2_CHANNEL*c){owned_channel=NULL;return libssh2_channel_free(c);}
-static int tracked_free_session(LIBSSH2_SESSION*s){if(owned_channel){libssh2_channel_free(owned_channel);owned_channel=NULL;}return libssh2_session_free(s);}
+static bool abort_blocked;
+int libssh2_session_abort(LIBSSH2_SESSION*s){
+ if(abort_blocked)return LIBSSH2_ERROR_EAGAIN;
+ if(owned_channel)tracked_free_channel(owned_channel);
+ return libssh2_session_free(s);
+}
 #define libssh2_channel_open_ex tracked_open
 #define libssh2_channel_free tracked_free_channel
-#define libssh2_session_free tracked_free_session
 #define socket fake_socket
 #define close fake_close
 #define connect fake_connect
@@ -146,6 +156,11 @@ static void check_transfer(void){
 }
 int main(void){
  check_transfer();
+ reset();ts_ssh_session_t pending=create();assert(ts_ssh_connect(pending)==ESP_OK);
+ abort_blocked=true;
+ assert(ts_ssh_session_destroy(pending)==ESP_FAIL && sessions==1 && sockets==1);
+ assert(!ts_ssh_is_connected(pending) && ts_ssh_connect(pending)==ESP_FAIL);
+ abort_blocked=false;assert(ts_ssh_session_destroy(pending)==ESP_OK);
  reset();ts_ssh_session_t interactive=create();
  tracked_password=interactive->password_copy;
  assert(tracked_password && !strcmp(tracked_password,"synthetic-secret"));

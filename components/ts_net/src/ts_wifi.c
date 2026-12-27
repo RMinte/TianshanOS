@@ -46,10 +46,10 @@ static void wifi_event_handler(void *arg, esp_event_base_t event_base,
                 switch (disconn->reason) {
                     case WIFI_REASON_AUTH_EXPIRE: reason_str = "AUTH_EXPIRE (authentication timeout)"; break;
                     case WIFI_REASON_AUTH_LEAVE: reason_str = "AUTH_LEAVE (station leaving)"; break;
-                    case WIFI_REASON_ASSOC_EXPIRE: reason_str = "ASSOC_EXPIRE (association timeout)"; break;
+                    case WIFI_REASON_DISASSOC_DUE_TO_INACTIVITY: reason_str = "ASSOC_EXPIRE (association timeout)"; break;
                     case WIFI_REASON_ASSOC_TOOMANY: reason_str = "ASSOC_TOOMANY (too many stations)"; break;
-                    case WIFI_REASON_NOT_AUTHED: reason_str = "NOT_AUTHED (not authenticated)"; break;
-                    case WIFI_REASON_NOT_ASSOCED: reason_str = "NOT_ASSOCED (not associated)"; break;
+                    case WIFI_REASON_CLASS2_FRAME_FROM_NONAUTH_STA: reason_str = "NOT_AUTHED (not authenticated)"; break;
+                    case WIFI_REASON_CLASS3_FRAME_FROM_NONASSOC_STA: reason_str = "NOT_ASSOCED (not associated)"; break;
                     case WIFI_REASON_ASSOC_LEAVE: reason_str = "ASSOC_LEAVE (station leaving)"; break;
                     case WIFI_REASON_ASSOC_NOT_AUTHED: reason_str = "ASSOC_NOT_AUTHED (station not authenticated)"; break;
                     case WIFI_REASON_BEACON_TIMEOUT: reason_str = "BEACON_TIMEOUT (beacon timeout)"; break;

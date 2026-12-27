@@ -1,5 +1,5 @@
 """Execute production ssh.copyid with synthetic SSH and registration failures."""
-from host_paths import build_dir
+from host_paths import CJSON, build_dir
 from pathlib import Path
 import os
 import re
@@ -7,7 +7,6 @@ import subprocess
 
 build = build_dir('ssh-copyid')
 build.mkdir(exist_ok=True)
-idf = Path(os.environ.get('IDF_PATH', '/Users/massif/esp/v5.5.2/esp-idf'))
 
 def extract(path, name):
     source = Path(path).read_text()
@@ -250,14 +249,14 @@ int main(void) {
 '''
 includes = ['tests/certificate/stubs', 'components/ts_core/include', 'components/ts_security/include',
             'components/ts_api/include', 'components/ts_automation/include', 'components/ch405labs_esp_libssh2/libssh2/include',
-            str(idf / 'components/json/cJSON')]
+            str(CJSON)]
 env = {**os.environ, 'DEVELOPER_DIR': '/Library/Developer/CommandLineTools'}
 def compile_and_run(code, name):
     file = build / (name + '.c')
     file.write_text(code)
     subprocess.run(['cc', '-std=c11', '-g', '-Wno-deprecated-declarations', '-fsanitize=address,undefined',
                     '-include', 'ts_ssh_probe.h', *[f'-I{x}' for x in includes], str(file),
-                    'components/ts_security/src/ts_ssh_probe.c', 'components/ts_security/src/ts_ssh_config_codec.c', str(idf / 'components/json/cJSON/cJSON.c'),
+                    'components/ts_security/src/ts_ssh_probe.c', 'components/ts_security/src/ts_ssh_config_codec.c', str(CJSON / 'cJSON.c'),
                     '-lm', '-o', str(build / name)], check=True, env=env)
     subprocess.run([str(build / name)], check=True, env=env)
 

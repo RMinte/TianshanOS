@@ -22,7 +22,9 @@
 #include "ts_event.h"
 #include "esp_eth.h"
 #include "esp_eth_driver.h"
-#include "esp_eth_mac_spi.h"
+#include "esp_eth_mac_w5500.h"
+#include "esp_eth_phy_w5500.h"
+#include "wiznet_phy_common.h"
 #include "esp_eth_netif_glue.h"
 #include "esp_event.h"
 #include "esp_mac.h"
@@ -30,6 +32,7 @@
 #include "esp_log.h"  /* for esp_log_level_set */
 #include "esp_heap_caps.h"
 #include "freertos/idf_additions.h"
+#include "freertos/semphr.h"
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
 #include "lwip/ip4_addr.h"
@@ -46,8 +49,49 @@ static esp_netif_t *s_eth_netif = NULL;
 static atomic_bool s_link_up = false;
 static bool s_initialized = false;
 /* Synchronous completion evidence, not link state. Events never write it. */
-static bool s_driver_stop_complete = false;
+static atomic_bool s_driver_stop_complete = false;
+/* IDF enters STOP before reporting a possible timer or PHY error. */
+static atomic_bool s_link_polling = false;
 static bool s_isr_service_installed = false;
+
+/* A SPI transaction lock does not serialize a complete SEND with CLOSE.
+ * On RM-01 the PHY poll and explicit esp_eth_stop are the two link writers. */
+static StaticSemaphore_t s_socket_mutex;
+static SemaphoreHandle_t s_socket_lock;
+static esp_eth_mac_t *s_link_mac; /* Last confirmed UP, protected by s_socket_lock. */
+/* Provided by the adapted wiznet_common MAC. Caller holds s_socket_lock. */
+bool ts_w5500_pause_rx(esp_eth_mac_t *mac);
+
+static esp_err_t w5500_set_link(esp_eth_mac_t *mac, eth_link_t link)
+{
+    esp_err_t ret = emac_wiznet_set_link(mac, link);
+    if (!s_link_polling) s_link_mac = NULL;
+    else if (ret == ESP_OK) s_link_mac = link == ETH_LINK_UP ? mac : NULL;
+    return ret;
+}
+
+static esp_err_t w5500_transmit(esp_eth_mac_t *mac, uint8_t *buf, uint32_t len)
+{
+    if (!xSemaphoreTake(s_socket_lock, pdMS_TO_TICKS(10))) return ESP_ERR_TIMEOUT;
+    esp_err_t ret = emac_wiznet_transmit(mac, buf, len);
+    xSemaphoreGive(s_socket_lock);
+    return ret;
+}
+
+static esp_err_t w5500_get_link(esp_eth_phy_t *phy)
+{
+    /* A busy timer poll can retry without advancing the PHY link state. */
+    if (!xSemaphoreTake(s_socket_lock, pdMS_TO_TICKS(10))) return ESP_ERR_TIMEOUT;
+    esp_err_t ret = ESP_OK;
+    if (s_link_polling) {
+        ret = phy_wiznet_get_link(phy);
+        /* A failed DOWN leaves both PHY and IDF at UP. If the wire is back,
+         * there is no new edge. The adapted start is a no-op on healthy SOCK0. */
+        if (ret == ESP_OK && s_link_mac) ret = s_link_mac->start(s_link_mac);
+    }
+    xSemaphoreGive(s_socket_lock);
+    return ret;
+}
 
 /**
  * @brief DHCP 服务器启动任务
@@ -127,26 +171,6 @@ static void eth_event_handler(void *arg, esp_event_base_t event_base,
             ts_dhcp_server_eth_suspend();
             TS_LOGI(TAG, "Ethernet stopped");
             break;
-    }
-}
-
-/**
- * @brief IP 事件处理器 - 处理 DHCP 服务器分配 IP 事件
- * 
- * 注意：只做简单日志，客户端追踪由 ts_dhcp_server 模块处理
- * @note Reserved for DHCP event handling feature
- */
-__attribute__((unused))
-static void ip_event_handler(void *arg, esp_event_base_t event_base,
-                              int32_t event_id, void *event_data)
-{
-    if (event_id == IP_EVENT_AP_STAIPASSIGNED) {
-        /* DHCP 服务器给客户端分配了 IP - 由 ts_dhcp_server 模块追踪 */
-        ip_event_ap_staipassigned_t *event = (ip_event_ap_staipassigned_t *)event_data;
-        TS_LOGI(TAG, "DHCP assigned " IPSTR " to %02x:%02x:%02x:%02x:%02x:%02x",
-                IP2STR(&event->ip),
-                event->mac[0], event->mac[1], event->mac[2],
-                event->mac[3], event->mac[4], event->mac[5]);
     }
 }
 
@@ -279,7 +303,7 @@ esp_err_t ts_eth_init(const ts_eth_config_t *config)
         return ret;
     }
     
-    // W5500 SPI device configuration (ESP-IDF 5.5 API)
+    // W5500 SPI device configuration
     spi_device_interface_config_t spi_devcfg = {
         .mode = 0,
         .clock_speed_hz = config->spi_clock_mhz * 1000 * 1000,
@@ -287,9 +311,9 @@ esp_err_t ts_eth_init(const ts_eth_config_t *config)
         .queue_size = 20,
     };
     
-    // W5500 MAC driver (ESP-IDF 5.5 API)
+    // W5500 MAC driver
     eth_w5500_config_t w5500_config = ETH_W5500_DEFAULT_CONFIG(config->spi_host, &spi_devcfg);
-    w5500_config.int_gpio_num = config->gpio_int;
+    w5500_config.base.int_gpio_num = config->gpio_int;
     
     eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
     esp_eth_mac_t *mac = esp_eth_mac_new_w5500(&w5500_config, &mac_config);
@@ -307,6 +331,12 @@ esp_err_t ts_eth_init(const ts_eth_config_t *config)
         return ESP_FAIL;
     }
     
+    s_socket_lock = xSemaphoreCreateMutexStatic(&s_socket_mutex);
+    s_link_mac = NULL;
+    mac->set_link = w5500_set_link;
+    mac->transmit = w5500_transmit;
+    phy->get_link = w5500_get_link;
+
     // Create Ethernet driver
     esp_eth_config_t eth_config = ETH_DEFAULT_CONFIG(mac, phy);
     ret = esp_eth_driver_install(&eth_config, &s_eth_handle);
@@ -366,6 +396,7 @@ esp_err_t ts_eth_start(void)
 {
     if (!s_eth_handle) return ESP_ERR_INVALID_STATE;
     s_driver_stop_complete = false; /* A failed start may already have changed the SDK. */
+    s_link_polling = true;
     return esp_eth_start(s_eth_handle);
 }
 
@@ -373,9 +404,17 @@ esp_err_t ts_eth_stop(void)
 {
     if (!s_eth_handle) return ESP_ERR_INVALID_STATE;
     if (!s_driver_stop_complete) {
+        /* Wait before IDF commits its STOP state, so a timeout is retryable. */
+        if (!xSemaphoreTake(s_socket_lock, pdMS_TO_TICKS(100))) return ESP_ERR_TIMEOUT;
+        if (s_link_mac && !ts_w5500_pause_rx(s_link_mac)) {
+            xSemaphoreGive(s_socket_lock);
+            return ESP_ERR_TIMEOUT;
+        }
+        s_link_polling = false;
         esp_err_t ret = esp_eth_stop(s_eth_handle);
+        s_driver_stop_complete = ret == ESP_OK;
+        xSemaphoreGive(s_socket_lock);
         if (ret != ESP_OK) return ret;
-        s_driver_stop_complete = true;
     }
     s_link_up = false;
     return ts_dhcp_server_is_initialized() ? ts_dhcp_server_eth_suspend() : ESP_OK;

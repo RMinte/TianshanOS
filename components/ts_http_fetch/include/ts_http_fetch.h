@@ -5,6 +5,14 @@
 #include "esp_http_client.h"
 #include "cJSON.h"
 
+/* The same value must be safe to store and to send as an HTTP header. */
+static inline bool ts_http_header_value_valid(const char *value)
+{
+    for (const unsigned char *p = (const unsigned char *)value; *p; ++p)
+        if (*p < 0x20 || *p == 0x7f) return false;
+    return true;
+}
+
 /* One resolved hop. Address pinning does not replace Host/SNI verification. */
 typedef struct {
     char *url, *hostname, *authority, *user_info;

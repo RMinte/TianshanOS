@@ -1,5 +1,5 @@
 """Actual memory-detail API with local SDK snapshot/heap/NVS fixtures."""
-from test_console_lifecycle import body, run_native, IDF
+from test_console_lifecycle import CJSON, body, run_native
 
 code = r'''
 #include <assert.h>
@@ -110,4 +110,4 @@ int main(void){
  puts("PASS capacity-short empty snapshot reports zero/empty tasks, then ordinary refresh works without retries or locks");
 }
 '''
-run_native(code, [IDF / 'components/json/cJSON/cJSON.c'])
+run_native(code, [CJSON / 'cJSON.c'])

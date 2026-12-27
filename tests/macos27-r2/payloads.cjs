@@ -120,7 +120,7 @@ const SC = [
   // —— 固件升级页 ——
   { name: 'ota/server-save', route: '/ota', setup: "0", steps: ["document.getElementById('ota-server-input').value='http://10.0.0.9:57807'", 'saveOtaServer()'] },
   { name: 'ota/check', route: '/ota', setup: "0", steps: ["document.getElementById('ota-server-input').value='http://10.0.0.9:57807'", 'checkForUpdates()'] },
-  { name: 'ota/from-url', route: '/ota', setup: "0", steps: ["document.getElementById('ota-url-input').value='http://x/fw.bin';document.getElementById('ota-url-include-www').checked=false;document.getElementById('ota-url-skip-verify').checked=true", 'otaFromUrl()'] },
+  { name: 'ota/from-url', route: '/ota', setup: "0", steps: ["document.getElementById('ota-url-input').value='http://x/fw.bin';document.getElementById('ota-url-include-www').checked=false", 'otaFromUrl()'] },
   { name: 'ota/from-file', route: '/ota', setup: "0", steps: ["document.getElementById('ota-file-input').value='/sdcard/fw.bin';document.getElementById('ota-file-include-www').checked=true", 'otaFromFile()'] },
 ];
 

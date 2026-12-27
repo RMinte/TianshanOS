@@ -20,9 +20,10 @@
 #include "esp_app_format.h"
 #include "esp_ota_ops.h"
 #include "ts_ota.h"
-#include "mbedtls/sha256.h"
+#include "psa/crypto.h"
 #include "ts_event.h"
 #include "ts_storage.h"
+#include "ts_stdio.h"
 #include "cJSON.h"
 
 #define BACKUPS "/sdcard/backups"
@@ -30,21 +31,36 @@
 #define NEXT_WWW BACKUPS "/.www.tmp"
 #define READY BACKUPS "/READY.txt"
 
-static bool backup_matches(const char *path, const char *expected)
+/* PSRAM-first allocation */
+#define OTA_MALLOC(size) ({ void *p = heap_caps_malloc((size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); p ? p : malloc(size); })
+#define OTA_FREE(p) do { if (p) free(p); } while(0)
+
+static esp_err_t file_sha256(const char *path, bool prefer_psram, uint8_t digest[32])
 {
     FILE *f = fopen(path, "rb");
-    if (!f) return false;
-    uint8_t *buf = malloc(4096), digest[32];
-    mbedtls_sha256_context ctx;
-    mbedtls_sha256_init(&ctx);
-    bool ok = buf && mbedtls_sha256_starts(&ctx, 0) == 0;
+    if (!f) return ESP_ERR_NOT_FOUND;
+    uint8_t *buf = prefer_psram ? OTA_MALLOC(4096) : malloc(4096);
+    if (!buf) {
+        fclose(f);
+        return ESP_ERR_NO_MEM;
+    }
+    psa_hash_operation_t ctx = PSA_HASH_OPERATION_INIT;
+    bool ok = psa_hash_setup(&ctx, PSA_ALG_SHA_256) == PSA_SUCCESS;
     size_t n;
     while (ok && (n = fread(buf, 1, 4096, f)) != 0)
-        ok = mbedtls_sha256_update(&ctx, buf, n) == 0;
-    ok = ok && !ferror(f) && mbedtls_sha256_finish(&ctx, digest) == 0;
-    mbedtls_sha256_free(&ctx);
-    free(buf);
+        ok = psa_hash_update(&ctx, buf, n) == PSA_SUCCESS;
+    ok = ok && !ferror(f);
     fclose(f);
+    OTA_FREE(buf);
+    ok = ok && psa_hash_finish(&ctx, digest, 32, &(size_t){0}) == PSA_SUCCESS;
+    psa_hash_abort(&ctx);
+    return ok ? ESP_OK : ESP_FAIL;
+}
+
+static bool backup_matches(const char *path, const char *expected)
+{
+    uint8_t digest[32];
+    bool ok = file_sha256(path, false, digest) == ESP_OK;
     const char hex[] = "0123456789abcdef";
     for (unsigned i = 0; ok && i < sizeof(digest); i++)
         ok = expected[2*i] == hex[digest[i] >> 4] && expected[2*i+1] == hex[digest[i] & 15];
@@ -75,7 +91,7 @@ esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, cons
         written += len;
         if (written % 65536 == 0) vTaskDelay(1);
     }
-    if (fclose(file) || written != size) goto done;
+    if (ts_fclose_write(file) || written != size) goto done;
     if (firmware) {
         ret = ESP_OK;
         goto done;
@@ -96,7 +112,7 @@ esp_err_t ts_ota_backup_image(const void *data, size_t size, bool firmware, cons
         FILE *ready = fopen(READY, "wb");
         if (ready) {
             bool complete = fwrite(note, 1, count, ready) == (size_t)count;
-            if (!fclose(ready) && complete) ret = ESP_OK;
+            if (!ts_fclose_write(ready) && complete) ret = ESP_OK;
             else unlink(READY);
         }
     }
@@ -118,10 +134,6 @@ static const char *TAG = "ts_ota_download";
 #define RECOVERY_MANIFEST   TS_OTA_RECOVERY_MANIFEST_PATH
 #define RECOVERY_TEMP       RECOVERY_DIR "/temp.bin"
 
-/* PSRAM-first allocation */
-#define OTA_MALLOC(size) ({ void *p = heap_caps_malloc((size), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); p ? p : malloc(size); })
-#define OTA_FREE(p) do { if (p) free(p); } while(0)
-
 /* Download buffer size */
 #define DOWNLOAD_BUFFER_SIZE    8192
 
@@ -129,7 +141,6 @@ static const char *TAG = "ts_ota_download";
 typedef struct {
     char *url;                      // 下载 URL（PSRAM 分配）
     char *dest_path;                // 目标路径
-    bool skip_cert_verify;          // 跳过证书验证
     ts_ota_progress_cb_t cb;        // 进度回调
     void *user_data;                // 回调用户数据
     size_t total_size;              // 总大小
@@ -143,8 +154,7 @@ static download_ctx_t s_download_ctx = {0};
 
 /* Forward declarations */
 static void download_task(void *arg);
-static esp_err_t download_file_to_sdcard(const char *url, const char *dest_path, 
-                                          bool skip_cert_verify, size_t *out_size);
+static esp_err_t download_file_to_sdcard(const char *url, const char *dest_path, size_t *out_size);
 static esp_err_t read_firmware_file_version(const char *path, char *version, size_t version_len);
 static esp_err_t verify_firmware_file(const char *path, char *version, size_t version_len);
 static esp_err_t create_manifest_file(const char *firmware_version, const char *www_name, bool force, bool armed);
@@ -174,34 +184,10 @@ static esp_err_t calculate_file_sha256(const char *path, char *hash_str, size_t 
         return ESP_ERR_INVALID_ARG;
     }
     
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        return ESP_ERR_NOT_FOUND;
-    }
-    
-    mbedtls_sha256_context ctx;
-    mbedtls_sha256_init(&ctx);
-    mbedtls_sha256_starts(&ctx, 0);  // 0 = SHA256
-    
-    uint8_t *buffer = OTA_MALLOC(4096);
-    if (!buffer) {
-        fclose(f);
-        mbedtls_sha256_free(&ctx);
-        return ESP_ERR_NO_MEM;
-    }
-    
-    size_t read_len;
-    while ((read_len = fread(buffer, 1, 4096, f)) > 0) {
-        mbedtls_sha256_update(&ctx, buffer, read_len);
-    }
-    
-    fclose(f);
-    OTA_FREE(buffer);
-    
     uint8_t hash[32];
-    mbedtls_sha256_finish(&ctx, hash);
-    mbedtls_sha256_free(&ctx);
-    
+    esp_err_t ret = file_sha256(path, true, hash);
+    if (ret != ESP_OK) return ret;
+
     // Convert to hex string
     for (int i = 0; i < 32; i++) {
         snprintf(hash_str + i * 2, 3, "%02x", hash[i]);
@@ -217,13 +203,12 @@ static esp_err_t calculate_file_sha256(const char *path, char *hash_str, size_t 
  * 旧版显式恢复下载。普通 URL 升级直接使用 HTTPS OTA。
  *
  * @param url 固件下载 URL
- * @param skip_cert_verify 跳过 SSL 证书验证
  * @param progress_cb 进度回调
  * @param user_data 回调用户数据
  * @param auto_flash 下载后自动刷入
  * @return ESP_OK 成功
  */
-esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
+esp_err_t ts_ota_download_firmware(const char *url,
                                     ts_ota_progress_cb_t progress_cb, void *user_data,
                                     bool auto_flash)
 {
@@ -250,7 +235,6 @@ esp_err_t ts_ota_download_firmware(const char *url, bool skip_cert_verify,
     strcpy(s_download_ctx.url, url);
     
     s_download_ctx.dest_path = RECOVERY_FIRMWARE;
-    s_download_ctx.skip_cert_verify = skip_cert_verify;
     s_download_ctx.cb = progress_cb;
     s_download_ctx.user_data = user_data;
     s_download_ctx.is_firmware = true;
@@ -465,8 +449,7 @@ static void download_task(void *arg)
     
     // 下载文件
     size_t file_size = 0;
-    ret = download_file_to_sdcard(s_download_ctx.url, s_download_ctx.dest_path,
-                                   s_download_ctx.skip_cert_verify, &file_size);
+    ret = download_file_to_sdcard(s_download_ctx.url, s_download_ctx.dest_path, &file_size);
     
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Download failed: %s", esp_err_to_name(ret));
@@ -591,8 +574,7 @@ static esp_err_t http_event_handler(esp_http_client_event_t *evt)
 /**
  * @brief 下载文件到 SD 卡
  */
-static esp_err_t download_file_to_sdcard(const char *url, const char *dest_path,
-                                          bool skip_cert_verify, size_t *out_size)
+static esp_err_t download_file_to_sdcard(const char *url, const char *dest_path, size_t *out_size)
 {
     // 判断协议
     bool is_http = (strncmp(url, "http://", 7) == 0);
@@ -616,12 +598,7 @@ static esp_err_t download_file_to_sdcard(const char *url, const char *dest_path,
         config.transport_type = HTTP_TRANSPORT_OVER_TCP;
         ESP_LOGW(TAG, "Using plain HTTP (insecure)");
     } else {
-        if (!skip_cert_verify) {
-            config.crt_bundle_attach = esp_crt_bundle_attach;
-        } else {
-            config.skip_cert_common_name_check = true;
-            ESP_LOGW(TAG, "SSL certificate verification disabled");
-        }
+        config.crt_bundle_attach = esp_crt_bundle_attach;
     }
     
     esp_http_client_handle_t client = esp_http_client_init(&config);

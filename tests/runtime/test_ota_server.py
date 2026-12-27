@@ -1,7 +1,7 @@
 """Production OTA server migration and WWW URL resolution through downloader startup."""
 from pathlib import Path
 import re
-from test_console_lifecycle import IDF, body, run_native
+from test_console_lifecycle import CJSON, IDF, body, run_native
 
 source = Path('components/ts_api/src/ts_api_ota.c')
 config = Path('sdkconfig').read_text()
@@ -195,7 +195,7 @@ int main(void) {
     check_www(NULL, NULL);
     check_www(boundary_url, NULL);
     unsigned previous_starts = www_task_starts;
-    assert(ts_ota_www_start(boundary_url, false, NULL, NULL) == ESP_ERR_INVALID_ARG);
+    assert(ts_ota_www_start(boundary_url, NULL, NULL) == ESP_ERR_INVALID_ARG);
     assert(www_task_starts == previous_starts && !s_www_ota_running && !s_www_config.url[0]);
 
     /* A 255-byte firmware URL can still be replaced with its shorter companion URL. */
@@ -210,7 +210,7 @@ int main(void) {
 '''
 http_parser = IDF / 'components/http_parser'
 run_native(code, [
-    IDF / 'components/json/cJSON/cJSON.c',
+    CJSON / 'cJSON.c',
     http_parser / 'http_parser.c',
     Path('components/ts_http_fetch/src/ts_http_url.c'),
 ], extra_include_dirs=[

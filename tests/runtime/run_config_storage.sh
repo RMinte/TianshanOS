@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 source tests/runtime/host_env.sh
+cjson=$(python3 tests/runtime/host_paths.py --cjson)
 : "${IDF_PATH:=/Users/massif/esp/v5.5.2/esp-idf}"
 : "${CONFIG_TEST_BUILD:=$TS_TEST_BUILD_ROOT/config-storage}"
 mkdir -p "$CONFIG_TEST_BUILD"
@@ -18,15 +19,15 @@ for encryption in plain encrypted; do
   "$CONFIG_TEST_BUILD/partitions-$encryption"
 done
 cc "${common[@]}" -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/include \
-  -I"$IDF_PATH/components/json/cJSON" tests/runtime/test_rule_codec.c \
+  -I"$cjson" tests/runtime/test_rule_codec.c \
   components/ts_automation/src/ts_rule_codec.c components/ts_automation/src/ts_action_codec.c components/ts_automation/src/ts_action_filter.c \
-  "$IDF_PATH/components/json/cJSON/cJSON.c" -lm -o "$CONFIG_TEST_BUILD/codec"
+  "$cjson/cJSON.c" -lm -o "$CONFIG_TEST_BUILD/codec"
 "$CONFIG_TEST_BUILD/codec"
 migration_includes=(-Itests/runtime/led_persist_stubs -Itests/runtime/storage_stubs
   -I"$IDF_PATH/components/nvs_flash/include" -Itests/runtime/rule_pack/stubs
   -Icomponents/ts_core/ts_config/include
   -Icomponents/ts_led/include
-  -Icomponents/ts_storage/include -I"$IDF_PATH/components/json/cJSON")
+  -Icomponents/ts_storage/include -I"$cjson")
 cc "${common[@]}" "${migration_includes[@]}" -include tests/runtime/led_persist_stubs/paths.h \
   -c components/ts_led/src/ts_led_color_correction.c -o "$CONFIG_TEST_BUILD/led_persistence.o"
 python3 - "$CONFIG_TEST_BUILD" <<'PY_DRIVER'
@@ -59,33 +60,33 @@ end=source.index('\n}',start)+2
 Path(sys.argv[1],'config_boot.inc').write_text(source[start:end])
 PY_DRIVER
 cc "${common[@]}" "${migration_includes[@]}" -Icomponents/ts_drivers/include -I"$CONFIG_TEST_BUILD" tests/runtime/test_system_migration.c \
-  "$CONFIG_TEST_BUILD/led_persistence.o" "$IDF_PATH/components/json/cJSON/cJSON.c" \
+  "$CONFIG_TEST_BUILD/led_persistence.o" "$cjson/cJSON.c" \
   -lm -o "$CONFIG_TEST_BUILD/migration"
 "$CONFIG_TEST_BUILD/migration"
 
 cc "${common[@]}" -Itests/runtime/storage_stubs -Itests/runtime/rule_pack/stubs \
   -Icomponents/ts_automation/src -Icomponents/ts_storage/include -Icomponents/ts_core/ts_config/include -Icomponents/ts_security/include \
-  -I"$IDF_PATH/components/json/cJSON" tests/runtime/test_automation_file.c \
-  tests/runtime/storage_stubs/crypto.c "$IDF_PATH/components/json/cJSON/cJSON.c" \
+  -I"$cjson" tests/runtime/test_automation_file.c \
+  tests/runtime/storage_stubs/crypto.c "$cjson/cJSON.c" \
   "${crypto_link[@]}" -lm -o "$CONFIG_TEST_BUILD/files"
 "$CONFIG_TEST_BUILD/files"
 
 cc "${common[@]}" -Itests/runtime/storage_stubs -Itests/runtime/rule_pack/stubs \
   -Icomponents/ts_automation/include -Icomponents/ts_security/include \
-  -I"$IDF_PATH/components/json/cJSON" tests/runtime/test_config_codecs.c \
+  -I"$cjson" tests/runtime/test_config_codecs.c \
   components/ts_automation/src/ts_action_codec.c components/ts_automation/src/ts_action_filter.c \
   components/ts_automation/src/ts_rule_codec.c \
-  components/ts_security/src/ts_ssh_config_codec.c "$IDF_PATH/components/json/cJSON/cJSON.c" \
+  components/ts_security/src/ts_ssh_config_codec.c "$cjson/cJSON.c" \
   -lm -o "$CONFIG_TEST_BUILD/codecs"
 "$CONFIG_TEST_BUILD/codecs"
 
 cc "${common[@]}" -Itests/runtime/storage_stubs -Itests/runtime/rule_pack/stubs \
   -Icomponents/ts_automation/src -Icomponents/ts_automation/include -Icomponents/ts_security/include \
-  -I"$IDF_PATH/components/json/cJSON" tests/runtime/test_automation_document.c \
+  -I"$cjson" tests/runtime/test_automation_document.c \
   components/ts_automation/src/ts_automation_document.c components/ts_automation/src/ts_automation_references.c \
   components/ts_automation/src/ts_rule_codec.c \
   components/ts_automation/src/ts_action_codec.c components/ts_automation/src/ts_action_filter.c \
-  components/ts_security/src/ts_ssh_config_codec.c "$IDF_PATH/components/json/cJSON/cJSON.c" \
+  components/ts_security/src/ts_ssh_config_codec.c "$cjson/cJSON.c" \
   -lm -o "$CONFIG_TEST_BUILD/document"
 "$CONFIG_TEST_BUILD/document"
 
@@ -208,7 +209,7 @@ cc "${common[@]}" -DCONFIG_TS_AUTOMATION_MAX_RULES=64 -Itests/stubs -Itests/runt
   -Icomponents/ts_storage/include \
   -Icomponents/ts_jsonpath/include \
   -Icomponents/ts_api/include \
-  -I"$IDF_PATH/components/json/cJSON" -I"$CONFIG_TEST_BUILD" \
+  -I"$cjson" -I"$CONFIG_TEST_BUILD" \
   -Icomponents/ts_http_fetch/include -Itests/runtime/http_fetch_stubs -I"$IDF_PATH/components/http_parser" \
   components/ts_http_fetch/src/ts_http_url.c "$IDF_PATH/components/http_parser/http_parser.c" \
   -idirafter "$IDF_PATH/components/console" "$IDF_PATH/components/console/split_argv.c" "$IDF_PATH"/components/console/argtable3/*.c \
@@ -223,7 +224,7 @@ cc "${common[@]}" -DCONFIG_TS_AUTOMATION_MAX_RULES=64 -Itests/stubs -Itests/runt
   components/ts_automation/src/ts_action_codec.c components/ts_automation/src/ts_action_filter.c \
   components/ts_jsonpath/src/ts_jsonpath.c \
   components/ts_security/src/ts_ssh_config_codec.c components/ts_security/src/ts_ssh_commands_config.c \
-  components/ts_security/src/ts_ssh_hosts_config.c "$IDF_PATH/components/json/cJSON/cJSON.c" \
+  components/ts_security/src/ts_ssh_hosts_config.c "$cjson/cJSON.c" \
   "${crypto_link[@]}" -lpthread -lm -o "$CONFIG_TEST_BUILD/owner"
 "$CONFIG_TEST_BUILD/owner"
 
@@ -231,10 +232,10 @@ cc "${common[@]}" -Itests/runtime/storage_stubs -I"$IDF_PATH/components/nvs_flas
   -Itests/runtime/rule_pack/stubs -Icomponents/ts_automation/src \
   -Icomponents/ts_automation/include -Icomponents/ts_security/include \
   -Icomponents/ts_core/ts_config/include \
-  -I"$IDF_PATH/components/json/cJSON" tests/runtime/test_automation_legacy.c \
+  -I"$cjson" tests/runtime/test_automation_legacy.c \
   tests/runtime/storage_stubs/crypto.c \
   components/ts_automation/src/ts_automation_document.c components/ts_automation/src/ts_rule_codec.c \
   components/ts_automation/src/ts_action_codec.c components/ts_automation/src/ts_action_filter.c \
-  components/ts_security/src/ts_ssh_config_codec.c "$IDF_PATH/components/json/cJSON/cJSON.c" \
+  components/ts_security/src/ts_ssh_config_codec.c "$cjson/cJSON.c" \
   "${crypto_link[@]}" -lm -o "$CONFIG_TEST_BUILD/legacy"
 "$CONFIG_TEST_BUILD/legacy"

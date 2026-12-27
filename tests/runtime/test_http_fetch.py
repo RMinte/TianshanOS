@@ -1,6 +1,6 @@
 """Actual shared HTTP owner and URL/DNS snapshot; SDK events and clock substituted."""
 from pathlib import Path
-from test_console_lifecycle import IDF, run_native, body
+from test_console_lifecycle import CJSON, IDF, run_native, body
 
 root=Path(__file__).resolve().parents[2]
 code=r'''
@@ -158,6 +158,22 @@ int main(void){
  for(unsigned i=0;i<sizeof(bad)/sizeof(*bad);i++){reset(NORMAL);request.url=bad[i];check(fetch()==ESP_ERR_INVALID_ARG&&!dns_calls&&!clients,"invalid target rejects before network");}
  const char *headers[]={"{\"Host\":\"evil\"}","{\"X\\r\\nForged\":\"x\"}","{\"X\":\"value\\r\\nForged: x\"}","{\"X\":3}"};
  for(unsigned i=0;i<sizeof(headers)/sizeof(*headers);i++){reset(NORMAL);cJSON *h=cJSON_Parse(headers[i]);request.headers=h;check(fetch()==ESP_ERR_INVALID_ARG&&!dns_calls,"header injection/reserved authority/type reject before DNS");cJSON_Delete(h);}
+ cJSON *many=cJSON_CreateObject();char value[511];memset(value,'a',510);value[510]=0;
+ for(char key[]="X0";key[1]<'8';++key[1])cJSON_AddStringToObject(many,key,value);
+ reset(NORMAL);request.headers=many;check(fetch()==ESP_OK,"4096 bytes of names and values across short headers");free(reply.body);
+ cJSON_AddStringToObject(many,"Y","");reset(NORMAL);request.headers=many;
+ check(fetch()==ESP_ERR_HTTP_HEADER_TOO_LONG&&!dns_calls,"4097 bytes reject before DNS");cJSON_Delete(many);
+ char line[1018] = {0};
+ memset(line, 'a', sizeof(line) - 1);
+ cJSON *single = cJSON_CreateObject();
+ cJSON *entry = cJSON_AddStringToObject(single, "X", line);
+ reset(NORMAL);
+ request.headers = single;
+ check(fetch() == ESP_ERR_HTTP_HEADER_TOO_LONG && !dns_calls, "one-byte name pushes the line to 1018 bytes before DNS");
+ cJSON_SetValuestring(entry, line + 1);
+ check(fetch() == ESP_OK && performs == 1, "1017 bytes including the name fit");
+ free(reply.body);
+ cJSON_Delete(single);
  reset(NORMAL);request.timeout_ms=30001;check(fetch()==ESP_ERR_INVALID_ARG&&!dns_calls,"caller cannot extend hard budget");
  struct http_parser_url parts;const char *local="http://localhost:8080/api/v1/system/info?x=1#ignored";
  check(ts_http_url_parse(local,&parts)&&ts_http_url_is_local_api(local,&parts),"exact local namespace retained");
@@ -180,4 +196,4 @@ headers.update({'esp_http_client.h':Path('tests/runtime/http_fetch_stubs/esp_htt
  'esp_timer.h':'#pragma once\nint64_t esp_timer_get_time(void);\n',
  'freertos/FreeRTOS.h':'#pragma once\n','freertos/task.h':'#pragma once\nvoid vTaskDelay(unsigned);\n',
  'http_parser.h':(IDF/'components/http_parser/http_parser.h').read_text()})
-run_native(code,[IDF/'components/http_parser/http_parser.c',IDF/'components/json/cJSON/cJSON.c',root/'components/ts_http_fetch/src/ts_http_url.c'],headers)
+run_native(code,[IDF/'components/http_parser/http_parser.c',CJSON / 'cJSON.c',root/'components/ts_http_fetch/src/ts_http_url.c'],headers)

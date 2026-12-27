@@ -123,11 +123,6 @@ int ts_ssh_wait_socket(ts_ssh_session_t s) {
     return (rc < 0 && errno != EINTR) || ts_ssh_operation_expired(s) ? -1 : rc;
 }
 
-/* Teardown cannot wait for a remote peer. These callbacks make all remaining
- * libssh2 channel cleanup observe a disconnected transport (never EAGAIN). */
-static LIBSSH2_RECV_FUNC(closed_recv) { return 0; }
-static LIBSSH2_SEND_FUNC(closed_send) { return -ENOTCONN; }
-
 /**
  * @brief 设置错误消息
  */
@@ -162,7 +157,8 @@ esp_err_t ts_ssh_client_init(void) {
         return ESP_OK;
     }
 
-    int rc = libssh2_init(0);
+    /* ESP-IDF owns PSA for the entire system, including HTTPS and licensing. */
+    int rc = libssh2_init(LIBSSH2_INIT_NO_CRYPTO);
     if (rc != 0) {
         ESP_LOGE(TAG, "libssh2_init failed: %d", rc);
         return ESP_FAIL;
@@ -258,9 +254,8 @@ esp_err_t ts_ssh_session_destroy(ts_ssh_session_t session) {
     }
 
     /* 先断开连接 */
-    if (session->state != TS_SSH_STATE_DISCONNECTED) {
-        ts_ssh_disconnect(session);
-    }
+    if (ts_ssh_disconnect(session) != ESP_OK)
+        return ESP_FAIL;
 
     /* 释放字符串副本 */
     free(session->host_copy);
@@ -298,8 +293,8 @@ esp_err_t ts_ssh_connect_with_verifier(ts_ssh_session_t s, ts_ssh_verify_cb_t ve
     if (!permitted(s)) return ESP_ERR_NOT_ALLOWED;
     if (s->state == TS_SSH_STATE_CONNECTED)
         return ESP_OK;
-    if (s->session || s->sock >= 0)
-        ts_ssh_disconnect(s);
+    if ((s->session || s->sock >= 0) && ts_ssh_disconnect(s) != ESP_OK)
+        return ESP_FAIL;
     ts_ssh_operation_begin(s);
     s->state = TS_SSH_STATE_CONNECTING;
     s->fail = TS_SSH_FAIL_NONE;
@@ -349,6 +344,17 @@ esp_err_t ts_ssh_connect_with_verifier(ts_ssh_session_t s, ts_ssh_verify_cb_t ve
     s->send_data=libssh2_session_callback_set(s->session,LIBSSH2_CALLBACK_SEND,(void *)checked_send);
     s->recv_data=libssh2_session_callback_set(s->session,LIBSSH2_CALLBACK_RECV,(void *)checked_recv);
     libssh2_session_set_blocking(s->session, 0);
+    /* Existing pins identify the negotiated blob. Prefer the original public
+     * keys when a server also advertises an OpenSSH host certificate. */
+    if (libssh2_session_method_pref(s->session, LIBSSH2_METHOD_HOSTKEY,
+            "ecdsa-sha2-nistp256,ecdsa-sha2-nistp384,ecdsa-sha2-nistp521,"
+            "rsa-sha2-512,rsa-sha2-256,"
+            "ecdsa-sha2-nistp256-cert-v01@openssh.com,ecdsa-sha2-nistp384-cert-v01@openssh.com,"
+            "ecdsa-sha2-nistp521-cert-v01@openssh.com,"
+            "rsa-sha2-512-cert-v01@openssh.com,rsa-sha2-256-cert-v01@openssh.com")) {
+        s->fail = TS_SSH_FAIL_HANDSHAKE;
+        goto failed;
+    }
     while ((rc = libssh2_session_handshake(s->session, s->sock)) == LIBSSH2_ERROR_EAGAIN)
         if (ts_ssh_wait_socket(s) < 0)
             goto timeout;
@@ -438,9 +444,10 @@ esp_err_t ts_ssh_disconnect(ts_ssh_session_t s) {
     if (!s)
         return ESP_ERR_INVALID_ARG;
     if (s->session) {
-        libssh2_session_callback_set(s->session, LIBSSH2_CALLBACK_RECV, (void *)closed_recv);
-        libssh2_session_callback_set(s->session, LIBSSH2_CALLBACK_SEND, (void *)closed_send);
-        libssh2_session_free(s->session);
+        if (libssh2_session_abort(s->session) != 0) {
+            s->state = TS_SSH_STATE_ERROR;
+            return ESP_FAIL;
+        }
         s->session = NULL;
     }
     if (s->sock >= 0) {
@@ -594,11 +601,12 @@ static esp_err_t exec_command(ts_ssh_session_t s, const char *command, ts_ssh_ou
     if (rc)
         goto failed;
     int status = libssh2_channel_get_exit_status(channel);
+    if (libssh2_channel_free(channel) != 0)
+        goto failed;
     if (exit_code)
         *exit_code = status;
     if (result)
         result->exit_code = status;
-    libssh2_channel_free(channel);
     return ESP_OK;
 timeout:
     ret = ESP_ERR_TIMEOUT;

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 build=$(mktemp -d /tmp/ts-ws-reviewer.XXXXXX)
 trap 'rm -rf "$build"' EXIT
 export DEVELOPER_DIR=/Library/Developer/CommandLineTools
-cjson="${IDF_PATH:-/Users/massif/esp/v5.5.2/esp-idf}/components/json/cJSON"
+cjson=$(python3 tests/runtime/host_paths.py --cjson)
 python3 - "$build" <<'PY'
 from pathlib import Path
 import sys,re

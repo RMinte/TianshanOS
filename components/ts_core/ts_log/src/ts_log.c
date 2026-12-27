@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include "ts_log.h"
 #include "ts_vfs_role.h"
+#include "ts_stdio.h"
 #include <errno.h>
 #include "esp_attr.h"
 #include "esp_log.h"
@@ -604,9 +605,8 @@ esp_err_t ts_log_close_sd_file(void)
     if (xSemaphoreTake(s_log_io_mutex, 0) != pdTRUE) return ESP_ERR_INVALID_STATE;
     esp_err_t ret = ESP_OK;
     if (s_log_ctx.log_file && (!strcmp(s_log_ctx.file_path, "/sdcard") || !strncmp(s_log_ctx.file_path, "/sdcard/", 8))) {
-        /* fclose flushes buffered data. Leave output enabled so the next
-         * message after an explicit mount reopens the log normally. */
-        if (fclose(s_log_ctx.log_file)) ret = ESP_FAIL;
+        /* Leave output enabled so the next message after a mount reopens the log. */
+        if (ts_fclose_write(s_log_ctx.log_file)) ret = ESP_FAIL;
         s_log_ctx.log_file = NULL;
     }
     xSemaphoreGive(s_log_io_mutex);

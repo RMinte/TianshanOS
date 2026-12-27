@@ -127,9 +127,28 @@ static void config_api_cases(void)
     assert(api_automation_rules_trigger(params,&result)==ESP_OK&&!strcmp(result.message,"configuration_changed"));free_api(&result);cJSON_Delete(params);
 
     /* Editing does not pre-register unrelated variables or save a legacy file. */
-    params=api_params("{\"id\":\"new_source\",\"label\":\"Temperature\",\"type\":\"rest\",\"url\":\"http://example.invalid/api\",\"json_path\":\"temp\"}");
+    params=api_params("{\"id\":\"new_source\",\"type\":\"automation_source\",\"source\":{\"id\":\"new_source\",\"type\":3,\"rest_url\":\"http://example.invalid/api\",\"rest_auth\":\"a\\tb\"}}");
+    assert(api_automation_sources_add(params,&result)==ESP_OK&&result.code==TS_API_ERR_INVALID_ARG);free_api(&result);cJSON_Delete(params);
+    params=api_params("{\"id\":\"new_source\",\"label\":\"Temperature\",\"type\":\"rest\",\"url\":\"http://example.invalid/api\",\"json_path\":\"temp\",\"Auth_Header\":\"a\\tb\"}");
+    assert(api_automation_sources_add(params,&result)==ESP_OK&&result.code==TS_API_ERR_INVALID_ARG);free_api(&result);
+    cJSON_SetValuestring(cJSON_GetObjectItem(params,"auth_header"),"  Bearer sample  ");
     assert(api_automation_sources_add(params,&result)==ESP_OK&&result.code==TS_API_OK);free_api(&result);cJSON_Delete(params);
+    const char *bad_auth[] = {
+        "{\"id\":\"new_source\",\"REST_AUTH\":\"a\\u007fb\"}",
+        "{\"id\":\"new_source\",\"REST_AUTH\":42}",
+        "{\"id\":\"new_source\",\"TYPE\":4,\"rest_auth\":\"a\\tb\"}",
+        "{\"id\":\"new_source\",\"auth_header\":\"one\",\"Rest_Auth\":\"two\"}"
+    };
+    for (unsigned i = 0; i < sizeof(bad_auth) / sizeof(*bad_auth); ++i) {
+        params = api_params(bad_auth[i]);
+        assert(api_automation_sources_update(params, &result) == ESP_OK);
+        assert(result.code == TS_API_ERR_INVALID_ARG && cJSON_IsFalse(cJSON_GetObjectItem(result.data, "saved")));
+        assert(!strcmp(cJSON_GetObjectItem(params, "active_version")->valuestring, status().active_version));
+        free_api(&result);
+        cJSON_Delete(params);
+    }
     ts_auto_source_t source;assert(ts_source_get_copy("new_source",&source)==ESP_OK&&source.enabled&&source.auto_discover);
+    assert(!strcmp(source.rest.auth_header,"Bearer sample"));
     assert(source.poll_interval_ms==1000&&!strcmp(source.rest.url,"http://example.invalid/api")&&!strcmp(source.rest.method,"GET"));
     assert(source.mapping_count==1&&!strcmp(source.mappings[0].var_name,"new_source.temp"));
     params=api_params("{\"id\":\"new_source\",\"json_path\":\"voltage\",\"var_name\":\"new_source.voltage\"}");
@@ -206,7 +225,7 @@ static void lifecycle_crud_api_cases(void)
     cJSON *params=api_params("{\"id\":\"cmd\",\"host_id\":\"host\",\"name\":\"Accidental duplicate\",\"command\":\"wrong\"}");
     assert(api_ssh_commands_add(params,&result)==ESP_OK&&result.code!=TS_API_OK&&!strcmp(result.message,"object_exists"));
     free_api(&result);cJSON_Delete(params);
-    assert(write_object(TS_AUTO_CONFIG_SOURCE,"{\"id\":\"source\",\"type\":3,\"rest_url\":\"http://example.invalid/old\",\"auto_discover\":false,\"mappings\":[{\"path\":\"temperature\",\"var\":\"reading\"}]}",NULL,NULL)==ESP_OK);
+    assert(write_object(TS_AUTO_CONFIG_SOURCE,"{\"id\":\"source\",\"type\":3,\"rest_url\":\"http://example.invalid/old\",\"rest_auth\":\"legacy\\tvalue\",\"auto_discover\":false,\"mappings\":[{\"path\":\"temperature\",\"var\":\"reading\"}]}",NULL,NULL)==ESP_OK);
     params=api_params("{\"id\":\"source\",\"type\":\"rest\",\"url\":\"http://example.invalid/new\"}");
     assert(api_automation_sources_add(params,&result)==ESP_OK&&result.code!=TS_API_OK&&!strcmp(result.message,"object_exists"));free_api(&result);cJSON_Delete(params);
     params=api_params("{\"id\":\"source\",\"rest_url\":\"http://example.invalid/new\",\"poll_interval_ms\":7000}");
@@ -214,9 +233,11 @@ static void lifecycle_crud_api_cases(void)
     ts_auto_source_t source;assert(ts_source_get_copy("source",&source)==ESP_OK);
     assert(!strcmp(source.rest.url,"http://example.invalid/new")&&source.poll_interval_ms==7000&&!source.auto_discover);
     assert(source.mapping_count==1&&!strcmp(source.mappings[0].var_name,"reading"));
-    params=api_params("{\"id\":\"source\",\"type\":\"rest\",\"url\":\"http://example.invalid/alias\",\"method\":\"POST\"}");
+    assert(!strcmp(source.rest.auth_header,"legacy\tvalue"));
+    params=api_params("{\"id\":\"source\",\"type\":\"rest\",\"url\":\"http://example.invalid/alias\",\"method\":\"POST\",\"REST_AUTH\":\"  fixed  \"}");
     assert(api_automation_sources_update(params,&result)==ESP_OK&&result.code==TS_API_OK);free_api(&result);cJSON_Delete(params);
     assert(ts_source_get_copy("source",&source)==ESP_OK&&!strcmp(source.rest.url,"http://example.invalid/alias")&&!strcmp(source.rest.method,"POST"));
+    assert(!strcmp(source.rest.auth_header,"fixed"));
     params=api_params("{\"id\":\"source\",\"label\":\"Changed label\"}");
     assert(api_automation_sources_update(params,&result)==ESP_OK&&result.code==TS_API_OK);free_api(&result);cJSON_Delete(params);
     assert(ts_source_get_copy("source",&source)==ESP_OK&&!strcmp(source.rest.method,"POST")&&source.mapping_count==1);

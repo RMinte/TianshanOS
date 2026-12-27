@@ -2,7 +2,7 @@
 import argparse
 import re
 from pathlib import Path
-from test_console_lifecycle import RTOS, IDF, body, run_native
+from test_console_lifecycle import CJSON, RTOS, IDF, body, run_native
 
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--source-root',type=Path,default=Path('.'))
@@ -218,4 +218,4 @@ headers.update({name:(Path('components/ts_http_fetch/include')/name).read_text()
 headers['esp_http_client.h']=Path('tests/runtime/http_fetch_stubs/esp_http_client.h').read_text()
 headers['http_parser.h']=(IDF/'components/http_parser/http_parser.h').read_text()
 
-run_native(code,[IDF/'components/json/cJSON/cJSON.c',IDF/'components/http_parser/http_parser.c',Path('components/ts_http_fetch/src/ts_http_url.c')],headers)
+run_native(code,[CJSON / 'cJSON.c',IDF/'components/http_parser/http_parser.c',Path('components/ts_http_fetch/src/ts_http_url.c')],headers)
