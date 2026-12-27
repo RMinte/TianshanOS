@@ -3214,7 +3214,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
             },
             quick: {
                 loadorder: { failed: '未能读取卡片顺序，请刷新面板' },
-                saveorder: { failed: '顺序未保存，已恢复上次排列', unknown: '无法确认顺序是否已保存，请刷新面板查看' },
+                saveorder: { failed: '顺序未保存，已恢复上次排列', away: '设备面板的卡片顺序未保存', unknown: '无法确认顺序是否已保存，请刷新面板查看' },
                 start: { blocked: '无法启动“{name}”', failed: '启动“{name}”失败', unknown: '暂时无法确认是否已启动“{name}”' },
                 wait: '刚刚触发过其他快捷操作，请等几秒再试。'
             },

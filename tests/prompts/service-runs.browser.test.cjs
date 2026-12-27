@@ -330,6 +330,43 @@ for(const lang of ['zh-CN','en-US'])test(lang+': locked admin can trigger the sa
 function dashboardFixture(d) {
  return call=>call.endpoint==='automation/rules/list'?{code:0,data:{active_version:'00000000000000000000000000000001',loaded:true,rules:[{id:'model-rule',name:'Qwen model with a long name',enabled:true,manual_trigger:true,allow_manual_trigger:true,show_on_dashboard:true,runtime_active:true,ssh_commands:['model']}]}}:d.respond(call);
 }
+test('dashboard saves the last queued drag before reading the order on return',async()=>{
+ const d=serviceFixture(),release=Promise.withResolvers();
+ const rules=['a','b','c'].map(id=>({id,name:id,show_on_dashboard:true}));
+ let order=[],revision=0;
+ await kit.withPage('en-US',call=>{
+  if(call.endpoint==='automation/rules/list')return {code:0,data:{loaded:true,rules}};
+  if(call.endpoint==='ui/quick_order/get')return {code:0,data:{order,revision}};
+  if(call.endpoint==='ui/quick_order/set'){
+   order=call.params.order;
+   return {code:0,data:{revision:++revision,nvs_saved:true}};
+  }
+  return d.respond(call);
+ },async({page,calls})=>{
+  await page.route('**/api/v1/ui/quick_order/set',async route=>{
+   await release.promise;
+   await route.continue();
+  },{times:1});
+  await page.evaluate(()=>{api.token='fixture';api.level='admin';location.hash='/';});
+  const grid=page.locator('#quick-actions-grid'),cards=grid.locator('.quick-action-card');
+  for(let i=0;i<2;i++){
+   await cards.nth(2).hover({position:{x:30,y:24}});
+   await page.mouse.down();
+   await grid.locator('.drag-active-source').waitFor();
+   await cards.first().hover({position:{x:30,y:24}});
+   await page.mouse.up();
+  }
+  await page.evaluate(()=>router.navigate('/network'));
+  await grid.waitFor({state:'detached'});
+  await page.evaluate(()=>router.navigate('/'));
+  await grid.waitFor({state:'attached'});
+  release.resolve();
+  await cards.nth(2).waitFor();
+  assert.deepEqual(calls.filter(c=>c.endpoint.startsWith('ui/quick_order/')).map(c=>c.params.order||'get'),
+   ['get',['c','a','b'],['b','c','a'],'get']);
+  assert.deepEqual(await cards.evaluateAll(els=>els.map(el=>el.dataset.ruleId)),['b','c','a']);
+ });
+});
 for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard has explicit controls and start clicks submit exactly once`,async()=>{
  const d=serviceFixture();const respond=dashboardFixture(d);
  await kit.withPage(lang,respond,async({page,calls})=>{

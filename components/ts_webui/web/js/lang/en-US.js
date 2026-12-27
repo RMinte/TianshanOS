@@ -3204,7 +3204,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
             },
             quick: {
                 loadorder: { failed: 'Could not load the card order. Refresh the dashboard' },
-                saveorder: { failed: 'Card order not saved. Restored the previous order', unknown: 'Could not confirm the card order. Refresh the dashboard to check' },
+                saveorder: { failed: 'Card order not saved. Restored the previous order', away: 'Dashboard card order not saved', unknown: 'Could not confirm the card order. Refresh the dashboard to check' },
                 start: { blocked: 'Could not start “{name}”', failed: 'Failed to start “{name}”', unknown: 'Could not confirm whether “{name}” started' },
                 wait: 'Another quick action was just triggered. Wait a few seconds, then try again.'
             },

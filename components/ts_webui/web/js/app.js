@@ -857,6 +857,7 @@ window.addEventListener('authChanged', () => {
     }
     restoringSession = null;
     activationSession = null;
+    quickOrderWrites = null;
     keyGenerationUnconfirmed = false;
     deviceLicense = null;
     document.getElementById('act-banner-wrap').hidden = true;
@@ -7564,22 +7565,44 @@ function orderedQuickRules(rules, order) {
     return visible.sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
 }
 
+// A completed drag belongs to this login, even after the dashboard is gone.
+let quickOrderWrites = null;
+
+async function flushQuickOrder(writes) {
+    while (writes.pending) {
+        const order = writes.pending, owner = ws?.ws ?? null;
+        writes.pending = null;
+        let revision, error;
+        try {
+            const {data} = requireApiSuccess(await api.call('ui.quick_order.set', {order}, 'POST'), 'ui.quick_order.set');
+            revision = data.revision;
+        } catch (e) {
+            error = e;
+        }
+        if (writes.token !== api.token) return;
+        if (!writes.pending) writes.tail = null;
+        if (writes.onResult) writes.onResult(order, owner, revision, error);
+        else if (error && !writes.pending) reportFailure({op: 'quick.saveorder', phase: 'away', error, write: true});
+    }
+}
+
 function bindQuickOrder(grid, pageCurrent) {
+    const writes = quickOrderWrites ??= {token: api.token, pending: null, tail: null, onResult: null};
     const listeners = new AbortController();
     const current = () => !listeners.signal.aborted && grid.isConnected && pageCurrent();
     guardQuickActionClicks(grid, listeners.signal);
     let confirmed = [], revision = -1, attempted = -1, latest = 0;
     let socket, reqSeq = 0, reading = false, refreshDue = false;
-    let saving = false, pending = null, verify = false, failed = null;
+    let verify = false, failed = null;
     const sort = initLongPressDragSort(grid, {
         itemSelector: '.quick-action-card', holdMs: 500, liveSort: true, updateDOM: true,
         onReorder() {
             ++reqSeq;
             if (reading) attempted = -1;
             reading = false;
-            pending = [...grid.children].map(el => el.dataset.ruleId);
+            writes.pending = [...grid.children].map(el => el.dataset.ruleId);
             failed = null;
-            if (!saving) void save();
+            if (!writes.tail) writes.tail = flushQuickOrder(writes);
         },
         onIdle: sync
     });
@@ -7599,7 +7622,7 @@ function bindQuickOrder(grid, pageCurrent) {
     // The attempted revision also covers slow/failed reads. Do not issue a
     // new GET on every dashboard tick. A new socket starts a new revision scope.
     function sync() {
-        if (!current() || sort.busy || saving) return;
+        if (!current() || sort.busy || writes.tail) return;
         if (failed) {
             apply();
             reportFailure({op: 'quick.saveorder', error: failed, write: true});
@@ -7641,31 +7664,25 @@ function bindQuickOrder(grid, pageCurrent) {
         }
     }
 
-    async function save() {
-        saving = true;
-        while (pending && current()) {
-            const order = pending, owner = socket;
-            pending = null;
-            try {
-                const {data} = requireApiSuccess(await api.call('ui.quick_order.set', {order}, 'POST'), 'ui.quick_order.set');
-                confirmed = order;
-                // Only the revision belongs to a socket. The HTTP result still applies after reconnect.
-                if (owner === socket) revision = data.revision;
-                verify = false;
-            } catch (error) {
-                // An earlier write may have reached the device even if the
-                // last edit was rejected. Resolve that once, after the queue.
-                verify ||= describeFailure({op: 'quick.saveorder', error, write: true}).uncertain;
-                if (!pending && !verify) failed = error;
-            }
+    function onResult(order, owner, committed, error) {
+        if (error) {
+            // An earlier write may have reached the device. Verify once after the queue.
+            verify ||= describeFailure({op: 'quick.saveorder', error, write: true}).uncertain;
+            if (!writes.pending && !verify) failed = error;
+        } else {
+            confirmed = order;
+            if (owner === socket) revision = committed;
+            verify = false;
         }
-        saving = false;
         sync();
     }
 
     return {
         get order() { return confirmed; },
-        start() {
+        async start() {
+            if (writes.tail) await writes.tail;
+            if (!current()) return;
+            writes.onResult = onResult;
             socket = ws?.ws ?? null;
             return read();
         },
@@ -7682,10 +7699,12 @@ function bindQuickOrder(grid, pageCurrent) {
             sync();
         },
         deferRefresh() {
-            if (sort.busy || saving) refreshDue = true;
+            if (socket === undefined) return true;
+            if (sort.busy || writes.tail) refreshDue = true;
             return refreshDue;
         },
         destroy() {
+            writes.onResult = null;
             listeners.abort();
             sort.destroy();
         }
