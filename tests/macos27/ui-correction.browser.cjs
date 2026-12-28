@@ -2,14 +2,14 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path'), fs = require('node:fs');
-const {chromium} = require('../prompts/node_modules/playwright');
+const {launchChrome, savePreview, saveFailure} = require('../prompts/browser-launch.cjs');
 const L = require('../macos27-r2/lib.cjs');
 const out = path.join(L.REPO, 'output/playwright/ui-correction');
 let browser, fixture;
 before(async () => {
     fs.mkdirSync(out, {recursive:true});
     fixture = await L.startFixture(process.env.TS_UI_LAYOUT_WEB || path.join(L.REPO,'components/ts_webui/web'), {extra:path.join(__dirname,'ui-correction-profile.json')});
-    browser = await chromium.launch({channel:'chrome',headless:true});
+    browser = await launchChrome();
 });
 after(async () => {await browser?.close();await fixture?.stop();});
 async function tableTracks(page, root) {
@@ -31,7 +31,7 @@ async function tableTracks(page, root) {
 for (const language of ['zh-CN','en-US']) test(language+': responsive shared components and modal ownership', async()=>{
     const page=await browser.newPage();page.setDefaultTimeout(5000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
     const go=async route=>{await page.goto(`${fixture.origin}/?state=populated&lang=${language}#${route}`);await page.locator('.loading').waitFor({state:'detached'});};
-    const shot=async name=>page.screenshot({path:path.join(out,`after-${name}-${language}.png`)});
+    const shot=async name=>savePreview(page, {path:path.join(out,`after-${name}-${language}.png`)});
     try {
         for(const width of [390,600,601,819,820,1200,1201,1440]) {
             await page.setViewportSize({width,height:1000});await go('/automation');
@@ -119,6 +119,9 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
         const material=await page.evaluate(()=>({blur:getComputedStyle(document.querySelector('.card')).backdropFilter,weight:getComputedStyle(document.querySelector('.foot .q')).fontWeight,loaded:document.fonts.check('700 13px Quantify')}));
         assert.equal(material.blur,'none');assert.equal(material.weight,'700');assert(material.loaded);
         assert.deepEqual(errors,[]);
+    } catch (error) {
+        await saveFailure(page);
+        throw error;
     } finally {await page.close();}
 });
 for(const language of ['zh-CN','en-US']) test(language+': all eight pages at desktop and phone sizes',async()=>{
@@ -128,11 +131,16 @@ for(const language of ['zh-CN','en-US']) test(language+': all eight pages at des
             await page.setViewportSize({width,height:1000});
             await page.goto(`${fixture.origin}/?state=populated&lang=${language}#${route}`);
             await page.locator('.loading').waitFor({state:'detached'});
+            // Wait for xterm to paint the greeting before navigating away and disposing it.
+            if (route === '/terminal') await page.locator('.xterm-rows').filter({hasText: 'TianshanOS'}).waitFor();
             if(route==='/ota'&&width===390)assert(await page.locator('#ota-server-input').evaluate(e=>e.getBoundingClientRect().width>280),'OTA URL remains a full-width field');
             if(route==='/')await page.waitForFunction(()=>!document.getElementById('quick-actions-grid').textContent.includes(t('common.loading')));
-            await page.screenshot({path:path.join(out,`after-page-${route.slice(1)||'system'}-${width}-${language}.png`)});
+            await savePreview(page, {path:path.join(out,`after-page-${route.slice(1)||'system'}-${width}-${language}.png`)});
         }
         assert.deepEqual(errors,[]);
+    } catch (error) {
+        await saveFailure(page);
+        throw error;
     } finally {await page.close();}
 });
 
@@ -198,6 +206,9 @@ test('phone: certificate controls, fan mode controls, service sheet and network 
             return text.offsetWidth === text.parentElement.clientWidth && message.bottom < button.top;
         }), 'the error has the full status row above the actions');
         assert(await fitsViewport());
+    } catch (error) {
+        await saveFailure(page);
+        throw error;
     } finally {
         await page.close();
     }

@@ -1,3 +1,4 @@
+const {savePreview} = require('./browser-launch.cjs');
 const {test} = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const kit = require('./pagekit.cjs');
@@ -155,11 +156,11 @@ for(const language of ['zh-CN','en-US']) {
                 for(const [open,id] of [['editSource("sensor")','source-edit-modal'],['showUserVariables()','user-variables-modal']]) {
                     await page.evaluate(open=>eval(open),open);await page.locator('#'+id+' .sheet').waitFor();
                     assert(await page.locator('#'+id+' .sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-                    await page.screenshot({path:path.join(out,`${id}-${language}-${width}.png`)});await page.evaluate(id=>document.getElementById(id).remove(),id);
+                    await savePreview(page, {path:path.join(out,`${id}-${language}-${width}.png`)});await page.evaluate(id=>document.getElementById(id).remove(),id);
                 }
                 await page.evaluate(async()=>{await loadSecurityPage();await refreshSshHostsList();editSshHost('host');});
                 assert(await page.locator('#host-edit-modal .sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-                await page.screenshot({path:path.join(out,`host-edit-${language}-${width}.png`)});await page.evaluate(()=>document.getElementById('host-edit-modal').remove());
+                await savePreview(page, {path:path.join(out,`host-edit-${language}-${width}.png`)});await page.evaluate(()=>document.getElementById('host-edit-modal').remove());
             }
         });
     });

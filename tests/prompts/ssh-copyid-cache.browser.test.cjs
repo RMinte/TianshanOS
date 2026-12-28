@@ -1,10 +1,10 @@
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
-const {chromium}=require('playwright');
+const {launchChrome} = require('./browser-launch.cjs');
 const {root}=require('./harness.cjs');
 let browser;
-before(async()=>{browser=await chromium.launch({channel:'chrome',headless:true});});
+before(async()=>{browser=await launchChrome();});
 after(async()=>{await browser?.close();});
 
 for(const language of ['zh-CN','en-US']) {

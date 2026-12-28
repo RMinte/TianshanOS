@@ -7,7 +7,7 @@ const {before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http'), https = require('node:https'), fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto');
 const {spawnSync} = require('node:child_process');
-const {chromium} = require('playwright');
+const {launchChrome, saveFailure} = require('./browser-launch.cjs');
 const {root} = require('./harness.cjs');
 
 const {logical: methodContract, http: routeMethods} = require('./api-methods.json');
@@ -27,7 +27,7 @@ function install() {
             const spki = new crypto.X509Certificate(tlsOptions.cert).publicKey.export({type: 'spki', format: 'der'});
             args.push('--ignore-certificate-errors-spki-list=' + crypto.createHash('sha256').update(spki).digest('base64'));
         }
-        browser = await chromium.launch({channel: 'chrome', headless: true, args});
+        browser = await launchChrome(args);
     });
     after(async () => {
         try { await browser?.close(); }
@@ -96,7 +96,15 @@ async function open(language, respond = () => undefined, {viewport, hasTouch = f
 }
 async function withPage(language, respond, run) {
     const d = await open(language, respond);
-    try { await run(d); assert.deepEqual(d.errors, []); } finally { await d.close(); }
+    try {
+        await run(d);
+        assert.deepEqual(d.errors, []);
+    } catch (error) {
+        await saveFailure(d.page);
+        throw error;
+    } finally {
+        await d.close();
+    }
 }
 
 // failure toasts keep the sentence in .toast-msg; plain toasts keep it directly in #toast

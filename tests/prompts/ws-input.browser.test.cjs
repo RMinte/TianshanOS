@@ -1,7 +1,7 @@
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http'),crypto=require('node:crypto'),fs=require('node:fs'),path=require('node:path');
-const {chromium}=require('playwright');
+const {launchChrome} = require('./browser-launch.cjs');
 let server,browser,base;const records=new Map(),sockets=new Set();
 before(async()=>{
  server=http.createServer((req,res)=>{
@@ -29,7 +29,7 @@ before(async()=>{
   socket.on('data',consume);if(head.length)consume(head);
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base='http://127.0.0.1:'+server.address().port;
- browser=await chromium.launch({channel:'chrome',headless:true});
+ browser=await launchChrome();
 });
 after(async()=>{await browser?.close();for(const socket of sockets)socket.destroy();await new Promise(resolve=>server?.close(resolve));});
 for(const kind of ['ASCII','Unicode','escaped controls'])test(kind+': real Chrome sends complete bounded frames without changing SSH input',async()=>{
