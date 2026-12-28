@@ -1,7 +1,8 @@
 import {setFieldText} from '../fieldText'
 import './settings.css'
 import {DialogActions,DialogClose} from '../DialogFrame'
-import {GlassTabs,Switch} from '../ThemeControls'
+import {GlassTabs} from '../ThemeControls'
+import {CommitSwitch} from '../CommitSwitch'
 import {Control} from '../Control'
 import {useRef,useState,type ReactNode} from 'react'
 import {model} from '../model'
@@ -63,18 +64,6 @@ function VaultPanel({v}:{v:Vault}){
   </div></>}
  </>
 }
-function Toggle({id,name,value,disabled,run}:{id:string,name:string,value:boolean,disabled:boolean,run:Action}){
- const [pending,busy]=useState(false)
- const [revision,reset]=useState(0)
- const current=useRef(value)
- current.current=value
- return <span id={id} className="rule-switch"><Switch key={revision} checked={value} size="sm" disabled={disabled||pending} label={text(name)}
-  onChange={async next=>{
-   if(disabled||pending||next===value)return
-   busy(true)
-   try{await run()}finally{if(next!==current.current)reset(n=>n+1);busy(false)}
-  }}/></span>
-}
 function Upload({item,v}:{item:'crt'|'key',v:Transport}){
  const ref=useRef<HTMLInputElement>(null)
  const cert=item==='crt'
@@ -98,7 +87,7 @@ function Https({v}:{v:Transport}){
     <Row label={text('switchHttps')} detail={retry?text('secureRetry'):undefined}>
      {tls&&<span className={'state '+(enabled?'ok':'')}>{text(enabled?'enabled':'disabled')}</span>}
      {!tls&&retry?<GlassButton size="sm" id="retry-https" onClick={v.retry}>{icon('restart')}{text('retry')}</GlassButton>:
-      <Toggle id="sw-https" name="switchHttps" value={!!tls&&enabled} disabled={disabled||!tls} run={v.change}/>}
+      <CommitSwitch id="sw-https" name={text('switchHttps')} value={!!tls&&enabled} disabled={disabled||!tls} commit={v.change}/>}
     </Row>
     {tls&&<>
      <Row label={text('source')}><fieldset id="cert-source" disabled={disabled} inert={disabled}>
@@ -122,7 +111,7 @@ function RemotePanel({v}:{v:Remote}){
   <div className="sec-group-body"><div className="sec-stack"><div className="grp">
    <Row label={text('lock')} detail={text(v.retry?'lockRetry':v.incomplete||'lockNote')}>
     {v.retry||v.incomplete&&v.root?retry:<span className={'state '+(v.known?v.locked?'active':'ok':'')}>{text(v.lockState)}</span>}
-    {!v.retry&&<Toggle id="sw-admin-lock" name="lock" value={v.known&&v.locked} disabled={!v.known||!v.root||v.busy} run={v.toggle}/>}
+    {!v.retry&&<CommitSwitch id="sw-admin-lock" name={text('lock')} value={v.known&&v.locked} disabled={!v.known||!v.root||v.busy} commit={v.toggle}/>}
    </Row>
    {v.hosts.map(h=><Row key={h.ip} label={h.name} detail={h.ip}>{dot(text(h.status),h.status==='configured'?'ok':'')}</Row>)}
   </div>

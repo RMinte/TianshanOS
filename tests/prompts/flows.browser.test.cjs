@@ -269,8 +269,17 @@ scenarioTests('system', [
     // ---- network
     {id: 'wifi.scan.wrong-mode', setup: async p => {await asRoot(p); await p.evaluate(()=>loadNetworkPage());}, show: {inline: '#wifi-scan-results'},
      act: p => p.evaluate(() => showWifiScan()), device: {'network/wifi/scan': '{"code":8,"error":"WiFi scan requires STA or APSTA mode"}'}},
-    {id: 'network.nat.no-upstream', setup: async p => {await asRoot(p); await p.evaluate(() => { refreshNetworkPage = async () => {}; });}, act: p => p.evaluate(() => toggleNat()),
-     device: {'nat/status': ok({enabled: false}), 'nat/enable': '{"code":7,"error":"WiFi STA not connected"}'}},
+    {id: 'network.nat.no-upstream', setup: async p => {await asRoot(p); await p.evaluate(()=>loadNetworkPage());},
+     device: {'nat/status': ok({enabled:false, wifi_connected:true, eth_up:true}), 'nat/enable': '{"code":7,"error":"WiFi STA not connected"}'},
+     act: p => p.locator('.nat-switch [role=switch]').click(),
+     verify: async ({page,calls}) => {
+         const toggle = page.locator('.nat-switch [role=switch]:enabled');
+         assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+         await toggle.click();
+         await toggle.waitFor();
+         assert.deepEqual(calls.filter(c=>c.endpoint.startsWith('nat/')).map(c=>c.endpoint),
+             ['nat/status','nat/enable','nat/enable']);
+     }},
     {id: 'system.hostname.rejected', setup: async p => {await asRoot(p); await dom('<input id="hostname-input" value="bad name">')(p);}, act: p => p.evaluate(() => setHostname()), device: {'network/hostname': '{"code":1,"error":"Invalid hostname"}'}},
     // ---- OTA
     {id: 'ota.path.firmware-missing', setup: dom('<input id="ota-file-input" value="/sdcard/ota/TianShanOS.bin"><input type="checkbox" id="ota-file-include-www">'),
@@ -520,6 +529,23 @@ for (const language of ['zh-CN', 'en-US']) {
         });
     });
 }
+
+test('NAT keeps an acknowledged disable when its status refresh fails', async () => {
+    let enabled = true;
+    await kit.withPage('en-US', ({endpoint}) => {
+        if (endpoint === 'nat/status') return enabled ? ok({enabled, wifi_connected:true, eth_up:true}) : {code:7};
+        if (endpoint === 'nat/disable') {enabled = false; return ok({success:true});}
+    }, async ({page,calls}) => {
+        await asRoot(page);
+        await page.evaluate(()=>loadNetworkPage());
+        const start = calls.length;
+        await page.locator('.nat-switch [role=switch]').click();
+        await kit.toastIs(page, 'success');
+        assert.equal(await page.locator('.nat-switch [role=switch]:enabled').getAttribute('aria-checked'), 'false');
+        assert.equal(await page.locator('#nat-badge').innerText(), await page.evaluate(()=>t('system.stopped')));
+        assert.deepEqual(calls.slice(start).map(c=>c.endpoint), ['nat/disable','nat/status']);
+    });
+});
 
 test('engine buttons: the engine status is read again whatever the answer was', async () => {
     for (const answer of [wire('wire-engine-start-ok.json'), wire('wire-engine-start-paused.json'), DROP]) {

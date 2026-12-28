@@ -35,7 +35,7 @@ async function loadNetworkPage() {
             showApStations: event => { showApStations() },
             setHostname,
             showDhcpClients: event => { showDhcpClients() },
-            toggleNat,
+            setNatEnabled,
             saveNatConfig: event => { saveNatConfig() },
             showNetworkLpmuAccessResult: event => { showNetworkLpmuAccessResult(networkLpmuAccessLastInfo) },
             startNetworkLpmuAccess: event => { startNetworkLpmuAccess() }
@@ -162,19 +162,17 @@ async function refreshNetworkPage() {
     } catch (e) {
         if (!pageCurrent()) return; console.log('DHCP error:', e); }
 
-    // NAT 状态
-    try {
-        const nat = await api.natStatus();
-        if (!pageCurrent()) return;
-        if (nat.data) {
-            const enabled = nat.data.enabled;
-            const wifiConnected = nat.data.wifi_connected;
-            const ethUp = nat.data.eth_up;
+    await refreshNatStatus(pageCurrent);
+}
 
-            Tianshan.publishNetwork({enabled:!!enabled,wifi:!!wifiConnected,ethernet:!!ethUp,available:!!(enabled||(wifiConnected&&ethUp))});
-        }
-    } catch (e) {
-        if (!pageCurrent()) return; console.log('NAT error:', e); }
+async function refreshNatStatus(pageCurrent) {
+    try {
+        const {data} = requireApiSuccess(await api.natStatus(), 'natStatus');
+        if (!pageCurrent() || typeof data?.enabled !== 'boolean') return;
+        Tianshan.publishNetwork({enabled: data.enabled, wifi: !!data.wifi_connected, ethernet: !!data.eth_up});
+    } catch (error) {
+        if (pageCurrent()) console.log('NAT error:', error);
+    }
 }
 
 async function startNetworkLpmuAccess() {
@@ -574,20 +572,21 @@ function loadDhcpClients(iface){
     },iface);
 }
 
-async function toggleNat() {
+async function setNatEnabled(next) {
+    const pageCurrent = capturePageValidity();
     try {
-        const status = await api.natStatus();
-        if (status.data?.enabled) {
-            requireApiSuccess(await api.natDisable(), 'natDisable');
-            showToast(t('toast.natDisabled'), 'success');
-        } else {
-            requireApiSuccess(await api.natEnable(), 'natEnable');
-            showToast(t('toast.natEnabled'), 'success');
-        }
-        await refreshNetworkPage();
-    } catch (e) {
-        reportFailure({ op: 'network.nattoggle', error: e, write: true });
+        requireApiSuccess(await (next ? api.natEnable() : api.natDisable()), next ? 'natEnable' : 'natDisable');
+    } catch (error) {
+        if (!pageCurrent()) return;
+        const failure = reportFailure({op: 'network.nattoggle', error, write: true});
+        if (failure.uncertain) await refreshNatStatus(pageCurrent);
+        return;
     }
+    if (!pageCurrent()) return;
+    // A failed status read must not undo an acknowledged write.
+    Tianshan.publishNetwork({enabled: next});
+    showToast(t(next ? 'toast.natEnabled' : 'toast.natDisabled'), 'success');
+    await refreshNatStatus(pageCurrent);
 }
 
 async function saveNatConfig() {
@@ -610,5 +609,5 @@ export {
     setHostname, setWifiMode, showApConfig, showApStations, showDhcpClients,
     showNetworkLpmuAccessResult, showNetworkLpmuAccessStatusUnknown, showWifiScan,
     startNetworkLpmuAccess, startNetworkLpmuAccessPolling, stopNetworkLpmuAccessPolling,
-    submitNetworkLpmuAccess, submitWifiConnect, toggleNat, updateIfaceStatus
+    submitNetworkLpmuAccess, submitWifiConnect, setNatEnabled, updateIfaceStatus
 }

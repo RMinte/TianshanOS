@@ -10,7 +10,7 @@ import {useState} from 'react'
 import {GlassActionButton} from '@/components/liquid-glass'
 import type {SyntheticEvent} from 'react'
 export function NetworkPage({actions}: {
-  actions: Record<'showWifiScan'|'disconnectWifi'|'showApConfig'|'showApStations'|'showDhcpClients'|'saveNatConfig'|'showNetworkLpmuAccessResult'|'startNetworkLpmuAccess', (event: SyntheticEvent)=>void> & {setHostname:()=>Promise<boolean|undefined>,setWifiMode:(mode:string)=>Promise<void>, toggleNat:()=>Promise<void>}
+  actions: Record<'showWifiScan'|'disconnectWifi'|'showApConfig'|'showApStations'|'showDhcpClients'|'saveNatConfig'|'showNetworkLpmuAccessResult'|'startNetworkLpmuAccess', (event: SyntheticEvent)=>void> & {setHostname:()=>Promise<boolean|undefined>,setWifiMode:(mode:string)=>Promise<void>, setNatEnabled:(enabled:boolean)=>Promise<void>}
 }) {
   const [savingHost,setSavingHost]=useState(false)
   const [tab,setTab]=useState<'eth'|'wifi'>('eth')
@@ -141,7 +141,7 @@ export function NetworkPage({actions}: {
                             <div className="nat-row">
                                 <span className="t-label">{t('system.wifi')} <NatLink wifi/></span>
                                 <span className="t-label">{t('system.ethernet')} <NatLink/></span>
-                                <NatSwitch change={actions.toggleNat}/>
+                                <NatSwitch change={actions.setNatEnabled}/>
                                 <Control className="btn sm" onClick={actions.saveNatConfig}><svg className="i" aria-hidden="true"><use href="#ri-check-circle-line"/></svg>{t('common.save')}</Control>
                             </div>
                         </div>

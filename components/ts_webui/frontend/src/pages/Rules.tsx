@@ -1,4 +1,4 @@
-import {Switch} from '../ThemeControls'
+import {CommitSwitch} from '../CommitSwitch'
 import {clientActions} from '../actions'
 import {Fragment,useState,useLayoutEffect,useRef} from 'react'
 import {GlassCard,GlassButton} from '@/components/liquid-glass'
@@ -23,26 +23,6 @@ export function RuleIcon({path,on}:{path?:string,on:boolean}){
  return <span className={'sc-icon'+(on?'':' sc-off')} aria-hidden="true">
   {image?<img ref={ref} data-rule-image={path} alt=""/>:<svg className="i"><use href={'#'+(bad&&bad===path?'ri-thunderstorms-line':clientActions.getRuleIconRi(path))}/></svg>}
  </span>
-}
-export function CommitSwitch({value,name,disabled,commit,title}:{title?:string,value:boolean,name:string,disabled:boolean,commit:(value:boolean)=>Promise<void>}){
- const [busy,setBusy]=useState(false)
- const [revision,reset]=useState(0)
- const current=useRef(value)
- current.current=value
- const ref=useRef<HTMLSpanElement>(null)
- useLayoutEffect(()=>{
-  const button=ref.current?.querySelector<HTMLElement>('[role=switch]')
-  if(button&&title)button.title=title
- },[revision,title])
- return <span className="rule-switch" ref={ref}><Switch key={revision} size="sm" checked={value} label={name} disabled={disabled||busy}
-  onChange={async next=>{
-   if(disabled||busy||next===value)return
-   setBusy(true)
-   try{await commit(next)}finally{
-    if(current.current!==next)reset(n=>n+1)
-    setBusy(false)
-   }
-  }}/></span>
 }
 function Tile({rule:r,locked}:{rule:Rule,locked:boolean}){
  return <div className="rule-surface"><GlassCard className="sc-tile" role="article">

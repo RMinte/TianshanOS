@@ -6,7 +6,7 @@ import {GlassButton} from '@/components/liquid-glass'
 import {GlassInput} from '@/components/liquid-glass/glass-input'
 import {GlassPopupAnchor,GlassPopupSurface,useGlassPopup} from '@/components/liquid-glass/glass-popup'
 import {Select,SelectContent,SelectItem,SelectLabel,SelectList,SelectTrigger,SelectValue} from '@ui-sdk/react/select'
-import {CommitSwitch} from './Rules'
+import {CommitSwitch} from '../CommitSwitch'
 import {model} from '../model'
 
 function subscribe(listener:()=>void){

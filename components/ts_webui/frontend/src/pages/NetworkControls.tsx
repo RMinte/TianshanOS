@@ -1,11 +1,11 @@
-import {Switch} from '../ThemeControls'
+import {CommitSwitch} from '../CommitSwitch'
 import {useState} from 'react'
 import {GlassSelect} from '@/components/liquid-glass/glass-select'
 
 import {model} from '../model'
 type Dhcp={running:boolean,active_leases:number,interfaces?:{interface:string,display_name?:string,running:boolean,active_leases:number}[]}
-type Snapshot={mode:string,enabled:boolean,available:boolean,dhcp?:Dhcp,wifi?:boolean,ethernet?:boolean}
-const state=model<Snapshot>({mode:'off',enabled:false,available:false})
+type Snapshot={mode:string,enabled:boolean,dhcp?:Dhcp,wifi?:boolean,ethernet?:boolean}
+const state=model<Snapshot>({mode:'off',enabled:false})
 export const publishNetwork=state.update
 export function NetworkBadge({kind}:{kind:'dhcp'|'nat'}){
  const {dhcp,enabled,wifi}=state.useValue()
@@ -43,13 +43,8 @@ export function WifiMode({change}:{change:(mode:string)=>Promise<void>}){
       try{await change(next)}finally{setWaiting(false)}
     }}/>
 }
-export function NatSwitch({change}:{change:()=>Promise<void>}){
-  const {enabled,available}=state.useValue()
-  const [waiting,setWaiting]=useState(false)
-  return <span className="rule-switch nat-switch"><Switch size="sm" checked={enabled} label={t('common.enable')} labelSide="left" disabled={!available||waiting}
-    onChange={async()=>{
-      if(waiting)return
-      setWaiting(true)
-      try{await change()}finally{setWaiting(false)}
-    }}/></span>
+export function NatSwitch({change}:{change:(next:boolean)=>Promise<void>}){
+ const {enabled,wifi,ethernet}=state.useValue()
+ return <CommitSwitch className="nat-switch" value={enabled} name={t('common.enable')} labelSide="left"
+  disabled={!enabled&&!(wifi&&ethernet)} commit={change}/>
 }
