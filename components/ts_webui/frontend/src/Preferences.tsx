@@ -28,6 +28,7 @@ function subscribe(fn:()=>void){
 }
 function refresh(){epoch++;listeners.forEach(fn=>fn())}
 function open(next:Menu){opened=next;refresh()}
+export function closePreferences(){if(opened)open(null)}
 function useMenu(menu:Menu){
  useSyncExternalStore(subscribe,()=>epoch)
  return {open:opened===menu,onOpenChange:(show:boolean)=>{

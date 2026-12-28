@@ -1,7 +1,8 @@
 import {formIssue} from './FormFeedback'
 import {Control} from './Control'
 import {OperationSummary,operationSummary} from './pages/FileDirectory'
-import {useSyncExternalStore,type ReactNode,type ComponentProps,Fragment} from 'react'
+import {closePreferences} from './Preferences'
+import {useLayoutEffect,useSyncExternalStore,type ReactNode,type ComponentProps,Fragment} from 'react'
 import {flushSync} from 'react-dom'
 import {SystemPage} from './pages/System'
 import {NetworkPage} from './pages/Network'
@@ -26,7 +27,23 @@ function show(view:ReactNode) {
   flushSync(()=>subscribers.forEach(fn=>fn()))
 }
 export function PageOutlet(){
-  return <div id="page-content">{useSyncExternalStore(subscribe,()=>page)}<OperationSummary/></div>
+  const view=useSyncExternalStore(subscribe,()=>page)
+  useLayoutEffect(()=>{
+    // Leaving the desktop dashboard resets #app without firing scroll.
+    const app=document.getElementById('app')!
+    const sync=()=>{document.documentElement.toggleAttribute('data-scrolled',window.scrollY+app.scrollTop>24)}
+    const scroll=()=>{sync();closePreferences()}
+    sync()
+    window.addEventListener('resize',sync)
+    window.addEventListener('scroll',scroll)
+    app.addEventListener('scroll',scroll)
+    return ()=>{
+      window.removeEventListener('resize',sync)
+      window.removeEventListener('scroll',scroll)
+      app.removeEventListener('scroll',scroll)
+    }
+  },[view])
+  return <div id="page-content">{view}<OperationSummary/></div>
 }
 export const clearPage=()=>show(null)
 export const renderSystem=(props:ComponentProps<typeof SystemPage>)=>show(<SystemPage {...props}/>)

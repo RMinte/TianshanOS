@@ -118,7 +118,7 @@ function Fan({model:m}:{model:Model}){
     </div>}
   </div>
   {m.plot}
-  <FanModes id={m.id} mode={m.uiMode} busy={m.modeBusy}/>
+  <FanModes key={revision} id={m.id} mode={m.uiMode} busy={m.modeBusy}/>
   {m.uiMode==='manual'?<Manual model={m}/>:<div className="fan-mode-pane" data-pane-kind={tti?'tti-'+view.state:'smart'}>
     <div className="fan-mode-note">
      <div className="fan-mode-note-head">

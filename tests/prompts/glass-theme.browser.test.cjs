@@ -152,9 +152,14 @@ test('System card actions repaint their glass together after switching themes',a
  const page=await open(1377)
  try{
   await page.setViewportSize({width:1377,height:1500})
+  const fan=page.locator('.fan-modes [aria-checked=true]').first()
   const controls=page.locator('.page-system .card-h [data-glass-host]:visible')
   for(const target of ['dark','light']){
+   const previous=await fan.elementHandle()
+   const selected=await previous.getAttribute('data-mode')
    await mode(page,target)
+   assert(!await previous.evaluate(el=>el.isConnected),'fan lens retained the old palette')
+   assert.equal(await fan.getAttribute('data-mode'),selected)
    const boxes=await controls.evaluateAll(nodes=>nodes.map(el=>{
     const r=el.getBoundingClientRect()
     return {x:r.x,y:r.y,width:r.width,height:r.height,round:el.classList.contains('icon'),
@@ -172,6 +177,12 @@ test('System card actions repaint their glass together after switching themes',a
       JSON.stringify({target,box,fill}))
    }
   }
+  await page.setViewportSize({width:1377,height:800})
+  await page.locator('#app-footer').scrollIntoViewIfNeeded()
+  await page.waitForSelector('html[data-scrolled]')
+  await page.evaluate(()=>router.navigate('/network'))
+  await page.locator('.page-network').waitFor()
+  await page.waitForFunction(()=>getComputedStyle(document.querySelector('.header .brand')).opacity==='1')
  }finally{await page.close()}
 })
 test('Toolbar labels expose the original names on hover and keyboard focus only',async()=>{
