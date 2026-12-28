@@ -16,13 +16,14 @@ test('Appearance keeps its trigger and slider, refreshing the glass before the p
  try{
   const button=page.locator('#theme-toggle'),panel=page.locator('#theme-menu')
   const track=panel.locator('[role=radiogroup]')
-  // Let the shared glass finish revealing its items. A locator retry on the
-  // moving toolbar scrolls the document, which intentionally closes the panel.
+  // Tap without scrolling the document, which intentionally closes the panel.
   const tap=async target=>{
    const box=await target.boundingBox()
    await page.touchscreen.tap(box.x+box.width/2,box.y+box.height/2)
   }
-  const settled=()=>page.locator('#theme-menu[data-open]:not([data-glass-arriving])').waitFor()
+  // Before the first painted frame the arriving flag is also absent.
+  const settled=()=>page.waitForFunction(()=>document.querySelector(
+   '#theme-menu[data-open]:not([data-glass-arriving]) > [data-glass-card-shadow]')?.style.opacity==='1')
   const samples=async()=>{
    await settled()
    await wait(page)

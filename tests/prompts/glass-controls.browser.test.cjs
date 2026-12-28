@@ -23,7 +23,7 @@ for(const width of [390,1440])for(const theme of ['light','dark']){
    await page.waitForTimeout(1300)
    assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme)
    assert.equal(await page.locator('.user-menu button [data-glass-host],.user-menu button[data-glass-host],.user-menu button canvas').count(),0)
-   for(const id of ['services-trigger','login-btn']){
+   for(const id of ['services-trigger','theme-toggle','login-btn']){
     const button=page.locator('#'+id)
     const state=()=>button.evaluate(el=>{
      const host=el.closest('[data-glass-host]'),style=getComputedStyle(host)
@@ -39,7 +39,9 @@ for(const width of [390,1440])for(const theme of ['light','dark']){
     await page.mouse.move(2,2)
     await page.mouse.up()
     assert.equal(press.matrix,'none',id+' active')
-    assert(press.ready&&parseFloat(press.scale)>1,JSON.stringify({id,hover,press}))
+    assert(press.ready)
+    if(id==='services-trigger')assert(parseFloat(press.scale)>1,JSON.stringify(press))
+    else for(const sample of [hover,press])assert.equal(sample.scale,'none',id+' toolbar stays still')
     console.log(id,hover,press)
    }
    const session=await page.context().newCDPSession(page)

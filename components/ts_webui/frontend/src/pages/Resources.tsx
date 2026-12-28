@@ -1,6 +1,7 @@
 import {homeWidth} from '../HomeDialog'
 import {GLASS_REVEAL,GlassReveal,GlassSwap,followGlass} from '@/components/liquid-glass/glass-layer'
 import {Control} from '../Control'
+import {UtilityButton} from '../Preferences'
 import {clientActions} from '../actions'
 import {createPortal,flushSync} from 'react-dom'
 import {useLayoutEffect,useRef,useState} from 'react'
@@ -73,7 +74,7 @@ export function Account(){
    {logged?username:language?t('ui.notLoggedIn'):''}
   </span></span>
   <Tooltip delay={100}>
-   <TooltipTrigger render={<GlassButtonGroupItem/>} type="button" id="login-btn"
+   <TooltipTrigger render={<UtilityButton/>} type="button" id="login-btn"
     className={logged?'is-logout transition-[padding] '+GLASS_REVEAL:undefined} aria-label={label}
     onTransitionRun={e=>{if(e.propertyName==='width')followGlass(e.currentTarget.closest('.user-menu')!)}}
     onClick={()=>logged?clientActions.logout():clientActions.showLoginModal()}>

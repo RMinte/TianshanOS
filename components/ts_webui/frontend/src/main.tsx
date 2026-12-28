@@ -59,7 +59,7 @@ import {Variables} from './Variables'
 export {pickVariable,closeVariables} from './Variables'
 import {FilePicker} from './FilePicker'
 export {browse,pickImage,closePicker,pickerActive} from './FilePicker'
-import {Appearance,Language,UtilityGroup} from './Preferences'
+import {Appearance,Language,UtilityButton,UtilityGroup} from './Preferences'
 import {Notifications} from './Notifications'
 export {notify,dismiss} from './Notifications'
 import {Confirmations} from './Confirmation'
@@ -77,7 +77,7 @@ import {useRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {createPortal,flushSync} from 'react-dom'
 import {LoginForm,gate} from './Login'
-import {GlassButtonGroupItem,GlassStyles} from '@/components/liquid-glass'
+import {GlassStyles} from '@/components/liquid-glass'
 
 export {gate}
 const checkingAtBoot=document.documentElement.dataset.auth==='checking'
@@ -143,10 +143,10 @@ function Checking(){
 function LoginThemeButton(){
   const label=useStartupLabel()
   return (
-    <GlassButtonGroupItem className="theme-btn" type="button" onClick={()=>toggleTheme()} title={label('common.switchTheme')} aria-label={label('common.switchTheme','切换外观 / Toggle Theme')}>
+    <UtilityButton className="theme-btn" type="button" onClick={()=>toggleTheme()} title={label('common.switchTheme')} aria-label={label('common.switchTheme','切换外观 / Toggle Theme')}>
         <svg className="i icon-moon" aria-hidden="true"><use href="#ri-moon-line"/></svg>
         <svg className="i icon-sun" aria-hidden="true"><use href="#ri-sun-line"/></svg>
-    </GlassButtonGroupItem>
+    </UtilityButton>
   )
 }
 function Workbench(){

@@ -104,7 +104,7 @@ html[data-theme=dark] .header .header-glass {background:rgb(38 38 38 / .7);color
 
 .device-notice:not(.show) {pointer-events:none}
 @media(max-width:380px) {
-  #app .user-menu #ws-status:not(.connected):not(:empty) {font-size:0;gap:0;padding:0;width:20px;justify-content:center}
+  #app .user-menu #ws-status:not(.connected):not(:empty) {font-size:0;gap:0;padding:0;width:var(--tool-side);justify-content:center}
 }
 /* The eye and Caps Lock indicator travel with their glass slots. The login
    and network fields share 6px of each inset with the enlarged touch target. */
@@ -345,22 +345,22 @@ html button[data-glass-host].primary svg {color:inherit}
  }
 }
 
-/* The utility icons share the toolbar's glass, with the original hit areas. */
+/* Space the status dot and icons 36px centre to centre, including smaller login controls. */
 .header .user-menu,
-#login-modal .auth-tools.g-ctl {gap:8px}
+#login-modal .auth-tools.g-ctl {gap:calc(36px - var(--tool-side))}
 .header .user-menu {
  --tool-side:var(--control-compact);
  width:max-content;
  border:0;box-shadow:none;
  height:var(--control-regular);
  top:auto;
- padding:0 4px 0 10px;
+ padding:0 4px;
 }
-.header .user-menu #ws-status:is(.connected,:empty) {width:14px}
+.header .user-menu #ws-status:is(.connected,:empty) {width:var(--tool-side)}
 .header .user-menu .user-auth {margin-left:0;flex:none}
 .header .user-menu #ws-status {flex:none}
 .header .user-menu[data-status-dot] #ws-status:not(.connected):not(:empty) {
- width:14px;justify-content:center;font-size:0;gap:0;padding:0
+ width:var(--tool-side);justify-content:center;font-size:0;gap:0;padding:0
 }
 .header .user-menu .utility-trigger,#login-modal .auth-tools button {
  width:var(--tool-side);min-width:0;height:var(--tool-side);padding:0;flex:none;
@@ -390,15 +390,23 @@ html button[data-glass-host].primary svg {color:inherit}
 .header .user-menu .lang-switch {display:flex}
 @media(max-width:719px) {
  :root {--tool-side:30px}
- .header .user-menu {padding-inline:7px 3px}
+ .header .user-menu {padding-inline:2px}
 }
-/* The toolbar's recoil belongs to its icons. The popup canvas and its
-   shadow already follow the same spring in viewport coordinates. */
-[data-glass-anchor] > :is(#theme-menu,#lang-menu) {
- translate:none;
- scale:none;
- filter:none
+:is(.user-menu .utility-trigger,#login-modal .auth-tools button) {
+ position:relative;isolation:isolate
 }
+/* Keep the highlight off the button's background: the popup samples it for its tone. */
+:is(.user-menu .utility-trigger,#login-modal .auth-tools button)::before {
+ content:"";position:absolute;inset:0;z-index:-1;border-radius:50%;
+ background:var(--tool-fill,transparent);transition:background-color .14s ease
+}
+@media (hover:hover) and (pointer:fine) {
+ :is(.user-menu .utility-trigger,#login-modal .auth-tools button):hover {--tool-fill:var(--fill-2)}
+}
+:is(.user-menu .utility-trigger,#login-modal .auth-tools button)[aria-expanded=true] {--tool-fill:var(--fill-2)}
+:is(.user-menu .utility-trigger,#login-modal .auth-tools button):active {--tool-fill:var(--hair-strong)}
+.utility-disc {position:absolute;inset:0;opacity:0;z-index:-1;pointer-events:none;border-radius:50%}
+:is(#theme-menu,#lang-menu):not([data-glass-off])>[data-glass-list] {opacity:0;translate:none}
 #theme-menu.appearance-panel {width:240px;max-width:calc(100vw - 24px)}
 #theme-menu .palette-label {border-top:1px solid var(--hair);padding-top:12px}
 :is(#theme-menu,#lang-menu) .theme-pack-item:not(.active) {color:inherit}
