@@ -248,6 +248,23 @@ button.product-control[data-glass-tone=light]:not(.primary) {color:#191a1e}
 .boolean-field {flex:none}
 .img-tile-chk .boolean-field {vertical-align:middle}
 #app {overflow-x:clip}
+/* The fixed navigation owns its own strip. Keep the footer and all home
+   cards in a single scroll area below both glass capsules. */
+@media(min-width:720px) {
+ #app:has(> .main > #page-content > .page-system) {
+  --top-strip:calc(64px + env(safe-area-inset-top,0px));
+  position:relative;margin-top:var(--top-strip);
+  height:calc(100dvh - var(--top-strip));min-height:0;
+  overflow-y:auto;scroll-padding-block:12px;
+ }
+ #app:has(.page-system) > .main {margin-top:12px}
+}
+@media(min-width:1200px){
+ #app:has(.page-system) > .foot {
+  flex-flow:row wrap;align-items:baseline;justify-content:center;
+  gap:4px 20px;padding-block:8px calc(8px + env(safe-area-inset-bottom,0px));
+ }
+}
 #app .pw-group[data-glass-host] {overflow:visible;border-radius:999px;height:var(--control-compact)}
 .pw .st {position:relative}
 .pw .st > .sr-only {left:0;top:0}
@@ -420,10 +437,11 @@ html button[data-glass-host].primary svg {color:inherit}
 /* Keep the USB target and the all-off action readable even when the
    adjacent button opens its longest English caption. */
 @container (width < 27rem) {
- .card-h.paired-actions:lang(en) {display:grid;grid-template-columns:minmax(0,1fr) auto}
- .paired-actions:lang(en)>.acts {display:contents}
- .paired-actions:lang(en) :is(#usb-mux-btn,#all-leds-off) {grid-area:1/2}
- .paired-actions:lang(en) :is(.power-actions,[role=toolbar]) {grid-column:1/-1;justify-self:start}
+ .sys-top .paired-actions:lang(en)>.acts {flex-basis:100%;justify-content:flex-start}
+ .page-system>.card>.card-h.paired-actions:lang(en) {display:grid;grid-template-columns:minmax(0,1fr) auto}
+ .page-system>.card>.paired-actions:lang(en)>.acts {display:contents}
+ .page-system>.card>.paired-actions:lang(en) #all-leds-off {grid-area:1/2}
+ .page-system>.card>.paired-actions:lang(en) [role=toolbar] {grid-column:1/-1;justify-self:start}
 }
 .dashboard-action {
  /* 16px glyph and two 1px fallback borders inside a 32px resting circle. */

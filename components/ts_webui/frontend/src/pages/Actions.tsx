@@ -1,7 +1,7 @@
 import {HomeDialog,HomeTitle,HomeFooter,HomeClose,HomeAction} from '../HomeDialog'
 import {RevealAction} from '../Control'
 import {clientActions} from '../actions'
-import {useRef,useLayoutEffect} from 'react'
+import {memo,useRef,useLayoutEffect} from 'react'
 import {createPortal} from 'react-dom'
 import {GlassButton} from '@/components/liquid-glass'
 import {model} from '../model'
@@ -29,13 +29,28 @@ export function reorderQuick(from:number,to:number){
  return items.map(item=>item.id)
 }
 export function quickLamps(locked:boolean,read:(commands:string[],id:string)=>Lamp){
- quick.update({locked,lamps:new Map(quick.read().items.filter(a=>a.commands.length).map(a=>[a.id,read(a.commands,a.id)]))})
+ const current=quick.read()
+ const lamps=new Map<string,Lamp>()
+ let changed=locked!==current.locked
+ for(const {id,commands} of current.items){
+  if(!commands.length)continue
+  const old=current.lamps.get(id),next=read(commands,id)
+  const same=old&&old.key===next.key&&old.label===next.label&&old.title===next.title&&old.tone===next.tone
+  lamps.set(id,same?old:next)
+  if(!same)changed=true
+ }
+ if(changed||lamps.size!==current.lamps.size)quick.update({locked,lamps})
 }
 export function quickStarts(values:Map<string,string>){
- quick.update({items:quick.read().items.map(a=>({...a,start:values.get(a.id)||''}))})
+ const {items}=quick.read()
+ const next=items.map(a=>{
+  const start=values.get(a.id)||''
+  return start===a.start?a:{...a,start}
+ })
+ if(next.some((a,i)=>a!==items[i]))quick.update({items:next})
 }
 const icon=(name:string)=><svg className="i" aria-hidden="true"><use href={'#ri-'+name+'-line'}/></svg>
-function Card({item:a,locked,lamp}:{item:Action,locked:boolean,lamp?:Lamp}){
+const Card=memo(function Card({item:a,locked,lamp}:{item:Action,locked:boolean,lamp?:Lamp}){
  const name=useRef<HTMLDivElement>(null)
  const sync=()=>clientActions.syncMarquee(name.current)
  useLayoutEffect(()=>{const frame=requestAnimationFrame(sync);return ()=>cancelAnimationFrame(frame)},[a.name])
@@ -68,7 +83,7 @@ function Card({item:a,locked,lamp}:{item:Action,locked:boolean,lamp?:Lamp}){
     </RevealAction>)}
   </div>
  </div>
-}
+})
 export function QuickActions(){
  const {items,locked,lamps,notice:n}=quick.useValue()
  return <div id="quick-actions-grid" className="qa-grid">

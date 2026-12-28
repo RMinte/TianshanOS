@@ -74,7 +74,11 @@ async function sample(browser,origin,active){
   for(const key of ['boot','subscriptions','requests','ws']){
    const before=sorted(data.baseline.idle[key])
    for(const sample of [data.baseline.motion,data.production.idle,data.production.motion])
-    assert.deepEqual(sorted(sample[key]),before,key)
+    // The new footer has no version label. Never reintroduce that read.
+    if(key==='boot' && sample!==data.baseline.motion){
+     assert(!sample.boot.some(([,path])=>path==='/api/v1/ota/version'))
+     assert.deepEqual(sorted(sample.boot),sorted(data.baseline.idle.boot.filter(([,path])=>path!=='/api/v1/ota/version')),key)
+    }else assert.deepEqual(sorted(sample[key]),before,key)
   }
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

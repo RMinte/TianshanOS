@@ -514,7 +514,7 @@ function getFilesModalFocusables(modal) {
 
 function handleFilesModalTabTrap(e) {
     if (e.key !== 'Tab' || e.defaultPrevented || filesModalStack.length === 0) return;
-    if (document.querySelector('[data-glass-skip][role=dialog], [data-glass-skip][role=alertdialog], [data-glass-popup][data-open]')) return;
+    if (document.querySelector('[data-glass-skip][data-open]:is([role=dialog],[role=alertdialog]), [data-glass-popup][data-open]')) return;
     const top = filesModalStack[filesModalStack.length - 1];
     if (!top || !top.modal || !top.modal.isConnected) return;
     const focusables = getFilesModalFocusables(top.modal);

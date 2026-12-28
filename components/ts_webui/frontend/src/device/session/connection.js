@@ -14,66 +14,32 @@ class SubscriptionManager {
         this.ws = ws;
         this.subscriptions = new Map(); // topic -> Set(callbacks)
         this.subscriptionParams = new Map();
-        this.activeSubs = new Set();    // 已发送订阅请求的 topic
         this.serviceAckSocket = null;
     }
 
-    /**
-     * 订阅主题
-     * @param {string} topic - 主题名称 (system.info, device.status, ota.progress)
-     * @param {function} callback - 数据回调函数
-     * @param {object} params - 订阅参数 (interval 等)
-     */
+    // One wire subscription per topic, even when several cards share it.
     subscribe(topic, callback, params = {}) {
-        // 添加回调
-        if (!this.subscriptions.has(topic)) {
-            this.subscriptions.set(topic, new Set());
-            this.subscriptionParams.set(topic, params);
+        const listeners = this.subscriptions.get(topic);
+        if (listeners) {
+            listeners.add(callback);
+            return;
         }
-        this.subscriptions.get(topic).add(callback);
-
-        // 发送订阅消息（只在首次订阅时）
-        if (!this.activeSubs.has(topic)) {
-            this.ws.send({
-                type: 'subscribe',
-                topic: topic,
-                params: params
-            });
-            this.activeSubs.add(topic);
-            console.log(`[SubscriptionMgr] Subscribed to: ${topic}`, params);
-        }
+        this.subscriptions.set(topic, new Set([callback]));
+        this.subscriptionParams.set(topic, params);
+        this.ws.send({type:'subscribe', topic, params});
     }
 
-    /**
-     * 取消订阅
-     * @param {string} topic - 主题名称
-     * @param {function} callback - 回调函数（不传则移除所有）
-     */
     unsubscribe(topic, callback = null) {
-        if (!this.subscriptions.has(topic)) return;
-
+        const listeners = this.subscriptions.get(topic);
+        if (!listeners) return;
         if (callback) {
-            // 移除特定回调
-            this.subscriptions.get(topic).delete(callback);
-        } else {
-            // 移除所有回调
-            this.subscriptions.get(topic).clear();
+            listeners.delete(callback);
+            if (listeners.size) return;
         }
-
-        // 如果没有回调了，发送取消订阅消息
-        if (this.subscriptions.get(topic).size === 0) {
-            this.subscriptions.delete(topic);
-            this.subscriptionParams.delete(topic);
-            if (topic === SERVICE_CHANGE_TOPIC) this.serviceAckSocket = null;
-            if (this.activeSubs.has(topic)) {
-                this.ws.send({
-                    type: 'unsubscribe',
-                    topic: topic
-                });
-                this.activeSubs.delete(topic);
-                console.log(`[SubscriptionMgr] Unsubscribed from: ${topic}`);
-            }
-        }
+        this.subscriptions.delete(topic);
+        this.subscriptionParams.delete(topic);
+        if (topic === SERVICE_CHANGE_TOPIC) this.serviceAckSocket = null;
+        this.ws.send({type:'unsubscribe', topic});
     }
 
     restore() {
@@ -96,8 +62,6 @@ class SubscriptionManager {
                 this.serviceAckSocket = confirmed ? this.ws.ws : null;
                 if (confirmed) callbacks.forEach(callback => callback(msg));
             }
-            const status = msg.success ? 'OK' : 'Fail';
-            console.log(`[SubscriptionMgr] ${msg.type}: ${msg.topic} ${status}`);
             if (!msg.success && msg.error) {
                 console.error(`[SubscriptionMgr] Error: ${msg.error}`);
             }
@@ -120,18 +84,8 @@ class SubscriptionManager {
         }
     }
 
-    /**
-     * 清理所有订阅
-     */
     clear() {
-        this.activeSubs.forEach(topic => {
-            this.ws.send({ type: 'unsubscribe', topic });
-        });
-        this.subscriptions.clear();
-        this.subscriptionParams.clear();
-        this.activeSubs.clear();
-        this.serviceAckSocket = null;
-        console.log('[SubscriptionMgr] Cleared all subscriptions');
+        for (const topic of this.subscriptions.keys()) this.unsubscribe(topic);
     }
 }
 

@@ -2,20 +2,22 @@
 .led-device-card {container:led-card / inline-size;display:flex;flex-direction:column}
 .led-device-card .led-f {justify-content:flex-start;flex:1}
 .led-f > .dashboard-action:last-child {margin-inline-start:auto}
-/* Reserve space for the longest Matrix label before hover, so expanding it
-   cannot move the button out from under the pointer. */
-@container led-card (width < 400px) {
- .led-f:has(> :nth-child(6)) {
-  display:grid;
-  grid-template-columns:max-content 1fr max-content;
-  justify-items:center;
-  row-gap:12px;
+/* Reserve a complete caption at either end of the row. Below this
+   width keep stable columns and room for the centred action to open. */
+@container led-card (width < 364px) {
+ .led-f:has(> :nth-child(6)):lang(en) {
+  display:grid;grid-template-columns:max-content 1fr max-content;
+  justify-items:center;row-gap:10px
  }
- .led-f > .dashboard-action:nth-child(3n+1) {justify-self:start}
- .led-f > .dashboard-action:nth-child(3n) {justify-self:end}
 }
-@container led-card (width < 280px) {
- .led-f:has(> :nth-child(6)) {padding-inline:8px}
+@container led-card (width < 310px) {
+ .led-f:has(> :nth-child(6)) {
+  display:grid;grid-template-columns:max-content 1fr max-content;
+  justify-items:center;row-gap:10px
+ }
+}
+@container led-card (width < 364px) {
+ .led-f:has(> :nth-child(6)) {padding-inline:8px;column-gap:6px}
 }
 .led-track:has(.light-range) .led-ends {top:100%}
 /* The spectrum is painted below the lens. Only the existing number field

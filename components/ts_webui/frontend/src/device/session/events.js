@@ -7,24 +7,6 @@ import { clearAllToasts, publishNotice, showToast, toastItems } from "../shared/
 import { getLevelName, handleModalLogMessage, modalLogEntries, renderModalLogs, updateModalWsStatus } from "../terminal/logs.js"
 
 // =========================================================================
-//                         Footer 版本号更新
-// =========================================================================
-
-async function updateFooterVersion() {
-    try {
-        const versionData = await api.call('ota.version', null, 'GET');
-        if (versionData?.data?.version) {
-            const versionEl = document.getElementById('footer-version');
-            if (versionEl) {
-                versionEl.textContent = 'v' + versionData.data.version;
-            }
-        }
-    } catch (error) {
-        console.log('Failed to fetch version:', error);
-    }
-}
-
-// =========================================================================
 //                         WebSocket
 // =========================================================================
 
@@ -201,5 +183,5 @@ function setLastPowerEventState(next){ lastPowerEvent=next; return next; }
 export {
     handleEvent, handlePowerEvent, lastPowerEvent, renderPowerNotice, renderWsStatus,
     resumeSuspendedConnections, resumeTerminalAfterPageShow, resumeWsAfterPageShow,
-    setLastPowerEventState, setupWebSocket, updateFooterVersion, webSocketConnected
+    setLastPowerEventState, setupWebSocket, webSocketConnected
 }

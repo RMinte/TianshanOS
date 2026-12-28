@@ -24,7 +24,7 @@ type Form={
  kind:'settings'|'curve',limits:Record<Limit,number>,reading:Display,test:number|'',actions:Controls
 }
 type State={
- form?:Form,preview?:Preview,bindings:Binding[],variables:FanVariable[],points:Point[],
+ form?:Form,preview?:Preview,returnToImport?:boolean,bindings:Binding[],variables:FanVariable[],points:Point[],
  writing:boolean,loadingLimits:boolean,loadingBindings:boolean,exportable:boolean,
  bindingKey:number,pointKey:number
 }
@@ -165,7 +165,7 @@ export function FanEditor(){
    id={settings?'fan-settings-save-btn':'fan-curve-save-btn'}>{fan(settings?'saveSettings':'applyCurve')}</HomeClose>
  </>
  return createPortal(<HomeDialog id={settings?'fan-settings-modal':'fan-curve-modal'} title={v?.title||title}
-   size={settings?'form':'data'} initialFocus="[data-fan-cancel]" onDismiss={a.close} onBack={v?a.cancelImport:undefined} locked={s.writing}>
+   size={settings?'form':'data'} initialFocus={s.returnToImport?'#fan-import-btn':'[data-fan-cancel]'} onDismiss={a.close} onBack={v?a.cancelImport:undefined} locked={s.writing}>
   <Sheet title={title} save={()=>a.apply()} hidden={!!v} extra={settings?'fan-settings-sheet':''} footer={primary}>
    <div id="fan-curve-load-status" className="t-note modal-load-status" aria-live="polite"/>
    {settings?<Settings state={s} form={f}/>:<Curve state={s} a={a}/>}

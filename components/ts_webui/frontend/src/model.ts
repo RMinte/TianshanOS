@@ -8,10 +8,15 @@ export function model<T extends object>(initial:T){
  const listeners=new Set<()=>void>()
  const read=()=>value
  function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}}
- function update(patch:Partial<T>|null){
+ // Telemetry can share a React commit. Interactive controllers that read
+ // newly mounted fields immediately still use update().
+ function publish(patch:Partial<T>|null){
   value=patch?{...value,...patch}:initial
-  flushSync(()=>listeners.forEach(fn=>fn()))
+  listeners.forEach(fn=>fn())
+ }
+ function update(patch:Partial<T>|null){
+  flushSync(()=>publish(patch))
  }
  function useValue(){return useSyncExternalStore(subscribe,read)}
- return {useValue,update,read}
+ return {useValue,update,publish,read}
 }

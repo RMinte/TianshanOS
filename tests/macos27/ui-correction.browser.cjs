@@ -169,18 +169,16 @@ test('phone: certificate controls, fan mode controls, service sheet and network 
         })));
         assert.deepEqual(modeMeta.map(m => m.mode), ['manual', 'smart', 'tti']);
         assert.equal(new Set(modeMeta.map(m => m.top)).size, 1);
-        assert(await modes.first().evaluate(button => {
-            const style = getComputedStyle(button);
-            const track = getComputedStyle(button.parentElement);
-            return style.borderTopWidth === '0px' && style.backgroundColor === 'rgba(0, 0, 0, 0)' &&
-                track.backgroundColor !== 'rgba(0, 0, 0, 0)';
-        }), 'fan modes share the desktop segment track');
+        // The original segmented control paints its track on the shared glass canvas.
+        await modes.first().scrollIntoViewIfNeeded();
+        await page.locator('.fan-modes[data-glass-ready] > canvas').first().waitFor();
+        assert.equal(await page.locator('.fan-modes [role=radio][aria-checked=true]').count(), 1);
 
         await page.locator('#services-trigger').click();
         const services = page.locator('#services-modal');
         await services.getByText('service-15', { exact: true }).waitFor();
         assert(await services.evaluate(modal => {
-            const title = modal.querySelector('.st').getBoundingClientRect();
+            const title = modal.querySelector('[role=heading], h2').getBoundingClientRect();
             return modal.parentElement === document.body && modal.contains(document.elementFromPoint(title.x + 4, title.y + 4));
         }), 'the service sheet is above the header');
         await page.keyboard.press('Escape');

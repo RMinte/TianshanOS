@@ -1,5 +1,6 @@
+import {clientActions} from '../actions'
 import {InfoTip} from '../InfoTip'
-import {GlassReveal} from '@/components/liquid-glass/glass-layer'
+import {GlassReveal,whenSettled} from '@/components/liquid-glass/glass-layer'
 import {model} from '../model'
 import {CardToolbar,Control} from '../Control'
 import {Lights,LightTools} from './Lights'
@@ -10,9 +11,10 @@ import {Cpu,PowerButton,Services} from './Resources'
 import {UpdateBadge} from '../UpdateBadge'
 import {useEffect,type SyntheticEvent} from 'react'
 import {GlassButtonGroup,GlassButtonGroupItem,GlassButtonGroupSeparator} from '@/components/liquid-glass'
-import {whenSettled} from '@/components/liquid-glass/glass-layer'
 const boot=model({label:''})
-export const bootTime=boot.update
+export function bootTime(value:{label:string}|null){
+ if((value?.label??'')!==boot.read().label)boot.publish(value)
+}
 function BootTime(){
  const {label}=boot.useValue()
  if(!label)return null
@@ -32,6 +34,9 @@ export function SystemPage({actions,data}: {
   useEffect(()=>{
     // A switch can change the ink before the glass has replaced its picture
     // of the card. Refresh that picture once, keeping the buttons mounted.
+    const version=document.getElementById('sys-version-wrap')!
+    const observer=new ResizeObserver(()=>clientActions.syncMarquee(version))
+    observer.observe(version)
     let timer=0
     const refresh=()=>{
       clearTimeout(timer)
@@ -41,7 +46,7 @@ export function SystemPage({actions,data}: {
       })
     }
     window.addEventListener('themeChanged',refresh)
-    return ()=>{clearTimeout(timer);window.removeEventListener('themeChanged',refresh)}
+    return ()=>{observer.disconnect();clearTimeout(timer);window.removeEventListener('themeChanged',refresh)}
   },[])
   return (<>
 <div className="page page-system">

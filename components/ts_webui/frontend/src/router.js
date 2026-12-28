@@ -67,15 +67,17 @@ class Router {
         // Dispose synchronously before the next loader starts. A late loader never
         // runs global cleanup and cannot dispose resources belonging to its successor.
         this.navigation?.dispose();
-        const disposers = [];
+        // Opening the same panel repeatedly must not accumulate close handlers.
+        const disposers = new Set();
         const navigation = {
             active: true,
             isCurrent: () => this.navigation === navigation && navigation.active,
-            onDispose: fn => { if (navigation.active) disposers.push(fn); else fn(); },
+            onDispose: fn => { if (navigation.active) disposers.add(fn); else fn(); },
             dispose: () => {
                 if (!navigation.active) return;
                 navigation.active = false;
                 for (const fn of disposers) fn();
+                disposers.clear();
             }
         };
         this.navigation = navigation;

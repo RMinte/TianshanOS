@@ -26,7 +26,12 @@ export function widgets(items:Widget[]|null,error?:State['error']){
 export function readings(values:(Partial<Widget>&{id:string})[]){
  const byId=new Map(values.map(w=>[w.id,w]))
  const items=store.read().items
- if(items)store.update({items:items.map(w=>byId.has(w.id)?{...w,...byId.get(w.id)}:w)})
+ if(!items)return
+ const next=items.map(w=>{
+  const patch=byId.get(w.id)
+  return patch&&Object.keys(patch).some(k=>w[k as keyof Widget]!==patch[k as keyof Widget])?{...w,...patch}:w
+ })
+ if(next.some((w,i)=>w!==items[i]))store.update({items:next})
 }
 export function logLines(id:string,text:string,limit:number){
  const widget=store.read().items?.find(w=>w.id===id)

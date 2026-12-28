@@ -2,41 +2,28 @@
 function syncPowerButton(device,nameKey,level,status,title) {
     Tianshan.resources.power({[device]:{level,status,title,label:t(nameKey)+' · '+status}});
 }
-function animateSheetHeight(sheetEl, mutateFn, opts = {}) {
-    if (!sheetEl) { mutateFn(); return; }
-    const reduce = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const prevH = sheetEl.getBoundingClientRect().height;
-    if (sheetEl._morphCancel) sheetEl._morphCancel();
-    mutateFn();
-    if (opts.resetScroll) {
-        const sb = sheetEl.querySelector(':scope > .sb');
-        if (sb) sb.scrollTop = 0;
-    }
-    if (reduce || prevH <= 0) return;
-    const nextH = sheetEl.getBoundingClientRect().height;
-    if (Math.abs(nextH - prevH) <= 2) return;
-    sheetEl.style.height = prevH + 'px';
-    void sheetEl.offsetHeight;
-    let cleaned = false;
-    let timer = null;
-    const finish = () => {
-        if (cleaned) return;
-        cleaned = true;
-        clearTimeout(timer);
-        sheetEl.removeEventListener('transitionend', onEnd);
-        sheetEl.removeEventListener('transitioncancel', onEnd);
-        sheetEl.classList.remove('is-morphing');
-        sheetEl.style.height = '';
-        if (sheetEl._morphCancel === finish) sheetEl._morphCancel = null;
+// Use explicit keyframes so changing tabs requires only the start and end
+// measurements. A second change continues from the current animated height.
+const morphs = new WeakMap();
+function animateSheetHeight(sheet, mutate, {resetScroll = false} = {}) {
+    if (!sheet) return mutate();
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const from = reduced ? 0 : sheet.offsetHeight;
+    morphs.get(sheet)?.cancel();
+    mutate();
+    if (resetScroll) sheet.querySelector(':scope > .sb')?.scrollTo(0, 0);
+    if (!from) return;
+    const to = sheet.offsetHeight;
+    if (Math.abs(to - from) <= 2) return;
+    const easing = getComputedStyle(sheet).getPropertyValue('--spring-bounce').trim();
+    const animation = sheet.animate({height: [from + 'px', to + 'px']}, {duration: 340, easing});
+    sheet.classList.add('is-morphing');
+    morphs.set(sheet, animation);
+    animation.onfinish = animation.oncancel = () => {
+        if (morphs.get(sheet) !== animation) return;
+        morphs.delete(sheet);
+        sheet.classList.remove('is-morphing');
     };
-    const onEnd = e => { if (e.target === sheetEl && e.propertyName === 'height') finish(); };
-    sheetEl._morphCancel = finish;
-    sheetEl.addEventListener('transitionend', onEnd);
-    sheetEl.addEventListener('transitioncancel', onEnd);
-    sheetEl.classList.add('is-morphing');
-    sheetEl.style.height = nextH + 'px';
-    timer = setTimeout(finish, 420);
 }
 const isEnglish = () => i18n.getLanguage() === 'en-US';
 

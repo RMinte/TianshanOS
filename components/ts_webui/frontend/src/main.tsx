@@ -121,7 +121,7 @@ function ActivationDialog(){
  return <GlassDialog open={open} onOpenChange={activationPrompt} onOpenChangeComplete={shown=>{
   if(!shown&&activate.current){activate.current=false;clientActions.activateDevice()}
  }}>
-  <GlassDialogContent keepMounted id="act-modal" className="home-dialog" initialFocus="#act-modal-later" aria-describedby="act-modal-body">
+  <GlassDialogContent id="act-modal" className="home-dialog" initialFocus="#act-modal-later" aria-describedby="act-modal-body">
    <GlassDialogTitle id="act-modal-title"><span className="act-dot" aria-hidden="true"/>{label('activation.title')}</GlassDialogTitle>
    <p id="act-modal-body">{label('activation.body')}</p>
    <GlassDialogFooter>

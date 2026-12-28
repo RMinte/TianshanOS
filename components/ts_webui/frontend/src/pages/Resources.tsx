@@ -15,7 +15,19 @@ const cpu=model<{average?:number,cores?:Core[]}>({})
 const services=model<{open:boolean,rows?:Service[]}>({open:false})
 const power=model<{agx?:Power,lpmu?:Power}>({})
 const account=model<{username?:string,level?:string,logged:boolean,language?:string}>({logged:false})
-export const resources={cpu:cpu.update,services:services.update,power:power.update,account:account.update}
+export const resources={
+ cpu:cpu.publish, power:power.update, account:account.update,
+ services(patch:Parameters<typeof services.update>[0]){
+  const old=services.read().rows
+  const rows=patch?.rows
+  if(rows&&old&&patch.open===undefined&&rows.length===old.length&&rows.every((r,i)=>{
+   const prev=old[i]
+   return r.name===prev.name&&r.state===prev.state&&r.phase===prev.phase&&r.healthy===prev.healthy
+  }))return
+  if(rows&&patch.open===undefined)services.publish(patch)
+  else services.update(patch)
+ }
+}
 
 export function Account(){
  const {username,level,logged,language}=account.useValue()
@@ -82,7 +94,7 @@ export function Cpu(){
  const {average,cores}=cpu.useValue()
  return <>
   <div className="bigrow"><span className="t-big" id="cpu-avg">{average??'-'}</span><span className="t-unit">%</span></div>
-  <div id="cpu-cores" data-core-sig={cores?.map(c=>c.id).join(',')}>
+  <div id="cpu-cores">
    {cores?.map(({id,ch})=><div key={id} className="meter" data-core-id={id}>
     <div className="kv"><span>Core {id}</span><span>{ch?ch.shown+'%':'-'}</span></div>
     <div className="bar"><i className={ch?.level} style={{width:(ch?ch.ema.toFixed(1):'0')+'%'}}/></div>

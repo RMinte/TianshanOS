@@ -6,8 +6,7 @@ function showTimezoneModal(){
     Tianshan.timezonePanel(null);
     Tianshan.timezonePanel({actions:{zone:document.getElementById('sys-timezone')?.textContent.trim()||'',
         apply:applyTimezone,sync:syncTimeFromBrowser,cancel:hideTimezoneModal}});
-    const modal=document.getElementById('timezone-modal');
-    router.navigation?.onDispose(()=>{if(modal.isConnected)hideTimezoneModal()});
+    router.navigation?.onDispose(hideTimezoneModal);
 }
 function hideTimezoneModal(){Tianshan.timezonePanel(null);}
 async function applyTimezone(timezone){

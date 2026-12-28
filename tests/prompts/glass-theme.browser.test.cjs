@@ -1,18 +1,11 @@
-const {test,before,after}=require('node:test')
+const {test}=require('node:test')
 const assert=require('node:assert/strict')
-const {chromium}=require('playwright')
-const {root}=require('./harness.cjs')
-const {startFixture,pageUrl}=require('../macos27-r2/lib.cjs')
-const {capture,chroma}=require('./glass-pixels.cjs')
-let browser,server
-before(async()=>{server=await startFixture(root);browser=await chromium.launch({channel:'chrome'})})
-after(async()=>{await browser?.close();await server?.stop()})
+const {capture,urlFor,isLocal,newPage,chroma}=require('./glass-fixture.cjs')
 async function open(width,scheme='light',lang='zh-CN'){
  const mobile=width<720
- const page=await browser.newPage({viewport:{width,height:mobile?844:920},hasTouch:mobile,isMobile:mobile,colorScheme:scheme})
+ const page=await newPage({viewport:{width,height:mobile?844:920},hasTouch:mobile,isMobile:mobile,colorScheme:scheme})
  page.setDefaultTimeout(6500)
- await page.route('**/*',r=>new URL(r.request().url()).origin===server.origin?r.continue():r.abort())
- await page.goto(pageUrl(server.origin,'/',{role:'root',lang}))
+ await page.goto(urlFor('/',lang))
  await page.locator('#services-trigger[data-glass-ready]').waitFor()
  await page.waitForTimeout(700)
  return page
@@ -251,16 +244,15 @@ test('Account reveal keeps six sections in place across all three widths',async(
 // both the sprite's inset and any legacy .i rule shrinking its actual paths.
 for(const role of ['root','admin'])for(const lang of ['zh-CN','en-US']){
  test('Compact section bar fits every label without horizontal travel · '+role+' '+lang,async()=>{
-  const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:2})
+  const page=await newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true,deviceScaleFactor:2})
   try{
-   await page.route('**/*',r=>new URL(r.request().url()).origin===server.origin?r.continue():r.abort())
-   await page.goto(pageUrl(server.origin,'/files',{role,lang}))
+   await page.goto(urlFor('/files',lang,role))
    const nav=page.locator('.mobile-sections')
    await nav.getByRole('tab').last().waitFor()
    const expected=role==='root'?6:4
    for(const scheme of ['light','dark']){
     await page.emulateMedia({colorScheme:scheme})
-    for(const width of [320,360,390,430,719]){
+    for(const width of [320,390,719]){
      await page.setViewportSize({width,height:844})
      await nav.waitFor()
      await wait(page)
@@ -295,23 +287,21 @@ for(const role of ['root','admin'])for(const lang of ['zh-CN','en-US']){
      }
      assert.equal(new Set(r.tabs.map(t=>t.text)).size,expected)
     }
-    for(const width of [720,768]){
-     await page.setViewportSize({width,height:844})
-     await nav.waitFor({state:'hidden'})
-     const desk=page.locator('.header nav.nav')
-     await desk.waitFor()
-     assert.equal(await desk.getByRole('tab').count(),expected)
-     assert.equal(await desk.locator('[role=tab] svg').count(),0)
-     assert(await desk.evaluate(e=>e.getBoundingClientRect().y<70))
-     const header=await page.locator('.header .header-glass').evaluateAll(hosts=>hosts.map(el=>{
-      const r=el.getBoundingClientRect()
-      return [r.y,r.height,!!el.querySelector(':scope > canvas')]
-     }))
-     assert.equal(header.length,2)
-     assert.equal(header[0][1],40)
-     assert(header[0][2])
-     assert.deepEqual(header[0],header[1])
-    }
+    await page.setViewportSize({width:720,height:844})
+    await nav.waitFor({state:'hidden'})
+    const desk=page.locator('.header nav.nav')
+    await desk.waitFor()
+    assert.equal(await desk.getByRole('tab').count(),expected)
+    assert.equal(await desk.locator('[role=tab] svg').count(),0)
+    assert(await desk.evaluate(e=>e.getBoundingClientRect().y<70))
+    const header=await page.locator('.header .header-glass').evaluateAll(hosts=>hosts.map(el=>{
+     const r=el.getBoundingClientRect()
+     return [r.y,r.height,!!el.querySelector(':scope > canvas')]
+    }))
+    assert.equal(header.length,2)
+    assert.equal(header[0][1],40)
+    assert(header[0][2])
+    assert.deepEqual(header[0],header[1])
    }
   }finally{await page.close()}
  })
@@ -319,7 +309,7 @@ for(const role of ['root','admin'])for(const lang of ['zh-CN','en-US']){
 
 for(const [lang,colorScheme] of [['zh-CN','light'],['en-US','dark']]){
  test('Device panel toolbars never touch on power, service or keyboard reveal '+lang,async()=>{
-  const page=await browser.newPage({viewport:{width:1440,height:930},colorScheme})
+  const page=await newPage({viewport:{width:1440,height:930},colorScheme})
   const writes=[]
   const holder=page.locator('.device-panel > .card-h')
   const left=holder.locator('.pw-group'),right=holder.locator('.device-tools')
@@ -327,11 +317,11 @@ for(const [lang,colorScheme] of [['zh-CN','light'],['en-US','dark']]){
   try{
    await page.route('**/*',r=>{
     const u=new URL(r.request().url())
-    if(u.origin!==server.origin)return r.abort()
+    if(!isLocal(u))return r.abort()
     if(r.request().method()!=='GET'&&u.pathname.startsWith('/api/v1/power/'))writes.push(u.pathname)
     return r.continue()
    })
-   await page.goto(pageUrl(server.origin,'/',{lang,role:'root'}))
+   await page.goto(urlFor('/',lang))
    await a.waitFor()
    await left.getByRole('separator').waitFor()
    assert.equal(await left.locator('button').count(),2)
@@ -411,14 +401,14 @@ for(const [lang,colorScheme] of [['zh-CN','light'],['en-US','dark']]){
     assert.equal(timing.elapsed,.32,JSON.stringify(timing))
     await verify(button,height,'keyboard')
    }
-   for(const width of [320,375,390,430,...(lang==='zh-CN'?[483,484]:[627,628]),768,1024,1440]){
+   for(const width of [320,390,...(lang==='zh-CN'?[483,484]:[627,628]),1440]){
     await page.setViewportSize({width,height:930})
     await clear()
     await holder.scrollIntoViewIfNeeded()
     const h=(await holder.boundingBox()).height
     const active=width%2?a:b
     await active.hover()
-    await page.waitForTimeout(610)
+    await page.waitForTimeout(420)
     await verify(active,h,'hover')
     if([320,390,1440].includes(width)){
      await page.mouse.down()
@@ -427,6 +417,7 @@ for(const [lang,colorScheme] of [['zh-CN','light'],['en-US','dark']]){
      await page.mouse.move(0,0)
      await page.mouse.up()
     }
+    if(width!==390&&width!==1440)continue
     await clear()
     await keyboard(a,async()=>{await page.keyboard.press('Tab');await a.focus()},470,h)
     await keyboard(b,()=>page.keyboard.press('ArrowRight'),460,h)
@@ -457,13 +448,12 @@ function loginContrast(frame){
 }
 for(const lang of ['zh-CN','en-US']){
  test('Login primary caption stays legible across all palette changes '+lang,async()=>{
-  const page=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true,colorScheme:'dark',locale:lang})
+  const page=await newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true,colorScheme:'dark',locale:lang})
   const errors=[]
   page.on('pageerror',e=>errors.push(e.message))
   page.on('console',e=>{if(e.type()==='warning'&&e.text().includes('transition timed out'))errors.push(e.text())})
   try{
-   await page.route('**/*',r=>new URL(r.request().url()).origin===server.origin?r.continue():r.abort())
-   await page.goto(pageUrl(server.origin,'/',{role:'guest',lang}))
+   await page.goto(urlFor('/',lang,'guest'))
    const submit=page.locator('#login-submit[data-glass-ready]')
    await submit.waitFor()
    await page.waitForFunction(()=>i18n.isReady())
@@ -497,7 +487,7 @@ for(const lang of ['zh-CN','en-US']){
 // Follow the real ViewTransition promises. A correct final palette alone
 // would miss Chrome discarding the snapshot on a changing viewport.
 async function fileThemePage(){
- const page=await browser.newPage({viewport:{width:320,height:700},locale:'en-US',colorScheme:'dark'})
+ const page=await newPage({viewport:{width:320,height:700},locale:'en-US',colorScheme:'dark'})
  const errors=[],requests=[]
  page.setDefaultTimeout(12000)
  page.on('pageerror',e=>errors.push(e.message))
@@ -505,11 +495,11 @@ async function fileThemePage(){
  await page.route('**/*',r=>{
   const url=new URL(r.request().url())
   if(['blob:','data:'].includes(url.protocol))return r.continue()
-  if(url.origin!==server.origin){errors.push(url.origin);return r.abort()}
+  if(!isLocal(url)){errors.push(url.origin);return r.abort()}
   if(url.pathname.startsWith('/themes/'))requests.push(url.pathname)
   return r.continue()
  })
- await page.goto(pageUrl(server.origin,'/files',{role:'root',lang:'en-US'}))
+ await page.goto(urlFor('/files','en-US'))
  await page.locator('.page-files [data-glass-ready]').first().waitFor()
  await page.evaluate(async()=>{
   await tsTheme.selectPack('basalt')

@@ -16,7 +16,7 @@ m = re.search(r'/\*CRITICAL\*/(.*?)/\*END\*/', css, re.S)
 if not m:
     sys.exit('style.css 里没有 CRITICAL 区')
 crit = mw.minify_css(m.group(1))
-html_path = os.path.join(WEB, 'index.html')
+html_path = os.path.join(REPO, 'components/ts_webui/frontend/index.html')
 html = open(html_path, encoding='utf-8').read()
 new = re.sub(r'(<style id="critical">).*?(</style>)', lambda mm: mm.group(1) + crit + mm.group(2), html, count=1, flags=re.S)
 if new == html:

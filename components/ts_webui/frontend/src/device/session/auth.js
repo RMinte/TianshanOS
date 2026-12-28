@@ -1,5 +1,5 @@
 import { subscriptionManager, ws } from "./connection.js"
-import { renderWsStatus, setLastPowerEventState, updateFooterVersion } from "./events.js"
+import { renderWsStatus, setLastPowerEventState } from "./events.js"
 import { licenseRequest, setDeviceLicenseState } from "../security/account.js"
 import { setKeyGenerationUnconfirmedState } from "../security/trust.js"
 import { clearAllToasts, failureText, showToast } from "../shared/feedback.js"
@@ -44,7 +44,6 @@ function enterWorkbench(freshLogin, remindPassword = false) {
     if (remindPassword) showPasswordChangeReminder();
     if (freshLogin) startActivationSession(true);
     ws.connect();
-    updateFooterVersion();
     if (router.appReady) router.start();
 }
 

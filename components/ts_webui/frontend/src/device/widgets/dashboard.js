@@ -289,7 +289,8 @@ function startDataWidgetsAutoRefresh() {
     stopDataWidgetsAutoRefresh();
     if (dataWidgetsRefreshInterval > 0) {
         dataWidgetsIntervalId = setInterval(() => {
-            refreshDataWidgets();
+            if (document.hidden) document.addEventListener('visibilitychange', refreshDataWidgets, {once:true});
+            else refreshDataWidgets();
         }, dataWidgetsRefreshInterval);
     }
 }
@@ -298,6 +299,7 @@ function startDataWidgetsAutoRefresh() {
  * 停止自动刷新
  */
 function stopDataWidgetsAutoRefresh() {
+    document.removeEventListener('visibilitychange', refreshDataWidgets);
     dataWidgetsRefreshing = false;
     if (dataWidgetsIntervalId) {
         clearInterval(dataWidgetsIntervalId);
@@ -709,7 +711,7 @@ function startLogReading(widgetId) {
     // 设置定时器
     const interval = widget.refreshInterval || 2000;
     logWidgetTimers[widgetId] = setInterval(() => {
-        refreshLogOnce(widgetId);
+        if (!document.hidden) refreshLogOnce(widgetId);
     }, interval);
 }
 

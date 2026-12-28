@@ -1,6 +1,6 @@
 import {useAppearanceRevision,useInk} from '../ThemeControls'
 import {clientActions} from '../actions'
-import {useLayoutEffect,useRef,useSyncExternalStore} from 'react'
+import {memo,useLayoutEffect,useRef,useSyncExternalStore} from 'react'
 import {flushSync} from 'react-dom'
 import {GlassButton,GlassTabs} from '@/components/liquid-glass'
 import {GlassInput} from '@/components/liquid-glass/glass-input'
@@ -80,13 +80,17 @@ function Manual({model:m}:{model:Model}){
  </div>
 }
 const modes=['manual','smart','tti'] as const
+const FanModes=memo(function FanModes({id,mode,busy}:{id:number,mode:Mode,busy:boolean}){
+ return <GlassTabs className="fan-modes equal-options" size="md" surface="hybrid"
+    aria-label={t('fanPage.fanN',{id})} value={mode}
+    onValueChange={value=>{if(!busy)void clientActions.setFanUiMode(id,value)}}
+    options={modes.map(value=>({value,label:t(value==='manual'?'fanPage.modeManual':value==='smart'?'fanPage.modeSmart':'fanPage.modeTti')}))}/>
+})
 function Fan({model:m}:{model:Model}){
  const revision=useAppearanceRevision()
- const card=useRef<HTMLDivElement>(null)
- // GlassTabs owns keyboard and pointer selection. Preserve the existing
- // mode identifiers and busy state on its radio buttons.
+ const root=useRef<HTMLDivElement>(null)
  useLayoutEffect(()=>{
-  card.current?.querySelectorAll<HTMLElement>('.fan-modes [role=radio]').forEach((item,i)=>{
+  root.current?.querySelectorAll<HTMLElement>('.fan-modes [role=radio]').forEach((item,i)=>{
    item.dataset.mode=modes[i]
    if(m.modeBusy)item.setAttribute('aria-disabled','true')
    else item.removeAttribute('aria-disabled')
@@ -94,7 +98,7 @@ function Fan({model:m}:{model:Model}){
  },[revision,m.modeBusy])
  const tti=m.uiMode==='tti'
  const view=m.ttiView
- return <div ref={card} className={'card in fan-card'+(m.isStopped?' is-off':'')} data-fan-id={m.id} data-mode={m.rawMode} data-ui-mode={m.uiMode}>
+ return <div ref={root} className={'card in fan-card'+(m.isStopped?' is-off':'')} data-fan-id={m.id} data-mode={m.rawMode} data-ui-mode={m.uiMode}>
   <div className={'card-h fan-head'+(m.alertStateText?'':' is-empty')}>
     <span className="t-section">{t('fanPage.fanN',{id:m.id})}</span>
     {m.alertStateText&&<span className="inl"><span className={'state'+m.alertStateCls}>{m.alertStateText}</span></span>}
@@ -114,10 +118,7 @@ function Fan({model:m}:{model:Model}){
     </div>}
   </div>
   {m.plot}
-  <GlassTabs key={revision} className="fan-modes equal-options" size="md" surface="hybrid"
-    aria-label={t('fanPage.fanN',{id:m.id})} value={m.uiMode}
-    onValueChange={mode=>{if(!m.modeBusy)void clientActions.setFanUiMode(m.id,mode)}}
-    options={modes.map(value=>({value,label:t(value==='manual'?'fanPage.modeManual':value==='smart'?'fanPage.modeSmart':'fanPage.modeTti')}))}/>
+  <FanModes id={m.id} mode={m.uiMode} busy={m.modeBusy}/>
   {m.uiMode==='manual'?<Manual model={m}/>:<div className="fan-mode-pane" data-pane-kind={tti?'tti-'+view.state:'smart'}>
     <div className="fan-mode-note">
      <div className="fan-mode-note-head">

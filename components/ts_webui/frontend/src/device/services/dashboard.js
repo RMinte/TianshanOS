@@ -12,7 +12,7 @@ import { logWidgetTimers, stopLogReading } from "../widgets/dashboard.js"
 import { renderQuickActionNotice } from "../commands/catalog.js"
 import { currentNohupInfo, releaseExecDisplay, serviceStartInFlight } from "../commands/execution.js"
 import { maintenanceLocked, setMaintenanceLockedState } from "../security/account.js"
-import { confirmAction, confirmSheetSeq, reportFailure, showToast } from "../shared/feedback.js"
+import { confirmAction, reportFailure, showToast } from "../shared/feedback.js"
 import { updateAutomationLock } from "../automation/rules.js"
 
 // ==================== 快捷操作（手动触发规则） ====================
@@ -205,12 +205,16 @@ async function stopQuickAction(ruleId, commandIds) {
     await showServiceRuns(matches);
     if(current())showToast(serviceRunText('chooseRunToStop'),'info');
 }
-async function showServiceRuns(filter = null) {
+function closeServiceHistory() {
+    historyFilter = null;
     Tianshan.serviceHistory(null);
+}
+async function showServiceRuns(filter = null) {
+    closeServiceHistory();
     historyFilter=filter;
     Tianshan.serviceHistory({open:true,locked:maintenanceLocked});
     const modal=document.getElementById('service-runs-modal');
-    router.navigation?.onDispose(()=>{if(modal?.isConnected)Tianshan.serviceHistory(null)});
+    router.navigation?.onDispose(closeServiceHistory);
     if (filter) renderServiceRuns(); // Quick actions have already read the matching records.
     else await refreshServiceStates();
     if (modal.isConnected) startServiceStatusRefresh();
@@ -340,10 +344,7 @@ async function quickActionStopProcess(runId, automatic) {
     const pageCurrent = capturePageValidity();
     const modal = document.getElementById('service-runs-modal');
     modal?.classList.add('hidden');
-    const confirmation = confirmAction(runtimeText(automatic?'confirmStopAutomatic':'confirmStop'),{home:'alert',primary:t('common.stop'),tone:'neutral'});
-    let dialog=document.getElementById('confirm-sheet-'+confirmSheetSeq);
-    router.navigation?.onDispose(()=>dialog?.querySelector('[data-r="0"]')?.click());
-    const accepted = await confirmation;dialog=null;
+    const accepted = await confirmAction(runtimeText(automatic?'confirmStopAutomatic':'confirmStop'),{home:'alert',primary:t('common.stop'),tone:'neutral'});
     modal?.classList.remove('hidden');
     if (!accepted || !pageCurrent() || (modal && !modal.isConnected)) return;
     serviceStopInFlight.add(runId);const revision = advanceServiceState(runId);
@@ -356,6 +357,7 @@ async function quickActionStopProcess(runId, automatic) {
     finally {advanceServiceState(runId);serviceStopInFlight.delete(runId);if (pageCurrent()) {renderServiceRuns();await refreshServiceStates();}}
 }
 let closeRunLog=null;
+function closeCurrentRunLog() { closeRunLog?.(); }
 async function showServiceRunLog(runId, follow = false) {
     const run = serviceRuns.get(runId);
     if (!run) {showToast(serviceRunText('recordMissing'),'warning');return;}
@@ -416,7 +418,7 @@ async function showServiceRunLog(runId, follow = false) {
         close,refresh:()=>load(true),toggle,text:'',following:false});
     const logOutput=document.querySelector('#service-run-log-modal [data-run-log]');
     window.addEventListener('offline',offline);
-    router.navigation?.onDispose(close);
+    router.navigation?.onDispose(closeCurrentRunLog);
     if(follow)toggle();else await load(true);
 }
 
@@ -433,8 +435,6 @@ window.stopSystemPageTimers = function() {
     setRefreshIntervalState(null);
     clearInterval(localTimeInterval);
     setLocalTimeIntervalState(null);
-    clearInterval(window.systemUptimeInterval);
-    window.systemUptimeInterval = null;
     stopLpmuStatePolling();
     for (const id of Object.keys(logWidgetTimers)) stopLogReading(id);
     stopServiceStatusRefresh();

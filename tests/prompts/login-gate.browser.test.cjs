@@ -153,7 +153,7 @@ test('login controls, inline errors, real submission, expiry, re-entry and logou
     await page.locator('#password').press('Enter');
     await page.locator('.page-network').waitFor();
     assert((await page.evaluate(() => window.unlockTime)) <= 150);
-    assert.equal(requests.filter(path => path === 'ota/version').length,1);
+    assert(!requests.includes('ota/version'));
     assert(await page.locator('.mobile-sections').getByRole('tab',{name:'终端',exact:true}).isHidden());
     assert.equal(await page.locator('#password').getAttribute('type'),'password');
     assert.equal(await page.locator('#password').inputValue(),'');

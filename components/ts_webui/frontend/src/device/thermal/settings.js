@@ -249,7 +249,7 @@ async function showFanSettingsModal(fanId = FAN_PRIMARY_ID) {
         curveLoadingTimer: null, bindingLoadingTimer: null,
         curveRequest: null, bindingRequest: null, bindingReadoutRequest: null, fileRequest: null
     };
-    if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeFanCurveModal(owner));
+    router.navigation?.onDispose(closeFanCurveModal);
     renderTempVarBindings(owner);
     updateFanCurveControls(owner);
 
@@ -481,7 +481,7 @@ async function showFanCurveModal(fanId = FAN_PRIMARY_ID) {
         curveLoadingTimer: null, bindingLoadingTimer: null,
         curveRequest: null, bindingRequest: null, fileRequest: null
     };
-    if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeFanCurveModal(owner));
+    router.navigation?.onDispose(closeFanCurveModal);
     updateFanCurveControls(owner);
 
     void waitForFanWriteThenLoad(owner, () => {
@@ -1128,8 +1128,7 @@ function cancelFanImport() {
     if (!fanCurveModalCurrent(owner) || owner.phase !== 'preview') return;
     owner.importPreview = null;
     owner.phase = 'ready';
-    Tianshan.fanEditor({preview:undefined});
-    owner.modal.querySelector('#fan-import-btn').focus();
+    Tianshan.fanEditor({preview:undefined,returnToImport:true});
 }
 
 function importFanCurveConfig() {

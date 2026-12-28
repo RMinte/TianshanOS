@@ -191,7 +191,6 @@ function recordFanThermalSample(fan, data) {
 const fanLastChartArgs = new Map();
 let fanPlotResizeObserver = null;
 let fanPlotResizeRaf = 0;
-let fanPlotSyncRaf = 0;
 const observedFanPlots = new Set();
 
 function measureFanPlotBox(fanId, container = null) {
@@ -235,27 +234,11 @@ if (typeof window !== 'undefined') {
     });
 }
 
-function scheduleFanPlotSvgSync(container) {
-    if (typeof requestAnimationFrame !== 'function') return;
-    if (fanPlotSyncRaf && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(fanPlotSyncRaf);
-    }
-    fanPlotSyncRaf = requestAnimationFrame(() => {
-        fanPlotSyncRaf = 0;
-        if (!container || !container.isConnected) return;
-        syncFanPlotSvgSizes(container);
-    });
-}
-
 function stopFanPlotResizeObserver() {
     if (fanPlotResizeRaf && typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(fanPlotResizeRaf);
     }
-    if (fanPlotSyncRaf && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(fanPlotSyncRaf);
-    }
     fanPlotResizeRaf = 0;
-    fanPlotSyncRaf = 0;
     if (fanPlotResizeObserver) {
         fanPlotResizeObserver.disconnect();
         fanPlotResizeObserver = null;
@@ -305,7 +288,7 @@ function ensureFanPlotResizeObserver(container) {
 
 function fanChart(fan,hist,showPred,ttiHorizonOpts=null,isManualTemp=false,boxSize=null){
     if(!hist?.samples?.length)return null;
-    fanLastChartArgs.set(fan.id,{fan,hist,showPred,ttiHorizonOpts,isManualTemp});
+    fanLastChartArgs.set(fan.id,{fan,hist,showPred,ttiHorizonOpts,isManualTemp,boxSize});
     return Tianshan.thermalChart({fan,hist,showPred,ttiHorizonOpts,isManualTemp,boxSize,english:isEnglish(),
         span:FAN_THERMAL_HIST_MS,forecast:FAN_THERMAL_PRED_MS,gap:FAN_THERMAL_GAP_MS,maxAge:TTI_HORIZON_MAX_AGE_S,unit:CELSIUS_SUFFIX});
 }
@@ -403,7 +386,7 @@ function scheduleFanHorizonExpiry() {
         const card = document.querySelector(`#fans-grid .fan-card[data-fan-id="${id}"]`);
         const plot = card?.querySelector('.fan-plot[data-chart-kind="tti"]');
         if (!plot) continue;
-        const box = measureFanPlotBox(id);
+        const box = fanLastChartArgs.get(id)?.boxSize;
         Tianshan.patchFan(id,{forecast:false,plot:fanChart(fan,fanThermalHistory.get(id),false,null,fanAcceptedMeta.temp_manual===true,box)});
         const grid=document.getElementById('fans-grid');
         if(grid)ensureFanPlotResizeObserver(grid);
@@ -527,7 +510,6 @@ function updateFanInfo(data, dashboard = false, skipFans = null, localRedraw = f
     Tianshan.renderFans(cards);
     if(cards.length){
         ensureFanPlotResizeObserver(container);
-        scheduleFanPlotSvgSync(container);
     }else{
         fanLastChartArgs.clear();
         stopFanPlotResizeObserver();
@@ -574,7 +556,7 @@ function fanPresentation(fan, temperatureText, thermalHist = null, data = null) 
     const ttiHasFreshCurve = ttiHorizon && ttiHorizon.age_s < TTI_HORIZON_MAX_AGE_S;
     // TTI 协同中但轨迹过期：只隐藏过期曲线，绝不回退 Smart +45s 假预测；Smart 或 TTI 非协同态且无告警/未过温源期：画 +45s 橙色预测
     const showSmartPred = (uiMode === 'smart' || (uiMode === 'tti' && !ttiView.live)) && !fan.temp_stale && typeof fan.predicted_temperature === 'number' && Number.isFinite(fan.predicted_temperature);
-    const plotBox = measureFanPlotBox(fan.id);
+    const plotBox = fanLastChartArgs.get(fan.id)?.boxSize;
     const plot = thermalHist ? fanChart(fan, thermalHist, showSmartPred, ttiHorizon, isManualTemp, plotBox) : null;
     // 目标箭头：TTI 态严格只读 tti_target_duty（缺省或 null 隐藏，绝不回退 target_duty / 轨迹）；Smart 态读 target_duty
     let activeTargetDuty = null;
@@ -1172,7 +1154,7 @@ export {
     explainTtiLicense, extractPrimaryFan, fanAcceptedFans, fanAcceptedMeta, fanAcceptedOrder,
     fanCardTemperature, fanChart, fanConfirmedBindings, fanHorizonClock, fanHorizonTimer,
     fanLastChartArgs, fanLatestTempData, fanLoadedCurves, fanManualSubModes, fanModeBusy,
-    fanModeChanges, fanOutputKnown, fanPlotResizeObserver, fanPlotResizeRaf, fanPlotSyncRaf,
+    fanModeChanges, fanOutputKnown, fanPlotResizeObserver, fanPlotResizeRaf,
     fanPresentation, fanSpeedDrafts, fanSpeedWrites, fanStatusRead, fanStopConfirmations,
     fanTempSourceState, fanThermalHistory, formatTempSourceDisplay, getCurrentFanRequestedDuty,
     getFanChartColors, getKnownFanSnapshot, getTtiCardView, hideServicesModal, isPrimaryFanId,
@@ -1180,7 +1162,7 @@ export {
     observedFanPlots, parseStrictFiniteNumber, rebuildFanLatestTempData, recordFanThermalSample,
     refreshFans, reloadFanCurveSummary, reportFanModeFailure, resolveFanThermalReading,
     resolveFanUiMode, resolveTtiHorizon, restoreFanDuty, runFanWriteGate, scheduleFanHorizonExpiry,
-    scheduleFanPlotSvgSync, setAvailableTempVarsState, setFanConfirmedBindingsState, setFanManualSub,
+    setAvailableTempVarsState, setFanConfirmedBindingsState, setFanManualSub,
     setFanMode, setFanModeButtonsBusy, setFanSpeed, setFanTempSourceState, setFanUiMode,
     showFanAutoHelpModal, showFanModeHelpModal, showServicesModal, stopFanPlotResizeObserver,
     syncFanDutyControls, syncFanPlotSvgSizes, syncFanTestChip, syncTempSourceReadout, updateFanInfo,

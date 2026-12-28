@@ -331,6 +331,17 @@ test('R2: authenticated startup initializes once',async()=>{
   await page.route('**/api/**',async route=>{if(route.request().url().includes('system/info'))await new Promise(r=>setTimeout(r,100));await route.fulfill({json:{code:0,data:{valid:true}}});});
   await page.goto(base);await page.waitForFunction(()=>window.subscriptionManager?.subscriptions.get('system.dashboard')?.size);
   assert.equal(await page.evaluate(()=>loads),1);assert.equal(await page.evaluate(()=>subscriptionManager.subscriptions.get('system.dashboard').size),1);
+  const transitions=await page.evaluate(()=>{
+   const sent=[]
+   const manager=subscriptionManager
+   manager.ws.send=m=>{if(m.topic)sent.push([m.type,m.topic,m.params?.interval??null])}
+   for(const hidden of [true,false,false]){
+    Object.defineProperty(document,'hidden',{configurable:true,value:hidden})
+    document.dispatchEvent(new Event('visibilitychange'))
+   }
+   return sent
+  })
+  assert.deepEqual(transitions,[['unsubscribe','system.dashboard',null],['subscribe','system.dashboard',1000]])
  }finally{await context.close();}
 });
 for (const endpoint of ['automation/services/list','automation/status']) {
@@ -483,7 +494,7 @@ for (const language of ['zh-CN','en-US']) {
      mgr.unsubscribe('system.cpu',callback);
      mgr.handleMessage({type:'unsubscribed',topic:'system.cpu',success:true});
      mgr.handleMessage({type:'data',topic:'system.cpu',data:{usage:99},timestamp:2});
-     return {sent,received,active:mgr.activeSubs.size};
+     return {sent,received,active:mgr.subscriptions.size};
     },interval);
    }
    const [a,b]=await Promise.all([exercise(first.page,1000),exercise(second.page,10000)]);

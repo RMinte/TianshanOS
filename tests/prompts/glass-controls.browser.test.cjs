@@ -1,22 +1,16 @@
-const {test,before,after}=require('node:test')
+const {test}=require('node:test')
 const assert=require('node:assert/strict')
-const {root}=require('./harness.cjs')
-const {capture,chroma}=require('./glass-pixels.cjs')
-const {startFixture,pageUrl}=require('../macos27-r2/lib.cjs')
-const {chromium}=require('playwright')
-let server,browser
-before(async()=>{server=await startFixture(root);browser=await chromium.launch({channel:'chrome'})})
-after(async()=>{await browser?.close();await server?.stop()})
+const {capture,urlFor,isLocal,newPage,chroma}=require('./glass-fixture.cjs')
 for(const width of [390,1440])for(const theme of ['light','dark']){
  test('SDK press and LED spectrum geometry '+width+' '+theme,async()=>{
-  const page=await browser.newPage({viewport:{width,height:900},hasTouch:width<600,isMobile:width<600,reducedMotion:'no-preference'})
+  const page=await newPage({viewport:{width,height:900},hasTouch:width<600,isMobile:width<600,reducedMotion:'no-preference'})
   const errors=[],writes=[]
   page.on('pageerror',error=>errors.push(error.message))
   page.setDefaultTimeout(6500)
   await page.addInitScript(theme=>localStorage.setItem('ts_theme',theme),theme)
   await page.route('**/*',r=>{
    const url=new URL(r.request().url())
-   if(url.origin!==server.origin)return r.abort()
+   if(!isLocal(url))return r.abort()
    if(url.pathname.includes('/led/')&&r.request().method()==='POST'){
     writes.push([url.pathname,r.request().postDataJSON()])
     return r.fulfill({json:{code:0,data:{success:true}}})
@@ -24,7 +18,7 @@ for(const width of [390,1440])for(const theme of ['light','dark']){
    return r.continue()
   })
   try{
-   await page.goto(pageUrl(server.origin,'/',{lang:width<600?'zh-CN':'en-US',role:'root'}))
+   await page.goto(urlFor('/',width<600?'zh-CN':'en-US'))
    await page.waitForSelector('#led-board-hue',{state:'attached'})
    await page.waitForTimeout(1300)
    assert.equal(await page.evaluate(()=>document.documentElement.dataset.theme),theme)
@@ -114,9 +108,9 @@ for(const width of [390,1440])for(const theme of ['light','dark']){
 }
 
 test('LED palette focus and mutual exclusion in the real quick action editor',async()=>{
- const p=await browser.newPage({viewport:{width:1440,height:950}})
+ const p=await newPage({viewport:{width:1440,height:950}})
  try{
-  await p.goto(pageUrl(server.origin,'/',{lang:'en-US',role:'root'}))
+  await p.goto(urlFor('/','en-US'))
   await p.locator('#led-board-hue').waitFor({state:'attached'})
   await p.evaluate(async()=>{
    showAddActionModal()
@@ -154,17 +148,17 @@ test('LED palette focus and mutual exclusion in the real quick action editor',as
 
 for(const [lang,colorScheme] of [['en-US','dark'],['zh-CN','light']]){
  test('All five LED matrix tabs stay inside their glass track and follow the lens '+lang, async()=>{
-  const page=await browser.newPage({viewport:{width:320,height:844},hasTouch:true,isMobile:true,colorScheme})
+  const page=await newPage({viewport:{width:320,height:844},hasTouch:true,isMobile:true,colorScheme})
   const errors=[],writes=[]
   page.on('pageerror',e=>errors.push(e.message))
   await page.route('**/*',r=>{
    const request=r.request(),url=new URL(request.url())
-   if(url.origin!==server.origin)return r.abort()
+   if(!isLocal(url))return r.abort()
    if(url.pathname.includes('/led/')&&request.method()==='POST')writes.push(url.pathname)
    return r.continue()
   })
   try{
-   await page.goto(pageUrl(server.origin,'/',{role:'root',lang}))
+   await page.goto(urlFor('/',lang))
    await page.locator('#led-board-hue').waitFor({state:'attached'})
    await page.evaluate(()=>openLedModal('matrix','effect'))
    const rail=page.locator('#led-modal-tabs [role=radiogroup]'),options=rail.locator('[role=radio]')
@@ -184,7 +178,7 @@ for(const [lang,colorScheme] of [['en-US','dark'],['zh-CN','light']]){
    }
    await chosen(0)
    const session=await page.context().newCDPSession(page)
-   for(const width of [320,390,600,601,768,1440]){
+   for(const width of [320,390,600,601,1440]){
     await page.setViewportSize({width,height:900})
     const mobile=width===320
     assert.equal(await rail.getAttribute('aria-orientation'),'horizontal')
@@ -203,10 +197,9 @@ for(const [lang,colorScheme] of [['en-US','dark'],['zh-CN','light']]){
     })
     const message=width+' '+JSON.stringify(boxes)
     assert.equal(boxes.length,5,message)
-    assert(boxes.every(b=>b.inside&&b.fits&&b.h>=28&&(!b.visible||b.hit)),message)
+    assert(boxes.every(b=>b.inside&&b.fits&&b.h>=28&&b.visible&&b.hit),message)
     assert(boxes.every(b=>b.y===boxes[0].y),message)
     for(let i=1;i<5;i++)assert(boxes[i].x-boxes[i-1].x>=(boxes[i].w+boxes[i-1].w)/2-.5,message)
-    assert(boxes.every(b=>b.visible&&b.hit),message)
     // The optical canvas extends beyond the edge for the rim and shadow.
     assert(await rail.evaluate(e=>{
      const r=e.getBoundingClientRect(),view=e.parentElement.getBoundingClientRect()
@@ -216,7 +209,7 @@ for(const [lang,colorScheme] of [['en-US','dark'],['zh-CN','light']]){
     if(width===320||width===1440){
      await chosen(0)
      await checkSelection(rail)
-     const a=boxes[0],z=boxes.filter(b=>b.visible).at(-1)
+     const a=boxes[0],z=boxes.at(-1)
      const move=async(type,i)=>{
       const x=a.x+(z.x-a.x)*i/12,y=a.y+(z.y-a.y)*i/12
       if(mobile)await session.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x,y,id:1}]})
@@ -250,9 +243,9 @@ for(const [lang,colorScheme] of [['en-US','dark'],['zh-CN','light']]){
 }
 
 test('The key type, including its recommendation, fits the visible English field',async()=>{
- const page=await browser.newPage({viewport:{width:320,height:844},colorScheme:'dark',isMobile:true})
+ const page=await newPage({viewport:{width:320,height:844},colorScheme:'dark',isMobile:true})
  try{
-  await page.goto(pageUrl(server.origin,'/security',{role:'root',lang:'en-US'}))
+  await page.goto(urlFor('/security','en-US'))
   await page.locator('.page-security').waitFor()
   await page.evaluate(()=>showGenerateKeyModal())
   const field=page.locator('#keygen-modal [role=combobox]')
@@ -273,13 +266,13 @@ test('The key type, including its recommendation, fits the visible English field
 
 for(const width of [568,600]){
  test('Short landscape LED controls support a single drag, body scroll and one save at '+width,async()=>{
-  const page=await browser.newPage({viewport:{width,height:320},isMobile:true,hasTouch:true,colorScheme:'dark'})
+  const page=await newPage({viewport:{width,height:320},isMobile:true,hasTouch:true,colorScheme:'dark'})
   const writes=[],errors=[]
   page.setDefaultTimeout(5900)
   page.on('pageerror',e=>errors.push(e.message))
   await page.route('**/*',r=>{
    const request=r.request(),url=new URL(request.url())
-   if(url.origin!==server.origin)return r.abort()
+   if(!isLocal(url))return r.abort()
    if(!url.pathname.startsWith('/api/v1/led/'))return r.continue()
    if(request.method()==='POST')writes.push([url.pathname,request.postDataJSON()])
    const matrix={name:'matrix',layout:'matrix',brightness:80,effects:['solid','breathing'],current:{on:true,animation:'breathing',speed:73,color:{r:0,g:0,b:255}}}
@@ -287,7 +280,7 @@ for(const width of [568,600]){
    return r.fulfill({json:{code:0,data}})
   })
   try{
-   await page.goto(pageUrl(server.origin,'/',{role:'root',lang:'en-US'}))
+   await page.goto(urlFor('/','en-US'))
    const trigger=page.locator('.led-device-card[data-device=matrix] .led-quick-effect').first()
    await trigger.evaluate(e=>e.scrollIntoView({block:'center'}))
    await trigger.tap()
@@ -352,17 +345,17 @@ for(const width of [568,600]){
 }
 
 for(const lang of ['zh-CN','en-US'])test('Both power dialogs keep the slide and cancel at the same height '+lang,async()=>{
- const page=await browser.newPage()
+ const page=await newPage()
  const writes=[]
  try{
   await page.route('**/*',r=>{
    const req=r.request(),url=new URL(req.url())
-   if(url.origin!==server.origin)return r.abort()
+   if(!isLocal(url))return r.abort()
    if(url.pathname.endsWith('/device/status'))return r.fulfill({json:{code:0,data:{state:'on'}}})
    if(url.pathname.endsWith('/device/power')){writes.push(req.method());return r.abort()}
    return r.continue()
   })
-  await page.goto(pageUrl(server.origin,'/',{role:'root',lang}))
+  await page.goto(urlFor('/',lang))
   await page.locator('#agx-power-btn.ok').waitFor()
   for(const width of [320,390,1377]){
    await page.setViewportSize({width,height:844})

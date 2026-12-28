@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useRef,useState,type CSSProperties} from 'react'
+import {memo,useEffect,useLayoutEffect,useRef,useState,type CSSProperties} from 'react'
 import {spectrum} from '../sliderTrack'
 import {useInk} from '../ThemeControls'
 import './lights.css'
@@ -112,11 +112,17 @@ export function HueSaturation({prefix,value,hex,commit,form=false}:{prefix:strin
  }
  return <>{row(true)}{row(false)}</>
 }
-function Card({light:l,hooks:a}:{light:Light,hooks:Hooks}){
- const name=l.name
+const Brightness=memo(function Brightness({name,initial,save}:{name:string,initial:number,save:Hooks['brightness']}){
  const accent=useInk('--accent')
- const [brightness,preview]=useState(l.brightness)
- useLayoutEffect(()=>preview(l.brightness),[l.brightness])
+ const [brightness,preview]=useState(initial)
+ useLayoutEffect(()=>preview(initial),[initial])
+ return <div className="led-br">{icon('sun-line')}
+  <LightRange size="md" color={accent} id={'brightness-'+name} label={t('led.brightness')} value={brightness} max={255} onInput={preview} onCommit={n=>save(name,n)}/>
+  <span className="t-value" id={'brightness-val-'+name}>{brightness}</span>
+ </div>
+})
+const Card=memo(function Card({light:l,hooks:a}:{light:Light,hooks:Hooks}){
+ const name=l.name
  const title=t(l.on?'ledPage.clickOff':'ledPage.clickOn')
  const tabs=[
   ['effect','play-line',t('ledPage.moreEffects')],['content','qr-code-line',t('ledPage.contentTitle')],
@@ -135,10 +141,7 @@ function Card({light:l,hooks:a}:{light:Light,hooks:Hooks}){
   </div>
   <hr className="sep"/>
   <div className="led-c led-hs-group">
-   <div className="led-br">{icon('sun-line')}
-    <LightRange size="md" color={accent} id={'brightness-'+name} label={t('led.brightness')} value={brightness} max={255} onInput={preview} onCommit={n=>a.brightness(name,n)}/>
-    <span className="t-value" id={'brightness-val-'+name}>{brightness}</span>
-   </div>
+   <Brightness name={name} initial={l.brightness} save={a.brightness}/>
    <HueSaturation prefix={'led-'+name} value={l} hex={a.hex} commit={({h,s})=>a.color(name,h,s)}/>
   </div>
   <hr className="sep"/>
@@ -148,7 +151,7 @@ function Card({light:l,hooks:a}:{light:Light,hooks:Hooks}){
    <RevealAction label={t('led.saveConfig')} onClick={()=>a.save(name)}>{icon('save-line')}</RevealAction>
   </div>
  </div>
-}
+})
 export function LightTools({refresh,configure}:{refresh:React.MouseEventHandler,configure:React.MouseEventHandler}){
  const {rows,error}=lights.useValue()
  return <CardToolbar label={t('led.settingsTitle')}>

@@ -249,6 +249,8 @@ for(const [width,height,language] of [[320,568,'en-US'],[390,844,'zh-CN'],[568,3
    await retry.waitFor({state:'detached'})
    assert.equal(await page.locator('#username').inputValue(),'retained')
    assert.equal(await before(),await page.evaluate(()=>t('login.username')))
+   assert.equal(await page.locator('#act-modal').count(),0)
+   await page.evaluate(()=>Tianshan.activationPrompt(true))
    assert.equal(await page.locator('#act-modal-later').textContent(),await page.evaluate(()=>t('activation.later')))
    assert.equal(await page.locator('#act-modal-go').textContent(),await page.evaluate(()=>t('activation.activate')))
    assert.deepEqual(errors,[])

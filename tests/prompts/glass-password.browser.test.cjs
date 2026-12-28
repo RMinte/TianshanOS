@@ -1,17 +1,8 @@
-const {before,after,test}=require('node:test')
+const {test}=require('node:test')
 const assert=require('node:assert/strict')
-const {chromium}=require('playwright')
-const {startFixture,pageUrl}=require('../macos27-r2/lib.cjs')
-const {root}=require('./harness.cjs')
-const {capture}=require('./glass-pixels.cjs')
-let browser,server
-before(async()=>{
- server=await startFixture(root)
- browser=await chromium.launch({channel:'chrome'})
-})
-after(async()=>{await browser?.close();await server?.stop()})
+const {capture,urlFor,isLocal,newPage}=require('./glass-fixture.cjs')
 
-// The field, its eye and the detached clear action have distinct Tab stops.
+// Check the field, password visibility and clear actions separately.
 // Probe the edges too: a small SVG can be clickable while its button isn't.
 async function target(button,side){
  const state=await button.evaluate(el=>{
@@ -101,14 +92,14 @@ async function checkPassword(page,id,drop,shared=false){
 for(const [width,height,colorScheme,lang] of [[320,568,'light','en-US'],[390,844,'dark','zh-CN'],[568,320,'dark','en-US'],[1440,900,'light','zh-CN']]){
  test('Password controls retain separate tap and keyboard targets '+width+' '+lang,async t=>{
   const touch=width<720
-  const page=await browser.newPage({viewport:{width,height},isMobile:touch,hasTouch:touch,colorScheme,locale:lang})
+  const page=await newPage({viewport:{width,height},isMobile:touch,hasTouch:touch,colorScheme,locale:lang})
   page.setDefaultTimeout(6000)
   t.after(()=>page.close())
   const errors=[],writes=[]
   page.on('pageerror',e=>errors.push(e.message))
   await page.route('**/*',route=>{
    const r=route.request(),u=new URL(r.url())
-   if(u.origin!==server.origin)return route.abort()
+   if(!isLocal(u))return route.abort()
    const endpoint=u.pathname.replace('/api/v1/','')
    if(r.method()==='POST'&&/^(auth\/login|security\/lock|ssh\/(deploy|revoke)|network\/wifi\/connect|lpmu\/access\/start)$/.test(endpoint))writes.push(endpoint)
    if(endpoint==='security/lock')return route.fulfill({json:{code:0,data:{locked:true,complete:true}}})
@@ -117,7 +108,7 @@ for(const [width,height,colorScheme,lang] of [[320,568,'light','en-US'],[390,844
   })
   async function visit(route,ready,role='root'){
    await page.goto('about:blank')
-   await page.goto(pageUrl(server.origin,route,{lang,role}))
+   await page.goto(urlFor(route,lang,role))
    await page.locator(ready).waitFor()
    await page.waitForTimeout(550)
   }
@@ -179,14 +170,14 @@ for(const [width,height,colorScheme,lang] of [[320,568,'light','en-US'],[390,844
 }
 
 test('Clear actions track prefilled values, resets, reopened editors and picker results',async t=>{
- const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:'dark'})
+ const page=await newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true,colorScheme:'dark'})
  page.setDefaultTimeout(6000)
  t.after(()=>page.close())
  const errors=[]
  page.on('pageerror',e=>errors.push(e.message))
  await page.route('**/*',route=>{
   const u=new URL(route.request().url())
-  if(u.origin!==server.origin)return route.abort()
+  if(!isLocal(u))return route.abort()
   const endpoint=u.pathname.slice('/api/v1/'.length)
   if(endpoint==='ssh/hosts/list')return route.fulfill({json:{code:0,data:{hosts:[{id:'local',host:'192.0.2.1',port:22,username:'root',keyid:'demo'}]}}})
   if(endpoint==='ssh/commands/list')return route.fulfill({json:{code:0,data:{commands:[{id:'local-check',host_id:'local',name:'Local display',desc:'Saved example',command:'example',expect_pattern:'OK',fail_pattern:'test',extract_pattern:'value',var_name:'sample',timeout:30}]}}})
@@ -194,7 +185,7 @@ test('Clear actions track prefilled values, resets, reopened editors and picker 
  })
  async function visit(route,ready){
   await page.goto('about:blank')
-  await page.goto(pageUrl(server.origin,route,{role:'root',lang:'en-US'}))
+  await page.goto(urlFor(route,'en-US'))
   await page.locator(ready).first().waitFor()
   await page.waitForTimeout(650)
  }

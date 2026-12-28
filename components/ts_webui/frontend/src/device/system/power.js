@@ -52,7 +52,7 @@ async function showShutdownSettingsModal() {
         pageCurrent: capturePageValidity(),
         loadingTimer: null
     };
-    if (typeof router !== 'undefined') router.navigation?.onDispose(() => closeShutdownSettingsModal(owner));
+    router.navigation?.onDispose(closeShutdownSettingsModal);
     const request = owner.readRequest = Symbol('settings');
     const current = () => shutdownSettingsCurrent(owner) && owner.readRequest === request;
     const status = modal.querySelector('#shutdown-settings-load-status');
@@ -118,6 +118,7 @@ function closeShutdownSettingsModal(owner = shutdownSettingsOwner) {
     if (!owner) return;
     clearTimeout(owner.loadingTimer);
     owner.phase = 'closed';
+    owner.resetPrompt?.abort();
     if (shutdownSettingsOwner === owner) {
         Tianshan.shutdownPanel(null);
         shutdownSettingsOwner = null;
@@ -167,6 +168,7 @@ async function saveShutdownSettings() {
                 showToast(typeof t === 'function' ? t('toast.shutdownSettingsSaved') : '关机设置已保存', 'success');
                 if (shutdownSettingsCurrent(owner)) {
                     owner.phase = 'closed';
+    owner.resetPrompt?.abort();
                     Tianshan.dismissHomeDialog(owner.modal);
                 }
             } else if (shutdownSettingsCurrent(owner)) {
@@ -209,7 +211,8 @@ async function resetShutdownSettings() {
     updateShutdownSettingsControls(owner);
     let needsProtReconcile = false;
     try {
-        if (!await confirmAction(typeof t === 'function' ? t('ui.confirmRestoreDefaults') : '确认恢复默认设置？', { home:'alert',primary: t('system.restoreDefaults'), tone: 'neutral' })) return;
+        owner.resetPrompt = new AbortController();
+        if (!await confirmAction(typeof t === 'function' ? t('ui.confirmRestoreDefaults') : '确认恢复默认设置？', { signal:owner.resetPrompt.signal, home:'alert',primary: t('system.restoreDefaults'), tone: 'neutral' })) return;
         if (!shutdownSettingsCurrent(owner)) return;
         await runPowerWriteGate(async () => {
             const config = { ...shutdownSettingsDefaults, persist: true };

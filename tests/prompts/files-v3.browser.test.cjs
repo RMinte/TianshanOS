@@ -566,8 +566,14 @@ test('Review 5c41baa #1: frozen modal targets, focus trap blocks background Shif
         // 1) Open upload modal via real button, Shift+Tab repeatedly cannot activate background sidebar
         await page.locator('#files-head-acts .files-write-group button').first().click();
         await page.locator('#upload-modal:not(.hidden)').waitFor();
-        for (let i = 0; i < 12; i++) await page.keyboard.press('Shift+Tab');
-        await page.keyboard.press('Enter');
+        // Traverse the actual two controls. Enter on Cancel correctly closes
+        // the sheet, so exercise Enter on the file chooser after wrapping.
+        await page.locator('#upload-area').focus();
+        await page.keyboard.press('Shift+Tab');
+        assert(await page.locator('#upload-modal .sf button:not(.primary)').evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Shift+Tab');
+        assert(await page.locator('#upload-area').evaluate(el => el === document.activeElement));
+        await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
         const focusTrap = await page.evaluate(() => ({
             appInert: document.getElementById('app').inert,
             insideModal: document.getElementById('upload-modal').contains(document.activeElement),

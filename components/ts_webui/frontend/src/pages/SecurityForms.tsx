@@ -5,7 +5,7 @@ import {ChoiceField} from '../ChoiceField'
 import {clientActions} from '../actions'
 import {KeyOutput} from './HostDialogs'
 import {model} from '../model'
-import type {ChangeEvent,ReactNode} from 'react'
+import type {ReactNode} from 'react'
 import {GlassButton} from '@/components/liquid-glass'
 import {GlassInput} from '@/components/liquid-glass/glass-input'
 

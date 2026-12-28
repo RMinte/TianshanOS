@@ -605,11 +605,14 @@ test('Group 6: CPU smoother strict parsing, P2-04 empty-cores transition, real W
     await kit.withPage('zh-CN', () => ({ code: 0, data: {} }), async ({ page }) => {
         const res = await page.evaluate(async () => {
             await loadSystemPage();
+            // Read the committed frame. Telemetry shares a React commit within each message.
             resetCpuSmoother();
             updateCpuInfo({ total_usage: 50, cores: [{ id: 0, usage: 40 }, { id: 1, usage: 60 }] });
+            await new Promise(requestAnimationFrame);
             const baseAvg = document.getElementById('cpu-avg').textContent;
             // Garbage inputs: null element, boolean false, whitespace string, duplicate ID
             updateCpuInfo({ total_usage: false, cores: [null, { id: 0, usage: false }, { id: 0, usage: 99 }, { id: 1, usage: '   ' }] });
+            await new Promise(requestAnimationFrame);
             const afterGarbage = [
                 document.getElementById('cpu-avg').textContent,
                 document.querySelector('[data-core-id="0"] .kv > span:last-child')?.textContent,
@@ -619,20 +622,22 @@ test('Group 6: CPU smoother strict parsing, P2-04 empty-cores transition, real W
             updateCpuInfo({ cores: [{ id: 0, usage: 100 }, { id: 1, usage: 100 }] });
             updateCpuInfo({ cores: [{ id: 0, usage: 100 }, { id: 1, usage: 100 }] });
             updateCpuInfo({ cores: [] });
-            const afterEmptyDom = document.getElementById('cpu-avg').textContent;
             updateCpuInfo({ cores: [{ id: 2, usage: 0 }] });
+            await new Promise(requestAnimationFrame);
             const afterNewCore = document.getElementById('cpu-avg').textContent;
             // Real WS disconnect callback (wired in setupWebSocket) clears internal cache while keeping DOM last frame
             updateCpuInfo({ total_usage: 65, cores: [{ id: 2, usage: 65 }] });
+            await new Promise(requestAnimationFrame);
             const domBeforeWsClose = document.getElementById('cpu-avg').textContent;
             ws.onDisconnect();
             const afterDisconnectDom = document.getElementById('cpu-avg').textContent;
             const cacheCleared = cpuSmoothState.total === null && cpuSmoothState.cores.size === 0;
             updateCpuInfo({ total_usage: 12, cores: [{ id: 2, usage: 12 }] });
+            await new Promise(requestAnimationFrame);
             const afterReconnect = document.getElementById('cpu-avg').textContent;
             updateMemoryInfo({ internal: { total: 0, free: 0 }, psram: { total: 0, free: 0 } });
             const memTexts = [document.getElementById('heap-pct').textContent, document.getElementById('heap-text').textContent];
-            return { baseAvg, afterGarbage, afterEmptyDom, afterNewCore, domBeforeWsClose, afterDisconnectDom, cacheCleared, afterReconnect, memTexts };
+            return { baseAvg, afterGarbage, afterNewCore, domBeforeWsClose, afterDisconnectDom, cacheCleared, afterReconnect, memTexts };
         });
         assert.equal(res.baseAvg, '50');
         assert.deepEqual(res.afterGarbage, ['50', '40%', '60%']);

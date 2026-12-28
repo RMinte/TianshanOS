@@ -28,12 +28,6 @@ async function loadSystemPage() {
     const pageCurrent = capturePageValidity();
     clearInterval(refreshInterval);
 
-    // 停止 uptime 计算
-    if (window.systemUptimeInterval) {
-        clearInterval(window.systemUptimeInterval);
-        window.systemUptimeInterval = null;
-    }
-
     // 停止服务状态刷新（切换页面时会重新启动）
     stopServiceStatusRefresh();
     stopFanPlotResizeObserver();
@@ -43,7 +37,6 @@ async function loadSystemPage() {
         resetCpuSmoother();
     });
 
-    const content = document.getElementById('page-content');
     Tianshan.renderFans('loading');
     Tianshan.widgets(null);
     Tianshan.resources.cpu(null);
@@ -88,12 +81,8 @@ async function loadSystemPage() {
 
     // 订阅 WebSocket 实时更新 - 使用聚合订阅（system.dashboard）
     if (subscriptionManager) {
-        const dashboardCallback = (msg) => {
-            if (!pageCurrent()) return;
-            console.log('[System Page] Received dashboard:', msg);
-            if (!msg.data) return;
-
-            const data = msg.data;
+        const dashboardCallback = ({data}) => {
+            if (!data || !pageCurrent()) return;
 
             // 分发到各个更新函数（单模块异常隔离，避免阻断同帧其余遥测刷新）
             const safeUpdate = (label, fn) => {
@@ -105,12 +94,28 @@ async function loadSystemPage() {
             if (data.cpu) safeUpdate('cpu', () => updateCpuInfo(data.cpu));
             if (data.network) safeUpdate('network', () => updateNetworkInfo(data.network));
             if (data.power) safeUpdate('power', () => updatePowerInfo(data.power));
-            safeUpdate('fan', () => updateFanInfo(data.fan, true));
             if (data.services) safeUpdate('services', () => updateServiceList(data.services));
+            // The fan chart commits synchronously for layout. Include the other
+            // readings from this message in that commit.
+            safeUpdate('fan', () => updateFanInfo(data.fan, true));
         };
         const manager = subscriptionManager;
-        manager.subscribe('system.dashboard', dashboardCallback, {interval: 1000});
-        if (typeof router !== 'undefined') router.navigation?.onDispose(() => manager.unsubscribe('system.dashboard', dashboardCallback));
+        // Only this view owns the display stream. Keep event-driven lock and
+        // service subscriptions live even when another tab is in front.
+        const topic = 'system.dashboard';
+        const visibility = () => {
+            if (document.hidden) manager.unsubscribe(topic, dashboardCallback);
+            else {
+                manager.subscribe(topic, dashboardCallback, {interval: 1000});
+                updateLocalTime();
+            }
+        };
+        visibility();
+        document.addEventListener('visibilitychange', visibility);
+        router.navigation?.onDispose(() => {
+            document.removeEventListener('visibilitychange', visibility);
+            manager.unsubscribe(topic, dashboardCallback);
+        });
     }
 
     if (subscriptionManager && api.isLoggedIn()) {
@@ -124,7 +129,6 @@ async function loadSystemPage() {
         router.navigation?.onDispose(()=>manager.unsubscribe('security.lock',onLock));
     }
 
-    // 启动浏览器本地时间更新定时器
     startLocalTimeUpdate();
 
     // 初始化设备面板长按拖拽排序
@@ -641,7 +645,7 @@ function startDeviceStateMonitor() {
     }
 
     deviceStateInterval = setInterval(() => {
-        if (!lpmuPollingInterval) {
+        if (!document.hidden && !lpmuPollingInterval) {
             refreshLpmuState();
         }
     }, 10000);
@@ -712,28 +716,32 @@ function syncMarquee(wrap) {
     }
 }
 
+function showReading(id, text, title = false) {
+    const element = document.getElementById(id);
+    if (!element) return;
+    if (element.textContent !== text) element.textContent = text;
+    if (title && element.title !== text) element.title = text;
+}
+
 function updateSystemInfo(data) {
     if (!data) return;
-    document.getElementById('sys-chip').textContent = data.chip?.model || '-';
-    const verEl = document.getElementById('sys-version');
+    showReading('sys-chip', data.chip?.model || '-');
     const verWrap = document.getElementById('sys-version-wrap');
     const verText = data.app?.version || '-';
-    verEl.textContent = verText;
-    if (verWrap) {
+    if (verWrap && verWrap.title !== verText) {
+        showReading('sys-version', verText);
         verWrap.title = verText;
         verWrap.setAttribute('aria-label', verText);
-        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => syncMarquee(verWrap));
-        else syncMarquee(verWrap);
+        requestAnimationFrame(() => syncMarquee(verWrap));
     }
     syncSysOtaBadge(data.app);
-    document.getElementById('sys-idf').textContent = data.app?.idf_version || '-';
+    showReading('sys-idf', data.app?.idf_version || '-');
 
     // 直接显示服务器提供的运行时间（悬停 ⓘ 查看具体启动年月日与时间）
     const uptimeElem = document.getElementById('sys-uptime');
     if (uptimeElem && data.uptime_ms !== undefined) {
         const upText = formatUptime(data.uptime_ms);
-        uptimeElem.textContent = upText;
-        uptimeElem.title = upText;
+        showReading('sys-uptime', upText, true);
         const bootStr = formatBootTimestamp(data.uptime_ms);
         Tianshan.bootTime({label:bootStr ? `${t('system.bootTimePrefix')}${bootStr}` : ''});
     } else {
@@ -750,11 +758,8 @@ function startLocalTimeUpdate() {
         clearInterval(localTimeInterval);
     }
 
-    // 立即更新一次
-    updateLocalTime();
-
     // 每秒更新
-    localTimeInterval = setInterval(updateLocalTime, 1000);
+    localTimeInterval = setInterval(() => { if (!document.hidden) updateLocalTime(); }, 1000);
 }
 
 function updateLocalTime() {
@@ -821,10 +826,8 @@ function updateMemoryInfo(data) {
             if (barEl.className !== lvl) barEl.className = lvl;
             barEl.style.width = pct + '%';
         }
-        const pctEl = document.getElementById(name + '-pct');
-        if (pctEl) pctEl.textContent = validTotal ? (pct + '%') : '-';
-        const txtEl = document.getElementById(name + '-text');
-        if (txtEl) txtEl.textContent = validTotal ? memPair(used, tNum) : '-';
+        showReading(name + '-pct', validTotal ? pct + '%' : '-');
+        showReading(name + '-text', validTotal ? memPair(used, tNum) : '-');
     };
     const internalTotal = Number(data.internal?.total);
     const internalFree = data.internal?.free ?? data.free_heap ?? 0;
@@ -903,13 +906,7 @@ function stepCpuChannel(ch, val, now) {
 
 // 更新 CPU 信息（严格解析有效数值 + 原地平滑更新，保留进度条过渡动画）
 function updateCpuInfo(data) {
-    if (!data || !Array.isArray(data.cores)) {
-        console.log('CPU data missing cores:', data);
-        return;
-    }
-
-    const container = document.getElementById('cpu-cores');
-    if (!container) return;
+    if (!Array.isArray(data?.cores) || !document.getElementById('cpu-cores')) return;
 
     const now = Date.now();
     if (cpuSmoothState.lastTs && (now - cpuSmoothState.lastTs) > CPU_SMOOTH_GAP_MS) {
@@ -938,7 +935,7 @@ function updateCpuInfo(data) {
         const parsedTotal = parseCpuUsage(data.total_usage);
         if (parsedTotal !== null) {
             cpuSmoothState.total = stepCpuChannel(cpuSmoothState.total, parsedTotal, now);
-            if (cpuSmoothState.total) Tianshan.resources.cpu({average:cpuSmoothState.total.shown});
+            Tianshan.resources.cpu({cores:[],average:cpuSmoothState.total.shown});
         }
         return;
     }
@@ -983,11 +980,11 @@ function setNetLinkState(id, name, ok) {
     if (!el) return;
     const isOk = ok === true;
     const statusText = ok === null ? '-' : (isOk ? t('status.connected') : t('status.disconnected'));
-    el.className = isOk ? 'net-link-lamp ok' : 'net-link-lamp';
-    el.setAttribute('aria-label', `${name}: ${statusText}`);
-    const st = el.querySelector('.net-link-st>span');
-    if (st) st.textContent = statusText;
-    else el.textContent = statusText;
+    const label = `${name}: ${statusText}`;
+    if (el.getAttribute('aria-label') === label) return;
+    el.classList.toggle('ok', isOk);
+    el.setAttribute('aria-label', label);
+    el.querySelector('.net-link-st>span').textContent = statusText;
 }
 
 // 更新网络信息
@@ -997,8 +994,7 @@ function updateNetworkInfo(data) {
     const wifi = data.wifi || {};
     setNetLinkState('eth-status', t('system.ethernet'), eth.status === 'connected');
     setNetLinkState('wifi-status', t('system.wifi'), !!wifi.connected);
-    const ipEl = document.getElementById('ip-addr');
-    if (ipEl) ipEl.textContent = eth.ip || wifi.ip || '-';
+    showReading('ip-addr', eth.ip || wifi.ip || '-');
 }
 
 // 更新电源信息
@@ -1015,35 +1011,11 @@ function updatePowerInfo(data) {
     const current = chip ? (chipValid ? chip.current_a : undefined) : data.current?.value_a;
     const power = chip ? (chipValid ? chip.power_w : undefined) : data.power?.value_w;
 
-    // 显示输入电压（主电压）
-    const voltEl = document.getElementById('voltage');
-    if (voltEl) {
-        const voltTxt = typeof inputVoltage === 'number' ? inputVoltage.toFixed(1) + ' V' : '-';
-        voltEl.textContent = voltTxt;
-        voltEl.title = voltTxt;
-    }
-
-    // 显示内部电压（如果可用）- ADC 需要 -1V 校准
-    const internalVoltageElem = document.getElementById('internal-voltage');
-    if (internalVoltageElem) {
-        const calibratedVoltage = typeof internalVoltage === 'number' ? internalVoltage - 1.0 : null;
-        const intTxt = calibratedVoltage !== null ? calibratedVoltage.toFixed(2) + ' V' : '-';
-        internalVoltageElem.textContent = intTxt;
-        internalVoltageElem.title = intTxt;
-    }
-
-    const curEl = document.getElementById('current');
-    if (curEl) {
-        const curTxt = typeof current === 'number' ? current.toFixed(2) + ' A' : '-';
-        curEl.textContent = curTxt;
-        curEl.title = curTxt;
-    }
-    const pwrEl = document.getElementById('power-watts');
-    if (pwrEl) {
-        const pwrTxt = typeof power === 'number' ? power.toFixed(1) + ' W' : '-';
-        pwrEl.textContent = pwrTxt;
-        pwrEl.title = pwrTxt;
-    }
+    const volts = typeof internalVoltage === 'number' ? internalVoltage - 1 : null;
+    showReading('voltage', typeof inputVoltage === 'number' ? inputVoltage.toFixed(1) + ' V' : '-', true);
+    showReading('internal-voltage', volts !== null ? volts.toFixed(2) + ' V' : '-', true);
+    showReading('current', typeof current === 'number' ? current.toFixed(2) + ' A' : '-', true);
+    showReading('power-watts', typeof power === 'number' ? power.toFixed(1) + ' W' : '-', true);
 }
 
 function setLocalTimeIntervalState(next){ localTimeInterval=next; return next; }

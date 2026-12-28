@@ -722,7 +722,7 @@ for(const language of ['zh-CN','en-US']) {
             assert.equal(await page.evaluate(()=>fanCurveConfig.minDuty),20);
             await page.keyboard.press('Escape');
             assert.equal(await min.inputValue(),'26');
-            assert.equal(await page.evaluate(()=>document.activeElement.id),'fan-import-btn');
+            await page.waitForFunction(()=>document.activeElement.id==='fan-import-btn',null,{timeout:2500});
             await page.evaluate(()=>{closeFanCurveModal();b06.options.delayFan=true;return showFanSettingsModal(0);});
             await page.evaluate(()=>b06.fan[0].resolve({code:9}));
             assert.equal(await min.inputValue(),'20');
@@ -764,10 +764,14 @@ for(const language of ['zh-CN','en-US']) {
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
             await prepareSettingsModalFixture(page);await page.evaluate(()=>showShutdownSettingsModal());
             await page.evaluate(()=>{b06.resetting=resetShutdownSettings();});
-            await page.locator('.confirm-sheet').waitFor();
+            const oldConfirm = page.locator('.confirm-sheet [data-r="1"]');
+            await oldConfirm.waitFor();
+            // A release already in flight must not escape the original settings panel.
+            await oldConfirm.evaluate(button=>{ window.lateReset = () => button.click(); });
             await page.evaluate(()=>{closeShutdownSettingsModal();return showShutdownSettingsModal();});
+            await oldConfirm.waitFor({state:'hidden'});
             await page.locator('#ss-shutdown-delay').fill('222');
-            await kit.confirmSheet(page,true);await page.evaluate(()=>b06.resetting);
+            await page.evaluate(()=>{lateReset();return b06.resetting});
             assert.equal(await page.evaluate(()=>b06.writes.length),0);
             assert.equal(await page.locator('#ss-shutdown-delay').inputValue(),'222');
         });
@@ -916,7 +920,7 @@ for (const language of ['zh-CN','en-US']) {
                 router.navigation.dispose();b06.draws.forEach(fn=>fn());
             });
             assert.equal(await page.locator('#fan-settings-modal').count(),0);
-            assert.equal(await page.locator('#shutdown-settings-modal').evaluate(el=>el.classList.contains('hidden')),true);
+            assert.equal(await page.locator('#shutdown-settings-modal').count(),0);
             await page.evaluate(async()=>{b06.fan[0].resolve({code:0,data:{...b06.config(0),min_duty:11}});b06.binding[0].reject(new Error('late status'));b06.power[0].reject(new Error('late power'));await b06.opening;await b06.fan[0].promise;});
             assert.deepEqual(await page.evaluate(()=>[fanCurveConfig,fanConfirmedBindings]),await page.evaluate(()=>[b06.oldCurve,b06.oldBinding]));
         });

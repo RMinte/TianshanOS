@@ -4,6 +4,20 @@ import { fileURLToPath } from 'node:url'
 
 export default defineConfig({
   plugins: [tailwindcss(), {
+    // The kit is hash-pinned. Keep our frame scheduling hooks outside it.
+    name: 'glass-frame',
+    enforce: 'pre',
+    transform(code,id) {
+      if(!id.endsWith('/liquid-glass/engine.ts'))return
+      return `import {themeChanges, firstReflections} from '@/glassFrame'\n` + code
+        .replace('new MutationObserver(invalidateAll).observe(document.documentElement',
+          'new MutationObserver(themeChanges(invalidateAll)).observe(document.documentElement')
+        .replace('const glanceOf =', 'const batch = firstReflections()\n  const glanceOf =')
+        .replace('over > 0 ? glanceOf(around.canvas) : null',
+          'over <= 0 ? null : same ? glanceOf(around.canvas) : batch.capture(around.canvas, GLANCE, glanceOf)')
+        .replace('const frame = (now: number) => {', 'const frame = (now: number) => {\n    batch.flush()')
+    }
+  }, {
     // The kit's popup and moving lens use document.body directly. Bind their
     // two snapshot passes to the same local plane as a resting control.
     name: 'home-dialog-backdrop',

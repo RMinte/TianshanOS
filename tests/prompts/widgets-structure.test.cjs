@@ -16,7 +16,8 @@ for (const type of ['ring','gauge']) {
         const widget={id:'sample',type,label:'GPU',unit:' MB',decimals:1}
         const html=render({...widget,value:123456789012.3})
         assert(!html.includes('<text'))
-        assert(html.includes('</svg><span class="dw-ring-value" id="dw-sample-value">123456789012.3 MB</span>'))
+        const unit = type === 'ring' ? '<span class="dw-ring-unit"> MB</span>' : ' MB';
+        assert(html.includes(`</svg><span class="dw-ring-value" id="dw-sample-value">123456789012.3${unit}</span>`))
         assert(html.includes('id="dw-sample-'+type+'"'))
         assert(html.includes('stroke-dasharray="'+(type==='ring'?'163.4 163.4':'88.0 87.96')+'"'))
         const empty=render({...widget,value:null})
