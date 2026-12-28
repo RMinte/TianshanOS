@@ -218,19 +218,66 @@ static esp_err_t api_system_tasks(const cJSON *params, ts_api_result_t *result)
     return ESP_OK;
 }
 
-/**
- * @brief system.cpu - Get CPU core statistics
- */
-/**
- * CPU 使用率采用增量计算（delta）：
- * 记录上一次采样的 IDLE 任务运行时间和总运行时间，
- * 通过两次采样的差值计算出当前（最近一个周期）的 CPU 使用率，
- * 而非自启动以来的累计平均值。
- */
-static uint32_t s_prev_total_runtime = 0;
-static uint32_t s_prev_idle_runtime[2] = {0, 0};  /* ESP32-S3 最多 2 核 */
-static bool s_cpu_prev_valid = false;
+#if configUSE_TRACE_FACILITY && configGENERATE_RUN_TIME_STATS
+/* REST and WebSocket readers share one counter baseline. A second dashboard
+ * must not turn the cost of the first request into a millisecond CPU sample. */
+#define CPU_SAMPLE_MIN_US 250000
+typedef struct {
+    int64_t at_us;
+    uint32_t total;
+    uint32_t idle[CONFIG_SOC_CPU_CORES_NUM], usage[CONFIG_SOC_CPU_CORES_NUM];
+    UBaseType_t tasks;
+} cpu_sample_t;
 
+static esp_err_t read_cpu_sample(uint8_t cores, cpu_sample_t *out)
+{
+    static portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
+    static cpu_sample_t last;
+    portENTER_CRITICAL(&lock);
+    cpu_sample_t prev = last;
+    portEXIT_CRITICAL(&lock);
+
+    if (prev.tasks && esp_timer_get_time() - prev.at_us < CPU_SAMPLE_MIN_US) {
+        *out = prev;
+        return ESP_OK;
+    }
+
+    UBaseType_t capacity = uxTaskGetNumberOfTasks();
+    TaskStatus_t *tasks = TS_MALLOC_PSRAM(capacity * sizeof(*tasks));
+    if (!tasks) return ESP_ERR_NO_MEM;
+
+    cpu_sample_t sample = {0};
+    sample.tasks = uxTaskGetSystemState(tasks, capacity, &sample.total);
+    sample.at_us = esp_timer_get_time();
+    for (UBaseType_t i = 0; i < sample.tasks; i++) {
+        BaseType_t id = tasks[i].xCoreID;
+        if (id >= 0 && id < cores && strncmp(tasks[i].pcTaskName, "IDLE", 4) == 0) {
+            sample.idle[id] = tasks[i].ulRunTimeCounter;
+        }
+    }
+    free(tasks);
+    /* The task list can grow between the two FreeRTOS calls. */
+    if (!sample.tasks) return ESP_ERR_INVALID_STATE;
+
+    uint32_t elapsed = sample.total - prev.total;
+    if (prev.tasks && elapsed) {
+        for (unsigned i = 0; i < cores; i++) {
+            uint32_t idle = sample.idle[i] - prev.idle[i];
+            if (idle < elapsed) sample.usage[i] = (elapsed - idle) * 100ULL / elapsed;
+        }
+    }
+
+    /* Do not overwrite a concurrent reader's newer baseline. Allocation,
+     * the task scan, arithmetic and JSON encoding all stay outside the lock. */
+    portENTER_CRITICAL(&lock);
+    if (last.at_us == prev.at_us && last.tasks == prev.tasks) last = sample;
+    *out = last;
+    portEXIT_CRITICAL(&lock);
+    return ESP_OK;
+}
+#endif
+
+/** @brief system.cpu - Get CPU core statistics */
 static esp_err_t api_system_cpu(const cJSON *params, ts_api_result_t *result)
 {
     cJSON *data = cJSON_CreateObject();
@@ -245,72 +292,30 @@ static esp_err_t api_system_cpu(const cJSON *params, ts_api_result_t *result)
     uint8_t num_cores = chip_info.cores;
 
 #if configUSE_TRACE_FACILITY && configGENERATE_RUN_TIME_STATS
-    UBaseType_t task_count = uxTaskGetNumberOfTasks();
-    TaskStatus_t *task_array = TS_MALLOC_PSRAM(task_count * sizeof(TaskStatus_t));
-
-    if (task_array == NULL) {
+    cpu_sample_t sample;
+    esp_err_t err = read_cpu_sample(num_cores, &sample);
+    if (err != ESP_OK) {
         cJSON_Delete(data);
-        ts_api_result_error(result, TS_API_ERR_NO_MEM, "Memory allocation failed");
-        return ESP_ERR_NO_MEM;
-    }
-
-    uint32_t total_runtime;
-    UBaseType_t actual_count = uxTaskGetSystemState(task_array, task_count, &total_runtime);
-
-    /* 只需要每个核心的 IDLE 任务运行时间 */
-    uint32_t idle_runtime[2] = {0, 0};
-
-    for (UBaseType_t i = 0; i < actual_count; i++) {
-        if (strncmp(task_array[i].pcTaskName, "IDLE", 4) == 0) {
-            BaseType_t core_id = task_array[i].xCoreID;
-            if (core_id >= 0 && core_id < num_cores) {
-                idle_runtime[core_id] = task_array[i].ulRunTimeCounter;
-            }
+        if (err == ESP_ERR_NO_MEM) {
+            ts_api_result_error(result, TS_API_ERR_NO_MEM, "Memory allocation failed");
+        } else {
+            ts_api_result_error(result, TS_API_ERR_BUSY, "CPU snapshot unavailable");
         }
+        return err;
     }
 
     cJSON *cores = cJSON_AddArrayToObject(data, "cores");
     uint32_t total_usage_sum = 0;
-
-    /* 增量计算：使用两次采样的差值 */
-    uint32_t delta_total = total_runtime - s_prev_total_runtime;
-
     for (int i = 0; i < num_cores; i++) {
         cJSON *core = cJSON_CreateObject();
         cJSON_AddNumberToObject(core, "id", i);
-
-        uint32_t cpu_percent = 0;
-
-        if (s_cpu_prev_valid && delta_total > 0) {
-            /* 每个核心可用时间 = 总时间增量（timer 对所有核心公用） */
-            uint32_t delta_idle = idle_runtime[i] - s_prev_idle_runtime[i];
-
-            /* 使用率 = 100% - 空闲率 */
-            if (delta_idle < delta_total) {
-                cpu_percent = ((delta_total - delta_idle) * 100) / delta_total;
-            }
-            /* 限幅保护（避免计数器回绕时出错） */
-            if (cpu_percent > 100) cpu_percent = 100;
-        }
-
-        cJSON_AddNumberToObject(core, "usage", cpu_percent);
+        cJSON_AddNumberToObject(core, "usage", sample.usage[i]);
         cJSON_AddItemToArray(cores, core);
-        total_usage_sum += cpu_percent;
+        total_usage_sum += sample.usage[i];
     }
-
-    /* 保存本次采样数据，供下次增量计算使用 */
-    s_prev_total_runtime = total_runtime;
-    for (int i = 0; i < num_cores && i < 2; i++) {
-        s_prev_idle_runtime[i] = idle_runtime[i];
-    }
-    s_cpu_prev_valid = true;
-
-    /* Overall CPU usage (average across cores) */
     cJSON_AddNumberToObject(data, "total_usage", num_cores > 0 ? total_usage_sum / num_cores : 0);
-    cJSON_AddNumberToObject(data, "total_runtime", total_runtime);
-    cJSON_AddNumberToObject(data, "task_count", actual_count);
-
-    free(task_array);
+    cJSON_AddNumberToObject(data, "total_runtime", sample.total);
+    cJSON_AddNumberToObject(data, "task_count", sample.tasks);
 #else
     /* Fallback when runtime stats not available */
     cJSON *cores = cJSON_AddArrayToObject(data, "cores");
