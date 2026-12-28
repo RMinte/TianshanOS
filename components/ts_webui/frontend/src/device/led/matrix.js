@@ -82,7 +82,7 @@ const paramLabels = {
 function getParamLabel(paramKey) {
     const keyMap = { speed: 'ledPage.paramSpeed', intensity: 'ledPage.paramIntensity', wavelength: 'ledPage.paramWavelength', amplitude: 'ledPage.paramAmplitude', direction: 'ledPage.paramDirection', angle: 'ledPage.paramAngle', width: 'ledPage.paramWidth', frequency: 'ledPage.paramFrequency', saturation: 'ledPage.paramSaturation', density: 'ledPage.paramDensity', decay: 'ledPage.paramDecay', scale: 'ledPage.paramScale', levels: 'ledPage.paramLevels', amount: 'ledPage.paramAmount' };
     const key = keyMap[paramKey];
-    return (typeof t === 'function' && key) ? t(key) : (paramLabels[paramKey]?.label || paramKey);
+    return key ? t(key) : (paramLabels[paramKey]?.label || paramKey);
 }
 
 export {

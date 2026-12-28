@@ -57,7 +57,7 @@ function terminalClear() {
 function terminalDisconnect() {
     if (webTerminal) {
         webTerminal.disconnect();
-        showToast(typeof t === 'function' ? t('toast.terminalDisconnected') : '终端已断开', 'info');
+        showToast(t('toast.terminalDisconnected'), 'info');
     }
 }
 

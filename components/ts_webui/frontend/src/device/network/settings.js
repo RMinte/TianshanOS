@@ -431,7 +431,7 @@ async function setWifiMode(mode) {
 async function setHostname() {
     const name = document.getElementById('hostname-input').value.trim();
     if (!name) {
-        showToast((typeof t === 'function' ? t('toast.enterHostname') : '请输入主机名'), 'error');
+        showToast(t('toast.enterHostname'), 'error');
         return;
     }
     const input=document.getElementById('hostname-input');
@@ -523,7 +523,7 @@ async function submitWifiConnect(ssid,password){
 async function disconnectWifi() {
     try {
         requireApiSuccess(await api.wifiDisconnect(), 'wifiDisconnect');
-        showToast((typeof t === 'function' ? t('toast.wifiDisconnected') : '已断开 WiFi 连接'), 'success');
+        showToast(t('toast.wifiDisconnected'), 'success');
         await refreshNetworkPage();
     } catch (e) {
         reportFailure({ op: 'wifi.disconnect', error: e, write: true });
@@ -545,18 +545,18 @@ async function applyApConfig(ssid,password,channel,hidden) {
     const token=dialogRead;
     const current=capturePageValidity();
     if (!ssid) {
-        showToast((typeof t === 'function' ? t('toast.ssidRequired') : '请输入 SSID'), 'error');
+        showToast(t('toast.ssidRequired'), 'error');
         return;
     }
 
     if (password && password.length < 8) {
-        showToast((typeof t === 'function' ? t('toast.passwordShort') : '密码至少 8 位'), 'error');
+        showToast(t('toast.passwordShort'), 'error');
         return;
     }
 
     try {
         requireApiSuccess(await api.wifiApConfig(ssid, password, channel, hidden), 'wifiApConfig');
-        showToast((typeof t === 'function' ? t('toast.hotspotApplied') : '热点配置已应用'), 'success');
+        showToast(t('toast.hotspotApplied'), 'success');
         if(!current()||token!==dialogRead)return;
         hideNetworkDialog();
         await refreshNetworkPage();
@@ -579,10 +579,10 @@ async function toggleNat() {
         const status = await api.natStatus();
         if (status.data?.enabled) {
             requireApiSuccess(await api.natDisable(), 'natDisable');
-            showToast(typeof t === 'function' ? t('toast.natDisabled') : 'NAT 已禁用', 'success');
+            showToast(t('toast.natDisabled'), 'success');
         } else {
             requireApiSuccess(await api.natEnable(), 'natEnable');
-            showToast(typeof t === 'function' ? t('toast.natEnabled') : 'NAT 已启用', 'success');
+            showToast(t('toast.natEnabled'), 'success');
         }
         await refreshNetworkPage();
     } catch (e) {
@@ -593,7 +593,7 @@ async function toggleNat() {
 async function saveNatConfig() {
     try {
         requireApiSuccess(await api.natSave(), 'natSave');
-        showToast(typeof t === 'function' ? t('toast.natConfigSaved') : 'NAT 配置已保存', 'success');
+        showToast(t('toast.natConfigSaved'), 'success');
     } catch (e) {
         reportFailure({ op: 'network.savenat', error: e, write: true });
     }

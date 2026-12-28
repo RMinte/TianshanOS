@@ -34,7 +34,7 @@ async function submitRootPasswordSet() {
     }
 
     if (newPwd.length < 4 || newPwd.length > 64) {
-        errorEl.textContent = typeof t === 'function' ? t('securityPage.rootPasswordLength') : 'root 密码长度必须为 4-64 个字符';
+        errorEl.textContent = t('securityPage.rootPasswordLength');
         errorEl.classList.remove('hidden');
         return;
     }
@@ -45,7 +45,7 @@ async function submitRootPasswordSet() {
             clearPassword(newPwdEl);
             clearPassword(confirmPwdEl);
             api.passwordChanged = true;
-            showToast(typeof t === 'function' ? t('securityPage.rootPasswordSetSuccess') : 'root 密码已更新', 'success');
+            showToast(t('securityPage.rootPasswordSetSuccess'), 'success');
         } else {
             errorEl.textContent = failureText({ op: 'account.setroot', result, endpoint: 'auth.root.set_password', write: true });
             errorEl.classList.remove('hidden');
@@ -75,7 +75,7 @@ async function submitAdminPasswordSet() {
     }
 
     if (newPwd.length < 4 || newPwd.length > 64) {
-        errorEl.textContent = typeof t === 'function' ? t('securityPage.adminPasswordLength') : 'admin 密码长度必须为 4-64 个字符';
+        errorEl.textContent = t('securityPage.adminPasswordLength');
         errorEl.classList.remove('hidden');
         return;
     }
@@ -85,7 +85,7 @@ async function submitAdminPasswordSet() {
         if (result.success || result.code === 0 || result.code === 'OK') {
             clearPassword(newPwdEl);
             clearPassword(confirmPwdEl);
-            showToast(typeof t === 'function' ? t('securityPage.adminPasswordSetSuccess') : 'admin 密码已更新', 'success');
+            showToast(t('securityPage.adminPasswordSetSuccess'), 'success');
         } else {
             errorEl.textContent = failureText({ op: 'account.setadmin', result, endpoint: 'auth.admin.set_password', write: true });
             errorEl.classList.remove('hidden');
@@ -97,16 +97,14 @@ async function submitAdminPasswordSet() {
 }
 
 async function resetAdminPasswordToDefault() {
-    const msg = typeof t === 'function'
-        ? t('securityPage.confirmResetAdminPassword')
-        : '确定要重置 admin 密码吗？\n\n此操作会将 admin 密码恢复为默认密码 rm01，并清除登录锁定状态。';
+    const msg = t('securityPage.confirmResetAdminPassword');
 
     if (!await confirmAction(msg, { primary: t('common.reset'), tone: 'danger' })) return;
 
     try {
         const result = await api.resetAdminPassword();
         if (result.success || result.code === 0 || result.code === 'OK') {
-            showToast(typeof t === 'function' ? t('securityPage.adminPasswordResetSuccess') : 'admin 密码已重置为默认密码 rm01', 'success');
+            showToast(t('securityPage.adminPasswordResetSuccess'), 'success');
         } else {
             reportFailure({ op: 'account.resetadmin', result, endpoint: 'auth.admin.reset_password', write: true });
         }
@@ -125,7 +123,6 @@ function clearPassword(input){
 const securityHosts = ['jetson', 'n305'];
 const hostLabel = host => computerDisplayName(host === 'jetson' ? 'agx' : 'lpmu');
 const secText = (id, params) => t('protection.' + id, params);
-const secDot = (text, cls = '') => `<span class="dl-dot-label ${cls}">${text}</span>`;
 let securityView;
 function syncHostSummary() {
     if (securityView && activeSecurity(securityView)) drawSsh(securityView);
@@ -622,16 +619,7 @@ async function loadSecurityPage() {
             preventDefault: event => { event.preventDefault() },
             handleLicenseFileDrop: event => { handleLicenseFileDrop(event) }
         },
-        data: {
-            root: api.isRoot(),
-            secText4: secText('details'),
-            secText9: secText('keyTitle'),
-            secText10: secText('keyInfo'),
-            secText13: secText('connection'),
-            secText14: secText('signIn'),
-            secText18: secText('connection'),
-            secText19: secText('fingerprint'),
-        }
+        data: {root: api.isRoot()}
     });
     const v=securityView={trust:document.getElementById('sec-ssh-trust'),page:content.querySelector('.page-security'),token:api.token,hosts:{},source:'self',lockKnown:false,uncertain:new Set()};
     window._knownHostsList=[];window._sshHostsData=null;sshHostsLoadError=null;
@@ -653,7 +641,6 @@ async function loadSecurityPage() {
 
 /* ===== 设备身份与功能授权 ===== */
 let deviceLicense = null;
-const dlText = (zh, en) => i18n.getLanguage().startsWith('zh') ? zh : en;
 
 class LicenseNotice extends Error {}
 async function licenseRequest(action, file) {
@@ -1005,12 +992,12 @@ export {
     LicenseNotice, _dlInputDebounce, _dlInputSeq, activeSecurity, agentReady, applyLock,
     buildDeviceInfoClipboardText, canDeliver, canManageConnections, changeTransport, clearPassword,
     closeConnections, confirmDeviceLicense, copyDeviceBindingOnly, copyDeviceIdentityBlock,
-    deviceLicense, dlText, drawHttps, drawSsh, drawVault, grantedHosts, handleLicenseFileDrop,
+    deviceLicense, drawHttps, drawSsh, drawVault, grantedHosts, handleLicenseFileDrop,
     handleLicenseFileSelect, hideLicenseImportModal, hostLabel, hostRows, httpsGuide,
     licenseFeatureLabel, licenseFileContents, licenseRequest, loadDeviceLicense, loadSecurityPage,
     loadSshHostsData, lockErrors, maintenanceLocked, onLicenseInputChanged, previewDeviceLicense,
     probeVault, readHttps, readLicenseFileToModal, readLock, recoveryDialog, refreshSecurityPage,
-    refreshSshHostsList, resetAdminPasswordToDefault, secDot, secRequest, secText, securityFailure,
+    refreshSshHostsList, resetAdminPasswordToDefault, secRequest, secText, securityFailure,
     securityHosts, securityKeysLoadVersion, securityOp, securityReadProblem, securityView,
     setDeviceLicenseState, setLock, setMaintenanceLockedState, showLicenseError, showLicenseImportModal,
     signedRecovery, sshHostsLoadError, sshHostsLoadVersion, startSecurity, submitAdminPasswordSet,

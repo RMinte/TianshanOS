@@ -53,7 +53,7 @@ async function quickFillColor(device, color) {
         requireApiSuccess(await api.ledFill(device, color), 'ledFill');
         ledStates[device] = true;
         updateLedCardState(device, true, null);
-        showToast(typeof t === 'function' ? t('toast.ledFilled', { device: getDeviceDescription(device), color }) : `${device} → ${color}`, 'success');
+        showToast(t('toast.ledFilled', { device: getDeviceDescription(device), color }), 'success');
     } catch (e) {
         reportFailure({ op: 'led.fill', error: e, write: true });
     }
@@ -191,7 +191,7 @@ async function applyEffectFromModal(device) {
     clearTimeout(effectPreviewDebounce);
     const effect = selectedEffects[device];
     if (!effect) {
-        showToast((typeof t === 'function' ? t('toast.selectAnimation') : '请先选择一个动画'), 'warning');
+        showToast(t('toast.selectAnimation'), 'warning');
         return;
     }
 
@@ -208,7 +208,7 @@ async function applyEffectFromModal(device) {
         ledStates[device] = true;
         updateLedCardState(device, true, effect);
 
-        showToast(typeof t === 'function' ? t('toast.ledEffectStarted', { device: getDeviceDescription(device), effect }) : `${device}: ${effect} 已启动`, 'success');
+        showToast(t('toast.ledEffectStarted', { device: getDeviceDescription(device), effect }), 'success');
     } catch (e) {
         reportFailure({ op: 'led.starteffect', error: e, write: true });
     }
@@ -221,7 +221,7 @@ async function stopEffectFromModal(device) {
         requireApiSuccess(await api.ledEffectStop(device), 'ledEffectStop');
         delete selectedEffects[device];
         updateLedCardState(device, ledStates[device], null);
-        showToast(typeof t === 'function' ? t('toast.ledEffectStopped', { device: getDeviceDescription(device) }) : `${device} 动画已停止`, 'success');
+        showToast(t('toast.ledEffectStopped', { device: getDeviceDescription(device) }), 'success');
     } catch (e) {
         reportFailure({ op: 'led.stopeffect', error: e, write: true });
     }
@@ -233,13 +233,13 @@ async function displayImageFromModal() {
     const center = document.getElementById('modal-image-center')?.checked;
 
     if (!path) {
-        showToast((typeof t === 'function' ? t('toast.enterImagePath') : '请输入图像路径'), 'warning');
+        showToast(t('toast.enterImagePath'), 'warning');
         return;
     }
 
     try {
         requireApiSuccess(await api.call('led.image', { device: 'matrix', path, center }, 'POST'), 'call');
-        showToast((typeof t === 'function' ? t('toast.imageDisplayed') : '图像已显示'), 'success');
+        showToast(t('toast.imageDisplayed'), 'success');
     } catch (e) {
         reportFailure({ op: 'led.image', error: e, write: true });
     }
@@ -253,13 +253,13 @@ async function generateQrCodeFromModal() {
     const bgImage = document.getElementById('modal-qr-bg-image')?.value || '';
 
     if (!text) {
-        showToast((typeof t === 'function' ? t('toast.enterTextToEncode') : '请输入要编码的文本'), 'warning');
+        showToast(t('toast.enterTextToEncode'), 'warning');
         return;
     }
 
     try {
         requireApiSuccess(await api.call('led.qrcode', { device: 'matrix', text, ecc, color: fg, bg_image: bgImage || undefined }, 'POST'), 'call');
-        showToast((typeof t === 'function' ? t('toast.qrGenerated') : 'QR 码已生成'), 'success');
+        showToast(t('toast.qrGenerated'), 'success');
     } catch (e) {
         reportFailure({ op: 'led.qr', error: e, write: true });
     }
@@ -294,7 +294,7 @@ async function displayTextFromModal() {
     const loop = document.getElementById('modal-text-loop')?.checked;
 
     if (!text) {
-        showToast((typeof t === 'function' ? t('toast.enterTextToDisplay') : '请输入要显示的文本'), 'warning');
+        showToast(t('toast.enterTextToDisplay'), 'warning');
         return;
     }
 
@@ -317,7 +317,7 @@ async function displayTextFromModal() {
             params.y = y;
         }
         requireApiSuccess(await api.call('led.text', params, 'POST'), 'call');
-        showToast((typeof t === 'function' ? t('toast.textDisplayed') : '文本已显示'), 'success');
+        showToast(t('toast.textDisplayed'), 'success');
     } catch (e) {
         reportFailure({ op: 'led.text', error: e, write: true });
     }
@@ -327,7 +327,7 @@ async function displayTextFromModal() {
 async function stopTextFromModal() {
     try {
         requireApiSuccess(await api.call('led.text.stop', { device: 'matrix' }, 'POST'), 'call');
-        showToast((typeof t === 'function' ? t('toast.textScrollStopped') : '文本滚动已停止'), 'success');
+        showToast(t('toast.textScrollStopped'), 'success');
     } catch (e) {
         reportFailure({ op: 'led.stoptext', error: e, write: true });
     }
@@ -343,7 +343,7 @@ function selectFilterInModal(filter){
 
 async function applyFilterFromModal() {
     if (!selectedModalFilter) {
-        showToast(typeof t === 'function' ? t('toast.selectFilter') : '请先选择一个滤镜', 'warning');
+        showToast(t('toast.selectFilter'), 'warning');
         return;
     }
 
@@ -370,7 +370,7 @@ async function applyFilterFromModal() {
 
     try {
         requireApiSuccess(await api.call('led.filter.start', params, 'POST'), 'call');
-        showToast(typeof t === 'function' ? t('toast.filterApplied', { filter: filterDisplayName(selectedModalFilter) }) : `滤镜 ${selectedModalFilter} 已应用`, 'success');
+        showToast(t('toast.filterApplied', { filter: filterDisplayName(selectedModalFilter) }), 'success');
     } catch (e) {
         reportFailure({ op: 'led.filterapply', error: e, write: true });
     }
@@ -380,7 +380,7 @@ async function applyFilterFromModal() {
 async function stopFilterFromModal() {
     try {
         requireApiSuccess(await api.call('led.filter.stop', { device: 'matrix' }, 'POST'), 'call');
-        showToast((typeof t === 'function' ? t('toast.filterStopped') : '滤镜已停止'), 'success');
+        showToast(t('toast.filterStopped'), 'success');
     } catch (e) {
         reportFailure({ op: 'led.filterstop', error: e, write: true });
     }
@@ -594,7 +594,7 @@ const colorSupportedEffects = ['breathing', 'solid', 'rain'];
 async function setBrightness(device, value) {
     try {
         requireApiSuccess(await api.ledBrightness(device, parseInt(value)), 'ledBrightness');
-        showToast(typeof t === 'function' ? t('toast.ledBrightnessSet', { device: getDeviceDescription(device), value }) : `${device} 亮度: ${value}`, 'success');
+        showToast(t('toast.ledBrightnessSet', { device: getDeviceDescription(device), value }), 'success');
     } catch (e) {
         reportFailure({ op: 'led.brightness', params: { device: getDeviceDescription(device) }, error: e, write: true });
     }
@@ -612,13 +612,13 @@ async function toggleLed(device) {
             requireApiSuccess(await api.call('led.clear', {device, off: true}, 'POST'), 'ledClear');
             ledStates[device] = false;
             updateLedCardState(device, false);
-            showToast(typeof t === 'function' ? t('toast.ledTurnedOff', { device: getDeviceDescription(device) }) : `${device} 已关闭`, 'success');
+            showToast(t('toast.ledTurnedOff', { device: getDeviceDescription(device) }), 'success');
         } else {
             // 当前是关闭状态，开启它（白光）
             requireApiSuccess(await api.ledFill(device, '#ffffff'), 'ledFill');
             ledStates[device] = true;
             updateLedCardState(device, true, null);
-            showToast(typeof t === 'function' ? t('toast.ledTurnedOn', { device: getDeviceDescription(device) }) : `${device} 已开启`, 'success');
+            showToast(t('toast.ledTurnedOn', { device: getDeviceDescription(device) }), 'success');
         }
     } catch (e) {
         reportFailure({ op: 'led.toggle', error: e, write: true });
@@ -635,7 +635,7 @@ async function stopEffect(device) {
         }
         // 清除选中状态
         delete selectedEffects[device];
-        showToast(typeof t === 'function' ? t('toast.ledEffectStopped', { device: getDeviceDescription(device) }) : `${device} 动画已停止`, 'success');
+        showToast(t('toast.ledEffectStopped', { device: getDeviceDescription(device) }), 'success');
     } catch (e) {
         reportFailure({ op: 'led.stopeffect', error: e, write: true });
     }
@@ -646,9 +646,9 @@ async function saveLedConfig(device) {
         const response = requireApiSuccess(await api.call('led.save', {device}, 'POST'), 'led.save');
         const result = response.data || {};
         if (result.animation) {
-            showToast(typeof t === 'function' ? t('toast.ledConfigSavedWithAnim', { device: getDeviceDescription(device), animation: effectDisplayName(result.animation) }) : `${device} 配置已保存: ${result.animation}`, 'success');
+            showToast(t('toast.ledConfigSavedWithAnim', { device: getDeviceDescription(device), animation: effectDisplayName(result.animation) }), 'success');
         } else {
-            showToast(typeof t === 'function' ? t('toast.ledConfigSaved', { device: getDeviceDescription(device) }) : `${device} 配置已保存`, 'success');
+            showToast(t('toast.ledConfigSaved', { device: getDeviceDescription(device) }), 'success');
         }
     } catch (e) {
         reportFailure({ op: 'led.saveconfig', error: e, write: true });

@@ -470,12 +470,12 @@ async function triggerQuickAction(ruleId) {
     const card = document.getElementById(`quick-action-${ruleId}`);
     if (!card) {
         console.error('triggerQuickAction: card not found for ruleId=', ruleId);
-        showToast((typeof t === 'function' ? t('toast.cardNotFound') : '无法找到操作卡片'), 'error');
+        showToast(t('toast.cardNotFound'), 'error');
         return;
     }
 
     if (card.classList.contains('triggering')) {
-        showToast(typeof t === 'function' ? t('toast.processing') : 'Operation in progress...', 'warning');
+        showToast(t('toast.processing'), 'warning');
         return;
     }
 

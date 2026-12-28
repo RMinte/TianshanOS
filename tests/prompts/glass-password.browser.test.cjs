@@ -19,7 +19,8 @@ async function target(button,side){
 }
 async function eyeInk(page,button){
  const {width:w,height:h,rgb}=await capture(page,button)
- const blue=([r,g,b])=>b>r+28&&b>g+12
+ // Use the same accent threshold as glass-panels. Dark glass also reflects blue.
+ const blue=([r,g,b])=>b>136&&b-r>65&&b-g>17
  const edge=(x,y)=>[0,1,2,3].some(d=>blue(rgb(x===0?d:x===w?w-1-d:x,y===0?d:y===h?h-1-d:y)))
  assert(edge(0,h/2)&&edge(w,h/2)&&edge(w/2,0)&&edge(w/2,h),'four sides of the eye focus ring')
  assert(!blue(rgb(2,2))&&!blue(rgb(w-3,h-3)),'round corners on the composited focus ring')

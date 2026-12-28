@@ -28,8 +28,8 @@ function NetworkLink({id,name,onClick}:{id:string,name:string,onClick:(event:Syn
  </button>
 }
 export function SystemPage({actions,data}: {
-  actions: Record<'runs'|'widgets'|'showMemoryDetailModal'|'toggleUsbMux'|'showShutdownSettingsModal'|'confirmReboot'|'showTimezoneModal'|'navigate'|'navigate7'|'navigate8'|'toggleAgxPower'|'toggleLpmuPower'|'refreshFans'|'showFanSettingsModal'|'refreshSystemLeds'|'openLedModal'|'allLedsOff', (event: SyntheticEvent)=>void>
-  data: { usbMuxDisplayName9: string, root: boolean }
+  actions: Record<'runs'|'widgets'|'showMemoryDetailModal'|'toggleUsbMux'|'showShutdownSettingsModal'|'confirmReboot'|'showTimezoneModal'|'openOta'|'openNetwork'|'toggleAgxPower'|'toggleLpmuPower'|'refreshFans'|'showFanSettingsModal'|'refreshSystemLeds'|'openLedModal'|'allLedsOff', (event: SyntheticEvent)=>void>
+  data: { usbMuxDisplayName: string, root: boolean }
 }) {
   useEffect(()=>{
     // A switch can change the ink before the glass has replaced its picture
@@ -83,7 +83,7 @@ export function SystemPage({actions,data}: {
                     <div className="card-h paired-actions">
                         <span className="t-section">{t('system.title')}</span>
                         <div className="acts">
-                            <Control type="button" className="btn sm hidden" id="usb-mux-esp-blocked" disabled>{data.usbMuxDisplayName9}</Control>
+                            <Control type="button" className="btn sm hidden" id="usb-mux-esp-blocked" disabled>{data.usbMuxDisplayName}</Control>
                             <Control id="usb-mux-btn" className="btn sm" onClick={actions.toggleUsbMux} title="USB"><svg className="i"><use href="#ri-usb-line"/></svg><span id="usb-mux-target">-</span></Control>
                             <div className="power-actions">
                               <Control reveal={t('system.shutdownSettings')} type="button" className="btn sm icon reveal" onClick={actions.showShutdownSettingsModal} aria-label={t('system.shutdownSettings')}><svg className="i" aria-hidden="true"><use href="#ri-shut-down-line"/></svg></Control>
@@ -114,12 +114,12 @@ export function SystemPage({actions,data}: {
                         <span className="t-section">{t('system.networkTime')}</span>
                         <div className="acts">
                             <Control reveal={t('system.clockSync')} type="button" className="btn sm icon reveal" onClick={actions.showTimezoneModal} aria-label={t('system.timeSettingsTitle')}><svg className="i" aria-hidden="true"><use href="#ri-time-line"/></svg></Control>
-                            <span className="lg-badge-anchor"><Control reveal={t('nav.ota')} id="sys-ota-btn" type="button" className="btn sm icon reveal" onClick={actions.navigate} aria-label={t('nav.ota')}><svg className="i" aria-hidden="true"><use href="#ri-upload-line"/></svg></Control><UpdateBadge/></span>
+                            <span className="lg-badge-anchor"><Control reveal={t('nav.ota')} id="sys-ota-btn" type="button" className="btn sm icon reveal" onClick={actions.openOta} aria-label={t('nav.ota')}><svg className="i" aria-hidden="true"><use href="#ri-upload-line"/></svg></Control><UpdateBadge/></span>
                         </div>
                     </div>
                     <div className="cols sys-net-cols">
                         <div>
-                            <div className="kv"><span>{t('system.networkLinks')}</span><span className="inl sys-net-links"><NetworkLink id="eth-status" name={t('system.ethernet')} onClick={actions.navigate7}/><NetworkLink id="wifi-status" name={t('system.wifi')} onClick={actions.navigate8}/></span></div>
+                            <div className="kv"><span>{t('system.networkLinks')}</span><span className="inl sys-net-links"><NetworkLink id="eth-status" name={t('system.ethernet')} onClick={actions.openNetwork}/><NetworkLink id="wifi-status" name={t('system.wifi')} onClick={actions.openNetwork}/></span></div>
                             <div className="kv"><span>{t('system.ipAddress')}</span><span id={'ip-addr'}>-</span></div>
                         </div>
                         <hr className="sep v"/>

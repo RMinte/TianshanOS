@@ -1,7 +1,7 @@
 import {
     WIDGET_PRESETS, WIDGET_TYPES, dataWidgets, dataWidgetsLoadError, dataWidgetsLoaded,
     dataWidgetsRefreshInterval, generateWidgetId, refreshDataWidgets, renderDataWidgets,
-    saveDataWidgets, saveDataWidgetsRefreshInterval, setDataWidgetsRefreshIntervalState,
+    saveDataWidgets, setDataWidgetsRefreshIntervalState,
     startDataWidgetsAutoRefresh, startLogReading, stopLogReading
 } from "./dashboard.js"
 import { capturePageValidity } from "../config/store.js"
@@ -38,11 +38,11 @@ async function updateRefreshInterval() {
     const select = document.getElementById('dw-refresh-interval');
     if (select) {
         setDataWidgetsRefreshIntervalState(parseInt(select.value) || 0);
-        const saved = saveDataWidgetsRefreshInterval();
+        const saved = saveDataWidgets();
         startDataWidgetsAutoRefresh();
-        const _sec = typeof t === 'function' ? t('dataWidget.second') : '秒';
-        const intervalText = dataWidgetsRefreshInterval > 0 ? (dataWidgetsRefreshInterval / 1000) + ' ' + _sec : (typeof t === 'function' ? t('dataWidget.disabled') : '禁用');
-        if (await saved) showToast(typeof t === 'function' ? t('toast.refreshIntervalSet', { interval: intervalText }) : `刷新间隔已设置为 ${intervalText}`, 'success');
+        const _sec = t('dataWidget.second');
+        const intervalText = dataWidgetsRefreshInterval > 0 ? (dataWidgetsRefreshInterval / 1000) + ' ' + _sec : t('dataWidget.disabled');
+        if (await saved) showToast(t('toast.refreshIntervalSet', { interval: intervalText }), 'success');
     }
 }
 
@@ -101,8 +101,8 @@ function addWidgetFromPreset(presetId) {
     renderWidgetManagerList();
     showWidgetEditPanel(widget.id);
     const _presetLabelKeys = { cpu: 'presetCpu', mem: 'presetMem', disk: 'presetDisk', temp: 'presetTemp', gpu: 'presetGpu', power: 'presetPower', voltage: 'presetVoltage', current: 'presetCurrent', network: 'presetNetwork', status: 'presetStatus', uptime: 'presetUptime', log: 'presetLog' };
-    const addedName = typeof t === 'function' ? t('dataWidget.' + (_presetLabelKeys[preset.id] || preset.id)) : preset.label;
-    saved.then(ok => { if (ok) showToast(typeof t === 'function' ? t('toast.widgetAdded', { name: addedName }) : `已添加 ${preset.label}`, 'success'); });
+    const addedName = t('dataWidget.' + (_presetLabelKeys[preset.id] || preset.id));
+    saved.then(ok => { if (ok) showToast(t('toast.widgetAdded', { name: addedName }), 'success'); });
 }
 
 /**
@@ -117,7 +117,7 @@ function createNewWidget(type) {
     const widget = {
         id: generateWidgetId(),
         type,
-        label: typeof t === 'function' ? t('dataWidget.newWidget') : '新组件',
+        label: t('dataWidget.newWidget'),
         icon: typeConfig.icon,
         color: defaults.color || '#4dabf7',
         unit: defaults.unit || '',
@@ -138,7 +138,7 @@ function createNewWidget(type) {
         widget.maxLines = defaults.maxLines || 15;
         widget.refreshInterval = 2000;
         widget.layout = 'full';  // 日志组件默认独占一行
-        widget.label = typeof t === 'function' ? t('dataWidget.presetLog') : '日志流';
+        widget.label = t('dataWidget.presetLog');
     }
 
     dataWidgets.push(widget);
@@ -217,7 +217,7 @@ async function saveWidgetEdit(widgetId) {
     renderWidgetManagerList();
     refreshDataWidgets();
     if (!await saved) return;
-    showToast(typeof t === 'function' ? t('toast.widgetSaved') : '组件已保存', 'success');
+    showToast(t('toast.widgetSaved'), 'success');
 
     // An earlier save must not close a later or newly edited panel.
     if (modal && document.getElementById('widget-edit-modal') === modal &&
@@ -239,7 +239,7 @@ async function deleteDataWidget(widgetId) {
     const widget = dataWidgets[idx];
     const current = capturePageValidity();
 
-    if (!await confirmAction(typeof t === 'function' ? t('ui.confirmDeleteWidget', { label: widget.label }) : `确定要删除"${widget.label}"组件吗？`, { home:'alert',primary: t('dataWidget.delete'), tone: 'danger' })) return;
+    if (!await confirmAction(t('ui.confirmDeleteWidget', { label: widget.label }), { home:'alert',primary: t('dataWidget.delete'), tone: 'danger' })) return;
     const modal = document.getElementById('widget-edit-modal');
     if (!current() || dataWidgets[idx] !== widget) return;
     const reading = widget._isReading;
@@ -260,7 +260,7 @@ async function deleteDataWidget(widgetId) {
     if (!current()) return;
     if (modal && document.getElementById('widget-edit-modal') === modal) closeModal('widget-edit-modal');
 
-    showToast(typeof t === 'function' ? t('toast.widgetDeleted', { name: widget.label }) : `已删除 ${widget.label}`, 'info');
+    showToast(t('toast.widgetDeleted', { name: widget.label }), 'info');
 }
 
 export {

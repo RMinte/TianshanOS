@@ -107,12 +107,6 @@ function fanModeBusy(id) {
     return phase === 'writing' || phase === 'confirming';
 }
 
-function setFanModeButtonsBusy(card, busy) {
-    const id=Number(card.dataset.fanId);
-    const model=Tianshan.fanState(id);
-    if(model)Tianshan.patchFan(id,{modeBusy:busy,disabled:busy||!model.known||model.offline});
-}
-
 function fanCardTemperature(data) {
     return data.temp_valid === true && Number.isFinite(data.temperature)
         ? `${data.temperature.toFixed(1)}${CELSIUS_SUFFIX}` : FAN_TEMPERATURE_UNKNOWN;
@@ -226,7 +220,6 @@ function syncFanPlotSvgSizes(container = null, force = false) {
     });
 }
 
-function getFanChartColors(){return Tianshan.fanChartColors();}
 if (typeof window !== 'undefined') {
     window.redrawFanPlots = () => syncFanPlotSvgSizes(null, true);
     window.addEventListener('themeChanged', () => {
@@ -646,8 +639,6 @@ function commitFanNumber(id, input) {
 function updateServiceList(data) {
     if (Array.isArray(data?.services)) Tianshan.resources.services({rows:data.services});
 }
-function showServicesModal(){ Tianshan.resources.services({open:true}); }
-function hideServicesModal(){ Tianshan.resources.services({open:false}); }
 
 /**
  * 应用测试温度
@@ -658,7 +649,7 @@ async function applyTestTemp() {
     const temp = parseFloat(input?.value);
 
     if (isNaN(temp) || temp < 0 || temp > 100) {
-        showToast((typeof t === 'function' ? t('fan.enterValidTemp') : '请输入有效温度 (0-100 °C)'), 'warning');
+        showToast(t('fan.enterValidTemp'), 'warning');
         return;
     }
 
@@ -667,7 +658,7 @@ async function applyTestTemp() {
             const result = await api.call('temp.manual', { temperature: temp }, 'POST');
 
             if (result.code === 0) {
-                showToast((typeof t === 'function' ? t('fan.testTempSet', { temp }) : `测试温度已设置为 ${temp} °C`), 'success');
+                showToast(t('fan.testTempSet', { temp }), 'success');
                 syncFanTestChip(temp);
                 await refreshFans();
             } else {
@@ -690,7 +681,7 @@ async function clearTestTemp() {
             const result = await api.call('temp.select', { source: 'variable' }, 'POST');
 
             if (result.code === 0) {
-                showToast((typeof t === 'function' ? t('fan.testTempCleared') : '测试温度已清除，恢复正常模式'), 'success');
+                showToast(t('fan.testTempCleared'), 'success');
                 const input = document.getElementById('fan-test-temp');
                 if (input) input.value = '';
                 syncFanTestChip(null);
@@ -1157,14 +1148,14 @@ export {
     fanModeChanges, fanOutputKnown, fanPlotResizeObserver, fanPlotResizeRaf,
     fanPresentation, fanSpeedDrafts, fanSpeedWrites, fanStatusRead, fanStopConfirmations,
     fanTempSourceState, fanThermalHistory, formatTempSourceDisplay, getCurrentFanRequestedDuty,
-    getFanChartColors, getKnownFanSnapshot, getTtiCardView, hideServicesModal, isPrimaryFanId,
+    getKnownFanSnapshot, getTtiCardView, isPrimaryFanId,
     makeUnknownFanState, markFanOutputsUnknown, measureFanPlotBox, normalizeTempBindings,
     observedFanPlots, parseStrictFiniteNumber, rebuildFanLatestTempData, recordFanThermalSample,
     refreshFans, reloadFanCurveSummary, reportFanModeFailure, resolveFanThermalReading,
     resolveFanUiMode, resolveTtiHorizon, restoreFanDuty, runFanWriteGate, scheduleFanHorizonExpiry,
     setAvailableTempVarsState, setFanConfirmedBindingsState, setFanManualSub,
-    setFanMode, setFanModeButtonsBusy, setFanSpeed, setFanTempSourceState, setFanUiMode,
-    showFanAutoHelpModal, showFanModeHelpModal, showServicesModal, stopFanPlotResizeObserver,
+    setFanMode, setFanSpeed, setFanTempSourceState, setFanUiMode,
+    showFanAutoHelpModal, showFanModeHelpModal, stopFanPlotResizeObserver,
     syncFanDutyControls, syncFanPlotSvgSizes, syncFanTestChip, syncTempSourceReadout, updateFanInfo,
     updateFanSliderUI, updateServiceList, utf8ByteLength, validateRawTempBindings, withFanModeChange,
     writeFanDuty, writeFanMode

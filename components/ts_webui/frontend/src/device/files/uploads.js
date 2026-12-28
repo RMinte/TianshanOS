@@ -352,7 +352,7 @@ async function createNewFolder() {
     const input = document.getElementById('new-folder-name');
     const name = input ? input.value.trim() : '';
     if (!name) {
-        showToast((typeof t === 'function' ? t('toast.enterFolderName') : '请输入文件夹名称'), 'warning');
+        showToast(t('toast.enterFolderName'), 'warning');
         return;
     }
 
@@ -379,7 +379,7 @@ async function createNewFolder() {
     try {
         requireApiSuccess(await runSdWrite(() => api.storageMkdir(path)), 'storageMkdir');
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
-        showToast((typeof t === 'function' ? t('toast.folderCreated') : '文件夹创建成功'), 'success');
+        showToast(t('toast.folderCreated'), 'success');
         if (filesMkdirSession && filesMkdirSession.id === session.id) {
             closeNewFolderDialog();
         }
@@ -449,7 +449,7 @@ async function doRename() {
     const input = document.getElementById('rename-input');
     const newName = input ? input.value.trim() : '';
     if (!newName) {
-        showToast((typeof t === 'function' ? t('toast.enterNewName') : '请输入新名称'), 'warning');
+        showToast(t('toast.enterNewName'), 'warning');
         return;
     }
 
@@ -489,7 +489,7 @@ async function doRename() {
     try {
         requireApiSuccess(await runSdWrite(() => api.storageRename(originalPath, newPath)), 'storageRename');
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
-        showToast((typeof t === 'function' ? t('toast.renameSuccess') : '重命名成功'), 'success');
+        showToast(t('toast.renameSuccess'), 'success');
         if (filesRenameSession && filesRenameSession.id === session.id) {
             closeRenameDialog();
         }
@@ -551,7 +551,7 @@ async function deleteFile(path) {
     // Deletion confirms this exact listing, just like batch deletion.
     const view = sdViewState;
     const name = normPath.split('/').pop();
-    if (!await confirmFilesAction(typeof t === 'function' ? t('common.confirmDeleteItem', { name }) : `确定要删除 "${name}" 吗？`, { primary: t('common.delete'), tone: 'danger' })) {
+    if (!await confirmFilesAction(t('common.confirmDeleteItem', { name }), { primary: t('common.delete'), tone: 'danger' })) {
         return;
     }
     if (sessionToken !== filesSessionToken || !pageCurrent()
@@ -563,7 +563,7 @@ async function deleteFile(path) {
     try {
         requireApiSuccess(await runSdWrite(() => api.storageDelete(normPath)), 'storageDelete');
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
-        showToast((typeof t === 'function' ? t('toast.deleteSuccess') : '删除成功'), 'success');
+        showToast(t('toast.deleteSuccess'), 'success');
         if (currentFilePath === view.path) {
             refreshFilesPage();
         }

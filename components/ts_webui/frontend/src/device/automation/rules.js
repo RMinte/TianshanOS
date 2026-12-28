@@ -214,15 +214,6 @@ async function refreshAutomationStatus() {
 }
 
 /**
- * 格式化运行时长（秒）
- */
-function formatUptimeSec(seconds) {
-    if (seconds < 60) return t('automationPage.uptimeSecsBrief', { n: seconds });
-    if (seconds < 3600) return t('automationPage.uptimeMinSecBrief', { m: Math.floor(seconds / 60), s: seconds % 60 });
-    return t('automationPage.uptimeHrMinBrief', { h: Math.floor(seconds / 3600), m: Math.floor((seconds % 3600) / 60) });
-}
-
-/**
  * 自动化引擎控制
  */
 async function automationControl(action) {
@@ -376,7 +367,7 @@ function formatVariableUpdateTime(variable) {
 
 export {
     actionNames, automationControl, closeExternalSources, copyTechnicalId, duplicateRule, formatAgeMs,
-    formatTimeAgo, formatUptimeSec, formatVariableUpdateTime, loadAutomationPage, newAutomationId,
+    formatTimeAgo, formatVariableUpdateTime, loadAutomationPage, newAutomationId,
     refreshAutomationStatus, refreshRules, refreshSources, renderAutomationStatus, renderRuleTile,
     ruleNames, setAutomationEnabled, shortcutText, showExternalSources, sourceNames,
     switchAutomationView, toggleRule, triggerRule, updateAutomationLock, validBytes

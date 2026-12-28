@@ -463,13 +463,13 @@ async function otaFromUrl() {
     const pageCurrent = capturePageValidity();
     const url = document.getElementById('ota-url-input').value.trim();
     if (!url) {
-        showToast(typeof t === 'function' ? t('toast.enterFirmwareUrl') : '请输入固件 URL', 'error');
+        showToast(t('toast.enterFirmwareUrl'), 'error');
         return;
     }
 
     // 允许 http 和 https
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
-        showToast(typeof t === 'function' ? t('toast.urlMustHttp') : 'URL 必须以 http:// 或 https:// 开头', 'error');
+        showToast(t('toast.urlMustHttp'), 'error');
         return;
     }
 
@@ -495,12 +495,12 @@ async function otaFromUrl() {
     Tianshan.otaProgress({visible:true,title:t('otaPage.step1Connecting'),width:'0%',percent:'0%',
         size:t('otaPage.preparing'),message:url,canAbort:true});
     try {
-        showToast(typeof t === 'function' ? t('toast.twoStepUpgrade') : '开始两步升级：固件 + WebUI', 'info');
+        showToast(t('toast.twoStepUpgrade'), 'info');
         const result = await api.call('ota.upgrade_url', params, 'POST');
         if (otaUpgrade !== upgrade || upgrade.phase !== 'app') return;
 
         if (result.code === 0) {
-            showToast(typeof t === 'function' ? t('toast.firmwareUpgradeStarted') : '固件升级已启动', 'success');
+            showToast(t('toast.firmwareUpgradeStarted'), 'success');
             // The device task survives navigation; the next OTA page resumes polling.
             if (!pageCurrent()) return;
             Tianshan.otaProgress({title:t('otaPage.downloading')});
@@ -522,7 +522,7 @@ async function otaFromFile() {
     const pageCurrent = capturePageValidity();
     const inputPath = document.getElementById('ota-file-input').value.trim();
     if (!inputPath) {
-        showToast(typeof t === 'function' ? t('toast.enterFilePath') : '请输入文件路径', 'error');
+        showToast(t('toast.enterFilePath'), 'error');
         return;
     }
 
@@ -557,12 +557,12 @@ async function otaFromFile() {
     Tianshan.otaProgress({visible:true,title:(includeWww?'[1/2] ':'')+t('otaPage.readingFile'),width:'0%',percent:'0%',
         size:t('otaPage.preparing'),message:paths.firmware,canAbort:true});
     try {
-        showToast(typeof t === 'function' ? t('toast.startingFileUpgrade') : '开始从文件升级固件...', 'info');
+        showToast(t('toast.startingFileUpgrade'), 'info');
         const result = await api.call('ota.upgrade_file', params, 'POST');
         if (otaUpgrade !== upgrade || upgrade.phase !== 'app') return;
 
         if (result.code === 0) {
-            showToast(typeof t === 'function' ? t('toast.firmwareUpgradeStarted') : '固件升级已启动', 'success');
+            showToast(t('toast.firmwareUpgradeStarted'), 'success');
             if (!pageCurrent()) return;
             Tianshan.otaProgress({title:t('otaPage.writing')});
             // 开始刷新进度
@@ -579,7 +579,7 @@ async function otaFromFile() {
 }
 
 async function validateOta() {
-    if (!await confirmAction(typeof t === 'function' ? t('ui.confirmMarkFirmwareValid') : '确认将当前固件标记为有效？\n这将取消自动回滚保护。', { primary: t('ota.markValid'), tone: 'neutral' })) {
+    if (!await confirmAction(t('ui.confirmMarkFirmwareValid'), { primary: t('ota.markValid'), tone: 'neutral' })) {
         return;
     }
 
@@ -587,7 +587,7 @@ async function validateOta() {
         const result = await api.call('ota.validate', null, 'POST');
 
         if (result.code === 0) {
-            showToast(typeof t === 'function' ? t('toast.firmwareValidated') : '固件已标记为有效', 'success');
+            showToast(t('toast.firmwareValidated'), 'success');
             await refreshOtaInfo();
         } else {
             reportFailure({ op: 'ota.validate', result, write: true });
@@ -603,11 +603,11 @@ async function confirmRollback() {
 
 async function rollbackOta() {
     try {
-        showToast(typeof t === 'function' ? t('toast.rollingBack') : '正在回滚固件...', 'info');
+        showToast(t('toast.rollingBack'), 'info');
         const result = await api.call('ota.rollback', null, 'POST');
 
         if (result.code === 0) {
-            showToast(typeof t === 'function' ? t('toast.rollbackSuccess') : '回滚成功！系统将在 3 秒后重启...', 'success');
+            showToast(t('toast.rollbackSuccess'), 'success');
             return true;
             // 3秒后页面会因为重启而断开连接
         } else {
@@ -625,7 +625,7 @@ async function abortOta() {
         showToast(t('promptRepair.otaBusy'), 'warning');
         return;
     }
-    if (!await confirmAction(typeof t === 'function' ? t('ui.confirmAbortUpgrade') : '确认中止当前升级？', { primary: t('ui.abortUpgrade'), tone: 'neutral' })) {
+    if (!await confirmAction(t('ui.confirmAbortUpgrade'), { primary: t('ui.abortUpgrade'), tone: 'neutral' })) {
         return;
     }
     if (otaUpgrade !== upgrade || upgrade?.phase === 'reboot' || upgrade?.phase === 'done') return;
@@ -643,7 +643,7 @@ async function abortOta() {
         if (otaUpgrade !== upgrade) return;
 
         if (result.code === 0) {
-            showToast(typeof t === 'function' ? t('toast.upgradeAborted') : '升级已中止', 'info');
+            showToast(t('toast.upgradeAborted'), 'info');
             if (upgrade) finishOtaUpgrade(upgrade);
             otaStep = 'idle';
             Tianshan.otaProgress({visible:false});
@@ -763,9 +763,9 @@ async function saveOtaServer() {
             setOtaUpdateHint(null);
             resetOtaCheckResult();
             if (effectiveUrl ?? serverUrl) {
-                showToast(typeof t === 'function' ? t('toast.otaServerSaved') : 'OTA 服务器地址已保存', 'success');
+                showToast(t('toast.otaServerSaved'), 'success');
             } else {
-                showToast(typeof t === 'function' ? t('toast.otaServerCleared') : 'OTA 服务器地址已清除', 'info');
+                showToast(t('toast.otaServerCleared'), 'info');
             }
         } else {
             reportFailure({ op: 'ota.saveserver', result, write: true });
@@ -824,7 +824,7 @@ async function checkForUpdates() {
     const pageCurrent = capturePageValidity();
     const serverUrl = document.getElementById('ota-server-input').value.trim();
     if (!serverUrl) {
-        showToast(typeof t === 'function' ? t('toast.enterOtaServer') : '请先输入 OTA 服务器地址', 'error');
+        showToast(t('toast.enterOtaServer'), 'error');
         return false;
     }
 
@@ -901,7 +901,7 @@ async function checkForUpdates() {
 async function upgradeFromServer() {
     const serverUrl = document.getElementById('ota-server-input').value.trim();
     if (!serverUrl) {
-        showToast(typeof t === 'function' ? t('toast.otaServerNotSet') : 'OTA 服务器地址未设置', 'error');
+        showToast(t('toast.otaServerNotSet'), 'error');
         return;
     }
     if (otaUpgrade && otaUpgrade.phase !== 'done') {

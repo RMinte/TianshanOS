@@ -2122,10 +2122,9 @@ test('legacy commands route, tabs, engine switch and root access stay coordinate
         await page.click('.auto-bar [role=radio]:last-of-type');
         await page.waitForSelector('.page-commands');
         assert.equal(await page.locator('#command-modal').count(),1);
-        assert(await page.evaluate(()=>{
-            api.level='admin';router.updateNavVisibility();
-            return !router.checkAccess('/commands').allowed && !router.checkAccess('/automation').allowed && !router.getCurrentLoader();
-        }));
+        await page.evaluate(()=>{api.level='admin';return router.navigate()});
+        await page.locator('.page-system').waitFor();
+        assert.equal(new URL(page.url()).hash,'#/');
         assert(await page.isHidden('.nav a[href="#/automation"]'));
     });
 });

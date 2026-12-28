@@ -52,9 +52,8 @@ async function loadSystemPage() {
             showShutdownSettingsModal: event => { showShutdownSettingsModal() },
             confirmReboot: event => { confirmReboot() },
             showTimezoneModal: event => { showTimezoneModal() },
-            navigate: event => { router.navigate('/ota') },
-            navigate7: event => { router.navigate('/network') },
-            navigate8: event => { router.navigate('/network') },
+            openOta: () => router.navigate('/ota'),
+            openNetwork: () => router.navigate('/network'),
             toggleAgxPower: event => { toggleAgxPower() },
             toggleLpmuPower: event => { toggleLpmuPower() },
             refreshFans: event => { refreshFans(true) },
@@ -64,7 +63,7 @@ async function loadSystemPage() {
             allLedsOff: event => { allLedsOff() }
         },
         data: {
-            usbMuxDisplayName9: usbMuxDisplayName('esp32'),
+            usbMuxDisplayName: usbMuxDisplayName('esp32'),
             root: api.isRoot()
         }
     });
@@ -770,12 +769,12 @@ function updateTimeInfo(data) {
         setTimeout(() => syncTimeFromBrowser(true), 500);  // 延迟执行避免阻塞页面加载
     }
 
-    const statusText = data.synced ? (typeof t === 'function' ? t('system.timeSynced') : '已同步') : (typeof t === 'function' ? t('system.timeNotSynced') : '未同步');
+    const statusText = data.synced ? t('system.timeSynced') : t('system.timeNotSynced');
     const statusElem = document.getElementById('sys-time-status');
     if (statusElem) {
         statusElem.textContent = statusText;
     }
-    const sourceMap = typeof t === 'function' ? { ntp: t('system.timeSourceNtp'), http: t('system.timeSourceHttp'), manual: t('system.timeSourceManual'), none: t('system.timeSourceNone') } : { ntp: 'NTP', http: '浏览器', manual: '手动', none: '未同步' };
+    const sourceMap = { ntp: t('system.timeSourceNtp'), http: t('system.timeSourceHttp'), manual: t('system.timeSourceManual'), none: t('system.timeSourceNone') };
     const sourceElem = document.getElementById('sys-time-source');
     if (sourceElem) {
         sourceElem.textContent = sourceMap[data.source] || data.source;
@@ -818,7 +817,7 @@ function updateMemoryInfo(data) {
     if (Number(data.psram?.total) > 0) put('psram', data.psram.total, data.psram.free || 0);
     else {
         const psramTxt = document.getElementById('psram-text');
-        if (psramTxt) psramTxt.textContent = typeof t === 'function' ? t('ui.psramUnavailable') : '不可用';
+        if (psramTxt) psramTxt.textContent = t('ui.psramUnavailable');
     }
 }
 

@@ -222,7 +222,7 @@ for (const language of ['zh-CN', 'en-US']) {
     };
     const quickPage = async page => {
         await page.evaluate(async () => {
-            Tianshan.renderSystem({data:{root:true,usbMuxDisplayName9:'USB'},actions:{}});
+            Tianshan.renderSystem({data:{root:true,usbMuxDisplayName:'USB'},actions:{}});
             await refreshQuickActions();
             stopServiceStatusRefresh();
             if (typeof quickActionsTimeoutId !== 'undefined' && quickActionsTimeoutId) { clearTimeout(quickActionsTimeoutId); quickActionsTimeoutId = null; }

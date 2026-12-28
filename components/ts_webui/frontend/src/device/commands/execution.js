@@ -238,7 +238,7 @@ async function cancelExecution() {
         return;
     }
     if (!currentExecSessionId) {
-        showToast((typeof t === 'function' ? t('toast.noRunningCommand') : '没有正在执行的命令'), 'info');
+        showToast(t('toast.noRunningCommand'), 'info');
         return;
     }
 
@@ -249,7 +249,7 @@ async function cancelExecution() {
     try {
         requireApiSuccess(await api.call('ssh.cancel', { session_id: sessionId }, 'POST'), 'ssh.cancel');
         if (!ownsExecDisplay(owner)) return;
-        showToast((typeof t === 'function' ? t('toast.cancelSent') : '取消请求已发送'), 'info');
+        showToast(t('toast.cancelSent'), 'info');
     } catch (e) {
         if (!ownsExecDisplay(owner)) return;
         reportFailure({ op: 'ssh.cancel', error: e, endpoint: 'ssh.cancel', write: true });
@@ -417,7 +417,7 @@ function handleSshExecMessage(msg) {
                 resultPre.textContent += t('promptRepair.sshCancelOutput');
                 setCancelExecBtn(false);
                 currentExecSessionId = null;
-                showToast((typeof t === 'function' ? t('toast.commandCancelled') : '命令已取消'), 'info');
+                showToast(t('toast.commandCancelled'), 'info');
             }
             break;
     }
@@ -441,7 +441,7 @@ function updateMatchResultPanel(msg, isExtractOnly = false) {
     if (statusBadge) {
         if (isExtractOnly) {
             // 持续提取模式 - 显示"提取中"
-            statusBadge.textContent = typeof t === 'function' ? t('ui.extracting') : '提取中...';
+            statusBadge.textContent = t('ui.extracting');
             statusBadge.className = 'match-status extracting';
         } else {
             const outcome = sshTerminalResult(msg);
@@ -457,7 +457,7 @@ function updateMatchResultPanel(msg, isExtractOnly = false) {
             expectResult.textContent = t(msg.expect_matched ? 'common.yes' : 'common.no');
             expectResult.className = `match-value ${msg.expect_matched ? 'true' : 'false'}`;
         } else {
-            expectResult.textContent = typeof t === 'function' ? t('ui.expectPatternConfigured') : '未配置';
+            expectResult.textContent = t('ui.expectPatternConfigured');
             expectResult.className = 'match-value';
         }
     }
@@ -466,10 +466,10 @@ function updateMatchResultPanel(msg, isExtractOnly = false) {
     const failResult = document.getElementById('match-fail-result');
     if (failResult) {
         if (msg.conditions_complete !== false && msg.fail_matched !== undefined) {
-            failResult.textContent = msg.fail_matched ? (typeof t === 'function' ? t('sshPage.failMatchedTrue') : 'true (检测到错误)') : (typeof t === 'function' ? t('sshPage.failMatchedFalse') : 'false');
+            failResult.textContent = msg.fail_matched ? t('sshPage.failMatchedTrue') : t('sshPage.failMatchedFalse');
             failResult.className = `match-value ${msg.fail_matched ? 'false' : 'true'}`;
         } else {
-            failResult.textContent = typeof t === 'function' ? t('ui.expectPatternConfigured') : '未配置';
+            failResult.textContent = t('ui.expectPatternConfigured');
             failResult.className = 'match-value';
         }
     }
@@ -481,7 +481,7 @@ function updateMatchResultPanel(msg, isExtractOnly = false) {
             extractedResult.textContent = msg.extracted;
             extractedResult.title = msg.extracted;
         } else {
-            extractedResult.textContent = typeof t === 'function' ? t('ui.extractedNone') : '无';
+            extractedResult.textContent = t('ui.extractedNone');
         }
     }
 

@@ -230,11 +230,11 @@ function refreshCommandsList(){
 function showAddCommandModal() {
     if (maintenanceLocked) return;
     if (!selectedHostId || !window._cmdHostsList?.length) {
-        showToast((typeof t === 'function' ? t('ssh.selectHostFirst') : '请先选择一个主机'), 'warning');
+        showToast(t('ssh.selectHostFirst'), 'warning');
         return;
     }
 
-    document.getElementById('command-modal-title').textContent = (typeof t === 'function' ? t('ssh.newCommand') : '新建指令');
+    document.getElementById('command-modal-title').textContent = t('ssh.newCommand');
 
     document.getElementById('cmd-edit-id').value = newAutomationId('cmd');
     Tianshan.commandDisplay({id:undefined});
@@ -381,10 +381,10 @@ function updateServiceModeState() {
     // 如果启用服务模式，变量名字段变为必填并提示
     if (varNameInput) {
         if (serviceMode) {
-            varNameInput.placeholder = typeof t === 'function' ? t('sshPage.varNameRequiredPlaceholder') : '必填，例如：vllm（用于状态变量）';
+            varNameInput.placeholder = t('sshPage.varNameRequiredPlaceholder');
             varNameInput.style.borderColor = varNameInput.value ? '' : 'var(--warn-dot)';
         } else {
-            varNameInput.placeholder = typeof t === 'function' ? t('ssh.cmdVarNamePlaceholder') : '例如：ping_test';
+            varNameInput.placeholder = t('ssh.cmdVarNamePlaceholder');
             varNameInput.style.borderColor = '';
         }
     }
@@ -514,7 +514,7 @@ async function saveCommand() {
         cleaned = cleaned.replace(/\s*>\s*\S+\.log\s+2>&1\s*&\s*echo\s+\$!\s*>\s*\S+\.pid\s*$/, '');
         if (cleaned !== data.command) {
             field('command').value = data.command = cleaned;
-            showToast((typeof t === 'function' ? t('toast.nohupStripped') : '已自动去除命令中多余的 nohup 包装（后端会自动添加）'), 'info');
+            showToast(t('toast.nohupStripped'), 'info');
         }
     }
 
@@ -550,7 +550,7 @@ function editCommand(idx) {
     const cmd = sshCommands[selectedHostId]?.[idx];
     if (!cmd) return;
 
-    document.getElementById('command-modal-title').textContent = typeof t === 'function' ? t('ssh.editCommand') : '编辑指令';
+    document.getElementById('command-modal-title').textContent = t('ssh.editCommand');
 
     document.getElementById('cmd-edit-id').value = cmd.id;
     Tianshan.commandDisplay({id:cmd.id,copy:copyTechnicalId});

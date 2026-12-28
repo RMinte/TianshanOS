@@ -261,12 +261,8 @@ function saveDataWidgets() {
     return save;
 }
 
-/**
- * 加载刷新间隔配置（已整合到 loadDataWidgets）
- */
+// Only migrate the browser interval when the device has no configuration.
 function loadDataWidgetsRefreshInterval() {
-    // 刷新间隔已在 loadDataWidgets 中一起加载
-    // 此函数保留用于兼容性
     try {
         const saved = localStorage.getItem('data_widgets_refresh_interval');
         if (saved !== null) {
@@ -276,14 +272,6 @@ function loadDataWidgetsRefreshInterval() {
     } catch (e) {
         dataWidgetsRefreshInterval = 5000;
     }
-}
-
-/**
- * 保存刷新间隔配置（已整合到 saveDataWidgets）
- */
-function saveDataWidgetsRefreshInterval() {
-    // 触发完整保存
-    return saveDataWidgets();
 }
 
 /**
@@ -694,7 +682,7 @@ function toggleLogReading(widgetId) {
 function startLogReading(widgetId) {
     const widget = dataWidgets.find(w => w.id === widgetId);
     if (!widget || !widget.expression) {
-        showToast((typeof t === 'function' ? t('dataWidget.configLogVariableFirst') : '请先配置日志变量'), 'warning');
+        showToast(t('dataWidget.configLogVariableFirst'), 'warning');
         return;
     }
 
@@ -784,7 +772,7 @@ export {
     evaluateExpression, generateWidgetId, initDataWidgets, loadDataWidgets,
     loadDataWidgetsFromLocalStorage, loadDataWidgetsRefreshInterval, logWidgetTimers,
     refreshDataWidgets, refreshLogOnce, renderDataWidgets, saveDataWidgets,
-    saveDataWidgetsRefreshInterval, setDataWidgetsRefreshIntervalState, startDataWidgetsAutoRefresh,
+    setDataWidgetsRefreshIntervalState, startDataWidgetsAutoRefresh,
     startLogReading, stopDataWidgetsAutoRefresh, stopLogReading, toggleLogCollapse, toggleLogReading,
     widgetExpressionConstants, widgetExpressionFormats, widgetExpressionFunctions,
     widgetExpressionPrecedence

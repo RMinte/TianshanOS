@@ -12,22 +12,15 @@ function formatUptime(ms) {
     const hours = Math.floor(minutes / 60);
     const days = Math.floor(hours / 24);
 
-    const d = typeof t === 'function' ? t('common.days') : 'd';
-    const h = typeof t === 'function' ? t('common.hours') : 'h';
-    const m = typeof t === 'function' ? t('common.minutes') : 'min';
-    const s = typeof t === 'function' ? t('common.seconds') : 's';
+    const d = t('common.days');
+    const h = t('common.hours');
+    const m = t('common.minutes');
+    const s = t('common.seconds');
 
     if (days > 0) return `${days} ${d} ${hours % 24} ${h}`;
     if (hours > 0) return `${hours} ${h} ${minutes % 60} ${m}`;
     if (minutes > 0) return `${minutes} ${m}`;
     return `${seconds} ${s}`;
-}
-
-function formatBytes(bytes) {
-    if (!bytes) return '-';
-    if (bytes < 1024) return bytes + ' B';
-    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
 // 确认弹窗（替代原生 confirm）：返回 Promise。tone='danger' 时主按钮为红色且不响应 Enter；third 为中间的第二选项（返回 'alt'）；slide 提供完整文案时启用高危滑动确认条
@@ -53,11 +46,6 @@ let toastWindowBlurred = false;
 let toastLeaveTimer = null;
 const TOAST_MAX_VISIBLE = 3;
 
-function setElVar(el, name, val) {
-    if (!el || !el.style) return;
-    if (typeof el.style.setProperty === 'function') el.style.setProperty(name, val);
-    else el.style[name] = val;
-}
 function setToastInside(inside) {
     clearTimeout(toastLeaveTimer);
     if (inside) {
@@ -279,9 +267,9 @@ function failureNote(spec) {
 
 export {
     TOAST_MAX_VISIBLE, armToastItem, clearAllToasts, confirmAction, confirmSheet,
-    copyTextToClipboard, dismissToastItem, editorReadFailure, failureNote, failureText, formatBytes, formatUptime,
+    copyTextToClipboard, dismissToastItem, editorReadFailure, failureNote, failureText, formatUptime,
     isToastPaused, languageToast, noticeSequence, publishNotice, reportCopyFailure, reportFailure,
-    setElVar, setToastInside, shortUrl, showFailureToast, showKeyFailure, showToast, syncToastFrontMeta,
+    setToastInside, shortUrl, showFailureToast, showKeyFailure, showToast, syncToastFrontMeta,
     syncToastTimers, toastDeadline, toastItems, toastLeaveTimer, toastPriority, toastStackInside,
     toastTimer, toastWindowBlurred
 }

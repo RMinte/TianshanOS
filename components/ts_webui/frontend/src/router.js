@@ -142,18 +142,6 @@ class Router {
     }
     
     /**
-     * 获取当前 hash 对应的 loader，供语言切换后重新渲染当前页
-     * @returns {function|null} 当前页的 loader 或 null
-     */
-    getCurrentLoader() {
-        const hash = window.location.hash.slice(1) || '/';
-        const routePath = hash.split('?')[0] || '/';
-        const access = this.checkAccess(routePath);
-        if (!access.allowed) return null;
-        return this.routes[routePath] || this.routes['/'] || null;
-    }
-    
-    /**
      * 根据权限更新导航菜单可见性
      */
     updateNavVisibility() {

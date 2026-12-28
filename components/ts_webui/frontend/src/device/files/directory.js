@@ -336,7 +336,7 @@ function showOperationSummary(key, success, failures) {
 async function batchDelete() {
     if (filesBatchDeleteToken) return;
     if (selectedFiles.size === 0) {
-        showToast((typeof t === 'function' ? t('toast.selectFileToDelete') : '请先选择要删除的文件'), 'warning');
+        showToast(t('toast.selectFileToDelete'), 'warning');
         return;
     }
     if (sdViewState.state !== 'ready') {
@@ -375,7 +375,7 @@ async function batchDelete() {
         }
 
         releaseThumbPause = pauseThumbQueue();
-        showToast(typeof t === 'function' ? t('toast.deletingItems', { count }) : `正在删除 ${count} 个项目...`, 'info');
+        showToast(t('toast.deletingItems', { count }), 'info');
 
         let successCount = 0;
         const failures = [];
@@ -427,7 +427,7 @@ async function batchDelete() {
 
 async function batchDownload() {
     if (selectedFiles.size === 0) {
-        showToast((typeof t === 'function' ? t('toast.selectFileToDownload') : '请先选择要下载的文件'), 'warning');
+        showToast(t('toast.selectFileToDownload'), 'warning');
         return;
     }
 
@@ -448,13 +448,13 @@ async function batchDownload() {
     }
 
     if (filesToDownload.length === 0) {
-        showToast((typeof t === 'function' ? t('toast.noDownloadableFiles') : '选中的项目中没有可下载的文件（文件夹不支持下载）'), 'warning');
+        showToast(t('toast.noDownloadableFiles'), 'warning');
         return;
     }
 
     const pageCurrent = capturePageValidity();
     const sessionToken = filesSessionToken;
-    showToast(typeof t === 'function' ? t('toast.downloadingFiles', { count: filesToDownload.length }) : `正在下载 ${filesToDownload.length} 个文件...`, 'info');
+    showToast(t('toast.downloadingFiles', { count: filesToDownload.length }), 'info');
 
     let success = 0;
     const failures = [];
@@ -479,12 +479,12 @@ async function mountSdCard() {
     sdMountState.busy = true;
     applySdMountState(sdMountState.mounted, { force: true, updateListIfUnmounted: false });
     try {
-        showToast(typeof t === 'function' ? t('filePage.mountingSd') : '正在挂载 SD 卡...', 'info');
+        showToast(t('filePage.mountingSd'), 'info');
         requireApiSuccess(await api.storageMount(), 'storageMount');
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
         sdMountState.busy = false;
         applySdMountState(true, { gen, force: true, updateListIfUnmounted: false });
-        showToast(typeof t === 'function' ? t('filePage.mountSdSuccess') : 'SD 卡挂载成功', 'success');
+        showToast(t('filePage.mountSdSuccess'), 'success');
         await refreshFilesPage();
     } catch (e) {
         if (sessionToken !== filesSessionToken || !pageCurrent()) return;
@@ -601,7 +601,7 @@ function renderSdEmptyOrMissing(listContainer,path,isMissing){
 function renderSdErrorNotice(listContainer, error) {
     const failure = describeFailure({ op: 'file.list', error, endpoint: 'storage.list', write: false });
     const msg = failure.message;
-    const action = typeof t === 'function' ? t('failure.ops.file.list.failed') : '';
+    const action = t('failure.ops.file.list.failed');
     let title = msg;
     let sep = '';
     let desc = '';

@@ -46,7 +46,6 @@ const filesDropState = {
 const filesModalStack = [];
 let filesModalCapturedAppInert = null;
 let filesModalTrapAttached = false;
-const FILES_BODY_MODAL_IDS = ['upload-modal', 'newfolder-modal', 'rename-modal', 'file-preview-modal'];
 const filesThumbUrls = new Map();
 const filesThumbInflight = new Set();
 const filesPendingConfirms = new Set();
@@ -620,7 +619,7 @@ function setSdViewState(next){ sdViewState=next; return next; }
 function setRefreshCandidateSelectionState(next){ refreshCandidateSelection=next; return next; }
 
 export {
-    FILES_BODY_MODAL_IDS, FILES_DEFAULT_PATH, FILES_PREVIEW_TEXT_MAX_BYTES, FILES_QUICK_DIRS,
+    FILES_DEFAULT_PATH, FILES_PREVIEW_TEXT_MAX_BYTES, FILES_QUICK_DIRS,
     FILES_THUMB_MAX_AUTO_BYTES, FILES_UPLOAD_MAX_BYTES, canIssueSdWrite, canRenderSdWriteControls,
     canStartSdWriteUi, canWriteSdPath, canWriteSdUi, captureFilesLanguageReloadState, currentFilePath,
     directoryGeneration, filesBatchDeleteToken, filesDropState, filesLanguageReloadState, filesMkdirSeq,

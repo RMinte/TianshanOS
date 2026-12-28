@@ -4,7 +4,7 @@ import { refreshSystemPage } from "../system/dashboard.js"
 import {
     CELSIUS_SUFFIX, FAN_PRIMARY_ID, activeFanWritePromise, applyTestTemp, availableTempVars,
     clearTestTemp, cloneConfirmedTempBindings, fanConfirmedBindings, fanLatestTempData, fanLoadedCurves,
-    fanManualSubModes, fanTempSourceState, formatTempSourceDisplay, getFanChartColors, isPrimaryFanId,
+    fanManualSubModes, fanTempSourceState, formatTempSourceDisplay, isPrimaryFanId,
     normalizeTempBindings, parseStrictFiniteNumber, refreshFans, reloadFanCurveSummary,
     reportFanModeFailure, runFanWriteGate, setAvailableTempVarsState, setFanConfirmedBindingsState,
     setFanTempSourceState, syncTempSourceReadout, validateRawTempBindings, withFanModeChange,
@@ -332,24 +332,24 @@ async function applyFanSettings() {
         const effMin = limitsFields.has('min_duty') ? rawMin : getFanLimitBaseline(owner, 'min_duty');
         const effMax = limitsFields.has('max_duty') ? rawMax : getFanLimitBaseline(owner, 'max_duty');
         if (limitsFields.has('min_duty') && (!Number.isInteger(rawMin) || rawMin < 0 || rawMin > 100)) {
-            showToast(typeof t === 'function' ? t('fanPage.dutyOrderError') : '最小占空比无效', 'error');
+            showToast(t('fanPage.dutyOrderError'), 'error');
             return;
         }
         if (limitsFields.has('max_duty') && (!Number.isInteger(rawMax) || rawMax < 0 || rawMax > 100)) {
-            showToast(typeof t === 'function' ? t('fanPage.dutyOrderError') : '最大占空比无效', 'error');
+            showToast(t('fanPage.dutyOrderError'), 'error');
             return;
         }
         if ((limitsFields.has('min_duty') || limitsFields.has('max_duty')) &&
             Number.isFinite(effMin) && Number.isFinite(effMax) && effMin > effMax) {
-            showToast(typeof t === 'function' ? t('fanPage.dutyOrderError') : '最小占空比不能大于最大占空比', 'error');
+            showToast(t('fanPage.dutyOrderError'), 'error');
             return;
         }
         if (limitsFields.has('hysteresis') && (!Number.isFinite(rawHyst) || rawHyst < 0 || rawHyst > 20)) {
-            showToast(typeof t === 'function' ? t('fanPage.hysteresisRangeError') : '温度迟滞必须在 0-20 °C 范围内', 'error');
+            showToast(t('fanPage.hysteresisRangeError'), 'error');
             return;
         }
         if (limitsFields.has('min_interval') && (!Number.isInteger(rawInt) || rawInt < 100 || rawInt > 60000)) {
-            showToast(typeof t === 'function' ? t('fanPage.intervalRangeError') : '最小间隔必须在 100-60000ms 范围内', 'error');
+            showToast(t('fanPage.intervalRangeError'), 'error');
             return;
         }
 
@@ -615,7 +615,7 @@ function updateWeightedTempFormula(owner = fanCurveModalOwner) {
  */
 function addCurvePoint() {
     if (fanCurveConfig.curve.length >= 10) {
-        showToast(typeof t === 'function' ? t('fanPage.maxCurvePoints') : '最多支持 10 个曲线点', 'warning');
+        showToast(t('fanPage.maxCurvePoints'), 'warning');
         return;
     }
 
@@ -633,7 +633,7 @@ function addCurvePoint() {
  */
 function removeCurvePoint(index) {
     if (fanCurveConfig.curve.length <= 2) {
-        showToast(typeof t === 'function' ? t('fanPage.minCurvePoints') : '至少需要 2 个曲线点', 'warning');
+        showToast(t('fanPage.minCurvePoints'), 'warning');
         return;
     }
     fanCurveConfig.curve.splice(index, 1);
@@ -683,7 +683,7 @@ function drawCurvePreview() {
     const font = getComputedStyle(document.body).fontFamily || 'system-ui';
 
     // 网格（20 为一格）+ 坐标轴刻度数字：横轴温度 °C，纵轴转速 %
-    const cc = getFanChartColors();
+    const cc = Tianshan.fanChartColors();
     const isDark = cc.isDark;
     const accent = cc.accent;
     ctx.lineWidth = 1;
@@ -974,7 +974,7 @@ async function applyFanCurve(requestedFanId = undefined) {
     const fanId = FAN_PRIMARY_ID;
 
     if (fanCurveConfig.curve.length < 2) {
-        showToast(typeof t === 'function' ? t('fanPage.minCurvePoints') : '至少需要 2 个曲线点', 'error');
+        showToast(t('fanPage.minCurvePoints'), 'error');
         return;
     }
 
@@ -1004,7 +1004,7 @@ async function applyFanCurve(requestedFanId = undefined) {
             await writeFanMode(fanId, 'curve');
 
             updateFanCurveControls(owner);
-            showToast(typeof t === 'function' ? t('fanPage.curveApplied', { id: fanId }) : `风扇 ${fanId} 曲线已应用并保存`, 'success');
+            showToast(t('fanPage.curveApplied', { id: fanId }), 'success');
             if (fanCurveModalCurrent(owner)) finishFanPanel(owner);
 
         } catch (e) {
@@ -1218,7 +1218,7 @@ async function serviceAction(name, action) {
         if (action === 'restart') requireApiSuccess(await api.serviceRestart(name), 'service.restart');
         else if (action === 'start') requireApiSuccess(await api.serviceStart(name), 'service.start');
         else if (action === 'stop') requireApiSuccess(await api.serviceStop(name), 'service.stop');
-        showToast(typeof t === 'function' ? t({start:'promptRepair.serviceStarted', stop:'promptRepair.serviceStopped', restart:'promptRepair.serviceRestarted'}[action], {name}) : `服务 ${name} ${action} 成功`, 'success');
+        showToast(t({start:'promptRepair.serviceStarted', stop:'promptRepair.serviceStopped', restart:'promptRepair.serviceRestarted'}[action], {name}), 'success');
         await refreshSystemPage();
     } catch (e) {
         reportFailure({ op: 'service.' + action, params: { name }, error: e, endpoint: 'service.' + action, write: true });

@@ -81,7 +81,7 @@ async function removeKnownHost(index) {
     const host = window._knownHostsList?.[index];
     if (!host) return;
 
-    if (!await confirmAction(typeof t === 'function' ? t('ui.confirmDeleteFingerprint', { host: host.host, port: host.port }) : `确定要删除主机 ${host.host}:${host.port} 的指纹记录吗？\n\n删除后下次连接将重新验证服务器指纹。`, { primary: t('common.delete'), tone: 'danger' })) return;
+    if (!await confirmAction(t('ui.confirmDeleteFingerprint', { host: host.host, port: host.port }), { primary: t('common.delete'), tone: 'danger' })) return;
 
     const params = { host: `${host.host}:${host.port}` };
     try {
@@ -107,7 +107,7 @@ async function testSshHostByIndex(index) {
         return;
     }
 
-    showToast(typeof t === 'function' ? t('toast.testingConnection', { host: host.id }) : `正在测试连接 ${host.id}...`, 'info');
+    showToast(t('toast.testingConnection', { host: host.id }), 'info');
 
     const messageParams = { host: host.host, port: host.port, user: host.username };
     try {
@@ -154,7 +154,7 @@ async function testSshHostByIndex(index) {
         }
 
         if (execResult.code === 0) {
-            showToast(typeof t === 'function' ? t('toast.connectionSuccess', { host: host.id }) : `连接 ${host.id} 成功！`, 'success');
+            showToast(t('toast.connectionSuccess', { host: host.id }), 'success');
         } else {
             reportFailure({ op: 'ssh.connect', params: messageParams, result: execResult, endpoint: 'ssh.exec' });
         }
@@ -356,7 +356,7 @@ async function copyPubkey() {
     if (textarea) {
         try {
             await copyTextToClipboard(textarea.value);
-            showToast((typeof t === 'function' ? t('toast.copied') : '已复制到剪贴板'), 'success');
+            showToast(t('toast.copied'), 'success');
         } catch (e) {
             reportCopyFailure(e);
         }
@@ -374,7 +374,7 @@ function downloadPubkey(id) {
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        showToast(typeof t === 'function' ? t('toast.downloadedPublicKey', { id }) : `已下载 ${id}.pub`, 'success');
+        showToast(t('toast.downloadedPublicKey', { id }), 'success');
     }
 }
 
@@ -500,10 +500,10 @@ async function revokeKey() {
         if(!current())return;
         if (result.data?.revoked === true) {
             Tianshan.keyOutput(resultBox.id,{message:t('sshPage.revokeSuccess',{target:user+'@'+host,count:result.data.removed_count||1}),tone:'success'});
-            showToast((typeof t === 'function' ? t('toast.keyRevoked') : '密钥撤销成功'), 'success');
+            showToast(t('toast.keyRevoked'), 'success');
         } else if (result.data?.found === false) {
             Tianshan.keyOutput(resultBox.id,{message:t('sshPage.keyNotFound',{target:user+'@'+host}),tone:'warning'});
-            showToast((typeof t === 'function' ? t('toast.publicKeyNotFound') : '公钥未找到'), 'warning');
+            showToast(t('toast.publicKeyNotFound'), 'warning');
         } else {
             if(current())showKeyFailure(resultBox, { op: 'key.revoke', params: { host: `${user}@${host}:${port}`, key: keyDisplayLabel(revokeKeyId), user, port }, token: 'invalid_response', endpoint: 'ssh.revoke' });
         }

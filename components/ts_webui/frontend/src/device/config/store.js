@@ -1,5 +1,4 @@
 import { refreshQuickActions } from "../services/dashboard.js"
-import { escapeHtml } from "../network/settings.js"
 import { automationHostName, loadHostSelector, loadSshCommands } from "../commands/catalog.js"
 import { maintenanceLocked, refreshSshHostsList, setMaintenanceLockedState } from "../security/account.js"
 import { confirmSheet, editorReadFailure, reportFailure, showToast } from "../shared/feedback.js"
@@ -11,7 +10,7 @@ import { refreshActions } from "../automation/templates.js"
 import { closeModal } from "../session/automation.js"
 
 function runtimeText(key) {
-    const translated = typeof t === 'function' ? t('runtimeRepair.' + key) : '';
+    const translated = t('runtimeRepair.' + key);
     return translated && translated !== 'runtimeRepair.' + key ? translated : key;
 }
 async function ruleWriteWithRevision(method, id) {
@@ -23,11 +22,6 @@ async function ruleWriteWithRevision(method, id) {
     if (typeof rule.revision === 'number') params.expected_revision = rule.revision;
     return api.call(method, params);
 }
-/**
- * TianshanOS Web App - Main Application
- */
-if (typeof window.t === 'undefined') window.t = function(k) { return k; };
-
 // =========================================================================
 //                         全局状态
 // =========================================================================
@@ -214,9 +208,6 @@ function configurationEditorRead(modalId) {
         }
         return true;
     };
-}
-function configurationHandler(name, ...args) {
-    return escapeHtml(name + '(' + args.map(value => JSON.stringify(value)).join(',') + ')');
 }
 async function refreshConfigurationViews() {
     const calls = [];
@@ -484,7 +475,7 @@ export {
     automationUiGeneration, bindConfigurationEditor, capturePageValidity, checkAutomationDependencies,
     checkUnconfirmedSave, configEndpoints, configText, configurationChanges, configurationDeleteSummary,
     configurationDeletesInFlight, configurationEditorParams, configurationEditorRead,
-    configurationEditorSave, configurationHandler, configurationList, configurationRead,
+    configurationEditorSave, configurationList, configurationRead,
     configurationResult, configurationVersion, deleteConfiguration, deleteUserVariable, fillCommandHost,
     readOnlyConfigOperations, recordConfigurationList, refreshConfigurationStatus,
     refreshConfigurationViews, refreshUserVariables, renderAutomationConfig, renderConfigurationSummary,

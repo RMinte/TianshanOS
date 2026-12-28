@@ -144,13 +144,13 @@ async function saveShutdownSettings() {
 
     // 验证
     if (config.low_threshold >= config.recovery_threshold) {
-        errorDiv.textContent = typeof t === 'function' ? t('ui.lowVoltageError') : '低电压阈值必须小于恢复电压阈值';
+        errorDiv.textContent = t('ui.lowVoltageError');
         errorDiv.classList.remove('hidden');
         return;
     }
 
     if (config.shutdown_delay < 10 || config.shutdown_delay > 600) {
-        errorDiv.textContent = typeof t === 'function' ? t('ui.shutdownDelayError') : '关机倒计时必须在 10-600 秒之间';
+        errorDiv.textContent = t('ui.shutdownDelayError');
         errorDiv.classList.remove('hidden');
         return;
     }
@@ -165,10 +165,10 @@ async function saveShutdownSettings() {
             if (result.code === 0) {
                 needsProtReconcile = applyProtectionWriteResult(result);
 
-                showToast(typeof t === 'function' ? t('toast.shutdownSettingsSaved') : '关机设置已保存', 'success');
+                showToast(t('toast.shutdownSettingsSaved'), 'success');
                 if (shutdownSettingsCurrent(owner)) {
                     owner.phase = 'closed';
-    owner.resetPrompt?.abort();
+                    owner.resetPrompt?.abort();
                     Tianshan.dismissHomeDialog(owner.modal);
                 }
             } else if (shutdownSettingsCurrent(owner)) {
@@ -212,7 +212,7 @@ async function resetShutdownSettings() {
     let needsProtReconcile = false;
     try {
         owner.resetPrompt = new AbortController();
-        if (!await confirmAction(typeof t === 'function' ? t('ui.confirmRestoreDefaults') : '确认恢复默认设置？', { signal:owner.resetPrompt.signal, home:'alert',primary: t('system.restoreDefaults'), tone: 'neutral' })) return;
+        if (!await confirmAction(t('ui.confirmRestoreDefaults'), { signal:owner.resetPrompt.signal, home:'alert',primary: t('system.restoreDefaults'), tone: 'neutral' })) return;
         if (!shutdownSettingsCurrent(owner)) return;
         await runPowerWriteGate(async () => {
             const config = { ...shutdownSettingsDefaults, persist: true };
@@ -220,7 +220,7 @@ async function resetShutdownSettings() {
             if (result.code === 0) {
                 needsProtReconcile = applyProtectionWriteResult(result);
                 if (shutdownSettingsCurrent(owner)) fillShutdownSettings(owner, config);
-                showToast(typeof t === 'function' ? t('toast.defaultsRestored') : '已恢复默认设置', 'success');
+                showToast(t('toast.defaultsRestored'), 'success');
             } else {
                 needsProtReconcile = powerProtectionState.status === 'unknown';
                 reportFailure({ op: 'system.resetshutdown', result, write: true });

@@ -131,7 +131,16 @@ for(const language of ['zh-CN','en-US']) test(language+': all eight pages at des
             await page.setViewportSize({width,height:1000});
             await page.goto(`${fixture.origin}/?state=populated&lang=${language}#${route}`);
             await page.locator('.loading').waitFor({state:'detached'});
-            if(route==='/ota'&&width===390)assert(await page.locator('#ota-server-input').evaluate(e=>e.getBoundingClientRect().width>280),'OTA URL remains a full-width field');
+            if(route==='/ota'&&width===390){
+                // The clear button takes space inside the glass field as the URL arrives.
+                await page.waitForFunction(()=>document.getElementById('ota-server-input')?.value);
+                const field=await page.locator('#ota-server-input').evaluate(async input=>{
+                    const host=input.closest('[data-glass-host]');
+                    await Promise.allSettled(host.getAnimations({subtree:true}).filter(a=>a.transitionProperty==='width').map(a=>a.finished));
+                    return {width:host.offsetWidth,row:host.closest('.ota-server').clientWidth,fits:input.scrollWidth<=input.clientWidth+1};
+                });
+                assert(field.width>280&&field.width===field.row&&field.fits,JSON.stringify(field));
+            }
             if(route==='/')await page.waitForFunction(()=>!document.getElementById('quick-actions-grid').textContent.includes(t('common.loading')));
             await page.screenshot({path:path.join(out,`after-page-${route.slice(1)||'system'}-${width}-${language}.png`)});
         }

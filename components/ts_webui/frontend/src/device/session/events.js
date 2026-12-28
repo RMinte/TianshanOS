@@ -117,7 +117,7 @@ function handleEvent(msg) {
             if (typeof window.renderFilteredLogs === 'function') {
                 window.renderFilteredLogs();
             }
-            showToast(typeof t === 'function' ? t('toast.logsLoadedCount', { count: logs.length }) : `加载了 ${logs.length} 条历史日志`, 'success');
+            showToast(t('toast.logsLoadedCount', { count: logs.length }), 'success');
         }
 
         // 终端页面的日志模态框
