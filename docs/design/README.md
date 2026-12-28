@@ -4,7 +4,7 @@
 
 查看 [0.8.1 使用指南](../guides/README.md)了解实际操作。更新指南配图时，请用[截图工具](../../tests/guide-screenshots/README.md)打开对应版本的网页。对比两张图前，先核对固件、账号、语言、主题、外观和窗口大小。
 
-[网页](../../components/ts_webui/web/index.html)内置雪岭主题，还可选[晴峰、晨霞和玄岩](../../components/ts_webui/web/themes/)。[外观](../../components/ts_webui/web/css/)可选浅色、深色或跟随系统。
+[网页](../../components/ts_webui/frontend/index.html)内置雪岭主题，还可选[晴峰、晨霞和玄岩](../../components/ts_webui/web/themes/)。[外观](../../components/ts_webui/web/css/)可选浅色、深色或跟随系统。
 
 ## 历史设计稿
 
@@ -16,7 +16,7 @@
 
 See the [0.8.1 guides](../guides/README_EN.md) for operating instructions. Use the [screenshot tool](../../tests/guide-screenshots/README.md#english) with the matching release. Compare screens using the same firmware, account, language, theme, appearance and window size.
 
-The [web interface](../../components/ts_webui/web/index.html) includes Timberline and offers [Suncrest, Alpenglow and Basalt](../../components/ts_webui/web/themes/). Choose light or dark appearance, or follow the system setting.
+The [web interface](../../components/ts_webui/frontend/index.html) includes Timberline and offers [Suncrest, Alpenglow and Basalt](../../components/ts_webui/web/themes/). Choose light or dark appearance, or follow the system setting.
 
 ## Historical designs
 
