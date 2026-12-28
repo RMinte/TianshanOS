@@ -50,5 +50,10 @@ export function firstReflections(){
   used=Math.max(used,x)
   return pixels
  }
- return {capture,flush}
+ // With no engine frame due, read the last batch on its own. Reading it
+ // synchronously stalls the frame that just painted the dialog.
+ function finish(){
+  if(pending.length)requestAnimationFrame(flush)
+ }
+ return {capture,flush,finish}
 }

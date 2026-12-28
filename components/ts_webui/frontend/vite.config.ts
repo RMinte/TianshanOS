@@ -9,13 +9,20 @@ export default defineConfig({
     enforce: 'pre',
     transform(code,id) {
       if(!id.endsWith('/liquid-glass/engine.ts'))return
+      const hooks = [
+        ['new MutationObserver(invalidateAll).observe(document.documentElement',
+         'new MutationObserver(themeChanges(invalidateAll)).observe(document.documentElement'],
+        ['const glanceOf =', 'const batch = firstReflections()\n  const glanceOf ='],
+        ['over > 0 ? glanceOf(around.canvas) : null',
+         'over <= 0 ? null : same ? glanceOf(around.canvas) : batch.capture(around.canvas, GLANCE, glanceOf)'],
+        ['const frame = (now: number) => {', 'const frame = (now: number) => {\n    batch.flush()'],
+        ['if (!raf) tidyLater()', 'if (!raf) { batch.finish(); tidyLater() }'],
+      ]
+      for (const [anchor, replacement] of hooks) {
+        if (code.split(anchor).length !== 2) this.error(`Expected one "${anchor}" in ${id}`)
+        code = code.replace(anchor, replacement)
+      }
       return `import {themeChanges, firstReflections} from '@/glassFrame'\n` + code
-        .replace('new MutationObserver(invalidateAll).observe(document.documentElement',
-          'new MutationObserver(themeChanges(invalidateAll)).observe(document.documentElement')
-        .replace('const glanceOf =', 'const batch = firstReflections()\n  const glanceOf =')
-        .replace('over > 0 ? glanceOf(around.canvas) : null',
-          'over <= 0 ? null : same ? glanceOf(around.canvas) : batch.capture(around.canvas, GLANCE, glanceOf)')
-        .replace('const frame = (now: number) => {', 'const frame = (now: number) => {\n    batch.flush()')
     }
   }, {
     // The kit's popup and moving lens use document.body directly. Bind their
