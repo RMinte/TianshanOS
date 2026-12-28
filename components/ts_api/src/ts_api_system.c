@@ -222,6 +222,8 @@ static esp_err_t api_system_tasks(const cJSON *params, ts_api_result_t *result)
 /* REST and WebSocket readers share one counter baseline. A second dashboard
  * must not turn the cost of the first request into a millisecond CPU sample. */
 #define CPU_SAMPLE_MIN_US 250000
+/* RM-01 uses 32-bit FreeRTOS counters clocked by the microsecond ESP timer. */
+#define CPU_COUNTER_PERIOD_US ((int64_t)UINT32_MAX + 1)
 typedef struct {
     int64_t at_us;
     uint32_t total;
@@ -242,25 +244,30 @@ static esp_err_t read_cpu_sample(uint8_t cores, cpu_sample_t *out)
         return ESP_OK;
     }
 
-    UBaseType_t capacity = uxTaskGetNumberOfTasks();
+    /* Allow tasks to start while the PSRAM buffer is being allocated. */
+    UBaseType_t capacity = uxTaskGetNumberOfTasks() + 4;
     TaskStatus_t *tasks = TS_MALLOC_PSRAM(capacity * sizeof(*tasks));
     if (!tasks) return ESP_ERR_NO_MEM;
 
     cpu_sample_t sample = {0};
     sample.tasks = uxTaskGetSystemState(tasks, capacity, &sample.total);
     sample.at_us = esp_timer_get_time();
+    unsigned idle_mask = 0;
     for (UBaseType_t i = 0; i < sample.tasks; i++) {
         BaseType_t id = tasks[i].xCoreID;
         if (id >= 0 && id < cores && strncmp(tasks[i].pcTaskName, "IDLE", 4) == 0) {
             sample.idle[id] = tasks[i].ulRunTimeCounter;
+            idle_mask |= 1U << id;
         }
     }
     free(tasks);
-    /* The task list can grow between the two FreeRTOS calls. */
-    if (!sample.tasks) return ESP_ERR_INVALID_STATE;
+    /* A partial snapshot must not advance the baseline or imply 100% usage. */
+    if (!sample.tasks || idle_mask != (1U << cores) - 1U) return ESP_ERR_INVALID_STATE;
 
+    /* Unsigned subtraction handles crossing zero, but not a full period
+     * between observations. Rebase after that gap just as on the first read. */
     uint32_t elapsed = sample.total - prev.total;
-    if (prev.tasks && elapsed) {
+    if (prev.tasks && elapsed && sample.at_us - prev.at_us < CPU_COUNTER_PERIOD_US) {
         for (unsigned i = 0; i < cores; i++) {
             uint32_t idle = sample.idle[i] - prev.idle[i];
             if (idle < elapsed) sample.usage[i] = (elapsed - idle) * 100ULL / elapsed;
@@ -290,6 +297,7 @@ static esp_err_t api_system_cpu(const cJSON *params, ts_api_result_t *result)
     esp_chip_info_t chip_info;
     esp_chip_info(&chip_info);
     uint8_t num_cores = chip_info.cores;
+    if (num_cores > CONFIG_SOC_CPU_CORES_NUM) num_cores = CONFIG_SOC_CPU_CORES_NUM;
 
 #if configUSE_TRACE_FACILITY && configGENERATE_RUN_TIME_STATS
     cpu_sample_t sample;

@@ -52,13 +52,14 @@ static uint32_t runtime_ticks=100;
 static unsigned announced,actual,snapshots,allocations,releases;
 static TaskStatus_t fixture[4];
 static void *task_allocation;
+static size_t allocation_bytes;
 static UBaseType_t uxTaskGetNumberOfTasks(void){return announced;}
 static UBaseType_t uxTaskGetSystemState(TaskStatus_t *out,UBaseType_t capacity,uint32_t *runtime){
- ++snapshots;assert(capacity==announced);
+ ++snapshots;assert(capacity*sizeof(*out)==allocation_bytes);
  if(!actual)return 0; /* Capacity-short SDK path need not write runtime/array. */
  assert(actual<=capacity);memcpy(out,fixture,actual*sizeof(*out));*runtime=runtime_ticks;return actual;
 }
-static void *task_malloc(size_t size){assert(!task_allocation&&size==announced*sizeof(TaskStatus_t));++allocations;return task_allocation=malloc(size);}
+static void *task_malloc(size_t size){assert(!task_allocation);allocation_bytes=size;++allocations;return task_allocation=malloc(size);}
 static void task_free(void *p){assert(p==task_allocation);++releases;free(p);task_allocation=NULL;}
 void ts_api_result_ok(ts_api_result_t *result,cJSON *data){result->code=TS_API_OK;result->data=data;}
 void ts_api_result_error(ts_api_result_t *result,ts_api_result_code_t code,const char *message){(void)message;result->code=code;}
@@ -72,7 +73,7 @@ typedef int BaseType_t;
 #define portENTER_CRITICAL(p) assert(!(*(p))++)
 #define portEXIT_CRITICAL(p) assert(--(*(p))==0)
 typedef struct {uint8_t cores;} esp_chip_info_t;
-static void esp_chip_info(esp_chip_info_t *chip){chip->cores=2;}
+static void esp_chip_info(esp_chip_info_t *chip){chip->cores=3;} /* fixture exceeds the SoC limit */
 static int64_t now_us;
 static int64_t esp_timer_get_time(void){return now_us;}
 '''
@@ -113,16 +114,17 @@ static void request(unsigned count,unsigned returned,const char **expected){
  }
  cJSON_Delete(data);
 }
-static void cpu(uint32_t ticks, uint32_t idle, uint32_t expected_ticks, unsigned usage){
+static void cpu(int64_t ticks, int64_t idle, int64_t expected_ticks, unsigned usage){
  now_us=ticks;runtime_ticks=ticks;
  fixture[0].ulRunTimeCounter=fixture[1].ulRunTimeCounter=idle;
  ts_api_result_t result={0};
  assert(api_system_cpu(NULL,&result)==ESP_OK);
- number(result.data,"total_runtime",expected_ticks);number(result.data,"total_usage",usage);
+ assert(cJSON_GetArraySize(get(result.data,"cores"))==2);
+ number(result.data,"total_runtime",(uint32_t)expected_ticks);number(result.data,"total_usage",usage);
  cJSON_Delete(result.data);
 }
 static void check_readers(void){
- announced=actual=2;snapshots=0;
+ announced=1;actual=2;snapshots=0; /* A task started after the count. */
  fixture[0]=(TaskStatus_t){.pcTaskName="IDLE0",.xCoreID=0};
  fixture[1]=(TaskStatus_t){.pcTaskName="IDLE1",.xCoreID=1};
  cpu(1000000,800000,1000000,0);
@@ -132,7 +134,19 @@ static void check_readers(void){
  cpu(3000000,2550000,3000000,10); /* Includes the busy interval. */
  cpu(4000000,2550000,4000000,100);
  cpu(104000000,52550000,104000000,50); /* Product exceeds 32 bits. */
- puts("PASS shared CPU window: adjacent reads reuse one scan, next sample includes work, sustained load stays visible");
+ const int64_t wrap=1LL<<32;
+ const int64_t before=wrap-1000000, idle_before=52550000+(before-104000000)/2;
+ cpu(before,idle_before,before,50);
+ actual=1;now_us=wrap;cpu_sample_t rejected;
+ assert(read_cpu_sample(2,&rejected)==ESP_ERR_INVALID_STATE);
+ actual=2;
+ const int64_t idle_after=idle_before+1800000;
+ cpu(wrap+1000000,idle_after,wrap+1000000,10); /* Wrapped with a short gap. */
+ const int64_t later=wrap+1000000+7200000000LL;
+ const int64_t idle=idle_after+6480000000LL;
+ cpu(later,idle,later,0);
+ cpu(later+1000000,idle+900000,later+1000000,10);
+ puts("PASS CPU sharing, sustained load, incomplete task list, counter wrap and two-hour rebase");
 }
 int main(void){
  static StackType_t stacks[4][4096];
