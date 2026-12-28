@@ -693,6 +693,11 @@ for(const language of ['zh-CN','en-US']){
     assert.equal(await page.evaluate(()=>fileListReads),before+1);
     assert.equal(await page.locator('#toast').getAttribute('class').then(x=>x.includes('toast-success')),true);
     assert.equal(await page.getByRole('checkbox',{name:'C.txt',exact:true}).isChecked(),false);
+    if(count===2){
+     await page.locator('a.nav-link[href="#/network"]').click();
+     await page.locator('.page-network').waitFor();
+     assert.equal(await page.locator('#operation-summary').count(),0);
+    }
     assert.deepEqual(f.errors,[]);
    }finally{await f.context.close();}
   }

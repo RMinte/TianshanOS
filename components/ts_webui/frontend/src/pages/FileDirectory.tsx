@@ -14,7 +14,6 @@ type Directory={rows:Entry[],gallery:boolean,all:(box:HTMLInputElement)=>void}
 type Volume={path:string,open:boolean,toggle:(open:boolean)=>void,refresh:()=>void,rows?:Entry[],note?:string}
 const sd=model<{view?:Notice|Directory|null}>({})
 const flash=model<Partial<Volume>>({})
-const summary=model<{text?:string,seq?:number}>({})
 export function setDirectory(view?:Notice|Directory|null){sd.update({view})}
 export function blockDirectoryWrites(disabled:boolean){
  const {view}=sd.read()
@@ -26,19 +25,7 @@ export function blockDirectoryWrites(disabled:boolean){
  }
 }
 export const setFlash=flash.update
-export const operationSummary=summary.update
-export function appendSummary(seq:number,line:string){
- const current=summary.read()
- if(seq===current.seq)operationSummary({text:current.text+'\n'+line})
-}
 const icon=(name:string)=><svg className="i" aria-hidden="true"><use href={'#'+name}/></svg>
-export function OperationSummary(){
- const {text,seq}=summary.useValue()
- return text?<div id="operation-summary" className="op-summary" role="status" data-summary-seq={seq}>
-  <div className="op-summary-text">{text}</div>
-  <GlassButton size="sm" className="!px-2" aria-label={t('common.close')} onClick={()=>operationSummary(null)}>{icon('ri-close-line')}</GlassButton>
- </div>:null
-}
 function Empty({title,desc,sep,icon:glyph,tone,card,chips,warning,permission,actions}:Notice){
  return <div className={'files-empty'+(card?' sd-empty-state':'')}>
   <div className={'files-empty-ico '+(tone||'')}>{glyph?icon(glyph):<span className="spin" aria-hidden="true"/>}</div>

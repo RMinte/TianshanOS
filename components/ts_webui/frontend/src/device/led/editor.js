@@ -1,5 +1,6 @@
 import { animateSheetHeight } from "../shared/controls.js"
 import { filterConfig, getParamLabel, paramLabels, openFilePickerFor } from "./matrix.js"
+import { capturePageValidity } from "../config/store.js"
 import { showOperationSummary } from "../files/directory.js"
 import { failureText, reportFailure, showToast } from "../shared/feedback.js"
 
@@ -60,19 +61,22 @@ async function quickFillColor(device, color) {
 }
 
 async function allLedsOff() {
+    const pageCurrent = capturePageValidity();
     const devices = window.ledDevicesCache || [];
     let success = 0; const failures = [];
     for (const dev of devices) {
         try {
             requireApiSuccess(await api.call('led.clear', {device: dev.name, off: true}, 'POST'), 'ledClear');
             success++;
-            ledStates[dev.name] = false;
-            updateLedCardState(dev.name, false);
+            if (pageCurrent()) {
+                ledStates[dev.name] = false;
+                updateLedCardState(dev.name, false);
+            }
         } catch (e) {
             failures.push({path: dev.name, message: failureText({ op: 'led.clear', error: e, endpoint: 'led.clear', write: true })});
         }
     }
-    showOperationSummary('promptRepair.ledSummary', success, failures);
+    if (pageCurrent()) showOperationSummary('promptRepair.ledSummary', success, failures);
 }
 
 function updateLedCardState(device,isOn,effect){

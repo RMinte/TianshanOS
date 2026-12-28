@@ -1,6 +1,6 @@
 import {formIssue} from './FormFeedback'
 import {Control} from './Control'
-import {OperationSummary,operationSummary} from './pages/FileDirectory'
+import {OperationSummary,operationSummary} from './OperationSummary'
 import {closePreferences} from './Preferences'
 import {useLayoutEffect,useSyncExternalStore,type ReactNode,type ComponentProps,Fragment} from 'react'
 import {flushSync} from 'react-dom'

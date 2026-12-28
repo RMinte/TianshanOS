@@ -83,7 +83,7 @@ class Router {
         this.navigation = navigation;
         navigation.onDispose(() => {
             Tianshan.disposeQuestions();
-            document.getElementById('operation-summary')?.remove();
+            Tianshan.operationSummary(null);
             if (typeof stopDeviceStateMonitor === 'function') stopDeviceStateMonitor();
             if (typeof stopSystemPageTimers === 'function') stopSystemPageTimers();
             if (typeof stopDataWidgetsAutoRefresh === 'function') stopDataWidgetsAutoRefresh();
