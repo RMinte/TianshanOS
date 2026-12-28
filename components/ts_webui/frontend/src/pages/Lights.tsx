@@ -8,7 +8,7 @@ import {CardToolbar,RevealAction} from '../Control'
 import {InfoTip} from '../InfoTip'
 import RangeSlider from '@/components/liquid-glass/controls/RangeSlider'
 
-type Light={name:string,description:string,on:boolean,status:string,matrix:boolean,brightness:number,h:number,s:number}
+type Light={name:string,label?:string,description:string,on:boolean,status:string,matrix:boolean,brightness:number,h:number,s:number}
 type Hooks={
  open:(device:string,tab:string)=>void,stop:(device:string)=>void,save:(device:string)=>void,toggle:(device:string)=>void,
  brightness:(device:string,value:number)=>void,color:(device:string,h:number,s:number)=>void,
@@ -132,7 +132,7 @@ const Card=memo(function Card({light:l,hooks:a}:{light:Light,hooks:Hooks}){
   <div className="led-h">
    <div className="led-summary">
     <div className="led-name">
-     <span className="t-section">{name.charAt(0).toUpperCase()+name.slice(1)}</span>
+     <span className="t-section">{l.label||name.charAt(0).toUpperCase()+name.slice(1)}</span>
      <InfoTip label={l.description}>{l.description}</InfoTip>
     </div>
     <span className="state led-device-status">{l.status}</span>

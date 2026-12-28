@@ -25,11 +25,15 @@ function hexToHs(hex) {
 }
 // 每台设备上次松手时的色相：白光（饱和度 0）读回后没有色相信息，刷新卡片时用它保持滑块位置
 const ledHueMemory = {};
+function ledDisplayName(name){
+    const key={touch:'ledPage.nameTouch',board:'ledPage.nameBoard',matrix:'ledPage.nameMatrix'}[name.toLowerCase()];
+    return key?t(key):name.charAt(0).toUpperCase()+name.slice(1);
+}
 function lightModel(dev){
     const name=dev.name,current=dev.current||{};
     const description=t({board:'ledPage.descBoard',touch:'ledPage.descTouch',matrix:'ledPage.descMatrix'}[name.toLowerCase()]||'ledPage.deviceDefault');
     const {h,s}=hexToHs(rgbToHex(current.color||{r:255,g:255,b:255}));
-    return {name,description,brightness:dev.brightness??0,h:s===0?(ledHueMemory[name]??h):h,s,
+    return {name,label:ledDisplayName(name),description,brightness:dev.brightness??0,h:s===0?(ledHueMemory[name]??h):h,s,
         matrix:name==='matrix'||dev.layout==='matrix',...lightStatus(!!current.on,current.animation)};
 }
 function lightStatus(on,effect){
@@ -94,7 +98,7 @@ function openLedModal(device, type) {
     currentLedModal = { device, type };
     selectedModalFilter = null;
 
-    const deviceName = device.charAt(0).toUpperCase() + device.slice(1);
+    const deviceName = ledDisplayName(device);
     const deviceData = window.ledDevicesCache?.find(d => d.name === device);
     const isMatrix = device === 'matrix' || deviceData?.layout === 'matrix';
     const titleText = `${t('led.settingsTitle')} · ${type === 'colorcorrection' ? t('ledPage.colorCorrectionTitle') : deviceName}`;
