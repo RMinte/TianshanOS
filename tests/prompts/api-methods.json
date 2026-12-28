@@ -270,6 +270,8 @@
     "time.set_ntp": 14,
     "time.set_timezone": 14,
     "time.sync": 14,
+    "ui.quick_order.get": 3,
+    "ui.quick_order.set": 14,
     "ui.widgets.get": 3,
     "ui.widgets.set": 14,
     "wifi.connect": 14,

@@ -31,6 +31,7 @@ const data = {
  'led/list':{devices:['board','touch','matrix'].map(name=>({name,brightness:128,count:name==='matrix'?256:1,layout:name==='matrix'?'matrix':'strip',width:16,height:16,current:{on:true,color:{r:255,g:136,b:0}}}))},
  'led/effect/list':{effects:[]},'led/filter/list':{filters:[]},
  'ui/widgets/get':{widgets:[],refresh_interval:3000},
+ 'ui/quick_order/get':{order:[],revision:0},
  'device/usb/status':{target:'agx'},'device/status':{power:true,state:'running',devices:[]},'device/ping':{success:true,reachable:true},
  'storage/status':{sd:{mounted:true,total:1073741824,used:1048576},spiffs:{mounted:true,total:2097152,used:1048576}},
  'storage/list':{entries:[{name:'fixture.txt',type:'file',size:1024},{name:'images',type:'dir',size:0}]},

@@ -204,7 +204,8 @@ static void collect_batch(target_t *targets, unsigned n, ts_ws_reservation_t *re
                     any=true;
                     ok=ts_ws_json_reference(dashboard,fields[i],data[i]);
                 }
-                if(ok && any) payload=dashboard;
+                if (ok && any && cJSON_AddNumberToObject(dashboard, "quick_order_rev", ts_api_quick_order_revision()))
+                    payload=dashboard;
             } else payload=data[topics[topic].metric];
             if(payload && ts_ws_reserved_json(&reserved[topic],topics[topic].name,payload,esp_timer_get_time()/1000000)) m=reserved[topic].message;
             portENTER_CRITICAL(&s_lock);

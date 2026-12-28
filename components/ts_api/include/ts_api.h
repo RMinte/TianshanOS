@@ -440,6 +440,8 @@ esp_err_t ts_api_auth_register(void);
  * @brief Register UI Configuration APIs
  */
 esp_err_t ts_api_ui_register(void);
+/** Boot-local revision of the last committed dashboard quick action order. */
+uint32_t ts_api_quick_order_revision(void);
 
 /* ts_api_var_register 已废弃，统一使用 ts_api_automation_register */
 

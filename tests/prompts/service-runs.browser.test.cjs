@@ -321,7 +321,7 @@ for(const lang of ['zh-CN','en-US'])test(lang+': locked admin can trigger the sa
    await page.waitForFunction(()=>!document.getElementById('quick-action-model-rule').classList.contains('triggering'));
   }
   const saved={id:'model-rule',active_version:'00000000000000000000000000000001'};
-  assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params),[saved,saved]);
+  assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params),[saved]);
   assert(!calls.some(c=>c.endpoint==='automation/actions/list'));
   assert.equal(d.state.starts.length+d.state.logs.length,0);
  });
@@ -330,6 +330,70 @@ for(const lang of ['zh-CN','en-US'])test(lang+': locked admin can trigger the sa
 function dashboardFixture(d) {
  return call=>call.endpoint==='automation/rules/list'?{code:0,data:{active_version:'00000000000000000000000000000001',loaded:true,rules:[{id:'model-rule',name:'Qwen model with a long name',enabled:true,manual_trigger:true,allow_manual_trigger:true,show_on_dashboard:true,runtime_active:true,ssh_commands:['model']}]}}:d.respond(call);
 }
+function withQuickOrder(ids,run){
+ const d=serviceFixture();
+ const rules=ids.map(id=>({id,name:id,show_on_dashboard:true}));
+ let order=[],revision=0;
+ return kit.withPage('en-US',call=>{
+  if(call.endpoint==='automation/rules/list')return {code:0,data:{loaded:true,rules}};
+  if(call.endpoint==='ui/quick_order/get')return {code:0,data:{order,revision}};
+  if(call.endpoint==='ui/quick_order/set'){
+   order=call.params.order;
+   return {code:0,data:{revision:++revision,nvs_saved:true}};
+  }
+  return d.respond(call);
+ },run);
+}
+test('a tall quick action stays in its new row as the pointer moves inside the slot',()=>
+ withQuickOrder(['a','b','c','d'],async({page})=>{
+  await page.setViewportSize({width:985,height:960});
+  await page.evaluate(async()=>{
+   api.token='fixture';api.level='admin';
+   await router.navigate();
+   renderAutomaticStarts([{id:'a',state:'waiting',retry_after_ms:9200}]);
+  });
+  const grid=page.locator('#quick-actions-grid');
+  await grid.evaluate(g=>g.scrollIntoView({block:'center',behavior:'instant'}));
+  await grid.locator('#quick-action-a').hover({position:{x:90,y:32}});
+  await page.mouse.down();
+  const slot=grid.locator('.drag-active-source');
+  await slot.waitFor();
+  const target=await grid.locator('#quick-action-d').boundingBox();
+  const x=target.x+target.width*.83;
+  await page.mouse.move(x,target.y+target.height*.78);
+  const moved=await slot.boundingBox();
+  assert(moved.y<target.y);
+  await page.mouse.move(x,moved.y+17);
+  const saved=page.waitForRequest('**/api/v1/ui/quick_order/set');
+  await page.mouse.up();
+  assert.deepEqual((await saved).postDataJSON().order,['b','c','d','a']);
+ }));
+test('dashboard saves the last queued drag before reading the order on return',()=>
+ withQuickOrder(['a','b','c'],async({page,calls})=>{
+  const release=Promise.withResolvers();
+  await page.route('**/api/v1/ui/quick_order/set',async route=>{
+   await release.promise;
+   await route.continue();
+  },{times:1});
+  await page.evaluate(()=>{api.token='fixture';api.level='admin';location.hash='/';});
+  const grid=page.locator('#quick-actions-grid'),cards=grid.locator('.quick-action-card');
+  for(let i=0;i<2;i++){
+   await cards.nth(2).hover({position:{x:30,y:24}});
+   await page.mouse.down();
+   await grid.locator('.drag-active-source').waitFor();
+   await cards.first().hover({position:{x:30,y:24}});
+   await page.mouse.up();
+  }
+  await page.evaluate(()=>router.navigate('/network'));
+  await grid.waitFor({state:'detached'});
+  await page.evaluate(()=>router.navigate('/'));
+  await grid.waitFor({state:'attached'});
+  release.resolve();
+  await cards.nth(2).waitFor();
+  assert.deepEqual(calls.filter(c=>c.endpoint.startsWith('ui/quick_order/')).map(c=>c.params.order||'get'),
+   ['get',['c','a','b'],['b','c','a'],'get']);
+  assert.deepEqual(await cards.evaluateAll(els=>els.map(el=>el.dataset.ruleId)),['b','c','a']);
+ }));
 for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard has explicit controls and start clicks submit exactly once`,async()=>{
  const d=serviceFixture();const respond=dashboardFixture(d);
  await kit.withPage(lang,respond,async({page,calls})=>{
@@ -351,7 +415,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard has explicit contro
   assert.equal(calls.find(c=>c.endpoint==='automation/rules/trigger').params.active_version,'00000000000000000000000000000001');
   await card.locator('.quick-action-name').click();
   await page.waitForFunction(()=>!document.getElementById('quick-action-model-rule').classList.contains('triggering'));
-  assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,2);
+  assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,1);
   assert.equal(d.state.controls.length,0);
  });
 });

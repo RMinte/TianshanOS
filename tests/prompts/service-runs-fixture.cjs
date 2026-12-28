@@ -11,6 +11,7 @@ function serviceFixture() {
  const ok=data=>({code:0,data});
  const respond=call=>{
   const {endpoint:e,params:p}=call;
+  if(e==='ui/quick_order/get')return ok({order:[],revision:0});
   if(e==='ui/widgets/get')return ok({widgets:[],refresh_interval:5000,source:'default'});
   if(e==='ui/widgets/set')return ok({nvs_saved:true});
   if(e==='automation/services/list') return ok({items:[...state.runs.values()].map(x=>({...x}))});
