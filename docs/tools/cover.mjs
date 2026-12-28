@@ -1,7 +1,17 @@
 // The two marks come from the shipping interface. All ridgelines are drawn locally.
 export function branding(index) {
-  const svgs = index.match(/<div class="brand">([\s\S]*?)<\/div>/)?.[1].match(/<svg\b.*?<\/svg>/gs);
-  if (svgs?.length !== 2 || !svgs[1].includes('TianshanOS')) throw Error('Review WebUI branding');
+  // Extract the unhydrated mountain and wordmark. The interactive pixel
+  // layers never belong on a printed cover. Fail closed on new JSX.
+  const marks = index.match(/<svg\b[\s\S]*?<\/svg>/g) ?? [];
+  const svgs = marks.map(mark => mark
+    .replace(/\{hydrated&&<path className="brand-bg-dots"[^>]*\/>\}/g, '')
+    .replaceAll('{hydrated&&<Pixels/>}', '')
+    .replaceAll(' className={hydrated?"brand-vec":undefined}', '')
+    .replaceAll('className=', 'class=').replaceAll('strokeWidth=', 'stroke-width=')
+    .replaceAll('strokeLinecap=', 'stroke-linecap=').replaceAll('strokeLinejoin=', 'stroke-linejoin='));
+  if (svgs.length !== 2 || !svgs[0].includes('viewBox="0 0 30 30"') ||
+      !svgs[1].includes('aria-label="TianshanOS"') || svgs.some(s => /[{}]|<[^/]*(?:script|onClick)/i.test(s)))
+    throw Error('Review WebUI branding');
   return svgs.join('').replaceAll('#1d1d1f', 'currentColor');
 }
 

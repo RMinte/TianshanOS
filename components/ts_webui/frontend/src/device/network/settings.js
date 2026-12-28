@@ -1,0 +1,614 @@
+import { setFieldText } from "../../fieldText"
+import { capturePageValidity } from "../config/store.js"
+import { refreshInterval } from "../session/connection.js"
+import { stopServiceStatusRefresh } from "../services/dashboard.js"
+import { failureText, reportFailure, showToast } from "../shared/feedback.js"
+
+// =========================================================================
+//                         网络页面
+// =========================================================================
+
+const NETWORK_LPMU_ACCESS_POLL_MS = 1500;
+let networkLpmuAccessPollTimer = null;
+let networkLpmuAccessRequesting = null;
+let networkLpmuAccessSubmitting = null;
+let networkLpmuAccessUncertain = false;
+let networkLpmuAccessLastInfo = { stage: 'idle', running: false };
+
+async function loadNetworkPage() {
+    const pageCurrent = capturePageValidity();
+    clearInterval(refreshInterval);
+    stopServiceStatusRefresh();
+    stopNetworkLpmuAccessPolling();
+
+    // 取消系统页面的订阅
+
+    const content = document.getElementById('page-content');
+    Tianshan.accessState(null);
+    Tianshan.publishNetwork(null);
+    Tianshan.renderNetwork({
+        actions: {
+            setWifiMode,
+            showWifiScan: event => { showWifiScan() },
+            disconnectWifi: event => { disconnectWifi() },
+            showApConfig: event => { showApConfig() },
+            showApStations: event => { showApStations() },
+            setHostname,
+            showDhcpClients: event => { showDhcpClients() },
+            toggleNat,
+            saveNatConfig: event => { saveNatConfig() },
+            showNetworkLpmuAccessResult: event => { showNetworkLpmuAccessResult(networkLpmuAccessLastInfo) },
+            startNetworkLpmuAccess: event => { startNetworkLpmuAccess() }
+        },
+    });
+    router.navigation?.onDispose(hideNetworkDialog);
+    router.navigation?.onDispose(()=>{
+        const input=document.getElementById('network-lpmu-sudo-password');
+        if (input) input.value='';
+        Tianshan.accessState(null);
+    });
+
+    await refreshNetworkPage();
+    if (!pageCurrent()) return;
+    await refreshNetworkLpmuAccessStatus(false);
+    if (!pageCurrent()) return;
+    if (!networkLpmuAccessUncertain && (networkLpmuAccessLastInfo?.running || networkLpmuAccessSubmitting)) {
+        startNetworkLpmuAccessPolling();
+    }
+}
+
+// 网络页面 Tab 切换
+async function refreshNetworkPage() {
+    const pageCurrent = capturePageValidity();
+    // 综合网络状态
+    try {
+        const status = await api.networkStatus();
+        if (!pageCurrent()) return;
+        if (status.data) {
+            const data = status.data;
+
+            const setState = (id, ok, text) => {
+                const el = document.getElementById(id);
+                el.className = ok ? 'state ok' : 'state';
+                el.textContent = text;
+            };
+            const connText = (ok) => t(ok ? 'status.connected' : 'status.disconnected');
+
+            // 主机名
+            document.getElementById('net-hostname').textContent = data.hostname || '-';
+
+            // 以太网
+            const eth = data.ethernet || {};
+            const ethConnected = eth.status === 'connected' || eth.link_up;
+            updateIfaceStatus('net-iface-eth', ethConnected);
+            setState('eth-quick-status', ethConnected, connText(ethConnected));
+            document.getElementById('eth-quick-ip').textContent = eth.ip || '-';
+
+            setState('net-eth-link', ethConnected, connText(ethConnected));
+            document.getElementById('net-eth-ip').textContent = eth.ip || '-';
+            document.getElementById('net-eth-netmask').textContent = eth.netmask || '-';
+            document.getElementById('net-eth-gw').textContent = eth.gateway || '-';
+            document.getElementById('net-eth-dns').textContent = eth.dns1 || '-';
+            document.getElementById('net-eth-mac').textContent = eth.mac || '-';
+
+            // WiFi STA
+            const wifiSta = data.wifi_sta || {};
+            const staConnected = wifiSta.connected || wifiSta.status === 'connected';
+            updateIfaceStatus('net-iface-wifi', staConnected);
+            setState('wifi-quick-status', staConnected, connText(staConnected));
+            document.getElementById('wifi-quick-ip').textContent = wifiSta.ip || '-';
+
+            setState('net-wifi-sta-status', staConnected, connText(staConnected));
+            document.getElementById('net-wifi-sta-ssid').textContent = wifiSta.ssid || '-';
+            document.getElementById('net-wifi-sta-ip').textContent = wifiSta.ip || '-';
+            document.getElementById('net-wifi-sta-rssi').textContent = wifiSta.rssi ? `${wifiSta.rssi} dBm ${getSignalBars(wifiSta.rssi)}` : '-';
+
+            // 根据连接状态显示/隐藏断开按钮
+            document.getElementById('wifi-disconnect-btn').classList.toggle('hidden', !staConnected);
+
+            // WiFi AP
+            const wifiAp = data.wifi_ap || {};
+            const apActive = wifiAp.status === 'connected' || wifiAp.active;
+            const apClients = wifiAp.sta_count || 0;
+            const apText = t(apActive ? 'status.running' : 'status.notEnabled');
+            updateIfaceStatus('net-iface-ap', apActive);
+            setState('ap-quick-status', apActive, apText);
+            document.getElementById('ap-quick-clients').textContent = apActive ? t('networkPage.devicesCount', { count: apClients }) : '-';
+
+            setState('net-wifi-ap-status', apActive, apText);
+            document.getElementById('net-wifi-ap-ssid').textContent = wifiAp.ssid || '-';
+            document.getElementById('net-wifi-ap-ip').textContent = wifiAp.ip || '-';
+            document.getElementById('net-wifi-ap-sta-count').textContent = apClients;
+        }
+    } catch (e) {
+        if (!pageCurrent()) return; console.log('Network status error:', e); }
+
+    // WiFi 模式
+    let currentWifiMode = 'off';
+    try {
+        const mode = await api.wifiMode();
+        if (!pageCurrent()) return;
+        if (mode.data) {
+            currentWifiMode = mode.data.mode || 'off';
+            Tianshan.publishNetwork({mode:currentWifiMode});
+
+            // 根据模式显示/隐藏相关区域
+            const staSection = document.getElementById('wifi-sta-section');
+            const apSection = document.getElementById('wifi-ap-section');
+            const scanBtn = document.getElementById('wifi-scan-btn');
+            const apConfigBtn = document.getElementById('ap-config-btn');
+            const apStationsBtn = document.getElementById('ap-stations-btn');
+
+            const canSta = (currentWifiMode === 'sta' || currentWifiMode === 'apsta');
+            const canAp = (currentWifiMode === 'ap' || currentWifiMode === 'apsta');
+
+            staSection.style.display = canSta ? 'block' : 'none';
+            apSection.style.display = canAp ? 'block' : 'none';
+
+            scanBtn.disabled = !canSta;
+            apConfigBtn.disabled = !canAp;
+            apStationsBtn.disabled = !canAp;
+        }
+    } catch (e) {
+        if (!pageCurrent()) return; console.log('WiFi mode error:', e); }
+
+    // DHCP 状态
+    try {
+        const dhcp = await api.dhcpStatus();
+        if (!pageCurrent()) return;
+        if (dhcp.data) {
+            Tianshan.publishNetwork({dhcp:dhcp.data});
+        }
+    } catch (e) {
+        if (!pageCurrent()) return; console.log('DHCP error:', e); }
+
+    // NAT 状态
+    try {
+        const nat = await api.natStatus();
+        if (!pageCurrent()) return;
+        if (nat.data) {
+            const enabled = nat.data.enabled;
+            const wifiConnected = nat.data.wifi_connected;
+            const ethUp = nat.data.eth_up;
+
+            Tianshan.publishNetwork({enabled:!!enabled,wifi:!!wifiConnected,ethernet:!!ethUp,available:!!(enabled||(wifiConnected&&ethUp))});
+        }
+    } catch (e) {
+        if (!pageCurrent()) return; console.log('NAT error:', e); }
+}
+
+async function startNetworkLpmuAccess() {
+    if (networkLpmuAccessSubmitting) return;
+    if (networkLpmuAccessUncertain) {
+        const pageCurrent = capturePageValidity();
+        await refreshNetworkLpmuAccessStatus();
+        if (!pageCurrent()) return;
+        if (!networkLpmuAccessUncertain && networkLpmuAccessLastInfo.running) startNetworkLpmuAccessPolling();
+        return;
+    }
+    if (networkLpmuAccessLastInfo?.running || document.getElementById('network-lpmu-password-modal')) return;
+    Tianshan.accessState({dialog:'password',open:true});
+
+}
+
+function closeNetworkLpmuPasswordModal() {
+    const input = document.getElementById('network-lpmu-sudo-password');
+    if (input) input.value = '';
+    Tianshan.accessState({open:false});
+}
+
+function showNetworkLpmuAccessResult(info) {
+    Tianshan.accessState({dialog:info,open:true});
+}
+
+async function readAccessLog(runId,offset) {
+    return requireApiSuccess(await api.lpmuAccessLog(runId,offset),'network.lpmu_access.log').data;
+}
+
+async function submitNetworkLpmuAccess() {
+    if (networkLpmuAccessLastInfo?.running || networkLpmuAccessSubmitting || networkLpmuAccessUncertain) return;
+    const pageCurrent = capturePageValidity();
+    const input = document.getElementById('network-lpmu-sudo-password');
+    if (!input) return;
+    let password = input.value;
+    if (!password || /[\r\n]/.test(password)) {
+        fieldError(input, t('networkPage.lpmuAccessPasswordRequired'));
+        return;
+    }
+    closeNetworkLpmuPasswordModal();
+    stopNetworkLpmuAccessPolling();
+    const submission = {};
+    networkLpmuAccessSubmitting = submission;
+    renderNetworkLpmuAccessStatus({ stage: 'check', status: 'running', running: true });
+
+    try {
+        const request = api.lpmuAccessStart(password);
+        password = '';
+        const result = requireApiSuccess(await request, 'network.lpmu_access.start');
+        if (!pageCurrent()) return;
+        networkLpmuAccessSubmitting = null;
+
+        let data = result.data || {};
+        if (data === null || typeof data !== 'object') {
+            data = { summary: data };
+        }
+        if (!data.stage && !data.status && data.running !== false) {
+            data = { ...data, stage: 'check', running: true };
+        }
+
+        renderNetworkLpmuAccessStatus(data);
+        startNetworkLpmuAccessPolling();
+        await refreshNetworkLpmuAccessStatus();
+    } catch (e) {
+        if (!pageCurrent()) return;
+        networkLpmuAccessSubmitting = null;
+        stopNetworkLpmuAccessPolling();
+        const spec = { op: 'network.lpmuaccess', error: e, endpoint: 'lpmu.access.start', write: true };
+        if (typeof e.code === 'number' && e.code !== 0 && !e.uncertain) {
+            reportFailure(spec);
+            // A rejected start can mean another task is already active. Read
+            // its state rather than inventing a failed remote execution.
+            await refreshNetworkLpmuAccessStatus(false);
+            if (!pageCurrent()) return;
+            if (!networkLpmuAccessUncertain && networkLpmuAccessLastInfo.running) startNetworkLpmuAccessPolling();
+        } else {
+            showNetworkLpmuAccessStatusUnknown(failureText(spec));
+        }
+    } finally {
+        password = '';
+        if (networkLpmuAccessSubmitting === submission) networkLpmuAccessSubmitting = null;
+    }
+}
+
+function startNetworkLpmuAccessPolling() {
+    stopNetworkLpmuAccessPolling();
+    networkLpmuAccessPollTimer = setInterval(refreshNetworkLpmuAccessStatus, NETWORK_LPMU_ACCESS_POLL_MS);
+}
+
+function stopNetworkLpmuAccessPolling() {
+    networkLpmuAccessRequesting = null;
+    if (networkLpmuAccessPollTimer) {
+        clearInterval(networkLpmuAccessPollTimer);
+        networkLpmuAccessPollTimer = null;
+    }
+}
+
+async function refreshNetworkLpmuAccessStatus(notifyResult = true) {
+    const pageCurrent = capturePageValidity();
+    if (networkLpmuAccessRequesting) return;
+    if (!document.getElementById('network-lpmu-access-btn')) {
+        stopNetworkLpmuAccessPolling();
+        return;
+    }
+
+    const wasRunning = !!networkLpmuAccessLastInfo?.running;
+    const request = { runId: networkLpmuAccessLastInfo.runId };
+    networkLpmuAccessRequesting = request;
+    const requestCurrent = () => pageCurrent() && networkLpmuAccessRequesting === request &&
+        networkLpmuAccessLastInfo.runId === request.runId;
+
+    try {
+        const result = await api.lpmuAccessStatus();
+        if (!requestCurrent()) return;
+        if (!result || result.code !== 0) {
+            throw new ApiOperationError(result || {}, 'lpmu.access.status');
+        }
+
+        const info = renderNetworkLpmuAccessStatus(result.data || {});
+        if (!info.running && !networkLpmuAccessSubmitting) {
+            stopNetworkLpmuAccessPolling();
+            if (notifyResult && wasRunning && request.runId === info.runId && (info.success || info.failed)) {
+                showNetworkLpmuAccessResult(info);
+            }
+        }
+    } catch (e) {
+        if (!requestCurrent()) return;
+        stopNetworkLpmuAccessPolling();
+        const msg = failureText({ op: 'network.lpmuaccessstatus', error: e, endpoint: 'lpmu.access.status', write: false });
+        showNetworkLpmuAccessStatusUnknown(msg);
+    } finally {
+        if (networkLpmuAccessRequesting === request) networkLpmuAccessRequesting = null;
+    }
+}
+
+function showNetworkLpmuAccessStatusUnknown(message) {
+    networkLpmuAccessUncertain = true;
+    Tianshan.accessState({uncertain:message,info:undefined,busy:!!networkLpmuAccessSubmitting});
+}
+
+function renderNetworkLpmuAccessStatus(statusData = {}, fallbackMessage = '') {
+    const info = normalizeNetworkLpmuAccessStatus(statusData, fallbackMessage);
+    networkLpmuAccessLastInfo = info;
+    networkLpmuAccessUncertain = false;
+    Tianshan.accessState({info,uncertain:undefined,busy:!!networkLpmuAccessSubmitting});
+    return info;
+}
+
+function normalizeNetworkLpmuAccessStatus(statusData = {}, fallbackMessage = '') {
+    let data = statusData || {};
+    if (data === null || typeof data !== 'object') {
+        data = { summary: data };
+    }
+
+    const raw = String(data.stage || data.step || data.status || data.state || '').toLowerCase();
+    let stage = normalizeNetworkLpmuAccessStage(raw, data);
+    let running = data.running === true || data.busy === true;
+
+    if (!running && ['check', 'upload', 'unpack', 'execute'].includes(stage)) {
+        running = data.running !== false && data.done !== true;
+    }
+    const failed = !running && (stage === 'failed' || !!data.error || !!data.last_error);
+    const success = !running && stage === 'success' && !failed;
+    const finishing = running && (stage === 'success' || stage === 'failed');
+    if (finishing) stage = 'execute';
+
+    const errorText = data.error || data.last_error || data.stderr;
+    const safeFallback = fallbackMessage && fallbackMessage !== 'OK' ? fallbackMessage : '';
+    const outputText = data.summary || data.output_tail || data.output || data.stdout || data.message || safeFallback;
+    const reason = networkAccessReason(data, String(errorText || '').trim());
+    const unconfirmed = failed && reason === 'access_unconfirmed';
+    const scriptError = reason === 'access_script_failed' ? extractNetworkLpmuAccessScriptError(outputText) : '';
+    const summary = success ? t('networkPage.lpmuAccessResultDescription') :
+        unconfirmed ? t('networkPage.lpmuAccessUnconfirmed') : failed ?
+        scriptError || describeFailure({op: 'network.lpmuresult',
+            result: {code: 7, error: String(errorText || ''), data: {reason}}, write: false}).message : '';
+
+    return { stage, phase: finishing ? stage : (raw || stage), running, success, failed, summary,
+        failureStage: failed && typeof data.failure_stage === 'string' ? data.failure_stage : '',
+        technicalError: failed ? String(errorText || '') : '', outputTail: failed ? String(outputText || '') : '', runId: data.run_id };
+}
+
+function extractNetworkLpmuAccessScriptError(value) {
+    const lines = String(value || '').replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').split(/\r?\n/);
+    // Only the latest explicit failure marker can explain this execution.
+    // An unfamiliar final error must not revive an earlier known diagnosis.
+    for (let i = lines.length - 1; i >= 0; i--) {
+        const line = lines[i].trim();
+        const match = line.match(/^✗\s*错误[：:]\s*(.+)$/);
+        if (match) return match[1] === '没有找到可用的互联网连接' ? t('networkPage.lpmuAccessNoInternet') : '';
+        if (/^sudo:/.test(line)) return /^sudo: \d+ incorrect password attempts?$/.test(line) ?
+            t('networkPage.lpmuAccessPasswordIncorrect') : '';
+    }
+    return '';
+}
+
+function normalizeNetworkLpmuAccessStage(raw, data = {}) {
+    if (!raw) return data.running ? 'check' : 'idle';
+    // Exact values: "uploading" also contains "load", so substring ordering is unsafe.
+    const stages = {
+        idle: 'idle', queued: 'check', finding_host: 'check', loading_key: 'check',
+        connecting: 'check', verifying_host: 'check', checking_remote: 'check',
+        uploading: 'upload', extracting: 'unpack', chmod: 'execute', running_script: 'execute',
+        success: 'success', failed: 'failed',
+        check: 'check', upload: 'upload', unpack: 'unpack', execute: 'execute',
+        pending: data.running ? 'check' : 'idle', running: 'execute',
+        done: 'success', complete: 'success', error: 'failed'
+    };
+    return Object.hasOwn(stages, raw) ? stages[raw] : 'unknown';
+}
+
+function getNetworkLpmuAccessStageLabel(stage) {
+    const keys = {
+        idle: 'lpmuAccessIdle', pending: 'lpmuAccessStageQueued', running: 'lpmuAccessStageExecute',
+        queued: 'lpmuAccessStageQueued', finding_host: 'lpmuAccessStageHost',
+        loading_key: 'lpmuAccessStageKey', connecting: 'lpmuAccessStageConnect', verifying_host: 'lpmuAccessStageVerify',
+        checking_remote: 'lpmuAccessStageCheck', uploading: 'lpmuAccessStageUpload', extracting: 'lpmuAccessStageUnpack',
+        chmod: 'lpmuAccessStagePermissions', running_script: 'lpmuAccessStageExecute',
+        check: 'lpmuAccessStageCheck', upload: 'lpmuAccessStageUpload', unpack: 'lpmuAccessStageUnpack', execute: 'lpmuAccessStageExecute',
+        success: 'lpmuAccessSuccess', failed: 'lpmuAccessFailed'
+    };
+    return t('networkPage.' + (Object.hasOwn(keys, stage) ? keys[stage] : 'lpmuAccessStageUnknown'));
+}
+
+// 更新接口状态样式
+function updateIfaceStatus(elementId, isActive) {
+    const el = document.getElementById(elementId);
+    if (el) el.dataset.active = isActive ? '1' : '0';
+}
+
+function getSignalBars(rssi) {
+    if (rssi >= -50) return '████';
+    if (rssi >= -60) return '███░';
+    if (rssi >= -70) return '██░░';
+    if (rssi >= -80) return '█░░░';
+    return '░░░░';
+}
+
+// 设置 WiFi 模式
+async function setWifiMode(mode) {
+    const current = capturePageValidity();
+    try {
+        requireApiSuccess(await api.wifiMode(mode), 'wifiMode');
+        if (!current()) return;
+        showToast(mode === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + mode) }), 'success');
+        await refreshNetworkPage();
+    } catch (e) {
+        reportFailure({ op: 'wifi.mode', error: e, write: true });
+    }
+}
+
+// 设置主机名
+async function setHostname() {
+    const name = document.getElementById('hostname-input').value.trim();
+    if (!name) {
+        showToast((typeof t === 'function' ? t('toast.enterHostname') : '请输入主机名'), 'error');
+        return;
+    }
+    const input=document.getElementById('hostname-input');
+    if(input.disabled)return false;
+    input.disabled=true;
+    try {
+        requireApiSuccess(await api.hostname(name),'hostname');
+        if(!input.isConnected)return false;
+        showToast(t('toast.hostnameSet'),'success');
+        setFieldText(input, '');
+        await refreshNetworkPage();
+        return true;
+    }catch(error){
+        if(input.isConnected)reportFailure({op:'system.hostname',error,write:true});
+        return false;
+    }finally{input.disabled=false;}
+}
+
+let dialogRead = 0;
+function hideNetworkDialog(){
+    ++dialogRead;
+    Tianshan.networkDialog(null);
+}
+async function networkRows(kind,spec,read,iface) {
+    const token=++dialogRead;
+    const current=capturePageValidity();
+    Tianshan.networkDialog({kind,iface,busy:true});
+    try{
+        const rows=await read();
+        if(current()&&token===dialogRead)Tianshan.networkDialog({kind,iface,busy:false,rows});
+    }catch(error){
+        if(current()&&token===dialogRead)Tianshan.networkDialog({kind,iface,busy:false,
+            failure:describeFailure({...spec,error})});
+    }
+}
+function showWifiScan() {
+    return networkRows('scan',{op:'wifi.scan',write:false,endpoint:'network.wifi.scan'},async()=>{
+        const result=requireApiSuccess(await api.wifiScan(),'network.wifi.scan');
+        return [...(result.data?.networks||[])].sort((a,b)=>b.rssi-a.rssi);
+    });
+}
+
+function escapeHtml(str) {
+    return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+
+// 必填校验（替代 alert）：字段边框变红，下方一行 12px 红字，焦点移到该字段；提示消失时机：用户修改该字段
+function clearFieldErrors() {
+    Tianshan.formIssue(null);
+}
+
+function readNumericInput(id, integer = false) {
+    const el = document.getElementById(id);
+    const raw = el?.value?.trim() ?? '';
+    const value = Number(raw);
+    if (!raw || !Number.isFinite(value) || (integer && !Number.isInteger(value)) ||
+        (el.min !== '' && el.min !== undefined && value < Number(el.min)) ||
+        (el.max !== '' && el.max !== undefined && value > Number(el.max))) {
+        fieldError(id, t('inputRepair.invalidNumber'));
+        throw new RangeError('Invalid numeric input: ' + id);
+    }
+    return value;
+}
+
+function fieldError(id, message) {
+    clearFieldErrors();
+    const el = typeof id === 'string' ? document.getElementById(id) : id;
+    if (!el) { showToast(message, 'error'); return; }
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) if (parent.tagName === 'DETAILS') parent.open = true;
+    const host=el.closest('.row.stack')||el.closest('.row')?.querySelector('.rl')||el.closest('.fl, .sc-field')||el.parentElement;
+    Tianshan.formIssue({host,target:el,text:message});
+    const focusTarget = el.closest('.choice-field')?.querySelector('button[aria-expanded]') || el;
+    if (focusTarget.focus && !el.classList.contains('grp')) focusTarget.focus();
+}
+
+async function submitWifiConnect(ssid,password){
+    const current=capturePageValidity();
+    try{
+        requireApiSuccess(await api.wifiConnect(ssid,password),'wifi.connect');
+        if(!current())return;
+        showToast(t('toast.connecting'),'info');
+        const timer=setTimeout(()=>{if(current())refreshNetworkPage()},3000);
+        router.navigation?.onDispose(()=>clearTimeout(timer));
+    }catch(error){
+        if(current())reportFailure({op:'wifi.connect',error,write:true});
+    }
+}
+
+async function disconnectWifi() {
+    try {
+        requireApiSuccess(await api.wifiDisconnect(), 'wifiDisconnect');
+        showToast((typeof t === 'function' ? t('toast.wifiDisconnected') : '已断开 WiFi 连接'), 'success');
+        await refreshNetworkPage();
+    } catch (e) {
+        reportFailure({ op: 'wifi.disconnect', error: e, write: true });
+    }
+}
+
+// AP 接入设备
+function showApStations(){
+    return networkRows('stations',{op:'wifi.stations',write:false},async()=>{
+        const result=requireApiSuccess(await api.wifiApStations(),'wifiApStations');
+        return result.data?.stations||[];
+    });
+}
+function showApConfig(){
+    ++dialogRead;
+    Tianshan.networkDialog({kind:'ap',busy:false});
+}
+async function applyApConfig(ssid,password,channel,hidden) {
+    const token=dialogRead;
+    const current=capturePageValidity();
+    if (!ssid) {
+        showToast((typeof t === 'function' ? t('toast.ssidRequired') : '请输入 SSID'), 'error');
+        return;
+    }
+
+    if (password && password.length < 8) {
+        showToast((typeof t === 'function' ? t('toast.passwordShort') : '密码至少 8 位'), 'error');
+        return;
+    }
+
+    try {
+        requireApiSuccess(await api.wifiApConfig(ssid, password, channel, hidden), 'wifiApConfig');
+        showToast((typeof t === 'function' ? t('toast.hotspotApplied') : '热点配置已应用'), 'success');
+        if(!current()||token!==dialogRead)return;
+        hideNetworkDialog();
+        await refreshNetworkPage();
+    } catch (e) {
+        reportFailure({ op: 'wifi.applyap', error: e, write: true });
+    }
+}
+
+// DHCP 客户端
+function showDhcpClients(){return loadDhcpClients('ap')}
+function loadDhcpClients(iface){
+    return networkRows('clients',{op:'network.dhcpclients',write:false},async()=>{
+        const result=requireApiSuccess(await api.dhcpClients(iface),'dhcpClients');
+        return result.data?.clients||[];
+    },iface);
+}
+
+async function toggleNat() {
+    try {
+        const status = await api.natStatus();
+        if (status.data?.enabled) {
+            requireApiSuccess(await api.natDisable(), 'natDisable');
+            showToast(typeof t === 'function' ? t('toast.natDisabled') : 'NAT 已禁用', 'success');
+        } else {
+            requireApiSuccess(await api.natEnable(), 'natEnable');
+            showToast(typeof t === 'function' ? t('toast.natEnabled') : 'NAT 已启用', 'success');
+        }
+        await refreshNetworkPage();
+    } catch (e) {
+        reportFailure({ op: 'network.nattoggle', error: e, write: true });
+    }
+}
+
+async function saveNatConfig() {
+    try {
+        requireApiSuccess(await api.natSave(), 'natSave');
+        showToast(typeof t === 'function' ? t('toast.natConfigSaved') : 'NAT 配置已保存', 'success');
+    } catch (e) {
+        reportFailure({ op: 'network.savenat', error: e, write: true });
+    }
+}
+
+export {
+    NETWORK_LPMU_ACCESS_POLL_MS, applyApConfig, clearFieldErrors, closeNetworkLpmuPasswordModal,
+    dialogRead, disconnectWifi, escapeHtml, extractNetworkLpmuAccessScriptError, fieldError,
+    getNetworkLpmuAccessStageLabel, getSignalBars, hideNetworkDialog, loadDhcpClients, loadNetworkPage,
+    networkLpmuAccessLastInfo, networkLpmuAccessPollTimer, networkLpmuAccessRequesting,
+    networkLpmuAccessSubmitting, networkLpmuAccessUncertain, networkRows,
+    normalizeNetworkLpmuAccessStage, normalizeNetworkLpmuAccessStatus, readAccessLog, readNumericInput,
+    refreshNetworkLpmuAccessStatus, refreshNetworkPage, renderNetworkLpmuAccessStatus, saveNatConfig,
+    setHostname, setWifiMode, showApConfig, showApStations, showDhcpClients,
+    showNetworkLpmuAccessResult, showNetworkLpmuAccessStatusUnknown, showWifiScan,
+    startNetworkLpmuAccess, startNetworkLpmuAccessPolling, stopNetworkLpmuAccessPolling,
+    submitNetworkLpmuAccess, submitWifiConnect, toggleNat, updateIfaceStatus
+}

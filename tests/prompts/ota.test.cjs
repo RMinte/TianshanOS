@@ -15,7 +15,7 @@ async function device(language = 'zh-CN', includeWww = true) {
     const h = harness(language);
     await h.ready();
     if (process.env.OTA_WEB_ROOT) {
-        for (const name of ['js/lang/zh-CN.js', 'js/lang/en-US.js', 'js/api.js', 'js/terminal.js', 'js/app.js']) {
+        for (const name of ['js/lang/zh-CN.js', 'js/lang/en-US.js', 'js/api.js', 'js/terminal.js', 'js/controllers.js']) {
             h.run(fs.readFileSync(path.join(process.env.OTA_WEB_ROOT, name), 'utf8'));
         }
     } else h.load();

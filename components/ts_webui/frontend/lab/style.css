@@ -1,0 +1,5 @@
+@import "../src/glass.css";
+@source "./cases.tsx";
+body { background:radial-gradient(circle at 32% 46%,#ffe7b9,transparent 33%),linear-gradient(125deg,#dbe7ed,#9fc1c4 52%,#a7b8ca); font-family:system-ui;color:#142934; }
+main {display:grid;place-items:center;min-height:100dvh;}
+#subject {display:flex;align-items:center;justify-content:center;width:min(420px,90vw);min-height:64px}

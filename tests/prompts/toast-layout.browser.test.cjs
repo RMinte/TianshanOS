@@ -8,6 +8,13 @@ const {fixture} = require('./configuration-fixture.cjs');
 kit.install();
 
 async function bounded(page, details = true) {
+    // The native gather and height transitions continue after the click. Bound the
+    // settled content, including every button, at the requested viewport size.
+    await page.waitForFunction(()=>{
+        const pane=document.querySelector('#toast')?.closest('[data-glass-toast]');
+        return pane && !pane.hasAttribute('data-arriving') &&
+            !pane.getAnimations().some(animation=>animation.playState==='running' && animation.effect?.getTiming().iterations!==Infinity);
+    },null,{timeout:4500});
     const boxes = await page.locator('#toast').evaluate((toast, details) => {
         const box = e => {
             const r = e.getBoundingClientRect();
@@ -61,9 +68,9 @@ for (const language of ['zh-CN', 'en-US']) {
                 await page.keyboard.press('Enter');
                 assert.equal(await detail.isHidden(), true);
                 await page.keyboard.press('Tab');
-                assert.equal(await toast.locator('.toast-close').evaluate(e => e === document.activeElement), true);
+                assert.equal(await page.locator('[data-glass-toast]:has(#toast) > button[aria-label]').evaluate(e => e === document.activeElement), true);
                 await page.keyboard.press('Enter');
-                assert.equal(await toast.evaluate(e => e.classList.contains('show')), false);
+                assert.equal(await page.locator('#toast.show').count(),0);
                 assert.deepEqual(p.errors, []);
             } finally { await p.close(); }
         });
@@ -87,14 +94,14 @@ for (const language of ['zh-CN', 'en-US']) {
             await bounded(page);
             await page.locator('#toast .toast-more').click();
             await bounded(page, false);
-            await page.locator('#toast .toast-close').click();
+            await page.locator('[data-glass-toast]:has(#toast) > button[aria-label]').click();
             // A long message without details shares the same bound and remains dismissible.
             await page.evaluate(message => showFailureToast(message), message);
             await bounded(page, false);
             await readToEnd(page, '#toast .toast-msg');
             assert.equal(await page.locator('#toast .toast-more').count(), 0);
-            await page.locator('#toast .toast-close').click();
-            assert.equal(await page.locator('#toast').evaluate(e => e.classList.contains('show')), false);
+            await page.locator('[data-glass-toast]:has(#toast) > button[aria-label]').click();
+            assert.equal(await page.locator('#toast.show').count(),0);
             assert.deepEqual(p.errors, []);
         } finally { await p.close(); }
     });

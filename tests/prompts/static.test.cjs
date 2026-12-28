@@ -7,10 +7,20 @@ function walk(n,fn){if(!n||typeof n!=='object')return;fn(n);for(const v of Objec
 function choices(n){if(n?.type==='Literal'&&typeof n.value==='string')return[n.value];if(n?.type==='ConditionalExpression')return[...choices(n.consequent),...choices(n.alternate)];return[];}
 const calls=[];
 const helperNamespaces={secText:'protection.',configText:'automationConfig.',serviceRunText:'serviceRuns.'};
-for(const f of ['js/app.js','js/api.js','js/terminal.js','js/router.js'])walk(acorn.parse(read(f),{ecmaVersion:'latest',locations:true}),n=>{if(n.type==='CallExpression'&&['t',...Object.keys(helperNamespaces)].includes(n.callee.name))for(const key of choices(n.arguments[0]))calls.push({f,line:n.loc.start.line,key:(helperNamespaces[n.callee.name]||'')+key,params:n.arguments[n.callee.name==='certText'?2:1]});});
+for(const f of ['js/controllers.js','js/api.js','js/terminal.js','js/router.js'])walk(acorn.parse(read(f),{ecmaVersion:'latest',locations:true}),n=>{if(n.type==='CallExpression'&&['t',...Object.keys(helperNamespaces)].includes(n.callee.name))for(const key of choices(n.arguments[0]))calls.push({f,line:n.loc.start.line,key:(helperNamespaces[n.callee.name]||'')+key,params:n.arguments[n.callee.name==='certText'?2:1]});});
+const fs=require('node:fs'),path=require('node:path');
+const src=path.resolve(__dirname,'../../components/ts_webui/frontend/src');
+for(const f of fs.readdirSync(src,{recursive:true}).filter(f=>!f.startsWith('components') && /\.tsx?$/.test(f))){
+ const source=fs.readFileSync(path.join(src,f),'utf8');
+ for(const m of source.matchAll(/(?:\bt\(\s*|data-i18n(?:-title|-placeholder)?=|\blabel\(\s*)['"]([a-zA-Z]+\.[a-zA-Z0-9_.]+)['"]/g)){
+    const tail=source.slice(m.index+m[0].length);
+    const params=/^\s*,\s*\{/.test(tail)?acorn.parseExpressionAt(tail,tail.indexOf('{'),{ecmaVersion:'latest'}):undefined;
+    calls.push({f,key:m[1],line:source.slice(0,m.index).split('\n').length,params});
+ }
+}
 const html=read('index.html');
-for(const f of ['index.html','js/app.js','js/terminal.js'])for(const m of read(f).matchAll(/data-i18n(?:-title|-placeholder)?="([^"]+)"/g))if(!m[1].includes('${'))calls.push({f,key:m[1]});
-for(const m of read('js/app.js').matchAll(/(?:labelKey|descKey): '([^']+)'/g))calls.push({f:'dynamic widget option',key:m[1]});
+for(const f of ['index.html','js/controllers.js','js/terminal.js'])for(const m of read(f).matchAll(/data-i18n(?:-title|-placeholder)?="([^"]+)"/g))if(!m[1].includes('${'))calls.push({f,key:m[1]});
+for(const m of read('js/controllers.js').matchAll(/(?:labelKey|descKey): '([^']+)'/g))calls.push({f:'dynamic widget option',key:m[1]});
 // Explicit finite dynamic families; unknown names use neutral runtime fallbacks.
 for(const family of ['promptRepair','runtimeRepair','quickActionNotice','automationConfig','serviceRuns'])for(const key of Object.keys(langs['zh-CN'][family]))calls.push({f:'dynamic '+family,key:family+'.'+key,dynamic:true});
 // the failure catalogue is looked up by token / operation name: every leaf must exist in both languages with the same placeholders

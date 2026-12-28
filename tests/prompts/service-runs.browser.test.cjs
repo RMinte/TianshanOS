@@ -42,7 +42,7 @@ test('failed verification reports the original account and leaves the run contro
   await kit.toastIs(page,'warning');
   assert.match(await kit.toastText(page),/original-user/);
   assert.match(await row(page,OLD).innerText(),/original-user/);
-  await page.waitForFunction(id=>!document.querySelector(`[data-run="${id}"] [data-run-action="verify"]`).disabled,OLD);
+  await page.waitForFunction(id=>document.querySelector(`[data-run="${id}"] [data-run-action="verify"]:enabled:not([aria-disabled=true])`)!=null,OLD);
   assert.match(await row(page,OLD).locator('[data-run-status]').innerText(),/Remote status unknown/i);
  });
 });
@@ -97,7 +97,7 @@ for(const action of ['view','tail'])test(`first ${action} log waits for the list
   await page.waitForFunction(()=>document.querySelector('[data-run-log]')?.textContent.includes('frozen-target'));
   assert(await page.evaluate(id=>serviceRuns.has(id),START));
   const label=await page.evaluate(key=>serviceRunText(key),action==='tail'?'stopFollow':'follow');
-  assert.equal(await page.locator('[data-log-follow] span').innerText(),label);
+  assert.equal(await page.locator('[data-log-follow] [data-follow-label]').innerText(),label);
   assert.equal(calls.filter(c=>c.endpoint==='automation/services/list').length,2);
   assert.deepEqual(d.state.logs.map(log=>log.host),['192.0.2.10']);
   assert.match(d.state.logs[0].command,new RegExp(START));
@@ -247,7 +247,7 @@ test('Escape closes the service window without cancelling an unrelated foregroun
  await kit.withPage('en-US',d.respond,async({page,calls})=>{
   await page.evaluate(()=>loadCommandsPage());await page.evaluate(()=>selectHost('host-one'));await page.evaluate(()=>executeCommand(2));
   await page.evaluate(()=>showServiceRuns());await page.keyboard.press('Escape');
-  assert.equal(await page.locator('#service-runs-modal').count(),0);
+  await page.locator('#service-runs-modal').waitFor({state:'detached'});
   assert.equal(await page.evaluate(()=>currentExecSessionId),71);
   assert.equal(calls.filter(c=>/cancel/.test(c.endpoint)).length,0);
  });
@@ -311,15 +311,16 @@ for(const lang of ['zh-CN','en-US'])test(lang+': locked admin can trigger the sa
   assert(await row(page,START).locator('[data-run-action="stop"]').isDisabled());
   assert(await row(page,NEW).locator('[data-run-action="stop"]').isEnabled());
   await page.click('[data-service-close]');
+  await page.locator('#service-runs-modal').waitFor({state:'detached'});
   await button('stop').click();
   await kit.confirmSheet(page);
   await page.waitForFunction(id=>serviceRuns.get(id)?.state==='stopped',NEW);
   assert.deepEqual(d.state.controls,[{endpoint:'automation/services/stop',run_id:NEW}]);
   assert.equal(d.state.runs.get(OLD).state,'running');
-  for(const trigger of [button('start'),card.locator('.quick-action-name')]){
-   await trigger.click();
-   await page.waitForFunction(()=>!document.getElementById('quick-action-model-rule').classList.contains('triggering'));
-  }
+  await card.locator('.quick-action-name').click();
+  assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,0);
+  await button('start').click();
+  await page.waitForFunction(()=>!document.getElementById('quick-action-model-rule').classList.contains('triggering'));
   const saved={id:'model-rule',active_version:'00000000000000000000000000000001'};
   assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params),[saved]);
   assert(!calls.some(c=>c.endpoint==='automation/actions/list'));
@@ -403,6 +404,10 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard has explicit contro
   for(const width of [390,1440]){
    await page.setViewportSize({width,height:1000});
    assert.equal(await card.evaluate(el=>el.scrollWidth>el.clientWidth),false);
+   await card.locator('.quick-action-name').click();
+   await card.locator('.service-lamp').click();
+   await card.locator('.quick-action-foot').click();
+   await card.click({position:{x:10,y:10}});
    for(const button of await card.locator('[data-quick-action]').all())assert.equal(await button.isVisible(),true);
    await card.screenshot({path:path.resolve('output/playwright',`dashboard-controls-${lang}-${width}.png`)});
   }
@@ -413,9 +418,9 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard has explicit contro
   await page.waitForFunction(()=>!document.getElementById('quick-action-model-rule').classList.contains('triggering'));
   assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,1);
   assert.equal(calls.find(c=>c.endpoint==='automation/rules/trigger').params.active_version,'00000000000000000000000000000001');
-  await card.locator('.quick-action-name').click();
+  await card.locator('[data-quick-action="start"]').press('Enter');
   await page.waitForFunction(()=>!document.getElementById('quick-action-model-rule').classList.contains('triggering'));
-  assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,1);
+  assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,2);
   assert.equal(d.state.controls.length,0);
  });
 });

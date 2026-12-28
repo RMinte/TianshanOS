@@ -4,6 +4,12 @@ const {test} = require('node:test'), assert = require('node:assert/strict'), vm 
 const fs = require('node:fs'), path = require('node:path');
 const {read} = require('./harness.cjs');
 
+function clientSources() {
+    const src = path.resolve(__dirname, '../../components/ts_webui/frontend/src');
+    const views = fs.readdirSync(src,{recursive:true}).filter(name=>!name.startsWith('components') && /\.[jt]sx?$/.test(name));
+    return [read('js/controllers.js'), ...views.map(name=>fs.readFileSync(path.join(src,name),'utf8'))].join('\n');
+}
+
 const langs = {};
 for (const lang of ['zh-CN', 'en-US']) vm.runInNewContext(read(`js/lang/${lang}.js`), {i18n: {registerLanguage: (k, v) => langs[k] = v}});
 const failure = lang => langs[lang].failure;
@@ -92,7 +98,7 @@ function usedOperations(app) {
 }
 
 test('the operations the page reports through describeFailure exist, with the texts that call needs', () => {
-    const used = usedOperations(read('js/app.js'));
+    const used = usedOperations(clientSources());
     assert(used.size >= 20, [...used.keys()].join());
     const problems = [];
     for (const lang of ['zh-CN', 'en-US']) {
@@ -108,7 +114,7 @@ test('the operations the page reports through describeFailure exist, with the te
 });
 
 test('every operation in the catalogue is used by the page (a text nobody can reach is a trap for the next edit)', () => {
-    const app = read('js/app.js');
+    const app = clientSources();
     const used = usedOperations(app);
     const dead = [];
     for (const [group, entries] of Object.entries(failure('zh-CN').ops)) {
@@ -149,7 +155,7 @@ function givenParams(spec) {   // the names a call site passes as params; null w
     return new Set(inner.map(part => part.match(/^(\w+)/)[1]));
 }
 test('every call site gives its operation the values the texts name', () => {
-    const app = read('js/app.js'), problems = [];
+    const app = clientSources(), problems = [];
     for (const lang of ['zh-CN', 'en-US']) {
         const ops = failure(lang).ops;
         for (const m of app.matchAll(/\bop:\s*'([a-z]+\.[a-z]+)'/g)) {
@@ -216,7 +222,7 @@ test('every reason token the firmware can send has a message in both languages',
 
 test('the catalogue has no reason that nothing can produce (a sentence nobody can reach is a trap for the next edit)', () => {
     const sources = [component('ts_api/src/ts_api_storage.c'), component('ts_api/src/ts_api_ota.c'), component('ts_api/src/ts_api_sd.c'), component('ts_security/src/ts_ssh_service.c'), component('ts_automation/src/ts_action_manager.c'), component('ts_api/src/ts_api_auto_config.c'), component('ts_api/src/ts_api_automation.c'), component('ts_api/src/ts_api_fan.c'), component('ts_api/src/ts_api_led.c'), component('ts_api/src/ts_api_ssh.c'), component('ts_api/src/ts_api_key.c'), component('ts_automation/src/ts_rule_engine.c'),
-        component('ts_automation/src/ts_rule_config.c'), component('ts_automation/src/ts_automation_config.c'), component('ts_automation/src/ts_automation_document.c'), component('ts_automation/src/ts_automation_references.c'), component('ts_automation/src/ts_automation_migrate.c'), component('ts_automation/src/ts_automation_legacy.c'), component('ts_security/src/ts_ssh_client.c'), component('ts_webui/src/ts_webui_api.c'), component('ts_webui/src/ts_webui_ws.c'), component('ts_webui/src/ts_ws_operation.c'), read('js/app.js'), read('js/api.js')].join('\n');
+        component('ts_automation/src/ts_rule_config.c'), component('ts_automation/src/ts_automation_config.c'), component('ts_automation/src/ts_automation_document.c'), component('ts_automation/src/ts_automation_references.c'), component('ts_automation/src/ts_automation_migrate.c'), component('ts_automation/src/ts_automation_legacy.c'), component('ts_security/src/ts_ssh_client.c'), component('ts_webui/src/ts_webui_api.c'), component('ts_webui/src/ts_webui_ws.c'), component('ts_webui/src/ts_ws_operation.c'), clientSources(), read('js/api.js')].join('\n');
     // reasons the page produces from the error class, from a transport state, or from the API envelope of other modules
     const GENERIC = new Set(['busy', 'no_memory', 'not_found', 'no_permission', 'timeout', 'invalid_request', 'invalid_argument', 'not_supported', 'hardware_failed',
         'target_unreachable', 'auth_required', 'network_lost', 'invalid_response', 'no_detail', 'result_unknown', 'storage_failed']);

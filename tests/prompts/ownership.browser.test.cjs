@@ -98,7 +98,7 @@ test('terminal logs receive history and live messages only while the modal is op
   await send({type:'log_history',logs:[{message:'refreshed history'}]});
   await message('refreshed history').waitFor();
   assert.equal(await message('initial history').count(),0);
-  await modal.locator('button.primary').click();
+  await modal.locator('#terminal-logs-close').click();
   await modal.waitFor({state:'hidden'});
   assert.deepEqual(await logCommands(),['log_subscribe','log_get_history','log_get_history','log_unsubscribe']);
   await send({type:'log',message:'late live update'});
@@ -147,7 +147,7 @@ for(const language of ['zh-CN','en-US']) {
    const signOut=page.waitForResponse('**/api/v1/auth/logout');
    await page.locator('#login-btn').click();const response=await signOut;
    assert.deepEqual(response.request().postDataJSON(),{token:old.token});assert.deepEqual(await response.json(),{success:true});
-   await page.waitForFunction(()=>api.token===null&&document.getElementById('login-btn').onclick===showLoginModal);
+   await page.waitForFunction(()=>api.token===null&&document.getElementById('login-btn').getAttribute('aria-label')===t('security.login')&&!document.getElementById('login-btn').classList.contains('is-logout'));
    const loggedOut=await sessionView(page);
    assert.equal(loggedOut.username,null);assert.equal(loggedOut.level,null);assert.equal(loggedOut.loggedIn,false);
    assert.deepEqual(loggedOut.stored,[null,null,null,null]);assert.equal(loggedOut.loginHidden,false);
@@ -186,7 +186,7 @@ test('F60 normal: real webpage confirmation retains its 500ms API request',async
  const {page,context,errors,requests}=await sessionPage('en-US');try{
   await formLogin(page,'admin');await page.evaluate(()=>{void confirmReboot();});
   const response=page.waitForResponse('**/api/v1/system/reboot');
-  const slideThumb=page.locator('.confirm-sheet [data-lg-slide] .lg-slide-thumb');
+  const slideThumb=page.locator('.confirm-sheet [data-lg-slide] input[type=range]');
   if(await slideThumb.count()){await slideThumb.focus();await page.keyboard.press('End');}
   else await page.locator('.confirm-sheet button[data-r="1"]').click();
   await response;
@@ -206,8 +206,8 @@ for(const language of ['zh-CN','en-US'])test(`F71 normal: settings form saves no
   await page.evaluate(()=>showShutdownSettingsModal());
   const fields={'ss-low-voltage':'13.25','ss-recovery-voltage':'19.5','ss-shutdown-delay':'120','ss-recovery-hold':'17','ss-fan-stop-delay':'23'};
   for(const [id,value] of Object.entries(fields))await page.locator('#'+id).fill(value);
-  await page.locator('#shutdown-settings-modal button[onclick="saveShutdownSettings()"]').click();
-  await page.waitForFunction(()=>document.getElementById('shutdown-settings-modal').classList.contains('hidden'));
+  await page.locator('#shutdown-settings-modal button#shutdown-save-btn').click();
+  await page.locator('#shutdown-settings-modal').waitFor({state:'detached'});
   assert.deepEqual(writes,[{low_threshold:13.25,recovery_threshold:19.5,shutdown_delay:120,recovery_hold:17,fan_stop_delay:23,persist:true}]);
   await page.evaluate(()=>showShutdownSettingsModal());
   for(const [id,value] of Object.entries(fields))assert.equal(await page.locator('#'+id).inputValue(),value);
@@ -343,7 +343,7 @@ for (const endpoint of ['automation/services/list','automation/status']) {
    });
    await page.route('**/api/v1/auth/status',route=>route.fulfill({json:{code:0,data:{valid:true,level:'root'}}}));
    // Cached language resources can let the first route start synchronously on appReady.
-   await page.route('**/js/app.js*',async route=>{
+   await page.route('**/js/controllers.js*',async route=>{
     await page.waitForFunction(()=>window.i18n?.isReady());
     await route.continue();
    });
@@ -384,12 +384,12 @@ test('R2: obsolete system loader cannot update new page; failed navigation retri
    let oldUpdates=0;updateSystemInfo=()=>oldUpdates++;
    const old=router.navigate();
    const release=await started.promise;
-   router.routes['/']=async()=>{document.getElementById('page-content').textContent='new page';};await router.navigate();
+   router.routes['/']=async()=>{Tianshan.clearPage();document.getElementById('page-content').textContent='new page';};await router.navigate();
    release({code:0,data:{hostname:'obsolete'}});await old;
    const preserved=document.getElementById('page-content').textContent==='new page';
-   let calls=0;router.routes['/']=async()=>{calls++;if(calls===1)throw new Error('fixture load failure');document.getElementById('page-content').textContent='recovered';};
+   let calls=0;router.routes['/']=async()=>{calls++;if(calls===1)throw new Error('fixture load failure');Tianshan.clearPage();document.getElementById('page-content').textContent='recovered';};
    await router.navigate();const retry=document.getElementById('page-content').querySelector('button');
-   const retryPresent=!!retry;if(retry)await retry.onclick();
+   const retryPresent=!!retry;if(retry){retry.click();await new Promise(requestAnimationFrame)}
    return {oldUpdates,preserved,retryPresent,recovered:document.getElementById('page-content').textContent==='recovered'};
   });assert.equal(r.oldUpdates,0);assert(r.preserved&&r.retryPresent&&r.recovered);
  }finally{await context.close();}
@@ -671,7 +671,7 @@ for(const language of ['zh-CN','en-US']){
     await page.getByRole('checkbox',{name:'A 中文.txt',exact:true}).check();
     if(count===2)await page.getByRole('checkbox',{name:'B folder',exact:true}).check();
     const before=await page.evaluate(()=>fileListReads);
-    await page.locator('#batch-toolbar button[onclick="batchDelete()"]').click();
+    await page.locator('#batch-toolbar #batch-delete-btn').click();
     assert.match(await page.locator('.confirm-sheet').innerText(), count === 1
       ? (language==='zh-CN' ? /选中的 1 个/ : /Delete this item\?/)
       : (language==='zh-CN' ? /选中的 2 个/ : /Delete 2 selected items\?/));
@@ -688,7 +688,7 @@ for(const language of ['zh-CN','en-US']){
   const f=await batchFilesPage(language);try{
    await f.page.getByRole('checkbox',{name:'A 中文.txt',exact:true}).check();
    const before=await f.page.evaluate(()=>fileListReads);
-   await f.page.locator('#batch-toolbar button[onclick="batchDelete()"]').click();
+   await f.page.locator('#batch-toolbar #batch-delete-btn').click();
    await f.page.locator('.confirm-sheet button[data-r="0"]').click();
    assert.deepEqual(await f.page.evaluate(()=>deleteCalls),[]);
    assert.equal(await f.page.evaluate(()=>fileListReads),before);
@@ -704,7 +704,7 @@ for(const language of ['zh-CN','en-US']){
     await page.getByRole('checkbox',{name:'A 中文.txt',exact:true}).check();
     await page.getByRole('checkbox',{name:'B folder',exact:true}).check();
     const before=await page.evaluate(()=>fileListReads);
-    await page.locator('#batch-toolbar button[onclick="batchDelete()"]').click();
+    await page.locator('#batch-toolbar #batch-delete-btn').click();
     assert.match(await page.locator('.confirm-sheet').innerText(),/2/);
     await page.locator('.confirm-sheet button[data-r="1"]').click();
     await page.waitForFunction(()=>deleteCalls.length===1&&typeof releaseDelete==='function');
@@ -789,17 +789,33 @@ for (const language of ['zh-CN','en-US']) {
     closeLoginModal();api.token='local-fixture';
     await loadSystemPage();
    });
+   const header=page.locator('[data-device="matrix"] .led-h');
+   const status=header.locator('.led-device-status');
+   const [effect,desc]=await page.evaluate(()=>[t('promptRepair.effect_breathing'),t('ledPage.descMatrix')]);
+   assert.equal(await status.textContent(),effect);
+   assert(!(await header.innerText()).includes(desc));
+   await header.locator('.sys-info-tip').click();
+   const info=page.locator('.sys-info-pop:visible');
+   await info.waitFor();
+   // The kit only synchronizes descendants marked as glass items with the opening lens.
+   assert.equal(await info.locator('[data-glass-item]').innerText(),desc);
+   await page.keyboard.press('Escape');await info.waitFor({state:'hidden'});
+   assert.equal(writes.length,0);
    await page.locator('#toggle-matrix').click();
    await page.waitForFunction(()=>ledStates.matrix===false);
+   assert.equal(await status.textContent(),await page.evaluate(()=>t('ledPage.statusOff')));
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/clear',params:{device:'matrix',off:true}});
    await page.locator('#toggle-matrix').click();
    await page.waitForFunction(()=>ledStates.matrix===true);
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/fill',params:{device:'matrix',color:'#ffffff'}});
-   const before=writes.length;await page.locator('[onclick="allLedsOff()"]').click();
+   const before=writes.length;await page.locator('#all-leds-off').click();
    await page.waitForFunction(()=>['touch','board','matrix'].every(device=>ledStates[device]===false));
    assert.deepEqual(writes.slice(before),['touch','board','matrix'].map(device=>({endpoint:'/api/v1/led/clear',params:{device,off:true}})));
    await page.evaluate(()=>openLedModal('matrix','effect'));
-   await page.locator('#modal-device-enabled-matrix').check();
+   const power=page.locator('#led-modal [role=switch]');
+   assert.equal(await power.isChecked(),false);
+   await power.click();
+   await page.waitForFunction(()=>document.getElementById('modal-device-enabled-matrix').checked);
    await page.waitForFunction(()=>ledStates.matrix===true);
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/effect/start',params:{device:'matrix',effect:'breathing',speed:73,color:'#0000ff'}});
    assert.deepEqual(errors,[]);
@@ -876,21 +892,35 @@ for(const language of ['zh-CN','en-US']){
  test(language+': F72 memory estimates, real HWM, absent versus numeric zero, sorting and reopening',async()=>{
   const f=await pageFor(language);try{const {page}=f;await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    await page.evaluate(async()=>{closeLoginModal();const original=api.call.bind(api);api.call=(name,...args)=>name==='ui.widgets.get'?Promise.resolve({code:0,data:{widgets:[],source:'sdcard',refresh_interval:5000}}):original(name,...args);window.memoryReads=0;api.getMemoryDetail=async()=>{++memoryReads;return {code:0,data:{stack_allocation_estimated:true,dram:{total:4096,free:1024,used:3072,used_percent:75},tasks:[{name:'missing',stack_hwm:333,priority:1,state:'Ready'},{name:'zero',stack_alloc:0,stack_used:0,stack_usage_pct:0,stack_hwm:600,priority:2,state:'Ready'},{name:'used',stack_alloc:2048,stack_used:1024,stack_usage_pct:50,stack_hwm:1024,priority:3,state:'Blocked'}],total_stack_allocated:2048,task_count:3}};};await loadSystemPage();});
-   const detail=page.locator('button[onclick="showMemoryDetailModal()"]');await detail.click();
+   const detail=page.locator('#memory-details');await detail.click();
    const modal=page.locator('#memory-detail-modal');await page.locator('#task-memory-table').waitFor();
    for(const key of ['stack_alloc','stack_used','stack_usage_pct'])assert.match(await page.locator(`th[data-sort="${key}"]`).innerText(),language==='zh-CN'?/估算/:/est\./);
    assert.doesNotMatch(await page.locator('th[data-sort="stack_hwm"]').innerText(),/估算|est\./);
-   assert.match(await modal.innerText(),language==='zh-CN'?/测得的最低剩余量/:/Minimum free stack is the lowest amount recorded since each task started/);
-   assert.match(await modal.innerText(),language==='zh-CN'?/剩余栈 <256B 为危险区域，<512B 为警告区域/:/Warning: 256–511 B\. Critical: below 256 B/);
+   const hint=language==='zh-CN'?/测得的最低剩余量/:/Minimum free stack is the lowest amount recorded since each task started/;
+   const help=modal.locator('section:has(#task-memory-table) .sys-info-tip');
+   const pop=page.locator('.memory-help:visible');
+   async function checkHelp(){
+    assert.doesNotMatch(await modal.innerText(),hint);
+    await help.click();await pop.waitFor();
+    assert.match(await pop.innerText(),hint);
+    assert.match(await pop.innerText(),language==='zh-CN'?/剩余栈 <256B 为危险区域，<512B 为警告区域/:/Warning: 256–511 B\. Critical: below 256 B/);
+    await page.keyboard.press('Escape');await pop.waitFor({state:'hidden'});
+    assert(await modal.isVisible());
+   }
+   await checkHelp();
    const row=name=>page.locator('#task-table-body tr').filter({has:page.locator('td:first-child',{hasText:new RegExp('^'+name+'$')})});
    assert.deepEqual(await row('missing').locator('td').allTextContents().then(c=>c.slice(1,5)),['-','-','333 B','-']);
    assert.deepEqual(await row('zero').locator('td').allTextContents().then(c=>c.slice(1,5)),['0 B','0 B','600 B','0%']);
-   await page.locator('th[data-sort="stack_hwm"]').click();assert.match(await modal.innerText(),language==='zh-CN'?/测得的最低剩余量/:/Minimum free stack is the lowest amount recorded since each task started/);
-   await modal.locator('button[onclick="hideMemoryDetailModal()"]').click();await detail.click();await page.locator('#task-memory-table').waitFor();assert.equal(await page.evaluate(()=>memoryReads),2);
+   await page.locator('th[data-sort="stack_hwm"]').click();
+   assert.deepEqual(await page.locator('#task-table-body td:first-child').allTextContents(),['used','zero','missing']);
+   await checkHelp();
+   await modal.locator('button[data-action="close"]').click();
+   await modal.waitFor({state:'detached'}); // The closing dialog still consumes clicks outside it.
+   await detail.click();await page.locator('#task-memory-table').waitFor();assert.equal(await page.evaluate(()=>memoryReads),2);
    assert.deepEqual(f.errors,[]);
    if(process.env.TS_TEST_EVIDENCE_DIR){
-    const close=page.locator('#toast .toast-close');if(await close.isVisible())await close.click();
-    await modal.getByText(/测得的最低剩余量|Minimum free stack is the lowest amount recorded since each task started/).scrollIntoViewIfNeeded();
+    const close=page.locator('[data-glass-toast]:has(#toast) > button[aria-label]');if(await close.isVisible())await close.click();
+    await help.click();await pop.waitFor();
     await page.screenshot({path:path.join(process.env.TS_TEST_EVIDENCE_DIR,`F72-${language}.png`)});
    }
   }finally{await f.context.close();}
@@ -940,3 +970,92 @@ for (const language of ['zh-CN','en-US']) for (const [reason, uncertain, status 
   } finally {await context.close();}
  });
 }
+
+for (const success of [false,true]) test('slide waits for one reboot reply and '+(success?'completes':'resets on failure'),async()=>{
+ const {page,context,errors}=await sessionPage('en-US');
+ const entered=Promise.withResolvers(),release=Promise.withResolvers();
+ const calls=[];
+ try {
+  await page.route('**/api/v1/ui/widgets/get',route=>route.fulfill({json:{code:0,data:{widgets:[],refresh_interval:5000,source:'default'}}}));
+  await formLogin(page,'admin');
+  await page.evaluate(()=>clearAllToasts());
+  await page.route('**/api/v1/system/reboot',async route=>{
+    calls.push(route.request().postDataJSON());
+    entered.resolve();
+    await release.promise;
+    await route.fulfill({json:success?{code:0,data:{status:'rebooting'}}:{code:3,error:'rejected'}});
+  });
+  await page.evaluate(()=>{void confirmReboot()});
+  const slider=page.locator('.confirm-sheet input[type=range]');
+  await slider.press('End');
+  await entered.promise;
+  const pending=page.locator('.confirm-sheet [data-lg-slide] [aria-busy=true]');
+  await pending.waitFor();
+  await page.keyboard.press('End');
+  await page.waitForTimeout(350);
+  assert.equal(await pending.count(),1);
+  assert.equal(await page.locator('#toast.toast-success').count(),0);
+  assert.deepEqual(calls,[{delay:500}]);
+  release.resolve();
+  if(success){
+    await page.locator('#toast.toast-success').waitFor();
+    await page.locator('.confirm-sheet').waitFor({state:'detached'});
+  }else{
+    await pending.waitFor({state:'detached'});
+    await page.locator('#toast.toast-error').waitFor();
+    assert.equal(await slider.inputValue(),'0');
+    await page.locator('.confirm-sheet button[data-r="0"]').click();
+  }
+  assert.deepEqual(calls,[{delay:500}]);
+  assert.deepEqual(errors,[]);
+ }finally{release.resolve();await context.close()}
+});
+
+for(const width of [320,390]) test('English rail fits six tabs, then scrolls both ways at enlarged text without activation at '+width,async()=>{
+ const {startFixture,pageUrl}=require('../macos27-r2/lib.cjs')
+ const fixture=await startFixture(root)
+ const page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true})
+ try{
+  await page.route('**/*',r=>r.request().url().startsWith(fixture.origin+'/')?r.continue():r.abort())
+  await page.goto(pageUrl(fixture.origin,'/',{role:'root',lang:'en-US'}))
+  const nav=page.locator('nav.mobile-sections'),tabs=nav.getByRole('tab')
+  await tabs.last().waitFor()
+  assert.equal(await tabs.count(),6)
+  const session=await page.context().newCDPSession(page)
+  async function swipe(a,b,route){
+   const rect=await nav.boundingBox(),y=Math.round(rect.y+rect.height/2)
+   const dispatch=(type,x)=>session.send('Input.dispatchTouchEvent',{type,touchPoints:x?[{x,y,id:1,radiusX:3,radiusY:3}]:[]})
+   await dispatch('touchStart',a)
+   for(let i=1;i<=14;i++){await dispatch('touchMove',a+(b-a)*i/14);await page.waitForTimeout(15)}
+   await dispatch('touchEnd')
+   await page.waitForTimeout(1050)
+   assert.equal(new URL(page.url()).hash,route)
+   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0)
+   assert.deepEqual(await nav.evaluate(e=>[...e.querySelectorAll('*')].filter(i=>i.scrollWidth>i.clientWidth+1&&getComputedStyle(i).textOverflow==='ellipsis').map(i=>i.textContent)),[])
+  }
+  // A drag from an unselected tab must commit on release when the row fits.
+  const center=async i=>tabs.nth(i).evaluate(el=>{const r=el.getBoundingClientRect();return r.x+r.width/2})
+  await swipe(await center(1),await center(2),'#/files')
+  await swipe(width-46,35,'#/')
+  assert(await nav.evaluate(e=>e.scrollWidth===e.clientWidth&&e.scrollLeft===0))
+  assert(await tabs.evaluateAll(items=>items.every(el=>{
+   const r=el.getBoundingClientRect()
+   return r.x>=0&&r.right<=innerWidth&&r.width>=44&&r.height>=44
+  })))
+  await page.evaluate(()=>document.documentElement.style.fontSize='165%')
+  await page.waitForTimeout(420)
+  assert(await nav.evaluate(e=>e.scrollWidth-e.clientWidth>100))
+  await swipe(width-46,35,'#/')
+  assert.ok(await nav.evaluate(e=>e.scrollLeft>100))
+  const last=await tabs.last().boundingBox()
+  assert.ok(last.x>0&&last.x+last.width<=width)
+  await tabs.last().tap()
+  await page.waitForFunction(()=>location.hash==='#/security')
+  await page.waitForTimeout(950)
+  await swipe(32,width-50,'#/security')
+  const first=await tabs.first().boundingBox()
+  assert.ok(first.x>=0&&first.x+first.width<=width)
+  await tabs.first().tap()
+  await page.waitForFunction(()=>location.hash==='#/')
+ }finally{await page.close();await fixture.stop()}
+})

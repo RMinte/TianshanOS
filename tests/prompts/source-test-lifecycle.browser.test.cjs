@@ -1,3 +1,4 @@
+const {choose}=require('./choice.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const kit=require('./pagekit.cjs');
 kit.install();
@@ -46,7 +47,7 @@ for(const spec of [
     const preview=page.locator('#rest-json-preview');
     await page.evaluate(()=>toggleJsonPreview());
     assert(await preview.isVisible());
-    await page.selectOption('#source-rest-method','POST');
+    await choose(page.locator('#source-rest-method'),'POST');
     assert(!await page.locator('#rest-test-result').isVisible());
     next=arrival();
     await page.evaluate(()=>{window.pendingRest=testRestConnection();});

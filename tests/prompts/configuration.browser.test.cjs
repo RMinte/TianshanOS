@@ -1,3 +1,4 @@
+const {choose}=require('./choice.cjs');
 const {test} = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const kit = require('./pagekit.cjs');
@@ -11,7 +12,7 @@ for (const lang of ['zh-CN','en-US']) test(lang+': locked automation displays se
         await page.locator('#automation-config-summary').getByText(lang==='zh-CN'?'配置只读':'Read-only').waitFor({timeout:4000});
         assert(await page.locator('#rules-list [role=switch]').first().isDisabled());
         assert.doesNotMatch(await page.locator('#sources-list').innerText(),/Select Add|点击.*添加/);
-        assert(await page.locator('[onclick="showAddRuleModal()"]').isDisabled());
+        assert(await page.locator('#rule-create').isDisabled());
         await page.evaluate(()=>showAutomationConfig());
         assert(await page.locator('[data-config-operation=backup]').isDisabled());
         assert(await page.locator('[data-config-operation=check]').isEnabled());
@@ -31,7 +32,7 @@ for (const language of ['zh-CN','en-US']) test(`${language}: rule tiles and sour
             assert.equal(await rule.getAttribute('aria-checked'),'false');
             assert(await page.locator('.sc-play').isDisabled());
             assert.equal(await page.locator('.sc-grid').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width>1020?3:1);
-            await page.click('[onclick="showExternalSources()"]');
+            await page.click('#auto-sources');
             const source = page.getByRole('switch',{name:en?'Data source “Source label”':'Source label',exact:true});
             assert.equal(await source.getAttribute('aria-checked'),'true');
             if(en)assert.equal(await source.getAttribute('title'),'Disable data source');
@@ -61,7 +62,7 @@ for (const lang of ['zh-CN','en-US']) {
             await page.locator('[data-config-operation="use_sd"]').click();
             await page.locator('.confirm-sheet').waitFor();
             assert.match(await page.locator('.confirm-sheet').innerText(), /Card rule/);
-            assert.equal(await page.locator('.modal:not(.hidden)').count(), 1);
+            assert.equal(await page.locator('.modal:not(.hidden), .confirm-sheet').count(), 1);
             await kit.confirmSheet(page, false);
             assert.equal(d.state.source, 'internal');
             await page.locator('[data-config-operation="save_to_sd"]').click();
@@ -76,10 +77,10 @@ for (const lang of ['zh-CN','en-US']) {
         await kit.withPage(lang, d.respond, async ({page}) => {
             await automation(page);
             await page.evaluate(() => {deleteAction('act');});
-            await page.locator('#configuration-delete-replacement').waitFor();
+            await page.locator('.choice-field:has(#configuration-delete-replacement) button[aria-expanded]').waitFor();
             assert.match(await page.locator('#configuration-delete-modal').innerText(), /Rule <one>/);
             assert.match(await page.locator('#configuration-delete-modal .st').innerText(), /Quoted “模板” <&>/);
-            await page.locator('#configuration-delete-replacement').selectOption('replacement');
+            await choose(page.locator('#configuration-delete-replacement'),'replacement');
             await page.locator('[data-delete-submit]').click();
             await page.waitForFunction(() => !document.getElementById('configuration-delete-modal'));
             const applied = d.state.calls.find(c => c.endpoint === 'automation/actions/delete' && !c.params.preview);
@@ -91,7 +92,7 @@ for (const lang of ['zh-CN','en-US']) {
             await page.locator('[data-delete-submit]').click();
             await page.locator('#configuration-delete-pause').waitFor();
             assert.equal(d.state.deleted, false);
-            await page.locator('#configuration-delete-pause').check();
+            await page.locator('#configuration-delete-pause [role=checkbox]').check();
             await page.locator('[data-delete-submit]').click();
             await page.waitForFunction(() => !document.getElementById('configuration-delete-modal'));
             assert.equal(d.state.paused, true);
@@ -410,16 +411,16 @@ test('configuration identifiers remain literal in command and host controls',asy
   await page.evaluate(()=>loadCommandsPage());await page.locator('[data-host-id]').click();
   assert.equal(await page.evaluate(()=>selectedHostId),id);
   await page.evaluate(()=>{window.exported=[];window.editCommand=i=>window.exported.push(sshCommands[selectedHostId][i].id);});
-  await page.locator('.command-card .act button[onclick*="editCommand"]').click();
+  await page.locator('.command-card .act button[data-command-action="edit"]').click();
   assert.deepEqual(await page.evaluate(()=>window.exported),[cmd]);
   await page.evaluate(()=>loadSecurityPage());
   await page.click('#sec-ssh-lock summary');await page.click('#btn-keys-modal:enabled');
   await page.locator('#ssh-hosts-table-body .tr').waitFor();
   await page.evaluate(()=>{window.exportedHosts=[];window.editSshHost=id=>window.exportedHosts.push(id);});
-  await page.locator('#ssh-hosts-table-body button[onclick*="editSshHost"]').click();
+  await page.locator('#ssh-hosts-table-body button[data-action="edit-host"]').click();
   assert.deepEqual(await page.evaluate(()=>window.exportedHosts),[id]);
   await page.evaluate(()=>{window.exportedKeys=[];window.exportKey=id=>window.exportedKeys.push(id);});
-  await page.locator('#keys-table-body button[onclick*="exportKey"]').click();
+  await page.locator('#keys-table-body button[data-action="export-public"]').click();
   assert.deepEqual(await page.evaluate(()=>window.exportedKeys),[key]);
  });
 });
@@ -491,7 +492,7 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    assert(geometry.within,'command action buttons stay within card bounds');
    assert.equal(geometry.buttons.length,6);
    assert.equal(new Set(geometry.buttons.map(x=>x.center)).size,1,'icons share the same vertical center');
-   const headingLayout=await page.locator('.page-commands .seg .on').evaluate(e=>{const text=[...e.childNodes].find(n=>n.nodeType===3&&n.textContent.trim()),r=document.createRange();r.selectNodeContents(text);const rects=r.getClientRects(),icon=e.querySelector('svg').getBoundingClientRect();return {lines:rects.length,sameRow:icon.bottom>rects[0].top&&icon.top<rects[0].bottom};});assert.equal(headingLayout.lines,1,'host heading remains on one line');assert(headingLayout.sameRow,'host heading icon shares line with text');
+   const headingLayout=await page.locator('.page-commands .auto-bar button:has(> [data-glass-highlight])').evaluate(e=>{const text=[...e.children].find(n=>n.textContent.trim()).firstChild,r=document.createRange();r.selectNodeContents(text);const rects=r.getClientRects(),icon=e.querySelector('svg').getBoundingClientRect();return {lines:rects.length,sameRow:icon.bottom>rects[0].top&&icon.top<rects[0].bottom};});assert.equal(headingLayout.lines,1,'host heading remains on one line');assert(headingLayout.sameRow,'host heading icon shares line with text');
    assert.equal(new Set(geometry.buttons.map(x=>x.y)).size,1,'action buttons share one horizontal row');
    assert.equal(new Set(geometry.buttons.map(x=>x.h)).size,1,'action buttons share uniform height');
    assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');await page.screenshot({path:path.join(out,`commands-${lang}-${width}.png`)});
@@ -521,9 +522,11 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
     'all five operations fit a 390×844 phone or a 720p desktop without scrolling');
    await page.screenshot({path:path.join(out,`backup-${lang}-${width}.png`)});await page.keyboard.press('Escape');await page.locator('#automation-config-modal').waitFor({state:'detached'});
    await page.setViewportSize({width,height:1000});
-   await page.evaluate(()=>deleteAction('act'));await page.locator('#configuration-delete-replacement').waitFor();
+   await page.evaluate(()=>deleteAction('act'));await page.locator('.choice-field:has(#configuration-delete-replacement) button[aria-expanded]').waitFor();
+   // Measure the final CSS gaps after the opening transform finishes.
+   await page.locator('#configuration-delete-modal > .sheet').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
    const gaps=await page.locator('#configuration-delete-modal').evaluate(e=>{let r=s=>e.querySelector(s).getBoundingClientRect();return {impact:r('.delete-impact').top-r('.delete-method').bottom,note:r('.delete-service-note').top-r('.delete-impact').bottom,foot:r('.sf').top-r('.delete-service-note').bottom};});
-   assert(gaps.impact>=23.9&&gaps.note>=19.9&&gaps.foot>=23.9,'delete mode, references, note and footer have independent spacing');
+   assert(gaps.impact>=23.9&&gaps.note>=19.9&&gaps.foot>=23.9,'delete mode, references, note and footer have independent spacing '+JSON.stringify({width,gaps}));
    await page.screenshot({path:path.join(out,`delete-${lang}-${width}.png`)});
    await page.locator('[data-delete-mode="force"]').click();assert.equal(await page.locator('[data-delete-mode="force"]').getAttribute('aria-pressed'),'true');
    await page.screenshot({path:path.join(out,`delete-force-${lang}-${width}.png`)});await page.keyboard.press('Escape');await page.locator('#configuration-delete-modal').waitFor({state:'detached'});
@@ -543,7 +546,7 @@ for(const lang of ['zh-CN','en-US'])test(lang+': long names and emergency contro
  await kit.withPage(lang,call=>call.endpoint==='automation/actions/delete'&&call.params.preview?{code:0,data:{...d.status(),impact:{rules:[{id:name,name}],actions:[],commands:[],sources:[]}}}:d.respond(call),async({page})=>{
   await page.evaluate(()=>loadAutomationPage());await page.waitForFunction(()=>configurationList('actions')?.version);
   for(const viewport of [{width:320,height:568},{width:844,height:390}]){
-   await page.setViewportSize(viewport);await page.evaluate(n=>deleteConfiguration('actions','act',n),name);await page.locator('#configuration-delete-replacement').waitFor();
+   await page.setViewportSize(viewport);await page.evaluate(n=>deleteConfiguration('actions','act',n),name);await page.locator('.choice-field:has(#configuration-delete-replacement) button[aria-expanded]').waitFor();
    const b=await page.locator('#configuration-delete-modal').evaluate(m=>{const s=m.querySelector('.sheet').getBoundingClientRect(),t=m.querySelector('.st').getBoundingClientRect(),body=m.querySelector('.sb');return {title:t.right<=s.right,body:body.scrollWidth<=body.clientWidth,sheet:s.top>=0&&s.bottom<=innerHeight}});assert.deepEqual(b,{title:true,body:true,sheet:true});
    await page.locator('[data-delete-cancel]').click();
    d.state.source='internal';d.state.sd_available=false;await page.evaluate(()=>showAutomationConfig());await page.locator('[data-config-operation="check"]').waitFor();
@@ -624,10 +627,10 @@ for(const language of ['zh-CN','en-US']) {
         await kit.withPage(language,()=>({code:0,data:{}}),async({page})=>{
             await prepareSettingsModalFixture(page,{delayFan:true,delayBinding:true});await page.evaluate(()=>showFanSettingsModal(0));
             const before=await page.locator('#fan-settings-min-duty').isDisabled();
-            const cancel=await page.locator('#fan-settings-modal .btn.lg[onclick="closeFanCurveModal()"]').isEnabled();
+            const cancel=await page.locator('#fan-settings-modal [data-fan-cancel]').isEnabled();
             await page.evaluate(async()=>{b06.fan[0].resolve({code:0,data:b06.config(0)});await b06.fan[0].promise;});
-            const apply=await page.locator('#fan-settings-modal [onclick="applyFanSettings()"]').isEnabled();
-            const binding=await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isDisabled();
+            const apply=await page.locator('#fan-settings-modal #fan-settings-save-btn').isEnabled();
+            const binding=await page.locator('#fan-settings-modal .fan-add-var-btn').isDisabled();
             assert.deepEqual({before,cancel,apply,binding},{before:true,cancel:true,apply:true,binding:true});
             await page.locator('#fan-settings-min-duty').fill('25');
             await page.locator('#fan-settings-save-btn').click();
@@ -641,12 +644,12 @@ for(const language of ['zh-CN','en-US']) {
             await prepareSettingsModalFixture(page,{delayWrite:true});await page.evaluate(()=>showShutdownSettingsModal());
             await page.locator('#ss-shutdown-delay').fill('124');await page.evaluate(()=>{b06.saving=saveShutdownSettings();});
             assert.equal(await page.locator('#ss-shutdown-delay').isDisabled(),true);
-            assert.equal(await page.locator('#shutdown-settings-modal [onclick="closeShutdownSettingsModal()"]').isEnabled(),true);
+            assert.equal(await page.locator('#shutdown-settings-modal [data-shutdown=cancel]').isEnabled(),true);
             await page.evaluate(()=>saveShutdownSettings());assert.equal(await page.evaluate(()=>b06.pendingWrites.length),1);
             await page.evaluate(()=>closeShutdownSettingsModal());
             await page.evaluate(()=>{b06.reopening=showShutdownSettingsModal();});
             assert.equal(await page.locator('#ss-shutdown-delay').isDisabled(),true);
-            assert.equal(await page.locator('#protection-toggle').isDisabled(),true);
+            assert.equal(await page.locator('#protection-toggle [role=switch]').isDisabled(),true);
             await page.evaluate(async()=>{b06.pendingWrites[0].resolve();await b06.saving;await b06.reopening;});
             assert.equal(await page.locator('#shutdown-settings-modal').evaluate(el=>el.classList.contains('hidden')),false);
             assert.equal(await page.locator('#ss-shutdown-delay').isDisabled(),false);
@@ -742,15 +745,15 @@ for(const language of ['zh-CN','en-US']) {
                 };
                 await showFanSettingsModal(0);
             });
-            await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').waitFor();
-            await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').click();
-            await page.locator('#temp-var-bindings-container select').selectOption('cpu_temp');
+            await page.locator('#fan-settings-modal .fan-add-var-btn').waitFor();
+            await page.locator('#fan-settings-modal .fan-add-var-btn').click();
+            await choose(page.locator('#temp-var-bindings-container select'),'cpu_temp');
             await page.locator('#temp-var-bindings-container input[type="number"]').fill('0.75');
             await page.locator('#fan-settings-save-btn').click();
             await page.waitForFunction(()=>document.querySelectorAll('#fan-settings-modal').length===0);
             assert.deepEqual(await page.evaluate(()=>b06.writes.map(w=>w.endpoint)),['temp.bind','temp.select']);
             await page.evaluate(()=>showFanSettingsModal(0));
-            await page.locator('#temp-var-bindings-container select').waitFor();
+            await page.locator('#temp-var-bindings-container .choice-field button[aria-expanded]').waitFor();
             assert.deepEqual(await page.evaluate(()=>[b06.bound,b06.selected,fanConfirmedBindings]),[[{name:'cpu_temp',weight:0.75}],'variable',[{name:'cpu_temp',weight:0.75}]]);
             assert.equal(await page.locator('#temp-var-bindings-container select').inputValue(),'cpu_temp');
         });
@@ -778,13 +781,13 @@ for(const language of ['zh-CN','en-US']) {
                 };
                 await showFanCurveModal(0);b06.applying=applyFanCurve();
             });
-            assert.equal(await page.locator('#fan-curve-modal [onclick="applyFanCurve()"]').isDisabled(),true);
+            assert.equal(await page.locator('#fan-curve-modal #fan-curve-save-btn').isDisabled(),true);
             await page.evaluate(()=>applyFanCurve());assert.equal(await page.evaluate(()=>b06.writes.length),1);
             assert.equal(await page.locator('#fan-curve-points input').first().isDisabled(),true);
-            assert.equal(await page.locator('#fan-curve-modal .btn.lg[onclick="closeFanCurveModal()"]').isEnabled(),true);
+            assert.equal(await page.locator('#fan-curve-modal [data-fan-cancel]').isEnabled(),true);
             await page.evaluate(()=>{closeFanCurveModal();return showFanCurveModal(0);});
             assert.equal(await page.locator('#fan-curve-points input').first().isDisabled(),true);
-            assert.equal(await page.locator('#fan-curve-modal .btn.lg[onclick="closeFanCurveModal()"]').isEnabled(),true);
+            assert.equal(await page.locator('#fan-curve-modal [data-fan-cancel]').isEnabled(),true);
             await page.evaluate(async()=>{b06.curveDone({code:0,data:{applied:true,persisted:true}});await b06.applying;});
             await page.locator('#fan-curve-save-btn:enabled').waitFor();
             assert.equal(await page.locator('#fan-curve-modal').count(),1);
@@ -802,7 +805,7 @@ for (const language of ['zh-CN','en-US']) {
             await prepareSettingsModalFixture(page,{delayPower:true,delayFan:true});
             await page.evaluate(()=>{b06.opening=showShutdownSettingsModal();});
             assert.equal(await page.locator('#ss-shutdown-delay').isDisabled(),true);
-            assert.equal(await page.locator('#shutdown-settings-modal [onclick="closeShutdownSettingsModal()"]').isEnabled(),true);
+            assert.equal(await page.locator('#shutdown-settings-modal [data-shutdown=cancel]').isEnabled(),true);
             await page.evaluate(()=>saveShutdownSettings());
             assert.equal(await page.evaluate(()=>b06.writes.length),0);
             await page.evaluate(async rejected=>{if(rejected)b06.power[0].reject(new Error('read failed'));else b06.power[0].resolve({code:9});await b06.opening;},rejected);
@@ -855,12 +858,12 @@ for (const language of ['zh-CN','en-US']) {
             await page.keyboard.press('Tab');
             assert.equal(await page.evaluate(()=>document.getElementById('fan-temp-help-modal')?.contains(document.activeElement)),true);
             await page.keyboard.press('Escape');
-            assert.equal(await helpModal.count(),0);
+            await helpModal.waitFor({state:'detached'});
             assert.equal(await page.locator('#fan-settings-modal').count(),1);
             assert.equal(await page.evaluate(()=>document.activeElement?.id),'temp-source-help-btn');
             await page.locator('#fan-settings-min-duty').fill('31');
-            await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').click();
-            await page.locator('#temp-var-bindings-container select').selectOption('cpu_temp');
+            await page.locator('#fan-settings-modal .fan-add-var-btn').click();
+            await choose(page.locator('#temp-var-bindings-container select'),'cpu_temp');
             await page.locator('#fan-settings-save-btn').click();
             await page.waitForFunction(()=>document.querySelectorAll('#fan-settings-modal').length===0);
             assert.deepEqual(await page.evaluate(()=>b06.writes),[
@@ -897,7 +900,7 @@ for (const language of ['zh-CN','en-US']) {
                 assert.deepEqual(await page.evaluate(()=>availableTempVars.map(v=>v.name)),['current']);
                 assert.equal(await page.locator('#fan-curve-temp-current').innerText(),'77.0 °C');
                 assert.equal(await page.locator('#temp-source-hint').innerText(),'');
-                assert.equal(await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isEnabled(),true);
+                assert.equal(await page.locator('#fan-settings-modal .fan-add-var-btn').isEnabled(),true);
                 assert.equal(await page.locator('#fan-settings-save-btn').isEnabled(),true);
             });
         });
@@ -957,18 +960,18 @@ for (const language of ['zh-CN','en-US']) {
                 };
                 await showFanSettingsModal(0);
             });
-            await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').waitFor();
-            await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').click();
-            await page.locator('#temp-var-bindings-container select').selectOption('cpu_temp');
+            await page.locator('#fan-settings-modal .fan-add-var-btn').waitFor();
+            await page.locator('#fan-settings-modal .fan-add-var-btn').click();
+            await choose(page.locator('#temp-var-bindings-container select'),'cpu_temp');
             await page.evaluate(()=>{b06.bindingSaving=applyFanSettings();});
-            assert.equal(await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isDisabled(),true);
+            assert.equal(await page.locator('#fan-settings-modal .fan-add-var-btn').isDisabled(),true);
             await page.evaluate(()=>{closeFanCurveModal();showFanSettingsModal(0);});
-            assert.equal(await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isDisabled(),true);
+            assert.equal(await page.locator('#fan-settings-modal .fan-add-var-btn').isDisabled(),true);
             assert.equal(await page.locator('#fan-settings-save-btn').isDisabled(),true);
             await page.evaluate(async()=>{b06.bindDone();await b06.bindingSaving;});
             await page.locator('#fan-settings-save-btn:enabled').waitFor();
             assert.equal(await page.locator('#temp-var-bindings-container select').inputValue(),'cpu_temp');
-            await page.locator('#temp-var-bindings-container select').selectOption('gpu_temp');
+            await choose(page.locator('#temp-var-bindings-container select'),'gpu_temp');
             await page.locator('#fan-settings-save-btn').click();
             await page.waitForFunction(()=>document.querySelectorAll('#fan-settings-modal').length===0);
             assert.deepEqual(await page.evaluate(()=>b06.writes),[
@@ -1105,10 +1108,10 @@ for(const language of ['zh-CN','en-US']) for(const rejected of [false,true]) {
             },rejected);
             await page.waitForFunction(()=>document.getElementById('temp-source-hint')?.innerText.length>0);
             assert.equal(await page.locator('#temp-source-hint').innerText(),await page.evaluate(()=>t('modalSettings.bindingDraft')));
-            assert.equal(await page.locator('#fan-settings-modal [onclick="addTempVarBinding()"]').isEnabled(),true);
+            assert.equal(await page.locator('#fan-settings-modal .fan-add-var-btn').isEnabled(),true);
             assert.equal(await page.locator('#fan-settings-save-btn').isEnabled(),true);
             assert.equal(await page.locator('#temp-var-bindings-container select').inputValue(),'cpu_temp');
-            await page.locator('#temp-var-bindings-container select').selectOption('gpu_temp');
+            await choose(page.locator('#temp-var-bindings-container select'),'gpu_temp');
             await page.locator('#fan-settings-save-btn').click();
             await page.waitForFunction(()=>document.querySelectorAll('#fan-settings-modal').length===0);
             assert.deepEqual(await page.evaluate(()=>b06.writes),[
@@ -1139,7 +1142,7 @@ function ruleBatchFixture() {
 }
 async function ruleBatchPage(page) {
  if(process.env.RULE_MODAL_BASELINE_APP){
-  let served=0;await page.route(url=>new URL(url).pathname==='/js/app.js',route=>{served++;return route.fulfill({contentType:'application/javascript',body:fs.readFileSync(process.env.RULE_MODAL_BASELINE_APP,'utf8')});});
+  let served=0;await page.route(url=>new URL(url).pathname==='/js/controllers.js',route=>{served++;return route.fulfill({contentType:'application/javascript',body:fs.readFileSync(process.env.RULE_MODAL_BASELINE_APP,'utf8')});});
   await page.reload();await page.waitForFunction(()=>i18n.isReady());await page.evaluate(()=>closeLoginModal());assert.equal(served,1,'archived app source was actually served for this trigger');
  }
  await automation(page);
@@ -1154,12 +1157,12 @@ for(const language of ['zh-CN','en-US']) {
     if(first){first=false;reached();await gate;await route.fulfill({json:outcome==='success'?{code:0,data:{...f.d.status(),templates:f.templates}}:{code:7,message:'synthetic old list failure',data:f.d.status()}});}
     else await route.fulfill({json:{code:0,data:{...f.d.status(),templates:f.templates}}});
    });
-   await page.locator('#rules-list [onclick*="editRule"]').first().click();await paused;
+   await page.locator('#rules-list .sc-edit').first().click();await paused;
    await page.evaluate(()=>{window.__oldRuleBatch=document.getElementById('add-rule-modal');});
    await page.locator('#add-rule-modal .sf button:not(.primary)').click();
-   if(target==='edit')await page.locator('#rules-list [onclick*="editRule"]').nth(1).click();
+   if(target==='edit')await page.locator('#rules-list .sc-edit').nth(1).click();
    else {
-    await page.locator('[onclick="showAddRuleModal()"]').click();
+    await page.locator('#rule-create').click();
     assert(await page.locator('#rule-id').isHidden());await page.locator('#rule-name').fill('New current rule');
     await page.click('[data-remove]');
     await page.click('[data-add-step=log]');
@@ -1180,7 +1183,7 @@ for(const language of ['zh-CN','en-US']) {
  test(`${language}: F51 current multi-action batch saves and reopens in order with inline and repeat fields`,async()=>{
   const f=ruleBatchFixture();
   await kit.withPage(language,f.respond,async({page})=>{
-   await ruleBatchPage(page);await page.locator('#rules-list [onclick*="editRule"]').first().click();
+   await ruleBatchPage(page);await page.locator('#rules-list .sc-edit').first().click();
    await page.waitForFunction(()=>document.getElementById('add-rule-modal')?.dataset.loading==='false');
    assert.equal(await page.locator('#add-rule-modal .action-row').count(),4);
    await page.locator('#rule-name').fill('Kept multi-action order');await page.locator('#add-rule-modal .sf .primary').click();
@@ -1189,7 +1192,7 @@ for(const language of ['zh-CN','en-US']) {
    assert.deepEqual(actions.map(action=>action.template_id||action.type),['late_A1','cli','late_A2','late_A3']);assert.deepEqual(actions[1],f.inline);
    assert.equal(actions[0].delay_ms,123);assert.equal(actions[0].repeat_mode,'count');assert.equal(actions[0].repeat_count,3);assert.equal(actions[0].repeat_interval_ms,0);assert.equal(actions[0].condition.value,false);
    assert.equal(actions[2].delay_ms,456);assert.equal(actions[2].repeat_mode,'while_true');assert.equal(actions[2].repeat_interval_ms,2345);
-   await page.locator('#rules-list [onclick*="editRule"]').first().click();await page.waitForFunction(()=>document.getElementById('add-rule-modal')?.dataset.loading==='false');
+   await page.locator('#rules-list .sc-edit').first().click();await page.waitForFunction(()=>document.getElementById('add-rule-modal')?.dataset.loading==='false');
    assert.deepEqual(await page.locator('#add-rule-modal .action-template-id').evaluateAll(nodes=>nodes.map(node=>node.value)),['late_A1','late_A2','late_A3']);
    assert.match(await page.locator('#add-rule-modal [data-inline="true"] [data-step=command]').inputValue(),/synthetic --inline/);
   });
@@ -1263,7 +1266,7 @@ test('inline rules use typed flat steps, reload in order and trigger the display
     await kit.withPage('zh-CN',respond,async ({page,errors})=>{
         page.setDefaultTimeout(4000);
         await automation(page);
-        await page.click('[onclick="showAddRuleModal()"]');
+        await page.click('#rule-create');
         assert(await page.evaluate(()=>document.activeElement.closest('.sheet') !== null));
         await page.fill('#rule-name','Six steps');
         const conditions = [['eq',1],['ne',2],['lt',2],['le',1],['gt',0],['ge',1],['contains','ok']];
@@ -1272,13 +1275,13 @@ test('inline rules use typed flat steps, reload in order and trigger the display
         },conditions);
         for(const kind of ['ssh_cmd_ref','cli','set_var','log','webhook']) await page.click('[data-add-step='+kind+']');
         const control = key => page.locator('[data-step="'+key+'"]');
-        await control('ctrl_type').selectOption('7');
-        await control('filter').selectOption('wave');
+        await choose(control('ctrl_type'),'7');
+        await choose(control('filter'),'wave');
         await control('param-angle').fill('0');
         await control('param-speed').fill('80');
-        await control('cmd_id').selectOption('cmd');
+        await choose(control('cmd_id'),'cmd');
         await control('command').fill('help');
-        await control('variable').selectOption('target');
+        await choose(control('variable'),'target');
         assert.equal(await control('variable').locator('option[value=system]').count(),0);
         await control('value').fill('82');
         await control('message').fill('ready');
@@ -1307,7 +1310,7 @@ test('inline rules use typed flat steps, reload in order and trigger the display
         await page.click('.sc-play');
         await kit.toastIs(page,'success');
         assert.deepEqual(triggers,[{id:first.id,active_version:version(3)}]);
-        await page.click('[onclick*="duplicateRule"]');
+        await page.click('[data-action="duplicate-rule"]');
         await page.waitForSelector('#add-rule-modal');
         assert.equal(await page.isChecked('#rule-enabled'),false);
         assert.equal(await page.isChecked('#rule-show-dashboard'),false);
@@ -1382,10 +1385,10 @@ test('set_var retargeting uses the final target type and preserves same-type str
         ['counter',1,3], ['counter',1,2], ['status_text','line1\nline2',4]
     ].map(([variable,value,value_type])=>({type:'set_var',variable,value,value_type}));
     await editInlineRule(steps, async (field,save,page) => {
-        for (const [i,a] of assignments.actions.entries()) await field(i,'variable').selectOption(a.variable);
+        for (const [i,a] of assignments.actions.entries()) await choose(field(i,'variable'),a.variable);
         assert.deepEqual(await save(),assignments.actions);
-        await field(5,'variable').selectOption('flag');
-        await field(5,'variable').selectOption('label');
+        await choose(field(5,'variable'),'flag');
+        await choose(field(5,'variable'),'label');
         const last=page.locator('#actions-container .action-row').last();
         await last.locator('.step-options summary').click();
         await last.locator('.action-delay').fill('5');
@@ -1418,24 +1421,24 @@ test('set_var validates the final pair in both edit orders and rejects unavailab
     const action={type:'set_var',variable:'label',value:'abc',value_type:4};
     await editInlineRule([action,action], async (field,save,page,calls) => {
         const submit = () => page.click('#add-rule-modal .sf .primary');
-        await field(0,'variable').selectOption('counter');
+        await choose(field(0,'variable'),'counter');
         await submit();
         assert.equal(await field(0,'value').getAttribute('aria-invalid'),'true');
         await field(0,'value').fill('82');
         await field(1,'value').fill('bad');
-        await field(1,'variable').selectOption('counter');
+        await choose(field(1,'variable'),'counter');
         await submit();
         assert.equal(await field(1,'value').getAttribute('aria-invalid'),'true');
-        await field(1,'variable').selectOption('label');
+        await choose(field(1,'variable'),'label');
         await field(1,'value').fill('82');
-        await field(1,'variable').selectOption('counter');
+        await choose(field(1,'variable'),'counter');
         assert(!calls.some(c=>c.endpoint==='automation/rules/update'));
         assert.deepEqual(await save(),[assignments.actions[1],assignments.actions[1]]);
     },assignmentVariables);
     for (const variable of ['system','missing']) {
         await editInlineRule([{...action,variable}],async(field,save,page,calls)=>{
-            await field(0,'variable').selectOption('label');
-            await field(0,'variable').selectOption(variable);
+            await choose(field(0,'variable'),'label');
+            await choose(field(0,'variable'),variable);
             assert.deepEqual(await save(),[{...action,variable}]);
             await field(0,'value').fill('changed');
             await page.click('#add-rule-modal .sf .primary');
@@ -1454,22 +1457,22 @@ test('only active repeat controls validate and replace saved timing', async () =
         await count.fill('256');
         await page.click('#add-rule-modal .sf .primary');
         assert.equal(await count.getAttribute('aria-invalid'),'true');
-        await mode.selectOption('while_true');
+        await choose(mode,'while_true');
         assert(await count.isDisabled());
         assert(await interval.isEnabled());
         await interval.fill('65536');
         await page.click('#add-rule-modal .sf .primary');
         assert.equal(await interval.getAttribute('aria-invalid'),'true');
-        await mode.selectOption('once');
+        await choose(mode,'once');
         assert(await interval.isDisabled());
         assert.deepEqual(await save(),[{...action,repeat_mode:'once'}]);
         assert(await count.isDisabled() && await interval.isDisabled());
-        await mode.selectOption('count');
+        await choose(mode,'count');
         await count.fill('256');
-        await mode.selectOption('while_true');
+        await choose(mode,'while_true');
         await interval.fill('65535');
         assert.deepEqual(await save(),[{...action,repeat_mode:'while_true',repeat_interval_ms:65535}]);
-        await page.uncheck('.action-has-condition');
+        await page.uncheck('.boolean-field:has(.action-has-condition) [role=switch]');
         assert.equal(await mode.inputValue(),'once');
         assert(await count.isDisabled() && await interval.isDisabled());
         assert(!Object.hasOwn((await save())[0],'condition'));
@@ -1496,7 +1499,7 @@ test('saved log levels display INFO and only explicit level edits change them', 
         for (const i of [0,1,2]) assert.equal(await field(i,'level').inputValue(),'3');
         assert.equal(await field(1,'message').inputValue(),'\nhello');
         await field(0,'message').fill('changed');
-        await field(1,'level').selectOption('2');
+        await choose(field(1,'level'),'2');
         await field(2,'message').fill('new');
         assert.deepEqual(await save(), [{...actions[0],message:'changed'},{...actions[1],level:2},{...actions[2],message:'new'}]);
     });
@@ -1510,7 +1513,7 @@ test('inline LED fills keep the decoded pixel on color edits and use all pixels 
             assert.equal(await field(n,'index').inputValue(), String(index));
             await field(n,'color').fill('#00ff00');
         }
-        await field(4,'ctrl_type').selectOption('0');
+        await choose(field(4,'ctrl_type'),'0');
         const saved = await save();
         assert.deepEqual(saved.map(a => a.index), [undefined,0,17,255,255]);
         assert.deepEqual(saved.slice(0,4).map(a => a.g), [255,255,255,255]);
@@ -1539,7 +1542,7 @@ test('inline LED QR edits consume legacy colors and backgrounds without rewritin
         assert.equal(await field(2,'image_path').inputValue(), '');
         await field(0,'color').fill('#0000ff');
         await field(0,'image_path').fill('/sdcard/new.png');
-        await field(1,'qr_color_set').uncheck();
+        await field(1,'qr_color_set').locator('..').locator('[role=switch]').uncheck();
         await field(1,'image_path').fill('');
         await field(2,'color').fill('#000000');
         await field(3,'qr_text').fill('Updated');
@@ -1566,6 +1569,23 @@ test('inline LED QR edits consume legacy colors and backgrounds without rewritin
     });
 });
 
+async function deviceChoice(field,id,inspect=false){
+    const page=field.page();
+    const trigger=field.locator('..').locator('button').first();
+    await trigger.click();
+    const option=page.getByRole('option',{name:await page.evaluate(id=>stepLabel(id),id),exact:true});
+    await option.waitFor({timeout:3500});
+    const disabled=await option.isDisabled();
+    if(inspect){
+        await page.keyboard.press('Escape');
+    } else {
+        assert.equal(disabled,false);
+        await option.click();
+    }
+    await option.waitFor({state:'hidden',timeout:3000});
+    return disabled;
+}
+
 test('LED: six legacy and current actions keep their effects and colors across two saves', async () => {
     const actions = [
         {type:'led',device:'board',effect:'rainbow'},
@@ -1579,7 +1599,7 @@ test('LED: six legacy and current actions keep their effects and colors across t
         for (let n=0; n<3; n++) {
             assert.equal(await field(n,'ctrl_type').inputValue(), '1');
             assert.equal(await field(n,'effect').inputValue(), actions[n].effect);
-            await field(n,'device').selectOption('matrix');
+            await deviceChoice(field(n,'device'),'matrix');
         }
         await field(3,'index').fill('9');
         await field(4,'text').fill('B');
@@ -1609,10 +1629,10 @@ test('LED: editing all ten modes preserves unrelated fields, zero values and tim
         assert.equal(await field(4,'speed').inputValue(),'0');
         assert.equal(await field(0,'color').inputValue(),'#0c2238');
         assert(await field(6,'qr_color_set').isChecked());
-        await field(0,'device').selectOption('board');
-        await field(1,'effect').selectOption('rain');
-        await field(2,'device').selectOption('touch');
-        await field(3,'device').selectOption('board');
+        await deviceChoice(field(0,'device'),'board');
+        await choose(field(1,'effect'),'rain');
+        await deviceChoice(field(2,'device'),'touch');
+        await deviceChoice(field(3,'device'),'board');
         await field(4,'text').fill('${label}');
         await field(5,'image_path').fill('/sdcard/${image}.png');
         await field(6,'qr_text').fill('${url}');
@@ -1659,7 +1679,7 @@ test('LED: unrepresentable values stay read-only, preserve async and allow expli
         assert.deepEqual(await save(),actions);
         await rows.nth(0).locator('.action-delay').fill('600');
         await rows.nth(1).locator('.action-repeat-count').fill('3');
-        await rows.nth(2).locator('.action-has-condition').uncheck();
+        await rows.nth(2).locator('.boolean-field:has(.action-has-condition) [role=switch]').uncheck();
         const expected=structuredClone(actions);
         expected[0].delay_ms=600;
         expected[1].repeat_count=3;
@@ -1667,7 +1687,7 @@ test('LED: unrepresentable values stay read-only, preserve async and allow expli
         assert.deepEqual(await save(),expected);
         await rows.first().locator('[data-repair]').click();
         await rows.first().locator('[data-replace-step=led]').click();
-        await field(0,'device').selectOption('touch');
+        await deviceChoice(field(0,'device'),'touch');
         const [replacement]=await save();
         assert.deepEqual([replacement.device,replacement.ctrl_type,replacement.index,replacement.delay_ms],['touch',0,255,600]);
         assert(!Object.hasOwn(replacement,'effect'));
@@ -1680,26 +1700,26 @@ test('LED: switching devices keeps live input, blocks incompatible effects and p
         {type:'led',device:'board',ctrl_type:1,effect:'breathing'},
         {type:'led',device:'matrix',ctrl_type:4,text:'Keep me'}];
     await editInlineRule(steps,async(field,save,page,calls)=>{
-        await field(0,'device').selectOption('matrix');
+        await deviceChoice(field(0,'device'),'matrix');
         assert.equal(await field(0,'effect').inputValue(),'');
         assert.match(await field(0,'effect').locator('option:checked').innerText(), /追逐.*当前设备不支持/);
         await page.click('#add-rule-modal .sf .primary');
         assert.equal(await field(0,'effect').getAttribute('aria-invalid'),'true');
         assert(!calls.some(c=>c.endpoint==='automation/rules/update'));
-        await field(0,'device').selectOption('board');
+        await deviceChoice(field(0,'device'),'board');
         assert.equal(await field(0,'effect').inputValue(),'chase');
         assert.equal(await field(0,'effect').getAttribute('aria-invalid'),null);
-        await field(0,'device').selectOption('matrix');
-        await field(0,'effect').selectOption('fire');
-        await field(1,'effect').selectOption('sparkle');
-        await field(1,'device').selectOption('touch');
+        await deviceChoice(field(0,'device'),'matrix');
+        await choose(field(0,'effect'),'fire');
+        await choose(field(1,'effect'),'sparkle');
+        await deviceChoice(field(1,'device'),'touch');
         assert.equal(await field(1,'effect').inputValue(),'sparkle');
         for (const id of ['board','touch'])
-            assert(await field(2,'device').locator('option[value='+id+']').evaluate(option => option.disabled));
+            assert(await deviceChoice(field(2,'device'),id,true));
         const saved=await save();
         assert.deepEqual(saved.map(a=>a.effect),['fire','sparkle',undefined]);
         assert.deepEqual(saved[2],steps[2]);
-        await field(0,'ctrl_type').selectOption('0');
+        await choose(field(0,'ctrl_type'),'0');
         const [solid]=await save();
         assert.equal(solid.index,255);
         assert(!Object.hasOwn(solid,'effect'));
@@ -1710,32 +1730,32 @@ test('LED: new blank Matrix steps can switch device until content is entered', a
     const d=fixture();
     await kit.withPage('en-US',d.respond,async({page})=>{
         await automation(page);
-        await page.click('[onclick="showAddRuleModal()"]');
+        await page.click('#rule-create');
         const control=k=>page.locator('#actions-container [data-step="'+k+'"]');
         for(const [mode,key] of [[5,'image_path'],[4,'text'],[6,'qr_text']]){
-            if(mode!==5)await control('ctrl_type').selectOption(String(mode));
-            const board=control('device').locator('option[value=board]');
-            assert(!await board.evaluate(option => option.disabled));
+            if(mode!==5)await choose(control('ctrl_type'),String(mode));
+            const boardDisabled=()=>deviceChoice(control('device'),'board',true);
+            assert(!await boardDisabled());
             await control(key).fill('content');
-            assert(await board.evaluate(option => option.disabled));
+            assert(await boardDisabled());
             if (mode===5) {
-                await page.locator('.sc-field:has([data-step=device]) .lg-select-btn').click();
-                assert.equal(await page.locator('#lg-select-menu .lg-select-opt.disabled').count(),2);
+                await page.locator('[data-device-field] button').click();
+                assert.equal(await page.locator('[role=option][aria-disabled=true]').count(),2);
                 await page.keyboard.press('Escape');
             }
             await control(key).fill('');
-            assert(!await board.evaluate(option => option.disabled));
-            await control('device').selectOption(mode===4?'touch':'board');
+            assert(!await boardDisabled());
+            await deviceChoice(control('device'),mode===4?'touch':'board');
             assert.equal(await control('ctrl_type').inputValue(),'0');
             assert.equal(await control('index').inputValue(),'255');
-            await control('device').selectOption('matrix');
+            await deviceChoice(control('device'),'matrix');
         }
-        await control('ctrl_type').selectOption('2');
+        await choose(control('ctrl_type'),'2');
         assert.equal(await control('brightness').inputValue(),'160');
-        await control('ctrl_type').selectOption('4');
+        await choose(control('ctrl_type'),'4');
         assert.equal(await control('speed').inputValue(),'50');
         await control('font').fill('pixel9x9');
-        assert(await control('device').locator('option[value=touch]').evaluate(option => option.disabled));
+        assert(await deviceChoice(control('device'),'touch',true));
     });
 });
 
@@ -1746,24 +1766,24 @@ test('step limits, optional filters and unambiguous manual triggering',async()=>
         await page.evaluate(()=>{showAddRuleModal();});
         const field = key => page.locator('[data-step="'+key+'"]');
         await page.fill('#rule-name','LED');
-        await field('ctrl_type').selectOption('1');
+        await choose(field('ctrl_type'),'1');
         assert.equal(await field('color').count()+await field('speed').count(),0);
-        await field('ctrl_type').selectOption('0');
+        await choose(field('ctrl_type'),'0');
         assert.equal(await field('brightness').count(),0);
         const read = () => page.evaluate(()=>readRuleStep(document.querySelector('.action-row')));
         assert.equal((await read()).index,255); assert(!('effect' in await read()));
-        await field('ctrl_type').selectOption('4');
+        await choose(field('ctrl_type'),'4');
         await field('text').fill('Hello');
         assert.equal((await read()).text,'Hello');
-        await field('ctrl_type').selectOption('6');
-        await field('qr_text').fill('test');await field('qr_ecc').selectOption('72');
+        await choose(field('ctrl_type'),'6');
+        await field('qr_text').fill('test');await choose(field('qr_ecc'),'72');
         assert.equal((await read()).qr_ecc,72);
-        await field('ctrl_type').selectOption('7');
+        await choose(field('ctrl_type'),'7');
         const filters=await field('filter').locator('option').evaluateAll(nodes=>nodes.map(n=>n.value));
         assert.equal(filters.length,14);
         const params=new Set();
         for(const filter of filters){
-            await field('filter').selectOption(filter);
+            await choose(field('filter'),filter);
             for(const k of await page.locator('[data-step^="param-"]').evaluateAll(nodes=>nodes.map(n=>n.dataset.step)))params.add(k);
             assert(!('filter_params' in await read()));
         }
@@ -1772,12 +1792,12 @@ test('step limits, optional filters and unambiguous manual triggering',async()=>
         assert(await page.locator('.action-repeat-mode option[value=while_true]').evaluate(e=>e.disabled));
         await page.fill('.action-delay','65536');assert.equal(await read(),null);
         await page.fill('.action-delay','65535');
-        await page.selectOption('.action-repeat-mode','count');
+        await choose(page.locator('.action-repeat-mode'),'count');
         await page.fill('.action-repeat-count','256');assert.equal(await read(),null);
         await page.fill('.action-repeat-count','255');
         await page.fill('.action-repeat-interval','65536');assert.equal(await read(),null);
         await page.fill('.action-repeat-interval','65535');assert.equal((await read()).repeat_count,255);
-        await page.click('.sc-extra summary');await page.uncheck('#rule-allow-manual');
+        await page.click('.sc-extra summary');await page.uncheck('.boolean-field:has(#rule-allow-manual) [role=switch]');
         await page.evaluate(()=>submitAddRule());
         assert.equal(await page.getAttribute('#rule-allow-manual','aria-invalid'),'true');
         assert(!d.state.calls.some(c=>c.endpoint==='automation/rules/add'));
@@ -1803,14 +1823,14 @@ test('locked rule cards permit saved SSH, CLI and template steps while keeping m
         await automation(page);
         assert.deepEqual(await page.locator('.sc-play').evaluateAll(bs=>bs.map(b=>b.disabled)),
             [false,false,false,false,false,true,true,true,true]);
-        assert.equal(await page.locator('.sc-foot button:enabled,.sc-top .switch:enabled,#automation-status .switch:enabled').count(),0);
+        assert.equal(await page.locator('.sc-foot button:enabled,.sc-top [role=switch]:enabled,#automation-status [role=switch]:enabled').count(),0);
         for (const button of await page.locator('.sc-play:enabled').all()) await button.click();
         await kit.toastIs(page,'success');
         assert.deepEqual(calls.filter(c=>c.endpoint==='automation/rules/trigger').map(c=>c.params),
             rules.slice(0,5).map(({id})=>({id,active_version:version(1)})));
         assert(!calls.some(c=>c.endpoint.startsWith('ssh/')));
-        await page.click('[onclick="showExternalSources()"]');
-        assert(await page.locator('#sources-modal [data-auto-write]').isDisabled());
+        await page.click('#auto-sources');
+        assert(await page.locator('#sources-modal #sources-add').isDisabled());
     });
 });
 
@@ -1873,7 +1893,7 @@ test('saved rules use the stored revision and effective enabled state on both pa
             assert.equal(params.cooldown_ms,1000);
         }
         assert.deepEqual(await page.locator('.sc-play').evaluateAll(bs=>bs.map(b=>b.disabled)),[false,false,true]);
-        assert.deepEqual(await page.locator('.sc-top .switch').evaluateAll(bs=>bs.map(b=>b.ariaChecked)),['true','true','false']);
+        assert.deepEqual(await page.locator('.sc-top [role=switch]').evaluateAll(bs=>bs.map(b=>b.ariaChecked)),['true','true','false']);
         await openQuickActions(page);
         await page.evaluate(()=>refreshQuickActions());
         assert.deepEqual(await page.locator('.quick-action-card').evaluateAll(cs=>cs.map(c=>c.dataset.allowed)),['true','true','false']);
@@ -1913,8 +1933,8 @@ test('command rename preserves stored timing, literal text and inactive fields, 
             assert(!('orphan' in p || 'runtime_instance' in p));
         }
         await page.evaluate(()=>{selectHost('host');editCommand(3);});
-        await page.check('#cmd-nohup');
-        await page.check('#cmd-service-mode');
+        await page.check('#cmd-nohup [role=switch]');
+        await page.check('#cmd-service-mode [role=switch]');
         await page.evaluate(()=>saveCommand());
         assert.equal(writes.length,commands.length);
         await page.fill('#cmd-ready-pattern',' Running ');
@@ -1926,9 +1946,9 @@ test('command rename preserves stored timing, literal text and inactive fields, 
         assert.equal(started.ready_check_interval_ms,5000);
         assert.equal(started.timeout_sec,31);
         await page.evaluate(()=>editCommand(0));
-        await page.uncheck('#cmd-nohup');
+        await page.uncheck('#cmd-nohup [role=switch]');
         assert(await page.isHidden('#cmd-ready-timeout'));
-        await page.check('#cmd-nohup');
+        await page.check('#cmd-nohup [role=switch]');
         assert.equal(await page.inputValue('#cmd-ready-timeout'),'65');
     });
 });
@@ -1949,8 +1969,8 @@ test('source rename preserves old decode defaults, literal fields and disabled d
         await automation(page);
         for(const s of sources){
             await page.evaluate(id=>editSource(id),s.id);
-            assert.equal(await page.isChecked('#source-edit-enabled'),!!s.enabled);
-            if(s.type!=='variable')assert.equal(await page.isChecked('#source-edit-auto'),s.auto_discover!==false);
+            assert.equal(await page.isChecked('#source-edit-enabled [role=switch]'),!!s.enabled);
+            if(s.type!=='variable')assert.equal(await page.isChecked('#source-edit-auto [role=switch]'),s.auto_discover!==false);
             await page.fill('#source-edit-label','New');
             await page.evaluate(()=>saveSourceEdit());
         }
@@ -1969,15 +1989,15 @@ test('command editor validates bytes, skips foreground matching and keeps a stab
     },async({page})=>{
         await page.evaluate(()=>loadCommandsPage());
         assert.equal(await page.locator('.host-card').count(),16);
-        await page.click('.auto-bar .primary');
+        await page.click('.auto-bar #command-create');
         await page.fill('#cmd-name','模'.repeat(22));
         await page.fill('#cmd-command','echo ready');
         await page.evaluate(()=>saveCommand());
         assert.equal(writes.length,0);
         await page.fill('#cmd-name','模'.repeat(21));
         await page.evaluate(()=>document.getElementById('cmd-expect-pattern').value='ignored');
-        await page.check('#cmd-nohup');
-        await page.check('#cmd-service-mode');
+        await page.check('#cmd-nohup [role=switch]');
+        await page.check('#cmd-service-mode [role=switch]');
         await page.fill('#cmd-ready-pattern','ready');
         await page.fill('#cmd-var-name','qwen');
         for(let n=0;n<2;n++)await page.evaluate(()=>saveCommand());
@@ -2030,8 +2050,8 @@ test('SSH data sources watch an existing prefix without running a command or cop
     },async({page,calls})=>{
         await automation(page);
         await page.evaluate(()=>{showAddSourceModal();switchSourceType('variable');});
-        await page.selectOption('#source-ssh-host','host');
-        await page.selectOption('#source-ssh-cmd',{label:'Query'});
+        await choose(page.locator('#source-ssh-host'),'host');
+        await choose(page.locator('#source-ssh-cmd'),{label:'Query'});
         assert.equal(await page.locator('#source-ssh-cmd option').count(),2);
         await page.fill('#source-var-interval','1e2');
         await page.evaluate(()=>submitAddSource());
@@ -2051,7 +2071,7 @@ test('automation status requires both enabled configuration and a running engine
         ? {code:0, data:{state:engine}} : d.respond(call), async ({page}) => {
         await automation(page);
         const status = page.locator('#automation-status .state');
-        const toggle = page.locator('#automation-status .switch');
+        const toggle = page.locator('#automation-status [role=switch]');
         assert.equal(await status.innerText(), '自动化运行中');
         await page.evaluate(() => showAutomationConfig());
         await page.evaluate(() => automationConfigOperation('disable'));
@@ -2086,15 +2106,16 @@ test('legacy commands route, tabs, engine switch and root access stay coordinate
         assert.equal(new URL(page.url()).hash,'#/automation?view=commands');
         assert.equal(await page.locator('.nav a[href="#/commands"]').count(),0);
         assert.equal(await page.locator('.nav .active').getAttribute('href'),'#/automation');
-        await page.click('.auto-bar .seg button:first-of-type');
-        await page.waitForSelector('#automation-status .switch');
+        await page.click('.auto-bar [role=radio]:first-of-type');
+        await page.waitForSelector('#automation-status [role=switch]');
         assert.equal(new URL(page.url()).hash,'#/automation');
-        await page.click('#automation-status .switch');
-        await page.waitForFunction(()=>document.querySelector('#automation-status .switch')?.getAttribute('aria-checked')==='false');
+        await page.click('#automation-status [role=switch]');
+        // The glass switch moves on press. Check the committed status after the device readback.
+        await page.waitForFunction(()=>document.querySelector('#automation-status:enabled [role=switch]:enabled')?.getAttribute('aria-checked')==='false');
         assert.deepEqual(calls.filter(c=>c.endpoint==='automation/config/enable').map(c=>c.params),[{active_version:version(1),enabled:false}]);
         assert.equal(await page.innerText('#automation-status .state'),'Automation disabled');
         assert.equal(await page.locator('#automation-status .state.ok').count(),0);
-        await page.click('.auto-bar .seg button:last-of-type');
+        await page.click('.auto-bar [role=radio]:last-of-type');
         await page.waitForSelector('.page-commands');
         assert.equal(await page.locator('#command-modal').count(),1);
         assert(await page.evaluate(()=>{
@@ -2176,21 +2197,21 @@ test('normal SD status is quiet and the source sheet closes without losing its p
         const remove = page.locator('.sc-foot .dg');
         await remove.hover();
         await page.waitForFunction(() => getComputedStyle(document.querySelector('.sc-foot .dg')).backgroundColor === 'rgba(255, 59, 48, 0.1)');
-        const trigger = page.locator('[onclick="showExternalSources()"]');
+        const trigger = page.locator('#auto-sources');
         const modal = page.locator('#sources-modal');
         for (const action of ['Escape', 'backdrop', 'footer']) {
             await trigger.click();
             await modal.locator('.sh').click();
             assert(await modal.isVisible());
             if (action === 'Escape') {
-                await modal.locator('[onclick="showAddSourceModal()"]').click();
+                await modal.locator('#sources-add').click();
                 await page.keyboard.press('Escape');
                 await page.locator('#add-source-modal').waitFor({state:'detached'});
                 assert(await modal.isVisible());
                 await modal.locator('.xbtn').focus();
                 await page.keyboard.press('Escape');
             } else if (action === 'backdrop') await modal.click({position:{x:4,y:4}});
-            else await modal.locator('.sf [onclick="closeExternalSources()"]').click();
+            else await modal.locator('.sf #sources-close').click();
             assert(await modal.isHidden());
             assert(await trigger.evaluate(button => document.activeElement === button));
         }
@@ -2267,13 +2288,15 @@ for (const lang of ['zh-CN','en-US']) test(lang + ': command cards use reported 
         assert.equal(await run.innerText(), zh ? '运行' : 'Run');
         assert(await run.locator('svg').isVisible());
         await page.setViewportSize({width:390,height:844});
-        assert(await run.locator('span').isHidden());
+        assert(await run.locator('.run-caption').isHidden());
         assert(await run.locator('svg').isVisible());
         assert.equal(await runColumn(), 1);
         locked = true;
         await page.evaluate(async () => { await loadCommandsPage(); await executeCommand(0); });
         assert(await run.isDisabled());
-        assert.equal(await page.locator('.command-card [onclick^=editCommand]:enabled,.command-card [onclick^=deleteCommand]:enabled').count(),0);
+        const actions=page.locator('.command-card [data-command-action]');
+        assert.equal(await actions.count(),2*await page.locator('.command-card').count());
+        for(const action of await actions.all())assert(await action.isDisabled());
         assert(!calls.some(c => /^(device\/ping|ssh\/exec|ssh\/services\/start)/.test(c.endpoint)));
     });
 });

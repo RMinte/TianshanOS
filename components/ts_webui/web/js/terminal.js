@@ -89,13 +89,6 @@ class WebTerminal {
         catch (error) {
             if (this.destroyed) return false;
             console.error(error);
-            container.replaceChildren();
-            const box = document.createElement('div'); box.className = 'terminal-error';
-            const message = document.createElement('p'); message.className = 't-body'; message.dataset.i18n = 'promptRepair.terminalLoadFailed'; message.textContent = t('promptRepair.terminalLoadFailed');
-            const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn sm'; retry.dataset.i18n = 'promptRepair.retry'; retry.textContent = t('promptRepair.retry');
-            retry.onclick = () => loadTerminalPage();
-            box.append(message, retry);
-            container.append(box);
             return false;
         }
         if (this.destroyed) return false;
@@ -128,7 +121,8 @@ class WebTerminal {
         this.setupInputHandler();
 
         // 监听窗口大小变化
-        window.addEventListener('resize', () => this.fit());
+        this.resize = () => this.fit();
+        window.addEventListener('resize', this.resize);
 
         // Keep the original 44-column frame on desktop. A wrapped border
         // would occupy two terminal rows on narrow screens.
@@ -1133,6 +1127,7 @@ class WebTerminal {
         this.destroyed = true;
         window.removeEventListener('authChanged', this.authChanged);
         window.removeEventListener('themeChanged', this.themeChanged);
+        if (this.resize) window.removeEventListener('resize', this.resize);
         this.disconnect();
         if (this.terminal) {
             this.terminal.dispose();

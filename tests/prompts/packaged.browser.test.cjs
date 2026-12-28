@@ -12,7 +12,7 @@ test('packaged resources share a content version and retain configuration/run co
   const version=await page.evaluate(()=>window.TS_ASSET_VERSION);
   assert.match(version,/^[0-9a-f]{16}$/);
   const urls=await page.evaluate(()=>performance.getEntriesByType('resource').map(entry=>entry.name));
-  for(const asset of ['/js/api.js','/js/app.js','/js/lang/en-US.js','/css/style.css']){
+  for(const asset of ['/js/api.js','/js/controllers.js','/js/workbench.js','/css/glass.css','/js/lang/en-US.js','/css/style.css']){
    assert(urls.some(url=>new URL(url).pathname===asset&&new URL(url).searchParams.get('v')===version),asset);
   }
   await page.evaluate(()=>loadAutomationPage());await page.evaluate(()=>showAutomationConfig());

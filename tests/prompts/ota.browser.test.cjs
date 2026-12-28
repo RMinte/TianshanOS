@@ -1,3 +1,4 @@
+const {primary}=require('./glass-pixels.cjs')
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const kit = require('./pagekit.cjs');
@@ -80,26 +81,33 @@ async function otaPage(language, mode, run) {
         await d.page.waitForSelector('#ota-server-input');
         await d.page.locator('#ota-server-input').fill('https://ota.fixture.invalid');
         if (!mode.startsWith('manual-')) {
-            await d.page.locator('[onclick="checkForUpdates()"]').click();
-            await d.page.locator('[onclick="upgradeFromServer()"]').click();
+            await d.page.locator('#ota-check-btn').click();
+            await d.page.locator('#ota-server-start').click();
         }
         try { await run({...d, state, gate, reached}); }
         finally { gate.resolve(); }
     });
 }
 
+async function manualOpen(page) {
+    const value = await page.locator('#ota-manual [aria-expanded]').getAttribute('aria-expanded');
+    assert.match(value,/^(true|false)$/);
+    return value === 'true';
+}
+
 async function manualInput(page, source, includeWww) {
     await page.waitForFunction(() => document.getElementById('ota-current-version')?.textContent.includes('0.6.'));
-    await page.locator('#ota-manual').evaluate(section => { section.open = true; });
+    if(!await manualOpen(page))await page.locator('#ota-manual [aria-expanded]').click();
     const prefix = source === 'URL' ? 'ota-url' : 'ota-file';
     await page.locator(`#${prefix}-input`).fill(source === 'URL'
         ? 'https://ota.fixture.invalid/firmware.bin' : '/sdcard/update/TianShanOS.bin');
-    await page.locator(`#${prefix}-include-www`).setChecked(includeWww);
+    await page.locator(`#${prefix}-include-www`).getByRole('checkbox').setChecked(includeWww);
 }
 
 async function leaveOtaPage(page) {
     await page.evaluate(() => {
         router.register('/ota-test-away', async () => {
+            Tianshan.clearPage();
             document.getElementById('page-content').innerHTML = '<div id="ota-test-away">Another page</div>';
         });
         router.navigate('/ota-test-away');
@@ -119,7 +127,7 @@ async function expectIndependentProgress(page, abortVisible) {
         card: section.classList.contains('card'),
         parent: section.parentElement.className,
         followsPageHeading: section.previousElementSibling?.querySelector('h1')?.textContent === t('ota.firmwareUpgrade'),
-        folded: !!section.closest('details'),
+        folded: !!section.closest('details,.ota-section,[data-glass-accordion-panel]'),
         title: section.querySelector('h2').textContent === t('ota.upgradeProgress')
     })), {card: true, parent: 'ota-col', followsPageHeading: true, folded: false, title: true});
     for (const width of [1440, 390]) {
@@ -138,12 +146,12 @@ async function expectIndependentProgress(page, abortVisible) {
 for (const language of ['zh-CN', 'en-US']) {
     test(`${language}: idle and check-update states keep the independent progress card hidden`, async () => {
         await otaPage(language, 'manual-idle', async ({page, calls}) => {
-            assert.equal(await page.locator('.ota-col > .card').count(), 4);
+            assert.equal(await page.locator('.ota-col > .card, .ota-col > .ota-folds .ota-section').count(), 4);
             assert.equal(await page.locator('#ota-progress-section').isVisible(), false);
-            await page.locator('[onclick="checkForUpdates()"]').click();
-            await page.locator('[onclick="upgradeFromServer()"]').waitFor();
+            await page.locator('#ota-check-btn').click();
+            await page.locator('#ota-server-start').waitFor();
             assert.equal(await page.locator('#ota-progress-section').isVisible(), false);
-            assert.equal(await page.locator('#ota-manual').evaluate(section => section.open), false);
+            assert.equal(await manualOpen(page), false);
             assert.equal(calls.filter(call => /ota\/(firmware|upgrade_url|upgrade_file)/.test(call.endpoint)).length, 0);
         });
     });
@@ -152,12 +160,12 @@ for (const language of ['zh-CN', 'en-US']) {
         test(`${language}: ${source} ${includeWww ? 'both images' : 'firmware-only'} progress stays visible with manual controls folded`, async () => {
             await otaPage(language, 'manual-progress-card', async ({page, calls, state}) => {
                 await manualInput(page, source, includeWww);
-                const start = source === 'URL' ? 'otaFromUrl()' : 'otaFromFile()';
-                await page.locator(`[onclick="${start}"]`).click();
+                const start = source === 'URL' ? '#ota-url-start' : '#ota-file-start';
+                await page.locator(start).click();
                 await page.waitForFunction(() => otaUpgrade?.phase === 'app');
-                await page.locator('#ota-manual > summary').click();
+                await page.locator('#ota-manual [aria-expanded]').click();
                 await page.evaluate(() => refreshOtaProgress());
-                assert.equal(await page.locator('#ota-manual').evaluate(section => section.open), false);
+                assert.equal(await manualOpen(page), false);
                 await expectIndependentProgress(page, true);
                 state.app = 'pending_reboot';
                 await page.evaluate(() => refreshOtaProgress());
@@ -174,7 +182,7 @@ for (const language of ['zh-CN', 'en-US']) {
                 const wwwStarts = calls.filter(call => call.endpoint === 'ota/www/start' || call.endpoint === 'ota/www/start_sdcard');
                 assert.equal(wwwStarts.length, includeWww ? 1 : 0);
                 assert.equal(calls.filter(call => call.endpoint === 'system/reboot').length, 1);
-                assert.equal(await page.locator('#ota-manual').evaluate(section => section.open), false);
+                assert.equal(await manualOpen(page), false);
             });
         });
     }
@@ -187,12 +195,12 @@ for (const language of ['zh-CN', 'en-US']) {
             state.wwwStart = 7;
             await page.evaluate(() => refreshOtaProgress());
             const secondReply = page.waitForResponse(response => response.url().endsWith('/api/v1/ota/www/start_sdcard'));
-            await page.locator('[onclick="startWwwOta()"]').click();
+            await page.locator('#ota-www-retry').click();
             await secondReply;
             await page.waitForFunction(() => otaUpgrade.phase === 'done');
             state.wwwStart = 0;
             const thirdReply = page.waitForResponse(response => /\/api\/v1\/ota\/www\/start(?:_sdcard)?$/.test(response.url()));
-            await page.locator('[onclick="startWwwOta()"]').click();
+            await page.locator('#ota-www-retry').click();
             await thirdReply;
             await page.waitForFunction(() => otaUpgrade.phase === 'www');
             const starts = calls.filter(call => call.endpoint === 'ota/www/start_sdcard');
@@ -275,16 +283,16 @@ for (const language of ['zh-CN', 'en-US']) {
 
     test(`${language}: acknowledged manual abort hides progress and permits a new upgrade`, async () => {
         await otaPage(language, 'manual-abort', async ({page, calls}) => {
-            await page.locator('#ota-manual').evaluate(section => { section.open = true; });
+            if(!await manualOpen(page))await page.locator('#ota-manual [aria-expanded]').click();
             await page.locator('#ota-url-input').fill('https://ota.fixture.invalid/firmware.bin');
-            await page.locator('#ota-url-include-www').uncheck();
-            await page.locator('[onclick="otaFromUrl()"]').click();
+            await page.locator('#ota-url-include-www').getByRole('checkbox').uncheck();
+            await page.locator('#ota-url-start').click();
             await page.locator('#ota-abort-btn').click();
             await kit.confirmSheet(page);
             await page.locator('#ota-progress-section').waitFor({state: 'hidden'});
             assert.equal(calls.filter(call => call.endpoint === 'ota/abort').length, 1);
             assert.equal(calls.filter(call => call.endpoint === 'system/reboot').length, 0);
-            await page.locator('[onclick="otaFromUrl()"]').click();
+            await page.locator('#ota-url-start').click();
             await page.waitForFunction(() => document.getElementById('ota-abort-btn').style.display !== 'none');
             assert.equal(calls.filter(call => call.endpoint === 'ota/upgrade_url').length, 2);
         });
@@ -294,7 +302,7 @@ for (const language of ['zh-CN', 'en-US']) {
         test(`${language}: delayed abort refresh leaves the next SD ${includeWww ? 'both-image' : 'firmware-only'} polling active`, async () => {
             await otaPage(language, 'manual-delayed-abort', async ({page, calls, state, gate, reached}) => {
                 await manualInput(page, 'URL', false);
-                await page.locator('[onclick="otaFromUrl()"]').click();
+                await page.locator('#ota-url-start').click();
                 // Hold the real metadata request made after acknowledging abort.
                 await page.route('**/api/v1/ota/server/get', async route => {
                     reached.resolve();
@@ -310,7 +318,7 @@ for (const language of ['zh-CN', 'en-US']) {
                 await reached.promise;
                 await page.waitForFunction(() => otaUpgrade.phase === 'done');
                 await manualInput(page, 'SD card', includeWww);
-                await page.locator('[onclick="otaFromFile()"]').click();
+                await page.locator('#ota-file-start').click();
                 await page.waitForFunction(() => otaUpgrade.phase === 'app' && refreshInterval !== null);
                 const nextTimer = await page.evaluate(() => refreshInterval);
                 gate.resolve();
@@ -337,7 +345,7 @@ for (const language of ['zh-CN', 'en-US']) {
         await otaPage(language, 'download-paused', async ({page, calls, reached, gate, state}) => {
             await reached.promise;
             assert.equal(state.firmwareWritten, false, 'both images must finish downloading before the first upload');
-            assert.equal(await page.locator('#ota-manual').evaluate(section => section.open), false);
+            assert.equal(await manualOpen(page), false);
             await expectIndependentProgress(page, false);
             await page.waitForTimeout(1500);
             assert.equal(calls.filter(call => call.endpoint === 'ota/www/start').length, 0);
@@ -365,6 +373,9 @@ for (const language of ['zh-CN', 'en-US']) {
         await otaPage(language,'retry-web',async({page,calls,state})=>{
             const retry = page.locator('#ota-retry-web');
             await retry.waitFor();
+            await retry.scrollIntoViewIfNeeded();
+            await page.waitForTimeout(470);
+            await primary(page,retry);
             const writes = endpoint => calls.filter(c=>c.endpoint===endpoint).length;
             assert.equal(writes('system/reboot'),0);
             state.firmwareWritten=false;
@@ -424,7 +435,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.evaluate(() => { rebootStartTime -= 121000; });
             await page.waitForFunction(() => document.getElementById('ota-state-text').textContent === t('promptRepair.otaRebootUnconfirmed'));
             assert.match(await page.locator('#ota-message').textContent(), /0\.6\.2\+target/);
-            await page.locator('#ota-message [onclick="window.location.reload()"]', {strict: true}).waitFor();
+            await page.locator('#ota-message [data-action="reload"]', {strict: true}).waitFor();
             assert(await page.locator('#ota-read-status').isVisible());
         });
     });
@@ -438,7 +449,7 @@ for (const language of ['zh-CN', 'en-US']) {
                 await manualInput(page, source, true);
                 const url = source === 'URL';
                 const selector = url ? '#ota-url-input' : '#ota-file-input';
-                const action = url ? 'otaFromUrl()' : 'otaFromFile()';
+                const action = url ? '#ota-url-start' : '#ota-file-start';
                 const appEndpoint = url ? 'ota/upgrade_url' : 'ota/upgrade_file';
                 const wwwEndpoint = url ? 'ota/www/start' : 'ota/www/start_sdcard';
                 const field = url ? 'url' : 'file';
@@ -448,7 +459,7 @@ for (const language of ['zh-CN', 'en-US']) {
                 // The UI enters 'app' before the start request reaches the fixture.
                 const appStarted = page.waitForResponse(response =>
                     new URL(response.url()).pathname === `/api/v1/${appEndpoint}`);
-                await page.locator(`[onclick="${action}"]`).click();
+                await page.locator(action).click();
                 await appStarted;
                 await page.waitForFunction(() => otaUpgrade?.phase === 'app');
                 assert.equal(calls.find(call => call.endpoint === appEndpoint).params[field], selected);
@@ -456,10 +467,10 @@ for (const language of ['zh-CN', 'en-US']) {
                 await page.locator('#ota-server-input').fill('https://ota.fixture.invalid/C');
                 state.wwwStart = 7; state.app = 'pending_reboot';
                 await page.evaluate(() => refreshOtaProgress());
-                await page.locator('[onclick="startWwwOta()"]').click();
+                await page.locator('#ota-www-retry').click();
                 await page.waitForFunction(() => otaUpgrade?.phase === 'done');
                 state.wwwStart = 0;
-                await page.locator('[onclick="startWwwOta()"]').click();
+                await page.locator('#ota-www-retry').click();
                 await page.waitForFunction(() => otaUpgrade?.phase === 'www');
                 const starts = calls.filter(call => call.endpoint === wwwEndpoint);
                 assert.equal(starts.length, 3);
@@ -483,7 +494,7 @@ for (const language of ['zh-CN', 'en-US']) {
                 try {
                     const nextAppStarted = page.waitForResponse(response =>
                         new URL(response.url()).pathname === `/api/v1/${appEndpoint}`);
-                    await page.locator(`[onclick="${action}"]`).click();
+                    await page.locator(action).click();
                     await nextAppStarted;
                     await page.waitForFunction(() => otaUpgrade?.phase === 'app');
                     const apps = calls.filter(call => call.endpoint === appEndpoint);
@@ -505,10 +516,12 @@ for (const language of ['zh-CN', 'en-US']) {
         await otaPage(language, 'manual-sd-refuse', async ({page, calls, state}) => {
             await manualInput(page, 'SD card', true);
             state.abortRefused = true;
-            await page.locator('[onclick="otaFromFile()"]').click();
+            await page.locator('#ota-file-start').click();
             await page.waitForFunction(() => otaUpgrade?.phase === 'app');
             await page.locator('#ota-abort-btn').click();
+            const refusal = page.waitForResponse(response=>response.url().endsWith('/api/v1/ota/abort')&&response.request().method()==='POST');
             await kit.confirmSheet(page);
+            await refusal;
             await page.waitForFunction(() => otaUpgrade?.phase === 'app');
             assert.equal(calls.filter(call => call.endpoint === 'ota/abort').length, 1);
             assert.equal(await page.locator('#ota-progress-section').isVisible(), true);

@@ -41,7 +41,7 @@ for(const language of ['zh-CN','en-US']) {
   const {page,context,errors}=await pageFor(language);try {
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    const data=await page.evaluate(()=>{
-    closeLoginModal();document.getElementById('page-content').innerHTML='<section id="exec-result-section"><pre id="exec-result"></pre><button id="cancel-exec-btn"></button><div id="match-result-panel"></div></section>';
+    closeLoginModal();Tianshan.renderCommands({data:{icons:[],english:false},actions:{}});
     const output=document.getElementById('exec-result');let owner=claimExecDisplay('ssh',output);acknowledgeExecSession(owner,7);
     const bytes=new TextEncoder().encode('中文"\\\n');let offset=0;
     for(const raw of [bytes.slice(0,1),bytes.slice(1,4),bytes.slice(4)]){
@@ -60,7 +60,7 @@ for(const language of ['zh-CN','en-US']) {
   const {page,context,errors}=await pageFor(language);try {
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
    await page.evaluate((outputBytes)=>{
-    closeLoginModal();document.getElementById('page-content').innerHTML='<section id="exec-result-section"><pre id="exec-result"></pre><button id="cancel-exec-btn"></button><div id="match-result-panel"></div></section>';
+    closeLoginModal();Tianshan.renderCommands({data:{icons:[],english:false},actions:{}});
     api.token='fixture';const owner=claimExecDisplay('ssh',document.getElementById('exec-result'));
     rememberExecReceipt(owner,{session_id:9,boot_id:'a'.repeat(32),result_key:'b'.repeat(32)});releaseExecDisplay();window.queryCalls=[];
     api.call=async(name,params,method)=>{queryCalls.push({name,params,method});return {code:0,data:{type:'ssh_exec_done',session_id:9,status:'success',execution_status:'success',success:true,exit_code:0,output_bytes:outputBytes}};};

@@ -397,10 +397,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         typeInvalid: "Match the original data type of the comparison value.",
     },
     quickActionNotice: {
-        rule_disabled: 'Rule disabled',
-        manual_not_allowed: 'Manual start not allowed',
-        reference_unresolved: 'Unresolved reference',
-        rule_not_active: 'Restart the device to activate',
         "quickLoadingTitle": "Loading quick actions…",
         "quickEmptyNeedRoot": "No quick actions yet. Ask someone with root access to set one up in Automation.",
         "loadingDetails": "Automation is unavailable. Check its status on the Automation page.",

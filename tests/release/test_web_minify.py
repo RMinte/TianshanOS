@@ -57,7 +57,7 @@ class AssetVersionTests(unittest.TestCase):
     def test_new_content_changes_all_entry_urls_and_dynamic_loader_together(self):
         with tempfile.TemporaryDirectory(prefix='tianshan-assets-') as temporary:
             root = Path(temporary)
-            (root / 'index.html').write_text((ROOT / 'components/ts_webui/web/index.html').read_text())
+            (root / 'index.html').write_text((ROOT / 'components/ts_webui/frontend/index.html').read_text())
             (root / 'js/lang').mkdir(parents=True)
             (root / 'css').mkdir()
             (root / 'js/api.js').write_text('const value = 1;')

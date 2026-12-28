@@ -80,6 +80,7 @@ class Router {
         };
         this.navigation = navigation;
         navigation.onDispose(() => {
+            Tianshan.disposeQuestions();
             document.getElementById('operation-summary')?.remove();
             if (typeof stopDeviceStateMonitor === 'function') stopDeviceStateMonitor();
             if (typeof stopSystemPageTimers === 'function') stopSystemPageTimers();
@@ -118,16 +119,6 @@ class Router {
             }
         }
         
-        // 更新导航高亮
-        document.querySelectorAll('.nav-link').forEach(link => {
-            const href = link.getAttribute('href');
-            if (href === '#' + routePath || ((routePath === '/' || routePath === '/ota') && href === '#/')) {
-                link.classList.add('active');
-            } else {
-                link.classList.remove('active');
-            }
-        });
-        
         // 更新导航项的可见性（根据权限）
         this.updateNavVisibility();
         
@@ -141,14 +132,7 @@ class Router {
             } catch (error) {
                 if (!navigation.isCurrent()) return false;
                 navigation.dispose();
-                const content = document.getElementById('page-content');
-                content.replaceChildren();
-                const box = document.createElement('div'); box.className = 'card page-error';
-                const message = document.createElement('p'); message.className = 't-body'; message.textContent = t('promptRepair.pageLoadFailed');
-                const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn primary'; retry.textContent = t('promptRepair.retry');
-                retry.onclick = () => this.navigate();
-                box.append(message, retry);
-                content.append(box);
+                Tianshan.renderFailure(() => this.navigate());
                 console.error('Page initialization failed:', error);
                 return false;
             }
@@ -171,20 +155,7 @@ class Router {
      * 根据权限更新导航菜单可见性
      */
     updateNavVisibility() {
-        const isRoot = api.isRoot();
-        const isLoggedIn = api.isLoggedIn();
-        
-        // 根据权限显示/隐藏导航项
-        document.querySelectorAll('.nav-link').forEach(link => {
-            // 检查 data-requires-root 属性
-            if (link.hasAttribute('data-requires-root')) {
-                if (isLoggedIn && isRoot) {
-                    link.style.display = '';
-                } else {
-                    link.style.display = 'none';
-                }
-            }
-        });
+        Tianshan.syncNavigation();
     }
 }
 

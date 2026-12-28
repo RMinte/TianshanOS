@@ -5,47 +5,39 @@ const path = require('node:path');
 const {harness} = require('./harness.cjs');
 const css = fs.readFileSync(path.join(__dirname, '../../components/ts_webui/web/css/style.css'), 'utf8');
 
-for (const type of ['ring', 'gauge']) {
-    test(`${type}: value uses an HTML overlay outside the SVG and retains update IDs`, async () => {
-        const h = harness();
-        await h.ready();
-        h.load();
-        const html = h.run(`renderWidgetHtml({id:'sample',type:'${type}',label:'GPU',unit:' MB'})`);
-        assert(!html.includes('<text'));
-        assert(html.includes('</svg><span class="dw-ring-value" id="dw-sample-value">'));
-        assert(html.includes(`id="dw-sample-${type}"`));
-        const value = h.el('dw-sample-value');
-        const arc = h.el(`dw-sample-${type}`);
-        h.run(`updateWidgetValue({id:'sample',type:'${type}',unit:' MB',decimals:1},123456789012.3)`);
-        assert.equal(value.textContent, '123456789012.3 MB');
-        assert.equal(arc.getAttribute('stroke-dasharray'), type === 'ring' ? '163.4 163.4' : '88.0 87.96');
-        h.run(`updateWidgetValue({id:'sample',type:'${type}'},null)`);
-        assert.equal(value.textContent, '-');
-        assert.equal(arc.getAttribute('stroke-dasharray'), type === 'ring' ? '0.0 163.4' : '0.0 87.96');
-    });
+let render
+require('node:test').before(async()=>{
+    const h=harness();await h.ready()
+    global.t=h.ctx.t
+    render=await require('./widget-build.cjs')()
+})
+for (const type of ['ring','gauge']) {
+    test(type+': value uses an HTML overlay outside the SVG and retains update IDs',()=>{
+        const widget={id:'sample',type,label:'GPU',unit:' MB',decimals:1}
+        const html=render({...widget,value:123456789012.3})
+        assert(!html.includes('<text'))
+        assert(html.includes('</svg><span class="dw-ring-value" id="dw-sample-value">123456789012.3 MB</span>'))
+        assert(html.includes('id="dw-sample-'+type+'"'))
+        assert(html.includes('stroke-dasharray="'+(type==='ring'?'163.4 163.4':'88.0 87.96')+'"'))
+        const empty=render({...widget,value:null})
+        assert(empty.includes('id="dw-sample-value">-</span>'))
+        assert(empty.includes('stroke-dasharray="'+(type==='ring'?'0.0 163.4':'0.0 87.96')+'"'))
+    })
 }
-
-test('all widget types retain rendering, layout and edit hooks in the new UI', async () => {
-    const h = harness();
-    await h.ready();
-    h.load();
-    for (const type of ['ring', 'gauge', 'temp', 'number', 'bar', 'text', 'status', 'icon', 'dual', 'percent', 'log']) {
-        const html = h.run(`renderWidgetHtml({id:'sample',type:'${type}',label:'GPU',layout:'large',unit:' MB'})`);
-        assert(html.includes('w-tile dw-card dw-layout-large'));
-        assert(html.includes(`data-type="${type}"`));
-        assert(html.includes("showWidgetManager('sample')"));
-        assert(html.includes(type === 'log' ? 'id="dw-sample-log"' : 'id="dw-sample-value"'));
+test('all widget types retain rendering, layout and edit hooks in the new UI',()=>{
+    for (const type of ['ring','gauge','temp','number','bar','text','status','icon','dual','percent','log']){
+        const html=render({id:'sample',type,label:'GPU',layout:'large',unit:' MB'})
+        assert(html.includes('w-tile dw-card dw-layout-large'))
+        assert(html.includes('data-type="'+type+'"'))
+        assert(html.includes('data-widget-id="sample"')&&html.includes('tabindex="0"'))
+        assert(html.includes(type==='log'?'id="dw-sample-log"':'id="dw-sample-value"'))
     }
-    h.el('dw-sample-value');
-    h.el('dw-sample-sub');
-    h.run("updateWidgetValue({id:'sample',type:'dual',decimals:1,subValue:65536},32768.8)");
-    assert.equal(h.el('dw-sample-value').textContent, '32768.8');
-    assert.equal(h.el('dw-sample-sub').textContent, '65536.0');
-    const long = 'LongUnbrokenComponentValue'.repeat(12);
-    h.ctx.longWidgetValue = long;
-    h.run("updateWidgetValue({id:'sample',type:'text'},longWidgetValue)");
-    assert.equal(h.el('dw-sample-value').textContent, long);
-});
+    const dual=render({id:'sample',type:'dual',decimals:1,subValue:65536,value:32768.8})
+    assert(dual.includes('id="dw-sample-value">32768.8</span>'))
+    assert(dual.includes('id="dw-sample-sub">65536.0</span>'))
+    const long='LongUnbrokenComponentValue'.repeat(12)
+    assert(render({id:'sample',type:'text',value:long}).includes('id="dw-sample-value">'+long+'</div>'))
+})
 
 test('stylesheet retains migrated bounds, overlay, wrapping and responsive span contracts', () => {
     for (const rule of [

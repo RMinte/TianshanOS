@@ -185,8 +185,8 @@ for(const lang of ['zh-CN','en-US']) {
  test(`${lang}: websocket label matches color across language changes and power warnings persist`,async()=>{
     const h=await setup(lang);h.ctx.renderWsStatus(true);assert(h.el('ws-status').classList.contains('connected'));
     h.ctx.renderWsStatus(false);assert.equal(h.el('ws-status').title,h.ctx.t('network.disconnected'));
-    h.ctx.handlePowerEvent({state:'LOW_VOLTAGE',voltage:12.3,countdown:60});assert(!h.run("toastItems.find(x=>x.customId==='power').el").hidden);
-    await h.advance(10000);assert(!h.run("toastItems.find(x=>x.customId==='power').el").hidden);assert(h.run("toastItems.find(x=>x.customId==='power').el").textContent.includes('12.30'));
+    h.ctx.handlePowerEvent({state:'LOW_VOLTAGE',voltage:12.3,countdown:60});assert(h.run("toastItems.find(x=>x.customId==='power').pinned"));assert(!h.el('toast').hidden);
+    await h.advance(10000);assert(h.run("toastItems.find(x=>x.customId==='power').pinned"));assert(!h.el('toast').hidden);assert(h.el('toast').textContent.includes('12.30'));
  });
 }
 for(const lang of ['zh-CN','en-US']) {
@@ -221,9 +221,10 @@ for(const lang of ['zh-CN','en-US']) {
 }
 for(const lang of ['zh-CN','en-US']) {
  test(`${lang}: widget dynamic families render real labels and literal braces in names remain valid`,async()=>{
-  const h=await setup(lang);h.el('dw-manager-main');h.ctx.showAddWidgetPanel();
-  assert(!h.el('widget-add-modal').innerHTML.includes(h.ctx.i18n.unavailable()));
-  assert(!/dataWidget\.(?:type|preset)/.test(h.el('widget-add-modal').innerHTML));
+  const h=await setup(lang);let data;h.ctx.Tianshan.widgetPanel=state=>data=state.add;h.ctx.showAddWidgetPanel();
+  assert(data.presets.length&&data.types.length);const labels=JSON.stringify(data);
+  assert(!labels.includes(h.ctx.i18n.unavailable()));
+  assert(!/dataWidget\.(?:type|preset)/.test(labels));
   assert(await h.ctx.confirmAction(h.ctx.t('common.confirmDeleteItem',{name:'file{my_name}'})));
   for(const phase of ['PLATFORM','HAL','DRIVER','NETWORK','UNKNOWN'])assert(!h.ctx.servicePhaseLabel(phase).includes('promptRepair.'));
  });

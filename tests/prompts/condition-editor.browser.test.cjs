@@ -1,3 +1,4 @@
+const {choose}=require('./choice.cjs');
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
@@ -37,7 +38,7 @@ async function fixture(original=rule(),language='zh-CN'){
  await page.route('**/*',async route=>{
   const req=route.request(),url=new URL(req.url());
   if(url.origin!==base){await route.abort();return;}
-  if(url.pathname==='/js/app.js'&&process.env.CONDITION_EDITOR_BASELINE){await route.fulfill({contentType:'application/javascript',body:fs.readFileSync(process.env.CONDITION_EDITOR_BASELINE,'utf8')});return;}
+  if(url.pathname==='/js/controllers.js'&&process.env.CONDITION_EDITOR_BASELINE){await route.fulfill({contentType:'application/javascript',body:fs.readFileSync(process.env.CONDITION_EDITOR_BASELINE,'utf8')});return;}
   if(!url.pathname.startsWith('/api/')){await route.continue();return;}
   const endpoint=url.pathname.slice('/api/v1/'.length);let data={};
   if(endpoint==='automation/config/status')data=status();
@@ -121,7 +122,7 @@ test('editing the operator or step delay preserves omitted condition values and 
  try{
   for(const selector of ['.cond-value','.action-condition-value'])
    assert.equal(await f.page.locator(selector).inputValue(),'null');
-  await f.page.selectOption('.cond-operator','ne');
+  await choose(f.page.locator('.cond-operator'),'ne');
   await f.page.fill('.action-delay','7');
   await f.page.evaluate(()=>submitAddRule('fixture-rule'));
   assert.deepEqual(f.writes[0].conditions,[{variable:'ready',operator:'ne'}]);
@@ -153,7 +154,7 @@ test('all supported operators stay identical across both editors',async()=>{
 });
 test('unchecked action condition is intentionally removed; empty string is valid',async()=>{
  const f=await fixture();try{
-  await f.page.locator('.cond-value').fill('');await f.page.locator('.action-has-condition').uncheck();
+  await f.page.locator('.cond-value').fill('');await f.page.locator('.boolean-field:has(.action-has-condition) [role=switch]').uncheck();
   await f.page.evaluate(()=>submitAddRule('fixture-rule'));assert.equal(f.writes.length,1);
   assert.equal(f.writes[0].conditions[0].value,'');assert.equal(f.writes[0].conditions[0].value_type,4);
   assert.equal(Object.hasOwn(f.writes[0].actions[0],'condition'),false);
@@ -168,7 +169,7 @@ test('one escape implementation preserves text and attribute values without doub
    return {text:host.querySelector('span').textContent,value:host.querySelector('input').value,title:host.querySelector('div').title};
   },raw);
   assert.deepEqual(result,{text:raw,value:raw,title:raw});
-  assert.equal((fs.readFileSync(path.join(root,'js/app.js'),'utf8').match(/^function escapeHtml\(/gm)||[]).length,1);
+  assert.equal((fs.readFileSync(path.join(root,'js/controllers.js'),'utf8').match(/^function escapeHtml\(/gm)||[]).length,1);
  }finally{await f.context.close();}
 });
 test('inline action conditions remain unchanged during a rename',async()=>{

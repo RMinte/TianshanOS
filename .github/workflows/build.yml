@@ -57,6 +57,9 @@ jobs:
           cache: npm
           cache-dependency-path: tests/prompts/package-lock.json
       - run: npm ci --prefix tests/prompts
+      - run: npm ci --prefix components/ts_webui/frontend
+      - run: npm run check --prefix components/ts_webui/frontend
+      - run: npm run build --prefix components/ts_webui/frontend
       - run: npm test --prefix tests/prompts
       - run: python3 tests/release/test_web_minify.py
       - name: Fetch matching ESP-IDF sources for browser Origin regression
@@ -100,6 +103,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Build the WebUI for runtime and fan replay tests
+        run: |
+          npm ci --prefix components/ts_webui/frontend
+          npm ci --prefix tests/prompts
+          npm run build --prefix components/ts_webui/frontend
       - name: Fetch the managed WebSocket and cJSON sources from this exact build
         uses: actions/download-artifact@v4
         with:
@@ -180,6 +188,13 @@ jobs:
           source ~/esp/esp-idf/export.sh
           echo "IDF_PATH=$IDF_PATH" >> $GITHUB_ENV
           echo "$IDF_PATH/tools" >> $GITHUB_PATH
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: components/ts_webui/frontend/package-lock.json
+      - run: npm ci --prefix components/ts_webui/frontend
 
       - name: Build firmware with the checked-in RM-01 configuration
         run: |

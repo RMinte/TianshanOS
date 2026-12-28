@@ -1,0 +1,40 @@
+.net-interface .net-wifi {grid-template-columns:minmax(0,1fr)}
+.net-interface .kv>:last-child {min-width:0;overflow-wrap:anywhere}
+.net-interface>[role=radiogroup] {margin-bottom:12px}
+.net-interface .wifi-mode-field {
+ display:flex;flex-direction:row;align-items:center;width:100%;justify-content:space-between;gap:12px
+}
+.wifi-mode-field [data-slot=select-label] {font-size:13px;font-weight:500;line-height:18px;color:var(--ink-2)}
+.net-interface .wifi-mode-field button[aria-expanded] {
+ min-width:0;flex-shrink:1;width:120px;font-size:14px;min-height:var(--control-regular);
+ height:auto;padding:8px 12px;text-align:start;gap:6px;line-height:20px;white-space:normal
+}
+.net-interface:lang(en) .wifi-mode-field button[aria-expanded] {width:252px;max-width:100%}
+.net-interface .wifi-mode-field [role=option] {font-size:14px}
+/* GlassActionButton's sm spacer is 22px, with 30px end padding when
+   open. The same button and the same droplet handle every state. */
+#hostname-set-btn {--glass-gap:0px;--glass-open:1;--action-end:30px}
+/* Reserve the diagonal of the spinning 14px glyph while the SDK button
+   is merged. Keep the unpressed slot and the native rotation untouched. */
+#hostname-set-btn[data-state=pending] {--action-end:34px}
+#hostname-set-btn[data-state=idle]:not(:hover,:focus-visible) {
+ --glass-open:0;--action-end:11px;padding-inline-start:0
+}
+#hostname-set-btn[data-state=idle]:not(:hover,:focus-visible) [data-glass-fallback] {visibility:hidden}
+.page-network .nat-row>.t-label,
+.page-network .nat-row .t-value {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.nat-row .nat-switch {display:inline-flex;flex:none;margin-inline-start:auto}
+.page-network .net-lpmu-actions button {white-space:normal;max-width:100%;height:auto;min-height:var(--control-compact);padding-block:6px;line-height:18px}
+@media(max-width:420px){
+ .page-network .nat-row {gap:5px}
+ .page-network .nat-row>.t-label {gap:2px}
+ .page-network .nat-row .t-value .i {width:13px;height:13px}
+ .page-network .nat-row .btn.sm {padding-inline:8px}
+ .page-network .net-lpmu-actions {width:100%}
+ .page-network .net-lpmu-actions button {width:100%;text-wrap:balance}
+}
+@media(max-width:360px){
+ .net-interface:lang(en) .wifi-mode-field button[aria-expanded] {font-size:13px;line-height:18px}
+ .page-network .nat-row>.t-label {font-size:12px}
+ #wifi-ap-section .acts {margin-inline-start:auto}
+}

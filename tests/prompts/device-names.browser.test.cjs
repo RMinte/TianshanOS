@@ -19,24 +19,24 @@ function device(){const d=fixture();return call=>{
 };}
 async function login(page){await page.evaluate(async()=>{api.token='fixture';api.username='root';api.level='root';updateAuthUI();router.appReady=true;await router.navigate();});}
 async function overflow(page,selector){return page.locator(selector).evaluateAll(nodes=>nodes.flatMap(el=>{
- const box=el.getBoundingClientRect(),card=el.closest('.card,.sheet')?.getBoundingClientRect(),grp=el.closest('.btn-group')?.getBoundingClientRect();const errors=[];
+ const box=el.getBoundingClientRect(),card=el.closest('.card,.sheet')?.getBoundingClientRect(),grp=el.closest('[role=toolbar].pw-group')?.getBoundingClientRect();const errors=[];
  if(card&&(box.left<card.left-1||box.right>card.right+1))errors.push(el.id+' outside card');
  if(grp&&(box.left<grp.left-1||box.right>grp.right+1))errors.push(el.id+' clipped by btn-group');
- const range=document.createRange();range.selectNodeContents(el);
- for(const r of range.getClientRects())if(r.left<box.left-1||r.right>box.right+1||r.bottom>box.bottom+1)errors.push(el.id+' clipped text');
+ const range=document.createRange();const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT);let node;while((node=walker.nextNode())){range.selectNodeContents(node);
+ for(const r of range.getClientRects())if(r.left<box.left-1||r.right>box.right+1||r.bottom>box.bottom+1)errors.push(el.id+' clipped text');}
  return errors;
 }));}
 async function verifyPowerReveal(page,selector,nameRe,statusRe){
  const btn=page.locator(selector);
  assert.match((await btn.getAttribute('aria-label'))||'',nameRe);
  const collapsed=await btn.evaluate(el=>{
-  const box=el.getBoundingClientRect(),card=el.closest('.card')?.getBoundingClientRect(),head=el.closest('.card-h')?.getBoundingClientRect(),lbl=el.querySelector('.btn-lbl')?.getBoundingClientRect();
-  return {inGroup:!!el.closest('.btn-group'),outside:!!(card&&(box.left<card.left-1||box.right>card.right+1)),lblWidth:lbl?lbl.width:-1,relY:card?box.top-card.top:0,headH:head?head.height:0};
+  const box=el.getBoundingClientRect(),card=el.closest('.card')?.getBoundingClientRect(),head=el.closest('.card-h')?.getBoundingClientRect(),lbl=el.querySelector('span[aria-hidden]:has(.pw-txt)')?.getBoundingClientRect();
+  return {inGroup:!!el.closest('[role=toolbar].pw-group'),outside:!!(card&&(box.left<card.left-1||box.right>card.right+1)),lblWidth:lbl?lbl.width:-1,relY:card?box.top-card.top:0,headH:head?head.height:0};
  });
  assert.equal(collapsed.inGroup,true);assert.equal(collapsed.outside,false);assert(collapsed.lblWidth>=0&&collapsed.lblWidth<2);
  await btn.hover();
  await page.waitForFunction(sel=>{
-  const el=document.querySelector(sel),lbl=el?.querySelector('.btn-lbl'),inner=lbl?.firstElementChild;
+  const el=document.querySelector(sel),lbl=el?.querySelector('span[aria-hidden]:has(.pw-txt)'),inner=lbl?.firstElementChild;
   return lbl&&inner&&parseFloat(getComputedStyle(lbl).opacity)>0.95&&lbl.getBoundingClientRect().width>=inner.scrollWidth-1&&lbl.getBoundingClientRect().width>20;
  },selector);
  const text=await btn.innerText();
@@ -51,7 +51,7 @@ async function verifyPowerReveal(page,selector,nameRe,statusRe){
  assert.deepEqual(await overflow(page,selector),[]);
  await page.mouse.move(0,0);
  await page.waitForFunction(sel=>{
-  const lbl=document.querySelector(sel)?.querySelector('.btn-lbl');
+  const lbl=document.querySelector(sel)?.querySelector('span[aria-hidden]:has(.pw-txt)');
   return lbl&&lbl.getBoundingClientRect().width<0.5&&parseFloat(getComputedStyle(lbl).opacity)<0.05;
  },selector);
 }
@@ -62,7 +62,7 @@ for(const language of ['zh-CN','en-US'])for(const width of [375,768,1440])test(`
   const heading=d.page.locator('.sys-res-card .t-section').first();
   assert.equal(await heading.innerText(),language==='zh-CN'?'带外管理计算机':'OOB Management Computer');
   assert(await heading.evaluate(el=>el.scrollWidth<=el.clientWidth));
-  assert.equal(await d.page.evaluate(()=>document.getElementById('agx-power-btn')?.closest('.btn-group')===document.getElementById('lpmu-power-btn')?.closest('.btn-group')),true);
+  assert.equal(await d.page.evaluate(()=>document.getElementById('agx-power-btn')?.closest('[role=toolbar].pw-group')===document.getElementById('lpmu-power-btn')?.closest('[role=toolbar].pw-group')),true);
   await verifyPowerReveal(d.page,'#agx-power-btn',language==='zh-CN'?/推理计算机/:/Inference Computer/,language==='zh-CN'?/运行中/:/Running/);
   await verifyPowerReveal(d.page,'#lpmu-power-btn',language==='zh-CN'?/应用计算机/:/Application Computer/,language==='zh-CN'?/在线/:/Online/);
   await d.page.evaluate(()=>{lpmuState='detecting';updateLpmuPowerButton(55);});
@@ -72,8 +72,8 @@ for(const language of ['zh-CN','en-US'])for(const width of [375,768,1440])test(`
   if(width===1440){
    await d.page.locator('#lpmu-power-btn').click();
    await d.page.locator('.confirm-sheet [data-lg-slide]').waitFor();
-   assert(await d.page.locator('.confirm-sheet .lg-slide-label').evaluate(el=>el.scrollWidth<=el.clientWidth), 'the complete power button action is visible');
-   assert.match(await d.page.locator('.confirm-sheet .sh .st').innerText(),language==='zh-CN'?/应用计算机电源/:/Application Computer power/);
+   assert(await d.page.locator('.confirm-sheet [data-glass-slide=label]').evaluate(el=>el.scrollWidth<=el.clientWidth), 'the complete power button action is visible');
+   assert.match(await d.page.locator('.confirm-sheet h2').innerText(),language==='zh-CN'?/应用计算机电源/:/Application Computer power/);
    await d.page.locator('.confirm-sheet button[data-r="0"]').click();
    assert.equal(d.calls.filter(c=>c.endpoint==='device/power').length,0);
   }
@@ -82,7 +82,8 @@ for(const language of ['zh-CN','en-US'])for(const width of [375,768,1440])test(`
   assert.deepEqual(await overflow(d.page,'#network-lpmu-access-btn'),[]);
   await d.page.locator('#network-lpmu-access-btn').click();
   assert(!/AGX|LPMU/.test(await d.page.locator('#network-lpmu-password-modal').innerText()));
-  assert.deepEqual(await overflow(d.page,'#network-lpmu-password-modal .sf button'),[]);
+  assert.equal(await d.page.locator('#network-lpmu-password-modal .access-footer button').count(),2);
+  assert.deepEqual(await overflow(d.page,'#network-lpmu-password-modal .access-footer button'),[]);
   if(process.env.NAME_SCREENSHOTS)await d.page.screenshot({path:path.join(process.env.NAME_SCREENSHOTS,`${language}-${width}-password.png`),fullPage:true});
   assert.deepEqual(d.errors,[]);
  }finally{await d.close();}
@@ -123,7 +124,7 @@ for(const language of ['zh-CN','en-US'])test(`${language}: admin sees the same p
  try{
   await d.page.evaluate(async()=>{api.token='fixture';api.username='admin';api.level='admin';updateAuthUI();router.appReady=true;await router.navigate();});
   await d.page.locator('#lpmu-power-btn').hover();
-  await d.page.waitForFunction(()=>parseFloat(getComputedStyle(document.querySelector('#lpmu-power-btn .btn-lbl')).opacity)>0.95);
+  await d.page.waitForFunction(()=>parseFloat(getComputedStyle(document.querySelector('#lpmu-power-btn span[aria-hidden]:has(.pw-txt)')).opacity)>0.95);
   assert.match(await d.page.locator('#lpmu-power-btn').innerText(),language==='zh-CN'?/应用计算机/:/Application Computer/);
   assert.equal(await d.page.locator('a[href="#/automation"]').isVisible(),false);
   assert.equal(await d.page.locator('#toast.toast-error.show').count(),0);

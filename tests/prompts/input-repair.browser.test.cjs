@@ -1,3 +1,4 @@
+const {choose}=require('./choice.cjs');
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
@@ -53,16 +54,16 @@ for(const language of ['zh-CN','en-US']){
     api.powerProtectionSet=async params=>{protectionWrites.push(params.enable);protectionRunning=params.enable;return {code:0,data:{initialized:true,running:protectionRunning}};};
     await loadSystemPage();await refreshSystemPageOnce();await showShutdownSettingsModal();
    });
-   const toggle=f.page.locator('#protection-toggle');
+   const toggle=f.page.locator('#protection-toggle [role=switch]');
    assert.equal(new URL(f.page.url()).origin,base);assert.match(await f.page.title(),/TianShanOS/i);
    assert.equal(await f.page.locator('.page-system').count(),1);
    assert.equal(await toggle.getAttribute('aria-checked'),'false');
-   assert.equal(await toggle.evaluate(el=>el.classList.contains('on')),false);
+   assert.equal(await toggle.evaluate(el=>el.closest('#protection-toggle').classList.contains('on')),false);
    assert.equal(await f.page.locator('#protection-status').count(),0);
    if(process.env.TS_TEST_EVIDENCE_DIR){await toggle.scrollIntoViewIfNeeded();await f.page.screenshot({path:path.join(process.env.TS_TEST_EVIDENCE_DIR,`a06-${language}-disabled.png`)});}
    await toggle.click();await f.page.waitForFunction(()=>protectionWrites.length===1);
    assert.equal(await toggle.getAttribute('aria-checked'),'true');
-   assert.equal(await toggle.evaluate(el=>el.classList.contains('on')),true);
+   assert.equal(await toggle.evaluate(el=>el.closest('#protection-toggle').classList.contains('on')),true);
    await toggle.click();await f.page.waitForFunction(()=>protectionWrites.length===2);
    assert.equal(await toggle.getAttribute('aria-checked'),'false');
    await toggle.click();await f.page.waitForFunction(()=>protectionWrites.length===3);
@@ -82,7 +83,7 @@ for(const language of ['zh-CN','en-US']){
    await f.page.evaluate(()=>saveWidgetEdit('fixture'));assert.equal(await f.page.evaluate(()=>writes.length),1);
    await f.page.evaluate(()=>{dataWidgets=loadDataWidgetsFromLocalStorage();showWidgetEditPanel('fixture');});
    assert.equal(await f.page.locator('#edit-max').inputValue(),'0');assert.equal(await f.page.locator('#edit-decimals').inputValue(),'0');
-   await f.page.evaluate(()=>{document.getElementById('widget-edit-modal')?.remove();dataWidgets=[{id:'status',type:'status',label:'Status',decimals:0,thresholds:[0,0,0]}];showWidgetEditPanel('status');});
+   await f.page.evaluate(()=>{Tianshan.widgetPanel({edit:undefined});dataWidgets=[{id:'status',type:'status',label:'Status',decimals:0,thresholds:[0,0,0]}];showWidgetEditPanel('status');});
    for(let i=1;i<=3;i++)assert.equal(await f.page.locator('#edit-threshold-'+i).inputValue(),'0');
    await f.page.evaluate(()=>saveWidgetEdit('status'));assert.deepEqual(await f.page.evaluate(()=>loadDataWidgetsFromLocalStorage()[0].thresholds),[0,0,0]);
    assert.deepEqual(f.errors,[]);
@@ -105,7 +106,7 @@ for(const language of ['zh-CN','en-US']){
    const names=['pulse','breathing','blink','wave','scanline','glitch','rainbow','sparkle','plasma','sepia','posterize','contrast','invert','grayscale'];
    for(const name of names){
     const expected=await f.page.evaluate(async name=>{
-     document.getElementById('action-modal')?.remove();
+     Tianshan.actionFields(null);
      const params=Object.fromEntries(filterConfig[name].params.map(p=>[p,paramLabels[p].min]));
      stored={id:'fixture',name:'Filter',type:'led',enabled:false,async:true,delay_ms:0,led:{device:'matrix',ctrl_type:'filter',filter:name,filter_params:params}};
      await editAction('fixture');return params;
@@ -115,7 +116,7 @@ for(const language of ['zh-CN','en-US']){
      await f.page.evaluate(()=>updateAction('fixture'));
      const write=await f.page.evaluate(()=>writes.at(-1));assert.equal(write.endpoint,'automation.actions.update');
      assert.deepEqual(write.params.led.filter_params,expected);assert.equal(write.params.enabled,false);assert.equal(write.params.async,true);
-     await f.page.evaluate(async()=>{document.getElementById('action-modal')?.remove();await editAction('fixture');});
+     await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
     }
    }
    assert.deepEqual(f.errors,[]);
@@ -141,7 +142,7 @@ for(const language of ['zh-CN','en-US']){
    await f.page.evaluate(async()=>{stored={id:'fixture',name:'Original',type:'led',enabled:true,led:{device:'matrix',ctrl_type:'filter',filter:'wave'}};await editAction('fixture');});
    await f.page.locator('#action-name').fill('Renamed');await f.page.evaluate(()=>updateAction('fixture'));
    assert.equal(await f.page.evaluate(()=>Object.hasOwn(stored.led,'filter_params')),false);
-   await f.page.evaluate(async()=>{document.getElementById('action-modal')?.remove();await editAction('fixture');});
+   await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
    await f.page.locator('#action-filter-angle').evaluate(e=>{e.value=0;e.dispatchEvent(new Event('input',{bubbles:true}));});
    await f.page.evaluate(()=>updateAction('fixture'));assert.equal(await f.page.evaluate(()=>stored.led.filter_params.angle),0);
    assert.deepEqual(f.errors,[]);
@@ -164,17 +165,17 @@ test('files and image picker preserve special paths, plain names and both direct
  const f=await fixture();try{
   const name='reviewer\'s "a" & <em> 中文.json';
   await f.page.evaluate(async name=>{
-   document.body.insertAdjacentHTML('beforeend','<div id="file-list"></div><div id="breadcrumb"></div><div id="batch-toolbar"></div><span id="selected-count"></span><div id="file-picker-list"></div><div id="file-picker-current-path"></div>');
+   Tianshan.renderFiles({actions:{}});
    api.storageStatus=async()=>({code:0,data:{sd:{mounted:true}}});api.storageList=async()=>({code:0,data:{entries:[{name,type:'file',size:1}]}});
    await loadDirectory('/sdcard');
   },name);
   assert.equal(await f.page.locator('.file-row').getAttribute('data-path'),'/sdcard/'+name);
-  assert.equal(await f.page.locator('.file-name em').count(),0);await f.page.locator('.file-checkbox').check();
+  assert.equal(await f.page.locator('.file-name em').count(),0);await f.page.locator('.boolean-field:has(.file-checkbox) [role=checkbox]').check();
   assert.deepEqual(await f.page.evaluate(()=>[...selectedFiles]),['/sdcard/'+name]);
   await f.page.evaluate(name=>{window.navigated=null;navigateToPath=p=>{navigated=p;};updateBreadcrumb('/sdcard/'+name);},name);
   await f.page.locator('#breadcrumb .current').click();assert.equal(await f.page.evaluate(()=>navigated),'/sdcard/'+name);
   for(const type of ['dir','directory']){
-   await f.page.evaluate(async({name,type})=>{window.browsed=[];api.storageList=async path=>{browsed.push(path);return {code:0,data:{entries:path==='/sdcard'? [{name,type}]:[]}};};await loadFilePickerDirectory('/sdcard');},{name,type});
+   await f.page.evaluate(async({name,type})=>{window.browsed=[];api.storageList=async path=>{browsed.push(path);return {code:0,data:{entries:path==='/sdcard'? [{name,type}]:[]}};};await Tianshan.pickImage(null,()=>{},'/sdcard');},{name,type});
    await f.page.locator('#file-picker-list [data-path]').click();
    assert.equal(await f.page.evaluate(()=>browsed.at(-1)),'/sdcard/'+name);
   }
@@ -185,12 +186,14 @@ test('JSON field and command-variable buttons pass unmodified quotes and Unicode
  const f=await fixture();try{
   const name='reviewer\'s "value" & 中文';
   await f.page.evaluate(name=>{
-   document.body.insertAdjacentHTML('beforeend','<div id="fixture-vars"><div class="var-list"></div></div><input id="fixture-target"><div id="commands-list"></div>');
-   renderVarSelector('fixture-vars',{[name]:1},'fixture-target');
+   showAddSourceModal();
+   Tianshan.sourceSample('rest',{tone:'ok',message:'OK',...sampleFields('rest',{[name]:1})});
+   Tianshan.renderCommands({data:{icons:[],english:false},actions:{}});
    sshCommands={host:[{id:'cmd',hostId:'host',name:'Fixture',command:'true',varName:name}]};selectedHostId='host';
    window.selectedVariable=null;showCommandVariables=value=>{selectedVariable=value;};updateServiceStatusInList=()=>{};refreshCommandsList();
   },name);
-  await f.page.locator('#fixture-vars .var-item').click();assert.equal(await f.page.locator('#fixture-target').inputValue(),name);
+  await f.page.locator('#rest-var-selector .var-item').click();assert.equal(await f.page.locator('#source-rest-path').inputValue(),name);
+  await f.page.keyboard.press('Escape');await f.page.locator('#add-source-modal').waitFor({state:'detached'});
   await f.page.locator('.cmd-variables').click();assert.equal(await f.page.evaluate(()=>selectedVariable),name);assert.deepEqual(f.errors,[]);
  }finally{await f.context.close();}
 });
@@ -205,10 +208,10 @@ for(const language of ['zh-CN','en-US'])for(const params of [undefined,{angle:0}
    if(!params?.speed)assert.equal(await f.page.locator('#action-filter-speed-val').textContent(),await f.page.evaluate(()=>t('inputRepair.defaultParam')));
    await f.page.locator('#action-name').fill('Renamed');await f.page.evaluate(()=>updateAction('fixture'));
    assert.deepEqual(await f.page.evaluate(()=>stored.led.filter_params),params);
-   await f.page.evaluate(async()=>{document.getElementById('action-modal')?.remove();await editAction('fixture');});
+   await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
    await f.page.locator('#action-filter-speed').evaluate(el=>{el.value=25;el.dispatchEvent(new Event('input',{bubbles:true}));});
-   await f.page.locator('#action-led-filter').selectOption('scanline');
-   await f.page.locator('#action-led-filter').selectOption('wave');
+   await choose(f.page.locator('#action-led-filter'),'scanline');
+   await choose(f.page.locator('#action-led-filter'),'wave');
    assert.equal(await f.page.locator('#action-filter-speed').inputValue(),'25');
    await f.page.evaluate(()=>updateAction('fixture'));
    assert.deepEqual(await f.page.evaluate(()=>stored.led.filter_params),{...params,speed:25});
@@ -228,8 +231,8 @@ for(const language of ['zh-CN','en-US'])test(`${language}: late font metadata pr
   assert.equal(await f.page.locator('#action-led-font').inputValue(),'missing-font');
   await f.page.evaluate(()=>finishFonts());
   await f.page.waitForFunction(()=>document.querySelector('#action-led-font option:checked').textContent===configText('fontUnavailable',{name:'missing-font'}));
-  await f.page.evaluate(async()=>{document.getElementById('action-modal')?.remove();await editAction('fixture');});
-  await f.page.locator('#action-led-font').selectOption('');
+  await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
+  await choose(f.page.locator('#action-led-font'),'');
   await f.page.evaluate(()=>finishFonts());
   await f.page.waitForFunction(()=>document.getElementById('action-led-font').options.length===1);
   assert.equal(await f.page.locator('#action-led-font').inputValue(),'');
@@ -307,7 +310,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await rows.nth(0).locator('input').nth(1).press('Tab');
             assert.deepEqual(await page.evaluate(() => fanCurveConfig.curve), [{temp:60,duty:80},{temp:50,duty:60},{temp:70,duty:100}]);
             await page.evaluate(() => applyFanCurve());
-            assert.equal(await page.locator('#fan-curve-modal').count(), 0);
+            await page.locator('#fan-curve-modal').waitFor({state:'detached'});
             assert.equal(await page.evaluate(() => fanMode), 'curve');
             const first = await page.evaluate(() => fanWrites);
             assert.deepEqual(first.map(write => write.endpoint), ['fan.curve','fan.mode']);
@@ -500,31 +503,31 @@ for(const language of ['zh-CN','en-US']) {
     {color:'#ffffff',qr_color_set:true,expected:'#ffffff'},{color:'#ff0000',qr_color_set:true,expected:'#ff0000'}];
    for(const entry of cases) {
     await f.page.evaluate(async entry=>{
-     document.getElementById('action-modal')?.remove();
+     Tianshan.actionFields(null);
      stored={id:'fixture',name:'QR fields',type:'led',enabled:true,led:{device:'matrix',ctrl_type:'qrcode',qr_text:'B09',qr_ecc:'M',image_path:'/sdcard/images/normal picture.bmp',...(entry.color?{color:entry.color}:{}),...(entry.qr_color_set?{qr_color_set:true}:{})}};
      await editAction('fixture');
     },entry);
     assert.equal(await f.page.locator('#action-led-qr-fg').inputValue(),entry.expected);
     assert.equal(await f.page.locator('#action-led-qr-bg').inputValue(),'/sdcard/images/normal picture.bmp');
     const before=await f.page.evaluate(()=>writes.length);
-    await f.page.locator('#action-modal button[onclick^="updateAction("]').click();
+    await f.page.locator('#action-modal button[data-action="updateAction"]').click();
     await f.page.waitForFunction(before=>writes.length===before+1,before);
     const led=await f.page.evaluate(()=>stored.led);
     assert.equal(led.color.toLowerCase(),entry.expected);assert.equal(led.qr_color_set,true);
     assert.equal(led.image_path,'/sdcard/images/normal picture.bmp');assert(!('qr_fg' in led)&&!('qr_bg_image' in led));
-    await f.page.evaluate(async()=>{document.getElementById('action-modal')?.remove();await editAction('fixture');});
+    await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
     assert.equal(await f.page.locator('#action-led-qr-fg').inputValue(),entry.expected);
    }
    await f.page.evaluate(()=>{api.storageList=async()=>({code:0,data:{entries:[{name:'chosen picture.bmp',type:'file',size:70}]}});});
-   await f.page.locator('#action-modal [onclick="browseActionQrBg()"]').click();
+   await f.page.locator('#action-modal [data-action="browseActionQrBg"]').click();
    await f.page.locator('#image-select-list .image-select-item').click();
    assert.equal(await f.page.locator('#action-led-qr-bg').inputValue(),'/sdcard/images/chosen picture.bmp');
-   await f.page.locator('#action-modal button[onclick^="updateAction("]').click();
-   await f.page.evaluate(async()=>{document.getElementById('action-modal')?.remove();await editAction('fixture');});
+   await f.page.locator('#action-modal button[data-action="updateAction"]').click();
+   await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
    assert.equal(await f.page.locator('#action-led-qr-bg').inputValue(),'/sdcard/images/chosen picture.bmp');
-   await f.page.locator("#action-modal button[onclick^=\"document.getElementById('action-led-qr-bg')\"]").click();
+   await f.page.locator('#action-modal button[data-action="clearActionQrBg"]').click();
    assert.equal(await f.page.locator('#action-led-qr-bg').inputValue(),'');
-   await f.page.locator('#action-modal button[onclick^="updateAction("]').click();
+   await f.page.locator('#action-modal button[data-action="updateAction"]').click();
    assert.equal(await f.page.evaluate(()=>stored.led.image_path),'');assert.deepEqual(f.errors,[]);
   }finally{await f.context.close();}
  });
@@ -534,15 +537,15 @@ for(const language of ['zh-CN','en-US']) {
     {auto_pos:false,x:5,y:7,align:'center'},{auto_pos:false,x:5,y:7,align:'right',scroll:'left'}];
    for(const position of cases) {
     await f.page.evaluate(async position=>{
-     document.getElementById('action-modal')?.remove();stored={id:'fixture',name:'Text fields',type:'led',enabled:true,led:{device:'matrix',ctrl_type:'text',text:'A',font:'pixel9x9',color:'#00ff00',align:'left',scroll:'none',speed:50,...position}};await editAction('fixture');
+     Tianshan.actionFields(null);stored={id:'fixture',name:'Text fields',type:'led',enabled:true,led:{device:'matrix',ctrl_type:'text',text:'A',font:'pixel9x9',color:'#00ff00',align:'left',scroll:'none',speed:50,...position}};await editAction('fixture');
     },position);
     assert.equal(await f.page.locator('#action-led-auto-pos').isChecked(),position.auto_pos!==false);
     assert.equal(await f.page.locator('#action-led-x').inputValue(),String(position.x));
     assert.equal(await f.page.locator('#action-led-y').inputValue(),String(position.y));
     assert.equal(await f.page.locator('#action-led-align').inputValue(),position.align||'left');
-    await f.page.locator('#action-modal button[onclick^="updateAction("]').click();
+    await f.page.locator('#action-modal button[data-action="updateAction"]').click();
     const led=await f.page.evaluate(()=>stored.led);assert.equal(led.auto_pos,position.auto_pos!==false);assert.equal(led.x,position.x);assert.equal(led.y,position.y);
-    await f.page.evaluate(async()=>{document.getElementById('action-modal')?.remove();await editAction('fixture');});
+    await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
     assert.equal(await f.page.locator('#action-led-auto-pos').isChecked(),position.auto_pos!==false);
     assert.equal(await f.page.locator('#action-led-x').inputValue(),String(position.x));
     assert.equal(await f.page.locator('#action-led-y').inputValue(),String(position.y));
@@ -577,7 +580,7 @@ for(const language of ['zh-CN','en-US']) {
     api.call=async function(endpoint,params){if(endpoint==='led.qrcode'){qrRequests.push(JSON.parse(JSON.stringify(params)));return {code:0,data:{}};}return original.call(this,endpoint,params);};
     window.ledDevicesCache=[{name:'matrix',layout:'matrix'}];openLedModal('matrix','content');
    });
-   await f.page.locator('#led-modal [onclick*="modal-tab-qr"]').click();
+   await f.page.locator('#led-modal [data-action="modal-tab-qr"]').click();
    await f.page.locator('#modal-qr-text').fill('B09');await f.page.locator('#modal-qr-fg').fill('#ff0000');
    await f.page.locator('#led-foot-qr').click();
    assert.deepEqual(await f.page.evaluate(()=>qrRequests),[{device:'matrix',text:'B09',ecc:'M',color:'#ff0000'}]);
@@ -599,7 +602,7 @@ for(const language of ['zh-CN','en-US']) {
    await f.page.waitForFunction(()=>ccInitialConfig?.enabled===true);
    await f.page.locator('#cc-wp-r').fill('130');
    await f.page.evaluate(()=>clearTimeout(ccPreviewDebounce));
-   await f.page.locator('#led-modal [onclick="applyColorCorrection()"]').click();
+   await f.page.locator('#led-modal [data-action="applyColorCorrection"]').click();
    await f.page.waitForFunction(()=>ccInitialConfig?.white_point?.r===1.3);
    assert.equal(await f.page.evaluate(()=>ccExports),0);
    assert.equal(await f.page.locator('#toast').innerText(),await f.page.evaluate(()=>t('ledPage.ccApplySuccess')));
@@ -613,13 +616,13 @@ for(const language of ['zh-CN','en-US']) {
    await f.page.evaluate(()=>{closeLedModal();finishPreview();openLedModal('matrix','colorcorrection');});
    await f.page.waitForFunction(()=>document.getElementById('cc-wp-r')?.value==='130'&&ccLive.white_point.r===1.3);
    assert.equal(await f.page.evaluate(()=>ccSets.filter(v=>!v.preview).length),1);
-   await f.page.locator('#led-modal [onclick="ccExport()"]').click();
+   await f.page.locator('#led-modal [data-action="ccExport"]').click();
    await f.page.waitForFunction(()=>ccExports===1);
    assert.equal(await f.page.evaluate(()=>ccSaved.white_point.r),1.3);
    assert.notEqual(await f.page.locator('#toast').innerText(),await f.page.evaluate(()=>t('ledPage.ccApplySuccess')));
-   await f.page.locator('#toast .toast-close').click();
+   await f.page.locator('[data-glass-toast]:has(#toast) > button[aria-label]').click();
    await f.page.evaluate(()=>{ccSetFails=true;document.getElementById('cc-wp-r').value='140';});
-   await f.page.locator('#led-modal [onclick="applyColorCorrection()"]').click();
+   await f.page.locator('#led-modal [data-action="applyColorCorrection"]').click();
    assert.equal(await f.page.evaluate(()=>ccInitialConfig.white_point.r),1.3);assert.equal(await f.page.evaluate(()=>ccExports),1);
    assert.deepEqual(f.errors,[]);
   }finally{await f.context.close();}
@@ -694,7 +697,7 @@ for (const language of ['zh-CN', 'en-US']) {
                         items.every((r, i) => r.width > 0 && r.right <= row.right + 1 && r.left >= cue.right &&
                             r.top >= row.top - 1 && r.bottom <= row.bottom + 1 && Math.abs(r.left - items[0].left) < 1 &&
                             (i === 0 || r.top >= items[i - 1].bottom)) &&
-                        rect('.fan-modes .glass-lens').right <= rect('.fan-modes').right + 1;
+                        rect('.fan-modes [data-glass-highlight]').right <= rect('.fan-modes').right + 1;
                 }, width);
                 assert.ok(fits, `fan readout or highlight escaped at ${width}px`);
             }
@@ -742,12 +745,12 @@ for (const language of ['zh-CN', 'en-US']) {
             await input.press('Tab');
             assert.equal(await input.inputValue(), '14');
             assert.equal(await page.locator('.confirm-sheet').count(), 0);
-            assert.equal(await page.locator('.toast.toast-warning').count(), 0);
+            assert.equal(await page.locator('.device-notice.show.toast-warning').count(), 0);
             for (const value of ['140', '-1', '1.5']) {
                 await input.fill(value);
                 await input.press('Enter');
                 assert.equal(await input.inputValue(), '14');
-                assert.match(await page.locator('.toast.toast-warning').last().textContent(), /0.*100/);
+                assert.match(await page.locator('.device-notice.show.toast-warning').last().textContent(), /0.*100/);
                 assert.equal(await page.locator('.confirm-sheet').count(), 0);
             }
             assert.deepEqual(await page.evaluate(() => fanWrites), []);
@@ -770,12 +773,22 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.evaluate(() => updateFanInfo(fanFrame(), true));
             await page.locator('.confirm-sheet button[data-r="0"]').click();
             assert.equal(await input.inputValue(), '14');
-            assert.equal(await page.locator('.fan-slider').inputValue(), '14');
+            // The upstream slider mirrors the controlled value in useEffect. Check both rendered frames after cancellation.
+            const restored=await page.evaluate(async()=>{
+                const frames=[];
+                for(let i=0;i<2;i++){
+                    await new Promise(resolve=>requestAnimationFrame(resolve));
+                    frames.push(document.querySelector('.fan-slider input[type=range]').value);
+                }
+                return frames;
+            });
+            assert.deepEqual(restored,['14','14']);
+            assert.equal(await page.locator('.fan-slider input[type=range]').inputValue(), '14');
             assert.deepEqual(await page.evaluate(() => fanWrites), []);
             await input.fill('0');
             await input.press('Tab');
             await track.waitFor();
-            const thumb = await track.locator('.lg-slide-thumb').boundingBox();
+            const thumb = await track.locator('[data-glass-slide=thumb]').boundingBox();
             const bar = await track.boundingBox();
             await page.mouse.move(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
             await page.mouse.down();
@@ -896,11 +909,17 @@ for (const [language, mode] of [['zh-CN','tti'], ['en-US','smart']]) {
                     const [a,b] = actions.querySelectorAll('button');
                     return {
                         inside: ar.left >= fr.left - 1 && ar.right <= fr.right + 1,
-                        gap: Math.round(b.getBoundingClientRect().left - a.getBoundingClientRect().right),
-                        fits: [a,b].every(btn => btn.scrollWidth <= btn.clientWidth && btn.querySelector('svg'))
+                        gap: b.offsetLeft - a.offsetLeft - a.offsetWidth,
+                        fits: [a,b].every(btn => {
+                            const text=document.createRange(), box=btn.getBoundingClientRect();
+                            text.selectNodeContents(btn);
+                            text.setStartBefore(btn.querySelector('svg'));
+                            const content=text.getBoundingClientRect();
+                            return content.left>=box.left-1 && content.right<=box.right+1;
+                        })
                     };
                 });
-                assert.ok(layout.inside && layout.gap === 0 && layout.fits, JSON.stringify(layout));
+                assert.ok(layout.inside && layout.gap === 10 && layout.fits, JSON.stringify(layout));
             }
             assert.equal(await page.locator('#fan-import-btn').innerText(),language==='zh-CN'?'导入配置':'Import settings');
             assert.equal(await page.locator('#fan-export-btn').innerText(),language==='zh-CN'?'导出配置':'Export settings');
@@ -920,8 +939,8 @@ for (const [language, mode] of [['zh-CN','tti'], ['en-US','smart']]) {
                 {id:0,curve:[{temp:30.5,duty:35},{temp:65,duty:61}],min_duty:31,max_duty:67,hysteresis:6.5,min_interval:4200},'POST']]);
             assert.equal(await page.locator('.fan-card').getAttribute('data-mode'),'curve');
             assert.match(await page.locator('.fan-curve-nodes-text').innerText(),/30.5°→35%/);
-            await page.locator('.fan-card [onclick^="showFanCurveModal"]').click();
-            assert.equal(await page.locator('#fan-curve-modal [onclick*="FanCurveConfig"]').count(),0);
+            await page.locator('.fan-card .fan-curve-btn').click();
+            assert.equal(await page.locator('#fan-curve-modal :is(#fan-import-btn,#fan-export-btn)').count(),0);
             assert.deepEqual(errors,[]);
         } finally { await context.close(); }
     });
@@ -1024,7 +1043,7 @@ for (const control of ['number', 'slider']) {
         await input.fill('60');
         await input.press('Enter');
         await page.waitForFunction(() => !!window.finishFirst);
-        if (control === 'slider') await page.locator('.fan-slider').press('Home');
+        if (control === 'slider') await page.locator('.fan-slider input[type=range]').press('Home');
         else { await input.fill('0'); await input.press('Enter'); }
         assert.equal(await page.locator('.confirm-sheet').count(), 1);
         assert.deepEqual(await page.evaluate(() => fanWrites.map(w => w[1].duty)), [60]);
@@ -1264,14 +1283,82 @@ for (const language of ['zh-CN','en-US']) test(`${language}: TTI needs an explic
    if (status==='unregistered') {
     await page.evaluate(()=>showToast('Test notification'));
     await page.waitForFunction(()=>document.querySelector('#toast').getBoundingClientRect().top >
-      document.querySelector('.confirm-sheet .sheet').getBoundingClientRect().bottom, null, {timeout:2500});
+      document.querySelector('.confirm-sheet').getBoundingClientRect().bottom, null, {timeout:2500});
     await page.evaluate(()=>clearAllToasts());
    }
    assert((await dialog.innerText()).includes(await page.evaluate(k=>t('fanPage.'+k),key)));
    await page.keyboard.press('Escape');
+   await page.locator('.closing-question').waitFor({state:'detached'});
    assert.deepEqual(await page.evaluate(()=>[fanWrites,fanAcceptedFans.get(0).mode]),[[],'manual']);
    assert(!page.url().includes('focus=license'));
   }
   assert.deepEqual(errors,[]);
  } finally {await context.close();}
+});
+
+for(const language of ['zh-CN','en-US'])test(language+': variable search keeps the latest picker and filters locally',async()=>{
+ const {page,context,errors}=await fixture(language,{viewport:{width:390,height:844}})
+ try{
+  await page.evaluate(()=>{
+   window.lookups=[]
+   const original=api.call
+   api.call=(op,params,method)=>op==='automation.variables.list'
+     ?new Promise(resolve=>lookups.push({params,method,send:variables=>resolve({code:0,data:{variables}})}))
+     :original(op,params,method)
+   const input=document.createElement('input')
+   input.id='edit-expression'
+   input.value='1+2'
+   document.body.appendChild(input)
+   input.setSelectionRange(2,3)
+   void showVariableSelectModal('edit-expression')
+   void selectVariableForWidget()
+   lookups[1].send([{name:'cpu.temp',source_id:'local',value:42,type:'float'},{name:'other',type:'int'}])
+  })
+  await page.locator('.var-group-header').first().waitFor()
+  await page.evaluate(()=>lookups[0].send([{name:'late'}]))
+  assert.equal(await page.locator('.var-group').count(),2)
+  assert.equal(await page.locator('[data-name=late]').count(),0)
+  await page.locator('#var-search input').fill('cpu')
+  await page.locator('[role=option]').first().waitFor()
+  assert.equal(await page.locator('.var-select-item:visible').count(),1)
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),390)
+  await page.keyboard.press('Enter')
+  await page.locator('#variable-select-modal').waitFor({state:'detached'})
+  assert.equal(await page.locator('#edit-expression').inputValue(),'1+$'+'{cpu.temp}')
+  assert.deepEqual(await page.evaluate(()=>lookups.map(({method,params})=>[method,params])),
+    Array(2).fill(['GET',{include_value:false,include_meta:false}]))
+  assert.deepEqual(errors,[])
+ }finally{await context.close()}
+})
+
+test('light editor discards late fonts and calibration after reopening',async()=>{
+ const f=await fixture('en-US',{viewport:{width:320,height:700},hasTouch:true});
+ try {
+  await f.page.evaluate(async()=>{
+   window.ledDevicesCache=[{name:'matrix',layout:'matrix'}];
+   const fonts=name=>({code:0,data:{entries:[{name:name+'.fnt',type:'file'}]}});
+   api.storageList=()=>new Promise(resolve=>{window.lateFont=()=>resolve(fonts('stale'));});
+   openLedModal('matrix','text');
+   closeLedModal();
+   api.storageList=async()=>fonts('fresh');
+   openLedModal('matrix','text');
+   await new Promise(resolve=>setTimeout(resolve,0));
+   lateFont();
+  });
+  await f.page.waitForFunction(()=>document.querySelector('#modal-text-font')?.value==='fresh');
+  await f.page.evaluate(async()=>{
+   const cc=r=>({code:0,data:{enabled:true,white_point:{r}}});
+   api.ledColorCorrectionGet=()=>new Promise(resolve=>{window.lateCorrection=()=>resolve(cc(0.6));});
+   openLedModal('matrix','colorcorrection');
+   await new Promise(resolve=>setTimeout(resolve,0));
+   closeLedModal();
+   api.ledColorCorrectionGet=async()=>cc(1.21);
+   openLedModal('matrix','colorcorrection');
+  });
+  await f.page.waitForFunction(()=>document.getElementById('cc-wp-r')?.value==='121');
+  await f.page.evaluate(()=>lateCorrection());
+  await f.page.waitForTimeout(450);
+  assert.deepEqual(await f.page.evaluate(()=>[ccInitialConfig.white_point.r,document.getElementById('cc-wp-r').value,document.documentElement.scrollWidth]),[1.21,'121',320]);
+  assert.deepEqual(f.errors,[]);
+ } finally {await f.context.close();}
 });

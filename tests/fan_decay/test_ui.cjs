@@ -1,12 +1,9 @@
 const assert = require('node:assert/strict');
-const {harness} = require('../prompts/harness.cjs');
+const replay = require('../prompts/fan-replay.cjs');
 
 (async () => {
     for (const language of ['zh-CN', 'en-US']) {
-        const h = harness(language);
-        await h.ready();
-        h.load();
-        h.el('fans-grid');
+        const h=await replay(language);
         for (const mode of ['auto', 'curve', 'manual', 'off']) {
             for (const [duty, target] of [[87, 85], [37, 70], [0, 0]]) {
                 h.ctx.fixture = {fans: [{id: 0, mode, duty, target_duty: target, fault: duty !== target,
@@ -15,7 +12,7 @@ const {harness} = require('../prompts/harness.cjs');
                 h.run('updateFanInfo(fixture)');
                 const html = h.el('fans-grid').innerHTML;
                 assert(html.includes(`fan-speed-num">${duty}</span>`), mode);
-                assert.equal(html.includes('class="fan-slider"'), mode === 'manual' || mode === 'off', mode);
+                assert.equal(/class="fan-slider(?:\s|")/.test(html), mode === 'manual' || mode === 'off', mode);
                 assert.equal(html.includes('data-pane-kind="smart"'), mode === 'auto', mode);
                 assert(html.includes('48.8 °C'), mode);
                 assert(!html.includes('fan-global-duty'));

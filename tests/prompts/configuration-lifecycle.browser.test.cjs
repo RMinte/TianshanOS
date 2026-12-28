@@ -15,7 +15,7 @@ for (const source of ['external change','failed pause save']) test('automation s
         return d.respond(call);
     }, async ({page}) => {
         await page.evaluate(() => loadAutomationPage());
-        const toggle = page.locator('#automation-status .switch');
+        const toggle = page.locator('#automation-status [role=switch]');
         assert.equal(await toggle.getAttribute('aria-checked'), 'true');
         await page.evaluate(() => showAutomationConfig());
         if (source === 'external change') {
@@ -27,7 +27,7 @@ for (const source of ['external change','failed pause save']) test('automation s
             assert(await page.locator('#automation-config-result').innerText());
         }
         assert.equal(await toggle.getAttribute('aria-checked'), 'false');
-        assert.equal(await toggle.getAttribute('data-version'), version(2));
+        assert.equal(await toggle.evaluate(button=>button.closest('fieldset').dataset.version), version(2));
         assert.equal(await page.innerText('#automation-status .state'), '自动化已停用');
         assert.equal(await page.evaluate(() => configurationList('rules').version), version(1));
     });
@@ -36,7 +36,7 @@ for (const source of ['external change','failed pause save']) test('automation s
 test('refreshing the configuration keeps a pending automation switch disabled', async () => {
     await kit.withPage('zh-CN', fixture().respond, async ({page}) => {
         await page.evaluate(() => loadAutomationPage());
-        const toggle = page.locator('#automation-status .switch');
+        const toggle = page.locator('#automation-status [role=switch]');
         const request = Promise.withResolvers();
         await page.route('**/automation/config/enable', request.resolve);
         await toggle.click();
@@ -44,7 +44,7 @@ test('refreshing the configuration keeps a pending automation switch disabled', 
         await page.evaluate(() => showAutomationConfig());
         assert(await toggle.isDisabled());
         await pending.continue();
-        await page.waitForSelector('#automation-status .switch[aria-checked="false"]:enabled');
+        await page.waitForSelector('#automation-status [role=switch][aria-checked="false"]:enabled');
     });
 });
 
@@ -85,14 +85,14 @@ for(const language of ['zh-CN','en-US']) {
             assert.equal(await page.locator('[data-host-id="__orphan__"]').isVisible(), true);
             assert.match(await page.locator('#commands-list').innerText(),/Saved command/);
             await page.evaluate(()=>editCommand(0));
-            assert.equal(await page.locator('#cmd-host-id').inputValue(),'');assert.equal(await page.locator('#cmd-enabled').isChecked(),false);
+            assert.equal(await page.evaluate(()=>Tianshan.commandOptions().host),'');assert.equal(await page.locator('#cmd-enabled [role=switch]').isChecked(),false);
             await page.locator('#cmd-name').fill('Kept without a host');await page.locator('#command-modal .sf .primary').click();
             await page.waitForFunction(()=>document.getElementById('command-modal').classList.contains('hidden'));
             assert.equal(d.state.calls.filter(c=>c.endpoint==='ssh/commands/update').length,1);
             assert.equal(d.state.commands[0].host_id,'');
             d.state.hosts=[{id:'new-host',host:'192.0.2.1',username:'operator',port:22,auth_type:'key',keyid:'synthetic'}];
             await page.evaluate(()=>loadHostSelector());await page.evaluate(()=>editCommand(0));
-            await page.locator('#cmd-host-id').selectOption('new-host');await page.locator('#cmd-enabled').check();
+            await page.locator('#cmd-host-id button').click();await page.getByRole('option',{name:/192\.0\.2\.1/}).click();await page.locator('#cmd-enabled [role=switch]').check();
             await page.locator('#command-modal .sf .primary').click();await kit.toastIs(page,'success');
             assert.equal(d.state.commands[0].host_id,'new-host');assert.equal(d.state.commands[0].enabled,true);
         });
@@ -126,7 +126,7 @@ for(const language of ['zh-CN','en-US']) {
         await kit.withPage(language,d.respond,async({page})=>{
             await page.evaluate(()=>loadAutomationPage());await page.evaluate(()=>showUserVariables());
             assert.match(await page.locator('#user-variables-body').innerText(),/saved_value/);
-            await page.evaluate(()=>deleteUserVariable('saved_value'));await page.locator('#configuration-delete-replacement').waitFor();
+            await page.evaluate(()=>deleteUserVariable('saved_value'));await page.locator('.choice-field:has(#configuration-delete-replacement) button[aria-expanded]').waitFor();
             assert.match(await page.locator('#configuration-delete-impact').innerText(),/Temperature reader/);
             assert.equal(await page.locator('#user-variables-modal').isVisible(),false);
             await page.locator('[data-delete-mode="force"]').click();await page.locator('[data-delete-submit]').click();
@@ -154,12 +154,15 @@ for(const language of ['zh-CN','en-US']) {
                 await page.setViewportSize({width,height:1000});await page.evaluate(()=>loadAutomationPage());
                 for(const [open,id] of [['editSource("sensor")','source-edit-modal'],['showUserVariables()','user-variables-modal']]) {
                     await page.evaluate(open=>eval(open),open);await page.locator('#'+id+' .sheet').waitFor();
-                    assert(await page.locator('#'+id+' .sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-                    await page.screenshot({path:path.join(out,`${id}-${language}-${width}.png`)});await page.evaluate(id=>document.getElementById(id).remove(),id);
+                    const sheet=page.locator('#'+id+' .sheet');
+                    assert(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+                    await sheet.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
+                    assert(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'optical buffers must fit after painting');
+                    await page.screenshot({path:path.join(out,`${id}-${language}-${width}.png`)});await page.locator('#'+id+' .sf button').first().click();await page.locator('#'+id).waitFor({state:'detached'});
                 }
                 await page.evaluate(async()=>{await loadSecurityPage();await refreshSshHostsList();editSshHost('host');});
                 assert(await page.locator('#host-edit-modal .sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-                await page.screenshot({path:path.join(out,`host-edit-${language}-${width}.png`)});await page.evaluate(()=>document.getElementById('host-edit-modal').remove());
+                await page.screenshot({path:path.join(out,`host-edit-${language}-${width}.png`)});await page.locator('#host-edit-modal .sf button').first().click();await page.locator('#host-edit-modal').waitFor({state:'detached'});
             }
         });
     });
@@ -221,13 +224,13 @@ for (const language of ['zh-CN', 'en-US']) {
         };
         await kit.withPage(language, respond, async ({page}) => {
             await page.evaluate(() => loadAutomationPage());
-            await page.click('[onclick="showExternalSources()"]');await page.locator('[onclick="showAddSourceModal()"]').click();
+            await page.click('#auto-sources');await page.locator('#sources-add').click();
             const sourceId=await page.locator('#source-id').inputValue();assert.match(sourceId,/^src_[0-9a-f]+$/);
             await page.locator('#source-label').fill('Query source');
             await page.locator('#source-rest-url').fill(first);
             await page.locator('#source-rest-path').fill('port');
             await page.locator('#source-interval').fill('60000');
-            await page.locator('#source-enabled').uncheck();
+            await page.locator('#source-enabled [role=switch]').uncheck();
             const auth = page.locator('#source-rest-auth'), limit = 'Bearer ' + 'a'.repeat(37) + '界';
             for (const [value, message] of [[limit + 'x', /47/], ['a\tb', /制表符|tabs/]]) {
                 await auth.fill(value);
@@ -240,25 +243,25 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.locator('#rest-test-result .state.ok').waitFor();
             const tested = seen.find(call => call.endpoint === 'automation/proxy/fetch').params;
             assert.equal(tested.url, first); assert.equal(tested.headers.Authorization, limit);
-            await page.locator('[onclick="submitAddSource()"]').click();
+            await page.locator('#add-source-modal [data-source-submit]').click();
             await page.waitForFunction(() => !document.getElementById('add-source-modal'));
             const created = seen.find(call => call.endpoint === 'automation/sources/add');
             assert.equal(created.params.auth_header, limit);
             assert.equal(created.params.url, first); assert.equal(created.params.poll_interval_ms, 60000); assert.equal(created.params.enabled, false);
-            await page.locator('#sources-list [onclick*="editSource"]').click();
+            await page.locator('#sources-list [data-source-action="edit"]').click();
             assert.equal(await page.locator('#source-edit-rest_url').inputValue(), first);
             await page.locator('#source-edit-rest_url').fill(next);
             await page.fill('#source-edit-rest_auth', 'a'.repeat(48));
             await page.evaluate(() => saveSourceEdit());
             assert(!seen.some(c => c.endpoint === 'automation/sources/update'));
             await page.fill('#source-edit-rest_auth', '');
-            await page.locator('#source-edit-enabled').check();
+            await page.locator('#source-edit-enabled [role=switch]').check();
             await page.locator('#source-edit-modal .sf .primary').click();
             await page.waitForFunction(() => !document.getElementById('source-edit-modal'));
             const updated = seen.find(call => call.endpoint === 'automation/sources/update');
             assert.equal(updated.params.rest_auth, '');
             assert.equal(updated.params.rest_url, next); assert.equal(updated.params.enabled, true); assert.equal(sources[0].rest_path, 'port');
-            await page.locator('#sources-list [onclick*="showSourceVariables"]').click();
+            await page.locator('#sources-list [data-source-action="variables"]').click();
             await page.waitForFunction(id => document.getElementById('source-variables-body')?.textContent.includes(id+'.port'),sourceId);
             assert.match(await page.locator('#source-variables-body').innerText(), /2223/);
             assert.equal(seen.filter(call => call.endpoint === 'automation/variables/list' && call.params.source_id === sourceId).length, 1);

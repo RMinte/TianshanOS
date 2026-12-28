@@ -41,9 +41,9 @@ test('explicit GET preserves query encoding and carries no body', async () => {
 test('literal Web UI callers use methods allowed by the actual registry', async () => {
     const h = await client();
     let checked = 0;
-    for (const file of ['api.js', 'app.js', 'terminal.js']) {
+    for (const file of ['api.js', 'controllers.js', 'terminal.js']) {
         // Audit source, including callers removed by optimization.
-        const source = fs.readFileSync(path.resolve(__dirname, '../../components/ts_webui/web/js', file), 'utf8');
+        const source = fs.readFileSync(path.resolve(__dirname, '../../components/ts_webui/frontend/dist/js', file), 'utf8');
         const ast = acorn.parse(source, {ecmaVersion: 'latest', locations: true});
         const calls = [];
         function visit(node) {

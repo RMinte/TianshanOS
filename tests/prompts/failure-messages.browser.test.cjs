@@ -36,10 +36,10 @@ for (const language of ['zh-CN', 'en-US']) {
             assert.equal(await more.getAttribute('aria-expanded'), 'true');
             await more.click();
             assert.equal(await detail.isHidden(), true);
-            await toast.locator('.toast-close').click();
-            assert.equal(await toast.evaluate(e => e.classList.contains('show')), false);
+            await page.locator('[data-glass-toast]:has(#toast) > button[aria-label]').click();
+            assert.equal(await page.locator('#toast.show').count(),0);
             // a hidden toast must not sit invisibly over the page
-            assert.equal(await toast.evaluate(e => getComputedStyle(e).pointerEvents), 'none');
+            assert(await page.locator('.device-notice').evaluateAll(nodes=>nodes.every(e=>getComputedStyle(e).pointerEvents==='none')));
         });
     });
 
@@ -58,7 +58,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.waitForTimeout(1300);
             assert.equal(await page.locator('#toast').evaluate(e => e.classList.contains('show')), true);
             await page.mouse.move(5, 5);
-            await page.waitForFunction(() => !document.getElementById('toast').classList.contains('show'), null, {timeout: 6000});
+            await page.waitForFunction(() => !document.querySelector('#toast.show'), null, {timeout: 6000});
             // open details also keep it up
             await page.evaluate(() => showFailureToast('Read me.', 'details', {duration: 600}));
             await page.locator('#toast .toast-more').click();
@@ -69,7 +69,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.waitForTimeout(900);
             assert.equal(await page.locator('#toast').evaluate(e => e.classList.contains('show')), true);
             await page.mouse.move(5, 5);                           // ...until the pointer leaves
-            await page.waitForFunction(() => !document.getElementById('toast').classList.contains('show'), null, {timeout: 6000});
+            await page.waitForFunction(() => !document.querySelector('#toast.show'), null, {timeout: 6000});
             // a normal toast afterwards is a normal toast again
             await page.evaluate(() => showToast('Plain', 'success'));
             assert.equal(await page.locator('#toast').textContent(), 'Plain');
@@ -161,8 +161,8 @@ for (const language of ['zh-CN', 'en-US']) {
         if (call.endpoint === 'automation/rules/disable' || call.endpoint === 'automation/rules/enable') return write(call);
     };
     const rulesPage = async page => {
-        await page.evaluate(async () => { document.body.insertAdjacentHTML('beforeend', '<div id="rules-list"></div>'); await refreshRules(); });
-        return page.locator('#rules-list .switch');
+        await page.evaluate(async () => { Tianshan.renderAutomation({data:{title:'Sources'},actions:{}}); updateAutomationLock(); await refreshRules(); });
+        return page.locator('#rules-list [role=switch]');
     };
 
     test(`${language}: rules: a real save failure names the rule and its storage problem`, async () => {
@@ -222,7 +222,7 @@ for (const language of ['zh-CN', 'en-US']) {
     };
     const quickPage = async page => {
         await page.evaluate(async () => {
-            document.body.insertAdjacentHTML('beforeend', '<div id="quick-actions-grid"></div>');
+            Tianshan.renderSystem({data:{root:true,usbMuxDisplayName9:'USB'},actions:{}});
             await refreshQuickActions();
             stopServiceStatusRefresh();
             if (typeof quickActionsTimeoutId !== 'undefined' && quickActionsTimeoutId) { clearTimeout(quickActionsTimeoutId); quickActionsTimeoutId = null; }
@@ -230,18 +230,20 @@ for (const language of ['zh-CN', 'en-US']) {
         return page.locator('#quick-action-night-off');
     };
 
-    test(`${language}: quick actions: disabled start buttons explain why in the card subtitle`, async () => {
+    test(`${language}: quick actions: every reason a card cannot start is its own sentence`, async () => {
         for (const [extra, token] of [[{enabled: false}, 'rule_disabled'], [{allow_manual_trigger: false}, 'manual_not_allowed'], [{reference_unresolved: true}, 'reference_unresolved'], [{runtime_active: false}, 'rule_not_active']]) {
             await withPage(language, quickDevice(extra), async ({page, calls}) => {
                 const card = await quickPage(page);
                 await card.waitFor();
                 assert.equal(await card.getAttribute('data-allowed'), 'false');
                 assert.equal(await card.getAttribute('data-block'), token);
-                const start = card.locator('[data-quick-action="start"]');
-                assert(await start.isDisabled());
-                const description = card.locator('.quick-action-foot small');
-                assert.equal(await start.getAttribute('aria-describedby'), await description.getAttribute('id'));
-                assert.equal(await description.innerText(), await page.evaluate(k => t('quickActionNotice.' + k), token));
+                const play = card.locator('[data-quick-action="start"]');
+                assert(await play.isDisabled());
+                await card.locator('.quick-action-name').click();
+                const expected = await page.evaluate(token => describeFailure({op: 'quick.start', phase: 'blocked', params: {name: document.querySelector('.quick-action-name').textContent}, token}).message, token);
+                assert.equal(await play.getAttribute('aria-description'), expected);
+                assert.equal(await play.getAttribute('title'), expected);
+                assert(expected.startsWith(zh ? '无法启动“夜间关灯”：' : 'Could not start “Night off”: '), expected);
                 assert.equal(calls.filter(c => c.endpoint === 'automation/rules/trigger').length, 0);   // nothing was sent
             });
         }

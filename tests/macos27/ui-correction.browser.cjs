@@ -8,7 +8,7 @@ const out = path.join(L.REPO, 'output/playwright/ui-correction');
 let browser, fixture;
 before(async () => {
     fs.mkdirSync(out, {recursive:true});
-    fixture = await L.startFixture(process.env.TS_UI_LAYOUT_WEB || path.join(L.REPO,'components/ts_webui/web'), {extra:path.join(__dirname,'ui-correction-profile.json')});
+    fixture = await L.startFixture(process.env.TS_UI_LAYOUT_WEB || path.join(L.REPO,'components/ts_webui/frontend/dist'), {extra:path.join(__dirname,'ui-correction-profile.json')});
     browser = await chromium.launch({channel:'chrome',headless:true});
 });
 after(async () => {await browser?.close();await fixture?.stop();});
@@ -39,7 +39,7 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
             const header=await page.evaluate(()=>({header:document.querySelector('.header').getBoundingClientRect().right,user:document.querySelector('.user-menu').getBoundingClientRect().right,body:document.documentElement.scrollWidth,width:innerWidth}));
             assert(header.user<=header.width-10&&header.user<=header.header+.5,'user controls retain header padding at '+width);
             assert.equal(header.body,header.width,'tables scroll inside page at '+width);
-            await page.click('[onclick="showExternalSources()"]');
+            await page.click('#auto-sources');
             await tableTracks(page,'#sources-list');
             if(width===390) {
                 await page.locator('#sources-list .data-table').evaluate(e=>{e.scrollLeft=e.scrollWidth;});
@@ -49,7 +49,7 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
             }
             await page.click('#sources-modal .xbtn');
             if(width===390||width===1440)await shot('automation-'+width);
-            await page.click('[onclick="showAddRuleModal()"]');
+            await page.click('#rule-create');
             await page.click('[data-add-step=cli]');
             assert.equal(await page.locator('.step-palette button').count(),6);
             assert.equal(await page.locator('.sc-rule>section').first().evaluate(e=>getComputedStyle(e).position),width>=860?'sticky':'static');
@@ -58,7 +58,7 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
             await go('/commands');await page.locator('[data-host-id="fixture-host"]').click();
             const centered=await page.locator('.command-icon,.orphan-group .inline-icon').evaluateAll(es=>es.every(e=>{const a=e.getBoundingClientRect(),b=e.querySelector('svg').getBoundingClientRect();return Math.abs(b.top+b.height/2-a.top-a.height/2)<.1;}));
             assert(centered,'table and warning icons have no baseline offset');
-            await page.locator('[onclick="showAddCommandModal()\"]').click();
+            await page.locator('#command-create').click();
             await page.locator('#command-modal:not(.hidden)').waitFor();
             await page.click("#command-modal .sc-extra summary");
             const modal=await page.evaluate(()=>{
@@ -69,18 +69,18 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
             assert.equal(new Set(modal.icons.map(e=>e.y)).size,4);assert.equal(new Set(modal.icons.map(e=>e.x)).size,6);
             if(width===390||width===1440)await shot('command-'+width);
             await page.keyboard.press('Escape');await page.locator('#command-modal').waitFor({state:'hidden'});
-            await page.locator('a[href="#/automation"]').click();await page.locator('#rules-list').waitFor();
+            await page.locator('.auto-bar [role=radio]').first().click();await page.locator('#rules-list').waitFor();
             assert.equal(await page.locator('#command-modal').count(),0,'page-owned modal is removed on navigation');
         }
         await page.setViewportSize({width:390,height:1000});await go('/automation');
-        await page.click('[onclick="showExternalSources()"]');
-        await page.locator('[onclick="showAddSourceModal()\"]').click();await page.locator('#source-enabled').waitFor();
+        await page.click('#auto-sources');
+        await page.locator('#sources-add').click();await page.locator('#source-enabled').waitFor();
         assert.equal(await page.locator('#add-source-modal .sf #source-enabled').count(),0);
         const source=await page.locator('#source-type-tabs button').evaluateAll(es=>es.map(e=>({w:e.getBoundingClientRect().width,h:e.getBoundingClientRect().height})));
         assert(source.every(e=>e.w>140&&e.h>=34),'source segment labels have space');
         await shot('source-390');await page.keyboard.press('Escape');
         await page.locator('#add-source-modal').waitFor({state:'hidden'});await page.click('#sources-modal .xbtn');
-        await page.locator('[onclick="showAutomationConfig()\"]').click();await page.locator('[data-config-operation="backup"]').waitFor();
+        await page.locator('#auto-settings').click();await page.locator('[data-config-operation="backup"]').waitFor();
         assert.equal(await page.locator('.config-section').count(),2);
         assert.equal(await page.locator('[data-config-operation]').count(),5);
         await shot('config-390');await page.keyboard.press('Escape');
@@ -89,9 +89,9 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
         assert(offsets.length===3&&offsets.every(x=>Math.abs(x)<.1),'network icons centered in containers');
         await shot('network-390');
         await page.evaluate(()=>showApStations());await tableTracks(page,'#ap-stations-section');
-        await page.evaluate(()=>hideApStations());
+        await page.evaluate(()=>hideNetworkDialog());
         await page.evaluate(()=>showDhcpClients());await page.locator('#dhcp-clients-results .tr:not(.table-message)').first().waitFor();
-        await tableTracks(page,'#dhcp-clients-section');await page.evaluate(()=>hideDhcpClients());
+        await tableTracks(page,'#dhcp-clients-section');await page.evaluate(()=>hideNetworkDialog());
         await go('/files');await page.locator('#file-list .tr.th').waitFor();await tableTracks(page,'#file-list');
         await go('/security');
         await page.click('#sec-ssh-lock summary');await page.click('#btn-keys-modal:enabled');
@@ -106,12 +106,15 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
         await go('/');await page.evaluate(()=>openLedModal('matrix','text'));await page.locator('#modal-text-x').waitFor();
         const xy=await page.locator('#modal-text-x,#modal-text-y').evaluateAll(es=>es.map(e=>e.getBoundingClientRect().x));assert.equal(xy[0],xy[1]);
         await shot('led-390');
-        await go('/automation');await page.locator('[onclick="showAddRuleModal()"]').click();
+        await go('/automation');await page.locator('#rule-create').click();
         await page.evaluate(()=>configurationEditorRead('add-rule-modal')({active_version:'different-version'}));
         assert(await page.locator('#add-rule-modal .configuration-edit-note').isVisible(),'configuration-change warning is visible');
         assert(await page.locator('#add-rule-modal .sf .primary').isDisabled(),'stale editor cannot overwrite a changed configuration');
         await go('/network');
-        await page.evaluate(()=>{const body=openSourceVarsSheet('Variables');renderSourceVarsTable(body,[{name:'short',value:1,type:'number'},{name:'long.variable.name',value:'Long value',type:'string'}]);});
+        await page.route('**/api/v1/automation/variables/list*',route=>route.fulfill({json:{code:0,data:{variables:[
+            {source_id:'fixture',name:'short',value:1,type:'number'},{source_id:'fixture',name:'long.variable.name',value:'Long value',type:'string'}
+        ]}}}),{times:1});
+        await page.evaluate(()=>showSourceVariables('fixture'));
         await tableTracks(page,'#source-variables-body');
         await go('/automation');await page.locator('#rules-list').waitFor();
         assert(await page.locator('#source-variables-modal').isHidden(),'variable window closes with its page');
@@ -144,7 +147,7 @@ test('phone: certificate controls, fan mode controls, service sheet and network 
     try {
         await go('/security');
         await page.click('#sec-https summary');
-        await page.locator('#sec-https [data-src=custom]').click();
+        await page.locator('#sec-https #cert-source [role=radio]:last-of-type').click();
         assert(await fitsViewport(), 'certificate controls stays inside the document');
         assert(await page.locator('#sec-https').evaluate(card => card.scrollWidth <= card.clientWidth));
 

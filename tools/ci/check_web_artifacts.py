@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-ESSENTIAL = ('index.html', 'css/style.css', 'js/dragSort.js', 'js/app.js', 'js/api.js',
+ESSENTIAL = ('index.html', 'css/style.css', 'js/dragSort.js', 'js/workbench.js', 'css/glass.css', 'js/controllers.js', 'js/api.js',
              'js/router.js', 'js/terminal.js', 'js/lang/en-US.js', 'js/lang/zh-CN.js',
              'vendor/xterm/xterm.min.js', 'vendor/xterm/fit.min.js', 'vendor/xterm/xterm.css')
 

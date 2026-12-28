@@ -1,3 +1,4 @@
+const {primary}=require('./glass-pixels.cjs')
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -11,7 +12,7 @@ async function signInAfterSwitch(page, enabled) {
     const response=await hosts;
     assert(response.ok());
     await response.finished();
-    await page.locator(`#sw-https[aria-checked=${enabled}]`).waitFor({state:'attached'});
+    await page.locator(`#sw-https [role=switch][aria-checked=${enabled}]`).waitFor({state:'attached'});
     assert(await page.evaluate(()=>window._sshHostsData!=null));
 }
 
@@ -27,7 +28,7 @@ for(const [scenario,start,role,lang] of [
     ['expired login','/security','root','en-US']
 ]){
     test('Stored session: '+scenario,async t=>{
-        const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+        const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
         t.after(()=>fx.stop());
         const browser=await chromium.launch({channel:'chrome'});
         t.after(()=>browser.close());
@@ -71,7 +72,7 @@ for(const [scenario,start,role,lang] of [
             assert(await page.locator('#login-modal').isHidden());
             assert.equal(licenses,0);
         }else{
-            if(start==='/') await page.click('a[href="#/security"]');
+            if(start==='/') await page.click('a[href="#/security"],nav.mobile-sections [role=tab][id$="/security"]');
             else {
                 await page.locator('#retry-license').waitFor();
                 assert.match(await page.locator('#dl-card-body').innerText(),/Could not verify your session/);
@@ -94,7 +95,7 @@ for(const [scenario,start,role,lang] of [
 }
 
 test('Security page keeps host keys, operations, login and delivery separate', async t => {
-    const fx = await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    const fx = await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(() => fx.stop());
     const browser = await chromium.launch({channel:'chrome'});
     t.after(() => browser.close());
@@ -173,27 +174,29 @@ test('Security page keeps host keys, operations, login and delivery separate', a
         const key=page.locator('#rk-value');
         assert.equal(await key.textContent(),'TEST-ONLY-'+id+'-12345678');
         await page.keyboard.press('Escape');
-        const slider=page.locator('#rk-slide .lg-slide-thumb');
-        await slider.press('End');
+        const slider=page.locator('#rk-slide input[type=range]');
+        assert(await slider.isDisabled());
+        await page.keyboard.press('End');
         assert(await key.isVisible());
         const [download]=await Promise.all([page.waitForEvent('download'),page.click('#rk-dl')]);
         assert.equal(download.suggestedFilename(),'RM01-'+name+'-恢复密钥.txt');
         const card=await require('node:fs/promises').readFile(await download.path(),'utf8');
         assert(card.includes(name) && card.includes(await key.textContent()));
         assert((await page.locator('#recovery-dialog .st').innerText()).includes(name));
-        await page.check('#rk-ack');
+        await page.locator('#rk-ack').getByRole('checkbox').check();
         await page.click('#rk-copy');
         assert(await page.evaluate(()=>window.copied));
-        assert(await page.locator('#sw-admin-lock').isDisabled());
+        assert(await page.locator('#sw-admin-lock [role=switch]').isDisabled());
         await render('recovery-'+id);
         if(id==='jetson'){
-            const box=await slider.boundingBox();
+            const box=await page.locator('#rk-slide [data-glass-slide=thumb]').boundingBox();
             const track=await page.locator('#rk-slide').boundingBox();
             await page.mouse.move(box.x+8,box.y+8);
             await page.mouse.down();
             await page.mouse.move(track.x+track.width-4,box.y+8,{steps:12});
             await page.mouse.up();
             await page.locator('#rk-error:not(:empty)').waitFor();
+            await page.waitForFunction(()=>document.querySelector('#rk-slide [data-glass-value]')?.getAttribute('data-glass-value')==='0');
             assert(await key.isVisible());
             assert.equal(await page.locator('#btn-delivery-lock:enabled').count(),0);
         }
@@ -202,8 +205,12 @@ test('Security page keeps host keys, operations, login and delivery separate', a
         assert(!(await page.locator('body').innerText()).includes('TEST-ONLY-'));
         await page.locator('#btn-delivery-lock:'+(id==='jetson'?'disabled':'enabled')).waitFor();
     }
+    const deliver=page.locator('#btn-delivery-lock');
+    await deliver.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(470);
+    await primary(page,deliver);
     await page.click('#btn-delivery-lock');
-    const confirm=page.locator('[data-lg-slide] .lg-slide-thumb');
+    const confirm=page.locator('[data-lg-slide] input[type=range]');
     await confirm.waitFor();
     assert(!locked);
     await render('delivery-confirm');
@@ -216,11 +223,11 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     assert.equal(await page.locator('#sec-vault > .sep, #sec-vault > .acts').count(),0);
     assert.equal(await page.locator('.page-security details[open]').count(),0);
     await page.click('#sec-ssh-lock summary');
-    await page.waitForSelector('#sw-admin-lock[aria-checked="true"]');
+    await page.waitForSelector('#sw-admin-lock [role=switch][aria-checked="true"]');
     await page.waitForSelector('#btn-keys-modal:disabled');
     await render('mobile');
     assert.deepEqual(calls,[['vault/enable','jetson'],['vault/ack','jetson'],['vault/ack','jetson'],['vault/enable','n305'],['vault/ack','n305'],['vault/lockdown','jetson'],['vault/lockdown','n305']]);
-    await page.click('#sw-admin-lock');
+    await page.click('#sw-admin-lock [role=switch]');
     await render('unlock');
     await page.fill('#u-pwd','fixture');
     await page.click('#confirm-unlock');
@@ -276,19 +283,19 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     assert.doesNotMatch(await page.locator('#sec-ssh-lock').innerText(),/license|activate|upgrade/i);
     // The preceding delivery attempt left the administrator lock on.
     await page.locator('#sec-ssh-lock summary').getByText('Locked',{exact:true}).click();
-    await page.waitForSelector('#sw-admin-lock[aria-checked=true]');
+    await page.waitForSelector('#sw-admin-lock [role=switch][aria-checked=true]');
     assert(await page.locator('#btn-keys-modal').isDisabled());
-    await page.click('#sw-admin-lock');
+    await page.click('#sw-admin-lock [role=switch]');
     await page.fill('#u-pwd','fixture');
     await page.click('#confirm-unlock');
     await page.click('#btn-keys-modal:enabled');
     assert(await page.locator('#sec-ssh-trust .sec-group-body button').first().isEnabled());
     await page.click('#sec-ssh-trust .sh button');
-    await page.click('#sw-admin-lock:enabled');
-    await page.waitForSelector('#sw-admin-lock[aria-checked=true]');
+    await page.click('#sw-admin-lock [role=switch]:enabled');
+    await page.waitForSelector('#sw-admin-lock [role=switch][aria-checked=true]');
     assert.equal(locked,true);
     assert(await page.locator('#btn-keys-modal').isDisabled());
-    await page.click('#sw-admin-lock');
+    await page.click('#sw-admin-lock [role=switch]');
     await page.fill('#u-pwd','fixture');
     await page.click('#confirm-unlock');
     await page.waitForSelector('#btn-keys-modal:enabled');
@@ -296,7 +303,7 @@ test('Security page keeps host keys, operations, login and delivery separate', a
     assert.equal(calls.length,before);
     await goto('/security','zh-CN','http');
     await page.locator('#sec-https summary').click();
-    await page.click('#sw-https:enabled');
+    await page.click('#sw-https [role=switch]:enabled');
     await page.waitForURL(u=>u.protocol==='https:'&&u.hash.includes('reauth=1'));
     await page.locator('#login-modal:not(.hidden)').waitFor();
     await page.fill('#login-form input[type=text]','root');
@@ -311,7 +318,7 @@ test('Security page keeps host keys, operations, login and delivery separate', a
 });
 
 test('System to Security distinguishes unsupported controls, connection loss and rejected actions', async t => {
-    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
     const browser=await chromium.launch({channel:'chrome'});
     t.after(()=>browser.close());
@@ -347,20 +354,20 @@ test('System to Security distinguishes unsupported controls, connection loss and
         showToast=(msg,...rest)=>{window.notices.push(msg); return original(msg,...rest);};
     });
     const navigate=async()=>{
-        await page.locator('a[href="#/security"]').click();
+        await page.locator('a[href="#/security"],nav.mobile-sections [role=tab][id$="/security"]').click();
         await page.locator('#sec-vault').waitFor();
     };
     await navigate();
     await page.locator('#sec-https summary').getByText('当前设备不支持').waitFor();
-    assert.equal(await page.locator('#sec-https .sec-group-body > .sec-stack > .grp #sw-https').count(),1);
+    assert.equal(await page.locator('#sec-https .sec-group-body > .sec-stack > .grp #sw-https [role=switch]').count(),1);
     await page.locator('#sec-ssh-lock .state').getByText('当前设备不支持').waitFor({state:'attached'});
     await page.locator('[data-go-license]').first().waitFor();
     assert.match(await page.locator('#sec-vault').innerText(),/推理计算机上的模型和应用计算机上的软件/);
     assert.deepEqual(await page.evaluate(()=>notices),[]);
     assert.doesNotMatch(await page.locator('.page-security').innerText(),/正在检查|未锁定|升级系统后可用|jetson|n305|vault\.|tti\.1|\.tslic/i);
     assert.doesNotMatch(await page.locator('#sec-ssh-lock').innerText(),/授权|开通|激活|升级|导入/);
-    assert(await page.locator('#sw-admin-lock').isDisabled());
-    assert(await page.locator('#sw-https').isDisabled());
+    assert(await page.locator('#sw-admin-lock [role=switch]').isDisabled());
+    assert(await page.locator('#sw-https [role=switch]').isDisabled());
     assert.equal(await page.locator('[data-manage]').count(),0);
     assert(await page.locator('#btn-keys-modal').isDisabled());
     await page.locator('[data-go-license]').first().click();
@@ -379,7 +386,7 @@ test('System to Security distinguishes unsupported controls, connection loss and
     assert(await page.locator('#lic-confirm-btn').isDisabled());
     assert.equal(imports,0);
     await page.keyboard.press('Escape');
-    await page.locator('a[href="#/"]').first().click();
+    await page.locator('a[href="#/"],nav.mobile-sections [role=tab][id$="/"]').first().click();
     await page.waitForSelector('#usb-mux-btn');
     mode='offline';
     await navigate();
@@ -395,10 +402,10 @@ test('System to Security distinguishes unsupported controls, connection loss and
     assert.deepEqual(await page.evaluate(()=>notices),[]);
     mode='online';
     for(const id of ['retry-https','retry-lock','retry-license']) await page.click('#'+id);
-    await page.locator('#sw-admin-lock[aria-checked=true]').waitFor();
-    await page.click('#sw-https:enabled');
+    await page.locator('#sw-admin-lock [role=switch][aria-checked=true]').waitFor();
+    await page.click('#sw-https [role=switch]:enabled');
     await page.waitForFunction(()=>notices.at(-1)?.includes('请使用 root 账号开启安全访问'));
-    await page.click('#sw-admin-lock');
+    await page.click('#sw-admin-lock [role=switch]');
     await page.fill('#u-pwd','fixture');
     await page.click('#confirm-unlock');
     await page.waitForFunction(()=>notices.at(-1)?.includes('登录密码'));
@@ -416,7 +423,7 @@ test('System to Security distinguishes unsupported controls, connection loss and
 });
 
 test('Single-computer grants, delivery, root-only controls and user-visible product names', async t=>{
-    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
     const browser=await chromium.launch({channel:'chrome'});
     t.after(()=>browser.close());
@@ -453,7 +460,7 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
         const lang=i?'en-US':'zh-CN';
         await open('admin',lang);
         await page.locator('#sec-vault').getByText(i?'Not encrypted':'未加密',{exact:true}).waitFor();
-        for(const id of ['sw-admin-lock','sw-https','btn-regen-https']) assert(await page.locator('#'+id).isDisabled());
+        for(const id of ['sw-admin-lock [role=switch]','sw-https [role=switch]','btn-regen-https']) assert(await page.locator('#'+id).isDisabled());
         assert.equal(await page.locator('#sec-vault [id^=btn-enc-],#btn-delivery-lock').count(),0);
         await open('root',lang);
         await page.locator('#btn-enc-'+host+':enabled').waitFor();
@@ -476,17 +483,17 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
         assert.doesNotMatch(preview,forbidden);
         await page.keyboard.press('Escape');
         await page.click('#btn-enc-'+host);
-        await page.check('#rk-ack');
-        await page.locator('#rk-slide .lg-slide-thumb').press('End');
+        await page.locator('#rk-ack').getByRole('checkbox').check();
+        await page.locator('#rk-slide input[type=range]').press('End');
         await page.click('#btn-delivery-lock:enabled');
-        await page.locator('[data-lg-slide] .lg-slide-thumb').press('End');
-        await page.locator('#sw-admin-lock[aria-checked=true]').waitFor({state:'attached'});
+        await page.locator('[data-lg-slide] input[type=range]').press('End');
+        await page.locator('#sw-admin-lock [role=switch][aria-checked=true]').waitFor({state:'attached'});
         assert(locked && encrypted);
         assert(calls.every(([,h])=>h===host));
         assert.deepEqual(calls.filter(([path])=>path!=='vault/status'),[['vault/enable',host],['vault/ack',host],['vault/lockdown',host]]);
         await open('admin',lang);
-        await page.locator('#sw-admin-lock[aria-checked=true]').waitFor({state:'attached'});
-        assert(await page.locator('#sw-admin-lock').isDisabled());
+        await page.locator('#sw-admin-lock [role=switch][aria-checked=true]').waitFor({state:'attached'});
+        assert(await page.locator('#sw-admin-lock [role=switch]').isDisabled());
         assert(await page.locator('#btn-keys-modal').isDisabled());
         await page.locator('#sec-vault').getByText(i?'Locked for delivery':'已交付锁定',{exact:true}).waitFor();
     }
@@ -500,7 +507,7 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
 });
 
 test('Remote access handles empty lists, long labels and keyboard navigation in both languages', async t => {
-    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
     const browser=await chromium.launch({channel:'chrome'});
     t.after(()=>browser.close());
@@ -524,25 +531,31 @@ test('Remote access handles empty lists, long labels and keyboard navigation in 
         }
         for (const width of [320,390,780,781,1024,1440]) {
             await page.setViewportSize({width,height:850});
+            await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
             assert(await sheet.evaluate(el=>[el,...el.querySelectorAll('.sheet,.table-body,.tr,.act')]
                 .every(node=>node.scrollWidth<=node.clientWidth+1)),lang+' '+width);
         }
         if (!empty) {
             assert.equal(await sheet.locator('#keys-table-body button').count(),4*rows['key/list'].keys.length);
-            assert.equal(await sheet.locator('[onclick*="exportPrivateKey"]').count(),0);
+            assert.equal(await sheet.locator('[onclick*="exportPrivateKey"],[data-action="export-private"]').count(),0);
+            assert.equal(await sheet.locator('[data-action="export-public"]').count(),rows['key/list'].keys.length);
             const fingerprints=await sheet.locator('#known-hosts-table-body').innerText();
             for (const host of rows['hosts/list'].hosts) {
                 const value=host.fingerprint.slice('SHA256:'.length);
                 assert(fingerprints.includes(value.slice(0,10)+'…') && !fingerprints.includes(value));
             }
             // Tab moves between groups. The arrow keys move within a group.
-            const buttons=sheet.locator('button:visible:enabled');
+            for (const [i,key] of rows['key/list'].keys.entries()) {
+                const controls=sheet.locator('#keys-table-body .act').nth(i).locator('button');
+                for(let j=0;j<4;j++)assert.equal(await controls.nth(j).isDisabled(),!key.has_pubkey&&j<3);
+            }
+            const buttons=sheet.locator('button:visible:enabled:not([aria-disabled=true])');
             const grouped=await buttons.evaluateAll(items=>items.map((b,i)=>
-                i>0 && b.parentElement.matches('.btn-group') && b.parentElement===items[i-1].parentElement));
+                i>0 && !!b.closest('[role=toolbar]') && b.closest('[role=toolbar]')===items[i-1].closest('[role=toolbar]')));
             await buttons.first().focus();
             for (let i=1;i<grouped.length;i++) {
                 await page.keyboard.press(grouped[i]?'ArrowRight':'Tab');
-                assert(await buttons.nth(i).evaluate(b=>b===document.activeElement));
+                assert(await buttons.nth(i).evaluate(b=>b===document.activeElement),await page.evaluate(i=>[i,document.activeElement.outerHTML.slice(0,210)].join(' '),i));
             }
             for (let i=grouped.length-1;i>0;i--) {
                 await page.keyboard.press(grouped[i]?'ArrowLeft':'Shift+Tab');
@@ -554,7 +567,7 @@ test('Remote access handles empty lists, long labels and keyboard navigation in 
 });
 
 test('Incomplete lock stays restricted, retries the write and clears a resolved USB error', async t => {
-    const fx = await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    const fx = await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(() => fx.stop());
     const browser = await chromium.launch({channel:'chrome'});
     t.after(() => browser.close());
@@ -573,7 +586,7 @@ test('Incomplete lock stays restricted, retries the write and clears a resolved 
     await page.goto(pageUrl(fx.origin,'/security',{lang:'zh-CN'}));
     const card=page.locator('#sec-ssh-lock');
     await card.locator('summary').getByText('未锁定',{exact:true}).click();
-    await page.click('#sw-admin-lock');
+    await page.click('#sw-admin-lock [role=switch]');
     await card.locator('summary').getByText('锁定未完成').waitFor();
     assert(await page.isDisabled('#btn-keys-modal'));
     assert.match(await card.innerText(),/重启/);
@@ -594,7 +607,7 @@ test('Incomplete lock stays restricted, retries the write and clears a resolved 
 });
 
 test('HTTPS rejects unsupported keys and invalid dates without switching the active listener', async t => {
-    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
     const browser=await chromium.launch({channel:'chrome'});
     t.after(()=>browser.close());
@@ -615,7 +628,7 @@ test('HTTPS rejects unsupported keys and invalid dates without switching the act
     for(const lang of ['zh-CN','en-US']){
         await page.goto(pageUrl('https://controller.invalid','/security',{lang}));
         await page.locator('#sec-https summary').click();
-        await page.click('[data-src="custom"]');
+        await page.click('#cert-source [role=radio]:last-of-type');
         for(const id of ['crt','key'])await page.setInputFiles('#file-'+id,{name:'sample.'+id,mimeType:'text/plain',buffer:Buffer.from('fixture')});
         const before=page.url();
         await page.evaluate(()=>{securityOp=true;drawHttps(securityView);});
@@ -628,13 +641,13 @@ test('HTTPS rejects unsupported keys and invalid dates without switching the act
         await page.click('#apply-cert');
         await page.getByText(lang==='zh-CN'?/设备时间不在证书有效期内/:/device time is outside/).first().waitFor();
         assert.equal(page.url(),before);
-        assert.equal(await page.locator('#sw-https').getAttribute('aria-checked'),'true');
+        assert.equal(await page.locator('#sw-https [role=switch]').getAttribute('aria-checked'),'true');
     }
     assert.equal(uploads,4);
 });
 
 test('A one-time result belongs to the initiating session and computer, not a card', async t => {
-    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
     const browser=await chromium.launch({channel:'chrome'});
     t.after(()=>browser.close());
@@ -682,7 +695,7 @@ test('A one-time result belongs to the initiating session and computer, not a ca
         }
         const pending=page.waitForRequest(req=>req.url().includes(endpoint));
         await page.click(delivery?'#btn-delivery-lock:enabled':'#btn-enc-'+host+':enabled');
-        if(delivery)await page.locator('[data-lg-slide] .lg-slide-thumb').press('End');
+        if(delivery)await page.locator('[data-lg-slide] input[type=range]').press('End');
         if(scenario==='snapshot')await page.evaluate(()=>{
             deviceLicense.identity.sn='UPDATED';
             securityView.probing=false;
@@ -756,7 +769,7 @@ test('A one-time result belongs to the initiating session and computer, not a ca
                         };
                     });
                     assert(layout.themed,JSON.stringify({width,theme,layout}));
-                    if(process.env.SECURITY_PREVIEW)await page.locator('#recovery-dialog .sheet').screenshot({
+                    if(process.env.SECURITY_PREVIEW)await page.locator('#recovery-dialog').screenshot({
                         animations:'disabled',path:process.env.SECURITY_PREVIEW+'/masked-'+width+'-'+theme+'.png'});
                     assert(layout.aligned&&layout.fits,JSON.stringify({width,theme,layout}));
                 }
@@ -770,7 +783,7 @@ test('A one-time result belongs to the initiating session and computer, not a ca
                     return [css.color===sample.color,css.fontFamily===sample.fontFamily,css.fontWeight,
                         Math.round(100*parseFloat(css.letterSpacing)/parseFloat(css.fontSize))];
                 }),[true,true,'600',4]);
-                if(process.env.SECURITY_PREVIEW)await page.locator('#recovery-dialog .sheet').screenshot({
+                if(process.env.SECURITY_PREVIEW)await page.locator('#recovery-dialog').screenshot({
                     animations:'disabled',path:process.env.SECURITY_PREVIEW+'/visible-390-light.png'});
                 assert.equal(await key.innerText(),'TEST-ONLY-'+host);
                 await page.evaluate(()=>window.expireKey());
@@ -778,8 +791,8 @@ test('A one-time result belongs to the initiating session and computer, not a ca
             }
             if(scenario==='waiting')await page.evaluate(()=>api.clearAuth());
             else {
-                await page.check('#rk-ack');
-                await page.locator('#rk-slide .lg-slide-thumb').press('End');
+                await page.locator('#rk-ack').getByRole('checkbox').check();
+                await page.locator('#rk-slide input[type=range]').press('End');
             }
             await key.waitFor({state:'detached'});
         }
@@ -791,7 +804,7 @@ test('A one-time result belongs to the initiating session and computer, not a ca
 
 for (const [source, suffix] of [['renew',''],['custom','?reauth=1&resume=custom']]) {
     test('Same-origin HTTPS '+source+' reloads the document once without replaying login or upload',async t=>{
-        const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+        const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
         t.after(()=>fx.stop());
         const browser=await chromium.launch({channel:'chrome'});
         t.after(()=>browser.close());
@@ -813,12 +826,12 @@ for (const [source, suffix] of [['renew',''],['custom','?reauth=1&resume=custom'
         await page.goto(pageUrl('https://controller.invalid','/security'));
         await page.locator('#sec-https summary').click();
         if(source==='custom'){
-            await page.click('[data-src="custom"]');
+            await page.click('#cert-source [role=radio]:last-of-type');
             for(const id of ['crt','key'])await page.setInputFiles('#file-'+id,{name:'sample.'+id,mimeType:'text/plain',buffer:Buffer.from('fixture')});
         }
         await page.evaluate(s=>history.replaceState(null,'','#/security'+s),suffix);
         await Promise.all([page.waitForEvent('domcontentloaded'),page.click(source==='renew'?'#btn-regen-https':'#apply-cert')]);
-        await page.locator('#sw-https[aria-checked=true]').waitFor({state:'attached'});
+        await page.locator('#sw-https [role=switch][aria-checked=true]').waitFor({state:'attached'});
         assert.equal(new URL(page.url()).hash,'#/security');
         assert.equal(documents,2);
         assert.equal(writes,1);
@@ -828,7 +841,7 @@ for (const [source, suffix] of [['renew',''],['custom','?reauth=1&resume=custom'
 }
 
 test('HTTPS switch uses the device port, preserves the hostname and never guesses a legacy port',async t=>{
-    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
     const browser=await chromium.launch({channel:'chrome'});
     t.after(()=>browser.close());
@@ -848,7 +861,7 @@ test('HTTPS switch uses the device port, preserves the hostname and never guesse
         });
         await page.goto(pageUrl('https://'+host,'/security',{lang:port?'en-US':'zh-CN'}));
         await page.locator('#sec-https summary').click();
-        await page.click('#sw-https:enabled');
+        await page.click('#sw-https [role=switch]:enabled');
         if(port){
             const origin='http://'+host+(port===80?'':':'+port);
             await page.waitForURL(u=>u.origin===origin && u.hash.startsWith('#/security'));
@@ -868,7 +881,7 @@ test('HTTPS switch uses the device port, preserves the hostname and never guesse
 });
 
 test('Busy HTTPS recovers, a failed USB preference save reads the live route, and command buttons follow the lock',async t=>{
-    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
     const browser=await chromium.launch({channel:'chrome'});
     t.after(()=>browser.close());
@@ -878,8 +891,8 @@ test('Busy HTTPS recovers, a failed USB preference save reads the live route, an
     await page.route('**/api/v1/security/https',route=>route.fulfill({json:{code:0,data:{enabled:true,source:'custom',busy:++reads===1,expired:true}}}));
     await page.goto(pageUrl(fx.origin,'/security',{lang:'zh-CN'}));
     await page.locator('#sec-https summary').getByText('证书已过期').click();
-    await page.locator('#sw-https:disabled').waitFor();
-    await page.locator('#sw-https:enabled').waitFor({timeout:12500});
+    await page.locator('#sw-https [role=switch]:disabled').waitFor();
+    await page.locator('#sw-https [role=switch]:enabled').waitFor({timeout:12500});
     assert.equal(reads,2);
     const result=await page.evaluate(async()=>{
         const original=api.call;
@@ -893,11 +906,11 @@ test('Busy HTTPS recovers, a failed USB preference save reads the live route, an
     await page.route('**/api/v1/ssh/commands/list*',route=>route.fulfill({json:{code:0,data:{commands:[],maintenance_locked:true}}}));
     await page.goto(pageUrl(fx.origin,'/commands',{lang:'en-US'}));
     await page.locator('.command-empty-action:disabled').waitFor();
-    assert.equal(await page.locator('[onclick="showAddCommandModal()"]:disabled').count(),2);
+    assert.equal(await page.locator(':is(#command-create,.command-empty-action):disabled').count(),2);
 });
 
 test('Root confirms an existing backup after restart without re-encrypting or transmitting a key',async t=>{
-    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/web');
+    const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     const browser=await chromium.launch({channel:'chrome'});
     t.after(async()=>{await browser.close();await fx.stop();});
     for (const [role,lang,width] of [['admin','zh-CN',390],['root','zh-CN',390],['root','en-US',1280]]){
@@ -925,7 +938,7 @@ test('Root confirms an existing backup after restart without re-encrypting or tr
         await page.locator('#sec-vault .sec-vault-tile .state.ok, #sec-vault .sec-inline-note.warn').first().waitFor();
         const button=page.locator('#btn-ack-jetson');
         if(role==='root'){
-            const slide=page.locator('[data-lg-slide] .lg-slide-thumb');
+            const slide=page.locator('[data-lg-slide] input[type=range]');
             assert.equal(await button.innerText(),lang==='zh-CN'?'确认已保存恢复密钥':'Confirm recovery key backup');
             if(lang==='en-US')await page.evaluate(()=>document.documentElement.dataset.theme='dark');
             await button.click();

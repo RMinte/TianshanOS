@@ -1,13 +1,10 @@
 'use strict';
 const assert = require('node:assert/strict');
-const { harness } = require('../prompts/harness.cjs');
+const replay = require('../prompts/fan-replay.cjs');
 
 (async () => {
   for (const lang of ['zh-CN', 'en-US']) {
-    const h = harness(lang);
-    await h.ready();
-    h.load();
-    h.el('fans-grid');
+    const h=await replay(lang);
 
     const isZh = lang === 'zh-CN';
     assert.equal(h.run("t('fanPage.tempSourceLabel')"), isZh ? '温控源' : 'Temp Source');
@@ -40,8 +37,9 @@ const { harness } = require('../prompts/harness.cjs');
     assert(html.includes('fan-speed-num">30</span>'), 'A5: big numeral 30');
     assert(html.includes('→ 70%'), 'A5: TTI arrow uses tti_target_duty 70%');
     assert(!html.includes('→ 15%'), 'A5: TTI arrow never uses Smart target_duty');
+    assert(!html.includes('Tianshan Thermal Intelligence'), 'A5: full name belongs to mode details');
     assert(html.includes('tti-dot active'), 'A5: green dot active');
-    assert(html.includes(isZh ? 'TTI 协同中 · 已同步推理引擎数据' : 'TTI active · Synced with the inference engine'), 'A5: finalized green status copy');
+    assert(html.includes(isZh ? 'TTI 协同中，已同步推理引擎数据' : 'TTI active · Synced with the inference engine'), 'A5: finalized green status copy');
     assert(html.includes('data-chart-kind="tti"'), 'A5: fresh TTI dual-layer chart');
     assert(html.includes('fan-tti-step-area'), 'A5: TTI step layer present');
 
@@ -116,12 +114,22 @@ const { harness } = require('../prompts/harness.cjs');
     assert.equal(h.run('window.__sentModes.length'), 0, 'A5f: clicking manual in off does not rewrite to manual');
 
     // A5g: Unlicensed TTI selection goes to the existing license panel without changing modes.
-    let destination;
+    let destination,licenseReads=0,licensePrompts=0;
+    h.ctx.licenseRequest=async action=>{
+      assert.equal(action,'status');licenseReads++;
+      return {identity:{status:'registered'}};
+    };
+    h.ctx.Tianshan.confirm=async (_id,options)=>{
+      assert.equal(options.primary,h.ctx.t('fanPage.ttiUnlicensedGo'));
+      assert.equal(options.trapFocus,true);licensePrompts++;
+      return true;
+    };
     h.ctx.router = { navigate(path) { destination = path; } };
     h.ctx.fixture.fans[0].tti_licensed = false;
     h.run('updateFanInfo(fixture)');
     await h.run('setFanUiMode(0, "tti")');
     assert.equal(destination, '/security?focus=license');
+    assert.equal(licenseReads,1);assert.equal(licensePrompts,1);
     assert.equal(h.run('window.__sentModes.length'), 0);
 
     // ---- A6: Manual 0% + 95C guard, power_forced_off, write failure '--' ----
@@ -136,8 +144,8 @@ const { harness } = require('../prompts/harness.cjs');
     html = h.el('fans-grid').innerHTML;
     assert(html.includes('fan-speed-num">100</span>'), 'A6: big numeral shows 100% during 95C guard');
     assert(html.includes(isZh ? '保护介入' : 'Protection active'), 'A6: guard alert displayed');
-    assert(html.includes('id="fan-slider-0"') && html.includes('value="0"'), 'A6: slider keeps requested_duty 0%');
-    assert(html.includes('class="field sm fan-duty-num" min="0" max="100" step="1" value="0"'), 'A6: number input keeps requested_duty 0%');
+    assert(html.includes('id="fan-slider-0"') && /<input(?=[^>]*type="range")(?=[^>]*value="0")[^>]*>/.test(html), 'A6: slider keeps requested_duty 0%');
+    assert(/<input(?=[^>]*type="number")(?=[^>]*class="[^"]*\bfan-duty-num\b[^"]*")(?=[^>]*min="0")(?=[^>]*max="100")(?=[^>]*step="1")(?=[^>]*value="0")[^>]*>/.test(html), 'A6: number input keeps requested_duty 0%');
 
     // A6b: power_forced_off shows clear alert and NEVER claims Smart escort
     h.ctx.fixture = {

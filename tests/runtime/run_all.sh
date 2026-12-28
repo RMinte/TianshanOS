@@ -91,8 +91,8 @@ python3 tests/runtime/test_input_repair.py
 python3 tests/runtime/test_keystore.py
 python3 tests/runtime/test_probe.py
 node --test tests/prompts/regression.test.cjs
-for file in app api router terminal lang/en-US lang/zh-CN; do
-    node --check "components/ts_webui/web/js/$file.js"
+for file in workbench controllers api router terminal dragSort lang/en-US lang/zh-CN; do
+    node --check "components/ts_webui/frontend/dist/js/$file.js"
 done
 
 python3 tests/http_admission/run_host.py

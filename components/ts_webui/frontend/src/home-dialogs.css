@@ -1,0 +1,249 @@
+/* The whole pane, including its rim, dim and spring, belongs to GlassDialog.
+   The inner sheet keeps the editor's existing form and scroll boundaries. */
+/* Only the active pane dims the page. Match from its inert sibling rather
+   than body, so canvas updates cannot invalidate the entire dashboard. */
+body > [data-slot=dialog-backdrop][inert]:has(+ .home-dialog[data-open] ~ .home-dialog[data-open]) {
+ background:transparent
+}
+.home-dialog {
+ --sheet-panel-bg:color-mix(in srgb,var(--panel) 42%,transparent);
+ --form-control-width:264px;
+}
+.home-dialog > .sheet {
+ display:flex;flex-direction:column;gap:16px;min-height:0;
+ margin-inline:-20px;padding:0 20px;border-radius:0;animation:none;
+}
+.home-dialog .sheet > .sh {margin:0;min-width:0}
+.home-dialog .sh h2 {min-width:0;overflow-wrap:anywhere}
+.home-dialog .sheet > .sb {
+ margin:0 -12px;padding:0 12px;min-width:0;overflow-y:auto;overflow-x:hidden;
+ overscroll-behavior:contain;
+}
+/* Glass reads the nearest painted ancestor to determine the surface tone.
+   Match the pane, including before its first WebGL frame. */
+.home-dialog {--control-plane:rgb(244 247 249 / .02)}
+html[data-theme=dark] .home-dialog {--control-plane:rgb(51 51 51 / .02)}
+.home-dialog .sheet > .sb,.home-dialog .fan-config-actions,.home-dialog > .min-h-0 {
+ background-color:var(--control-plane)
+}
+.home-dialog .sheet > .sf {
+ display:flex;align-items:stretch;flex-flow:row wrap-reverse;gap:10px;
+ margin:10px -8px 0;padding:0;flex:none;background:transparent;
+}
+.home-dialog .sheet > .sf > button {
+ flex:1 1 calc(50% - 5px);height:48px;font-size:15px;font-weight:600;
+ min-width:min-content;max-width:100%;
+}
+.home-dialog :is(.sheet,.sb) :is(.grp,.card,.cvbox) {
+ border-color:var(--hair);box-shadow:none;background:var(--sheet-panel-bg);
+}
+.home-dialog .sheet input[type=number] {appearance:textfield;font-variant-numeric:tabular-nums}
+.home-dialog input::-webkit-outer-spin-button,.home-dialog input::-webkit-inner-spin-button {appearance:none;margin:0}
+/* The pane is the only background for form rows. Keep the separators. */
+.home-dialog :is(.sheet,.sb) .grp:has(> :is(.row,.rows)),.home-dialog #services-body {
+ background:transparent;border:none;box-shadow:none;padding-inline:0
+}
+.home-dialog :is(.grp,.rows) > .row, .home-dialog .fan-limit-cell {
+ min-height:var(--control-regular);padding-block:12px;gap:12px
+}
+.home-dialog :is(.grp,.rows) > .row:first-child {padding-top:4px}
+.home-dialog :is(.grp,.rows) > .row:last-child {padding-bottom:4px}
+.home-dialog .sb .gt {margin:16px 0 10px;color:var(--ink)}
+.home-dialog :is(.sb,#led-modal-pane) > .gt:first-child {margin-top:0}
+.home-dialog .row .rl {min-width:0;overflow-wrap:anywhere;color:var(--ink-2)}
+.home-dialog .row .t-value {color:var(--ink)}
+.home-dialog .text-field input::placeholder {color:var(--ink-3)}
+/* The disabled number field already has a muted state. Do not dim the
+   entire row a second time, including the note explaining why. */
+.home-dialog .grp > .row.off {opacity:1}
+.home-dialog .row.off .rl {color:var(--ink-3)}
+.home-dialog .row.off .home-number [data-glass-host] {opacity:1;color:var(--ink-3)}
+.home-dialog [role=radiogroup] > [role=radio] {color:var(--ink-2)}
+.home-dialog [role=radiogroup]:not([data-glass-traveling]) > [role=radio][aria-checked=true] {color:var(--accent-text)}
+html[data-theme=dark] .home-dialog .selected-surface {background-color:#394048}
+.home-dialog .row .rc {gap:10px}
+.home-dialog .row .rl small {margin-top:2px}
+.home-dialog .row .t-unit {min-width:1.5em}
+.home-dialog .home-tools {display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.home-dialog .home-number {display:inline-flex;min-width:0;max-width:100%}
+.home-dialog .home-number > [data-glass-host] {padding-inline:10px!important}
+.home-dialog .home-number input {text-align:right;font-variant-numeric:tabular-nums}
+.home-dialog .home-number:has([aria-invalid=true]) > [data-glass-host] {outline:2px solid var(--bad)}
+.home-dialog .sb button[data-glass-host]:has(> svg:only-of-type):is([aria-label]):not([role=combobox]) {
+ min-width:var(--control-regular);padding-inline:10px
+}
+.home-dialog [data-glass-host].dg {color:var(--bad)}
+.home-dialog input.swi[type=color] {width:var(--control-regular);height:var(--control-regular);border:1px solid var(--hair-strong)}
+.home-dialog [data-slot=select-trigger][role=combobox] {min-width:0;gap:4px;text-align:start}
+.home-dialog .choice-field [role=combobox] > span {white-space:normal;overflow-wrap:anywhere;line-height:19px}
+.home-dialog .sb .row:has(.choice-field) button[data-glass-host][aria-label]:not([role=combobox]) {min-width:48px}
+.home-dialog [data-slot=select-content] {font-size:14px;--list-room:calc(var(--available-height,50dvh) - 12px)}
+.home-dialog [data-slot=select-content] [role=listbox] {max-height:min(320px,var(--list-room))}
+.home-dialog .run-acts {gap:10px}
+.home-dialog .run-acts button {padding-inline:14px}
+.home-dialog .run-card {background:var(--sheet-panel-bg)}
+.home-dialog [data-widget-type] {border-radius:6px}
+.home-dialog [data-widget-type]:hover {background:var(--fill)}
+.home-dialog [data-widget-type]:active {background:var(--hair)}
+.home-dialog .widget-preset {min-width:0;padding-inline:8px;white-space:normal;line-height:17px}
+#dw-manager-list .row {flex-wrap:wrap}
+#dw-manager-list .rl {flex:1 1 auto}
+#dw-manager-list .rc {margin-inline-start:auto}
+#widget-edit-modal .row:has(.home-number + .home-number) {flex-wrap:wrap}
+#widget-edit-modal .rc:has(.home-number + .home-number) {flex-wrap:nowrap;max-width:100%}
+#led-modal .grp > .row + .rows > .row:first-child {border-top:1px solid var(--hair);padding-top:12px}
+#led-modal .rc:has(.choice-field,.text-field) {width:min(100%,var(--form-control-width));flex-wrap:nowrap}
+#led-modal .rc:has(.text-field + button) {width:min(100%,400px)}
+#led-modal .rc>:is(.choice-field,.text-field) {min-width:0;flex:1}
+#led-modal .rc:has(.text-field) button {padding-inline:12px}
+#led-modal .rc:has(.light-range) {width:min(56%,var(--form-control-width))}
+#led-modal .led-tools {margin-bottom:4px}
+#led-modal .led-tools button {max-width:100%;padding-inline:14px}
+#led-modal :is(.effect-btn,.filter-btn) {padding-inline:8px;line-height:17px}
+#led-modal.home-dialog:focus {outline:none;box-shadow:none}
+#led-modal button:is(.effect-btn,.filter-btn)[aria-pressed=true] {color:var(--accent-text)}
+#led-modal .rc [role=radiogroup] {max-width:100%}
+#fan-settings-modal .fan-limits-grp {background:transparent;border:none;box-shadow:none}
+#fan-settings-modal .fan-limit-cell:nth-child(odd) {padding-left:0}
+#fan-settings-modal .fan-limit-cell:nth-child(even) {padding-right:0}
+#fan-settings-modal .fan-debug-body .rc {flex-wrap:wrap}
+#fan-settings-modal .fan-config-actions {grid-column:1/-1;max-width:100%;justify-self:start;height:auto;flex-wrap:nowrap}
+#fan-settings-modal .fan-config-actions button {padding-inline:14px}
+#fan-settings-modal .fan-bind-row {gap:10px}
+#fan-curve-modal .rc {flex-wrap:nowrap}
+#fan-curve-modal .rc .home-number {flex-shrink:1}
+#fan-curve-modal .rc .t-note {white-space:nowrap}
+@media(max-width:600px) {
+ #fan-settings-modal .fan-limit-cell {padding-inline:0}
+ #fan-settings-modal .fan-config-actions button {flex:1 1 0;min-width:0;gap:6px;font-size:13px;padding-inline:5px}
+ #led-modal .rc:has(.text-field,.choice-field,.light-range) {width:100%}
+ #led-modal .row:has(.text-field,.choice-field,.light-range) {flex-wrap:wrap;row-gap:6px}
+ #led-modal .led-tools button {flex:auto}
+ #fan-curve-modal .grp > .row {flex-wrap:wrap;gap:6px}
+ #fan-curve-modal .rc {width:100%}
+ .home-dialog .run-acts button {flex:1 0 auto;font-size:13px;gap:6px;padding-inline:10px}
+}
+@media(max-width:360px) {
+ #fan-settings-modal .fan-config-actions button {font-size:12px;gap:4px}
+ #fan-curve-modal .rc {gap:5px}
+ #fan-curve-modal .rc .home-number > [data-glass-host] {padding-inline:6px!important}
+ .home-dialog .run-acts button {flex-basis:100%}
+}
+.home-dialog [data-lg-slide] {flex:none;margin-inline:-8px}
+@media(max-width:356px){
+ .power-confirm:lang(en) [data-lg-slide]>[data-glass-host] {font-size:13px}
+}
+.home-dialog.power-confirm {height:312px}
+.home-dialog.power-confirm > .t-body {flex:1;align-content:center}
+.home-dialog #var-search > * {width:100%;max-width:100%}
+.home-dialog .led-tools {display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.home-dialog .sb .gt.between {display:flex;align-items:center;justify-content:space-between}
+.home-dialog .sb .term {min-height:6lh}
+.home-dialog .sb :is(.grp,.gt,.led-tools), .home-dialog .sb > button, #services-body {
+ overflow:clip;overflow-clip-margin:12px
+}
+.home-dialog .sheet > .sb > :last-child {margin-bottom:2px}
+.home-dialog .sheet > .sb > .grp:last-child {overflow-clip-margin:4px}
+.home-dialog .sb .run-title {overflow-wrap:anywhere}
+.home-dialog .sheet > .sb:has(.grp) {padding-block:6px;margin-block:-6px}
+.home-dialog #services-body {margin:6px 4px}
+.home-dialog #services-body .row {flex-wrap:nowrap}
+.home-dialog #services-body .rc {flex:none}
+.home-dialog #services-body .rc button {padding-inline:14px}
+#shutdown-settings-modal .row:has(.home-number), #widget-edit-modal .row:has(input[type=radio]) {flex-wrap:nowrap}
+#shutdown-settings-modal .row:has(.home-number) .rc {flex:none;flex-wrap:nowrap}
+#widget-edit-modal .row:has(input[type=radio]) .rl {flex:1}
+#widget-edit-modal .row:has(input[type=radio]) .rc {flex:none}
+#widget-add-modal [data-widget-type] .rl {flex:none}
+#widget-add-modal [data-widget-type] .rc {max-width:100%;text-align:right}
+#widget-add-modal .widget-preset {gap:6px}
+@media(max-width:520px) {
+ #led-modal .row .rc:has(.text-field + button) {display:grid;grid-template-columns:1fr auto}
+ #led-modal .row .rc:has(.text-field + button) .text-field {grid-column:1/-1;width:100%}
+ #led-modal .row .rc:has(.text-field + button) button {justify-self:end}
+ #widget-add-modal [data-widget-type] {display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
+ #widget-add-modal [data-widget-type] .rc {margin:0;text-align:left;justify-content:start}
+ .home-dialog .fan-import-preview .grp {padding-inline:4px}
+ .home-dialog .fan-import-table th:first-child {width:38%}
+ .home-dialog #services-body .row {flex-wrap:wrap;gap:6px}
+}
+@media(max-width:360px) {
+ #widget-add-modal .widget-preset {padding-inline:4px;gap:4px;font-size:13px}
+ #shutdown-settings-modal .row:has(.home-number) .rc {gap:4px}
+ #shutdown-settings-modal .home-number {max-width:72px}
+ #shutdown-settings-modal .row .t-unit {min-width:1em}
+}
+#led-modal-tabs {container:matrix / inline-size;margin:1px 0 16px}
+#led-modal-tabs [role=radiogroup] {display:flex;width:100%}
+#led-modal-tabs [role=radio] {flex:1 0 auto;padding-inline:6px}
+#led-modal-tabs:lang(en) [role=radio] {font-size:12px;padding-inline:5px}
+#led-modal-tabs svg.i,#led-modal-tabs .matrix-selection {display:none}
+#led-modal-tabs .matrix-selection {margin-top:6px;text-align:center}
+@container matrix (width < 400px) {
+ #led-modal-tabs [role=radio] {flex:1 1 0}
+ #led-modal-tabs [role=radio] svg.i,#led-modal-tabs .matrix-selection {display:block}
+ #led-modal-tabs [role=radio] svg.i + span {display:none}
+}
+@container matrix (width < 550px) {
+ #led-modal-tabs:lang(en) [role=radio] {flex:1 1 0}
+ #led-modal-tabs:lang(en) [role=radio] svg.i,#led-modal-tabs:lang(en) .matrix-selection {display:block}
+ #led-modal-tabs:lang(en) [role=radio] svg.i + span {display:none}
+}
+#led-modal .sb {min-height:0}
+#led-modal .sheet > .sf {padding-inline:0}
+#fan-settings-modal .fan-settings-sheet > .sf {
+ display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:10px
+}
+#fan-settings-modal .fan-settings-sheet > .sf > button {min-width:0;width:100%;padding-inline:8px}
+@media(max-width:360px) {
+ #fan-settings-modal .fan-settings-sheet > .sf > button {font-size:14px}
+ #service-runs-modal .run-card {padding-inline:8px}
+}
+@media(min-width:550px) and (max-height:460px) {
+ #fan-settings-modal .fan-settings-sheet > .sf {grid-template-columns:auto 1fr 1fr}
+ #fan-settings-modal .fan-config-actions {grid-column:auto;width:auto}
+ #fan-settings-modal .fan-settings-sheet > .sf > button {font-size:14px}
+}
+#widget-edit-modal .sb .row:has(input[name=edit-layout]) {align-items:center}
+#timezone-modal .grp > .row {
+ display:grid;grid-template-columns:minmax(0,1fr) var(--form-control-width);
+}
+#timezone-modal .grp > .row:first-child {grid-template-columns:minmax(0,1fr) auto}
+#timezone-modal .rc {width:100%;min-width:0}
+/* Leave space above the centered form for the trigger, gap and popup rim.
+   Once positioned, use the SDK's available height and scroll by whole rows. */
+.home-dialog .timezone-options {--list-room:calc(var(--available-height,calc(50dvh - 52px)) - 12px)}
+.home-dialog .timezone-options [role=listbox] {
+ max-height:var(--list-room);
+ max-height:max(var(--control-regular),round(down,var(--list-room),var(--control-regular)));
+}
+#services-modal .overflow-auto {overflow-x:hidden}
+#variable-select-modal.home-dialog .overflow-y-auto {overflow-x:hidden}
+@media(max-width:480px) {
+ .home-dialog.power-confirm:lang(en) {height:356px}
+ .home-dialog .sheet > .sf > button {padding-inline:14px}
+ #widget-edit-modal .row:has(.text-field),#password-change-modal .row {flex-wrap:wrap;gap:6px;padding-block:10px}
+ #widget-edit-modal .row:has(.text-field) .rc,#password-change-modal .rc {width:100%;max-width:100%;min-width:0}
+ #widget-edit-modal .rc .text-field,#password-change-modal .rc > div {width:100%!important}
+ #fan-settings-modal .fan-import-preview .sf>button {flex-basis:100%;white-space:normal;line-height:1.2;height:auto;min-height:48px;padding-block:8px}
+ #fan-settings-modal .fan-config-actions {display:flex;width:100%}
+ #fan-settings-modal [data-fan-binding-controls] > .grp {padding-inline:0;border:none;background:none}
+ #fan-settings-modal .fan-bind-row {padding-inline:0}
+ #fan-settings-modal .fan-bind-row .choice-field {margin-inline:-1px;width:calc(100% + 2px);max-width:none}
+ #fan-settings-modal .fan-bind-row .choice-field button {width:100%}
+ #fan-settings-modal .fan-add-var-btn {max-width:100%}
+ #fan-settings-modal .fan-import-table :is(th,td) {padding-inline:4px;hyphens:auto}
+}
+@media(max-width:479px) {
+ #timezone-modal .grp > .row {grid-template-columns:minmax(0,1fr);gap:6px}
+}
+@media(max-width:360px) {
+ #timezone-select [role=combobox] {padding-inline:12px;font-size:13px}
+ .home-dialog [data-slot=select-content] [role=option] {padding-inline:12px;font-size:13px}
+ #timezone-modal .grp > .row:first-child {grid-template-columns:minmax(0,1fr)}
+ #timezone-modal .time-sync-btn {width:100%}
+}
+@media(max-height:460px) {
+ .home-dialog > .sheet {gap:8px}
+ .home-dialog .sheet > .sf {margin-top:0}
+}

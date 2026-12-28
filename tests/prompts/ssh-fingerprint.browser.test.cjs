@@ -15,7 +15,7 @@ const device = name => fs.readFileSync(path.join(fixtureDir, name), 'utf8');
 const NEW_HOST = JSON.parse(device('wire-new-host.json'));
 const CHANGED_HOST = JSON.parse(device('wire-changed-host.json'));
 const host = {id: 'test@192.0.2.8', host: '192.0.2.8', port: 22, username: 'test', keyid: 'synthetic-key'};
-const TEST_BUTTON = '#ssh-hosts-table-body button[onclick="testSshHostByIndex(0)"]';
+const TEST_BUTTON = '#ssh-hosts-table-body button[data-test-host="0"]';
 
 let browser;
 before(async () => { browser = await chromium.launch({channel: 'chrome', headless: true}); });
