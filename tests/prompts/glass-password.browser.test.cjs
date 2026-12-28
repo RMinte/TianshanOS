@@ -113,8 +113,15 @@ for(const [width,height,colorScheme,lang] of [[320,568,'light','en-US'],[390,844
    await page.waitForTimeout(550)
   }
   async function inspect(id,size,shared=false){
-   await page.locator('#'+id).waitFor()
-   await page.waitForTimeout(480)
+   const field=page.locator('#'+id)
+   await field.waitFor()
+   // Capture the ring at rest, after the dialog's scale transition.
+   await field.evaluate(async el=>{
+    const pane=el.closest('[role=dialog]')
+    if(!pane)return
+    await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)))
+    await Promise.allSettled(pane.getAnimations().map(a=>a.finished))
+   })
    await t.test(id,()=>checkPassword(page,id,size,shared))
   }
   async function dismiss(id){

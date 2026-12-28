@@ -536,18 +536,22 @@ function checkCompleteFade(call){
 test('Theme capture starts once at the painted size through a continuous mobile resize',async()=>{
  const {page,errors,requests}=await fileThemePage()
  try{
-  await page.exposeFunction('resizeNext',width=>page.setViewportSize({width,height:844}))
+  // Deliver one real viewport resize per frame. The Playwright round-trip
+  // can otherwise leave two idle frames between steps on a busy machine.
+  await page.clock.install({time:0})
   for(const [widths,pack]of [[[330,350,370,390],'timberline'],[[380,360,340,320],'basalt']]){
-   await page.evaluate(([remaining,id])=>{
+   await page.clock.pauseAt(await page.evaluate(()=>Date.now()+250))
+   await page.evaluate(id=>{
     sizes.length=transitions.length=applied.length=0
-    const step=()=>{
-     if(sizes.length===1)tsTheme.selectPack(id)
-     if(remaining.length)resizeNext(remaining.shift())
-     else removeEventListener('resize',step)
-    }
-    addEventListener('resize',step)
-   },[widths.slice(1),pack])
-   await page.setViewportSize({width:widths[0],height:844})
+    addEventListener('resize',()=>tsTheme.selectPack(id),{once:true})
+   },pack)
+   for(const width of widths){
+    await page.evaluate(()=>{window.resized=new Promise(done=>addEventListener('resize',()=>done(),{once:true}))})
+    await page.setViewportSize({width,height:844})
+    await page.evaluate(()=>resized)
+    await page.clock.runFor(16)
+   }
+   await page.clock.resume()
    await page.waitForFunction(()=>sizes.length>=4&&transitions[0]?.complete)
    const result=await page.evaluate(()=>({sizes,transitions,applied,id:tsTheme.getPackId(),overflow:document.documentElement.scrollWidth-innerWidth}))
    assert.deepEqual(result.sizes,widths)
