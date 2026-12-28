@@ -1,3 +1,4 @@
+import { visibleInterval } from "../shared/visibleInterval.js"
 import { capturePageValidity } from "../config/store.js"
 import { reportFailure, showToast } from "../shared/feedback.js"
 
@@ -98,7 +99,7 @@ let dataWidgets = [];
 
 // 数据刷新间隔配置（毫秒）
 let dataWidgetsRefreshInterval = 5000;
-let dataWidgetsIntervalId = null;
+let stopWidgetRefresh = null;
 
 // Serialize actual saves so a later edit is never dropped while one is pending.
 let dataWidgetsSaveTail = Promise.resolve();
@@ -133,6 +134,7 @@ async function loadDataWidgets() {
         // API 响应格式: {code: 0, data: {widgets: [...], refresh_interval: 5000, source: "sdcard"}}
         if (response.data && Array.isArray(response.data.widgets)) {
             const result = response.data;
+            for (const id of Object.keys(logWidgetTimers)) stopLogReading(id);
             dataWidgets = result.widgets;
             dataWidgetsRefreshInterval = result.refresh_interval ?? 5000;
             dataWidgetsLoaded = true;
@@ -151,6 +153,8 @@ async function loadDataWidgets() {
                     if (!pageCurrent()) return;
                 }
             }
+            // Reading is a live page action, never a persisted preference.
+            for (const widget of dataWidgets) if (widget.type === 'log') widget._isReading = false;
             // 修复已损坏的图标数据
             _repairCorruptedWidgetIcons();
             return true;
@@ -286,25 +290,18 @@ function saveDataWidgetsRefreshInterval() {
  * 启动自动刷新
  */
 function startDataWidgetsAutoRefresh() {
-    stopDataWidgetsAutoRefresh();
-    if (dataWidgetsRefreshInterval > 0) {
-        dataWidgetsIntervalId = setInterval(() => {
-            if (document.hidden) document.addEventListener('visibilitychange', refreshDataWidgets, {once:true});
-            else refreshDataWidgets();
-        }, dataWidgetsRefreshInterval);
-    }
+    stopWidgetRefresh?.();
+    stopWidgetRefresh = dataWidgetsRefreshInterval > 0
+        ? visibleInterval(refreshDataWidgets, dataWidgetsRefreshInterval) : null;
 }
 
 /**
  * 停止自动刷新
  */
 function stopDataWidgetsAutoRefresh() {
-    document.removeEventListener('visibilitychange', refreshDataWidgets);
+    stopWidgetRefresh?.();
+    stopWidgetRefresh = null;
     dataWidgetsRefreshing = false;
-    if (dataWidgetsIntervalId) {
-        clearInterval(dataWidgetsIntervalId);
-        dataWidgetsIntervalId = null;
-    }
 }
 
 /**
@@ -659,7 +656,7 @@ async function refreshDataWidgets() {
 /**
  * 日志组件读取状态和定时器
  */
-const logWidgetTimers = {};
+const logWidgetTimers = Object.create(null);
 
 /**
  * 切换日志组件折叠状态
@@ -701,6 +698,7 @@ function startLogReading(widgetId) {
         return;
     }
 
+    logWidgetTimers[widgetId]?.();
     widget._isReading = true;
 
     // 开始读取时自动展开
@@ -710,9 +708,7 @@ function startLogReading(widgetId) {
 
     // 设置定时器
     const interval = widget.refreshInterval || 2000;
-    logWidgetTimers[widgetId] = setInterval(() => {
-        if (!document.hidden) refreshLogOnce(widgetId);
-    }, interval);
+    logWidgetTimers[widgetId] = visibleInterval(() => refreshLogOnce(widgetId), interval);
 }
 
 /**
@@ -724,10 +720,8 @@ function stopLogReading(widgetId) {
         widget._isReading = false;
     }
 
-    if (logWidgetTimers[widgetId]) {
-        clearInterval(logWidgetTimers[widgetId]);
-        delete logWidgetTimers[widgetId];
-    }
+    logWidgetTimers[widgetId]?.();
+    delete logWidgetTimers[widgetId];
 
     Tianshan.readings([{id:widgetId,_isReading:false}]);
 }
@@ -785,7 +779,7 @@ function setDataWidgetsRefreshIntervalState(next){ dataWidgetsRefreshInterval=ne
 
 export {
     WIDGET_PRESETS, WIDGET_TYPES, _repairCorruptedWidgetIcons, clearLogWidget, dataWidgets,
-    dataWidgetsIntervalId, dataWidgetsLoadError, dataWidgetsLoaded, dataWidgetsRefreshInterval,
+    dataWidgetsLoadError, dataWidgetsLoaded, dataWidgetsRefreshInterval,
     dataWidgetsRefreshing, dataWidgetsRevision, dataWidgetsSaveTail, dataWidgetsSavedRevision,
     evaluateExpression, generateWidgetId, initDataWidgets, loadDataWidgets,
     loadDataWidgetsFromLocalStorage, loadDataWidgetsRefreshInterval, logWidgetTimers,

@@ -278,7 +278,7 @@ function failureNote(spec) {
 }
 
 export {
-    TOAST_MAX_VISIBLE, armToastItem, clearAllToasts, confirmAction, confirmSheet, confirmSheetSeq,
+    TOAST_MAX_VISIBLE, armToastItem, clearAllToasts, confirmAction, confirmSheet,
     copyTextToClipboard, dismissToastItem, editorReadFailure, failureNote, failureText, formatBytes, formatUptime,
     isToastPaused, languageToast, noticeSequence, publishNotice, reportCopyFailure, reportFailure,
     setElVar, setToastInside, shortUrl, showFailureToast, showKeyFailure, showToast, syncToastFrontMeta,

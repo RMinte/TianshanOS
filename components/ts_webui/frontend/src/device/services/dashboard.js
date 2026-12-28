@@ -1,3 +1,4 @@
+import { visibleInterval } from "../shared/visibleInterval.js"
 import { orderedQuickRules } from './quickOrder.js'
 import {
     capturePageValidity, configurationRead, configurationVersion, recordConfigurationList, runtimeText
@@ -6,7 +7,7 @@ import {
     SERVICE_CHANGE_TOPIC, refreshInterval, setRefreshIntervalState, subscriptionManager, ws
 } from "../session/connection.js"
 import {
-    localTimeInterval, setLocalTimeIntervalState, stopLpmuStatePolling, updateTimeInfo
+    stopClock, stopLpmuStatePolling, updateTimeInfo
 } from "../system/dashboard.js"
 import { logWidgetTimers, stopLogReading } from "../widgets/dashboard.js"
 import { renderQuickActionNotice } from "../commands/catalog.js"
@@ -46,8 +47,7 @@ function startAutomaticStartRefresh() {
     if(automaticStartPoll)return;
     const current=capturePageValidity();let reading=false;
     const refresh=async()=>{
-        if(!current()){clearInterval(automaticStartPoll);automaticStartPoll=null;return;}
-        if(document.hidden||reading)return;
+        if(!current()||document.hidden||reading)return;
         reading=true;
         try {
             const response=await api.call('automation.status', null, 'GET');
@@ -55,8 +55,8 @@ function startAutomaticStartRefresh() {
         } catch (_) { /* Existing page connection state reports transport failures. */ }
         finally {reading=false;}
     };
-    automaticStartPoll=setInterval(refresh,10000);
-    router.navigation?.onDispose(()=>{clearInterval(automaticStartPoll);automaticStartPoll=null;});
+    automaticStartPoll=visibleInterval(refresh,10000);
+    router.navigation?.onDispose(()=>{automaticStartPoll();automaticStartPoll=null;});
     return refresh();
 }
 
@@ -256,7 +256,7 @@ function watchDashboardServices(manager, navigation) {
 
 function startServiceStatusRefresh() {
     if (serviceStatusRefreshInterval) return;
-    serviceStatusRefreshInterval = setInterval(() => {
+    serviceStatusRefreshInterval = visibleInterval(() => {
         const details = document.querySelector('#service-runs-modal, #service-run-log-modal, #exec-result[data-service-run]');
         if (!details && !document.querySelector('[data-service-commands]')) return stopServiceStatusRefresh();
         // Only an acknowledged, stable dashboard can skip the 3 s check.
@@ -267,7 +267,10 @@ function startServiceStatusRefresh() {
         refreshServiceStates();
     },3000);
 }
-function stopServiceStatusRefresh() {clearInterval(serviceStatusRefreshInterval);serviceStatusRefreshInterval = null;}
+function stopServiceStatusRefresh() {
+    serviceStatusRefreshInterval?.();
+    serviceStatusRefreshInterval = null;
+}
 function refreshServiceStates(followup = 0) {
     if (document.hidden) return Promise.resolve();
     if (serviceStatusRead?.current()) return serviceStatusRead.promise;
@@ -286,6 +289,14 @@ function refreshServiceStates(followup = 0) {
                 if (olderServiceRun(run) || versions.get(run.run_id) !== serviceStateVersions.get(run.run_id)) {
                     const existing = serviceRuns.get(run.run_id); if (existing) records.set(run.run_id,existing);
                 } else {records.set(run.run_id,run);renderServiceOperation(run.run_id,run);}
+            }
+            // Only a complete, current list can retire versions. Preserve any
+            // operation started after the request or still awaiting its result.
+            if (Array.isArray(result.data.items) && !read.dirty && read.socket === ws?.ws) {
+                for (const [id, version] of versions) {
+                    if (!records.has(id) && !serviceVerifyInFlight.has(id) && !serviceStopInFlight.has(id)
+                        && serviceStateVersions.get(id) === version) serviceStateVersions.delete(id);
+                }
             }
             serviceSnapshotSocket = read.socket;
             serviceSnapshotAt = read.dirty ? 0 : Date.now();
@@ -371,7 +382,7 @@ async function showServiceRunLog(runId, follow = false) {
     };
     const current = () => closeRunLog===close;
     const stop = () => {
-        pending?.abort();clearInterval(timer);timer=null;
+        pending?.abort();timer?.();timer=null;
         if(current())Tianshan.serviceLog({following:false});
     };
     const offline = () => {stop();Tianshan.serviceLog({failure:{message:serviceRunText('recordsUnavailable')}});};
@@ -411,7 +422,7 @@ async function showServiceRunLog(runId, follow = false) {
     };
     const toggle = () => {
         if(timer)return stop();
-        Tianshan.serviceLog({following:true});timer=setInterval(load,2000);load(true);
+        Tianshan.serviceLog({following:true});timer=visibleInterval(load,2000);load(true);
     };
     closeRunLog=close;
     Tianshan.serviceLog({title:run.name||run.command_id,target:`${run.username}@${run.host}:${run.port??''}`,
@@ -433,8 +444,7 @@ window.stopSystemPageTimers = function() {
     releaseExecDisplay();
     clearInterval(refreshInterval);
     setRefreshIntervalState(null);
-    clearInterval(localTimeInterval);
-    setLocalTimeIntervalState(null);
+    stopClock?.();
     stopLpmuStatePolling();
     for (const id of Object.keys(logWidgetTimers)) stopLogReading(id);
     stopServiceStatusRefresh();

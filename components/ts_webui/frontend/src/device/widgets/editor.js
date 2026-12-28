@@ -4,6 +4,7 @@ import {
     saveDataWidgets, saveDataWidgetsRefreshInterval, setDataWidgetsRefreshIntervalState,
     startDataWidgetsAutoRefresh, startLogReading, stopLogReading
 } from "./dashboard.js"
+import { capturePageValidity } from "../config/store.js"
 import { clearFieldErrors, fieldError, readNumericInput } from "../network/settings.js"
 import { confirmAction, reportFailure, showToast } from "../shared/feedback.js"
 import { showVariableSelectModal } from "../automation/templates.js"
@@ -236,19 +237,27 @@ async function deleteDataWidget(widgetId) {
     if (idx === -1) return;
 
     const widget = dataWidgets[idx];
+    const current = capturePageValidity();
 
     if (!await confirmAction(typeof t === 'function' ? t('ui.confirmDeleteWidget', { label: widget.label }) : `确定要删除"${widget.label}"组件吗？`, { home:'alert',primary: t('dataWidget.delete'), tone: 'danger' })) return;
     const modal = document.getElementById('widget-edit-modal');
+    if (!current() || dataWidgets[idx] !== widget) return;
+    const reading = widget._isReading;
+    if (reading) stopLogReading(widgetId);
     dataWidgets.splice(idx, 1);
     const saved = saveDataWidgets();
     renderDataWidgets();
     renderWidgetManagerList();
     if (!await saved) {
-        if (!dataWidgets.some(item => item.id === widget.id)) dataWidgets.splice(Math.min(idx, dataWidgets.length), 0, widget);
+        if (dataWidgets.some(item => item.id === widget.id)) return;
+        dataWidgets.splice(Math.min(idx, dataWidgets.length), 0, widget);
+        if (!current()) return;
         renderDataWidgets();
         renderWidgetManagerList();
+        if (reading) startLogReading(widgetId);
         return;
     }
+    if (!current()) return;
     if (modal && document.getElementById('widget-edit-modal') === modal) closeModal('widget-edit-modal');
 
     showToast(typeof t === 'function' ? t('toast.widgetDeleted', { name: widget.label }) : `已删除 ${widget.label}`, 'info');

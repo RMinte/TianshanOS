@@ -1,3 +1,4 @@
+import { visibleInterval } from "../shared/visibleInterval.js"
 import { bindQuickOrder } from '../services/quickOrder.js'
 import { capturePageValidity } from "../config/store.js"
 import { refreshInterval, subscriptionManager } from "../session/connection.js"
@@ -105,10 +106,7 @@ async function loadSystemPage() {
         const topic = 'system.dashboard';
         const visibility = () => {
             if (document.hidden) manager.unsubscribe(topic, dashboardCallback);
-            else {
-                manager.subscribe(topic, dashboardCallback, {interval: 1000});
-                updateLocalTime();
-            }
+            else manager.subscribe(topic, dashboardCallback, {interval: 1000});
         };
         visibility();
         document.addEventListener('visibilitychange', visibility);
@@ -640,22 +638,13 @@ function stopLpmuStatePolling() {
 }
 
 function startDeviceStateMonitor() {
-    if (deviceStateInterval) {
-        clearInterval(deviceStateInterval);
-    }
-
-    deviceStateInterval = setInterval(() => {
-        if (!document.hidden && !lpmuPollingInterval) {
-            refreshLpmuState();
-        }
-    }, 10000);
+    stopDeviceStateMonitor();
+    deviceStateInterval = visibleInterval(refreshLpmuState, 10000);
 }
 
 function stopDeviceStateMonitor() {
-    if (deviceStateInterval) {
-        clearInterval(deviceStateInterval);
-        deviceStateInterval = null;
-    }
+    deviceStateInterval?.();
+    deviceStateInterval = null;
 }
 
 async function refreshLpmuState() {
@@ -749,17 +738,11 @@ function updateSystemInfo(data) {
     }
 }
 
-// 更新时间信息
-// 启动本地时间更新定时器
-let localTimeInterval = null;
+let stopClock = null;
 function startLocalTimeUpdate() {
-    // 清除旧定时器（如果存在）
-    if (localTimeInterval) {
-        clearInterval(localTimeInterval);
-    }
-
-    // 每秒更新
-    localTimeInterval = setInterval(() => { if (!document.hidden) updateLocalTime(); }, 1000);
+    stopClock?.();
+    updateLocalTime();
+    stopClock = visibleInterval(updateLocalTime, 1000);
 }
 
 function updateLocalTime() {
@@ -1018,17 +1001,15 @@ function updatePowerInfo(data) {
     showReading('power-watts', typeof power === 'number' ? power.toFixed(1) + ' W' : '-', true);
 }
 
-function setLocalTimeIntervalState(next){ localTimeInterval=next; return next; }
-
 export {
     CPU_SMOOTH_ALPHA, CPU_SMOOTH_DEADBAND, CPU_SMOOTH_GAP_MS, CPU_SMOOTH_WINDOW_MS, USB_MUX_TARGETS,
     agxPowerState, applyProtectionWriteResult, autoSyncTriggered, computerDisplayName, cpuSmoothState,
-    deviceStateInterval, fetchProtectionStatus, formatBootTimestamp, loadSystemPage, localTimeInterval,
+    deviceStateInterval, fetchProtectionStatus, formatBootTimestamp, loadSystemPage, stopClock,
     lpmuPollGeneration, lpmuPollingInterval, lpmuPollingMode, lpmuPollingStartTime, lpmuState, memPair,
     parseCpuUsage, powerProtectionState, refreshAgxPowerState, refreshLpmuState, refreshPowerReadings,
     refreshServicesAndLeds, refreshSystemOverview, refreshSystemPage, refreshSystemPageOnce,
     refreshUsbMuxStatus, renderProtectionSwitchState, resetCpuSmoother, runPowerWriteGate, sendAgxPower,
-    sendLpmuPulse, setLocalTimeIntervalState, setNetLinkState, startDeviceStateMonitor,
+    sendLpmuPulse, setNetLinkState, startDeviceStateMonitor,
     startLocalTimeUpdate, startLpmuStatePolling, stepCpuChannel, stopDeviceStateMonitor,
     stopLpmuStatePolling, syncMarquee, toggleAgxPower, toggleLpmuPower, toggleProtection, toggleUsbMux,
     updateAgxPowerButton, updateCpuInfo, updateLocalTime, updateLpmuPowerButton, updateMemoryInfo,

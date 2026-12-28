@@ -49,6 +49,30 @@ async function createDual(page) {
  await page.waitForFunction(()=>document.getElementById('widget-edit-modal')?.dataset.configurationClosed==='true'&&!dataWidgetsRefreshing);
  return id;
 }
+test('A reading log pauses in the background and releases its timer on deletion',async()=>{
+ const f=await dualPage('en-US',{extra:[{id:'watch',type:'log',label:'events',expression:'${events}',refreshInterval:1379}]})
+ const {page}=f
+ try{
+  await page.evaluate(()=>{
+   const add=window.setInterval,clear=window.clearInterval
+   window.logTimers=new Set()
+   window.setInterval=(fn,ms,...args)=>{const id=add(fn,ms,...args);if(ms===1379)logTimers.add(id);return id}
+   window.clearInterval=id=>{logTimers.delete(id);clear(id)}
+  })
+  await page.locator('#dw-watch-toggle').click()
+  assert.deepEqual(await page.evaluate(()=>[false,true,false].map(hidden=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:hidden})
+   document.dispatchEvent(new Event('visibilitychange'))
+   return logTimers.size
+  })),[1,0,1])
+  await page.evaluate(()=>{window.removed=deleteDataWidget('watch')})
+  await kit.confirmSheet(page,true)
+  await page.evaluate(()=>removed)
+  assert.equal(await page.evaluate(()=>logTimers.size),0)
+  assert(!f.stored().some(w=>w.id==='watch'))
+ }finally{await f.close()}
+})
+
 test('dashboard variable list keeps a safe shared prefix and disables metadata',async()=>{
  const f=await dualPage('en-US');
  try{

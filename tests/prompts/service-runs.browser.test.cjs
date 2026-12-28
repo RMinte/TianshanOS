@@ -601,9 +601,11 @@ async function withDashboardStatus(check){
  });
 }
 test('dashboard coalesces overlapping notifications and recovers missed updates',()=>withDashboardStatus(async({run,page,lamp,hold})=>{
+ await page.evaluate(()=>advanceServiceState('retired'))
  await hold();run.state='ready';
  await page.evaluate(async()=>{notify();notify();releaseRead();await serviceStatusRead.promise;await serviceStatusRead?.promise;});
  assert.equal(await page.evaluate(()=>reads),2);
+ assert.equal(await page.evaluate(()=>serviceStateVersions.has('retired')),false);
  assert.equal(await lamp.getAttribute('data-state'),'ready');
  run.state='timeout';
  await page.evaluate(()=>{Object.defineProperty(document,'hidden',{value:true,configurable:true});notify();});

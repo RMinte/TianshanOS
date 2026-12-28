@@ -2,7 +2,7 @@ import { refreshQuickActions } from "../services/dashboard.js"
 import { escapeHtml } from "../network/settings.js"
 import { automationHostName, loadHostSelector, loadSshCommands } from "../commands/catalog.js"
 import { maintenanceLocked, refreshSshHostsList, setMaintenanceLockedState } from "../security/account.js"
-import { confirmSheet, confirmSheetSeq, editorReadFailure, reportFailure, showToast } from "../shared/feedback.js"
+import { confirmSheet, editorReadFailure, reportFailure, showToast } from "../shared/feedback.js"
 import {
     refreshAutomationStatus, refreshRules, refreshSources, renderAutomationStatus, shortcutText,
     updateAutomationLock
@@ -287,13 +287,10 @@ async function automationConfigOperation(operation, modal = document.getElementB
             const preview = requireApiSuccess(await api.call('automation.config.preview', {operation}, 'POST'), 'automation.config.preview').data;
             if (!current() || !modal.isConnected) return;
             modal.classList.add('hidden');
-            const confirmation = confirmSheet({title: configText(operation), primary: configText(operation),
+            const accepted = await confirmSheet({title: configText(operation), primary: configText(operation),
                 tone: operation === 'use_sd' ? 'neutral' : 'danger', width: 560,
                 content:{kind:'changes',intro:configText('confirm_'+operation),sections:configurationChanges(preview.diff),
                     outcome:configText(preview.will_remain_paused?'willStayPaused':'willRun')}});
-            let dialog = document.getElementById('confirm-sheet-' + confirmSheetSeq);
-            if (typeof router !== 'undefined') router.navigation?.onDispose(() => dialog?.querySelector('[data-r="0"]')?.click());
-            const accepted = await confirmation; dialog = null;
             modal.classList.remove('hidden');
             if (!accepted || !current() || !modal.isConnected || maintenanceLocked) return;
             result = await api.call('automation.config.apply', {operation, active_version: preview.active_version, target_version: preview.target_version}, 'POST');

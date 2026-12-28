@@ -11,7 +11,15 @@ document.addEventListener('toggle',event=>{
  const shadow=popup.querySelector<HTMLElement>(':scope > [data-glass-card-shadow]')
  const list=popup.querySelector<HTMLElement>(':scope > [role=listbox]')
  if(!shadow||!list)return
+ const release=()=>{
+  popup.removeEventListener('beforetoggle',release)
+  bounds.disconnect()
+  list.style.transform=''
+  list.style.removeProperty('--glass-clip')
+ }
  const bounds=new ResizeObserver(()=>{
+  // Unmounting an open popup removes its box without a beforetoggle.
+  if(!shadow.isConnected)return release()
   const {top,right,bottom,left,borderRadius}=shadow.style
   if(!top)return
   // Keep the first row whole as the top edge rises. The list sits 6px
@@ -21,11 +29,7 @@ document.addEventListener('toggle',event=>{
   list.style.setProperty('--glass-clip',`inset(0 ${right} calc(${bottom} + ${y}px) ${left} round calc(${borderRadius} - 6px))`)
  })
  bounds.observe(shadow)
- popup.addEventListener('beforetoggle',()=>{
-  bounds.disconnect()
-  list.style.transform=''
-  list.style.removeProperty('--glass-clip')
- },{once:true})
+ popup.addEventListener('beforetoggle',release)
 },true)
 
 type Option={value:string,label:string,disabled?:boolean,group?:string,effect?:string}
