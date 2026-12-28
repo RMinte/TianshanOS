@@ -2554,7 +2554,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         paramsVary: '随滤镜变化',
         nameTouch: '蓝宝石',
         nameBoard: '出风口',
-        nameMatrix: '机身',
+        nameMatrix: '点阵屏',
         descBoard: '主板状态灯带 (WS2812×28)',
         descTouch: '触摸指示灯 (WS2812×1)',
         descMatrix: 'LED 矩阵屏 (32×32)',
