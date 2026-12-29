@@ -97,9 +97,7 @@ function NoticeBody({item,obscured,expanded}:{item:Notice,obscured:boolean,expan
     clientActions.syncToastTimers()
   }
   return <div ref={body} data-notice={item.key} id={front?'toast':undefined} role={item.stage?'status':item.type==='error'||item.type==='warning'?'alert':'status'}
-    className={'device-notice toast-'+item.type+(shown?' show':'')+(item.rich?' rich':'')} data-power={item.stage}
-    onPointerEnter={()=>clientActions.setToastInside(true)} onPointerLeave={()=>clientActions.setToastInside(false)}
-    onFocus={()=>clientActions.setToastInside(true)} onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))clientActions.setToastInside(false)}}>
+    className={'device-notice toast-'+item.type+(shown?' show':'')+(item.rich?' rich':'')} data-power={item.stage}>
     {item.rich?<><div className="flex min-w-0 items-start gap-2">
       <span className="toast-msg" tabIndex={0}>{item.text}</span>
       {item.details&&<button className="toast-more" aria-expanded={expanded} onClick={more}>{t(expanded?'failure.details.hide':'failure.details.show')}</button>}
@@ -121,8 +119,10 @@ export function Notifications(){
      const item=entry.data as Notice
      const hidden=!!detail&&item.key!==detail
      return <GlassToast inert={hidden||undefined} className={hidden?'notice-obscured':'notice-lines-'+lines}
-       onPointerEnter={e=>{if(e.pointerType==='mouse')hover(true)}}
-       onPointerLeave={()=>hover(false)}>
+       onPointerEnter={e=>{clientActions.setToastHovered(true);if(e.pointerType==='mouse')hover(true)}}
+       onPointerLeave={()=>{clientActions.setToastHovered(false);hover(false)}}
+       onFocus={()=>clientActions.syncToastTimers()}
+       onBlur={e=>clientActions.syncToastTimers(e.relatedTarget)}>
        <NoticeBody item={item} obscured={hidden} expanded={detail===item.key}/>
      </GlassToast>
     }}

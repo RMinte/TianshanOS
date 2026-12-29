@@ -12,6 +12,37 @@ const {open, withPage, toastText, toastIs, expectToast} = kit;
 
 const fixture = name => fs.readFileSync(path.resolve(__dirname, '../fixtures/failure-wire', name), 'utf8');
 kit.install();
+test('Replacing a notice focused on Copy lets the replacement and queue expire', async()=>{
+    await withPage('en-US', undefined, async({page})=>{
+        await page.evaluate(()=>{
+            showToast('Queued', 'success', 2000);
+            showFailureToast('First', 'Details', {id:'same'});
+        });
+        await page.locator('#toast .toast-more').press('Enter');
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        assert(await page.locator('#toast .self-end:focus').count());
+        await page.evaluate(()=>showFailureToast('Second', 'New details', {id:'same', duration:700}));
+        assert.deepEqual(await page.evaluate(()=>toastItems.map(item=>[item.text, item.held])),
+            [['Second', false], ['Queued', false]]);
+        await page.locator('.device-notice.show').first().waitFor({state:'detached', timeout:5000});
+        await page.evaluate(()=>showToast('Saved', 'success'));
+        assert.equal(await toastText(page), 'Saved');
+    });
+});
+test('Tab out of the notification resumes its timer', async()=>{
+    await withPage('en-US', undefined, async({page})=>{
+        await page.evaluate(()=>showFailureToast('Read me', '', {duration:1500}));
+        await page.waitForFunction(()=>toastItems[0]?.armedAt!==undefined);
+        await page.locator('#toast .toast-msg').press('Tab');
+        assert(await page.locator('[data-glass-toast] button:focus').count());
+        assert(await page.evaluate(()=>toastDeadline===Infinity));
+        await page.keyboard.press('Tab');
+        assert.equal(await page.locator('[data-glass-toast]:focus-within').count(), 0);
+        assert(await page.evaluate(()=>Number.isFinite(toastDeadline)));
+        await page.locator('#toast.show').waitFor({state:'hidden', timeout:5000});
+    });
+});
 test('Replacing an expanded notice releases the other messages', async()=>{
     await withPage('en-US', undefined, async({page})=>{
         await page.evaluate(()=>{

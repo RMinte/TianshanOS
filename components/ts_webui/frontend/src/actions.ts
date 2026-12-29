@@ -157,9 +157,9 @@ export interface ClientActions {
   copyTextToClipboard(value:string):Promise<void>
   failureText(context:Record<string,unknown>):string
   reportCopyFailure(e:unknown):void
-  setToastInside(inside:boolean):void
+  setToastHovered(inside:boolean):void
   showToast(text:string,type:string):void
-  syncToastTimers():void
+  syncToastTimers(nextFocus?:EventTarget|null):void
   // system/dashboard
   syncMarquee(node:HTMLElement|null):void
   // system/memory

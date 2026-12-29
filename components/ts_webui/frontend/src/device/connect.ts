@@ -169,7 +169,7 @@ import {
   copyTextToClipboard,
   failureText,
   reportCopyFailure,
-  setToastInside,
+  setToastHovered,
   showToast,
   syncToastTimers
 } from './shared/feedback.js'
@@ -379,7 +379,7 @@ const actions:ClientActions={
   get copyTextToClipboard(){return copyTextToClipboard},
   get failureText(){return failureText},
   get reportCopyFailure(){return reportCopyFailure},
-  get setToastInside(){return setToastInside},
+  get setToastHovered(){return setToastHovered},
   get showToast(){return showToast},
   get syncToastTimers(){return syncToastTimers},
   // system/dashboard
