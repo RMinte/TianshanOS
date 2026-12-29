@@ -627,10 +627,9 @@ async function deleteCommand(idx) {
 }
 
 export {
-    automationHostName, browseCmdIconImage, clearCmdIconImage, closeCommandModal,
-    commandHosts, resetCommandHosts, closeSourceVariablesModal, deleteCommand, editCommand, loadCommandsPage, loadFileIcon,
-    loadHostSelector, loadSshCommands, refreshCommandsList, renderQuickActionNotice, saveCommand,
-    selectCmdIcon, selectHost, selectedHostId, showAddCommandModal, showCommandVariables,
-    showSourceVariables, sshCommands, switchCmdIconType, updateCmdIconPreview, updateFileIconPreview,
-    updateNohupState, updateServiceModeState, updateTimeoutState, variableSheetTicket, viewVariables
+    automationHostName, commandHosts, resetCommandHosts, closeSourceVariablesModal, deleteCommand,
+    editCommand, loadCommandsPage, loadFileIcon, loadHostSelector, loadSshCommands,
+    renderQuickActionNotice, selectCmdIcon, selectHost, selectedHostId, showAddCommandModal,
+    showCommandVariables, showSourceVariables, sshCommands, switchCmdIconType,
+    updateFileIconPreview, updateNohupState, updateServiceModeState, updateTimeoutState
 }

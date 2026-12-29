@@ -528,15 +528,10 @@ async function syncTimeFromBrowser(silent = false) {
 function setServiceStatusReadState(next){ serviceStatusRead=next; return next; }
 
 export {
-    _quickActionLastTriggeredId, _quickActionTriggerCooldownUntil, advanceServiceState,
-    automaticStartMessage, automaticStartPoll, closeRunLog, historyFilter, olderServiceRun, phaseRank,
-    quickActionBlockReason, quickActionStopProcess, readServiceTargets, refreshQuickActions,
-    refreshServiceStates, renderAutomaticStarts, renderServiceLamps, renderServiceOperation,
-    renderServiceRuns, requestServiceControl, serviceLamp, serviceLampState, serviceRunText,
-    serviceRuns, serviceSnapshotAt, serviceSnapshotSocket, serviceStateLabel, serviceStateVersions,
-    serviceStatusRead, serviceStatusRefreshInterval, serviceStopInFlight, serviceVerifyInFlight,
+    automaticStartMessage, quickActionStopProcess, refreshQuickActions, refreshServiceStates,
+    renderAutomaticStarts, renderServiceLamps, serviceLamp, serviceRunText, serviceRuns,
     setServiceStatusReadState, showQuickActionLogs, showServiceRunLog, showServiceRuns,
-    startAutomaticStartRefresh, startServiceStatusRefresh, stopQuickAction, stopServiceStatusRefresh,
-    syncTimeFromBrowser, triggerQuickAction, verifyServiceState, waitServiceOperation,
-    watchDashboardServices
+    startAutomaticStartRefresh, startServiceStatusRefresh, stopQuickAction,
+    stopServiceStatusRefresh, syncTimeFromBrowser, triggerQuickAction, verifyServiceState,
+    waitServiceOperation, watchDashboardServices
 }

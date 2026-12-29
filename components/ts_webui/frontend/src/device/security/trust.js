@@ -693,14 +693,10 @@ function formatTimestamp(ts) {
 function setKeyGenerationUnconfirmedState(next){ keyGenerationUnconfirmed=next; return next; }
 
 export {
-    clearKnownHosts,
-    REST_AUTH_BYTES, closePubkeyModal, copyFingerprintInfo, copyPubkey, currentRevokeKeyId, deleteKey,
-    deployKey, doRevokeFromHost, downloadPubkey, editSource, editSshHost, exportKey, formatTimestamp,
-    generateKey, hideDeployKeyModal, hideGenerateKeyModal, hideRevokeHostModal, hideRevokeKeyModal,
-    keyDisplayLabel, keyGenerationModalVersion, keyGenerationOperation, keyGenerationOperationSequence,
-    keyGenerationUnconfirmed, openHostPanel, refreshKnownHostsList, removeHostByIndex, removeKnownHost,
-    restAuthHint, revokeKey, revokeKeyFromHost, revokeSequence, saveSourceEdit, saveSshHostEdit,
-    setKeyGenerationStatus, setKeyGenerationUnconfirmedState, showDeployKeyModal, showFullFingerprint,
-    showGenerateKeyModal, showPubkeyModal, showRevokeKeyModal, suggestKeyId, testSshHostByIndex,
+    clearKnownHosts, deleteKey, deployKey, editSource, editSshHost, exportKey, formatTimestamp,
+    generateKey, hideDeployKeyModal, hideGenerateKeyModal, hideRevokeKeyModal,
+    refreshKnownHostsList, removeHostByIndex, removeKnownHost, restAuthHint, revokeKey,
+    revokeKeyFromHost, saveSourceEdit, setKeyGenerationUnconfirmedState, showDeployKeyModal,
+    showFullFingerprint, showGenerateKeyModal, showRevokeKeyModal, suggestKeyId, testSshHostByIndex,
     validRestAuth
 }

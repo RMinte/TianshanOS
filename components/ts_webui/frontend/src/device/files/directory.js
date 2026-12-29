@@ -794,10 +794,7 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
 
 // 事件委托处理文件列表与画廊点击
 export {
-    batchDelete, batchDownload, clearSelection, createMissingDirectory,
-    loadDirectory, loadFilesPage, loadSpiffsDirectory, mountSdCard, refreshFilesPage,
-    renderSdEmptyOrMissing, renderSdEntries, renderSdErrorNotice,
-    renderSdUnmountedNotice, renderSpiffsFoldSection, selectedFiles, setFilesViewMode, setSdView,
-    setupPanelDragAndDrop, showOperationSummary, toggleFileSelection, toggleSelectAll, unmountSdCard,
-    updateSelectionUI
+    loadDirectory, loadFilesPage, mountSdCard, refreshFilesPage, renderSdUnmountedNotice,
+    renderSpiffsFoldSection, selectedFiles, setFilesViewMode, setSdView, showOperationSummary,
+    unmountSdCard, updateSelectionUI
 }

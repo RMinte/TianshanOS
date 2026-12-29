@@ -276,10 +276,8 @@ function shortUrl(url) {
 }
 
 export {
-    TOAST_MAX_VISIBLE, armToastItem, clearAllToasts, confirmAction, confirmSheet,
-    copyTextToClipboard, dismissToastItem, editorReadFailure, failureText, formatUptime,
-    isToastPaused, languageToast, noticeSequence, publishNotice, reportCopyFailure, reportFailure,
-    setToastHovered, shortUrl, showFailureToast, showKeyFailure, showToast, syncToastFrontMeta,
-    syncToastTimers, toastDeadline, toastItems, toastLeaveTimer, toastPriority, toastHovered,
-    toastWindowBlurred
+    clearAllToasts, confirmAction, confirmSheet, copyTextToClipboard, editorReadFailure,
+    failureText, formatUptime, languageToast, publishNotice, reportCopyFailure, reportFailure,
+    setToastHovered, shortUrl, showFailureToast, showKeyFailure, showToast, syncToastTimers,
+    toastItems
 }

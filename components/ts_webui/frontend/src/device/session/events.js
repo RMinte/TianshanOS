@@ -129,8 +129,4 @@ function handlePowerEvent(msg) {
 
 function setLastPowerEventState(next){ lastPowerEvent=next; return next; }
 
-export {
-    handleEvent, handlePowerEvent, lastPowerEvent, renderPowerNotice, renderWsStatus,
-    resumeSuspendedConnections, resumeTerminalAfterPageShow, resumeWsAfterPageShow,
-    setLastPowerEventState, setupWebSocket, webSocketConnected
-}
+export { renderWsStatus, setLastPowerEventState, setupWebSocket }

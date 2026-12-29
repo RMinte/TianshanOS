@@ -86,6 +86,6 @@ function getParamLabel(paramKey) {
 }
 
 export {
-    closeFilePicker, createAndOpenDir, filterConfig, getParamLabel, openFilePicker,
-    openFilePickerFor, paramLabels, readImages
+    createAndOpenDir, filterConfig, getParamLabel, openFilePicker, openFilePickerFor, paramLabels,
+    readImages
 }

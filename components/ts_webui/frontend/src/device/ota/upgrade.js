@@ -1172,13 +1172,6 @@ async function uploadImageToDevice(url, body, operation) {
 // 导出全局函数
 
 export {
-    OTA_HINT_KEY, abortOta, beginOtaUpgrade, checkForUpdates, checkedRelease, compareSemVer,
-    completeOtaUpgrade, confirmRollback, currentFirmwareVersion, downloadWithProgress, finishOtaUpgrade,
-    formatSize, imageHash, inferSdcardWwwPath, inferUrlWwwSource, loadOtaData, loadOtaPage, otaCheckSeq,
-    otaFromFile, otaFromUrl, otaProgressRequest, otaStep, otaUpgrade, parseVersion, readOtaOutcome,
-    readOtaTarget, readOtaUpdateHint, rebootCheckInterval, rebootStartTime, refreshOtaInfo,
-    refreshOtaProgress, renderOtaOutcome, resetOtaCheckResult, resolveSdcardOtaPaths, rollbackOta,
-    saveOtaServer, setOtaUpdateHint, showOtaUpgradeFailure, startRebootDetection, startWwwOta,
-    syncSysOtaBadge, upgradeFromServer, upgradeViaProxy, uploadFirmwareToDevice, uploadImageToDevice,
-    uploadWwwToDevice, validateOta, wwwOtaEnabled
+    confirmRollback, formatSize, loadOtaPage, setOtaUpdateHint, startWwwOta, syncSysOtaBadge,
+    upgradeFromServer, validateOta
 }

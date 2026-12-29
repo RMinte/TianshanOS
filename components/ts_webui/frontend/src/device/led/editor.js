@@ -657,18 +657,7 @@ const editorActions={
     selectFilterInModal,applyFilterFromModal,stopFilterFromModal,updateCcSliderValue,
     previewColorCorrection,applyColorCorrection,resetColorCorrection,ccExport,ccImport
 };
-export { editorActions,
-    allLedsOff, applyCcConfigToUI, applyColorCorrection, applyEffectFromModal, applyFilterFromModal,
-    buildCcConfigFromUI, ccExport, ccImport, ccInitialConfig, ccPreviewActive, ccPreviewDebounce,
-    ccWrite, closeLedModal, colorSupportedEffects, currentLedModal, displayImageFromModal,
-    displayTextFromModal, effectDisplayName, effectPreviewDebounce, endLedPreviews, filterDisplayName,
-    lightModel, lightHooks, syncLedEditor, generateQrCodeFromModal, getDeviceDescription,
-    hexToHs, hsvToHex,
-    loadColorCorrectionConfig, loadFontListForModal, openLedModal,
-    previewColorCorrection, previewEffectFromModal, quickFillColor, resetColorCorrection,
-    resetEffectFromModal, rgbToHex, saveLedConfig, selectEffectInModal, selectFilterInModal,
-    selectedModalFilter, setBrightness, stopEffect,
-    stopFilterFromModal, stopTextFromModal, toggleLed,
-    toggleLedFromModal,
-    updateCcSliderValue, updateEffectSliderValue, writeColorCorrection
+export {
+    editorActions, allLedsOff, effectDisplayName, filterDisplayName, lightModel, lightHooks,
+    syncLedEditor, openLedModal, rgbToHex
 }

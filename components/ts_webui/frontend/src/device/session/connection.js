@@ -94,6 +94,4 @@ function initializeConnection(onMessage, onConnect, onDisconnect) {
     subscriptionManager = new SubscriptionManager(ws);
 }
 
-export {
-    SERVICE_CHANGE_TOPIC, SubscriptionManager, initializeConnection, subscriptionManager, ws
-}
+export { SERVICE_CHANGE_TOPIC, initializeConnection, subscriptionManager, ws }

@@ -17,7 +17,7 @@ npm run test:xterm --prefix tests/prompts
 
 - index.html 保留首屏配色、图标和启动顺序。src/main.tsx 建立唯一 React 根，Pages.tsx 负责换页。登录、导航、业务页面、弹窗和通知由 React 管理。
 - 页面接收业务快照和动作。新动作通过 src/actions.ts 和 src/device/connect.ts 绑定。按域修改 src/device 下的模块。订阅、在途操作和草稿要明确归属页面或会话，新一轮操作不得消费过期响应。
-- 浏览器和 VM 加载同一份 controllers.js。tools/device.mjs 在构建时链接模块并校验导出名，供设备客户端、路由回调与 VM 回放使用。勿直接编辑生成文件。web/js 仍提供通信、语言、拖放和终端支持。xterm 按需从本地加载。
+- 浏览器和 VM 加载同一份同步顶层脚本 controllers.js。src/device/index.js 只负责加载，其他模块按需直接导入。tools/device.mjs 保留顶层名称和执行顺序，不做闭包隔离或自动裁剪。勿直接编辑生成文件。web/js 仍提供通信、语言、拖放和终端支持。xterm 按需从本地加载。
 - 复用 Control、TextField、ChoiceField、BooleanField 与 src/glass.css 尺寸令牌。隐藏字段只承载值。行内操作、混合全选、原生数值、颜色、文件、单选和多行输入的例外由 tools/check-ui.mjs 与浏览器测试核对。不要在页面上叠加第二套按压变换。
 - Liquid Glass 由 tools/vendor.json 锁定，源码位于 src/components/liquid-glass。保留许可证和原始字节。改布局时检查首次绘制 CSS、web/css/style.css 和 src/glass.css 的最终组合。
 - vite.config.ts 在构建时接入 src/glassFrame.ts 和 src/dialogBackdrop.ts。新挂载的玻璃一起读取用于比较的缩略图，弹窗使用局部背景。更新上游时核对这些接入点和首帧。

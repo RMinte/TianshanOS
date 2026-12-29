@@ -971,17 +971,10 @@ function setMaintenanceLockedState(next){ maintenanceLocked=next; return next; }
 function setDeviceLicenseState(next){ deviceLicense=next; return next; }
 
 export {
-    LicenseNotice, _dlInputDebounce, _dlInputSeq, activeSecurity, agentReady, applyLock,
-    buildDeviceInfoClipboardText, canDeliver, canManageConnections, changeTransport, clearPassword,
-    closeConnections, confirmDeviceLicense, copyDeviceBindingOnly, copyDeviceIdentityBlock,
-    deviceLicense, drawHttps, drawSsh, drawVault, grantedHosts, handleLicenseFileDrop,
-    handleLicenseFileSelect, hideLicenseImportModal, hostLabel, hostRows, httpsGuide,
-    licenseFeatureLabel, licenseFileContents, licenseRequest, loadDeviceLicense, loadSecurityPage,
-    loadSshHostsData, lockErrors, maintenanceLocked, onLicenseInputChanged, previewDeviceLicense,
-    probeVault, readHttps, readLicenseFileToModal, readLock, recoveryDialog, refreshSecurityPage,
-    refreshSshHostsList, resetAdminPasswordToDefault, secRequest, secText, securityFailure,
-    securityHosts, securityKeysLoadVersion, securityOp, securityReadProblem, securityView,
-    setDeviceLicenseState, setLock, setMaintenanceLockedState, showLicenseError, showLicenseImportModal,
-    resetSecurityHosts, signedRecovery, sshHosts, startSecurity, submitAdminPasswordSet,
-    submitRootPasswordSet, syncHostSummary, updateVaultHost, vaultGranted, vaultOperation, vaultProducts
+    clearPassword, confirmDeviceLicense, copyDeviceBindingOnly, copyDeviceIdentityBlock,
+    handleLicenseFileSelect, hideLicenseImportModal, licenseFeatureLabel, licenseRequest,
+    loadDeviceLicense, loadSecurityPage, maintenanceLocked, onLicenseInputChanged,
+    refreshSecurityPage, refreshSshHostsList, resetAdminPasswordToDefault, setDeviceLicenseState,
+    setMaintenanceLockedState, showLicenseImportModal, resetSecurityHosts, sshHosts,
+    submitAdminPasswordSet, submitRootPasswordSet, syncHostSummary
 }

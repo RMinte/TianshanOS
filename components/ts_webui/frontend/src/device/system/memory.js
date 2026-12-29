@@ -23,4 +23,4 @@ function showMemoryDetailModal() {
 }
 function hideMemoryDetailModal() { Tianshan.memory.hide(); }
 
-export { hideMemoryDetailModal, servicePhaseLabel, showMemoryDetailModal, userStateLabel }
+export { servicePhaseLabel, showMemoryDetailModal, userStateLabel }

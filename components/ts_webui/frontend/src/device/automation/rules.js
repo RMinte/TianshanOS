@@ -320,9 +320,8 @@ function formatVariableUpdateTime(variable) {
 }
 
 export {
-    closeExternalSources, copyTechnicalId, duplicateRule, formatAgeMs,
-    formatTimeAgo, formatVariableUpdateTime, loadAutomationPage, newAutomationId,
-    refreshAutomationStatus, refreshRules, refreshSources, renderAutomationStatus, renderRuleTile,
-    ruleNames, setAutomationEnabled, shortcutText, showExternalSources, sourceNames,
-    switchAutomationView, toggleRule, triggerRule, updateAutomationLock, validBytes
+    copyTechnicalId, duplicateRule, formatVariableUpdateTime, loadAutomationPage, newAutomationId,
+    refreshAutomationStatus, refreshRules, refreshSources, renderAutomationStatus, ruleNames,
+    setAutomationEnabled, shortcutText, showExternalSources, sourceNames, switchAutomationView,
+    toggleRule, triggerRule, updateAutomationLock, validBytes
 }

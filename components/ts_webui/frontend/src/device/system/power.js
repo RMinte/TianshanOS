@@ -270,7 +270,6 @@ async function editRule(id) {
 }
 
 export {
-    closeShutdownSettingsModal, deleteRule, editRule, fillShutdownSettings, resetShutdownSettings,
-    saveShutdownSettings, showShutdownSettingsModal, shutdownSettingsCurrent, shutdownSettingsDefaults,
-    shutdownSettingsOwner, updateShutdownSettingsControls
+    deleteRule, editRule, showShutdownSettingsModal, shutdownSettingsCurrent, shutdownSettingsOwner,
+    updateShutdownSettingsControls
 }

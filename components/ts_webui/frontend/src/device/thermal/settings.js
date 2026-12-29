@@ -1262,15 +1262,6 @@ async function submitAfterSlide(message,options,send) {
 }
 
 export {
-    acceptFanConfig, acceptFanLimits, addCurvePoint, addTempVarBinding, applyFanCurve, applyFanImport,
-    applyFanSettings, canExportFanConfig, cancelFanImport, closeFanCurveModal, closeTempSourceHelpModal,
-    confirmReboot, drawCurvePreview, exportFanCurveConfig, exportingFanIds, fanConfigProblem,
-    fanConfigValues, fanCurveConfig, fanCurveDraftNotice, fanCurveHasDeviceSnapshot,
-    fanCurveModalCurrent, fanCurveModalOwner, fanCurveReadCurrent, getActiveTempBindings,
-    getFanLimitBaseline, importFanCurveConfig, loadFanCurveConfig, loadTempSourceStatus,
-    onFanLimitInput, openFanPanel, planFanBindings, previewFanImport, readFanConfigForFile,
-    refreshCurveEditor, removeCurvePoint, removeTempVarBinding, renderTempVarBindings, requireFanWrite,
-    serviceAction, showFanCurveModal, showFanSettingsModal, showTempSourceHelpModal, submitAfterSlide,
-    tempSourceHelpReturnFocus, updateCurvePoint, updateFanCurveControls, updateTempVarName,
-    updateTempVarWeight, updateWeightedTempFormula, waitForFanWriteThenLoad, writeFanConfigBackup
+    confirmReboot, fanCurveModalCurrent, fanCurveModalOwner, serviceAction, showFanCurveModal,
+    showFanSettingsModal, submitAfterSlide, updateFanCurveControls
 }

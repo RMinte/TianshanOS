@@ -413,9 +413,6 @@ function closePasswordChangeModal(){
 }
 
 export {
-    activationSession, closeLoginModal, closePasswordChangeModal, enterWorkbench, initializeAuth,
-    loginEffects, loginScreen, logout, onSecurityPage, readLicenseStatus, refreshActivationBanner,
-    restoringSession, showActivationReminder, showLoginModal, showPasswordChangeReminder,
-    startActivationSession, updateActivationLink, updateAuthUI,
-    validateStoredSession
+    activationSession, enterWorkbench, initializeAuth, loginEffects, logout, readLicenseStatus,
+    refreshActivationBanner, showLoginModal, updateActivationLink, validateStoredSession
 }

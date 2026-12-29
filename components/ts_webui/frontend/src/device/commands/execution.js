@@ -512,9 +512,7 @@ function clearExecResult() {
 }
 
 export {
-    SSH_PENDING_RESULT, acknowledgeExecSession, cancelExecution, claimExecDisplay, clearExecResult,
-    currentExecSessionId, currentNohupInfo, execDisplayOwner, executeCommand, executeManagedService,
-    finishExecObservation, handleSshExecMessage, nohupCheckProcess, nohupStopProcess, nohupTailLog,
-    nohupViewLog, ownsExecDisplay, pollExecResult, releaseExecDisplay, rememberExecReceipt,
-    restoreExecResult, serviceStartInFlight, setCancelExecBtn, sshTerminalResult, updateMatchResultPanel
+    cancelExecution, clearExecResult, currentExecSessionId, currentNohupInfo, executeCommand,
+    handleSshExecMessage, nohupCheckProcess, nohupStopProcess, nohupTailLog, nohupViewLog,
+    releaseExecDisplay, restoreExecResult, serviceStartInFlight
 }

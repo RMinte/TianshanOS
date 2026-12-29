@@ -768,14 +768,9 @@ function clearLogWidget(widgetId) {
 function setDataWidgetsRefreshIntervalState(next){ dataWidgetsRefreshInterval=next; return next; }
 
 export {
-    WIDGET_PRESETS, WIDGET_TYPES, _repairCorruptedWidgetIcons, clearLogWidget, dataWidgets,
-    dataWidgetsLoadError, dataWidgetsLoaded, dataWidgetsRefreshInterval,
-    dataWidgetsRefreshing, dataWidgetsRevision, dataWidgetsSaveTail, dataWidgetsSavedRevision,
-    evaluateExpression, generateWidgetId, initDataWidgets, loadDataWidgets,
-    loadDataWidgetsFromLocalStorage, loadDataWidgetsRefreshInterval, logWidgetTimers,
+    WIDGET_PRESETS, WIDGET_TYPES, clearLogWidget, dataWidgets, dataWidgetsLoadError,
+    dataWidgetsLoaded, dataWidgetsRefreshInterval, generateWidgetId, initDataWidgets,
     refreshDataWidgets, refreshLogOnce, renderDataWidgets, saveDataWidgets,
-    setDataWidgetsRefreshIntervalState, startDataWidgetsAutoRefresh,
-    startLogReading, stopDataWidgetsAutoRefresh, stopLogReading, toggleLogCollapse, toggleLogReading,
-    widgetExpressionConstants, widgetExpressionFormats, widgetExpressionFunctions,
-    widgetExpressionPrecedence
+    setDataWidgetsRefreshIntervalState, startDataWidgetsAutoRefresh, startLogReading,
+    stopLogReading, toggleLogCollapse, toggleLogReading
 }

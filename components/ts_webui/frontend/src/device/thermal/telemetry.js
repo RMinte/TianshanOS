@@ -1138,26 +1138,13 @@ function setFanTempSourceState(next){ fanTempSourceState=next; return next; }
 function setAvailableTempVarsState(next){ availableTempVars=next; return next; }
 
 export {
-    CELSIUS_SUFFIX, FAN_PRIMARY_ID, FAN_TEMPERATURE_UNKNOWN, FAN_THERMAL_GAP_MS, FAN_THERMAL_HIST_MS,
-    FAN_THERMAL_KEEP_MS, FAN_THERMAL_PRED_MS, TTI_HORIZON_MAX_AGE_S, activeFanWritePromise,
-    applyTestTemp, availableTempVars, calcMiniCurveDuty, clearFanSnapshots, clearTestTemp,
-    cloneConfirmedTempBindings, closeFanAutoHelpModal, commitFanNumber, computeEffectiveHorizonAgeS,
-    disposeFanPanel, endFanEdit, ensureFanCurveSummaryLoaded, ensureFanPlotResizeObserver,
-    explainTtiLicense, extractPrimaryFan, fanAcceptedFans, fanAcceptedMeta, fanAcceptedOrder,
-    fanCardTemperature, fanChart, fanConfirmedBindings, fanHorizonClock, fanHorizonTimer,
-    fanLastChartArgs, fanLatestTempData, fanLoadedCurves, fanManualSubModes, fanModeBusy,
-    fanModeChanges, fanOutputKnown, fanPlotResizeObserver, fanPlotResizeRaf,
-    editFanNumber, fanPresentation, fanSpeedWrites, fanStatusRead, fanStopConfirmations,
-    fanTempSourceState, fanThermalHistory, formatTempSourceDisplay, getCurrentFanRequestedDuty,
-    getKnownFanSnapshot, getTtiCardView, isPrimaryFanId,
-    makeUnknownFanState, markFanOutputsUnknown, measureFanPlotBox, normalizeTempBindings,
-    observedFanPlots, parseStrictFiniteNumber, rebuildFanLatestTempData, recordFanThermalSample,
-    refreshFans, reloadFanCurveSummary, reportFanModeFailure, resolveFanThermalReading,
-    resolveFanUiMode, resolveTtiHorizon, restoreFanDuty, runFanWriteGate, scheduleFanHorizonExpiry,
-    setAvailableTempVarsState, setFanConfirmedBindingsState, setFanManualSub,
-    setFanMode, setFanSpeed, setFanTempSourceState, setFanUiMode,
-    showFanModeHelpModal, stopFanPlotResizeObserver,
-    syncFanDutyControls, syncFanPlotSvgSizes, syncFanTestChip, syncTempSourceReadout, updateFanInfo,
-    updateFanSliderUI, updateServiceList, utf8ByteLength, validateRawTempBindings, withFanModeChange,
-    writeFanDuty, writeFanMode
+    CELSIUS_SUFFIX, FAN_PRIMARY_ID, activeFanWritePromise, applyTestTemp, availableTempVars,
+    clearTestTemp, cloneConfirmedTempBindings, commitFanNumber, disposeFanPanel,
+    fanConfirmedBindings, fanLatestTempData, fanLoadedCurves, fanManualSubModes, editFanNumber,
+    fanTempSourceState, formatTempSourceDisplay, isPrimaryFanId, normalizeTempBindings,
+    parseStrictFiniteNumber, refreshFans, reloadFanCurveSummary, reportFanModeFailure,
+    runFanWriteGate, setAvailableTempVarsState, setFanConfirmedBindingsState, setFanManualSub,
+    setFanSpeed, setFanTempSourceState, setFanUiMode, showFanModeHelpModal, syncTempSourceReadout,
+    updateFanInfo, updateFanSliderUI, updateServiceList, utf8ByteLength, validateRawTempBindings,
+    withFanModeChange, writeFanMode
 }

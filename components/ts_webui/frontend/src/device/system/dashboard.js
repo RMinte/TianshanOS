@@ -997,17 +997,7 @@ function updatePowerInfo(data) {
 }
 
 export {
-    CPU_SMOOTH_ALPHA, CPU_SMOOTH_DEADBAND, CPU_SMOOTH_GAP_MS, CPU_SMOOTH_WINDOW_MS, USB_MUX_TARGETS,
-    agxPowerState, applyProtectionWriteResult, autoSyncTriggered, computerDisplayName, cpuSmoothState,
-    deviceStateInterval, fetchProtectionStatus, formatBootTimestamp, loadSystemPage, stopClock,
-    lpmuPollGeneration, lpmuPollingInterval, lpmuPollingStartTime, lpmuState, memPair,
-    parseCpuUsage, powerProtectionState, refreshAgxPowerState, refreshLpmuState, refreshPowerReadings,
-    refreshServicesAndLeds, refreshSystemOverview, refreshSystemPage, refreshSystemPageOnce,
-    refreshUsbMuxStatus, renderProtectionSwitchState, resetCpuSmoother, runPowerWriteGate, sendAgxPower,
-    sendLpmuPulse, setNetLinkState, startDeviceStateMonitor,
-    startLocalTimeUpdate, startLpmuStatePolling, stepCpuChannel, stopDeviceStateMonitor,
-    stopLpmuStatePolling, syncMarquee, toggleAgxPower, toggleLpmuPower, toggleProtection, toggleUsbMux,
-    updateAgxPowerButton, updateCpuInfo, updateLocalTime, updateLpmuPowerButton, updateMemoryInfo,
-    updateNetworkInfo, updatePowerInfo, updateSystemInfo, updateTimeInfo, updateUsbMuxButton,
-    usbMuxConfigured, usbMuxDisplayName, usbMuxTarget
+    applyProtectionWriteResult, computerDisplayName, fetchProtectionStatus, loadSystemPage,
+    powerProtectionState, refreshSystemPage, refreshSystemPageOnce, renderProtectionSwitchState,
+    resetCpuSmoother, runPowerWriteGate, syncMarquee, toggleProtection, updateTimeInfo
 }

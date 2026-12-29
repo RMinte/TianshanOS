@@ -28,4 +28,4 @@ async function applyTimezone(timezone){
     void refreshSystemPage().catch(error=>reportFailure({error,write:false}));
 }
 
-export { applyTimezone, hideTimezoneModal, showTimezoneModal }
+export { showTimezoneModal }

@@ -256,9 +256,7 @@ function escapeRegex(text) {
 }
 
 export {
-    MAX_MODAL_LOG_ENTRIES, clearModalLogs, closeTerminalLogsModal, debounceRenderModalLogs, escapeRegex,
-    disposeTerminal, webTerminal, getLevelName, handleModalLogMessage, loadModalHistoryLogs, loadTerminalPage, modalLogDebounceTimer,
-    modalLogEntries, modalLogOpen, renderModalLogs, showTerminalLogsModal,
-    subscribeToModalLogs, terminalClear, terminalDisconnect, resetLogConnection,
-    updateModalLogFilter, updateModalWsStatus
+    clearModalLogs, debounceRenderModalLogs, escapeRegex, disposeTerminal, webTerminal,
+    handleModalLogMessage, loadModalHistoryLogs, loadTerminalPage, renderModalLogs,
+    subscribeToModalLogs, resetLogConnection, updateModalLogFilter, updateModalWsStatus
 }

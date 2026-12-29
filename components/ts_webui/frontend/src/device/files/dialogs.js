@@ -317,10 +317,9 @@ function disposeFilesPageResources(ownerCleanup) {
 }
 
 export {
-    abortAllFilesConfirms, classifyFileEntry, classifyStorageListError, closeFilesModalLayer,
-    confirmFilesAction, disposeFilesPageResources, findQuickDir, hideDropMask, invalidateDropSession,
-    isImageFileName, isTextPreviewFileName, matchQuickDirPrefix, mountFilesBodyModals,
-    openFilesModalLayer, pauseThumbQueue, releaseAllFilesModalLayers, releasePreviewPause,
-    removeFilesBodyModals, resetDropState, resetFilesSessionState, revokeAllFileThumbUrls,
-    revokePreviewObjectUrl
+    classifyFileEntry, classifyStorageListError, closeFilesModalLayer, confirmFilesAction,
+    disposeFilesPageResources, findQuickDir, hideDropMask, invalidateDropSession, isImageFileName,
+    isTextPreviewFileName, matchQuickDirPrefix, mountFilesBodyModals, openFilesModalLayer,
+    pauseThumbQueue, releasePreviewPause, resetDropState, resetFilesSessionState,
+    revokeAllFileThumbUrls, revokePreviewObjectUrl
 }

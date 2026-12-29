@@ -511,14 +511,10 @@ function invalidateConfigurationLists() {
 function setAutomationConfigStatusState(next){ automationConfigStatus=next; return next; }
 
 export {
-    automationConfigOperation, automationConfigStatus, automationLists, automationReads,
-    automationUiGeneration, bindConfigurationEditor, capturePageValidity, checkAutomationDependencies,
-    checkUnconfirmedSave, configEndpoints, configText, configurationChanges, configurationDeleteSummary,
-    configurationDeletesInFlight, configurationEditorParams, configurationEditorRead,
-    configurationEditorSave, configurationList, configurationRead,
-    commitAutomationToggle, configurationResult, configurationVersion, deleteConfiguration, deleteUserVariable, fillCommandHost,
-    readOnlyConfigOperations, recordConfigurationList, refreshConfigurationStatus,
-    refreshConfigurationViews, refreshUserVariables, renderAutomationConfig, renderConfigurationSummary,
-    ruleWriteWithRevision, runtimeText, setAutomationConfigStatusState, invalidateConfigurationLists,
-    showAutomationConfig, showUserVariables
+    automationConfigStatus, automationLists, bindConfigurationEditor, capturePageValidity,
+    configText, configurationEditorParams, configurationEditorRead, configurationEditorSave,
+    configurationList, configurationRead, commitAutomationToggle, configurationVersion,
+    deleteConfiguration, fillCommandHost, recordConfigurationList, refreshConfigurationStatus,
+    renderAutomationConfig, ruleWriteWithRevision, runtimeText, setAutomationConfigStatusState,
+    invalidateConfigurationLists, showAutomationConfig, showUserVariables
 }

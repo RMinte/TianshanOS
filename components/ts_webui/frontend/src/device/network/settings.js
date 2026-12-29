@@ -588,15 +588,8 @@ async function saveNatConfig() {
 }
 
 export {
-    NETWORK_LPMU_ACCESS_POLL_MS, applyApConfig, clearFieldErrors, closeNetworkLpmuPasswordModal,
-    dialogRead, disconnectWifi, extractNetworkLpmuAccessScriptError, fieldError,
-    getNetworkLpmuAccessStageLabel, getSignalBars, hideNetworkDialog, loadDhcpClients, loadNetworkPage,
-    networkLpmuAccessLastInfo, networkLpmuAccessPollTimer, networkLpmuAccessRequesting,
-    networkLpmuAccessSubmitting, networkLpmuAccessUncertain, networkRows,
-    normalizeNetworkLpmuAccessStage, normalizeNetworkLpmuAccessStatus, readAccessLog, readNumericInput,
-    refreshNetworkLpmuAccessStatus, refreshNetworkPage, renderNetworkLpmuAccessStatus, saveNatConfig,
-    setHostname, setWifiMode, showApConfig, showApStations, showDhcpClients,
-    showNetworkLpmuAccessResult, showNetworkLpmuAccessStatusUnknown, showWifiScan,
-    startNetworkLpmuAccess, startNetworkLpmuAccessPolling, stopNetworkLpmuAccessPolling,
-    submitNetworkLpmuAccess, submitWifiConnect, setNatEnabled, updateIfaceStatus
+    applyApConfig, clearFieldErrors, closeNetworkLpmuPasswordModal, fieldError,
+    getNetworkLpmuAccessStageLabel, hideNetworkDialog, loadDhcpClients, loadNetworkPage,
+    readAccessLog, readNumericInput, showNetworkLpmuAccessResult, showWifiScan,
+    startNetworkLpmuAccess, submitNetworkLpmuAccess, submitWifiConnect
 }

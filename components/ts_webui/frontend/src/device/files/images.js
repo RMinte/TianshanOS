@@ -196,7 +196,6 @@ function updateFilesContextStrip() {
 }
 
 export {
-    applySdMountState, drainThumbQueue, enqueueThumbLoad, loadOrRetryThumb, renderFilesSidebar,
-    renderThumbErrorOverlay, setupGalleryThumbObserver, updateFilesContextStrip,
-    updateFilesHeaderActions
+    applySdMountState, drainThumbQueue, loadOrRetryThumb, renderFilesSidebar,
+    setupGalleryThumbObserver, updateFilesContextStrip, updateFilesHeaderActions
 }

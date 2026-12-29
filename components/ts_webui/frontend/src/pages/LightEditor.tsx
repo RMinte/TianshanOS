@@ -23,10 +23,10 @@ export function lightEditor(patch:Partial<State>|null){
 }
 const label=(key:string)=>t('ledPage.'+key)
 const icon=(name:string)=><svg className="i" aria-hidden="true"><use href={'#ri-'+name+'-line'}/></svg>
-export function Row({name,note,children,off}:{name:string,note?:string,children:ReactNode,off?:boolean}){
+function Row({name,note,children,off}:{name:string,note?:string,children:ReactNode,off?:boolean}){
  return <div className={'row'+(off?' off':'')}><div className="rl">{name}{note&&<small>{note}</small>}</div><div className="rc">{children}</div></div>
 }
-export function Toggle({id,name,initial,change}:{id:string,name:string,initial:boolean,change?:(value:boolean)=>void}){
+function Toggle({id,name,initial,change}:{id:string,name:string,initial:boolean,change?:(value:boolean)=>void}){
  const [on,set]=useState(initial)
  const input=useRef<HTMLInputElement>(null)
  return <Row name={name}><span className="rule-switch">
@@ -123,7 +123,7 @@ function TextPanel({actions:a,fonts}:State){
   </div>
  </>
 }
-export const filters=['pulse','breathing','blink','wave','scanline','glitch','rainbow','sparkle','plasma','sepia','posterize','contrast','invert','grayscale']
+const filters=['pulse','breathing','blink','wave','scanline','glitch','rainbow','sparkle','plasma','sepia','posterize','contrast','invert','grayscale']
 function Filters({actions:a,filter,params}:State){
  return <>
   <div className="gt">{label('filterGroup')}</div>
