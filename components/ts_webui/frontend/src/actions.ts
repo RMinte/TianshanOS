@@ -172,7 +172,7 @@ export interface ClientActions {
   clearModalLogs():void
   debounceRenderModalLogs():void
   escapeRegex(value:string):string
-  loadModalHistoryLogs():Promise<void>
+  loadModalHistoryLogs():void
   updateModalLogFilter():void
   // thermal/settings
   serviceAction(name:string,action:string):Promise<void>

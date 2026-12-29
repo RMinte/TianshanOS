@@ -872,6 +872,11 @@ class TianshanWS {
                 try {
                     const msg = JSON.parse(event.data);
                     if (msg.type === 'pong') return;
+                    // Admin-only logs can be denied on a valid read-only connection.
+                    if (msg.type === 'auth_error' && msg.message === 'Permission denied' && !msg.reason) {
+                        this.onMessage?.(msg);
+                        return;
+                    }
                     if (msg.type === 'auth_ok' || msg.type === 'auth_error') {
                         this.authenticated = msg.type === 'auth_ok' && api.token === token;
                         this.authOutcome = this.authenticated ? 'ready' : 'rejected';
@@ -936,7 +941,12 @@ class TianshanWS {
         const ws = this.ws;
         this.ws = null;
         this.authenticated = false;
-        if (ws) { this.settleAuth(ws, false); ws.close(); }
+        if (ws) {
+            this.settleAuth(ws, false);
+            // The old socket's onclose is ignored after this.ws is cleared.
+            if (ws.readyState === WebSocket.OPEN) this.onDisconnect?.();
+            ws.close();
+        }
     }
 
     suspend() {

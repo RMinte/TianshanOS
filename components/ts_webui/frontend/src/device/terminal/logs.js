@@ -62,100 +62,80 @@ function terminalDisconnect() {
 }
 
 // 终端页面日志模态框
-let modalLogEntries = [];
+const modalLogEntries = [];
 let modalLogDebounceTimer = null;
 let modalLogOpen = false;
 const MAX_MODAL_LOG_ENTRIES = 1000;
 
+// WebSocket delivers the subscription acknowledgements in send order.
+// An acknowledgement can still belong to a window that just closed.
+let pendingLogAcks = 0;
+let logStream = null;
+let logsCleared = false;
+
 function showTerminalLogsModal() {
     const modal = document.getElementById('terminal-logs-modal');
-    if (!modal) return;
-
+    if (!modal || modalLogOpen) return;
     Tianshan.setSheetOpen(modal.id,true);
     modalLogOpen = true;
+    logsCleared = false;
     modalLogEntries.length = 0;
     Tianshan.setLogs(null);
+    updateModalWsStatus();
     subscribeToModalLogs();
 }
 
 function closeTerminalLogsModal() {
-    const modal = document.getElementById('terminal-logs-modal');
-    clearTimeout(modalLogDebounceTimer);
-    if (modalLogOpen) unsubscribeFromModalLogs();
+    if (!modalLogOpen) return;
     modalLogOpen = false;
-    if (modal) {
-        Tianshan.setSheetOpen(modal.id,false);
-        modalLogEntries.length = 0;
-    }
+    clearTimeout(modalLogDebounceTimer);
+    if (logStream) window.ws.send({type:'log_unsubscribe'});
+    logStream = null;
+    modalLogEntries.length = 0;
+    Tianshan.setSheetOpen('terminal-logs-modal',false);
 }
 
-// 订阅模态框日志
+function resetLogConnection() {
+    pendingLogAcks = 0;
+    logStream = null;
+    if (modalLogOpen) updateModalWsStatus();
+}
+
+function requestLogSubscription() {
+    ++pendingLogAcks;
+    window.ws.send({type:'log_subscribe', minLevel:Number(Tianshan.logLevel())});
+}
+
 function subscribeToModalLogs() {
-    const levelFilter = Tianshan.logLevel();
-    const minLevel = parseInt(levelFilter);
-
-    if (window.ws && window.ws.readyState === WebSocket.OPEN) {
-        window.ws.send({
-            type: 'log_subscribe',
-            minLevel: minLevel
-        });
-        updateModalWsStatus(true);
-        loadModalHistoryLogs();
-    } else {
-        updateModalWsStatus(false);
-    }
+    if (!modalLogOpen || logStream || window.ws?.readyState !== WebSocket.OPEN) return;
+    logStream = {ready:false, liveSinceRequest:null};
+    requestLogSubscription();
 }
 
-// 取消订阅模态框日志
-function unsubscribeFromModalLogs() {
-    if (window.ws && window.ws.readyState === WebSocket.OPEN) {
-        window.ws.send({ type: 'log_unsubscribe' });
+function loadModalHistoryLogs() {
+    logsCleared = false;
+    if (!logStream) return subscribeToModalLogs();
+    if (pendingLogAcks) return;
+    if (logStream.liveSinceRequest !== null) {
+        // No request IDs. A manual retry after a missing reply needs an
+        // ordered acknowledgement before the next history can be accepted.
+        logStream.liveSinceRequest = null;
+        return requestLogSubscription();
     }
-    updateModalWsStatus(false);
+    logStream.liveSinceRequest = 0;
+    window.ws.send({type:'log_get_history',limit:500,minLevel:1,maxLevel:Number(Tianshan.logLevel())});
 }
 
-// 加载历史日志
-async function loadModalHistoryLogs() {
-    if (!window.ws || window.ws.readyState !== WebSocket.OPEN) return;
-
-    const levelFilter = Tianshan.logLevel();
-
-    // 通过 WebSocket 请求历史日志
-    window.ws.send({
-        type: 'log_get_history',
-        limit: 500,
-        minLevel: 1,
-        maxLevel: parseInt(levelFilter)
-    });
-}
-
-// 更新模态框WebSocket状态显示
-function updateModalWsStatus(connected) {
-    const statusEl = document.getElementById('modal-ws-status');
-    if (statusEl) {
-        if (connected) {
-            statusEl.className = 'ws-status connected';
-            statusEl.title = t('promptRepair.logConnected');
-        } else {
-            statusEl.className = 'ws-status connecting';
-            statusEl.title = t('promptRepair.logDisconnected');
-        }
-    }
+function updateModalWsStatus() {
+    const status = document.getElementById('modal-ws-status');
+    if (!status) return;
+    status.className = logStream?.ready ? 'ws-status connected' : 'ws-status connecting';
+    status.title = t(logStream?.ready ? 'promptRepair.logConnected' : 'promptRepair.logDisconnected');
 }
 
 function updateModalLogFilter() {
-    const levelFilter = Tianshan.logLevel();
-    const minLevel = parseInt(levelFilter);
-
-    // 更新 WebSocket 订阅级别
-    if (modalLogOpen && window.ws && window.ws.readyState === WebSocket.OPEN) {
-        window.ws.send({
-            type: 'log_set_level',
-            minLevel: minLevel
-        });
-    }
-
-    // 重新渲染现有日志
+    if (logStream?.ready)
+        window.ws.send({type:'log_set_level',minLevel:Number(Tianshan.logLevel())});
     renderModalLogs();
 }
 
@@ -188,28 +168,41 @@ function renderModalLogs() {
 }
 
 function clearModalLogs() {
+    logsCleared = true;
     modalLogEntries.length = 0;
     renderModalLogs();
 }
 
-// 处理模态框实时日志消息
+function modalLogEntry(msg) {
+    const level = msg.level || 3;
+    return {level,levelName:getLevelName(level),tag:msg.tag || 'unknown',message:msg.message || '',
+        timestamp:msg.timestamp ?? Date.now(),task:msg.task || ''};
+}
+
 function handleModalLogMessage(msg) {
-    const logEntry = {
-        level: msg.level || 3,
-        levelName: getLevelName(msg.level || 3),
-        tag: msg.tag || 'unknown',
-        message: msg.message || '',
-        timestamp: msg.timestamp || Date.now(),
-        task: msg.task || ''
-    };
-
-    modalLogEntries.push(logEntry);
-
-    if (modalLogEntries.length > MAX_MODAL_LOG_ENTRIES) {
-        modalLogEntries.shift();  // 移除最旧的日志
+    if (msg.type === 'log_subscribed') {
+        if (!pendingLogAcks) return;
+        --pendingLogAcks;
+        if (pendingLogAcks || !logStream) return;
+        logStream.ready = true;
+        updateModalWsStatus();
+        if (msg.minLevel !== Number(Tianshan.logLevel())) updateModalLogFilter();
+        if (!logsCleared) loadModalHistoryLogs();
+        return;
     }
-
-    // 重新渲染
+    if (!logStream?.ready) return;
+    if (msg.type === 'log_history') {
+        const live = logStream.liveSinceRequest;
+        logStream.liveSinceRequest = null;
+        if (live === null || logsCleared) return;
+        // Replace only the rows present when the request was sent.
+        modalLogEntries.splice(0, Math.max(0,modalLogEntries.length-live), ...msg.logs.map(modalLogEntry));
+    } else {
+        if (logStream.liveSinceRequest !== null) ++logStream.liveSinceRequest;
+        modalLogEntries.push(modalLogEntry(msg));
+    }
+    if (modalLogEntries.length > MAX_MODAL_LOG_ENTRIES)
+        modalLogEntries.splice(0,modalLogEntries.length-MAX_MODAL_LOG_ENTRIES);
     renderModalLogs();
 }
 
@@ -226,6 +219,6 @@ export {
     MAX_MODAL_LOG_ENTRIES, clearModalLogs, closeTerminalLogsModal, debounceRenderModalLogs, escapeRegex,
     getLevelName, handleModalLogMessage, loadModalHistoryLogs, loadTerminalPage, modalLogDebounceTimer,
     modalLogEntries, modalLogOpen, renderModalLogs, showTerminalLogsModal,
-    subscribeToModalLogs, terminalClear, terminalDisconnect, unsubscribeFromModalLogs,
+    subscribeToModalLogs, terminalClear, terminalDisconnect, resetLogConnection,
     updateModalLogFilter, updateModalWsStatus
 }
