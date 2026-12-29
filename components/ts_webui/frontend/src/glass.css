@@ -210,16 +210,6 @@ html[data-theme=dark] .header .header-glass {background:rgb(38 38 38 / .7);color
 }
 #led-modal .sb {overflow-x:hidden}
 #led-modal .sf {overflow:visible}
-#action-modal .rc:has(.light-range) {width:min(58%,264px);min-width:0}
-:where(html[data-keyboard-nav]) #action-modal .action-type-grid label:has(:focus-visible){outline:2px solid var(--accent-text)}
-#action-modal .rc .field:not(.num) {width:200px;min-width:0;max-width:100%}
-#action-modal .action-type-grid>.tile {padding:10px 12px;height:auto;min-height:42px;cursor:pointer}
-@media(max-width:520px){
- #action-modal .action-type-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
- #action-modal .row:has(.rc>:is(.field:not(.num),.text-field,.choice-field),.light-range) {flex-wrap:wrap}
- #action-modal .row:has(.rc>:is(.field:not(.num),.text-field,.choice-field),.light-range) .rc {width:100%;min-width:0}
- #action-modal .rc>:is(.field:not(.num),.text-field,.choice-field) {flex:1}
-}
 
 /* Product form geometry. SDK controls retain their own optical dimensions. */
 :root {--control-width:12.5rem;--field-gap:8px;--control-compact:32px;--control-regular:40px;--control-large:48px}

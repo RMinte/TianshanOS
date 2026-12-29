@@ -16,8 +16,6 @@ export {blockDirectoryWrites,setDirectory,setFlash,thumbError} from './pages/Fil
 export {operationSummary,appendSummary} from './OperationSummary'
 import {FileDialogs} from './pages/FileDialogs'
 export {fileDialogs,filePreview,uploadState,setCrumbs} from './pages/FileDialogs'
-import {ActionEditor} from './pages/ActionEditor'
-export {actionListFailure,actionFields,actionDraft,startAction,actionImages,imageOwner} from './pages/ActionEditor'
 import {LightEditor} from './pages/LightEditor'
 export {lightEditor,readLightEditor} from './pages/LightEditor'
 export {bootTime} from './pages/System'
@@ -206,7 +204,6 @@ function Workbench(){
 
 
     <LightEditor/>
-    <ActionEditor/>
     <FileDialogs/>
     <CardPreparation/>
 

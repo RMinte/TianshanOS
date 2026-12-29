@@ -6,7 +6,6 @@ import {
     refreshAutomationStatus, refreshRules, refreshSources, renderAutomationStatus, shortcutText,
     updateAutomationLock
 } from "../automation/rules.js"
-import { refreshActions } from "../automation/templates.js"
 import { closeModal } from "../session/automation.js"
 
 function runtimeText(key) {
@@ -40,7 +39,7 @@ const automationReads = new Map();
 let automationUiGeneration = 0;
 let automationConfigStatus = null;
 const configText = (key, params) => t('automationConfig.' + key, params);
-const configEndpoints = {rules: 'automation.rules.delete', actions: 'automation.actions.delete',
+const configEndpoints = {rules: 'automation.rules.delete',
     commands: 'ssh.commands.remove', hosts: 'ssh.hosts.remove', sources: 'automation.sources.delete', variables: 'automation.variables.delete'};
 function configurationRead(kind) {
     const pageCurrent = capturePageValidity(), generation = automationUiGeneration;
@@ -148,7 +147,6 @@ function bindConfigurationEditor(modal, kind, version) {
         if (modal._configuration === context) {
             modal.dataset.configurationClosed = 'true';
             if (modal.id === 'add-rule-modal') {if(modal.isConnected)Tianshan.ruleEditor.clear();}
-            else if (modal.id==='action-modal'){if(modal.isConnected)Tianshan.actionFields(null);}
             else if (['source-edit-modal','add-source-modal'].includes(modal.id)) {if(modal.isConnected)Tianshan.sourceEditor(null);}
             else if (['host-edit-modal','revoke-host-modal'].includes(modal.id)){if(modal.isConnected)Tianshan.hostPanel(null);}
             else if (!['command-modal','deploy-key-modal'].includes(modal.id)) modal.remove();
@@ -186,7 +184,7 @@ async function configurationEditorParams(modalId, params) {
 }
 async function configurationEditorSave(modalId, endpoint, params) {
     const modal = document.getElementById(modalId), context = modal?._configuration;
-    if (maintenanceLocked && ['add-rule-modal','command-modal','source-edit-modal','add-source-modal','action-modal'].includes(modalId)) throw pageFailure('no_permission');
+    if (maintenanceLocked && ['add-rule-modal','command-modal','source-edit-modal','add-source-modal'].includes(modalId)) throw pageFailure('no_permission');
     if (!context) throw pageFailure('configuration_version_required');
     if (context.busy || context.stale || context.locked) return null;
     context.busy = true;
@@ -248,7 +246,7 @@ function configurationEditorRead(modalId) {
 }
 async function refreshConfigurationViews() {
     const calls = [];
-    if (document.getElementById('rules-list')) calls.push(refreshRules(), refreshActions(), refreshSources(), refreshAutomationStatus());
+    if (document.getElementById('rules-list')) calls.push(refreshRules(), refreshSources(), refreshAutomationStatus());
     if (document.getElementById('commands-list')) {
         const current = capturePageValidity();
         calls.push((async () => {
@@ -379,7 +377,7 @@ async function checkAutomationDependencies(version, current) {
 
 const configurationDeletesInFlight = new Set();
 async function deleteConfiguration(kind, id, name = id, view = configurationList(kind)) {
-    if (maintenanceLocked && ['commands','rules','sources','actions','variables'].includes(kind)) return;
+    if (maintenanceLocked && ['commands','rules','sources','variables'].includes(kind)) return;
     const key = kind + ':' + id;
     if (configurationDeletesInFlight.has(key)||document.getElementById('configuration-delete-modal')) return;
     const version = view?.version;
@@ -387,7 +385,7 @@ async function deleteConfiguration(kind, id, name = id, view = configurationList
     configurationDeletesInFlight.add(key);
     if (kind === 'variables') document.getElementById('user-variables-modal')?.classList.add('hidden');
     const pageCurrent = capturePageValidity();
-    const op = {rules: 'rule.delete', actions: 'action.delete', commands: 'command.delete', sources: 'source.delete', hosts: 'host.remove', variables: 'variable.delete'}[kind];
+    const op = {rules: 'rule.delete', commands: 'command.delete', sources: 'source.delete', hosts: 'host.remove', variables: 'variable.delete'}[kind];
     let force=false,impact=null,ready=false,busy=false,stale=false,pauseRequired=false,previewError,errorMessage,modal;
     const current=()=>pageCurrent()&&modal.isConnected;
     function cleanup(){
@@ -442,7 +440,7 @@ async function deleteConfiguration(kind, id, name = id, view = configurationList
         } catch (error) {if(current())errorMessage=describeFailure({op, params: {name}, error, write: true});}
         finally {busy = false;if (current()) render();}
     }
-    const choices=['actions','commands','hosts'].includes(kind)?(view.items||[]).filter(r=>r?.id&&r.id!==id&&r.enabled!==false):[];
+    const choices=['commands','hosts'].includes(kind)?(view.items||[]).filter(r=>r?.id&&r.id!==id&&r.enabled!==false):[];
     Tianshan.deletion({title:configText('deleteTitle',{name}),choices,cancel:()=>{if(!busy)cleanup()},submit,recheck,
         select:next=>{if(!busy){force=next;render()}},force,ready,busy,stale,pauseRequired,locked:maintenanceLocked});
     modal=document.getElementById('configuration-delete-modal');

@@ -404,7 +404,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         "goAutomation": "打开自动化"
 },
     promptRepair: {
-        commandOutput: "命令原始输出",
         taskResults: '配置应用任务记录',
         taskAttempt: '第 {attempt} 次：{path}',
         retry: '重试',
@@ -443,10 +442,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         "wwwPartial": "固件已写入，但 WebUI 升级失败；尚未请求重启。",
         "wwwRetry": "重试 WebUI 升级",
         "variableCount": "{count} 个变量",
-        "variableExample": "例如：system.flag",
-        "valueExample": "例如：true、123、${other_var}",
-        "webhookConfig": "Webhook 配置",
-        "qrVariableHint": "文本或网址，支持 ${变量名}",
         "noHosts": '暂无已保存的连接，请前往“安全”→“管理远程连接”添加。',
         "noCommands": '该主机暂无指令，请前往“指令”页面添加。',
         "chooseCommand": "请选择命令",
@@ -986,7 +981,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         settingsTitle: 'LED 设置',
         title: 'LED 控制',
         brightness: '亮度',
-        color: '颜色',
         effect: '特效',
         allOff: '全部关闭',
         saveConfig: '保存配置',
@@ -995,8 +989,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         qrcode: 'QR 码',
         font: '字体',
         align: '对齐',
-        foregroundColor: '前景色',
-        errorLevel: '纠错级别',
     },
     
     // 网络
@@ -1212,7 +1204,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         status: '引擎状态',
         sources: '数据源',
         rules: '规则列表',
-        actions: '动作模板',
         addSource: '添加数据源',
         addRule: '添加规则',
         editRule: '编辑规则',
@@ -1222,8 +1213,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         ruleName: '规则名称',
         conditionLogic: '条件逻辑',
         ruleOptions: '规则选项',
-        actionId: '动作 ID',
-        actionType: '动作类型',
         asyncAction: '异步执行',
         manualTrigger: '手动触发',
         viewVariables: '查看变量',
@@ -1235,25 +1224,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         selectVariableTitle: '选择变量',
         searchVariable: '搜索变量…',
         loadingVariables: '加载变量列表…',
-        // CLI command config
-        cliConfig: 'CLI 命令配置',
-        cliPlaceholder: '如：gpio --set 48 1',
-        fan: '风扇',
-        advancedOptions: '高级选项',
-        resultVariable: '结果变量',
-        resultVarPlaceholder: '如：cli.result',
-        resultVariableHint: '存储命令输出到变量',
-        timeout: '超时时间',
-        // SSH command config
-        sshCmdConfig: 'SSH 命令配置',
-        selectCommand: '选择命令',
-        sshCmdHint: '从“指令”页面选择已保存的指令',
-        // LED control config
-        ledConfig: 'LED 控制配置',
-        selectLedDeviceHint: '选择要控制的 LED 设备',
-        programEffect: '程序动画',
-        displayImage: '显示图像',
-        displayQrCode: '显示QR码',
         // 添加数据源弹窗
         addSourceTitle: '添加外部数据源',
         restTab: 'REST API',
@@ -1303,24 +1273,10 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         executionActions: '执行动作',
         pleaseEnterRuleId: '请输入规则 ID',
         pleaseEnterRuleName: '请输入规则名称',
-        // 新建动作模板弹窗
-        newActionTemplate: '新建动作模板',
-        basicInfo: '基本信息',
-        displayNamePlaceholder: '如：重启推理计算机',
-        leaveEmptyUseId: '留空则使用 ID',
-        executionDelay: '执行延迟',
-        asyncExecute: '异步执行',
-        pleaseSelectActionType: '请选择动作类型',
         selectTriggerVarTitle: '选择触发条件变量',
         selectConditionVar: '选择条件变量',
         systemVariables: '系统变量',
         noVariablesAvailable: '没有可用的变量',
-        actionTypeCli: 'CLI 命令',
-        actionTypeSsh: 'SSH 命令',
-        actionTypeLed: 'LED 控制',
-        actionTypeLog: '日志记录',
-        actionTypeSetVar: '设置变量',
-        actionTypeWebhook: 'Webhook',
     },
 
     // 登录
@@ -1421,7 +1377,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         filterApplied: '滤镜 {filter} 已应用',
         ledConfigSaved: '{device} 配置已保存',
         ledConfigSavedWithAnim: '{device} 配置已保存: {anim}',
-        enterQrContent: '请输入QR码内容',
         enterKeyId: '请输入密钥 ID',
         keyGenerated: '已生成密钥“{name}”',
         terminalDisconnected: '终端已断开',
@@ -1442,16 +1397,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         shutdownSettingsSaved: '关机设置已保存',
         defaultsRestored: '已恢复默认设置',
         // 表单验证
-        fillActionId: '请填写动作 ID',
-        fillCommand: '请填写命令行',
-        selectSshCommand: '请选择 SSH 命令',
-        selectLedDevice: '请选择 LED 设备',
-        enterText: '请输入文本内容',
         selectFilter: '请选择滤镜',
-        fillLogMessage: '请填写日志消息',
-        fillVarName: '请填写变量名',
-        fillVarValue: '请填写变量的值',
-        fillWebhookUrl: '请填写 Webhook URL',
         passwordShort: '密码至少 8 位',
         ssidRequired: '请输入 SSID',
         processing: '处理中…',
@@ -1463,7 +1409,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         // 网络
         wifiModeChanged: 'Wi-Fi 模式已切换为 {mode}',
         // 文件操作
-        enterQrContent: '请输入 QR 码内容',
         selectFileToDelete: '请先选择要删除的文件',
         selectFileToDownload: '请先选择要下载的文件',
         noDownloadableFiles: '选中的项目中没有可下载的文件（文件夹不支持下载）',
@@ -1783,7 +1728,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         loadingHosts: '加载主机列表…',
         cancelEsc: '取消 (Esc)',
         selectKey: '选择密钥',
-        selectDevice: '选择设备',
         noDeployedHostsMsg: '暂无已保存的连接',
         deployKeyAtSecurityHint: '请先到 <a href="#/security">安全</a> 页面部署 SSH 公钥',
         noVariableData: '该指令暂无变量数据，请先执行一次',
@@ -2057,16 +2001,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     
     // 自动化页面
     automationPage: {
-        actionCliHintShort: '支持 gpio、device、fan、led、net 等',
-        quickAgxOn: "推理计算机开机",
-        quickAgxRestart: "推理计算机重启",
-        quickLedEffect: 'LED 动画',
-        actionIdHintShort: '字母、数字和下划线',
-        actionIdPh: '如：restart_app',
-        asyncHintShort: 'API 立即返回，动作在后台队列执行',
-        ctrlFill: '填充',
-        ctrlTypeHint: '灯带：填充 · 动画 · 亮度 · 关闭；矩阵屏另有文本 · 图像 · QR 码 · 滤镜 · 停止滤镜 · 停止文本',
-        logMsgHintShort: '支持变量：${变量名}',
         uptimeSecsBrief: '{n} 秒',
         uptimeMinSecBrief: '{m} 分 {s} 秒',
         uptimeHrMinBrief: '{h} 时 {m} 分',
@@ -2091,55 +2025,21 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         labelHeader: '标签',
         typeHeader: '类型',
         updateIntervalHeader: '更新间隔',
-        // 动作模板表格
-        actionNameHeader: '名称',
-        actionTypeHeader: '类型',
-        actionModeHeader: '模式',
-        syncMode: '同步',
-        descriptionHeader: '描述',
-        requestBodyHint: 'JSON 格式，支持变量',
         noRules: '暂无规则，点击“添加”创建第一条',
         noSources: '暂无数据源，点击“添加”创建第一个',
-        noActions: '暂无动作模板，点击“添加”创建',
         saveRuleChanges: '保存修改',
         sourceNoData: '该数据源暂无变量数据',
         configSourceFirst: '请先配置数据源并启用',
         testRequesting: '正在请求…',
         testConnected: '连接成功，已收到数据',
-        noExtraParams: '此滤镜无额外参数',
         selectHostPrompt: '-- 请选择主机 --',
         // Socket.IO 测试
         eventDataNotJson: '事件数据非 JSON 格式，无法解析字段',
         hintAutoDiscoverEvent: '提示：留空事件名称可自动发现服务器推送的事件',
-        autoFilledByCmd: '由选择的指令自动填入',
-        commandDetails: '命令详情',
-        selectDevice: '-- 选择设备 --',
-        controlType: '控制类型',
-        brightnessOnly: '仅调节亮度',
-        turnOff: '关闭',
-        textDisplay: '文本显示',
-        filterDisplay: '后处理滤镜',
-        filterStop: '停止滤镜',
-        textStop: '停止文本',
-        turnOffDevice: '关闭设备',
-        logConfig: '日志配置',
-        logLevel: '级别',
-        logMessage: '消息',
-        varConfig: '变量配置',
-        varNameLabel: '变量名',
-        method: '方法',
-        requestBody: '请求体',
-        indexPlaceholder: '索引',
-        insertVariableTitle: '插入变量',
-        imagePathHint: '支持 PNG、JPG、BMP、GIF 格式，路径支持变量',
-        centerDisplay: '居中显示',
-        saveAction: '保存动作',
-        commandLine: '命令行',
         // 快捷操作
         noQuickActions: '暂无快捷操作',
         quickActionsHint: '没有规则勾选“在首页显示”。你可以在“自动化”页新建规则，或编辑已有规则并勾选“在首页显示”。',
         interval: '间隔',
-        actionLogMsgPlaceholder: '如: 设备状态变更: ${device.status}',
         execute: '执行',
         repeatOnce: '单次',
         repeatWhileTrue: '条件持续时重复',
@@ -2147,46 +2047,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         repeatTimes: '次数',
         execCondition: '执行条件',
         value: '值',
-        // 文件/图像选择
-        noImageFiles: '没有找到图像文件',
-        supportedFormats: '支持 PNG、JPG、BMP、GIF 格式',
-        // LED 动作配置
-        ledOffHint: '关闭 LED 设备，无需额外参数',
-        filterStopHint: '停止当前运行的滤镜效果，无需额外参数',
-        textStopHint: '停止当前运行的文本覆盖层，无需额外参数',
-        textContentLabel: '文本内容',
-        textPlaceholder: '要显示的文本，支持 ${变量名}',
-        scroll: '滚动',
-        scrollNone: '无滚动',
-        scrollLeft: '向左',
-        scrollRight: '向右',
-        scrollUp: '向上',
-        scrollDown: '向下',
-        autoPos: '自动位置',
-        loopScroll: '循环滚动',
         imagePath: '图像路径',
-        imagePathPlaceholder: '/sdcard/images/xxx.png 或 ${变量名}',
-        // LED 动作 placeholder
-        ledIndexPlaceholder: '255=全部',
-        qrContentLabel: '编码内容',
-        qrBgImage: '背景图（可选）',
-        filterLabel: '滤镜',
-        filterPulse: '脉冲',
-        filterBreathing: '呼吸',
-        filterBlink: '闪烁',
-        filterWave: '波浪',
-        filterScanline: '扫描线',
-        filterGlitch: '故障艺术',
-        filterRainbow: '彩虹',
-        filterSparkle: '闪耀',
-        filterPlasma: '等离子体',
-        filterSepia: '怀旧',
-        filterPosterize: '色阶分离',
-        filterContrast: '对比度',
-        filterInvert: '反色',
-        filterGrayscale: '灰度',
-        // 变量动作 placeholder
-        varValuePlaceholder: '支持表达式和变量引用',
     },
     
     // 风扇控制
@@ -2391,7 +2252,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     },
     
     // 数据监控组件
-    inputRepair: {"invalidNumber": "请输入范围内的有效数值。", "minMax": "最大值必须大于最小值。", "immutableId": "编辑时不能更改 ID。",  "defaultFilter": "这项滤镜沿用原有默认设置；调整参数后，会保存自定义设置。", "defaultParam": "默认"},
+    inputRepair: {"invalidNumber": "请输入范围内的有效数值。", "minMax": "最大值必须大于最小值。"},
 
     dataWidget: {
         addWidget: '添加组件',
@@ -2574,7 +2435,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         // 原有
         on: '已开启',
         off: '已关闭',
-        defaultFont: '默认',
         quickActionsLoadFailed: '无法加载快捷操作',
         realTimeUpdating: '实时更新中',
         noLedDevices: '未找到 LED 设备',
@@ -2591,7 +2451,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         stopEffect: '停止动画',
         filterEffect: '滤镜效果',
         noEffects: '暂无可用动画',
-        effects: '程序动画',
         selectAnimation: '请先选择一个动画',
         // Modal - Effect
         effectTitle: '程序动画',
@@ -2756,15 +2615,11 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         // 系统
         psramUnavailable: '不可用',
         displayStats: '显示 {filtered}/{total} 条',
-        editActionTemplate: '编辑动作模板',
-        // 动作
-        updateAction: '更新',
         // 验证错误
         lowVoltageError: '低电压阈值必须小于恢复电压阈值',
         shutdownDelayError: '关机倒计时必须在 10-600 秒之间',
         // 预览
         noDescription: '无描述',
-        configNotSet: '(未配置)',
         // 模式匹配结果
         expectPatternConfigured: '未配置',
         extractedNone: '无',
@@ -2942,8 +2797,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
     dataSource: {
         responseNotJson: '响应非 JSON 格式，无法解析字段',
         messageNotJson: '消息非 JSON 格式，无法解析字段',
-        selectImageFile: '选择图像文件',
-        selectBgImage: '选择背景图',
     },
 
     // 变量预览
@@ -2959,7 +2812,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
 
     // 规则配置导入导出
 
-    // 动作模板导入导出
 
     // 失败提示的统一目录。一条失败提示 = {action}（每个按钮自己的）+ {why}（原因）+ {hint}（下一步）。
     // why 不带句号，hint 是完整的一句；没有 hint 的原因只写 why。写法规范见 docs/ 的提示语规范。
@@ -3151,7 +3003,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
             fanpage: { curveexportsdfailed: { failed: '风扇 {id} 曲线已保存到本地，SD 卡保存失败' }, readlog: { failed: '读取日志变量失败' }, applycurve: { failed: '应用风扇曲线失败', unknown: '暂时无法确认是否已应用风扇曲线' }, savesettings: { failed: '保存风扇设置失败', unknown: '暂时无法确认是否已保存风扇设置' }, bind: { failed: '绑定温度变量失败', unknown: '暂时无法确认是否已绑定温度变量' }, unbind: { failed: '解除温度变量绑定失败', unknown: '暂时无法确认是否已解除温度变量绑定' }, importcurve: { failed: '导入风扇曲线配置失败', unknown: '暂时无法确认是否已导入风扇曲线配置' } },
             ledpage: { ccexportfailed: { failed: '导出配置失败' } },
             // —— 通用的列表读取（各页都会用到）——
-            image: { list: { failed: '读取图片列表失败' } },
             variable: { list: { failed: '读取变量列表失败' }, delete: {failed: '删除变量“{name}”失败', unknown: '无法确认变量“{name}”是否已删除'} },
             host: {
                 list: { failed: '读取主机列表失败' },
@@ -3179,10 +3030,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
             fanDownload: { export: { failed: '导出“{name}”（{kind}）失败', done: '已导出“{name}”（{kind}）：{file}' }, },
             // —— 自动化 ——
             engine: {
-                start: { failed: '启动自动化引擎失败', unknown: '暂时无法确认是否已启动自动化引擎', done: '已启动自动化引擎' },
-                stop: { failed: '停止自动化引擎失败', unknown: '暂时无法确认是否已停止自动化引擎', done: '已停止自动化引擎' },
-                pause: { failed: '暂停自动化引擎失败', unknown: '暂时无法确认是否已暂停自动化引擎', done: '已暂停自动化引擎' },
-                reload: { failed: '重新加载自动化配置失败', unknown: '暂时无法确认是否已重新加载自动化配置', done: '已重新加载自动化配置' },
                 status: { failed: '读取自动化引擎状态失败' }
             },
             rule: {
@@ -3195,10 +3042,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
                 list: { failed: '读取规则列表失败' },
             },
             action: {
-                save: { failed: '保存动作模板“{name}”失败', unknown: '暂时无法确认是否已保存动作模板“{name}”', done: '已保存动作模板“{name}”' },
-                test: { failed: '测试动作模板“{name}”失败', unknown: '暂时无法确认是否已测试动作模板“{name}”', wait: '正在执行动作模板“{name}”…', done: '动作模板“{name}”执行成功' },
-                load: { failed: '读取动作模板“{name}”的内容失败' },
-                delete: { failed: '删除动作模板“{name}”失败', unknown: '暂时无法确认是否已删除动作模板“{name}”', done: '已删除动作模板“{name}”' },
                 list: { failed: '读取动作模板列表失败' }
             },
             source: {

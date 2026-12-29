@@ -13,7 +13,6 @@ import { fieldError } from "../network/settings.js"
 import { releaseExecDisplay } from "../commands/execution.js"
 import { maintenanceLocked } from "../security/account.js"
 import { copyTextToClipboard, reportFailure, showToast } from "../shared/feedback.js"
-import { refreshActions } from "./templates.js"
 import { showAddSourceModal, sourceTypeLabel } from "./sources.js"
 import { showAddRuleModal, stepLabel } from "./editor.js"
 
@@ -60,7 +59,7 @@ function updateAutomationLock() {
     document.querySelectorAll('[data-auto-write]').forEach(b => {
         b.disabled = maintenanceLocked || (b.classList.contains('command-empty-action') && !window._cmdHostsList?.length);
     });
-    for (const id of ['add-rule-modal','command-modal','source-edit-modal','add-source-modal','configuration-delete-modal','action-modal']) {
+    for (const id of ['add-rule-modal','command-modal','source-edit-modal','add-source-modal','configuration-delete-modal']) {
         const modal = document.getElementById(id);
         if (!modal || modal.classList.contains('hidden')) continue;
         modal.querySelectorAll('.sf .primary').forEach(b => {
@@ -154,7 +153,7 @@ async function loadAutomationPage() {
         // A newer settings read owns the snapshot, not this page's initial lists.
         if (status!==null && !status?.active_version) setAutomationConfigStatusState(null);
         updateAutomationLock();
-        await Promise.allSettled([refreshAutomationStatus(), refreshRules(), refreshSources(), refreshActions()]);
+        await Promise.allSettled([refreshAutomationStatus(), refreshRules(), refreshSources()]);
     };
     if (typeof subscriptionManager!=='undefined' && subscriptionManager && router.navigation) {
         const manager=subscriptionManager;
@@ -205,22 +204,6 @@ async function refreshAutomationStatus() {
 }
 
 /**
- * 自动化引擎控制
- */
-async function automationControl(action) {
-    const op = `engine.${action}`;   // start | stop | pause | reload
-    const endpoint = `automation.${action}`;
-    try {
-        const result = await api.call(endpoint);
-        if (result.code === 0) showToast(t(`failure.ops.${op}.done`), 'success');
-        else reportFailure({ op, result, endpoint });
-    } catch (error) {
-        reportFailure({ op, error, endpoint, write: true });
-    }
-    await refreshAutomationStatus();   // whatever happened, show the engine's real state
-}
-
-/**
  * 刷新规则列表
  */
 async function refreshRules() {
@@ -251,7 +234,6 @@ async function refreshRules() {
  * 切换规则启用状态
  */
 const ruleNames = new Map();   // rule id -> display name (filled by refreshRules) so messages can name the rule
-const actionNames = new Map();   // action template id -> display name (filled by refreshActions)
 const sourceNames = new Map();   // data source id -> display name (filled by refreshSources)
 
 async function toggleRule(id, enable) {
@@ -341,7 +323,7 @@ function formatVariableUpdateTime(variable) {
 }
 
 export {
-    actionNames, automationControl, closeExternalSources, copyTechnicalId, duplicateRule, formatAgeMs,
+    closeExternalSources, copyTechnicalId, duplicateRule, formatAgeMs,
     formatTimeAgo, formatVariableUpdateTime, loadAutomationPage, newAutomationId,
     refreshAutomationStatus, refreshRules, refreshSources, renderAutomationStatus, renderRuleTile,
     ruleNames, setAutomationEnabled, shortcutText, showExternalSources, sourceNames,

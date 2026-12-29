@@ -404,7 +404,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         "goAutomation": "Open Automation"
 },
     promptRepair: {
-        commandOutput: "Original command output",
         taskResults: 'Configuration task history',
         taskAttempt: 'Attempt {attempt}: {path}',
         pageLoadFailed: 'Could not load this page. Try again.',
@@ -442,10 +441,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         "wwwPartial": "The firmware was written, but the web interface update failed. No restart was requested.",
         "wwwRetry": "Retry web interface update",
         "variableCount": "Variables: {count}",
-        "variableExample": "Example: system.flag",
-        "valueExample": "Examples: true, 123, ${other_var}",
-        "webhookConfig": "Webhook settings",
-        "qrVariableHint": "Enter text or a URL. You can use ${variable_name}.",
         "noHosts": "No saved connections. Set one up under Security → Manage remote access.",
         "noCommands": "No commands for this host. Add one in Quick commands.",
         "chooseCommand": "Select a command",
@@ -985,7 +980,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         settingsTitle: 'LED settings',
         title: 'LED control',
         brightness: 'Brightness',
-        color: 'Color',
         effect: 'Effect',
         allOff: 'Turn all lights off',
         saveConfig: 'Save settings',
@@ -994,8 +988,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         qrcode: 'QR code',
         font: 'Font',
         align: 'Alignment',
-        foregroundColor: 'Foreground',
-        errorLevel: 'Error correction level',
     },
     
     // Network
@@ -1208,21 +1200,9 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         cmdRowNote: 'Select a command with an output variable prefix. You can set one in Quick commands.',
         cmdDetailTitle: 'Command details',
         optionalTag: 'Optional',
-        displayQrCode: "Display QR code",
-        displayImage: "Display image",
-        programEffect: "Animation",
-        selectLedDeviceHint: "Select the LED device to control.",
-        ledConfig: "LED control settings",
-        sshCmdHint: "Select a command saved in Quick commands.",
-        sshCmdConfig: "SSH command settings",
-        resultVariableHint: "Store command output in this variable.",
-        fan: "Fan",
-        cliPlaceholder: "e.g., gpio --set 48 1",
-        cliConfig: "Console command settings",
         status: 'Engine status',
         sources: 'Data sources',
         rules: 'Rules',
-        actions: 'Action templates',
         addSource: 'Add source',
         addRule: 'Add rule',
         editRule: 'Edit rule',
@@ -1232,15 +1212,12 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         ruleName: 'Rule name',
         conditionLogic: 'Logic',
         ruleOptions: 'Rule options',
-        actionId: 'Action ID',
-        actionType: 'Action type',
         asyncAction: 'Continue without waiting',
         manualTrigger: 'Run manually',
         viewVariables: 'View variables',
         conditionValue: 'Value',
         operatorContains: 'Contains',
         delay: 'Delay',
-        selectCommand: 'Select a command',
         // Add source modal
         addSourceTitle: 'Add data source',
         restTab: 'REST API',
@@ -1290,33 +1267,15 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         executionActions: 'Actions to run',
         pleaseEnterRuleId: 'Enter a rule ID.',
         pleaseEnterRuleName: 'Enter a rule name.',
-        // New action template modal
-        newActionTemplate: 'New action template',
-        basicInfo: 'Basic info',
-        displayNamePlaceholder: 'e.g., Restart the Inference Computer',
-        leaveEmptyUseId: 'Leave blank to use the ID.',
-        executionDelay: 'Execution delay',
-        asyncExecute: 'Run asynchronously',
-        pleaseSelectActionType: 'Select an action type.',
         selectTriggerVarTitle: 'Select a condition variable.',
         selectConditionVar: 'Select a condition variable',
         systemVariables: 'System variables',
         noVariablesAvailable: 'No variables available',
-        actionTypeCli: 'CLI command',
-        actionTypeSsh: 'SSH command',
-        actionTypeLed: 'LED control',
-        actionTypeLog: 'Log',
-        actionTypeSetVar: 'Set variable',
-        actionTypeWebhook: 'Webhook',
         // Variable selection
         selectVariable: 'Select a variable',
         selectVariableTitle: 'Select a variable',
         searchVariable: 'Search variables…',
         loadingVariables: 'Loading variables…',
-        advancedOptions: 'Advanced options',
-        resultVariable: 'Result variable',
-        resultVarPlaceholder: 'e.g., cli.result',
-        timeout: 'Timeout',
     },
 
     // Login
@@ -1436,16 +1395,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         shutdownSettingsSaved: 'Shutdown settings saved',
         defaultsRestored: 'Defaults restored',
         // Form validation
-        fillActionId: 'Enter an action ID.',
-        fillCommand: 'Enter a command.',
-        selectSshCommand: 'Select an SSH command.',
-        selectLedDevice: 'Select an LED device.',
-        enterText: 'Enter the text to display.',
         selectFilter: 'Select a filter.',
-        fillLogMessage: 'Enter a log message.',
-        fillVarName: 'Enter a variable name.',
-        fillVarValue: 'Enter a value for the variable',
-        fillWebhookUrl: 'Enter the webhook URL.',
         // LED config save
         ledConfigSaved: 'Settings saved for {device}',
         ledConfigSavedWithAnim: 'Settings saved for {device} · {animation}',
@@ -1454,7 +1404,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         // Network
         wifiModeChanged: 'Wi-Fi mode set to {mode}',
         // File operations
-        enterQrContent: 'Enter the content for the QR code.',
         selectFileToDelete: 'Select the files or folders to delete.',
         selectFileToDownload: 'Select the files to download.',
         noDownloadableFiles: 'Select at least one file. Folders cannot be downloaded.',
@@ -1774,7 +1723,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         loadingHosts: 'Loading hosts…',
         cancelEsc: 'Cancel (Esc)',
         selectKey: 'Select a key',
-        selectDevice: 'Select a device',
         noDeployedHostsMsg: 'No saved connections',
         deployKeyAtSecurityHint: 'Deploy an SSH public key on the <a href="#/security">Security</a> page first.',
         noVariableData: 'Run this command once to see its variables.',
@@ -2047,16 +1995,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
     
     // Automation Page
     automationPage: {
-        actionCliHintShort: 'Supports commands such as gpio, device, fan, led, and net.',
-        quickAgxOn: 'Turn on the Inference Computer',
-        quickAgxRestart: 'Restart the Inference Computer',
-        quickLedEffect: 'LED effect',
-        actionIdHintShort: 'Use letters, digits, and underscores.',
-        actionIdPh: 'e.g. restart_app',
-        asyncHintShort: 'Queue the action and return immediately.',
-        ctrlFill: 'Fill',
-        ctrlTypeHint: 'LED strips support colors, effects, brightness, and power off. The matrix also supports text, images, QR codes, and filters.',
-        logMsgHintShort: 'Supports variables: ${var_name}',
         uptimeSecsBrief: '{n} s',
         uptimeMinSecBrief: '{m}\u00a0min {s}\u00a0s',
         uptimeHrMinBrief: '{h}\u00a0h {m}\u00a0min',
@@ -2081,55 +2019,21 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         labelHeader: 'Display name',
         typeHeader: 'Type',
         updateIntervalHeader: 'Interval',
-        // Action templates table
-        actionNameHeader: 'Name',
-        actionTypeHeader: 'Type',
-        actionModeHeader: 'Mode',
-        syncMode: 'Synchronous',
-        descriptionHeader: 'Description',
-        requestBodyHint: 'Enter JSON. You can use variables.',
         noRules: 'No rules yet. Select New rule to create one.',
         noSources: 'No data sources yet. Select Add source to create one.',
-        noActions: 'No action templates yet. Select Add to create one.',
         saveRuleChanges: 'Save changes',
         sourceNoData: 'No variables for this data source',
         configSourceFirst: 'Set up and enable the data source first.',
         testRequesting: 'Requesting…',
         testConnected: 'Connected. Data received.',
-        noExtraParams: 'This filter has no additional settings.',
         selectHostPrompt: 'Select a host',
         // Socket.IO test
         eventDataNotJson: 'Could not read the fields. The event data is not valid JSON.',
         hintAutoDiscoverEvent: 'Leave the event name blank to discover events automatically.',
-        autoFilledByCmd: 'Filled in from the selected command',
-        commandDetails: 'Command details',
-        selectDevice: 'Select a device',
-        controlType: 'Control type',
-        brightnessOnly: 'Brightness only',
-        turnOff: 'Turn off',
-        textDisplay: 'Text display',
-        filterDisplay: 'Post-processing filter',
-        filterStop: 'Stop filter',
-        textStop: 'Stop text overlay',
-        turnOffDevice: 'Turn off device',
-        logConfig: 'Log settings',
-        logLevel: 'Level',
-        logMessage: 'Message',
-        varConfig: 'Variable settings',
-        varNameLabel: 'Variable name',
-        method: 'Method',
-        requestBody: 'Request body',
-        indexPlaceholder: 'Index',
-        insertVariableTitle: 'Insert variable',
-        imagePathHint: 'Use a PNG, JPG, BMP, or GIF file. You can use variables in the path.',
-        centerDisplay: 'Center image',
-        saveAction: 'Save action',
-        commandLine: 'Command line',
         // Quick actions
         noQuickActions: 'No quick actions',
         quickActionsHint: "To add a quick action, open a rule in Automation and turn on “Show on the System page”.",
         interval: 'Interval',
-        actionLogMsgPlaceholder: 'e.g., Device status changed to ${device.status}',
         execute: 'Run',
         repeatOnce: 'Once',
         repeatWhileTrue: 'While condition is true',
@@ -2137,46 +2041,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         repeatTimes: 'Number of runs',
         execCondition: 'Step condition',
         value: 'Value',
-        // File/image selection
-        noImageFiles: 'No image files found',
-        supportedFormats: 'Supported formats include PNG, JPG, BMP, and GIF.',
-        // LED action config
-        ledOffHint: 'Turn off the LED device.',
-        filterStopHint: 'Stop the current filter.',
-        textStopHint: 'Stop the current text overlay.',
-        textContentLabel: 'Text content',
-        textPlaceholder: 'Enter the text to display. You can use ${variable}.',
-        scroll: 'Scroll',
-        scrollNone: 'No scrolling',
-        scrollLeft: 'Left',
-        scrollRight: 'Right',
-        scrollUp: 'Up',
-        scrollDown: 'Down',
-        autoPos: 'Automatic positioning',
-        loopScroll: 'Loop scrolling',
         imagePath: 'Image path',
-        imagePathPlaceholder: '/sdcard/images/example.png or ${variable}',
-        // LED action placeholders
-        ledIndexPlaceholder: '255 = all',
-        qrContentLabel: 'Content',
-        qrBgImage: 'Background image (optional)',
-        filterLabel: 'Filter',
-        filterPulse: 'Pulse',
-        filterBreathing: 'Breathing',
-        filterBlink: 'Blink',
-        filterWave: 'Wave',
-        filterScanline: 'Scanline',
-        filterGlitch: 'Glitch',
-        filterRainbow: 'Rainbow',
-        filterSparkle: 'Sparkle',
-        filterPlasma: 'Plasma',
-        filterSepia: 'Sepia',
-        filterPosterize: 'Posterize',
-        filterContrast: 'Contrast',
-        filterInvert: 'Invert',
-        filterGrayscale: 'Grayscale',
-        // Variable action placeholders
-        varValuePlaceholder: 'Use expressions or variable references.',
     },
     
     // Fan Control
@@ -2381,7 +2246,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
     },
     
     // Data Monitoring Widgets
-    inputRepair: {"invalidNumber": "Enter a valid number within the allowed range.", "minMax": "Maximum must be greater than minimum.", "immutableId": "The ID cannot be changed while editing.",  "defaultFilter": "This filter keeps its existing default settings. Adjust a parameter to save custom settings.", "defaultParam": "Default"},
+    inputRepair: {"invalidNumber": "Enter a valid number within the allowed range.", "minMax": "Maximum must be greater than minimum."},
 
     dataWidget: {
         addWidget: 'Add widget',
@@ -2564,7 +2429,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         // Original
         on: 'On',
         off: 'Off',
-        defaultFont: 'Default',
         quickActionsLoadFailed: 'Failed to load quick actions',
         realTimeUpdating: 'Live updates',
         noLedDevices: 'No LED devices found',
@@ -2581,7 +2445,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         stopEffect: 'Stop effect',
         filterEffect: 'Filter effect',
         noEffects: 'No effects available',
-        effects: 'Effects',
         selectAnimation: 'Select an animation first',
         // Modal - Effect
         effectTitle: 'Animation',
@@ -2747,15 +2610,11 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         // System
         psramUnavailable: 'Unavailable',
         displayStats: 'Showing {filtered} of {total} entries',
-        editActionTemplate: 'Edit action template',
-        // Actions
-        updateAction: 'Update',
         // Validation Errors
         lowVoltageError: 'The low voltage threshold must be below the recovery voltage threshold.',
         shutdownDelayError: 'Set the shutdown countdown to between 10 and 600 seconds.',
         // Preview
         noDescription: 'No description',
-        configNotSet: '(Not configured)',
         // Pattern Match Results
         expectPatternConfigured: 'Not configured',
         extractedNone: 'None',
@@ -2932,8 +2791,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
     dataSource: {
         responseNotJson: 'Could not read the fields. The response is not valid JSON.',
         messageNotJson: 'Could not read the fields. The message is not valid JSON.',
-        selectImageFile: 'Select image file',
-        selectBgImage: 'Select background image',
     },
 
     // Variable Preview
@@ -2949,7 +2806,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
 
     // Rule Config Import/Export
 
-    // Action Template Import/Export
 
     // Unified catalogue of failure messages. A failure message = {action} (per button) + {why} (reason) + {hint} (next step).
     // `why` has no final period; `hint` is a full sentence; reasons without a useful next step only have `why`.
@@ -3141,7 +2997,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
             fanpage: { curveexportsdfailed: { failed: 'Failed to save fan {id} settings to the SD card (browser download requested)' }, readlog: { failed: 'Failed to read the log variable' }, applycurve: { failed: 'Failed to apply the fan curve', unknown: 'Could not confirm whether the fan curve took effect' }, savesettings: { failed: 'Failed to save the fan settings', unknown: 'Could not confirm whether the fan settings were saved' }, bind: { failed: 'Failed to link the temperature variables', unknown: 'Could not confirm whether the temperature variables were linked' }, unbind: { failed: 'Failed to unlink the temperature variables', unknown: 'Could not confirm whether the temperature variables were unlinked' }, importcurve: { failed: 'Failed to import the fan settings', unknown: 'Could not confirm whether the fan settings were imported' } },
             ledpage: { ccexportfailed: { failed: 'Failed to export the settings' } },
             // -- Lists read by several pages --
-            image: { list: { failed: 'Failed to read the image list' } },
             variable: { list: { failed: 'Failed to read the variable list' }, delete: {failed: 'Failed to delete variable “{name}”', unknown: 'Could not confirm whether variable “{name}” was deleted'} },
             host: {
                 list: { failed: 'Failed to read the host list' },
@@ -3169,10 +3024,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
             fanDownload: { export: { failed: 'Failed to export “{name}” ({kind})', done: 'Exported “{name}” ({kind}): {file}' }, },
             // -- Automation --
             engine: {
-                start: { failed: 'Failed to start the automation engine', unknown: 'Could not confirm whether the automation engine started', done: 'Automation engine started' },
-                stop: { failed: 'Failed to stop the automation engine', unknown: 'Could not confirm whether the automation engine stopped', done: 'Automation engine stopped' },
-                pause: { failed: 'Failed to pause the automation engine', unknown: 'Could not confirm whether the automation engine paused', done: 'Automation engine paused' },
-                reload: { failed: 'Failed to reload the automation configuration', unknown: 'Could not confirm whether the automation configuration was reloaded', done: 'Automation configuration reloaded' },
                 status: { failed: 'Failed to read the automation engine status' }
             },
             rule: {
@@ -3185,10 +3036,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
                 list: { failed: 'Failed to read the rule list' },
             },
             action: {
-                save: { failed: 'Failed to save action template “{name}”', unknown: 'Could not confirm whether action template “{name}” was saved', done: 'Action template “{name}” saved' },
-                test: { failed: 'Failed to test action template “{name}”', unknown: 'Could not confirm the test result for action template “{name}”', wait: 'Running action template “{name}”…', done: 'Action template “{name}” ran successfully' },
-                load: { failed: 'Failed to read action template “{name}”' },
-                delete: { failed: 'Failed to delete action template “{name}”', unknown: 'Could not confirm whether action template “{name}” was deleted', done: 'Action template “{name}” deleted' },
                 list: { failed: 'Failed to read the action template list' }
             },
             source: {
