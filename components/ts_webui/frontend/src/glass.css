@@ -412,6 +412,7 @@ html button[data-glass-host].primary svg {color:inherit}
 :is(.user-menu .utility-trigger,#login-modal .auth-tools button):active {--tool-fill:var(--hair-strong)}
 .utility-disc {position:absolute;inset:0;opacity:0;z-index:-1;pointer-events:none;border-radius:50%}
 :is(#theme-menu,#lang-menu):not([data-glass-off])>[data-glass-list] {opacity:var(--panel-opacity,0);translate:none}
+:is(#theme-menu,#lang-menu)[data-glass-off]>[data-glass-list] {transform:none!important}
 @media (prefers-reduced-motion:reduce) {
  /* Let the observer see the SDK's final bounds without the global transition. */
  :is(#theme-menu,#lang-menu)>[data-glass-card-shadow] {transition-property:none}

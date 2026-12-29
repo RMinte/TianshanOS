@@ -3,7 +3,7 @@ import {currentSheet,subscribeSheets} from './SheetLayer'
 
 // Keep the complete SDK toast stack, including the offscreen glass, above
 // actions. Use the browser's normal popover lifecycle for menus on top of it.
-export function useNoticePlacement(count:number,mobile:boolean,details:boolean){
+export function useNoticePlacement(count:number,mobile:boolean,details:boolean,alertWithDetails:boolean){
  const base=mobile?94:64
  const [offset,setOffset]=useState(base)
  const [lines,setLines]=useState(8)
@@ -58,10 +58,10 @@ export function useNoticePlacement(count:number,mobile:boolean,details:boolean){
    // The product summary scrolls by whole 20px lines. The SDK's vertical
    // padding and border occupy 26px per item. A change of the height class
    // lets its own observer remeasure even when only the viewport changed.
-   // The single visible detail has two scroll panes, a 20px copy
-   // action and two 8px gaps. Inert siblings do not need content space.
-   const content=available-6-listOverhead
-   const room=details?(content-26-36)/2:content/count-26
+   // The detail has two scroll panes and a copy action. A simultaneous
+   // power alert needs its own padding and a third share of the line budget.
+   const content=Math.min(edge-space,available)-6-listOverhead
+   const room=details?(alertWithDetails?(content-52-36)/3:(content-26-36)/2):content/count-26
    const viewportLimit=innerHeight<=400?Math.min(80,innerHeight*.22):innerHeight*.23
    setLines(Math.min(8,Math.max(1,Math.floor(Math.min(room,viewportLimit)/20))))
    setOffset(space)
@@ -103,6 +103,6 @@ export function useNoticePlacement(count:number,mobile:boolean,details:boolean){
    cancelAnimationFrame(frame)
    resize.disconnect()
   }
- },[count,base,details])
+ },[count,base,details,alertWithDetails])
  return {offset,lines}
 }

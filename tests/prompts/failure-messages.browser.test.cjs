@@ -40,6 +40,9 @@ test('Updating a rear toast keeps its place and keyboard dismissal hands off rea
         await page.locator('[data-front] #toast').waitFor();
         assert.equal(await toastText(page),'Ahead');
         assert.deepEqual(await page.evaluate(()=>toastItems.map(item=>item.text)),['Ahead','Updated']);
+        await page.locator('[data-glass-toast]:has(#toast) > button[aria-label]').press('Tab');
+        await page.locator('.notice-stack button[aria-label="Clear"]').focus();
+        assert(await page.evaluate(()=>toastItems.every(item=>item.held)));
         await page.locator('[data-glass-toast]:has(#toast) > button[aria-label]').press('Enter');
         await page.locator('[data-glass-toast]:focus-within #toast').waitFor();
         assert.equal(await toastText(page),'Updated');

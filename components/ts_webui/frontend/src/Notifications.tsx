@@ -19,45 +19,63 @@ type Notice={
   onPresented?:()=>void
   onDismiss:()=>void
 }
-const stack=model<{hover:boolean,detail?:string}>({hover:false})
+const stack=model<{hover:boolean,active:Notice[]}>({hover:false,active:[]})
+const powerAlert=(item:Notice)=>!!item.stage&&!!item.pinned
 let leave:number|undefined
 function hover(inside:boolean){
  clearTimeout(leave)
  if(inside){
-  if(active.length>1&&!stack.read().hover)stack.update({hover:true})
- }else leave=window.setTimeout(()=>stack.update({hover:false}),160)
+  if(!stack.read().hover)stack.publish({hover:true})
+ }else leave=window.setTimeout(()=>stack.publish({hover:false}),160)
 }
-const listeners=new Set<()=>void>()
-let active:string[]=[]
-function subscribe(fn:()=>void){
-  listeners.add(fn)
-  return ()=>{listeners.delete(fn)}
-}
-function publish(ids:string[]){
-  active=ids
-  listeners.forEach(fn=>fn())
+
+// ToastHead is portaled into this region. Keep the SDK's own focus handler.
+function useNoticeReading(shown:boolean){
+ useLayoutEffect(()=>{
+  if(!shown)return
+  const region=document.querySelector<HTMLElement>('.notice-stack')
+  if(!region)return
+  const pointer=(event:PointerEvent)=>{
+   if(event.pointerType!=='mouse')return
+   const inside=event.type==='pointerenter'
+   clientActions.setToastHovered(inside)
+   hover(inside)
+  }
+  const focus=(event:FocusEvent)=>clientActions.syncToastTimers(event.type==='focusout'?event.relatedTarget:undefined)
+  region.addEventListener('pointerenter',pointer)
+  region.addEventListener('pointerleave',pointer)
+  region.addEventListener('focusin',focus)
+  region.addEventListener('focusout',focus)
+  return ()=>{
+   region.removeEventListener('pointerenter',pointer)
+   region.removeEventListener('pointerleave',pointer)
+   region.removeEventListener('focusin',focus)
+   region.removeEventListener('focusout',focus)
+  }
+ },[shown])
 }
 export function notify(item:Notice){
   const {key:id,type,text:title}=item
   const options={id,type,title,data:item,duration:Infinity,onDismiss(details:{cancel:()=>void}){
-    if(!active.includes(id))return
+    if(!stack.read().active.includes(item))return
     if(item.pinned)return details.cancel()
     forget(id)
     item.onDismiss()
   }}
   flushSync(()=>{
-    if(stack.read().detail===id)stack.publish({detail:undefined})
-    if(active.includes(id))toast.update(id,options)
-    else {
-      toast(options)
-      publish([id,...active])
+    const {active}=stack.read()
+    const previous=active.find(n=>n.key===id)
+    if(powerAlert(item)&&item.stage!==previous?.stage){
+      const detail=active.find(n=>n.expanded)
+      if(detail)detail.expanded=false
     }
+    stack.publish({active:previous?active.map(n=>n===previous?item:n):[item,...active]})
+    toast(options)
   })
 }
 function forget(id:string){
-  if(stack.read().detail===id)stack.publish({detail:undefined})
-  publish(active.filter(key=>key!==id))
-  if(active.length<=1)hover(false)
+  const active=stack.read().active.filter(n=>n.key!==id)
+  stack.publish(active.length?{active}:null)
 }
 export function dismiss(id:string){
   forget(id)
@@ -82,10 +100,10 @@ function NoticeBody({item,obscured,expanded}:{item:Notice,obscured:boolean,expan
     const corner=body.current?.closest('[data-glass-toast]')?.querySelector('button[aria-label="Close"]')
     corner?.setAttribute('aria-label',t('failure.details.close'))
   },[])
-  const ids=useSyncExternalStore(subscribe,()=>active)
+  const {active}=stack.useValue()
   const detail=useRef<HTMLPreElement>(null)
-  const shown=ids.includes(item.key)
-  const front=ids[0]===item.key
+  const shown=active.includes(item)
+  const front=active[0]===item
   useLayoutEffect(()=>{
     const host=body.current?.closest<HTMLElement>('[data-glass-toast]')
     const present=item.onPresented
@@ -103,7 +121,7 @@ function NoticeBody({item,obscured,expanded}:{item:Notice,obscured:boolean,expan
   },[item.onPresented,shown,obscured])
   const more=()=>{
     item.expanded=!expanded
-    stack.update({detail:expanded?undefined:item.key})
+    stack.update({active})
     clientActions.syncToastTimers()
   }
   return <div ref={body} data-notice={item.key} id={front?'toast':undefined} role={item.stage?'status':item.type==='error'||item.type==='warning'?'alert':'status'}
@@ -120,20 +138,19 @@ function NoticeBody({item,obscured,expanded}:{item:Notice,obscured:boolean,expan
 }
 export function Notifications(){
   const mobile=useSyncExternalStore(subscribeMobile,()=>phone.matches)
-  const {hover:inside,detail}=stack.useValue()
-  const count=useSyncExternalStore(subscribe,()=>Math.min(3,active.length))
-  const {offset,lines}=useNoticePlacement(count,mobile,!!detail)
+  const {hover:inside,active}=stack.useValue()
+  const count=Math.min(3,active.length)
+  const detail=active.find(n=>n.expanded)
+  const alert=active.find(powerAlert)
+  useNoticeReading(count>0)
+  const {offset,lines}=useNoticePlacement(count,mobile,!!detail,!!detail&&!!alert)
   return <GlassToaster className="notice-stack" side="bottom" align="center" offset={offset} maxVisible={3}
-    expanded={inside||!!detail} labels={typeof i18n!=='undefined'&&i18n.isReady()?{clear:t('common.clear'),less:t('toast.collapseMore')}:undefined}>
+    expanded={!!detail||count>1&&(inside||!!alert)} labels={typeof i18n!=='undefined'&&i18n.isReady()?{clear:t('common.clear'),less:t('toast.collapseMore')}:undefined}>
     {entry=>{
      const item=entry.data as Notice
-     const hidden=!!detail&&item.key!==detail
-     return <GlassToast inert={hidden||undefined} className={hidden?'notice-obscured':'notice-lines-'+lines}
-       onPointerEnter={e=>{if(e.pointerType==='mouse'){clientActions.setToastHovered(true);hover(true)}}}
-       onPointerLeave={e=>{if(e.pointerType==='mouse'){clientActions.setToastHovered(false);hover(false)}}}
-       onFocus={()=>clientActions.syncToastTimers()}
-       onBlur={e=>clientActions.syncToastTimers(e.relatedTarget)}>
-       <NoticeBody item={item} obscured={hidden} expanded={detail===item.key}/>
+     const hidden=!!detail&&item!==detail&&item!==alert
+     return <GlassToast inert={hidden||undefined} className={hidden?'notice-obscured':'notice-lines-'+lines}>
+       <NoticeBody item={item} obscured={hidden} expanded={detail===item}/>
      </GlassToast>
     }}
   </GlassToaster>
