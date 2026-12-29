@@ -25,9 +25,10 @@ function optics(){
  const attached=new WeakMap(),sources=new WeakMap(),states=new WeakMap(),canvasIds=new WeakMap()
  let serial=0
  const canvasId=c=>{if(!canvasIds.has(c))canvasIds.set(c,++serial);return canvasIds.get(c)}
+ const deviceGroups='.page-system .device-tools > [role=group]'
  const layers={
   card:'#auth-card-shell > [data-glass-host]',input:'#login-form [data-glass-host]:has(#username)',button:'#login-submit',
-  sweep:'[data-sweep-band],[data-glass-gather]',badge:'.lg-badge-anchor [role=status]','button-group':'.page-system .pw-slot + [role=toolbar]',
+  sweep:'[data-sweep-band],[data-glass-gather]',badge:'.lg-badge-anchor [role=status]','button-group':deviceGroups+':first-child',
   dialog:'.confirm-sheet','slide-to-confirm':'[data-lg-slide]',slider:'.fan-slider',toast:'[data-glass-toast]',
   'tab-bar':'.mobile-sections',popover:'.user-menu,#theme-menu',menu:'.user-menu,#lang-menu',
   tabs:'.page-network [data-glass-host]:has([role=radio])',select:'#net-tab-wifi [data-slot=select-trigger],#net-tab-wifi [data-slot=select-content]',
@@ -132,7 +133,8 @@ function optics(){
  })
  function frame(time){
   if(data.name){
-   const hosts=[...document.querySelectorAll(layers[data.name])]
+   // Track both buttons' motion, but count only the pressed button's glass draws.
+   const hosts=[...document.querySelectorAll(data.name==='button-group'?deviceGroups:layers[data.name])]
    const found=[...document.querySelectorAll('canvas')].filter(subject)
    const rect=el=>{const r=el.getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(n=>Math.round(n*100)/100)}
    data.samples.push([time,hosts.map(rect),found.map(c=>[canvasId(c),c.width,c.height,...rect(c)])])
@@ -209,7 +211,7 @@ async function run(browser,srv,dir,group){
     if(name==='slider')await page.evaluate(()=>updateFanInfo({temperature:45,temp_valid:true,fans:[{id:0,mode:'manual',enabled:true,duty:40,requested_duty:40}]}))
     selector=({
      card:'#auth-card-shell [data-glass-host]',input:'#username',button:'#login-submit',sweep:'#login-submit',
-     badge:'#sys-ota-btn','button-group':'.page-system .pw-slot + [role=toolbar] button',
+     badge:'#sys-ota-btn','button-group':'.page-system .device-tools > [role=group]:first-child button',
      dialog:'.page-system button[aria-label].dg','slide-to-confirm':'[data-glass-slide=track]',
      slider:'.fan-slider',toast:'#services-trigger','tab-bar':'.mobile-sections [role=tab][aria-selected=true]',
      popover:'#theme-toggle',menu:'#lang-switch button',tabs:'.page-network [role=radio]',select:'#net-tab-wifi [role=combobox]',

@@ -60,10 +60,10 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.mouse.move(5, 5);
             await page.waitForFunction(() => !document.querySelector('#toast.show'), null, {timeout: 6000});
             // open details also keep it up
-            await page.evaluate(() => showFailureToast('Read me.', 'details', {duration: 600}));
+            await page.evaluate(() => showFailureToast('Read me.', 'details', {duration: 2000}));
             await page.locator('#toast .toast-more').click();
             await page.mouse.move(5, 5);
-            await page.waitForTimeout(1200);
+            await page.waitForTimeout(2500);
             assert.equal(await page.locator('#toast').evaluate(e => e.classList.contains('show')), true);
             await page.locator('#toast .toast-more').click();   // collapse: the pointer is on the toast again, so it still waits...
             await page.waitForTimeout(900);

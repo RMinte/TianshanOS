@@ -8,7 +8,7 @@ const partial=groups.length>0
 const {browser,build,reference,production}=read(partial?'partial.json':'report.json')
 if(partial)assert.deepEqual(Object.keys(reference),groups)
 assert.deepEqual(Object.keys(reference),Object.keys(production))
-const result={browser,build,controls:{}}
+const result={browser,build,controls:{},failures:{}}
 const hash=data=>createHash('sha256').update(data).digest('hex')
 const poll=['automation/variables/list','automation/status','device/ping','ota/progress']
 const expected={
@@ -73,7 +73,9 @@ function measure(side,name,row){
  }
  if(name==='button-group'){
   assert.deepEqual(bounds.at(-1),gl.samples[0][1][0],'group must return to its starting bounds')
-  assert(gl.motion.some(([t,hosts])=>t>=start.time&&hosts[0]?.[0]!=='none'),'group must swell on press')
+  const motion=gl.motion.filter(([t])=>t>=start.time)
+  assert(motion.some(([,hosts])=>parseFloat(hosts[0]?.[0])>1),'pressed button must swell')
+  assert(motion.every(([,hosts])=>hosts[1]?.[0]==='none'),'adjacent button must not scale')
  }
  if(name==='slide-to-confirm'){
   const hint=gl.slide.filter(([t])=>t<start.time)
@@ -126,15 +128,25 @@ function measure(side,name,row){
   duration:round(row.actionMs),requests:row.requests,ws:row.wsEvents,intervals:row.intervals}
 }
 for(const [file,pair] of Object.entries(build))if(file!=='commit')assert.equal(pair[0],pair[1],file)
+function check(name,run){
+ try{run()}catch(error){
+  result.failures[name]=error.message
+  console.error('FAIL',name,error.message)
+  process.exitCode=1
+ }
+}
 for(const [group,ref] of Object.entries(reference)){
  const prod=production[group]
- for(const g of [ref,prod]){
-  assert.deepEqual(g.errors,[])
-  assert.deepEqual(g.external,[])
- }
- assert.deepEqual(Object.keys(ref.rows),Object.keys(prod.rows))
- for(const [name,a] of Object.entries(ref.rows)){
+ check(group,()=>{
+  for(const g of [ref,prod]){
+   assert.deepEqual(g.errors,[])
+   assert.deepEqual(g.external,[])
+  }
+  assert.deepEqual(Object.keys(ref.rows),Object.keys(prod.rows))
+ })
+ for(const [name,a] of Object.entries(ref.rows))check(name,()=>{
   const b=prod.rows[name]
+  assert(!a.error&&!b.error,a.error||b.error)
   // Independent initial reads can resolve in either order. Compare all
   // registrations, including duplicates, by delay, callback and action.
   assert.deepEqual(a.intervals.map(v=>JSON.stringify(v)).sort(),b.intervals.map(v=>JSON.stringify(v)).sort(),name+' timers')
@@ -146,8 +158,10 @@ for(const [group,ref] of Object.entries(reference)){
   const maxEdgeDifference=round(Math.max(...delta))
   result.controls[name]={group,selector:a.selector,xy:a.xy,events:a.events,programs:b.programs,reference:left,production:right,maxEdgeDifference}
   console.log(name,left.draws,right.draws,right.captures,maxEdgeDifference)
- }
+ })
 }
-if(partial)assert(Object.keys(result.controls).length>0)
-else assert.equal(Object.keys(result.controls).length,21)
 fs.writeFileSync(path.join(root,'comparison.json'),JSON.stringify(result,null,2)+'\n')
+const failures=Object.keys(result.failures)
+if(failures.length)console.error('Failed checks:',failures.join(', '))
+else if(partial)assert(Object.keys(result.controls).length>0)
+else assert.equal(Object.keys(result.controls).length,21)

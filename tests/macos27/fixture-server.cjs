@@ -8,6 +8,11 @@ const populated = {...require('./profiles.cjs'), ...(process.argv[5] ? JSON.pars
 const root = path.resolve(process.argv[2]);
 const port = Number(process.argv[3] || 8765);
 const log = process.argv[4];
+const reads = {
+ 'automation/config/status':{loaded:true,configured:true,enabled:true,paused:false,sd_available:true,source:'sd',active_version:'a'.repeat(32)},
+ 'automation/services/list':{items:[]},
+ 'license/status':{result:'TS_LIC_OK',identity:{status:'registered',model_no:'RM-01',sn:'TEST-01'},os_version:'0.9.0',features:[]},
+};
 const observation = fs.readFileSync(path.join(__dirname,'observation.js'),'utf8');
 const network = {eth:{connected:true,link_up:true,ip:'192.0.2.10',netmask:'255.255.255.0',gateway:'192.0.2.1',dns:'192.0.2.1',mac:'02:00:00:00:00:01'},wifi:{connected:false,ssid:'macOS27 fixture'},ap:{enabled:true,ssid:'macOS27 fixture AP',ip:'192.0.2.20',channel:6,clients:0}};
 const data = {
@@ -101,6 +106,7 @@ http.createServer((req,res)=>{
    if(endpoint==='auth/status'){const token=JSON.parse(body||'{}').token||'';const role=token.endsWith('admin')?'admin':'root';res.end(JSON.stringify({code:0,data:{valid:true,username:role,level:role,password_changed:true}}));return;}
    if(endpoint==='auth/login'){const input=JSON.parse(body||'{}');res.end(JSON.stringify({code:0,data:{token:'local-fixture-'+(input.username==='root'?'root':'admin'),username:input.username,level:input.username==='root'?'root':'admin',password_changed:true,expires_in:86400}}));return;}
    if(endpoint==='auth/logout'){res.end(JSON.stringify({success:true}));return;}
+   if(req.method==='GET' && Object.hasOwn(reads,endpoint)){res.end(JSON.stringify({code:0,data:reads[endpoint]}));return;}
    if(Object.hasOwn(data,endpoint)){res.end(JSON.stringify({code:0,data:data[endpoint]}));return;}
    if(log)fs.appendFileSync(log,JSON.stringify({unknown:true,method:req.method,endpoint})+'\n');
    res.writeHead(501);res.end(JSON.stringify({code:'NOT_SUPPORTED',message:'Unspecified local fixture endpoint: '+endpoint}));return;

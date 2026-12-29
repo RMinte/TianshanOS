@@ -47,6 +47,9 @@ async function check(browser,engine,srv,name,lang){
  const page=await context.newPage()
  page.setDefaultTimeout(12000)
  page.on('pageerror',e=>errors.push(e.message))
+ page.on('response',r=>{
+  if(r.status()>=500)errors.push(r.status()+' '+r.request().method()+' '+new URL(r.url()).pathname)
+ })
  page.on('console',entry=>{if(entry.type()==='warning'&&entry.text().includes('transition timed out'))warnings.push(entry.text())})
  await page.route('**/*',r=>{
   const u=new URL(r.request().url())
@@ -94,12 +97,12 @@ async function check(browser,engine,srv,name,lang){
       if(await page.evaluate(()=>!document.activeElement||document.activeElement===document.body))await page.keyboard.press('Tab')
      }
      const m=await measure(page)
+     const key=w+'-'+pack+'-'+theme
+     await page.screenshot({path:path.join(dir,key+'.jpg'),quality:85})
      const record={engine,name,w,lang,pack,theme,errors:errors.splice(0),warnings:warnings.splice(0),m}
      record.fail=!!(m.x||m.width!==m.inner||m.inner!==w||m.lang!==lang||m.zero.length||record.errors.length||record.warnings.length||
        (role==='root'&&(m.overlap>1||m.selected===false))||(settings&&(!m.motion||!m.transparency))||
        (theme==='light'&&pack==='timberline'&&!m.focus?.keyboard))
-     const key=w+'-'+pack+'-'+theme
-     await page.screenshot({path:path.join(dir,key+'.jpg'),quality:85})
      report.push(record)
      fs.writeFileSync(path.join(dir,'results.json'),JSON.stringify(report))
      if(record.warnings.length)console.log('WARNING',engine,name,lang,key,...record.warnings)

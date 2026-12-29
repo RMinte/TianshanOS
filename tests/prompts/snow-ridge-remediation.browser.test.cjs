@@ -3,6 +3,7 @@ const {capture,chroma}=require('./glass-pixels.cjs');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const kit = require('./pagekit.cjs');
+const {saveFailure} = require('./browser-launch.cjs');
 kit.install();
 
 test('Group 1: fan settings truth table, field-level limits, P1-01 empty-draft add/remove, P1-03 PWM failure revert', async () => {
@@ -669,23 +670,32 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
         try {
             const mobile = touch.page;
             await mobile.emulateMedia({reducedMotion:'reduce'});
-            await mobile.evaluate(async () => {
+            const version = '0.7.1-snow-ridge-long-version-abcdef1234';
+            await mobile.evaluate(async version => {
                 await loadSystemPage();
-                updateSystemInfo({app:{version:'0.7.1-snow-ridge-long-version-abcdef1234'}, uptime_ms:9000000});
-            });
+                updateSystemInfo({app:{version}, uptime_ms:9000000});
+            }, version);
             assert.ok(await mobile.evaluate(() => matchMedia('(hover:none)').matches));
             for (const [id, open] of [['sys-compile',true],['sys-compile',false],['sys-compile',true],['sys-uptime',false]]) {
                 await mobile.locator('#' + id).tap();
                 await mobile.locator('.sys-info-pop').waitFor({state:open?'visible':'hidden'});
                 if(open)assert((await mobile.locator('#sys-compile-pop').innerText()).length>10);
             }
-            const reachesEnd = await mobile.locator('#sys-version-wrap').evaluate(el => {
+            const metrics = await mobile.locator('#sys-version-wrap').evaluate(el => {
+                const {textContent:text, clientWidth, scrollWidth, scrollLeft:scrollLeftBefore} = el;
                 el.scrollLeft = el.scrollWidth;
-                return getComputedStyle(el).overflowX === 'auto' && el.scrollLeft > 0 &&
-                    el.scrollLeft + el.clientWidth >= el.scrollWidth - 1;
+                return {text, overflowX:getComputedStyle(el).overflowX, clientWidth, scrollWidth, scrollLeftBefore, scrollLeftAfter:el.scrollLeft};
             });
-            assert.ok(reachesEnd);
+            const details = JSON.stringify(metrics);
+            console.log('390px firmware version:', details);
+            assert.equal(metrics.text, version, details);
+            assert.equal(metrics.overflowX, 'auto', details);
+            assert.ok(metrics.scrollWidth > metrics.clientWidth && metrics.scrollLeftAfter > 0 &&
+                metrics.scrollLeftAfter + metrics.clientWidth >= metrics.scrollWidth - 1, details);
             assert.deepEqual(touch.errors, []);
+        } catch (error) {
+            await saveFailure(touch.page);
+            throw error;
         } finally {
             await touch.close();
         }
