@@ -415,13 +415,21 @@ async function deployKey() {
         return;
     }
     const box=modal.querySelector('#deploy-result'),button=modal.querySelector('#deploy-btn');
+    const page = capturePageValidity(), session = api.token;
     context.busy=true;button.disabled=true;
     Tianshan.keyOutput(box.id,{message:t('sshPage.deployingKey')});
     try {
         const options=await configurationEditorParams(modal.id,{});
         const result=await api.sshCopyid(host,user,password,keyId,port,true,options);
-        if(!context.current())return;
+        if(!page() || api.token!==session)return;
         const data=result.data;
+        // Registration changes the host list even if the original sheet was closed.
+        if(data?.deployed===true && data.registered===true){
+            setAutomationUiGenerationState(automationUiGeneration+1);
+            automationLists.clear();
+            if(!context.current()){await refreshSshHostsList();return;}
+        }
+        if(!context.current())return;
         if(data?.deployed!==true){requireApiSuccess(result,'ssh.copyid');throw pageFailure('result_unknown');}
         context.remoteDeployed=true;clearPassword(modal.querySelector('#deploy-password'));
         const registered=data.registered===true,target=`${user}@${host}:${port}`;
@@ -433,7 +441,6 @@ async function deployKey() {
         Tianshan.keyOutput(box.id,{message:summary,extra});
         let tone=registered&&data.verified===true?'success':'warning';
         // Acknowledged remote deployment is never replayed to refresh local rows.
-        if(registered){setAutomationUiGenerationState(automationUiGeneration+1);automationLists.clear();}
         const refreshed=await refreshSshHostsList();
         if(!context.current())return;
         if(!refreshed)tone='warning';

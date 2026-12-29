@@ -1,7 +1,7 @@
 import {
-    automationConfigStatus, capturePageValidity, configurationRead, configurationResult,
+    automationConfigStatus, capturePageValidity, configurationRead, commitAutomationToggle,
     configurationVersion, recordConfigurationList, refreshConfigurationStatus,
-    refreshConfigurationViews, renderAutomationConfig, ruleWriteWithRevision,
+    renderAutomationConfig, ruleWriteWithRevision,
     setAutomationConfigStatusState, showUserVariables
 } from "../config/store.js"
 import { subscriptionManager } from "../session/connection.js"
@@ -125,23 +125,13 @@ function closeExternalSources() {
 
 async function setAutomationEnabled(version, enabled) {
     if (maintenanceLocked) return;
-    const current = capturePageValidity();
     const endpoint = 'automation.config.enable';
     const controls = document.getElementById('automation-status');
-    if(!controls||controls.disabled)return;
+    if (!controls || controls.disabled) return;
     controls.disabled = true;
     try {
-        const result = await api.call(endpoint, {active_version:version, enabled}, 'POST');
-        if (!current()) return;
-        await configurationResult(result);
-        requireApiSuccess(result, endpoint);
-    } catch (error) {
-        if (current()) reportFailure({error, endpoint, write:true});
+        await commitAutomationToggle(endpoint, () => api.call(endpoint,{active_version:version,enabled},'POST'));
     } finally {
-        if (current()) {
-            await refreshConfigurationStatus().catch(error => reportFailure({error,write:false}));
-            if (current()) await refreshAutomationStatus();
-        }
         controls.disabled = false;
     }
 }
@@ -196,7 +186,7 @@ function renderAutomationStatus() {
  * 刷新自动化引擎状态
  */
 async function refreshAutomationStatus() {
-    const pageCurrent = capturePageValidity();
+    const pageCurrent = configurationRead('engine');
     const container = document.getElementById('automation-status');
     if (!container) return;
 
@@ -267,18 +257,7 @@ async function toggleRule(id, enable) {
     const op = enable ? 'rule.enable' : 'rule.disable';
     const endpoint = enable ? 'automation.rules.enable' : 'automation.rules.disable';
     const params = { name: ruleNames.get(id) || id };
-    const current = capturePageValidity();
-    try {
-        const result = await ruleWriteWithRevision(endpoint, id);
-        if (!current()) return;
-        await configurationResult(result);
-        requireApiSuccess(result, result.endpoint || endpoint);
-        showToast(t(`failure.ops.${op}.done`, params), 'success');
-    } catch (error) {
-        if (!current()) return;
-        const failure = reportFailure({ op, params, error, endpoint: error?.operation || endpoint, write: true });
-        if (failure.uncertain || ['configuration_changed', 'not_found'].includes(failure.token)) await refreshConfigurationViews();
-    }
+    return commitAutomationToggle(endpoint, () => ruleWriteWithRevision(endpoint,id), op, params);
 }
 
 /**

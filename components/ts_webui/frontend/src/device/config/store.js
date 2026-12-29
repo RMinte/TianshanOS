@@ -59,19 +59,56 @@ function configurationVersion(kind) {
     if (!version) throw pageFailure('configuration_version_required');
     return version;
 }
-async function configurationResult(result) {
-    const data = result?.data;
-    if (!data?.active_version) return;
-    const changedSource = data.source && automationConfigStatus && automationConfigStatus.source !== data.source;
-    if (typeof data.maintenance_locked==='boolean' && data.maintenance_locked !== maintenanceLocked) {
-        setMaintenanceLockedState(data.maintenance_locked);
-        updateAutomationLock();
-    }
-    if (data.source) automationConfigStatus = data;
-    if (data.saved || changedSource) { ++automationUiGeneration; automationLists.clear(); }
+function applyConfigurationStatus(data, refresh = false) {
+    if (!refresh && !data?.active_version) return false;
+    const changedSource = data?.source && automationConfigStatus && automationConfigStatus.source !== data.source;
+    const invalidate = refresh || data?.saved || changedSource;
+    if (invalidate) { ++automationUiGeneration; automationLists.clear(); }
+    if (data?.active_version) {
+        if (typeof data.maintenance_locked==='boolean' && data.maintenance_locked !== maintenanceLocked) {
+            setMaintenanceLockedState(data.maintenance_locked);
+            updateAutomationLock();
+        }
+        if (data.source) automationConfigStatus = data;
+    } else if (refresh) automationConfigStatus = null;
     renderConfigurationSummary();
     renderAutomationStatus();
-    if (data.saved || changedSource) await refreshConfigurationViews();
+    return invalidate;
+}
+async function configurationResult(result) {
+    if (applyConfigurationStatus(result?.data)) await refreshConfigurationViews();
+}
+
+// The engine, rules and sources write one configuration. Only its snapshot
+// can advance the version of the next operation. Open drafts keep their own.
+async function commitAutomationToggle(endpoint, send, op, params) {
+    const current = capturePageValidity();
+    let data, failure;
+    try {
+        data = requireApiSuccess(await send(),endpoint).data;
+    } catch (error) {
+        if (!current()) return;
+        failure = reportFailure({op,params,error,endpoint:error.operation || endpoint,write:true});
+        data = error.data;
+    }
+    if (!current()) return;
+    const reconcile = !failure || failure.uncertain || ['configuration_changed','not_found'].includes(failure.token);
+    if (reconcile && (!data?.source || !data.active_version || data.uncertain)) {
+        const latest = configurationRead('config-status');
+        try {
+            const status = requireApiSuccess(await api.call('automation.config.status',{},'GET'),'automation.config.status');
+            if (!latest()) return;
+            data = status.data;
+        } catch (error) {
+            if (!latest()) return;
+            if (!failure) reportFailure({error,write:false});
+            data = null;
+        }
+        if (!data?.source) data = null;
+    }
+    // An error can still report saved=true (saved_automation_paused).
+    if (applyConfigurationStatus(data,reconcile)) await refreshConfigurationViews();
+    if (op && !failure && data?.active_version && current()) showToast(t(`failure.ops.${op}.done`,params),'success');
 }
 function renderConfigurationSummary() {
     const summary = document.getElementById('automation-config-summary');
@@ -476,7 +513,7 @@ export {
     checkUnconfirmedSave, configEndpoints, configText, configurationChanges, configurationDeleteSummary,
     configurationDeletesInFlight, configurationEditorParams, configurationEditorRead,
     configurationEditorSave, configurationList, configurationRead,
-    configurationResult, configurationVersion, deleteConfiguration, deleteUserVariable, fillCommandHost,
+    commitAutomationToggle, configurationResult, configurationVersion, deleteConfiguration, deleteUserVariable, fillCommandHost,
     readOnlyConfigOperations, recordConfigurationList, refreshConfigurationStatus,
     refreshConfigurationViews, refreshUserVariables, renderAutomationConfig, renderConfigurationSummary,
     ruleWriteWithRevision, runtimeText, setAutomationConfigStatusState, setAutomationUiGenerationState,

@@ -256,6 +256,35 @@ test('empty, loading and unavailable states retain the dashboard widget and appr
   });
  }
 });
+for (const kind of ['rules','sources']) test(kind+' losing a write response advances the next engine version without replay',async()=>{
+ const d=fixture();
+ await kit.withPage('en-US',call=>{
+  if(call.endpoint==='automation/sources/list')return {code:0,data:d.status({sources:[{id:'input',type:'http',enabled:d.state.revision===1}]})};
+  if(call.endpoint==='automation/'+kind+'/list' && kind==='rules')return {code:0,data:d.status({rules:[{id:'r1',name:'Night',revision:7,enabled:d.state.revision===1}]})};
+  return d.respond(call);
+ },async({page,calls})=>{
+  await page.evaluate(()=>loadAutomationPage());
+  if(kind==='sources')await page.locator('#auto-sources').click();
+  const writes=[];
+  await page.route('**/api/v1/automation/'+kind+'/disable',route=>{
+   writes.push(route.request().postDataJSON());d.state.revision++;return route.abort();
+  });
+  const start=calls.length;
+  const toggle=page.locator('#'+kind+'-list [role=switch]');
+  await toggle.click();
+  await page.locator('#'+kind+'-list [role=switch][aria-checked=false]:enabled').waitFor();
+  assert.deepEqual(writes,[kind==='rules'?{id:'r1',active_version:version(1),expected_revision:7}:{id:'input',active_version:version(1)}]);
+  if(kind==='sources')await page.evaluate(()=>closeExternalSources());
+  const engine=page.locator('#automation-status [role=switch]');
+  await engine.click();
+  await page.locator('#automation-status [role=switch][aria-checked=false]:enabled').waitFor();
+  const ops=calls.slice(start);
+  assert.deepEqual(ops.filter(c=>c.endpoint==='automation/config/enable').map(c=>c.params),[{enabled:false,active_version:version(2)}]);
+  assert.equal(ops.filter(c=>c.endpoint==='automation/config/status').length,1);
+  assert.equal(ops.filter(c=>c.endpoint==='automation/status').length,2);
+ });
+});
+
 test('a closed deployment cannot fill or unlock a newly opened key deployment',async()=>{
  const d=fixture();
  await kit.withPage('en-US',d.respond,async({page})=>{
@@ -269,8 +298,10 @@ test('a closed deployment cannot fill or unlock a newly opened key deployment',a
   await page.evaluate(()=>{hideDeployKeyModal();showDeployKeyModal('second-key');});
   await page.locator('#deploy-host').fill('192.0.2.99');
   assert(await page.locator('#deploy-btn').isEnabled(),'a new sheet does not inherit the first submission');
+  d.state.revision++;
   await pending.fulfill({json:{code:0,data:{deployed:true,registered:true,verified:true}}});
   await page.waitForFunction(context=>!context.busy,first);
+  assert.deepEqual(await page.evaluate(()=>[configurationVersion('hosts'),document.getElementById('deploy-key-modal')._configuration.version]),[version(2),version(1)]);
   assert.equal(await page.locator('#deploy-host').inputValue(),'192.0.2.99');
   assert.equal(await page.locator('#deploy-key-id').innerText(),'second-key');
   assert.equal(await page.locator('#deploy-result').isVisible(),false);

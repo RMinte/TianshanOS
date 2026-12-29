@@ -30,7 +30,7 @@ async function loadNetworkPage() {
         actions: {
             setWifiMode,
             showWifiScan: event => { showWifiScan() },
-            disconnectWifi: event => { disconnectWifi() },
+            disconnectWifi,
             showApConfig: event => { showApConfig() },
             showApStations: event => { showApStations() },
             setHostname,
@@ -58,8 +58,10 @@ async function loadNetworkPage() {
 }
 
 // 网络页面 Tab 切换
+let networkRead = 0;
 async function refreshNetworkPage() {
-    const pageCurrent = capturePageValidity();
+    const page = capturePageValidity(), read = ++networkRead;
+    const pageCurrent = () => page() && read === networkRead;
     // 综合网络状态
     try {
         const status = await api.networkStatus();
@@ -162,7 +164,7 @@ async function refreshNetworkPage() {
     } catch (e) {
         if (!pageCurrent()) return; console.log('DHCP error:', e); }
 
-    await refreshNatStatus(pageCurrent);
+    if (pageCurrent()) await refreshNatStatus(pageCurrent);
 }
 
 let natReadRevision = 0;
@@ -423,7 +425,7 @@ async function setWifiMode(mode) {
         showToast(mode === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + mode) }), 'success');
         await refreshNetworkPage();
     } catch (e) {
-        reportFailure({ op: 'wifi.mode', error: e, write: true });
+        if (current()) reportFailure({ op: 'wifi.mode', error: e, write: true });
     }
 }
 

@@ -530,6 +530,34 @@ for (const language of ['zh-CN', 'en-US']) {
     });
 }
 
+test('Wi-Fi disconnect is single-submit and late reads cannot overwrite the new network',async()=>{
+    let connected=true;
+    await kit.withPage('en-US',({endpoint})=>{
+        if(endpoint==='network/status')return ok({hostname:connected?'old':'new',wifi_sta:{connected}});
+        if(endpoint==='network/wifi/mode')return ok({mode:'sta'});
+    },async({page,calls})=>{
+        await asRoot(page);
+        await page.evaluate(()=>loadNetworkPage());
+        await page.locator('.net-interface [role=radio]').nth(1).click();
+        const reading=Promise.withResolvers(),disconnect=Promise.withResolvers();
+        await page.route('**/api/v1/network/status*',r=>reading.resolve(r),{times:1});
+        const old=page.evaluate(()=>refreshNetworkPage());
+        const stale=await reading.promise;
+        let submitted=0;
+        await page.route('**/api/v1/network/wifi/disconnect',r=>{submitted++;disconnect.resolve(r)});
+        await page.locator('#wifi-disconnect-btn').dblclick();
+        const pending=await disconnect.promise;
+        connected=false;
+        await pending.fulfill({json:ok({})});
+        await page.locator('#wifi-disconnect-btn').waitFor({state:'hidden'});
+        await stale.fulfill({json:ok({hostname:'late',wifi_sta:{connected:true}})});
+        await old;
+        assert.equal(submitted,1);
+        assert.equal(await page.locator('#net-hostname').innerText(),'new');
+        assert.equal(calls.filter(c=>c.endpoint==='network/wifi/mode').length,2);
+    });
+});
+
 test('NAT keeps an acknowledged disable when its status refresh fails', async () => {
     let enabled = true;
     await kit.withPage('en-US', ({endpoint}) => {
