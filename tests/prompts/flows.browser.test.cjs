@@ -97,8 +97,8 @@ after(() => {
 
 // A scenario: id, setup(page, names) -> DOM the handler needs, act(page, names) -> runs the handler, device {endpoint: answer},
 // show: 'toast' | {inline: selector} | {field: id}. `names` are the user's own names for the objects, in the language of the run.
-const NAMES = {rule: ['夜间关灯', 'Night off'], action: ['重启 AGX', 'Restart AGX'], source: ['温度', 'Temperature']};
-const rootMessageFixtures=new Set(["monitor/set_server", "monitor/start", "monitor/stop", "hosts/remove", "hosts/update", "hosts/clear", "network/lpmu_access/start", "network/lpmu_access/status", "network/lpmu_access/log", "automation/config/refresh", "automation/config/backup", "automation/config/enable", "automation/reload", "automation/variables/set", "automation/variables/delete", "automation/rules/add", "automation/rules/update", "automation/rules/delete", "automation/sources/add", "automation/sources/update", "automation/sources/delete", "automation/sources/add_mapping", "automation/sources/remove_mapping", "automation/actions/add", "automation/actions/update", "automation/actions/delete", "automation/config/preview", "automation/config/apply", "automation/sources/export", "automation/sources/import", "automation/rules/export", "automation/rules/import", "automation/actions/export", "automation/actions/import", "automation/test/ssh", "automation/proxy/websocket_test", "automation/proxy/socketio_test"]);
+const NAMES = {rule: ['夜间关灯', 'Night off'], source: ['温度', 'Temperature']};
+const rootMessageFixtures=new Set(["monitor/set_server", "monitor/start", "monitor/stop", "hosts/remove", "hosts/update", "hosts/clear", "network/lpmu_access/start", "network/lpmu_access/status", "network/lpmu_access/log", "automation/config/refresh", "automation/config/backup", "automation/config/enable", "automation/variables/set", "automation/variables/delete", "automation/rules/add", "automation/rules/update", "automation/rules/delete", "automation/sources/add", "automation/sources/update", "automation/sources/delete", "automation/sources/add_mapping", "automation/sources/remove_mapping", "automation/config/preview", "automation/config/apply", "automation/sources/export", "automation/sources/import", "automation/rules/export", "automation/rules/import", "automation/test/ssh", "automation/proxy/websocket_test", "automation/proxy/socketio_test"]);
 function scenarioTests(file, scenarios) {
     for (const language of ['zh-CN', 'en-US']) {
         for (const scenario of scenarios) {
@@ -110,13 +110,12 @@ function scenarioTests(file, scenarios) {
                     }
                     if (call.endpoint === 'automation/config/status') return ok(shownConfiguration);
                     if (call.endpoint === 'automation/rules/list') return rulesList();
-                    if (call.endpoint === 'automation/actions/list') return ok({...shownConfiguration, templates: []});
                     if (call.endpoint === 'automation/sources/list') return ok({...shownConfiguration, sources: []});
                 };
-                const names = {rule: NAMES.rule[language === 'zh-CN' ? 0 : 1], action: NAMES.action[language === 'zh-CN' ? 0 : 1], source: NAMES.source[language === 'zh-CN' ? 0 : 1]};
+                const names = {rule: NAMES.rule[language === 'zh-CN' ? 0 : 1], source: NAMES.source[language === 'zh-CN' ? 0 : 1]};
                 await kit.withPage(language, respond, async ({page, calls}) => {
                     await page.evaluate(status => {
-                        for (const kind of ['rules','actions','sources','commands','hosts']) recordConfigurationList(kind,status,[]);
+                        for (const kind of ['rules','sources','commands','hosts']) recordConfigurationList(kind,status,[]);
                     }, shownConfiguration);
                     await page.evaluate(() => {
                         const fetchOnce=window.fetch.bind(window);window.flowFetchCalls=[];
@@ -140,7 +139,7 @@ function scenarioTests(file, scenarios) {
                         assert.equal(await page.locator('#source-ssh-host').inputValue(),'');
                     }
                     if (show.sheet) await acting;
-                    for (const endpoint of Object.keys(scenario.device ?? {}).filter(endpoint => /^(automation\/(start|stop|pause|reload|rules\/trigger|actions\/(add|update|execute)|sources\/(add|enable|disable))|ssh\/commands\/add)$/.test(endpoint))) {
+                    for (const endpoint of Object.keys(scenario.device ?? {}).filter(endpoint => /^(automation\/(rules\/trigger|sources\/(add|enable|disable))|ssh\/commands\/add)$/.test(endpoint))) {
                         const submissions=await page.evaluate(endpoint => flowFetchCalls.filter(call=>call.endpoint===endpoint).length,endpoint);
                         assert.equal(submissions,1,scenario.id+': exactly one fetch '+endpoint);
                         // A TCP reset before headers can produce transport retries in Chrome.
@@ -152,14 +151,7 @@ function scenarioTests(file, scenarios) {
                     checkSentence(language, seen.text, scenario.id);
                     if (seen.title) checkSentence(language, seen.title, scenario.id + ' (title)');
                     // the folded details are for whoever looks into it: they carry the machine words the sentence must not
-                    if (scenario.rawOutput !== undefined) {
-                        assert.equal(seen.type, 'success');
-                        assert(seen.details.endsWith('\n' + scenario.rawOutput));
-                        assert.equal(await page.locator('.toast-detail').isVisible(), false);
-                        await page.locator('.toast-more').click();
-                        assert.equal(await page.locator('.toast-detail').isVisible(), true);
-                        assert.equal(await page.locator('.toast-detail').textContent(), seen.details);
-                    } else if (seen.details) assert(/(原因代号|Reason code)[:：]/.test(seen.details), `${scenario.id}: details without the reason code`);
+                    if (seen.details) assert(/(原因代号|Reason code)[:：]/.test(seen.details), `${scenario.id}: details without the reason code`);
                     if (scenario.verify) await scenario.verify({page, calls, seen, language});
                     if (UPDATE) {
                         const entry = produced.get(file) ?? produced.set(file, {}).get(file);
@@ -295,19 +287,8 @@ scenarioTests('system', [
     // ---- certificates and config packs (the result boxes of their dialogs)
 ]);
 
+const legacyRule = ok({...shownConfiguration, id:'legacy', name:'Legacy', manual_trigger:true, actions:[{template_id:'missing'}]});
 scenarioTests('automation', [
-    {id: 'engine.start.ok', act: p => p.evaluate(() => automationControl('start')), device: {'automation/start': wire('wire-engine-start-ok.json')}},
-    {id: 'engine.start.paused', act: p => p.evaluate(() => automationControl('start')), device: {'automation/start': wire('wire-engine-start-paused.json')}},
-    {id: 'engine.start.unavailable', act: p => p.evaluate(() => automationControl('start')), device: {'automation/start': wire('wire-engine-start-unavailable.json')}},
-    {id: 'engine.start.no-memory', act: p => p.evaluate(() => automationControl('start')), device: {'automation/start': wire('wire-engine-start-nomem.json')}},
-    {id: 'engine.start.old-firmware-text', act: p => p.evaluate(() => automationControl('start')), device: {'automation/start': '{"code":7,"message":"Failed to start automation engine"}'}},
-    {id: 'engine.start.no-answer', act: p => p.evaluate(() => automationControl('start')), device: {'automation/start': DROP}},
-    {id: 'engine.stop.timeout', act: p => p.evaluate(() => automationControl('stop')), device: {'automation/stop': wire('wire-engine-stop-timeout.json')}},
-    {id: 'engine.stop.no-answer', act: p => p.evaluate(() => automationControl('stop')), device: {'automation/stop': DROP}},
-    {id: 'engine.pause.not-running', act: p => p.evaluate(() => automationControl('pause')), device: {'automation/pause': wire('wire-engine-pause-not-running.json')}},
-    {id: 'engine.pause.already-paused', act: p => p.evaluate(() => automationControl('pause')), device: {'automation/pause': wire('wire-engine-pause-paused.json')}},
-    {id: 'engine.reload.config-invalid', act: p => p.evaluate(() => automationControl('reload')), device: {'automation/reload': wire('wire-engine-reload-config-invalid.json')}},
-    {id: 'engine.reload.unavailable', act: p => p.evaluate(() => automationControl('reload')), device: {'automation/reload': wire('wire-engine-reload-unavailable.json')}},
     {id: 'engine.status.unreadable', setup: page.rules, act: p => p.evaluate(() => refreshAutomationStatus()), device: {'automation/status': '{"code":7,"message":"Failed to get automation status"}'},
      show: {inline: '#automation-status'}},
     {id: 'rule.trigger.ok', setup: (p, c) => p.evaluate(n => ruleNames.set('night-off', n), c.rule), act: p => p.evaluate(() => triggerRule('night-off')), device: {'automation/rules/trigger': wire('wire-trigger-ok.json')}},
@@ -320,40 +301,10 @@ scenarioTests('automation', [
     {id: 'rule.load.no-answer', setup: (p, c) => p.evaluate(n => ruleNames.set('night-off', n), c.rule), act: p => p.evaluate(() => editRule('night-off')), device: {'automation/rules/get': DROP}},
     {id: 'rule.list.no-answer', setup: page.rules, act: p => p.evaluate(() => refreshRules()), device: {'automation/rules/list': DROP}, show: {inline: '#rules-list'}},
     {id: 'rule.list.refused', setup: page.rules, act: p => p.evaluate(() => refreshRules()), device: {'automation/rules/list': '{"code":7,"message":"Failed to list rules"}'}, show: {inline: '#rules-list'}},
-    {id: 'action.save.ok', setup: async (p, c) => { await p.evaluate(n => { showAddActionModal(); document.getElementById('action-id').value = 'restart-agx'; document.getElementById('action-name').value = n; document.getElementById('action-cli-command').value = 'device --reset agx0'; }, c.action); },
-     act: p => p.evaluate(() => submitAction()), device: {'automation/actions/add': '{"code":0,"message":"Action template created"}'}},
-    {id: 'action.save.exists', setup: async (p, c) => { await p.evaluate(n => { showAddActionModal(); document.getElementById('action-id').value = 'restart-agx'; document.getElementById('action-name').value = n; document.getElementById('action-cli-command').value = 'device --reset agx0'; }, c.action); },
-     act: p => p.evaluate(() => submitAction()), device: {'automation/actions/add': wire('wire-config-exists.json')}},
-    {id: 'action.save.capacity', setup: async p => { await p.evaluate(() => { showAddActionModal(); document.getElementById('action-id').value = 'restart-agx'; document.getElementById('action-cli-command').value = 'device --reset agx0'; }); },
-     act: p => p.evaluate(() => submitAction()), device: {'automation/actions/add': wire('wire-action-capacity.json')}},
-    {id: 'action.save.version-changed', setup: async (p, c) => { await p.evaluate(n => { showAddActionModal(); document.getElementById('action-id').value = 'restart-agx'; document.getElementById('action-name').value = n; document.getElementById('action-cli-command').value = 'device --reset agx0'; }, c.action); },
-     act: p => p.evaluate(() => submitAction('restart-agx')), device: {'automation/actions/update': wire('wire-config-changed.json')}},
-    {id: 'action.save.generic', setup: async (p, c) => { await p.evaluate(n => { showAddActionModal(); document.getElementById('action-id').value = 'restart-agx'; document.getElementById('action-name').value = n; document.getElementById('action-cli-command').value = 'device --reset agx0'; }, c.action); },
-     act: p => p.evaluate(() => submitAction()), device: {'automation/actions/add': wire('wire-config-storage-failed.json')}},
-    {id: 'action.save.no-answer', setup: async (p, c) => { await p.evaluate(n => { showAddActionModal(); document.getElementById('action-id').value = 'restart-agx'; document.getElementById('action-name').value = n; document.getElementById('action-cli-command').value = 'device --reset agx0'; }, c.action); },
-     act: p => p.evaluate(() => submitAction()), device: {'automation/actions/add': DROP}},
-    {id: 'action.save.missing-id', setup: p => p.evaluate(() => { showAddActionModal(); }), act: p => p.evaluate(() => submitAction()), show: {field: 'action-id'}},
-    {id: 'action.save.missing-command', setup: p => p.evaluate(() => { showAddActionModal(); document.getElementById('action-id').value = 'restart-agx'; }), act: p => p.evaluate(() => submitAction()), show: {field: 'action-cli-command'}},
-    {id: 'action.test.ok', rawOutput: '0', setup: (p, c) => p.evaluate(n => actionNames.set('restart-agx', n), c.action), act: p => p.evaluate(() => testAction('restart-agx')),
-     device: {'automation/actions/execute': '{"code":0,"message":"Action executed successfully","data":{"async":false,"duration_ms":12,"output":"0"}}'}},
-    {id: 'action.test.failed', setup: (p, c) => p.evaluate(n => actionNames.set('restart-agx', n), c.action), act: p => p.evaluate(() => testAction('restart-agx')),
-     device: {'automation/actions/execute': wire('wire-action-run-failed.json')}},
-    {id: 'action.test.failed-without-output', setup: (p, c) => p.evaluate(n => actionNames.set('restart-agx', n), c.action), act: p => p.evaluate(() => testAction('restart-agx')),
-     device: {'automation/actions/execute': wire('wire-action-run-failed-no-output.json')}},
-    {id: 'action.test.timeout', setup: (p, c) => p.evaluate(n => actionNames.set('restart-agx', n), c.action), act: p => p.evaluate(() => testAction('restart-agx')),
-     device: {'automation/actions/execute': wire('wire-action-run-timeout.json')}},
-    {id: 'action.test.image-unavailable', setup: (p,c)=>p.evaluate(n=>actionNames.set('restart-agx',n),c.action),act:p=>p.evaluate(()=>testAction('restart-agx')),
-     device:{'automation/actions/execute':wire('wire-action-image-unavailable.json')}},
-    {id: 'action.test.font-unavailable', setup: (p,c)=>p.evaluate(n=>actionNames.set('restart-agx',n),c.action),act:p=>p.evaluate(()=>testAction('restart-agx')),
-     device:{'automation/actions/execute':wire('wire-action-font-unavailable.json')}},
-    {id: 'action.test.not-found', setup: (p, c) => p.evaluate(n => actionNames.set('restart-agx', n), c.action), act: p => p.evaluate(() => testAction('restart-agx')),
-     device: {'automation/actions/execute': wire('wire-action-run-not-found.json')}},
-    {id: 'action.test.no-answer', setup: (p, c) => p.evaluate(n => actionNames.set('restart-agx', n), c.action), act: p => p.evaluate(() => testAction('restart-agx')),
-     device: {'automation/actions/execute': DROP}},
-    {id: 'action.load.not-found', setup: (p, c) => p.evaluate(n => actionNames.set('restart-agx', n), c.action), act: p => p.evaluate(() => editAction('restart-agx')),
-     device: {'automation/actions/get': '{"code":2,"message":"Template not found"}'}},
-    {id: 'action.list.no-answer', setup: page.rules, act: p => p.evaluate(() => refreshActions()), device: {'automation/actions/list': DROP}, show: {inline: '#actions-list'}},
-    {id: 'action.list.refused', setup: page.rules, act: p => p.evaluate(() => refreshActions()), device: {'automation/actions/list': '{"code":7,"message":"Failed to list templates"}'}, show: {inline: '#actions-list'}},
+    {id: 'action.list.no-answer', setup: page.rules, act: p => p.evaluate(() => editRule('legacy')),
+     device: {'automation/rules/get': legacyRule, 'automation/actions/list': DROP}},
+    {id: 'action.list.refused', setup: page.rules, act: p => p.evaluate(() => editRule('legacy')),
+     device: {'automation/rules/get': legacyRule, 'automation/actions/list': {code:7,message:'Failed to list templates',data:shownConfiguration}}},
     {id: 'source.enable.ok', setup: (p, c) => p.evaluate(n => sourceNames.set('temp', n), c.source), act: p => p.evaluate(() => toggleSource('temp', true)),
      device: {'automation/sources/enable': wire('wire-config-ok.json')}},
     {id: 'source.disable.not-found', setup: (p, c) => p.evaluate(n => sourceNames.set('temp', n), c.source), act: p => p.evaluate(() => toggleSource('temp', false)),
@@ -373,8 +324,6 @@ scenarioTests('automation', [
     {id: 'source.list.no-answer', setup: page.rules, act: p => p.evaluate(() => showExternalSources()), device: {'automation/sources/list': DROP}, show: {inline: '#sources-list'}},
     {id: 'variable.list.refused', act: p => p.evaluate(() => showVariableSelectModal('fixture')), device: {'automation/variables/list': '{"code":7,"message":"Failed to list variables"}'}, show: {inline: '#variable-select-loading'}},
     {id: 'variable.list.no-answer', act: p => p.evaluate(() => showVariableSelectModal('fixture')), device: {'automation/variables/list': DROP}, show: {inline: '#variable-select-loading'}},
-    {id: 'image.list.no-answer', act: p => p.evaluate(() => showImageSelectModal('x', () => {})), device: {'storage/list': DROP}, show: {inline: '#image-select-loading'}},
-    {id: 'image.list.sd-missing', act: p => p.evaluate(() => showImageSelectModal('x', () => {})), device: {'storage/list': '{"code":2,"message":"SD card not mounted"}'}, show: {inline: '#image-select-loading'}},
     {id: 'host.list.refused', setup: p => p.evaluate(() => showAddSourceModal()), act: p => p.evaluate(() => switchSourceType('variable')),
      device: {'ssh/hosts/list': '{"code":7,"message":"Failed to list hosts"}'}, show: {inline: '#source-ssh-host-error'}},
     {id: 'source.test-rest.connect-failed', setup: p => p.evaluate(() => { showAddSourceModal(); document.getElementById('source-rest-url').value = 'http://192.0.2.9/api/status'; }), act: p => p.evaluate(() => testRestConnection()),
@@ -505,7 +454,6 @@ for (const language of ['zh-CN', 'en-US']) {
             if(call.endpoint==='automation/rules/get')return {code:2,message:'not_found'};
             if(call.endpoint==='automation/config/status')return ok(status());
             if(call.endpoint==='automation/rules/list')return ok({...status(),rules:[]});
-            if(call.endpoint==='automation/actions/list')return ok({...status(),templates:[]});
             if(call.endpoint==='automation/sources/list')return ok({...status(),sources:[{id:'temp',label:'Temperature',type:'rest',enabled}]});
             if(call.endpoint==='automation/sources/enable'||call.endpoint==='automation/sources/disable'){
                 assert.equal(call.params.active_version,status().active_version);
@@ -581,22 +529,12 @@ test('NAT keeps an acknowledged disable when its status refresh fails', async ()
     });
 });
 
-test('engine buttons: the engine status is read again whatever the answer was', async () => {
-    for (const answer of [wire('wire-engine-start-ok.json'), wire('wire-engine-start-paused.json'), DROP]) {
-        await kit.withPage('zh-CN', call => call.endpoint === 'automation/start' ? answer : undefined, async ({page, calls}) => {
-            await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div id="automation-status"></div>'));
-            await page.evaluate(() => automationControl('start'));
-            assert(calls.some(c => c.endpoint === 'automation/status'), 'status was not refreshed');
-        });
-    }
-});
-
-test('validation of an action template points at the empty field and puts the cursor there', async () => {
+test('validation focuses an empty rule name without submitting the rule', async () => {
     await kit.withPage('zh-CN', undefined, async ({page, calls}) => {
-        await page.evaluate(() => showAddActionModal());
-        await page.evaluate(() => submitAction());
-        assert.equal(await page.evaluate(() => document.activeElement?.id), 'action-id');
-        assert.equal(await page.locator('#action-id').getAttribute('aria-invalid'), 'true');
-        assert.equal(calls.filter(c => c.endpoint.startsWith('automation/actions/')).length, 0, 'nothing may be sent for an incomplete form');
+        await page.evaluate(() => showAddRuleModal());
+        await page.locator('#add-rule-modal .sf .primary').click();
+        assert.equal(await page.evaluate(() => document.activeElement?.id), 'rule-name');
+        assert.equal(await page.locator('#rule-name').getAttribute('aria-invalid'), 'true');
+        assert(!calls.some(c => c.endpoint === 'automation/rules/add'));
     });
 });

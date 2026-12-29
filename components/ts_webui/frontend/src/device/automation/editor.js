@@ -10,7 +10,7 @@ import { automationHostName, updateFileIconPreview } from "../commands/catalog.j
 import { maintenanceLocked } from "../security/account.js"
 import { failureText, reportFailure, showToast } from "../shared/feedback.js"
 import { newAutomationId, shortcutText, validBytes } from "./rules.js"
-import { chooseVariable } from "./templates.js"
+import { chooseVariable } from "./variables.js"
 import { closeModal } from "../session/automation.js"
 
 // 规则与快捷指令共用的 24 枚（6×4）Solar Broken 图标面板；保留历史 ri-* 精灵与 emoji 映射以零迁移兼容

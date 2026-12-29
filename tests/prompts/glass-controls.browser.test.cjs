@@ -111,42 +111,20 @@ for(const width of [390,1440])for(const theme of ['light','dark']){
  })
 }
 
-test('LED palette focus and mutual exclusion in the real quick action editor',async()=>{
+test('LED card keyboard hue and saturation commit the displayed color',async()=>{
  const p=await newPage({viewport:{width:1440,height:950}})
  try{
   await p.goto(urlFor('/','en-US'))
   await p.locator('#led-board-hue').waitFor({state:'attached'})
-  await p.evaluate(async()=>{
-   showAddActionModal()
-   document.querySelector('input[name="action-type"][value="led"]').checked=true
-   updateActionTypeFields()
-   await loadLedDevicesForAction()
-   updateActionLedTypeFields()
-  })
-  const hue=p.locator('#action-led-hue'),sat=p.locator('#action-led-sat')
-  const bar=id=>p.locator('.light-range:has(#action-led-'+id+')')
-  const strength=async id=>{
-   const frame=await capture(p,bar(id))
-   return chroma(frame.rgb(frame.width*.5,frame.height*.5))
-  }
-  await p.mouse.move(1,1)
-  await hue.focus()
-  await p.waitForTimeout(730)
-  assert(await strength('hue')>165)
-  assert(await strength('sat')<18)
-  await bar('sat').hover()
-  await p.waitForTimeout(400)
-  assert(await strength('sat')>80)
-  assert(await strength('hue')<18)
-  await p.mouse.move(1,1)
+  await p.evaluate(()=>{api.ledFill=async(device,color)=>{window.fill={device,color};return {code:0}}})
+  const hue=p.locator('#led-board-hue'),sat=p.locator('#led-board-sat')
   await sat.focus()
   await sat.press('End')
   await hue.press('End')
-  await p.waitForTimeout(300)
+  await p.waitForFunction(()=>window.fill?.color==='#ff0004')
   assert.equal(await hue.inputValue(),'359')
   assert.equal(await sat.inputValue(),'100')
-  assert.equal(await p.locator('#action-led-color').inputValue(),'#ff0004')
-  assert.equal(await p.locator('#action-led-params .led-color-hint').count(),0)
+  assert.deepEqual(await p.evaluate(()=>window.fill),{device:'board',color:'#ff0004'})
  }finally{await p.close()}
 })
 

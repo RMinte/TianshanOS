@@ -650,7 +650,7 @@ test('Group 6: CPU smoother strict parsing, P2-04 empty-cores transition, real W
     });
 });
 
-test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), real automation LED mutex, dark focus, touch tip, 768px PD Power', async () => {
+test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), LED card spectrum, dark focus, touch tip, 768px PD Power', async () => {
     await kit.withPage('en-US', () => ({ code: 0, data: {} }), async ({ page }) => {
         await page.setViewportSize({ width: 768, height: 900 });
         await page.evaluate(async () => {
@@ -712,12 +712,13 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
         assert.equal(focusShadow.matches, true);
         assert.notEqual(focusShadow.boxShadow, 'none');
 
-        // 4) LED spectrum mutex on homepage card AND real automation action modal (#action-led-params.led-hs-group)
+        // 4) Keyboard focus and pointer hover reveal only one spectrum on the LED card.
         await page.evaluate(async () => {
             api.ledList = async () => ({ code: 0, data: { devices: [{ name: 'touch', description: 'WS2812×1', brightness: 128, current: { on: true, color: { r: 255, g: 0, b: 0 } } }] } });
             await refreshSystemLeds();
         });
-        async function checkSliders(root) {
+        {
+            const root = '.led-device-card';
             const hue = page.locator(root + ' .sl.hue input[type=range]');
             await hue.scrollIntoViewIfNeeded();
             async function checkActive(active) {
@@ -735,18 +736,6 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
             await page.locator(root + ' .sl.sat').hover();
             await checkActive('sat');
         }
-        await checkSliders('.led-device-card');
-
-        await page.evaluate(async () => {
-            showAddActionModal();
-            const ledRadio = document.querySelector('input[name="action-type"][value="led"]');
-            ledRadio.checked = true;
-            updateActionTypeFields();
-            await loadLedDevicesForAction();
-            updateActionLedTypeFields();
-        });
-        await checkSliders('#action-led-params');
-        await page.evaluate(() => Tianshan.actionFields(null));
 
         // Let the production TTI timer replace the plot, then resize without calling the observer helper.
         await page.evaluate(() => {

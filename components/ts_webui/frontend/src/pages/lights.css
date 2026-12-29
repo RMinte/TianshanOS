@@ -32,6 +32,3 @@
 .light-range > [data-slot=field] {max-width:none}
 /* Without WebGL, the kit supplies its own CSS track below the thumb. */
 .light-range.sl canvas + span[aria-hidden]>span:first-child>span {width:100%!important}
-#action-modal .led-br.rc {gap:8px}
-#action-modal .led-br.rc .t-value {width:4ch}
-#action-modal .led-br.has-ends {margin-bottom:12px}

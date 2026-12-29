@@ -76,12 +76,11 @@ export function LightRange({id,label,value,min=0,max,step=1,kind,color,end,onInp
  </div>
 }
 type Color={h:number,s:number}
-export function HueSaturation({prefix,value,hex,commit,form=false}:{prefix:string,value:Color,form?:boolean,hex:Hooks['hex'],commit:(v:Color)=>void|Promise<false|void>}){
+function HueSaturation({prefix,value,hex,commit}:{prefix:string,value:Color,hex:Hooks['hex'],commit:(v:Color)=>void|Promise<false|void>}){
  const [draft,preview]=useState(value)
  const [hovered,hover]=useState<Kind>()
  const [focused,focus]=useState<Kind>()
  const active=hovered??focused
- const size=form?'sm':'md'
  useLayoutEffect(()=>preview({h:value.h,s:value.s}),[value.h,value.s])
  const change=(name:'h'|'s',n:number,save=false)=>{
   const next={...draft,[name]:n}
@@ -90,25 +89,21 @@ export function HueSaturation({prefix,value,hex,commit,form=false}:{prefix:strin
   if(save)commit(next)?.then(ok=>{if(ok===false)preview(v=>v===next?value:v)})
  }
  const end=hex(draft.h,100),current=hex(draft.h,draft.s)
- const hue=<LightRange kind="hue" label={t('ledPage.hue')} id={prefix+'-hue'} value={draft.h} max={359} size={size} active={active==='hue'} hover={hover} focus={focus}
+ const hue=<LightRange kind="hue" label={t('ledPage.hue')} id={prefix+'-hue'} value={draft.h} max={359} size="md" active={active==='hue'} hover={hover} focus={focus}
    onInput={n=>change('h',n)} onCommit={n=>change('h',n,true)}/>
  const sat=<div className="led-track min-w-0">
-   <LightRange kind="sat" label={t('ledPage.saturation')} id={prefix+'-sat'} value={draft.s} max={100} size={size} active={active==='sat'} hover={hover} focus={focus} end={end}
+   <LightRange kind="sat" label={t('ledPage.saturation')} id={prefix+'-sat'} value={draft.s} max={100} size="md" active={active==='sat'} hover={hover} focus={focus} end={end}
     onInput={n=>change('s',n)} onCommit={n=>change('s',n,true)}/>
    <div className="led-ends"><span>{t('promptRepair.colorWhite')}</span><span>{t('ledPage.colorful')}</span></div>
  </div>
  const row=(isHue:boolean)=>{
   const kind=isHue?'hue':'sat'
-  const content=<>
+  return <div className={isHue?'led-br':'led-br has-ends'}>
+   {icon(isHue?'drop-line':'drop-half-line')}
    {isHue?hue:sat}
    <span className="t-value" id={prefix+'-'+kind+'-val'}
      style={{'--preview':current} as CSSProperties}>{isHue?draft.h+'°':draft.s+'%'}</span>
-  </>
-  const line='led-br'+(isHue?'':' has-ends')
-  return form?<div className="row">
-    <div className="rl">{t(isHue?'ledPage.hue':'ledPage.saturation')}</div>
-    <div className={'rc '+line}>{content}</div>
-   </div>:<div className={line}>{icon(isHue?'drop-line':'drop-half-line')}{content}</div>
+  </div>
  }
  return <>{row(true)}{row(false)}</>
 }
@@ -140,7 +135,7 @@ const Card=memo(function Card({light:l,hooks:a}:{light:Light,hooks:Hooks}){
    <RevealAction label={t('ledPage.stopEffect')} onClick={()=>a.stop(name)}>{icon('stop-line')}</RevealAction>
   </div>
   <hr className="sep"/>
-  <div className="led-c led-hs-group">
+  <div className="led-c">
    <Brightness name={name} initial={l.brightness} save={a.brightness}/>
    <HueSaturation prefix={'led-'+name} value={l} hex={a.hex} commit={({h,s})=>a.color(name,h,s)}/>
   </div>

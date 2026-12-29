@@ -1,5 +1,4 @@
 import {SheetLayer} from '../SheetLayer'
-import {ActionFailure} from './ActionEditor'
 import {clientActions} from '../actions'
 import {model} from '../model'
 import {Rules} from './Rules'
@@ -69,7 +68,7 @@ export function AutomationPage({data,actions}: {
   data:{title:string}
   actions:SourceActions
 }){
-  return <div className="page page-automation"><ActionFailure/>
+  return <div className="page page-automation">
     <AutomationBar/>
     <Rules/>
     <Sources title={data.title} actions={actions}/>

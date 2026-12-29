@@ -42,9 +42,12 @@ for (const language of ['zh-CN','en-US']) test(`${language}: rule tiles and sour
         }
     });
 });
+function commandFixture() {
+    return fixture({commands:[{id:'cmd', name:named, command:'help'}, {id:'replacement', name:'Replacement', command:'status'}]});
+}
 async function automation(page) {
     await page.evaluate(() => loadAutomationPage());
-    await page.waitForFunction(() => configurationList('actions')?.version);
+    await page.waitForFunction(() => configurationList('rules')?.version);
 }
 for (const lang of ['zh-CN','en-US']) {
     test(`${lang}: SD backup, card choice and preview cancellation`, async () => {
@@ -74,21 +77,21 @@ for (const lang of ['zh-CN','en-US']) {
         });
     });
     test(`${lang}: named references, replacement and force independent of a failed preview`, async () => {
-        const d = fixture();
+        const d = commandFixture();
         await kit.withPage(lang, d.respond, async ({page}) => {
-            await automation(page);
-            await page.evaluate(() => {deleteAction('act');});
+            await page.evaluate(()=>loadCommandsPage());
+            await page.evaluate(name=>{deleteConfiguration('commands','cmd',name);},named);
             await page.locator('.choice-field:has(#configuration-delete-replacement) button[aria-expanded]').waitFor();
             assert.match(await page.locator('#configuration-delete-modal').innerText(), /Rule <one>/);
             assert.match(await page.locator('#configuration-delete-modal .st').innerText(), /Quoted “模板” <&>/);
             await choose(page.locator('#configuration-delete-replacement'),'replacement');
             await page.locator('[data-delete-submit]').click();
             await page.waitForFunction(() => !document.getElementById('configuration-delete-modal'));
-            const applied = d.state.calls.find(c => c.endpoint === 'automation/actions/delete' && !c.params.preview);
+            const applied = d.state.calls.find(c => c.endpoint === 'ssh/commands/remove' && !c.params.preview);
             assert.equal(applied.params.replacement_id, 'replacement');
             d.state.deleted = false;d.state.previewError = true;d.state.forceNeedsPause = true;
-            await page.evaluate(() => refreshActions());
-            await page.evaluate(() => {deleteAction('act');});
+            await page.evaluate(() => loadSshCommands());
+            await page.evaluate(name=>{deleteConfiguration('commands','cmd',name);},named);
             await page.locator('[data-delete-mode="force"]').click();
             await page.locator('[data-delete-submit]').click();
             await page.locator('#configuration-delete-pause').waitFor();
@@ -103,13 +106,13 @@ for (const lang of ['zh-CN','en-US']) {
     test(`${lang}: editors retain input and original version when configuration changes`, async () => {
         const d = fixture();
         await kit.withPage(lang, d.respond, async ({page}) => {
-            await automation(page);await page.evaluate(() => editAction('act'));
-            await page.locator('#action-name').fill('Keep my input');
+            await automation(page);await page.evaluate(() => editRule('r1'));
+            await page.locator('#rule-name').fill('Keep my input');
             ++d.state.revision;
-            await page.locator('#action-modal .sf .primary').click();
+            await page.locator('#add-rule-modal .sf .primary').click();
             await kit.toastIs(page, 'error');
-            assert.equal(await page.locator('#action-name').inputValue(), 'Keep my input');
-            const writes = d.state.calls.filter(c => c.endpoint === 'automation/actions/update');
+            assert.equal(await page.locator('#rule-name').inputValue(), 'Keep my input');
+            const writes = d.state.calls.filter(c => c.endpoint === 'automation/rules/update');
             assert.equal(writes.length, 1);assert.equal(writes[0].params.active_version, version(1));
         });
     });
@@ -130,15 +133,15 @@ test('English and Chinese configuration panels fit a phone and desktop', async (
     }
 });
 test('force deletion stays available while impact preview is still pending', async () => {
-    const d=fixture();
+    const d=commandFixture();
     await kit.withPage('en-US',d.respond,async({page})=>{
-        await automation(page);
+        await page.evaluate(()=>loadCommandsPage());
         let pending, signal;const seen=new Promise(resolve=>signal=resolve);
-        await page.route('**/api/v1/automation/actions/delete',async route=>{
+        await page.route('**/api/v1/ssh/commands/remove',async route=>{
             if (route.request().postDataJSON()?.preview) {pending=route;signal();}
             else await route.continue();
         });
-        await page.evaluate(()=>{deleteAction('act');});
+        await page.evaluate(name=>{deleteConfiguration('commands','cmd',name);},named);
         await seen;
         await page.locator('[data-delete-mode="force"]').click();
         await page.locator('[data-delete-submit]').click();
@@ -165,8 +168,8 @@ test('an old save response cannot close or fill a newly opened editor', async ()
         await page.evaluate(()=>{
             const navigate=router.navigate.bind(router);
             router.navigate=(...args)=>window.configurationNavigation=navigate(...args);
-            const submit=submitAction;
-            submitAction=(...args)=>window.oldActionSave=submit(...args);
+            const submit=submitAddRule;
+            submitAddRule=(...args)=>window.oldRuleSave=submit(...args);
         });
         const navigate=async path=>{
             await page.evaluate(path=>router.navigate(path),path);
@@ -175,38 +178,38 @@ test('an old save response cannot close or fill a newly opened editor', async ()
             await page.evaluate(()=>configurationNavigation);
         };
         await navigate('/automation');
-        await page.evaluate(()=>editAction('act'));
+        await page.evaluate(()=>editRule('r1'));
         let pending,reply,signal;const seen=new Promise(resolve=>signal=resolve);
-        await page.route('**/api/v1/automation/actions/update',async route=>{
-            reply=d.respond({endpoint:'automation/actions/update',params:route.request().postDataJSON()});pending=route;signal();
+        await page.route('**/api/v1/automation/rules/update',async route=>{
+            reply=d.respond({endpoint:'automation/rules/update',params:route.request().postDataJSON()});pending=route;signal();
         });
-        await page.locator('#action-name').fill('First draft');
-        await page.locator('#action-modal .sf .primary').click();
+        await page.locator('#rule-name').fill('First draft');
+        await page.locator('#add-rule-modal .sf .primary').click();
         await seen;
         await navigate('/');
         await navigate('/automation');
-        await page.evaluate(()=>{showAddActionModal();window.newActionEditor=document.getElementById('action-modal');});
-        await page.locator('#action-name').fill('New editor input');
+        await page.evaluate(()=>{showAddRuleModal();window.newRuleEditor=document.getElementById('add-rule-modal');});
+        await page.locator('#rule-name').fill('New editor input');
         assert.equal(await page.locator('#login-modal').isHidden(),true);
-        assert.equal(await page.locator('#action-name').inputValue(),'New editor input');
+        assert.equal(await page.locator('#rule-name').inputValue(),'New editor input');
         await pending.fulfill({json:reply});
         // Wait for the old operation itself, not a button in the already enabled new editor.
-        await page.evaluate(()=>oldActionSave);
-        assert.equal(await page.evaluate(()=>newActionEditor===document.getElementById('action-modal')),true);
-        assert.equal(await page.evaluate(()=>newActionEditor._configuration.current()),true);
-        assert.equal(await page.locator('#action-name').inputValue(),'New editor input');
-        assert.equal(await page.locator('#action-modal').isVisible(),true);
-        assert.equal(await page.locator('#action-modal .sf .primary').isEnabled(),true);
+        await page.evaluate(()=>oldRuleSave);
+        assert.equal(await page.evaluate(()=>newRuleEditor===document.getElementById('add-rule-modal')),true);
+        assert.equal(await page.evaluate(()=>newRuleEditor._configuration.current()),true);
+        assert.equal(await page.locator('#rule-name').inputValue(),'New editor input');
+        assert.equal(await page.locator('#add-rule-modal').isVisible(),true);
+        assert.equal(await page.locator('#add-rule-modal .sf .primary').isEnabled(),true);
     });
 });
 test('deletion shows long reference lists, escapes names and requires an explicit click', async () => {
-    const d=fixture(),base=d.respond;
+    const d=commandFixture(),base=d.respond;
     await kit.withPage('en-US',call=>{
-        if (call.endpoint==='automation/actions/delete'&&call.params.preview) return {code:0,data:{...d.status(),impact:{rules:Array.from({length:32},(_,i)=>({id:'r'+i,name:'Long rule <'+i+'> '+named})),actions:[],commands:[],sources:[]}}};
+        if (call.endpoint==='ssh/commands/remove'&&call.params.preview) return {code:0,data:{...d.status(),impact:{rules:Array.from({length:32},(_,i)=>({id:'r'+i,name:'Long rule <'+i+'> '+named})),actions:[],commands:[],sources:[]}}};
         return base(call);
     },async({page})=>{
-        await page.setViewportSize({width:390,height:900});await automation(page);
-        await page.evaluate(()=>{deleteAction('act');});
+        await page.setViewportSize({width:390,height:900});await page.evaluate(()=>loadCommandsPage());
+        await page.evaluate(name=>{deleteConfiguration('commands','cmd',name);},named);
         await page.locator('#configuration-delete-impact li').first().waitFor();
         assert.equal(await page.locator('#configuration-delete-impact li').count(),32);
         assert.equal(await page.locator('#configuration-delete-modal .sheet').evaluate(el=>el.scrollWidth>el.clientWidth),false);
@@ -356,25 +359,8 @@ test(`${language}: deployment distinguishes a remote success from a local versio
  });
 });
 
-for(const language of ['zh-CN','en-US'])test(`${language}: testing a template uses its displayed configuration version`,async()=>{
- const d=fixture();
- const respond=call=>call.endpoint==='automation/actions/execute'
-  ? (d.state.calls.push(call),{code:4,message:'configuration_changed'}) : d.respond(call);
- await kit.withPage(language,respond,async({page})=>{
-  await automation(page);
-  ++d.state.revision;
-  await page.evaluate(()=>testAction('act'));
-  const starts=d.state.calls.filter(call=>call.endpoint==='automation/actions/execute');
-  assert.equal(starts.length,1);assert.equal(starts[0].params.id,'act');
-  assert.equal(starts[0].params.active_version,version(1));
-  const text=await kit.toastText(page);
-  assert.match(text,language==='zh-CN'?/配置|刷新/:/configuration|Refresh/);
-  assert(!/configuration_changed|ESP_/.test(text));
- });
-});
-
 for(const language of ['zh-CN','en-US'])for(const [kind,endpoint] of [
- ['rules','automation/rules/delete'],['actions','automation/actions/delete'],['sources','automation/sources/delete'],
+ ['rules','automation/rules/delete'],['sources','automation/sources/delete'],
  ['commands','ssh/commands/remove'],['hosts','ssh/hosts/remove']
 ])test(`${language}: ${kind} normal/force deletion reports a real save failure and retains the item`,async()=>{
  const d=fixture(),writes=[];
@@ -437,21 +423,11 @@ for(const language of ['zh-CN','en-US'])test(`${language}: emergency mode explai
  });
 });
 
-for(const language of ['zh-CN','en-US'])test(`${language}: an asynchronous template acknowledges its queue without claiming completion`,async()=>{
- const d=fixture();
- await kit.withPage(language,call=>call.endpoint==='automation/actions/execute'?{code:0,data:{async:true,status:'queued'}}:d.respond(call),async({page,calls})=>{
-  await automation(page);await page.evaluate(()=>testAction('act'));
-  assert.equal(calls.filter(call=>call.endpoint==='automation/actions/execute').length,1);
-  assert.match(await kit.toastText(page),language==='zh-CN'?/排队/:/queued/);
-  await kit.toastIs(page,'info');
- });
-});
-
 for(const lang of ['zh-CN','en-US'])test(`${lang}: unloaded configuration shows the actual storage error without claiming SD is in use`,async()=>{
  const f=fixture();
  await kit.withPage(lang,call=>{
   if(call.endpoint==='automation/config/status')return {code:0,data:f.status({loaded:false,configured:false,paused:true,enabled:false,load_error:'storage_unavailable'})};
-  if(['automation/rules/list','automation/actions/list','automation/sources/list'].includes(call.endpoint))return {code:1,message:'storage_unavailable'};
+  if(['automation/rules/list','automation/sources/list'].includes(call.endpoint))return {code:1,message:'storage_unavailable'};
   return f.respond(call);
  },async({page,errors})=>{
   await page.evaluate(()=>loadAutomationPage());
@@ -503,11 +479,11 @@ test('command icons render configuration text without creating markup',async()=>
 });
 test('deletion rechecks a changed configuration before another confirmation',async()=>{
  for(const lang of ['zh-CN','en-US'])for(const timing of ['before-preview','after-preview']){
-  const d=fixture();
+  const d=commandFixture();
   await kit.withPage(lang,d.respond,async({page})=>{
-   await automation(page);
+   await page.evaluate(()=>loadCommandsPage());
    if(timing==='before-preview')++d.state.revision;
-   await page.evaluate(()=>deleteAction('act'));
+   await page.evaluate(name=>{deleteConfiguration('commands','cmd',name);},named);
    if(timing==='after-preview'){
     ++d.state.revision;await page.locator('[data-delete-mode="force"]').click();await page.locator('[data-delete-submit]').click();
     await page.waitForFunction(()=>document.getElementById('configuration-delete-result').textContent.length>0);
@@ -515,7 +491,7 @@ test('deletion rechecks a changed configuration before another confirmation',asy
    const review=page.locator('[data-delete-recheck]');assert.equal(await review.count(),1,'changed version has an explicit recheck');
    assert(await page.locator('[data-delete-submit]').isDisabled());assert.equal(d.state.deleted,false);
    if(lang==='en-US'&&timing==='after-preview'){const out=path.resolve(__dirname,'../../output/playwright/reviewer');fs.mkdirSync(out,{recursive:true});await page.setViewportSize({width:390,height:900});await review.scrollIntoViewIfNeeded();await savePreview(page, {path:path.join(out,'delete-recheck-en-US.png')});}
-   const writes=()=>d.state.calls.filter(c=>c.endpoint==='automation/actions/delete'&&!c.params.preview);
+   const writes=()=>d.state.calls.filter(c=>c.endpoint==='ssh/commands/remove'&&!c.params.preview);
    const count=writes().length;await review.click();
    await page.waitForFunction(()=>document.querySelector('[data-delete-submit]')?.disabled===false);
    assert.equal(writes().length,count,'reviewing never submits deletion');
@@ -528,7 +504,7 @@ test('deletion rechecks a changed configuration before another confirmation',asy
 
 for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure and management sheet geometry`, async () => {
  const d=fixture();let noReferences=false;
- const respond=call=>noReferences&&call.endpoint==='automation/actions/delete'&&call.params.preview?{code:0,data:{...d.status(),impact:{rules:[],actions:[],commands:[],sources:[]}}}:call.endpoint==='ssh/hosts/list'?{code:0,data:{...d.status(),hosts:[{id:'layout-host',host:'192.0.2.4',username:'fixture',port:22}]}}:
+ const respond=call=>noReferences&&call.endpoint==='ssh/commands/remove'&&call.params.preview?{code:0,data:{...d.status(),impact:{rules:[],actions:[],commands:[],sources:[]}}}:call.endpoint==='ssh/hosts/list'?{code:0,data:{...d.status(),hosts:[{id:'layout-host',host:'192.0.2.4',username:'fixture',port:22}]}}:
   call.endpoint==='ssh/commands/list'?{code:0,data:{...d.status(),commands:[
    {id:'long-command',host_id:'layout-host',name:'Qwen3.8-27B-NVFP4',command:'printf "<literal>" '+('long-command-argument '.repeat(45))+'\nprintf second-line',nohup:true,varName:'model',icon:'ri-rocket-line'},
    {id:'simple',host_id:'layout-host',name:'Clear',command:'clear'},
@@ -587,7 +563,7 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
     'all five operations fit a 390×844 phone or a 720p desktop without scrolling');
    await savePreview(page, {path:path.join(out,`backup-${lang}-${width}.png`)});await page.keyboard.press('Escape');await page.locator('#automation-config-modal').waitFor({state:'detached'});
    await page.setViewportSize({width,height:1000});
-   await page.evaluate(()=>deleteAction('act'));await page.locator('.choice-field:has(#configuration-delete-replacement) button[aria-expanded]').waitFor();
+   await page.evaluate(()=>deleteConfiguration('commands','long-command','Qwen3.8-27B-NVFP4'));await page.locator('.choice-field:has(#configuration-delete-replacement) button[aria-expanded]').waitFor();
    // Measure the final CSS gaps after the opening transform finishes.
    await page.locator('#configuration-delete-modal > .sheet').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
    const gaps=await page.locator('#configuration-delete-modal').evaluate(e=>{let r=s=>e.querySelector(s).getBoundingClientRect();return {impact:r('.delete-impact').top-r('.delete-method').bottom,note:r('.delete-service-note').top-r('.delete-impact').bottom,foot:r('.sf').top-r('.delete-service-note').bottom};});
@@ -595,23 +571,23 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    await savePreview(page, {path:path.join(out,`delete-${lang}-${width}.png`)});
    await page.locator('[data-delete-mode="force"]').click();assert.equal(await page.locator('[data-delete-mode="force"]').getAttribute('aria-pressed'),'true');
    await savePreview(page, {path:path.join(out,`delete-force-${lang}-${width}.png`)});await page.keyboard.press('Escape');await page.locator('#configuration-delete-modal').waitFor({state:'detached'});
-   noReferences=true;await page.evaluate(()=>deleteAction('act'));await page.waitForFunction(()=>!document.querySelector('[data-delete-submit]').disabled);
+   noReferences=true;await page.evaluate(()=>deleteConfiguration('commands','long-command','Qwen3.8-27B-NVFP4'));await page.waitForFunction(()=>!document.querySelector('[data-delete-submit]').disabled);
    assert.equal(await page.locator('#configuration-delete-impact').innerText(),await page.evaluate(()=>configText('noReferences')));
    assert.equal(await page.locator('#configuration-delete-replacement').count(),0);
    await savePreview(page, {path:path.join(out,`delete-empty-${lang}-${width}.png`)});
    await page.keyboard.press('Escape');await page.locator('#configuration-delete-modal').waitFor({state:'detached'});noReferences=false;
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }
-  assert(!calls.some(c=>/\/delete$|\/backup$|\/apply$/.test(c.endpoint)&&!c.params.preview),'layout review performs no configuration write');
+  assert(!calls.some(c=>/\/remove$|\/delete$|\/backup$|\/apply$/.test(c.endpoint)&&!c.params.preview),'layout review performs no configuration write');
  });
 });
 
 for(const lang of ['zh-CN','en-US'])test(lang+': long names and emergency controls fit compact viewports',async()=>{
- const d=fixture();const name='W'.repeat(63);
- await kit.withPage(lang,call=>call.endpoint==='automation/actions/delete'&&call.params.preview?{code:0,data:{...d.status(),impact:{rules:[{id:name,name}],actions:[],commands:[],sources:[]}}}:d.respond(call),async({page})=>{
-  await page.evaluate(()=>loadAutomationPage());await page.waitForFunction(()=>configurationList('actions')?.version);
+ const d=commandFixture();const name='W'.repeat(63);
+ await kit.withPage(lang,call=>call.endpoint==='ssh/commands/remove'&&call.params.preview?{code:0,data:{...d.status(),impact:{rules:[{id:name,name}],actions:[],commands:[],sources:[]}}}:d.respond(call),async({page})=>{
+  await page.evaluate(()=>loadCommandsPage());
   for(const viewport of [{width:320,height:568},{width:844,height:390}]){
-   await page.setViewportSize(viewport);await page.evaluate(n=>deleteConfiguration('actions','act',n),name);await page.locator('.choice-field:has(#configuration-delete-replacement) button[aria-expanded]').waitFor();
+   await page.setViewportSize(viewport);await page.evaluate(n=>deleteConfiguration('commands','cmd',n),name);await page.locator('.choice-field:has(#configuration-delete-replacement) button[aria-expanded]').waitFor();
    const b=await page.locator('#configuration-delete-modal').evaluate(m=>{const s=m.querySelector('.sheet').getBoundingClientRect(),t=m.querySelector('.st').getBoundingClientRect(),body=m.querySelector('.sb');return {title:t.right<=s.right,body:body.scrollWidth<=body.clientWidth,sheet:s.top>=0&&s.bottom<=innerHeight}});assert.deepEqual(b,{title:true,body:true,sheet:true});
    await page.locator('[data-delete-cancel]').click();
    d.state.source='internal';d.state.sd_available=false;await page.evaluate(()=>showAutomationConfig());await page.locator('[data-config-operation="check"]').waitFor();
@@ -1903,10 +1879,10 @@ test('locked rule cards permit saved SSH, CLI and template steps while keeping m
     });
 });
 
-test('legacy template references survive a rename, retry and rejected stale save without rewriting omitted switches',async()=>{
+test('legacy template lookup is on demand and a retry only changes the repaired reference',async()=>{
     const d=fixture(),writes=[];
     const original={id:'legacy',revision:2,name:'Original',manual_trigger:true,enabled:true,
-        actions:[{template_id:'shared',delay_ms:0,async:false},{type:'gpio',pin:10,level:true}]};
+        actions:[{template_id:'unresolved',delay_ms:0,async:false},{type:'gpio',pin:10,level:true}]};
     await kit.withPage('zh-CN',call=>{
         if(call.endpoint==='automation/rules/get')return {code:0,data:{...original,active_version:version(1)}};
         if(call.endpoint==='automation/actions/list')return {code:0,data:{...d.status(),templates:[{id:'shared',name:'Shared',type:'ssh_cmd_ref',async:false,ssh_ref:{cmd_id:'cmd'}}]}};
@@ -1915,19 +1891,26 @@ test('legacy template references survive a rename, retry and rejected stale save
             return {code:4,message:writes.length===1?'storage_write_failed':'configuration_changed',data:d.status()};
         }
         return d.respond(call);
-    },async({page})=>{
+    },async({page,calls})=>{
         await automation(page);
+        const reads=()=>calls.filter(c=>c.endpoint==='automation/actions/list').length;
+        assert.equal(reads(),0);
         await page.evaluate(()=>editRule('legacy'));
         await page.waitForSelector('.action-template-id',{state:'attached'});
         await page.fill('#rule-name','Renamed');
-        for(let n=0;n<2;n++)await page.evaluate(()=>submitAddRule('legacy'));
+        assert.equal(reads(),1);
+        await page.evaluate(()=>submitAddRule('legacy'));
+        await page.locator('.sc-legacy:has(.action-template-id) [data-repair]').click();
+        await choose(page.locator('.action-template-id'),'shared');
+        await page.evaluate(()=>submitAddRule('legacy'));
         assert.equal(writes.length,2);
         for (const p of writes) {
             assert.equal(p.expected_revision,2);
             assert.equal(p.active_version,version(1));
             assert(!Object.hasOwn(p,'allow_manual_trigger') && !Object.hasOwn(p,'show_on_dashboard'));
-            assert.deepEqual(p.actions,original.actions);
         }
+        assert.deepEqual(writes[0].actions,original.actions);
+        assert.deepEqual(writes[1].actions,[{...original.actions[0],template_id:'shared'},original.actions[1]]);
         assert.equal(await page.inputValue('#rule-name'),'Renamed');
         assert(await page.isVisible('.configuration-edit-note'));
         assert(await page.isDisabled('#add-rule-modal .sf .primary'));
@@ -1942,6 +1925,7 @@ test('saved rules use the stored revision and effective enabled state on both pa
     await kit.withPage('en-US',call=>{
         if(call.endpoint==='automation/rules/list')return {code:0,data:d.status({rules})};
         if(call.endpoint==='automation/rules/get')return {code:0,data:d.status(rules.find(r=>r.id===call.params.id))};
+        if(call.endpoint==='automation/rules/update')return {code:0,data:d.status({saved:true})};
         return d.respond(call);
     },async({page,calls})=>{
         await automation(page);

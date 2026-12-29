@@ -1217,8 +1217,6 @@ input[type=color].swi::-webkit-color-swatch{border:0;border-radius:50%}
 .automation-table .automation-name{min-width:0;gap:8px}
 .automation-table .automation-name>.tag{flex:none}
 .automation-table .table-clip{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.action-type-grid{grid-auto-rows:1fr;align-items:stretch}
-.action-type-grid>.tile{height:100%}
 .inline-icon{display:inline-flex;align-items:center;justify-content:center}
 
 /* ===== 响应式（Resp 稿：≥820 两列 → ≤1100 三列栅格收成两列（第三张独占一行），≤820 收紧，≤600 一列 / 底部 sheet / 表格横向滚动） ===== */

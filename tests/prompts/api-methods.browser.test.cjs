@@ -30,18 +30,3 @@ test('browser device fixture rejects disallowed methods before success responder
         assert.equal(reached, true);
     });
 });
-
-test('actual engine controls send writes once and refresh status with GET', async () => {
-    await kit.withPage('en-US', () => ({code: 0, data: {state: 'running'}}), async ({page, calls}) => {
-        await page.evaluate(async () => {
-            const status = document.createElement('div');
-            status.id = 'automation-status';
-            document.body.appendChild(status);
-            for (const action of ['start', 'stop', 'pause', 'reload']) await automationControl(action);
-        });
-        assert.deepEqual(calls.filter(call => /^automation\/(start|stop|pause|reload)$/.test(call.endpoint))
-            .map(call => [call.endpoint, call.method]),
-            ['start', 'stop', 'pause', 'reload'].map(action => [`automation/${action}`, 'POST']));
-        assert.equal(calls.filter(call => call.endpoint === 'automation/status' && call.method === 'GET').length, 4);
-    });
-});
