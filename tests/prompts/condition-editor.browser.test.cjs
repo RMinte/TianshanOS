@@ -40,6 +40,7 @@ async function fixture(original=rule(),language='zh-CN'){
   const endpoint=url.pathname.slice('/api/v1/'.length);let data={};
   if(endpoint==='automation/config/status')data=status();
   if(endpoint==='automation/actions/list')data={...status(),templates:[{id:'fixture-action',name:'Action " & < >',type:'log'}]};
+  if(endpoint==='automation/rules/list')data={...status(),rules:[stored]};
   if(endpoint==='automation/rules/get')data={...stored,active_version:status().active_version};
   if(endpoint==='automation/rules/update'||endpoint==='automation/rules/add'){
    const params=req.postDataJSON();assert.equal(params.active_version,status().active_version);writes.push(structuredClone(params));stored={...stored,...params,revision:stored.revision+1};delete stored.active_version;++revision;data={...status(),saved:true};
@@ -157,17 +158,6 @@ test('unchecked action condition is intentionally removed; empty string is valid
   assert.equal(Object.hasOwn(f.writes[0].actions[0],'condition'),false);
  }finally{await f.context.close();}
 });
-test('escaping preserves text and attribute values without double encoding',async()=>{
- const f=await fixture();try{
-  const raw='"\'&<> &quot;ready&quot;';
-  const result=await f.page.evaluate(raw=>{
-   const host=document.createElement('div'),encoded=escapeHtml(raw);
-   host.innerHTML=`<span>${encoded}</span><input value="${encoded}"><div title="${encoded}"></div>`;
-   return {text:host.querySelector('span').textContent,value:host.querySelector('input').value,title:host.querySelector('div').title};
-  },raw);
-  assert.deepEqual(result,{text:raw,value:raw,title:raw});
- }finally{await f.context.close();}
-});
 test('inline action conditions remain unchanged during a rename',async()=>{
  const r=rule(1,3);delete r.actions[0].template_id;const f=await fixture(r);
  try{
@@ -197,16 +187,24 @@ test('rejected save preserves the editor, typed value and operator',async()=>{
  }finally{await f.context.close();}
 });
 
-test('a legal quoted Unicode rule ID survives the edit save button',async()=>{
+test('rule edits keep a quoted Unicode ID and render the name literally in the input, title and tile',async()=>{
  const original=rule();original.id='组 "A"\'&<';
  const f=await fixture(original,'en-US');const endpoints=[];
  f.page.on('request',request=>{const url=new URL(request.url());if(url.pathname.startsWith('/api/v1/automation/rules/'))endpoints.push(url.pathname);});
  try{
-  await f.page.locator('#rule-name').fill('Renamed');
+  const name=`组 "'&<> &quot;ready&quot; <b>A</b>`;
+  await f.page.locator('#rule-name').fill(name);
   await f.page.locator('#add-rule-modal .sf .primary').click();
   await f.page.waitForFunction(()=>document.getElementById('add-rule-modal')?.dataset.configurationClosed==='true');
   assert.equal(f.writes.length,1);assert.equal(f.writes[0].id,original.id);
   assert(endpoints.includes('/api/v1/automation/rules/update'));
   assert(!endpoints.includes('/api/v1/automation/rules/add'));
+  await f.page.evaluate(()=>loadAutomationPage());
+  const title=f.page.locator('.sc-title');
+  assert.equal(await title.textContent(),name);
+  assert.equal(await title.getAttribute('title'),name);
+  assert.equal(await title.locator('*').count(),0);
+  await f.page.locator('.sc-edit').click();
+  assert.equal(await f.page.locator('#rule-name').inputValue(),name);
  }finally{await f.context.close();}
 });

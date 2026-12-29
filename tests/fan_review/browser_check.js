@@ -67,8 +67,13 @@ async (page) => {
   await page.setViewportSize({width:390,height:844});await page.evaluate(()=>updateFanInfo({fans:[fixtureFan]}));
   const overflow=await page.locator('.fan-card').evaluate(el=>el.scrollWidth>el.clientWidth+1);if(overflow)throw Error('mobile fan card overflow');
   results.push({source,language,case:'390px layout',overflow});await page.setViewportSize({width:1280,height:900});
-  const help=await page.evaluate(()=>{showFanAutoHelpModal();const txt=document.getElementById('fan-auto-help-modal').textContent;closeFanAutoHelpModal();return txt;});
-  if(!help||help.includes('fanPage.'))throw Error('help translation');
+  await page.evaluate(()=>updateFanInfo({fans:[{...fixtureFan,mode:'auto'}]}));
+  await page.locator('.fan-card .fan-info-btn').click();
+  const help=page.locator('#fan-auto-help-modal');
+  const copy=await help.locator('.fan-help-copy').innerText();
+  if(!copy||copy.includes('fanPage.'))throw Error('help translation');
+  await page.keyboard.press('Escape');
+  await help.waitFor({state:'hidden'});
 
   const liveResult = await page.evaluate(() => {
    const manual = {id:0,mode:'manual',enabled:true,duty:37,duty_valid:true};

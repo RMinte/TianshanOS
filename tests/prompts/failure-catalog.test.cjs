@@ -57,7 +57,7 @@ test('every message follows the writing standard in both languages', () => {
     assert.deepEqual(problems, []);
 });
 
-// The operations the page reports through describeFailure / reportFailure / failureNote. Every call site needs the texts it
+// The operations the page reports through describeFailure / reportFailure. Every call site needs the texts it
 // can ask for: `failed` (or `blocked` when it passes phase: 'blocked'), and `unknown` when it passes `write` (a write may
 // end without an answer).
 function enclosingObject(source, index) {   // the {...} literal around `index`

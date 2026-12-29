@@ -221,7 +221,6 @@ function syncFanPlotSvgSizes(container = null, force = false) {
 }
 
 if (typeof window !== 'undefined') {
-    window.redrawFanPlots = () => syncFanPlotSvgSizes(null, true);
     window.addEventListener('themeChanged', () => {
         syncFanPlotSvgSizes(null, true);
     });
@@ -582,7 +581,6 @@ function showFanModeHelpModal(kind = 'smart') {
     Tianshan.fanHelp({view:{topic:kind,close:closeFanAutoHelpModal}});
     router.navigation?.onDispose(closeFanAutoHelpModal);
 }
-function showFanAutoHelpModal(){showFanModeHelpModal('smart');}
 function closeFanAutoHelpModal(){Tianshan.fanHelp(null);}
 
 // Show the requested duty only in the editor. The large readout belongs to telemetry.
@@ -1158,7 +1156,7 @@ export {
     resolveFanUiMode, resolveTtiHorizon, restoreFanDuty, runFanWriteGate, scheduleFanHorizonExpiry,
     setAvailableTempVarsState, setFanConfirmedBindingsState, setFanManualSub,
     setFanMode, setFanSpeed, setFanTempSourceState, setFanUiMode,
-    showFanAutoHelpModal, showFanModeHelpModal, stopFanPlotResizeObserver,
+    showFanModeHelpModal, stopFanPlotResizeObserver,
     syncFanDutyControls, syncFanPlotSvgSizes, syncFanTestChip, syncTempSourceReadout, updateFanInfo,
     updateFanSliderUI, updateServiceList, utf8ByteLength, validateRawTempBindings, withFanModeChange,
     writeFanDuty, writeFanMode

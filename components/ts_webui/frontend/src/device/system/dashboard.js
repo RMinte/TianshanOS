@@ -390,7 +390,7 @@ async function runPowerWriteGate(fn) {
     }
 }
 
-async function fetchProtectionStatus({ modalOwner = null } = {}) {
+async function fetchProtectionStatus() {
     if (powerProtectionState.writing) return false;
     const startEpoch = powerProtectionState.writeEpoch;
     const seq = ++powerProtectionState.readSeq;
@@ -398,9 +398,6 @@ async function fetchProtectionStatus({ modalOwner = null } = {}) {
         const res = await api.powerProtectionStatus();
         if (powerProtectionState.writing || powerProtectionState.writeEpoch !== startEpoch || powerProtectionState.readSeq !== seq) {
             return false;
-        }
-        if (modalOwner && !shutdownSettingsCurrent(modalOwner)) {
-            // 弹窗已关闭但本次读取结果仍是最新的设备状态，允许更新状态机（不碰旧 DOM）
         }
         if (res && res.code === 0 && res.data) {
             if (res.data.initialized === false) {
@@ -562,7 +559,6 @@ let lpmuState = 'unknown';
 let deviceStateInterval = null;
 let lpmuPollingInterval = null;
 let lpmuPollingStartTime = 0;
-let lpmuPollingMode = 'startup'; // 'startup' | 'shutdown'
 
 async function toggleLpmuPower() {
     return submitAfterSlide(t('system.lpmuTriggerConfirm'), {
@@ -603,7 +599,6 @@ function startLpmuStatePolling(wasOnline = false) {
     stopLpmuStatePolling();
     const generation = lpmuPollGeneration;
     lpmuState = 'detecting';
-    lpmuPollingMode = wasOnline ? 'shutdown' : 'startup';
     updateLpmuPowerButton();
     lpmuPollingStartTime = Date.now();
     const minWaitSec = wasOnline ? 40 : 0;
@@ -1005,7 +1000,7 @@ export {
     CPU_SMOOTH_ALPHA, CPU_SMOOTH_DEADBAND, CPU_SMOOTH_GAP_MS, CPU_SMOOTH_WINDOW_MS, USB_MUX_TARGETS,
     agxPowerState, applyProtectionWriteResult, autoSyncTriggered, computerDisplayName, cpuSmoothState,
     deviceStateInterval, fetchProtectionStatus, formatBootTimestamp, loadSystemPage, stopClock,
-    lpmuPollGeneration, lpmuPollingInterval, lpmuPollingMode, lpmuPollingStartTime, lpmuState, memPair,
+    lpmuPollGeneration, lpmuPollingInterval, lpmuPollingStartTime, lpmuState, memPair,
     parseCpuUsage, powerProtectionState, refreshAgxPowerState, refreshLpmuState, refreshPowerReadings,
     refreshServicesAndLeds, refreshSystemOverview, refreshSystemPage, refreshSystemPageOnce,
     refreshUsbMuxStatus, renderProtectionSwitchState, resetCpuSmoother, runPowerWriteGate, sendAgxPower,

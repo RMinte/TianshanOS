@@ -71,11 +71,6 @@
         function isSafeHex(c) {
             return typeof c === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(c.trim());
         }
-        function escapeHtmlText(s) {
-            return String(s).replace(/[&<>"']/g, function (ch) {
-                return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch];
-            });
-        }
         function compileMap(map) {
             if (!map || typeof map !== 'object' || Array.isArray(map)) return '';
             var out = [];
@@ -335,8 +330,7 @@
                         selectPack(savedId, { animate: false, bust: isLocal, silentIfSame: true });
                     }
                 } catch (e) {}
-            },
-            escapeHtml: escapeHtmlText
+            }
         };
         if (system && system.addEventListener) system.addEventListener('change', function () {
             if (!preference()) {

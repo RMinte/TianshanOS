@@ -462,10 +462,6 @@ function showWifiScan() {
     });
 }
 
-function escapeHtml(str) {
-    return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-}
-
 // 必填校验（替代 alert）：字段边框变红，下方一行 12px 红字，焦点移到该字段；提示消失时机：用户修改该字段
 function clearFieldErrors() {
     Tianshan.formIssue(null);
@@ -593,7 +589,7 @@ async function saveNatConfig() {
 
 export {
     NETWORK_LPMU_ACCESS_POLL_MS, applyApConfig, clearFieldErrors, closeNetworkLpmuPasswordModal,
-    dialogRead, disconnectWifi, escapeHtml, extractNetworkLpmuAccessScriptError, fieldError,
+    dialogRead, disconnectWifi, extractNetworkLpmuAccessScriptError, fieldError,
     getNetworkLpmuAccessStageLabel, getSignalBars, hideNetworkDialog, loadDhcpClients, loadNetworkPage,
     networkLpmuAccessLastInfo, networkLpmuAccessPollTimer, networkLpmuAccessRequesting,
     networkLpmuAccessSubmitting, networkLpmuAccessUncertain, networkRows,

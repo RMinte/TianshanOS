@@ -127,20 +127,6 @@ const sdInitUI = (() => {
         return i18n.complete('sdCard.reason_' + code, {}) ? st('reason_' + code) : st('reason_io_error');
     }
 
-    function positionPopoverFallback(trigger, menu) {
-        if (typeof CSS !== 'undefined' && CSS.supports && CSS.supports('position-area', 'block-end')) return;
-        const r = trigger.getBoundingClientRect();
-        const mw = menu.offsetWidth || 220;
-        const mh = menu.offsetHeight || 130;
-        let left = r.right - mw;
-        if (left < 12) left = Math.max(12, r.left);
-        if (left + mw > window.innerWidth - 12) left = window.innerWidth - mw - 12;
-        let top = r.bottom + 6;
-        if (top + mh > window.innerHeight - 12) top = Math.max(12, r.top - mh - 6);
-        menu.style.left = `${Math.round(left)}px`;
-        menu.style.top = `${Math.round(top)}px`;
-    }
-
     function enhanceStorageControls(){
         if(!document.getElementById('storage-controls')||!api.isAdmin()||uiState.inspectUnsupported)return;
         const {mounted,busy}=sdMountState;
