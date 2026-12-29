@@ -44,6 +44,8 @@ for(const width of [390,1440])for(const theme of ['light','dark']){
     else for(const sample of [hover,press])assert.equal(sample.scale,'none',id+' toolbar stays still')
     console.log(id,hover,press)
    }
+   await page.locator('.fan-modes button').first().scrollIntoViewIfNeeded()
+   await page.locator('.fan-modes[data-glass-ready] > canvas').first().waitFor()
    const session=await page.context().newCDPSession(page)
    for(const id of ['brightness-board','led-board-hue','led-board-sat']){
     const input=page.locator('#'+id)

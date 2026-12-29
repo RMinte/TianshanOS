@@ -163,6 +163,11 @@ html[data-theme=dark] .header .header-glass {background:rgb(38 38 38 / .7);color
   overflow: clip;
   overflow-clip-margin: 64px;
 }
+/* The host editor's fields and full-width actions can paint into the sheet's 16px gutter. */
+#host-edit-modal :is(.grp, .sf) {
+  overflow: clip;
+  overflow-clip-margin: 16px;
+}
 @media(max-width:600px) {
   .sheet .sf:has(> [data-glass-host]) { padding-inline: 12px; }
 }

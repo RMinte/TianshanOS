@@ -1049,10 +1049,18 @@ for(const width of [320,390]) test('English rail fits six tabs, then scrolls bot
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth),0)
    assert.deepEqual(await nav.evaluate(e=>[...e.querySelectorAll('*')].filter(i=>i.scrollWidth>i.clientWidth+1&&getComputedStyle(i).textOverflow==='ellipsis').map(i=>i.textContent)),[])
   }
-  // A drag from an unselected tab must commit on release when the row fits.
-  const center=async i=>tabs.nth(i).evaluate(el=>{const r=el.getBoundingClientRect();return r.x+r.width/2})
-  await swipe(await center(1),await center(2),'#/files')
-  await swipe(width-46,35,'#/')
+  // The SDK installs drag-to-select with the WebGL lens. CSS tabs use taps.
+  if(process.env.TS_TEST_DISABLE_WEBGL==='1'){
+   await tabs.nth(2).tap()
+   await page.waitForFunction(()=>location.hash==='#/files')
+   await tabs.first().tap()
+   await page.waitForFunction(()=>location.hash==='#/')
+  }else{
+   // A drag from an unselected tab must commit on release when the row fits.
+   const center=async i=>tabs.nth(i).evaluate(el=>{const r=el.getBoundingClientRect();return r.x+r.width/2})
+   await swipe(await center(1),await center(2),'#/files')
+   await swipe(width-46,35,'#/')
+  }
   assert(await nav.evaluate(e=>e.scrollWidth===e.clientWidth&&e.scrollLeft===0))
   assert(await tabs.evaluateAll(items=>items.every(el=>{
    const r=el.getBoundingClientRect()

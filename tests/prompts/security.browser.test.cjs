@@ -744,7 +744,11 @@ test('A one-time result belongs to the initiating session and computer, not a ca
             assert(text.includes('ORIGINAL')&&!text.includes('UPDATED')&&text.includes('TEST-ONLY-'+host));
             assert(download.suggestedFilename().includes(scenario==='language'?'Application-Computer':host==='jetson'?'推理计算机':'应用计算机'));
             if(scenario==='timeout'){
-                await page.evaluate(()=>window.expireKey());
+                const expire = async () => {
+                    await page.evaluate(()=>window.expireKey());
+                    await page.locator('#rk-value.masked').waitFor();
+                };
+                await expire();
                 assert(await page.locator('#recovery-dialog').isVisible());
                 assert(!(await page.locator('#recovery-dialog').innerText()).includes('TEST-ONLY-'));
                 assert.equal(writes.length,1);
@@ -786,7 +790,7 @@ test('A one-time result belongs to the initiating session and computer, not a ca
                 if(process.env.SECURITY_PREVIEW)await page.locator('#recovery-dialog').screenshot({
                     animations:'disabled',path:process.env.SECURITY_PREVIEW+'/visible-390-light.png'});
                 assert.equal(await key.innerText(),'TEST-ONLY-'+host);
-                await page.evaluate(()=>window.expireKey());
+                await expire();
                 assert(!(await key.innerText()).includes('TEST-ONLY-'));
             }
             if(scenario==='waiting')await page.evaluate(()=>api.clearAuth());

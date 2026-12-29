@@ -2168,10 +2168,7 @@ html:not([data-scrolled]) .header>.brand.is-tapped{animation:brand-tap-ack .135s
 .header>.brand>.brand-alt{left:37px;top:50%;margin-top:-4.5px;font-size:9px}
 }
 @media (max-width:430px){
-.header>.brand>.brand-alt{left:1px;top:41px;margin-top:0;font-size:8.5px}
-}
-@media (max-width:359px){
-.header>.brand>.brand-alt{left:1px;top:41px;margin-top:0;font-size:8.5px}
+.header>.brand>.brand-alt{left:1px;top:38px;margin-top:0;font-size:8.5px}
 }
 @media (prefers-reduced-motion:reduce){
 html:not([data-scrolled]) .header>.brand:active{transform:none}

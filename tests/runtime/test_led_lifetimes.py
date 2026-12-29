@@ -204,7 +204,11 @@ static void font_failure(bool cli) {
     /* An unsuccessful replacement preserves the active overlay and its reader. */
     assert(watched[resource].frees==0 && ts_led_text_overlay_is_active("matrix"));
     assert(ts_led_text_overlay_stop("matrix")==ESP_OK && watched[resource].frees==1);
-    assert(!ts_led_text_overlay_is_active("matrix"));assert((cli?cli_text("B"):api_text("B", false))==ESP_OK);int frames=lit_frames;WAIT_UNTIL(lit_frames>frames);
+    assert(!ts_led_text_overlay_is_active("matrix"));
+    // A static overlay can send its only frame before the command returns.
+    int frames=lit_frames;
+    assert((cli?cli_text("B"):api_text("B", false))==ESP_OK);
+    WAIT_UNTIL(lit_frames>frames);
 }
 static void *image_request(void *replace) {operation_started=true;operation_result=replace?do_led_image("matrix","/sdcard/images/movie.gif",NULL):do_led_clear("matrix");operation_done=true;return NULL;}
 static void image_handoff(bool replace,ts_led_layer_t layer) {

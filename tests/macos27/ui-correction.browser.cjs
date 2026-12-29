@@ -131,6 +131,8 @@ for(const language of ['zh-CN','en-US']) test(language+': all eight pages at des
             await page.setViewportSize({width,height:1000});
             await page.goto(`${fixture.origin}/?state=populated&lang=${language}#${route}`);
             await page.locator('.loading').waitFor({state:'detached'});
+            // Wait for xterm to paint the greeting before navigating away and disposing it.
+            if (route === '/terminal') await page.locator('.xterm-rows').filter({hasText: 'TianshanOS'}).waitFor();
             if(route==='/ota'&&width===390){
                 // The clear button takes space inside the glass field as the URL arrives.
                 await page.waitForFunction(()=>document.getElementById('ota-server-input')?.value);
@@ -178,9 +180,6 @@ test('phone: certificate controls, fan mode controls, service sheet and network 
         })));
         assert.deepEqual(modeMeta.map(m => m.mode), ['manual', 'smart', 'tti']);
         assert.equal(new Set(modeMeta.map(m => m.top)).size, 1);
-        // The original segmented control paints its track on the shared glass canvas.
-        await modes.first().scrollIntoViewIfNeeded();
-        await page.locator('.fan-modes[data-glass-ready] > canvas').first().waitFor();
         assert.equal(await page.locator('.fan-modes [role=radio][aria-checked=true]').count(), 1);
 
         await page.locator('#services-trigger').click();

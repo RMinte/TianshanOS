@@ -161,7 +161,9 @@ for(const language of ['zh-CN','en-US']) {
                     await page.screenshot({path:path.join(out,`${id}-${language}-${width}.png`)});await page.locator('#'+id+' .sf button').first().click();await page.locator('#'+id).waitFor({state:'detached'});
                 }
                 await page.evaluate(async()=>{await loadSecurityPage();await refreshSshHostsList();editSshHost('host');});
-                assert(await page.locator('#host-edit-modal .sheet').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+                const hostSheet=page.locator('#host-edit-modal .sheet');
+                await hostSheet.locator('.sf button').first().hover();
+                assert(await hostSheet.evaluate(el=>[el,el.querySelector('.sb')].every(box=>box.scrollWidth<=box.clientWidth+1)));
                 await page.screenshot({path:path.join(out,`host-edit-${language}-${width}.png`)});await page.locator('#host-edit-modal .sf button').first().click();await page.locator('#host-edit-modal').waitFor({state:'detached'});
             }
         });
