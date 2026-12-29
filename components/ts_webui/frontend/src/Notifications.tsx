@@ -42,26 +42,36 @@ export function notify(item:Notice){
   const options={id,type,title,data:item,duration:Infinity,onDismiss(details:{cancel:()=>void}){
     if(!active.includes(id))return
     if(item.pinned)return details.cancel()
+    forget(id)
     item.onDismiss()
   }}
   flushSync(()=>{
     if(stack.read().detail===id)stack.publish({detail:undefined})
     if(active.includes(id))toast.update(id,options)
-    else toast(options)
-    publish([id,...active.filter(key=>key!==id)])
+    else {
+      toast(options)
+      publish([id,...active])
+    }
   })
 }
-export function dismiss(id:string){
-  if(stack.read().detail===id)stack.update({detail:undefined})
+function forget(id:string){
+  if(stack.read().detail===id)stack.publish({detail:undefined})
   publish(active.filter(key=>key!==id))
   if(active.length<=1)hover(false)
+}
+export function dismiss(id:string){
+  forget(id)
   toast.dismiss(id)
 }
 function CopyDetails({text,detail}:{text:string,detail:RefObject<HTMLPreElement|null>}){
   const [label,setLabel]=useState('')
-  const copy=async()=>{
+  const copy=async({currentTarget:button}:React.MouseEvent<HTMLButtonElement>)=>{
     try{await clientActions.copyTextToClipboard(text);setLabel(t('toast.copiedDetails'))}
-    catch{setLabel(t('toast.copyFallback'));detail.current?.focus()}
+    catch{
+      if(!button.isConnected||button.closest('[data-ending-style],[inert]'))return
+      setLabel(t('toast.copyFallback'))
+      detail.current?.focus()
+    }
   }
   return <button className="self-end" onClick={copy}>{label||t('common.copy')}</button>
 }
@@ -119,8 +129,8 @@ export function Notifications(){
      const item=entry.data as Notice
      const hidden=!!detail&&item.key!==detail
      return <GlassToast inert={hidden||undefined} className={hidden?'notice-obscured':'notice-lines-'+lines}
-       onPointerEnter={e=>{clientActions.setToastHovered(true);if(e.pointerType==='mouse')hover(true)}}
-       onPointerLeave={()=>{clientActions.setToastHovered(false);hover(false)}}
+       onPointerEnter={e=>{if(e.pointerType==='mouse'){clientActions.setToastHovered(true);hover(true)}}}
+       onPointerLeave={e=>{if(e.pointerType==='mouse'){clientActions.setToastHovered(false);hover(false)}}}
        onFocus={()=>clientActions.syncToastTimers()}
        onBlur={e=>clientActions.syncToastTimers(e.relatedTarget)}>
        <NoticeBody item={item} obscured={hidden} expanded={detail===item.key}/>

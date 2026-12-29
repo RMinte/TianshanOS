@@ -66,8 +66,11 @@ function isToastPaused(focus) {
         focus = document.activeElement;
         if (!focus?.matches(':focus-visible')) focus = null;
     }
-    return toastHovered || !!focus?.closest?.('[data-glass-toast]:not([data-ending-style],[inert])') ||
-        !!document.hidden || toastWindowBlurred || toastItems.some(x => x.expanded);
+    // The SDK calls onDismiss before moving focus off the closing host.
+    const host = focus?.closest?.('[data-glass-toast]:not([data-ending-style],[inert])');
+    const key = host?.querySelector('[data-notice]')?.dataset.notice;
+    return toastHovered || !!document.hidden || toastWindowBlurred ||
+        toastItems.some(item => item.expanded || item.key === key);
 }
 function syncToastFrontMeta() {
     const front = toastItems[0];
@@ -124,7 +127,7 @@ function syncToastTimers(nextFocus) {
     }
     syncToastFrontMeta();
 }
-function dismissToastItem(item) {
+function removeToastItem(item) {
     const index=toastItems.indexOf(item);
     if(index<0)return;
     clearTimeout(item.timer);
@@ -133,9 +136,11 @@ function dismissToastItem(item) {
         clearTimeout(toastLeaveTimer);
         toastHovered = false;
     }
-    if (item.expanded) syncToastTimers();
-    else syncToastFrontMeta();
-    Tianshan.dismiss(item.key);
+    syncToastTimers();
+    return true;
+}
+function dismissToastItem(item) {
+    if (removeToastItem(item)) Tianshan.dismiss(item.key);
 }
 function clearAllToasts() {
     for(const item of [...toastItems])dismissToastItem(item);
@@ -151,16 +156,14 @@ function publishNotice(next,attempt) {
     if(!next.pinned&&!attempt&&front&&!front.pinned&&toastPriority>next.priority&&toastDeadline-Date.now()>next.duration)return;
     const previous=next.customId?toastItems.find(item=>item.customId===next.customId):
         (!next.rich&&front&&!front.rich&&front.type===next.type&&front.text===next.text?front:null);
-    if(previous){
-        clearTimeout(previous.timer);
-        toastItems.splice(toastItems.indexOf(previous),1);
-    }
+    if(previous)clearTimeout(previous.timer);
     if(next.rich&&!next.customId){
         for(const item of [...toastItems])if(item.rich&&!item.expanded&&item.priority<=next.priority)dismissToastItem(item);
     }
     if(front&&!front.pinned&&!front.rich&&!front.customId&&front.type==='info'&&(next.rich||next.type!=='info'))dismissToastItem(front);
-    const item={...next,key:previous?.key||'notice-'+(++noticeSequence),onDismiss:()=>dismissToastItem(item)};
-    toastItems.unshift(item);
+    const item={...next,key:previous?.key||'notice-'+(++noticeSequence),onDismiss:()=>removeToastItem(item)};
+    if(previous)toastItems[toastItems.indexOf(previous)]=item;
+    else toastItems.unshift(item);
     if(toastItems.length>TOAST_MAX_VISIBLE){
         const oldest=toastItems.slice(1).reverse().filter(x=>!x.pinned&&!x.expanded).sort((a,b)=>a.priority-b.priority)[0];
         if(oldest)dismissToastItem(oldest);

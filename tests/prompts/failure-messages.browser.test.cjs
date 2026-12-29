@@ -30,6 +30,26 @@ test('Replacing a notice focused on Copy lets the replacement and queue expire',
         assert.equal(await toastText(page), 'Saved');
     });
 });
+test('Updating a rear toast keeps its place and keyboard dismissal hands off reading time',async()=>{
+    await withPage('en-US',undefined,async({page})=>{
+        await page.evaluate(()=>{
+            showToast('Behind','error',5000,null,{id:'rear'});
+            showToast('Ahead','error',5000,null,{id:'front'});
+            showToast('Updated','error',5000,null,{id:'rear'});
+        });
+        await page.locator('[data-front] #toast').waitFor();
+        assert.equal(await toastText(page),'Ahead');
+        assert.deepEqual(await page.evaluate(()=>toastItems.map(item=>item.text)),['Ahead','Updated']);
+        await page.locator('[data-glass-toast]:has(#toast) > button[aria-label]').press('Enter');
+        await page.locator('[data-glass-toast]:focus-within #toast').waitFor();
+        assert.equal(await toastText(page),'Updated');
+        assert(await page.evaluate(()=>toastItems[0].held));
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await page.locator('[data-glass-toast]:has(#toast)').dispatchEvent('pointerover',{pointerType:'touch'});
+        assert(await page.evaluate(()=>!toastHovered && Number.isFinite(toastDeadline)));
+    });
+});
 test('Tab out of the notification resumes its timer', async()=>{
     await withPage('en-US', undefined, async({page})=>{
         await page.evaluate(()=>showFailureToast('Read me', '', {duration:1500}));
@@ -53,8 +73,12 @@ test('Replacing an expanded notice releases the other messages', async()=>{
         await page.locator('#toast .toast-more').click();
         await copy.click();
         await page.waitForFunction(()=>document.querySelector('#toast .self-end')?.textContent===t('toast.copiedDetails'));
+        await page.evaluate(()=>{navigator.clipboard.writeText=()=>new Promise((_,reject)=>window.failOldCopy=reject)});
+        await copy.click();
         await page.evaluate(()=>showFailureToast('Second', 'New details', {id:'same'}));
         await page.locator('#toast .toast-more').click();
+        await page.evaluate(()=>window.failOldCopy(new Error('old copy')));
+        assert.equal(await page.locator('#toast pre:focus').count(),0);
         assert.equal(await copy.innerText(),await page.evaluate(()=>t('common.copy')));
         await page.evaluate(()=>{
             showFailureToast('Updated', '', {id:'same'});
