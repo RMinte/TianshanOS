@@ -133,11 +133,12 @@ static esp_err_t api_led_list(const cJSON *params, ts_api_result_t *result)
                 cJSON_AddNumberToObject(current, "speed", state.speed);
                 cJSON_AddBoolToObject(current, "on", state.enabled);
                 
-                // 添加颜色
-                cJSON *color = cJSON_AddObjectToObject(current, "color");
-                cJSON_AddNumberToObject(color, "r", state.color.r);
-                cJSON_AddNumberToObject(color, "g", state.color.g);
-                cJSON_AddNumberToObject(color, "b", state.color.b);
+                if (state.color_valid) {
+                    cJSON *color = cJSON_AddObjectToObject(current, "color");
+                    cJSON_AddNumberToObject(color, "r", state.color.r);
+                    cJSON_AddNumberToObject(color, "g", state.color.g);
+                    cJSON_AddNumberToObject(color, "b", state.color.b);
+                }
             }
             
             cJSON_AddItemToArray(devices, device);

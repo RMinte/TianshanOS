@@ -4,7 +4,7 @@ import {useInk} from '../ThemeControls'
 import './lights.css'
 import {model} from '../model'
 import {GlassButtonGroupItem} from '@/components/liquid-glass'
-import {CardToolbar,RevealAction} from '../Control'
+import {CardToolbar,Control,RevealAction} from '../Control'
 import {InfoTip} from '../InfoTip'
 import RangeSlider from '@/components/liquid-glass/controls/RangeSlider'
 
@@ -152,9 +152,9 @@ const Card=memo(function Card({light:l,hooks:a}:{light:Light,hooks:Hooks}){
   </div>
  </div>
 })
-export function LightTools({refresh,configure}:{refresh:React.MouseEventHandler,configure:React.MouseEventHandler}){
+export function LightTools({refresh,configure,allOff}:{refresh:React.MouseEventHandler,configure:React.MouseEventHandler,allOff:React.MouseEventHandler}){
  const {rows,error}=lights.useValue()
- return <CardToolbar label={t('led.settingsTitle')}>
+ return <><CardToolbar label={t('led.settingsTitle')}>
   <GlassButtonGroupItem className="led-refresh-btn" onClick={refresh} reveal={t('common.refresh')}>
    {icon('refresh-line')}
   </GlassButtonGroupItem>
@@ -163,6 +163,7 @@ export function LightTools({refresh,configure}:{refresh:React.MouseEventHandler,
     {icon('prism-line')}
    </GlassButtonGroupItem>}
  </CardToolbar>
+ <Control id="all-leds-off" className="btn sm dg" onClick={allOff} disabled={!!error||!rows?.length}>{icon('cut-line')}{t('led.allOff')}</Control></>
 }
 export function Lights(){
  const {rows,error,hooks}=lights.useValue()

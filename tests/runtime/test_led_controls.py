@@ -197,7 +197,7 @@ stop = cmd.index('    if (nerrors != 0 && cmdline)',start)
 code += '\nstatic void private_command_diagnostic(int nerrors){\n'+cmd[start:stop]+'\n}\n'
 for name in ['resolve_device_name','do_led_on','do_led_off','do_led_effect','do_led_test','do_led_image','do_led_qrcode','parse_text_align','extract_param_from_cmdline','extract_text_from_cmdline','parse_escape_sequences','build_font_path','do_led_draw_text','do_led_clear']:
     code += body(CLI,name)
-for name in ['parse_color_param','api_led_set','api_led_fill','api_led_clear','api_led_effect_start','api_led_qrcode','api_led_save']:
+for name in ['layout_to_str','api_led_list','parse_color_param','api_led_set','api_led_fill','api_led_clear','api_led_effect_start','api_led_qrcode','api_led_save']:
     code += body(API,name)
 action_header = Path('components/ts_automation/include/ts_action_manager.h').read_text()
 code += action_header[action_header.index('typedef enum {'):action_header.index('} ts_action_status_t;')+len('} ts_action_status_t;')]
@@ -375,8 +375,26 @@ static void check_fades(void) {
     puts("PASS F56 production set/process: nonzero uptime, fade in/out start/half/end, reapply, zero duration, auto_remove on/off");
 }
 
+static void check_matrix_color(bool black) {
+    ts_api_result_t result={0};
+    assert(api_led_list(NULL,&result)==ESP_OK);
+    cJSON *matrix=cJSON_GetArrayItem(cJSON_GetObjectItem(result.data,"devices"),2);
+    cJSON *color=cJSON_GetObjectItem(cJSON_GetObjectItem(matrix,"current"),"color");
+    if(black) {
+        assert(cJSON_GetNumberValue(cJSON_GetObjectItem(color,"r"))==0);
+        assert(cJSON_GetNumberValue(cJSON_GetObjectItem(color,"g"))==0);
+        assert(cJSON_GetNumberValue(cJSON_GetObjectItem(color,"b"))==0);
+    } else assert(!color);
+    cJSON_Delete(result.data);
+}
 static void check_single_led_api(void) {
     fresh();stop_render();
+    api(api_led_effect_start,"{\"device\":\"matrix\",\"effect\":\"breathing\"}");
+    check_matrix_color(false);
+    api(api_led_fill,"{\"device\":\"matrix\",\"color\":\"#000000\"}");
+    check_matrix_color(true);
+    ts_led_preset_set_current_image("matrix","image.bmp");
+    check_matrix_color(false);
     ts_led_layer_impl_t *base=ts_led_layer_get(s_matrix,0),*other=ts_led_layer_get(s_board,0);
     uint16_t n=ts_led_device_get_count(s_matrix);assert(n>10);
     api(api_led_fill,"{\"device\":\"matrix\",\"color\":\"blue\"}");

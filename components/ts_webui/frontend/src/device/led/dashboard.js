@@ -1,5 +1,5 @@
 import { capturePageValidity } from "../config/store.js"
-import { lightHooks, lightModel, currentLedModal, rgbToHex } from "./editor.js"
+import { lightHooks, lightModel, syncLedEditor, rgbToHex } from "./editor.js"
 
 // The list and confirmed writes share a record. The open editor owns its draft.
 const ledDevices = new Map();
@@ -9,9 +9,11 @@ window.addEventListener('authChanged', () => {
     ledDevices.clear();
 });
 
-function syncLedPower(record) {
-    if (currentLedModal.device === record.name && Tianshan.readLightEditor().enabled !== record.current?.on)
-        Tianshan.lightEditor({enabled:record.current?.on});
+// Only the power button's white fill can temporarily hide a previous effect.
+function setContent(record, content, wake = false) {
+    if (wake && record.current?.animation) record.beforeFill ??= record.current;
+    if (!wake) record.beforeFill = undefined;
+    record.current = {on:record.current?.on, ...content};
 }
 
 async function refreshSystemLeds() {
@@ -25,22 +27,19 @@ async function refreshSystemLeds() {
         const rows = result.data.devices.map(dev => {
             const {name,current} = dev;
             names.add(name);
-            const record = ledDevices.get(name) || {name,revision:0,pending:0};
+            const record = ledDevices.get(name) || {name,revision:0,pending:0,contentRev:0,powerRev:0,brightnessRev:0};
             if (!record.pending && record.revision === (writes.get(name) ?? 0)) {
                 record.brightness = dev.brightness;
                 if (current) {
-                    const {animation,speed,color} = current;
-                    record.current = {...current,color:color && rgbToHex(color)};
-                    // A white fill is reported as "solid", even when the card just woke the device.
-                    if (animation && (animation !== 'solid' || (!record.restore && !record.revision)))
-                        record.restore = {effect:animation,speed,color:record.current.color};
-                    else if (!animation && current.on) record.restore = null;
+                    const color = current.color && rgbToHex(current.color);
+                    const echo = record.beforeFill && current.animation==='solid' && current.speed===50 && color==='#ffffff';
+                    setContent(record, {...current,color}, echo);
                 }
             }
             record.effects = dev.effects;
             record.layout = dev.layout;
             ledDevices.set(name,record);
-            syncLedPower(record);
+            syncLedEditor(record);
             return lightModel(record);
         });
         for (const name of ledDevices.keys()) if (!names.has(name)) ledDevices.delete(name);
@@ -52,7 +51,7 @@ async function refreshSystemLeds() {
 
 // Never queue a stop or power-off behind a preview. When writes actually overlap,
 // read once after both settle: browser response order need not be device order.
-async function writeLed(name, send, patch) {
+async function writeLed(name, send, {content, wake, on, brightness, hue}) {
     const record = ledDevices.get(name);
     // A named command is valid even before the dashboard has loaded its list.
     if (!record) {
@@ -64,10 +63,26 @@ async function writeLed(name, send, patch) {
     record.pending++;
     try {
         await send();
-        if (record.revision !== revision || ledDevices.get(name) !== record) return false;
-        patch(record);
+        if (ledDevices.get(name) !== record) return false;
+        // A superseded content command cannot turn the device back on. A later
+        // off, however, leaves the confirmed base content available for resume.
+        if (content) {
+            if (revision < record.contentRev) return false;
+            record.contentRev = revision;
+            setContent(record, content, wake);
+            if (hue !== undefined) record.hue = hue;
+        }
+        if (on !== undefined && revision > record.powerRev) {
+            record.powerRev = revision;
+            record.current = {...record.current,on};
+        } else if (!content && on !== undefined) return false;
+        if (brightness !== undefined) {
+            if (revision < record.brightnessRev) return false;
+            record.brightnessRev = revision;
+            record.brightness = brightness;
+        }
         Tianshan.patchLight(name,lightModel(record));
-        syncLedPower(record);
+        syncLedEditor(record);
         return true;
     } finally {
         record.pending--;

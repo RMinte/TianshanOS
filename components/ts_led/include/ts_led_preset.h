@@ -138,10 +138,11 @@ typedef struct {
     char qrcode_bg[128];    /**< QR 码背景图路径，空字符串表示无背景图 */
     char text_content[64];  /**< 文本内容，空字符串表示无文本 */
     uint8_t brightness;     /**< 亮度 0-255 */
-    ts_led_rgb_t color;     /**< 静态颜色（当animation为空时使用） */
+    ts_led_rgb_t color;     /**< 显式指定的颜色，黑色也是有效值 */
     uint8_t speed;          /**< 动画速度 1-100，0 使用默认 */
     uint8_t filter_speed;   /**< 滤镜速度 1-100，0 使用默认 */
     bool enabled;           /**< 是否启用 */
+    bool color_valid;       /**< 未指定时使用动画默认颜色 */
 } ts_led_boot_config_t;
 
 /**

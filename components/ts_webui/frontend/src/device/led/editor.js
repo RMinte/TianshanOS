@@ -25,10 +25,13 @@ function ledDisplayName(name){
     const key={touch:'ledPage.nameTouch',board:'ledPage.nameBoard',matrix:'ledPage.nameMatrix'}[name.toLowerCase()];
     return key?t(key):name.charAt(0).toUpperCase()+name.slice(1);
 }
+function defaultEffectColor(effect) {
+    return effect==='rain' ? '#6496ff' : '#ffffff';
+}
 function lightModel(dev){
     const name=dev.name,current=dev.current||{};
     const description=t({board:'ledPage.descBoard',touch:'ledPage.descTouch',matrix:'ledPage.descMatrix'}[name.toLowerCase()]||'ledPage.deviceDefault');
-    const {h,s}=hexToHs(current.color||'#ffffff');
+    const {h,s}=hexToHs(current.color ?? defaultEffectColor(current.animation));
     return {name,label:ledDisplayName(name),description,brightness:dev.brightness??0,h:s===0?(dev.hue??h):h,s,
         matrix:name==='matrix'||dev.layout==='matrix',...lightStatus(current.on,current.animation)};
 }
@@ -50,10 +53,8 @@ function rgbToHex(color) {
 
 async function quickFillColor(device, color, hue) {
     try {
-        if (!await writeLed(device, async () => requireApiSuccess(await api.ledFill(device, color), 'led.fill'), dev => {
-            dev.current = {on:true, color, animation:null};
-            dev.hue = hue;
-        })) return;
+        if (!await writeLed(device, async () => requireApiSuccess(await api.ledFill(device, color), 'led.fill'),
+            {on:true,content:{animation:'solid',speed:50,color},hue})) return;
         showToast(t('toast.ledFilled', { device: getDeviceDescription(device), color }), 'success');
     } catch (error) {
         reportFailure({ op: 'led.fill', error, write: true });
@@ -66,13 +67,13 @@ function powerLed(device, on) {
     return writeLed(device, async () => on
         ? requireApiSuccess(await api.ledFill(device, '#ffffff'), 'led.fill')
         : requireApiSuccess(await api.call('led.clear', {device, off:true}, 'POST'), 'led.clear'),
-        dev => { dev.current = on ? {on, color:'#ffffff'} : {...dev.current, on}; });
+        on ? {on,wake:true,content:{animation:'solid',speed:50,color:'#ffffff'}} : {on});
 }
 
 let ledClearSession = null;
 async function allLedsOff() {
     const session = api.token;
-    if (!session || ledClearSession === session) return;
+    if (!session || ledClearSession === session || !ledDevices.size) return;
     const pageCurrent = capturePageValidity();
     ledClearSession = session;
     try {
@@ -96,14 +97,27 @@ async function allLedsOff() {
 }
 
 // LED 模态框存储
-let currentLedModal = { device: null, type: null };
+let currentLedModal = { device:null, type:null, edit:null };
 let selectedModalFilter = null;
+
+function effectFields(record) {
+    const {animation:effect,speed,color} = record?.beforeFill ?? record?.current ?? {};
+    return {effect:effect || '',speed:speed || 50,color:colorSupportedEffects.includes(effect) ? color : undefined};
+}
+
+function syncLedEditor(record) {
+    if (currentLedModal.device !== record.name) return;
+    const patch = {enabled:record.current?.on};
+    if (!currentLedModal.edit) Object.assign(patch, effectFields(record));
+    const shown = Tianshan.readLightEditor();
+    if (Object.keys(patch).some(key => patch[key] !== shown[key])) Tianshan.lightEditor(patch);
+}
 
 // 打开 LED 模态框（矩阵屏有 5 个标签，其它设备只有程序动画）
 function openLedModal(device, type) {
     endLedPreviews();
     const prevDevice = currentLedModal.device;
-    currentLedModal = { device, type, edit:prevDevice===device ? currentLedModal.edit : {} };
+    currentLedModal = { device, type, edit:prevDevice===device ? currentLedModal.edit : null };
     ccInitialConfig = null;
     selectedModalFilter = null;
 
@@ -114,14 +128,10 @@ function openLedModal(device, type) {
     const modal = document.getElementById('led-modal');
     const sheetEl = modal.querySelector(':scope > .sheet');
     if (!prevDevice) router.navigation.onDispose(closeLedModal);
-    const initial=deviceData?.restore;
     const render=()=>Tianshan.lightEditor({
         device,type,title:titleText,matrix:isMatrix,actions:editorActions,
         effects:deviceData?.effects||[],enabled:deviceData?.current?.on,
-        ...(prevDevice===device ? {} : {
-            effect:initial?.effect || '',speed:initial?.speed || 50,
-            color:initial?.color || deviceData?.current?.color || '#ff0000'
-        }),
+        ...(currentLedModal.edit ? {} : effectFields(deviceData)),
         filter:'',params:[],fonts:undefined,qr:false,cc:undefined
     });
     if(prevDevice===device&&sheetEl&&isMatrix)animateSheetHeight(sheetEl,render,{resetScroll:true});
@@ -142,7 +152,7 @@ function openLedModal(device, type) {
 function closeLedModal() {
     endLedPreviews();
     Tianshan.lightEditor(null);
-    currentLedModal = { device: null, type: null };
+    currentLedModal = { device:null, type:null, edit:null };
     selectedModalFilter = null;
 }
 
@@ -150,7 +160,7 @@ function changePanel(patch){
     animateSheetHeight(document.querySelector('#led-modal > .sheet'),()=>Tianshan.lightEditor(patch));
 }
 function selectEffectInModal(device,effect){
-    changePanel({effect});
+    changePanel(colorSupportedEffects.includes(effect) ? {effect} : {effect,color:undefined});
     previewEffectFromModal(device);
 }
 
@@ -172,7 +182,7 @@ function previewEffectFromModal(device) {
 }
 
 function resetEffectFromModal(device) {
-    Tianshan.lightEditor({speed:50,color:'#ff0000'});
+    Tianshan.lightEditor({speed:50,color:undefined});
     showToast(t('ledPage.ccResetSuccess'), 'success');
     previewEffectFromModal(device);
 }
@@ -189,14 +199,15 @@ async function startEditorEffect(device,preview) {
         if (!preview) showToast(t('toast.selectAnimation'), 'warning');
         return;
     }
-    const params = colorSupportedEffects.includes(effect) ? {speed,color} : {speed};
+    const params = colorSupportedEffects.includes(effect) && color ? {speed,color} : {speed};
     const owner = currentLedModal;
+    const edit = owner.edit;
     try {
         const changed = await writeLed(device, async () =>
-            requireApiSuccess(await api.ledEffectStart(device,effect,params), 'led.effect.start'), dev => {
-            dev.current = {on:true, animation:effect, ...params};
-            dev.restore = {effect, ...params};
-        });
+            requireApiSuccess(await api.ledEffectStart(device,effect,params), 'led.effect.start'),
+            {on:true,content:{animation:effect,...params}});
+        if (changed && !preview && currentLedModal.device===device && currentLedModal.edit===edit)
+            currentLedModal.edit = null;
         if (changed && !preview && owner===currentLedModal)
             showToast(t('toast.ledEffectStarted', { device:getDeviceDescription(device), effect }), 'success');
     } catch (error) {
@@ -209,21 +220,22 @@ async function stopEffect(device) {
     const edit = currentLedModal.edit;
     if (currentLedModal.device === device) clearTimeout(effectPreviewDebounce);
     try {
-        const changed = await writeLed(device, async () => requireApiSuccess(await api.ledEffectStop(device),'led.effect.stop'), dev => {
-            dev.current = {...dev.current,animation:null};
-            dev.restore = null;
-        });
+        const changed = await writeLed(device, async () => requireApiSuccess(await api.ledEffectStop(device),'led.effect.stop'),
+            {content:{animation:null,color:ledDevices.get(device)?.current?.color}});
         if (!changed) return;
-        if (currentLedModal.device===device && currentLedModal.edit===edit) Tianshan.lightEditor({effect:''});
+        if (currentLedModal.device===device && currentLedModal.edit===edit) {
+            currentLedModal.edit = null;
+            Tianshan.lightEditor(effectFields(ledDevices.get(device)));
+        }
         showToast(t('toast.ledEffectStopped', { device:getDeviceDescription(device) }), 'success');
     } catch (error) {
         reportFailure({ op:'led.stopeffect', error, write:true });
     }
 }
 
-function displayMatrix(endpoint,params) {
+function displayMatrix(endpoint,params,content) {
     return writeLed('matrix',async () => requireApiSuccess(await api.call(endpoint,params,'POST'),endpoint),
-        dev => { dev.current = {...dev.current,on:true,animation:null}; });
+        {on:true,content});
 }
 
 // 模态框内显示图像
@@ -237,7 +249,7 @@ async function displayImageFromModal() {
     }
 
     try {
-        if (!await displayMatrix('led.image', { device: 'matrix', path, center })) return;
+        if (!await displayMatrix('led.image', { device: 'matrix', path, center }, {animation:null})) return;
         showToast(t('toast.imageDisplayed'), 'success');
     } catch (e) {
         reportFailure({ op: 'led.image', error: e, write: true });
@@ -257,7 +269,8 @@ async function generateQrCodeFromModal() {
     }
 
     try {
-        if (!await displayMatrix('led.qrcode', { device: 'matrix', text, ecc, color: fg, bg_image: bgImage || undefined })) return;
+        if (!await displayMatrix('led.qrcode', { device: 'matrix', text, ecc, color: fg, bg_image: bgImage || undefined },
+            {animation:null,color:fg})) return;
         showToast(t('toast.qrGenerated'), 'success');
     } catch (e) {
         reportFailure({ op: 'led.qr', error: e, write: true });
@@ -524,19 +537,22 @@ async function resetColorCorrection() {
         return;
     }
 
+    const owner = currentLedModal;
     try {
         // 恢复初始配置到 UI
         applyCcConfigToUI(ccInitialConfig);
 
-        ccPreviewActive = false;
-        const result = await writeColorCorrection({ preview: true });
+        const request = writeColorCorrection({ preview: true });
+        const result = await request;
+        if (owner!==currentLedModal || ccWrite!==request) return;
         if (result.code === 0) {
+            ccPreviewActive = false;
             showToast(t('ledPage.ccResetSuccess'), 'success');
         } else {
             reportFailure({ op: 'led.ccreset', result, write: true });
         }
     } catch (e) {
-        reportFailure({ op: 'led.ccreset', error: e, write: true });
+        if (owner===currentLedModal) reportFailure({ op: 'led.ccreset', error: e, write: true });
     }
 }
 
@@ -599,7 +615,7 @@ const colorSupportedEffects = ['breathing', 'solid', 'rain'];
 async function setBrightness(device, value) {
     try {
         if (!await writeLed(device,async () => requireApiSuccess(await api.ledBrightness(device,value),'led.brightness'),
-            dev => { dev.brightness=value; })) return;
+            {brightness:value})) return;
         showToast(t('toast.ledBrightnessSet', { device:getDeviceDescription(device),value }), 'success');
     } catch (error) {
         reportFailure({op:'led.brightness',params:{device:getDeviceDescription(device)},error,write:true});
@@ -635,7 +651,7 @@ async function saveLedConfig(device) {
 
 const editorActions={
     openLedModal,closeLedModal,changePanel,openFilePickerFor,loadFontListForModal,
-    effectDisplayName,filterDisplayName,colorSupportedEffects,selectEffectInModal,toggleLedFromModal,
+    effectDisplayName,filterDisplayName,colorSupportedEffects,defaultEffectColor,selectEffectInModal,toggleLedFromModal,
     updateEffectSliderValue,previewEffectFromModal,resetEffectFromModal,applyEffectFromModal,stopEffect,
     displayImageFromModal,generateQrCodeFromModal,displayTextFromModal,stopTextFromModal,
     selectFilterInModal,applyFilterFromModal,stopFilterFromModal,updateCcSliderValue,
@@ -646,7 +662,7 @@ export { editorActions,
     buildCcConfigFromUI, ccExport, ccImport, ccInitialConfig, ccPreviewActive, ccPreviewDebounce,
     ccWrite, closeLedModal, colorSupportedEffects, currentLedModal, displayImageFromModal,
     displayTextFromModal, effectDisplayName, effectPreviewDebounce, endLedPreviews, filterDisplayName,
-    lightModel, lightHooks, generateQrCodeFromModal, getDeviceDescription,
+    lightModel, lightHooks, syncLedEditor, generateQrCodeFromModal, getDeviceDescription,
     hexToHs, hsvToHex,
     loadColorCorrectionConfig, loadFontListForModal, openLedModal,
     previewColorCorrection, previewEffectFromModal, quickFillColor, resetColorCorrection,

@@ -922,7 +922,7 @@ test('LED draft survives a late dashboard read, Matrix tabs and a late stop',asy
   });
   assert.equal(await effects.last().getAttribute('aria-pressed'),'true');
   await page.locator('#led-modal [role=switch]').click();
-  assert.deepEqual(await page.evaluate(()=>starts),[['matrix','breathing',{speed:82,color:'#ff0000'}]]);
+  assert.deepEqual(await page.evaluate(()=>starts),[['matrix','breathing',{speed:82}]]);
   await page.evaluate(()=>{
    api.ledEffectStop=()=>new Promise(resolve=>window.releaseStop=()=>resolve({code:0}));
    window.stopping=stopEffect('matrix');
@@ -939,13 +939,25 @@ for (const language of ['zh-CN','en-US']) {
   const {page,context,errors}=await pageFor(language),writes=[];
   const batch=Promise.withResolvers();
   let rejectOff=false;
+  const devices=['touch','board','matrix'].map(name=>({name,layout:name==='matrix'?'matrix':'strip',brightness:80,effects:['solid','breathing'],current:{on:true,animation:'breathing',speed:73,color:{r:0,g:0,b:255}}}));
   try {
    await page.route('**/api/v1/led/**',async route=>{
     const request=route.request(),endpoint=new URL(request.url()).pathname;
     if(request.method()==='POST')writes.push({endpoint,params:request.postDataJSON()});
     if(rejectOff&&endpoint.endsWith('/clear'))return route.fulfill({json:{code:1}});
     if(endpoint.endsWith('/clear')&&request.postDataJSON().device==='touch')await batch.promise;
-    const devices=['touch','board','matrix'].map(name=>({name,layout:name==='matrix'?'matrix':'strip',brightness:80,effects:['solid','breathing'],current:{on:true,animation:'breathing',speed:73,color:{r:0,g:0,b:255}}}));
+    if(request.method()==='POST'){
+     const {device,effect,speed,color}=request.postDataJSON(),row=devices.find(d=>d.name===device);
+     if(endpoint.endsWith('/clear'))row.current.on=false;
+     if(endpoint.endsWith('/stop'))row.current.animation='';
+     if(endpoint.endsWith('/fill')||effect){
+      row.current={on:true,animation:effect||'solid',speed:speed||50};
+      if(color){
+       const [r,g,b]=color.slice(1).match(/../g).map(x=>parseInt(x,16));
+       row.current.color={r,g,b};
+      }
+     }
+    }
     await route.fulfill({json:{code:0,data:endpoint.endsWith('/list')?{devices}:{}}});
    });
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
@@ -975,6 +987,7 @@ for (const language of ['zh-CN','en-US']) {
    await page.locator('#toggle-matrix').click();
    await page.locator('#toggle-matrix[aria-pressed="true"]').waitFor();
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/fill',params:{device:'matrix',color:'#ffffff'}});
+   await page.evaluate(()=>refreshSystemLeds());
    const before=writes.length;
    await page.locator('#all-leds-off').dblclick();
    await page.evaluate(()=>openLedModal('matrix','effect'));
@@ -998,6 +1011,19 @@ for (const language of ['zh-CN','en-US']) {
    await page.locator('#led-modal [role=switch]:enabled').waitFor();
    assert(await power.isChecked());
    assert.equal(await page.locator('#toggle-matrix').getAttribute('aria-pressed'),'true');
+   if(language==='en-US'){
+    await page.evaluate(()=>openLedModal('matrix','text'));
+    await page.locator('#modal-text-content').fill('ABC');
+    const submit=path=>Promise.all([page.waitForResponse('**/api/v1/led/'+path),page.locator('#led-modal button[form=led-editor-form][type=submit]').click()]);
+    await submit('text');
+    assert.equal(await status.textContent(),effect);
+    devices[2].current={on:true,animation:'solid',speed:50,color:{r:0,g:255,b:0}};
+    await page.evaluate(async()=>{await refreshSystemLeds();openLedModal('matrix','effect')});
+    assert.equal(await page.locator('#modal-effect-color-matrix').inputValue(),'#00ff00');
+    const start=writes.length;
+    await submit('effect/start');
+    assert.deepEqual(writes.slice(start),[{endpoint:'/api/v1/led/effect/start',params:{device:'matrix',effect:'solid',speed:50,color:'#00ff00'}}]);
+   }
    assert.deepEqual(errors,[]);
   }finally{await context.close();}
  });

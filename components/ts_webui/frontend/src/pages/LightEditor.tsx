@@ -12,7 +12,7 @@ import type {editorActions} from '../device/led/editor'
 type Tab='effect'|'content'|'text'|'filter'|'colorcorrection'
 type Range={key:string,label:string,min:number,max:number,value:number,unit:string}
 type State={device:string,type:Tab,title:string,matrix:boolean,actions:typeof editorActions,
- effects:string[],effect:string,speed:number,color:string,enabled?:boolean,filter:string,params:Range[],
+ effects:string[],effect:string,speed:number,color?:string,enabled?:boolean,filter:string,params:Range[],
  fonts?:string[],qr:boolean,cc?:{enabled:boolean,values:Record<string,number>}}
 const editor=model<Partial<State>>({})
 export const readLightEditor=editor.read
@@ -60,7 +60,7 @@ function Effects({device:d,actions:a,effects,enabled,effect,color,speed}:State){
     <Row name={label('speed')}><LightRange id={'modal-effect-speed-'+d} label={label('speed')} min={1} max={100} value={speed} onInput={n=>a.updateEffectSliderValue(d,n)}/>
      <span className="t-value num" id={'modal-speed-val-'+d}>{speed}</span></Row>
     <div className="rows" id={'modal-color-row-'+d} style={{display:a.colorSupportedEffects.includes(effect)?'contents':'none'}}>
-     <Row name={label('color')}><input aria-label={label('color')} className="swi" type="color" id={'modal-effect-color-'+d} value={color}
+     <Row name={label('color')}><input aria-label={label('color')} className="swi" type="color" id={'modal-effect-color-'+d} value={color??a.defaultEffectColor(effect)}
       onChange={e=>{lightEditor({color:e.target.value});a.previewEffectFromModal(d)}}/></Row>
     </div>
    </div>

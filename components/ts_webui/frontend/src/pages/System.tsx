@@ -180,8 +180,7 @@ export function SystemPage({actions,data}: {
                 <div className="card-h paired-actions">
                     <span className="t-section">{t('led.title')}</span>
                     <div className="acts">
-                        <LightTools refresh={actions.refreshSystemLeds} configure={actions.openLedModal}/>
-                        <Control id="all-leds-off" className="btn sm dg" onClick={actions.allLedsOff}><svg className="i" aria-hidden="true"><use href="#ri-cut-line"/></svg>{t('led.allOff')}</Control>
+                        <LightTools refresh={actions.refreshSystemLeds} configure={actions.openLedModal} allOff={actions.allLedsOff}/>
                     </div>
                 </div>
                 <Lights/>
