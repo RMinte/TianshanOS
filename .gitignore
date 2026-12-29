@@ -1,17 +1,6 @@
-# Build intermediates
-build/*
-build-root-reset/
-!build/TianShanOS.bin
-!build/www.bin
-!build/ota_data_initial.bin
-!build/flasher_args.json
-!build/firmware-manifest.json
-!build/bootloader/
-build/bootloader/*
-!build/bootloader/bootloader.bin
-!build/partition_table/
-build/partition_table/*
-!build/partition_table/partition-table.bin
+# Local firmware and intermediate outputs
+/build/
+/build-root-reset/
 
 # ESP-IDF managed components (downloaded dependencies)
 managed_components/

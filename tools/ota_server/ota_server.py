@@ -295,6 +295,7 @@ class OTAServer:
                 "version": "1.0.0",
                 "endpoints": {
                     "/version": "获取固件版本信息 (GET)",
+                    "/info": "固件详细信息 (GET)",
                     "/firmware": "下载固件文件 (GET)",
                     "/www.bin": "下载 WebUI 文件 (GET / HEAD, Range)",
                     "/www": "下载 WebUI 文件 (GET)",
@@ -321,6 +322,7 @@ class OTAServer:
             }
             return jsonify(status)
         
+        @self.app.route('/info')
         @self.app.route('/version')
         def version():
             """返回固件版本信息"""
@@ -332,7 +334,11 @@ class OTAServer:
             
             return jsonify({
                 "version": self.firmware_info.version,
+                "project": self.firmware_info.project_name,
                 "project_name": self.firmware_info.project_name,
+                "filename": Path(self.firmware_path).name,
+                "timestamp": int(self._firmware_mtime),
+                "download_url": "/firmware",
                 "compile_date": self.firmware_info.compile_date,
                 "compile_time": self.firmware_info.compile_time,
                 "idf_version": self.firmware_info.idf_version,
@@ -344,6 +350,9 @@ class OTAServer:
                 "www_sha256": self.www_info.sha256 if self.www_info and self.www_info.valid else ""
             })
         
+        @self.app.route('/firmware.bin')
+        @self.app.route('/TianShanOS.bin')
+        @self.app.route('/TianshanOS.bin')
         @self.app.route('/firmware')
         def firmware():
             """下载固件文件（支持断点续传）"""
@@ -491,16 +500,15 @@ def find_build_files(build_dir: str) -> Tuple[Optional[str], Optional[str]]:
     # 查找固件文件
     candidates = [
         build_path / "TianShanOS.bin",
+        build_path / "TianshanOS.bin",
         build_path / "tianshanos.bin",
         build_path / "firmware.bin",
     ]
     
-    # 也搜索子目录
-    for bin_file in build_path.glob("*.bin"):
-        if bin_file.name not in ['www.bin', 'bootloader.bin', 'partition-table.bin', 
-                                   'ota_data_initial.bin', 'storage.bin']:
-            candidates.insert(0, bin_file)
-    
+    # 标准文件名优先，保留对自定义镜像名的支持。
+    excluded = {'www.bin', 'bootloader.bin', 'partition-table.bin', 'ota_data_initial.bin', 'storage.bin', 'spiffs_www.bin'}
+    candidates.extend(p for p in build_path.glob('*.bin') if p.name not in excluded and p not in candidates)
+
     for candidate in candidates:
         if candidate.exists():
             # 验证是否为有效固件
@@ -566,6 +574,10 @@ def main():
     firmware_path = args.firmware
     www_path = args.www
     
+    if not firmware_path and not args.build_dir:
+        build = Path(__file__).resolve().parents[2] / "build"
+        args.build_dir = build / "local" if (build / "local").is_dir() else build
+
     if args.build_dir:
         if not os.path.isdir(args.build_dir):
             logger.error(f"构建目录不存在: {args.build_dir}")
@@ -583,7 +595,7 @@ def main():
     
     # 验证必要文件
     if not firmware_path:
-        logger.error("未指定固件文件，请使用 --firmware 或 --build-dir 参数")
+        logger.error("未找到有效固件，请先构建或用 --firmware 指定文件")
         sys.exit(1)
     
     if not os.path.exists(firmware_path):

@@ -8,7 +8,7 @@ npm run build --prefix components/ts_webui/frontend
 npm ci --prefix tests/prompts
 npm test --prefix tests/prompts
 npm run test:browser --prefix tests/prompts
-node tests/certificate/test_ui.cjs
+node --test tests/prompts/security.browser.test.cjs
 npm --prefix tests/prompts run test:configuration
 ```
 
@@ -21,8 +21,6 @@ The browser suite requires locally installed Chrome (`channel: 'chrome'`). It se
 No device validation is performed. Real file storage, browser disk download completion, SSH execution, power state, protection, firmware upgrades and embedded resource packaging require separate authorized acceptance.
 
 `static.test.cjs`: literal/conditional translations, HTML attributes, finite dynamic families and placeholder contracts. `regression.test.cjs`: actual API/UI/terminal functions with controlled network, DOM, time and device-result inputs. `browser.test.cjs`: actual HTML/deferred-script loading, DOM safety, language recovery and terminal CDN retry. Browser screenshots are written under `output/playwright/`.
-
-During this repair, existing local Acorn/Playwright installations were used through `NODE_PATH`; no dependencies or browser binaries were installed. The public submission summary is in `docs/PROMPT_REPAIR_REPORT.md`.
 
 `ownership.browser.test.cjs` covers endpoint contracts, startup/navigation ownership, upload generations, modal ownership, out-of-order outcomes, and independent directory refresh. It is included in `test:browser`.
 

@@ -119,7 +119,7 @@ typedef struct {
 /**
  * @brief Load font from file
  * 
- * @param path Path to .fnt file (e.g., "/sdcard/fonts/boutique9x9.fnt")
+ * @param path Path to .fnt file (e.g., "/sdcard/fonts/pixel9x9.fnt")
  * @param config Font configuration (NULL for defaults)
  * @return Font handle, or NULL on failure
  */
