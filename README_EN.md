@@ -1,5 +1,3 @@
-![TianshanOS](assets/tianshanos-banner-en.png)
-
 # TianshanOS
 
 **Source-available out-of-band management for RM-01**

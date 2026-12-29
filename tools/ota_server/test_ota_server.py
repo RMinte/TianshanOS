@@ -29,9 +29,12 @@ class Downloads(unittest.TestCase):
         self.assertEqual(version.status_code, 200)
         self.assertEqual(version.json['version'], '1.2.3')
         self.assertTrue(version.json['www_available'])
-        with self.client.get('/firmware') as response:
-            self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.data, self.firmware)
+        self.assertEqual(self.client.get('/info').json, version.json)
+        self.assertEqual(version.json['download_url'], '/firmware')
+        for route in ('/firmware', '/firmware.bin', '/TianShanOS.bin', '/TianshanOS.bin'):
+            with self.subTest(route=route), self.client.get(route) as response:
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.data, self.firmware)
         for route in ('/www.bin', '/www'):
             with self.subTest(route=route), self.client.get(route) as response:
                 self.assertEqual(response.status_code, 200)

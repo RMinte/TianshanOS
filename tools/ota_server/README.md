@@ -1,6 +1,6 @@
 # TianShanOS OTA 服务器
 
-一个健壮的固件更新服务器，为 TianShanOS 设备提供 OTA 更新服务。
+本地开发和验证用的 OTA 服务。固件和网页镜像应来自同一次构建。
 
 ## 功能特性
 
@@ -10,7 +10,7 @@
 - ✅ **CORS 支持** - 允许浏览器跨域访问
 - ✅ **完整性校验** - 返回 SHA256 哈希值
 - ✅ **详细日志** - 彩色日志输出，便于调试
-- ✅ **自动检测** - 可自动检测 build 目录中的文件
+- ✅ **自动检测** - 可自动检测本地构建目录中的文件
 
 ## 快速开始
 
@@ -18,23 +18,25 @@
 
 ```bash
 cd tools/ota_server
-pip3 install -r requirements.txt
+python3 -m pip install -r requirements.txt
 ```
 
 ### 2. 启动服务器
 
+先按[项目构建说明](../../README.md)编译。默认读取仓库的 `build/local/`。该目录不存在时读取 `build/`，不会从两个目录拼接镜像。若两种构建方式都用过，请显式指定本次构建目录。下面的命令在 `tools/ota_server/` 下执行。
+
 ```bash
-# 使用启动脚本（推荐，自动检测 build 目录）
+# 使用启动脚本（推荐，优先使用 build/local）
 ./start.sh
 
 # 或直接运行 Python 脚本
-python3 ota_server.py --build-dir ../../build
+python3 ota_server.py --build-dir ../../build/local
 
 # 指定具体文件
 python3 ota_server.py --firmware /path/to/TianShanOS.bin --www /path/to/www.bin
 
 # 自定义端口
-python3 ota_server.py --build-dir ../../build --port 8080
+python3 ota_server.py --build-dir ../../build/local --port 8080
 ```
 
 ### 3. 配置 TianShanOS 设备
@@ -50,15 +52,9 @@ http://<服务器IP>:57807
 
 `/www.bin` 仍提供完整的 3 MiB SPIFFS 镜像，无需解压。直接检查设备首页或脚本时请使用 `curl --compressed`。仅有 gzip 版本的资源在客户端未声明支持时返回 HTTP 406。
 
-### 4. 发布前编译（让设备能检测到新固件）
+### 4. 验证构建版本
 
-版本号仅在 **CMake 重新配置** 时更新。若只做增量编译（`idf.py build`），固件版本不变，设备上会显示「已是最新版本」。发布 OTA 前请用：
-
-```bash
-./tools/build.sh --fresh
-```
-
-或 `rm -f build/CMakeCache.txt && idf.py build`，再用 `--build-dir build` 启动 OTA 服务器。
+版本由 `version.txt` 和构建时的 Git 提交或源码指纹组成。切换提交后，在仓库根目录用 `idf.py -B build/local reconfigure build` 重新配置并构建，再查看服务器的 `/version`。同一干净提交的版本号不会随编译时间改变。
 
 ## API 端点
 
@@ -66,29 +62,14 @@ http://<服务器IP>:57807
 |------|------|------|
 | `/` | GET | 服务器信息 |
 | `/version` | GET | 固件版本信息（JSON） |
-| `/firmware` | GET | 下载固件文件 |
+| `/info` | GET | 兼容原开发服务器的固件信息接口 |
+| `/firmware` | GET / HEAD | 下载固件，也支持 `/firmware.bin`、`/TianShanOS.bin` 和 `/TianshanOS.bin` |
 | `/www.bin` | GET / HEAD | 下载 WebUI 文件（设备网页使用此地址，支持 Range） |
 | `/www` | GET / HEAD | 同一 WebUI 下载处理器的兼容地址 |
 | `/health` | GET | 健康检查 |
 | `/reload` | POST | 重新加载固件信息 |
 
-### /version 响应示例
-
-```json
-{
-    "version": "0.3.0+7fdcca4d.01310354",
-    "project_name": "TianShanOS",
-    "compile_date": "Jan 31 2026",
-    "compile_time": "03:54:41",
-    "idf_version": "v5.5.2-519-g0fd9f0aa93",
-    "secure_version": 0,
-    "size": 2279232,
-    "sha256": "abc123...",
-    "www_available": true,
-    "www_size": 2097152,
-    "www_sha256": "def456..."
-}
-```
+在 `/version` 或 `/info` 返回的 JSON 中，`version` 是主固件版本，`size` 和 `sha256` 用于核对主固件。仅当 `www_available` 为真时，才有配套的网页镜像可供下载。用 `www_size`、`www_sha256` 核对它。
 
 ## 命令行参数
 
@@ -137,13 +118,13 @@ TianShanOS 使用**浏览器代理模式**进行 OTA 升级，流程如下：
 - 支持 HTTPS OTA 服务器（浏览器处理证书）
 - 可视化进度显示
 
-## 生产部署
+## 其他启动方式
 
 ### 使用 Gunicorn (Linux/macOS)
 
 ```bash
 pip3 install gunicorn
-gunicorn -w 4 -b 0.0.0.0:57807 "ota_server:OTAServer('./build/TianShanOS.bin', './build/www.bin').app"
+gunicorn -w 4 -b 0.0.0.0:57807 "ota_server:OTAServer('../../build/local/TianShanOS.bin', '../../build/local/www.bin').app"
 ```
 
 ### 使用 Docker
@@ -164,22 +145,9 @@ CMD ["python", "ota_server.py", "--firmware", "/firmware/TianShanOS.bin", "--www
 
 ### 使用 systemd 服务
 
-```ini
-# /etc/systemd/system/tianshanos-ota.service
-[Unit]
-Description=TianShanOS OTA Server
-After=network.target
+在 Linux 上，用已安装上述依赖的普通用户环境执行 `./ota_service.sh install`。安装脚本从模板生成系统服务，使用该用户、当前仓库位置和 Python 解释器。迁移目录或更换 Python 环境后，请重新安装。
 
-[Service]
-Type=simple
-User=ota
-WorkingDirectory=/opt/ota-server
-ExecStart=/usr/bin/python3 ota_server.py --firmware /opt/firmware/TianShanOS.bin --www /opt/firmware/www.bin
-Restart=always
-
-[Install]
-WantedBy=multi-user.target
-```
+使用 `./ota_service.sh status` 查看状态，使用 `./ota_service.sh uninstall` 卸载。
 
 ## 常见问题
 

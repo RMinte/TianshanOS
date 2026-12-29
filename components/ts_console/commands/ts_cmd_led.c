@@ -1388,7 +1388,7 @@ static size_t parse_escape_sequences(const char *input, char *output, size_t out
 
 /**
  * @brief 构建字体文件路径
- * @param font_name 字体名（如 "boutique9x9"）
+ * @param font_name 字体名（如 "pixel9x9"）
  * @param path_buf 输出路径缓冲区
  * @param buf_size 缓冲区大小
  * @return true 成功，false 失败
