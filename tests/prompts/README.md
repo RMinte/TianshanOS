@@ -12,7 +12,18 @@ node --test tests/prompts/security.browser.test.cjs
 npm --prefix tests/prompts run test:configuration
 ```
 
+[The shared fixture](../webui/fixture.cjs) serves a compiled WebUI on the loopback interface. Its [device data](../webui/profiles.cjs) is synthetic. The layout suite and the critical CSS tool retain their original entry points.
+
+```sh
+npm run test:layout --prefix tests/prompts
+python3 tests/macos27-r2/critical.py --check
+```
+
+Use `node tests/webui/csscheck.cjs SOURCE.css BUILT.css` to compare parsed rules in Chrome. For individual images, `python3 tests/webui/pixdiff.py BEFORE.png AFTER.png OUTPUT_DIR` writes a comparison and heatmap to an existing directory. It requires Pillow and NumPy.
+
 Run a single group with `npm run test:browser --prefix tests/prompts -- core` (or `operations`, `automation`, `visual`). Omitting the group runs all four. Run `visual` with WebGL enabled for the Liquid Glass rendering tests. Set `IDF_PATH` to the matching ESP-IDF checkout for the Origin test in `core`. New browser test files belong in `browser-groups.cjs`. Offline xterm and packaged-resource tests have separate commands.
+
+CI builds the frontend in `web-tests` and shares that commit's `dist` with the three browser groups and runtime tests. Automation and fan replay still compile individual React views with Vite. The separate firmware build produces `web_optimized` for `test:packaged` and the offline smoke tests.
 
 CI sets `TS_TEST_DISABLE_WEBGL=1` for business and offline smoke tests. This selects Chrome's native WebGL fallback while leaving 2D canvas and motion preferences intact. Leave it unset for GPU visual checks. CI omits routine review images. The shared page helper and the responsive layout suite capture failures under `output/browser-failures/`.
 

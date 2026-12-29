@@ -1,7 +1,7 @@
 const {before,after}=require('node:test')
 const {chromium}=require('playwright')
 const {root}=require('./harness.cjs')
-const {startFixture,pageUrl}=require('../macos27-r2/lib.cjs')
+const {startFixture,pageUrl}=require('../webui/fixture.cjs')
 const {capture,primary,chroma}=require('./glass-pixels.cjs')
 let server,browser
 before(async()=>{server=await startFixture(root);browser=await chromium.launch({channel:'chrome'})})

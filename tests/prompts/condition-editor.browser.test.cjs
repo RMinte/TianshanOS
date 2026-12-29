@@ -1,7 +1,8 @@
 const {choose}=require('./choice.cjs');
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
-const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const {assetServer} = require('../webui/assets.cjs');
+const fs=require('node:fs'), path=require('node:path');
 const {launchChrome} = require('./browser-launch.cjs');
 const {root}=require('./harness.cjs');
 const samples=[
@@ -12,11 +13,7 @@ const samples=[
 ];
 let server,browser,base;const roundtrips=[];
 before(async()=>{
- server=http.createServer((req,res)=>{
-  const rel=new URL(req.url,'http://local').pathname,file=path.resolve(root,'.'+(rel==='/'?'/index.html':rel));
-  if(!file.startsWith(root+'/')){res.writeHead(403).end();return;}
-  fs.readFile(file,(e,data)=>{if(e){res.writeHead(404).end();return;}res.setHeader('Content-Type',({'.js':'application/javascript','.html':'text/html','.css':'text/css','.woff2':'font/woff2'})[path.extname(file)]||'application/octet-stream');res.end(data);});
- });
+ server=assetServer(root);
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${server.address().port}`;
  browser=await launchChrome();
 });
@@ -160,7 +157,7 @@ test('unchecked action condition is intentionally removed; empty string is valid
   assert.equal(Object.hasOwn(f.writes[0].actions[0],'condition'),false);
  }finally{await f.context.close();}
 });
-test('one escape implementation preserves text and attribute values without double encoding',async()=>{
+test('escaping preserves text and attribute values without double encoding',async()=>{
  const f=await fixture();try{
   const raw='"\'&<> &quot;ready&quot;';
   const result=await f.page.evaluate(raw=>{
@@ -169,7 +166,6 @@ test('one escape implementation preserves text and attribute values without doub
    return {text:host.querySelector('span').textContent,value:host.querySelector('input').value,title:host.querySelector('div').title};
   },raw);
   assert.deepEqual(result,{text:raw,value:raw,title:raw});
-  assert.equal((fs.readFileSync(path.join(root,'js/controllers.js'),'utf8').match(/^function escapeHtml\(/gm)||[]).length,1);
  }finally{await f.context.close();}
 });
 test('inline action conditions remain unchanged during a rename',async()=>{

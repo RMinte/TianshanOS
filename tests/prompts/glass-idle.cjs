@@ -2,7 +2,7 @@
 // Run with baseline web_optimized, production web_optimized, output JSON.
 const fs=require('node:fs'),assert=require('node:assert/strict')
 const {chromium}=require('playwright')
-const {startFixture,pageUrl}=require('../macos27-r2/lib.cjs')
+const {startFixture,pageUrl}=require('../webui/fixture.cjs')
 const [baseline,production,file]=process.argv.slice(2)
 const sorted=list=>list.map(x=>JSON.stringify(x)).sort()
 async function sample(browser,origin,active){

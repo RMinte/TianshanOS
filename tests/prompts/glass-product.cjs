@@ -1,7 +1,8 @@
 // Run after npm run product-pair. Only synthetic fixture data is ever submitted.
 const fs=require('node:fs'),path=require('node:path')
+const assert=require('node:assert/strict')
 const {createHash}=require('node:crypto')
-const {launch,startFixture,pageUrl}=require('../macos27-r2/lib.cjs')
+const {launch,startFixture,pageUrl}=require('../webui/fixture.cjs')
 const {probe}=require('./glass-trace.cjs')
 const base=path.resolve(__dirname,'../../components/ts_webui/frontend/dist-lab/product')
 const out=process.env.TS_GLASS_PRODUCT?path.resolve(process.env.TS_GLASS_PRODUCT):path.resolve(__dirname,'../../output/playwright/product')
@@ -32,7 +33,7 @@ function optics(){
   dialog:'.confirm-sheet','slide-to-confirm':'[data-lg-slide]',slider:'.fan-slider',toast:'[data-glass-toast]',
   'tab-bar':'.mobile-sections',popover:'.user-menu,#theme-menu',menu:'.user-menu,#lang-menu',
   tabs:'.page-network [data-glass-host]:has([role=radio])',select:'#net-tab-wifi [data-slot=select-trigger],#net-tab-wifi [data-slot=select-content]',
-  switch:'.page-network [role=switch]',accordion:'#ota-manual[data-glass-host][data-glass-accordion-item]',
+  switch:'.nat-switch [role=switch]',accordion:'#ota-manual[data-glass-host][data-glass-accordion-item]',
   checkbox:'#ota-url-include-www','action-button':'#ota-check-btn','dropdown-menu':'#storage-controls,#sd-manage-menu',
   search:'#var-search'
  }
@@ -158,7 +159,15 @@ async function run(browser,srv,dir,group){
  const [route,role,names]=plans[group]
  const page=await browser.newPage({viewport:group==='nav'?{width:390,height:844}:{width:1280,height:900},deviceScaleFactor:1,locale:'en-US',reducedMotion:'no-preference'})
  const network=[],errors=[],external=[],rows={}
+ const fan={id:0,mode:'manual',enabled:true,duty:40,requested_duty:40}
+ const nat={enabled:true}
+ const routes={slider:['fan/set','fan/status'],switch:['nat/disable','nat/status']}
+ const replies=[]
  let action='boot',stream
+ page.on('response',response=>{
+  const endpoint=new URL(response.url()).pathname.split('/api/v1/')[1]
+  if(routes[action]?.includes(endpoint))replies.push({endpoint,response})
+ })
  page.setDefaultTimeout(4200)
  page.on('pageerror',e=>errors.push(e.message))
  // Install in one call to guarantee shader source and draw IDs are assigned before attribution.
@@ -178,10 +187,20 @@ async function run(browser,srv,dir,group){
   if(url.pathname.startsWith('/api/')){
    const endpoint=url.pathname.split('/api/v1/').at(-1)
    network.push([action,req.method(),endpoint])
+   if(req.method()==='POST'&&endpoint==='fan/set'){
+    const {id,duty}=req.postDataJSON()
+    if(id!==fan.id||!Number.isInteger(duty)||duty<0||duty>100)return r.fulfill({status:400})
+    fan.duty=fan.requested_duty=duty
+    return r.fulfill({json:{code:0,data:fan}})
+   }
+   if(req.method()==='POST'&&endpoint==='nat/disable'){
+    nat.enabled=false
+    return r.fulfill({json:{code:0,data:nat}})
+   }
    const mock={
-    'network/nat/status':{enabled:true},'nat/status':{enabled:true},
+    'nat/status':nat,
     'automation/variables/list':{variables:[{name:'cpu.temp',source_id:'system',type:'float'},{name:'fan.duty',source_id:'fan',type:'int'}]},
-    'fan/status':{temperature:45,temp_valid:true,fans:[{id:0,mode:'manual',enabled:true,duty:40,requested_duty:40}]}
+    'fan/status':{temperature:45,temp_valid:true,fans:[fan]}
    }[endpoint]
    if(mock)return r.fulfill({json:{code:0,data:mock}})
   }
@@ -208,14 +227,13 @@ async function run(browser,srv,dir,group){
     }
     if(name==='select'&&await page.locator('#net-tab-wifi').isHidden())await page.locator('.page-network [role=radio]').nth(1).click()
     if(name==='variables'||name==='search')await page.evaluate(()=>showVariableSelectModal('rule-name'))
-    if(name==='slider')await page.evaluate(()=>updateFanInfo({temperature:45,temp_valid:true,fans:[{id:0,mode:'manual',enabled:true,duty:40,requested_duty:40}]}))
     selector=({
      card:'#auth-card-shell [data-glass-host]',input:'#username',button:'#login-submit',sweep:'#login-submit',
      badge:'#sys-ota-btn','button-group':'.page-system .device-tools > [role=group]:first-child button',
      dialog:'.page-system button[aria-label].dg','slide-to-confirm':'[data-glass-slide=track]',
      slider:'.fan-slider',toast:'#services-trigger','tab-bar':'.mobile-sections [role=tab][aria-selected=true]',
      popover:'#theme-toggle',menu:'#lang-switch button',tabs:'.page-network [role=radio]',select:'#net-tab-wifi [role=combobox]',
-     switch:'.page-network [role=switch]',accordion:'#ota-manual [aria-expanded]',checkbox:'#ota-url-include-www [role=checkbox]',
+     switch:'.nat-switch [role=switch]',accordion:'#ota-manual [aria-expanded]',checkbox:'#ota-url-include-www [role=checkbox]',
      'action-button':'#ota-check-btn','dropdown-menu':'#sd-manage-btn',search:'#var-search input'
     })[name]
     const target=page.locator(selector).nth(name==='tabs'?1:0)
@@ -244,6 +262,7 @@ async function run(browser,srv,dir,group){
     if(!xy||!xy.height||!xy.width)throw Error('Missing control bounds')
     const x=Math.round(xy.x+xy.width/2),y=Math.round(xy.y+xy.height/2)
     const start=await point()
+    replies.length=0
     action=name
     stream=[]
     await session.send('Page.startScreencast',{format:'jpeg',quality:86,maxWidth:1280,maxHeight:900,everyNthFrame:1})
@@ -315,6 +334,18 @@ async function run(browser,srv,dir,group){
      actionMs:end.time-start.time,idleDraws:start.draw-idle.draw,idleMs:start.time-idle.time,glMs:end.cpu-start.cpu,
      frames:end.frames-start.frames,captures:video.length,p95:times[Math.floor(times.length*.95)],
      ws:end.ws-start.ws,requests:network.filter(item=>item[0]===name),events:events.map(([key,,x,y])=>[key,x,y])}
+    if(routes[name]){
+     const slider=name==='slider'
+     assert.deepEqual(replies.map(r=>r.endpoint),routes[name])
+     const [write,read]=replies.map(r=>r.response)
+     assert.equal(write.request().method(),'POST')
+     assert.equal(read.request().method(),'GET')
+     const requested=slider?write.request().postDataJSON().duty:false
+     const status=await read.json()
+     const confirmed=slider?status.data.fans[0].duty:status.data.enabled
+     const visible=slider?await target.locator('input[type=range]').inputValue():await target.getAttribute('aria-checked')
+     row.confirmation={requested,confirmed,visible,http:[write.status(),read.status()],code:[(await write.json()).code,status.code]}
+    }
     console.log(group,name,row.draws,row.componentDraws,row.captures,row.programs.length,row.ws)
    }catch(error){
     rows[name]={error:String(error).slice(0,250)}
@@ -336,24 +367,25 @@ async function run(browser,srv,dir,group){
  return {errors,external,network,rows}
 }
 ;(async()=>{
+ const selected=process.argv.slice(2)
+ const build=JSON.parse(fs.readFileSync(path.join(base,'inputs.json')))
+ for(const [file,pair] of Object.entries(build))if(file!=='commit'){
+  assert.equal(pair[0],pair[1],file+' differs from the clean build')
+  assert.equal(hash(fs.readFileSync(path.join(base,'production',file))),pair[1],file+' changed since build')
+ }
+ const dir=path.join(out,'production')
+ fs.mkdirSync(dir,{recursive:true})
  const browser=await launch()
- fs.mkdirSync(out,{recursive:true})
- const selected=process.argv.length>2?process.argv.slice(2):Object.keys(plans)
- const results={browser:browser.version(),build:JSON.parse(fs.readFileSync(path.join(base,'inputs.json')))}
+ const production={}
  try{
-  for(const build of ['reference','production']){
-   const dir=path.join(out,build)
-   fs.mkdirSync(dir,{recursive:true})
-   const srv=await startFixture(path.join(base,build))
-   try{
-    results[build]={}
-    for(const group of selected)results[build][group]=await run(browser,srv,dir,group)
-   }finally{await srv.stop()}
-  }
+  const srv=await startFixture(path.join(base,'production'))
+  try{
+   for(const group of selected.length?selected:Object.keys(plans))production[group]=await run(browser,srv,dir,group)
+  }finally{await srv.stop()}
  }finally{
   await browser.close()
-  write(path.join(out,selected.length===Object.keys(plans).length?'report.json':'partial.json'),results)
-  for(const build of ['reference','production'])for(const group of Object.values(results[build]||{})){
+  write(path.join(out,selected.length?'partial.json':'report.json'),{browser:browser.version(),build,production})
+  for(const group of Object.values(production)){
    if(group.errors.length||group.external.length||Object.values(group.rows).some(row=>row.error||!row.componentDraws||!row.captures||row.compileErrors))process.exitCode=1
   }
  }

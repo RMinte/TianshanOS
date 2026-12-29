@@ -1,6 +1,6 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
-const http = require('node:http');
+const {assetServer} = require('../webui/assets.cjs');
 const fs = require('node:fs');
 const path = require('node:path');
 const {launchChrome} = require('./browser-launch.cjs');
@@ -9,16 +9,7 @@ const root = process.env.LPMU_WEB_ROOT ? path.resolve(process.env.LPMU_WEB_ROOT)
 
 let browser, server, base;
 before(async () => {
-    server = http.createServer((req, res) => {
-        const url = new URL(req.url, 'http://local');
-        const file = path.resolve(root, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
-        if (!file.startsWith(root + '/')) { res.writeHead(403).end(); return; }
-        fs.readFile(file, (error, data) => {
-            if (error) { res.writeHead(404).end(); return; }
-            res.setHeader('Content-Type', ({'.js':'application/javascript', '.html':'text/html', '.css':'text/css'})[path.extname(file)] || 'application/octet-stream');
-            res.end(data);
-        });
-    });
+    server = assetServer(root);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${server.address().port}`;
     browser = await launchChrome();

@@ -41,7 +41,7 @@ python3 tests/prompts/glass-pixels.py
 node tests/prompts/glass-viewports.cjs
 ```
 
-玻璃画布可共享一个图集，比较时需核对目标画布的绘制和复制，单看整页 shader 列表无法确认组件工作。TS_GLASS_TRACE 指定独立页的新输出目录。独立页运行 22 对，比较实际外框、指针或输入事件和着色器，日期滚轮检查拖动前后值。TS_GLASS_PRODUCT 为带业务的 21 对采样与统计指定空目录。TS_GLASS_RESULTS 单独指定多视口结果目录。TS_THEME_RESIZE_RACE=1 让浏览器调整尺寸后立即请求主题切换，单独检查视图快照竞争。浏览器仿真不能代替真机时延和内存测量。
+玻璃画布可共享一个图集，比较时需核对目标画布的绘制和复制，单看整页 shader 列表无法确认组件工作。TS_GLASS_TRACE 指定独立页的新输出目录。独立页运行 22 对，比较实际外框、指针或输入事件和着色器，日期滚轮检查拖动前后值。产品版先比对原版组件重建结果与当前构建的哈希，再为 21 个业务控件各录制一次。TS_GLASS_PRODUCT 指定本次采样的空目录。风扇调速和 NAT 关闭都要核对模拟写入、状态回读和界面显示。pixels.json 记录操作中、结束后相对静止画面的变化，以及相邻录像帧的变化量。判断与原版的差异时使用独立页对照。TS_GLASS_RESULTS 单独指定多视口结果目录。TS_THEME_RESIZE_RACE=1 让浏览器调整尺寸后立即请求主题切换，单独检查视图快照竞争。浏览器仿真不能代替真机时延和内存测量。
 
 复查控件清单时，在 frontend 目录运行 `node tools/check-ui.mjs ../../../output/migration/control-inventory.json`，输出实际使用位置、原生字段和保留的浏览器操作。像素测试会读取包含玻璃画布的合成画面，排查按钮裁字时使用文本范围和点击命中点。光学缓冲区会扩大控件自身的 scrollWidth，无法据此判断文字边界。
 

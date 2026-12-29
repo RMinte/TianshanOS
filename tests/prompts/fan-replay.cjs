@@ -2,12 +2,13 @@
 // and locale. No browser, device or second renderer is needed for the VM.
 const path=require('node:path')
 const {createRequire}=require('node:module')
+const {pathToFileURL}=require('node:url')
 const root=path.resolve(__dirname,'../../components/ts_webui/frontend')
 const client=createRequire(path.join(root,'package.json'))
 const {harness}=require('./harness.cjs')
 let bundle
 async function compile(){
- const {build}=await import(client.resolve('vite'))
+ const {build}=await import(pathToFileURL(client.resolve('vite')))
  const result=await build({root,configFile:false,publicDir:false,logLevel:'error',
   resolve:{alias:{'@':path.join(root,'src')}},
   define:{'process.env.NODE_ENV':'"production"'},

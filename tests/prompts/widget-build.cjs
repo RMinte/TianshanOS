@@ -2,10 +2,11 @@
 // contract tests, while layout tests mount the real React components.
 const path=require('node:path')
 const {createRequire}=require('node:module')
+const {pathToFileURL}=require('node:url')
 const root=path.resolve(__dirname,'../../components/ts_webui/frontend')
 const fromRoot=createRequire(path.join(root,'package.json'))
 module.exports=async function buildWidgets(browser=false){
- const {build}=await import(fromRoot.resolve('vite'))
+ const {build}=await import(pathToFileURL(fromRoot.resolve('vite')))
  const bundles=await build({root,configFile:false,publicDir:false,logLevel:'error',
   resolve:{alias:{'@':path.join(root,'src')}},
   define:{'process.env.NODE_ENV':'"production"'},

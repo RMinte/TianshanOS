@@ -3,12 +3,12 @@ const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path'), fs = require('node:fs');
 const {launchChrome, savePreview, saveFailure} = require('../prompts/browser-launch.cjs');
-const L = require('../macos27-r2/lib.cjs');
+const L = require('../webui/fixture.cjs');
 const out = path.join(L.REPO, 'output/playwright/ui-correction');
 let browser, fixture;
 before(async () => {
     fs.mkdirSync(out, {recursive:true});
-    fixture = await L.startFixture(process.env.TS_UI_LAYOUT_WEB || path.join(L.REPO,'components/ts_webui/frontend/dist'), {extra:path.join(__dirname,'ui-correction-profile.json')});
+    fixture = await L.startFixture(process.env.TS_UI_LAYOUT_WEB || path.join(L.REPO,'components/ts_webui/frontend/dist'), {extra:path.join(__dirname,'../webui/ui-correction-profile.json')});
     browser = await launchChrome();
 });
 after(async () => {await browser?.close();await fixture?.stop();});

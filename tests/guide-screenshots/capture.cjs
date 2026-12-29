@@ -4,7 +4,7 @@
 // From a TianshanOS checkout: node tests/guide-screenshots/capture.cjs --out output/playwright/images
 // Default: both languages. Select one with --lang en-US or --lang zh-CN.
 // --out is the parent folder. Each language gets its own folder and matching filenames.
-// The default revision is the official v0.8.1 commit. Pass --ref HEAD to try a later tree.
+// The default revision is the official v0.8.1 commit. Use --ref for a compatible pre-React tree.
 // Requires Git, tar, a current Node.js, Playwright and Google Chrome. Run only with a
 // trusted local source tree. This script starts the repository's loopback fixture.
 // Synthetic data. Separate views capture the controls available to each account.
@@ -311,6 +311,7 @@ async function main() {
         'components/ts_webui/web',
         'version.txt',
         '.github/workflows/build.yml',
+        // Export the fixture from the same historical commit as the guide pages.
         'tests/macos27',
         'tests/macos27-r2/lib.cjs',
       ],

@@ -1,3 +1,4 @@
+const {serveAsset} = require('../webui/assets.cjs');
 // "Test connection" on the SSH hosts page, against the exact bytes the firmware puts on the wire.
 //
 // The device answers ssh.exec for an unknown / changed host with HTTP 200 and {code:1002|1001, error, data:{fingerprint…}}.
@@ -41,13 +42,7 @@ async function withPage(language, respond, run) {
             if (url.pathname === '/api/v1/key/list') return raw(JSON.stringify({code: 0, data: {keys: []}}));
             return raw(JSON.stringify({code: 0, data: {}}));
         }
-        const file = path.resolve(root, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
-        if (!file.startsWith(root + '/')) { res.writeHead(403).end(); return; }
-        fs.readFile(file, (error, data) => {
-            if (error) { res.writeHead(404).end(); return; }
-            res.setHeader('Content-Type', ({'.js': 'application/javascript', '.html': 'text/html', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml'})[path.extname(file)] || 'application/octet-stream');
-            res.end(data);
-        });
+        serveAsset(root, url.pathname, res);
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const base = `http://127.0.0.1:${server.address().port}`;

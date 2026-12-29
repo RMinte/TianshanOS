@@ -1,25 +1,13 @@
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const http = require('node:http');
-const fs = require('node:fs');
-const path = require('node:path');
+const {assetServer} = require('../webui/assets.cjs');
 const {launchChrome} = require('./browser-launch.cjs');
 const { root } = require('./harness.cjs');
 
 let server, browser, base;
 
 before(async () => {
-    server = http.createServer((req, res) => {
-        const rel = decodeURIComponent(new URL(req.url, 'http://local').pathname);
-        const file = path.resolve(root, '.' + (rel === '/' ? '/index.html' : rel));
-        if (!file.startsWith(root + '/')) { res.writeHead(403).end(); return; }
-        fs.readFile(file, (e, data) => {
-            if (e) { res.writeHead(404).end(); return; }
-            const ext = path.extname(file);
-            res.setHeader('Content-Type', ({ '.js': 'application/javascript', '.html': 'text/html', '.css': 'text/css' })[ext] || 'application/octet-stream');
-            res.end(data);
-        });
-    });
+    server = assetServer(root);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${server.address().port}`;
     browser = await launchChrome();
@@ -568,12 +556,16 @@ test('Review 5c41baa #1: frozen modal targets, focus trap blocks background Shif
         await page.locator('#upload-modal:not(.hidden)').waitFor();
         // Traverse the actual two controls. Enter on Cancel correctly closes
         // the sheet, so exercise Enter on the file chooser after wrapping.
-        await page.locator('#upload-area').focus();
-        await page.keyboard.press('Shift+Tab');
-        assert(await page.locator('#upload-modal .sf button:not(.primary)').evaluate(el => el === document.activeElement));
-        await page.keyboard.press('Shift+Tab');
-        assert(await page.locator('#upload-area').evaluate(el => el === document.activeElement));
-        await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
+        // Give Chrome the whole keyboard traversal to arm file chooser interception.
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), (async () => {
+            await page.locator('#upload-area').focus();
+            await page.keyboard.press('Shift+Tab');
+            assert(await page.locator('#upload-modal .sf button:not(.primary)').evaluate(el => el === document.activeElement));
+            await page.keyboard.press('Shift+Tab');
+            assert(await page.locator('#upload-area').evaluate(el => el === document.activeElement));
+            await page.keyboard.press('Enter');
+        })()]);
+        assert.equal(await chooser.element().getAttribute('id'), 'file-input');
         const focusTrap = await page.evaluate(() => ({
             appInert: document.getElementById('app').inert,
             insideModal: document.getElementById('upload-modal').contains(document.activeElement),

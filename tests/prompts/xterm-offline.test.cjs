@@ -155,7 +155,7 @@ async function checkTerminal(page,frame,language) {
 }
 
 test('WebUI language follows local commands without replacing xterm, SSH, secret input or logs', async t => {
- const {startFixture, pageUrl} = require('../macos27-r2/lib.cjs');
+ const {startFixture, pageUrl} = require('../webui/fixture.cjs');
  const fixture = await startFixture(root);
  t.after(() => fixture.stop());
  const browser = await launchChrome();
