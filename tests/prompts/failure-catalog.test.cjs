@@ -32,14 +32,6 @@ test('both languages have the same reasons, the same parts of each reason and th
     assert.deepEqual(flat(zh.details).map(([k]) => k).sort(), flat(en.details).map(([k]) => k).sort());
 });
 
-test('engine failures and unconfirmed results have distinct messages', () => {
-    const {engine} = failure('en-US').ops;
-    for (const [action, past] of [['stop', 'stopped'], ['pause', 'paused']]) {
-        assert.equal(engine[action].failed, 'Failed to ' + action + ' the automation engine');
-        assert.equal(engine[action].unknown, 'Could not confirm whether the automation engine ' + past);
-    }
-});
-
 test('every message follows the writing standard in both languages', () => {
     const problems = [];
     for (const lang of ['zh-CN', 'en-US']) {
@@ -67,9 +59,7 @@ test('every message follows the writing standard in both languages', () => {
 
 // The operations the page reports through describeFailure / reportFailure / failureNote. Every call site needs the texts it
 // can ask for: `failed` (or `blocked` when it passes phase: 'blocked'), and `unknown` when it passes `write` (a write may
-// end without an answer). Operations chosen at run time cannot be read from the call sites: they are listed here and
-// exercised by the page-level tests.
-const DYNAMIC_OPS = ['engine.start', 'engine.stop', 'engine.pause', 'engine.reload'];   // automationControl: `engine.${action}`
+// end without an answer).
 function enclosingObject(source, index) {   // the {...} literal around `index`
     let depth = 0, from = -1;
     for (let i = index; i >= 0; i--) {
@@ -93,7 +83,6 @@ function usedOperations(app) {
     }
     // const op = enable ? 'rule.enable' : 'rule.disable'   (these are writes)
     for (const m of app.matchAll(/const op = ([^;\n]*);/g)) for (const lit of m[1].matchAll(/'([a-z]+\.[a-z]+)'/g)) { const entry = entryOf(lit[1]); entry.phases.add('failed'); entry.write = true; }
-    for (const op of DYNAMIC_OPS) { const entry = entryOf(op); entry.phases.add('failed'); entry.write = true; }
     return used;
 }
 

@@ -2,7 +2,7 @@
 // covered by the native owner tests; this fixture checks what the page sends.
 const version = n => n.toString(16).padStart(32, '0');
 const named = 'Quoted “模板” <&> ';
-function fixture() {
+function fixture({commands = []} = {}) {
     const state = {revision: 1, source: 'sd', paused: false, sd_available: true, backup: false,
         previewError: false, forceNeedsPause: false, deleted: false, calls: []};
     const status = (extra = {}) => ({active_version: version(state.revision), source: state.source,
@@ -11,7 +11,7 @@ function fixture() {
         internal_exists: state.backup, internal_valid: state.backup, comparison_known: state.backup,
         backup_matches: false, internal_saved_at: 1700000000, ...extra});
     const action = {id: 'act', name: named, type: 'cli', enabled: true, cli: {command: 'help', timeout_ms: 5000}};
-    const actions = () => state.deleted ? [] : [action, {...action, id: 'replacement', name: 'Replacement'}];
+    const rule = () => ({id:'r1', name:'Rule <one>', enabled:false, revision:1, manual_trigger:true, actions_count:0, actions:[], conditions:[]});
     const impact = () => ({rules: [{id: 'r1', name: 'Rule <one>'}], actions: [], commands: [], sources: [],
         references_confirmed: !state.forceNeedsPause, requires_pause: state.forceNeedsPause});
     const ok = data => ({code: 0, message: 'ok', data});
@@ -29,18 +29,18 @@ function fixture() {
             ++state.revision;return ok(status({saved: p.operation !== 'use_sd'}));
         }
         if (e === 'automation/config/enable') {state.paused = !p.enabled;++state.revision;return ok(status({saved: true}));}
-        if (e === 'automation/rules/list') return ok({...status(), rules: [{id: 'r1', name: 'Rule <one>', enabled: false, revision: 1, actions_count: 0, actions: [], conditions: []}]});
-        if (e === 'automation/actions/list') return ok({...status(), templates: actions()});
-        if (e === 'automation/actions/get') return ok({...action, active_version: version(state.revision)});
+        if (e === 'automation/rules/list') return ok({...status(), rules: [rule()]});
+        if (e === 'automation/actions/list') return ok({...status(), templates: [action]});
+        if (e === 'automation/rules/get') return ok({...rule(), active_version: version(state.revision)});
         if (e === 'automation/sources/list') return ok({...status(), sources: []});
-        if (e === 'ssh/commands/list') return ok({...status(), commands: []});
+        if (e === 'ssh/commands/list') return ok({...status(), commands: state.deleted ? [] : commands});
         if (e === 'ssh/hosts/list') return ok({...status(), hosts: []});
         if (e === 'automation/status') return ok({state: 'running', rule_count: 1, variable_count: 0, uptime: 0});
-        if (e === 'automation/actions/add' || e === 'automation/actions/update') {
+        if (e === 'automation/rules/update') {
             if (p.active_version !== version(state.revision)) return fail('configuration_changed');
             ++state.revision;return ok(status({saved: true}));
         }
-        if (e === 'automation/actions/delete') {
+        if (e === 'ssh/commands/remove') {
             if (p.active_version !== version(state.revision)) return fail('configuration_changed');
             if (p.preview) return state.previewError ? fail('configuration_invalid') : ok({...status(), impact: impact()});
             if (p.force && state.forceNeedsPause && !p.pause_automation) return fail('pause_required', {impact: impact()});

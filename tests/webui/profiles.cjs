@@ -19,7 +19,6 @@ module.exports={
  'automation/sources/list':{sources:[source],loaded:true},
  'automation/rules/list':{rules:[rule],loaded:true},
  'automation/actions/list':{templates:[action],loaded:true},
- 'automation/actions/get':{template:action},
  'automation/rules/get':{rule:{...rule,conditions:[{variable:'fixture.value',operator:'>',value:1}],actions:[{template_id:action.id}],cooldown_ms:1000}},
  'automation/variables/list':{variables:[{name:'fixture.value',value:42,type:'number',age_ms:1000}]},
  'key/list':{keys:[{id:'fixture-key',type:'ed25519',comment:'Synthetic key row only',exportable:true,has_pubkey:true}]},

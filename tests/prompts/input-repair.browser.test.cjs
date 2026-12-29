@@ -1,4 +1,3 @@
-const {choose}=require('./choice.cjs');
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const {assetServer} = require('../webui/assets.cjs');
@@ -21,18 +20,13 @@ async function fixture(language='zh-CN',options={}){
   if(u.pathname.startsWith('/api/')){await route.fulfill({json:{code:0,data:u.pathname.endsWith('/ui/widgets/get')?{widgets:[],source:'nvs'}:{}}});return;}
   await route.continue();
  });
- await page.goto(base);await page.waitForFunction(()=>i18n.isReady()&&typeof editAction==='function');
+ await page.goto(base);await page.waitForFunction(()=>i18n.isReady()&&typeof loadDataWidgets==='function');
  await page.evaluate(async()=>{
-  closeLoginModal();window.writes=[];window.stored=null;window.fixtureRevision=1;
-  const configuration=()=>({active_version:fixtureRevision.toString(16).padStart(32,'0'),source:'sd',loaded:true,configured:true,enabled:true,sd_available:true});
+  closeLoginModal();window.writes=[];
   api.call=async(endpoint,params)=>{
    if(endpoint==='ui.widgets.get')return {code:0,data:{widgets:[],source:'nvs'}};
-   if(endpoint==='automation.config.status')return {code:0,data:configuration()};
-   if(endpoint==='automation.actions.get')return {code:0,data:{...structuredClone(stored),active_version:configuration().active_version}};
-   if(['automation.actions.add','automation.actions.update','automation.actions.delete','ui.widgets.set'].includes(endpoint)){
+   if(endpoint==='ui.widgets.set'){
     writes.push({endpoint,params:structuredClone(params)});
-    if(window.rejectSave)return {code:1,message:'storage_write_failed',data:{...configuration(),saved:false}};
-    if(endpoint.startsWith('automation.actions.')){stored=structuredClone(params);++fixtureRevision;return {code:0,data:{...configuration(),saved:true}};}
     return {code:0,data:{nvs_saved:true}};
    }
    return {code:0,data:{}};
@@ -98,63 +92,34 @@ for(const language of ['zh-CN','en-US']){
    assert.deepEqual(f.errors,[]);
   }finally{await f.context.close();}
  });
- test(`${language}: all 14 available filter templates retain parameters across reopen and two updates`,async()=>{
+ test(`${language}: Matrix filters render their controls and preserve zero and percent values`,async()=>{
   const f=await fixture(language);try{
-   const names=['pulse','breathing','blink','wave','scanline','glitch','rainbow','sparkle','plasma','sepia','posterize','contrast','invert','grayscale'];
-   for(const name of names){
-    const expected=await f.page.evaluate(async name=>{
-     Tianshan.actionFields(null);
-     const params=Object.fromEntries(filterConfig[name].params.map(p=>[p,paramLabels[p].min]));
-     stored={id:'fixture',name:'Filter',type:'led',enabled:false,async:true,delay_ms:0,led:{device:'matrix',ctrl_type:'filter',filter:name,filter_params:params}};
-     await editAction('fixture');return params;
-    },name);
-    for(let save=0;save<2;save++){
-     for(const [key,value]of Object.entries(expected))assert.equal(await f.page.locator('#action-filter-'+key).inputValue(),String(value));
-     await f.page.evaluate(()=>updateAction('fixture'));
-     const write=await f.page.evaluate(()=>writes.at(-1));assert.equal(write.endpoint,'automation.actions.update');
-     assert.deepEqual(write.params.led.filter_params,expected);assert.equal(write.params.enabled,false);assert.equal(write.params.async,true);
-     await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
+   const {page}=f;
+   await page.evaluate(()=>{
+    api.call=async(endpoint,params)=>{
+     if(endpoint==='led.filter.start')writes.push(params);
+     return {code:0,data:{}};
+    };
+    openLedModal('matrix','filter');
+   });
+   const filters=page.locator('#led-modal [data-filter]');
+   assert.equal(await filters.count(),14);
+   for(const name of await filters.evaluateAll(list=>list.map(b=>b.dataset.filter))){
+    await page.locator('#led-modal [data-filter="'+name+'"]').click();
+    const keys=await page.evaluate(name=>filterConfig[name].params,name);
+    assert.deepEqual(await page.locator('#modal-filter-params input[type=range]').evaluateAll(list=>list.map(el=>el.id)),
+     keys.map(key=>'modal-filter-'+key));
+    if(name==='glitch'||name==='sparkle'){
+     for(const key of name==='glitch'?['frequency','intensity']:['density','decay']){
+      await page.locator('#modal-filter-'+key).press(key==='frequency'?'End':'Home');
+     }
+     await page.evaluate(()=>applyFilterFromModal());
     }
    }
+   const [glitch,sparkle]=await page.evaluate(()=>writes);
+   assert.equal(glitch.frequency,255);assert.equal(glitch.intensity,0);
+   assert.equal(sparkle.decay,0);assert.equal(sparkle.density,0);
    assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}
- });
- test(`${language}: failed or invalid LED edit keeps its template and never deletes it`,async()=>{
-  const f=await fixture(language);try{
-   await f.page.evaluate(async()=>{stored={id:'fixture',name:'Original',type:'led',enabled:true,async:false,led:{device:'board',ctrl_type:'fill',color:'#ff0000',brightness:0,index:0}};await editAction('fixture');});
-   assert.equal(await f.page.locator('#action-led-brightness').inputValue(),'0');assert.equal(await f.page.locator('#action-led-index').inputValue(),'0');
-   await f.page.locator('#action-name').fill('Draft');await f.page.locator('#action-led-index').fill('256');
-   await f.page.evaluate(()=>updateAction('fixture'));assert.equal(await f.page.evaluate(()=>writes.length),0);
-   await f.page.locator('#action-led-index').fill('0');await f.page.evaluate(()=>{rejectSave=true;});
-   await f.page.evaluate(()=>updateAction('fixture'));assert.equal(await f.page.locator('#action-name').inputValue(),'Draft');
-   assert.equal(await f.page.evaluate(()=>stored.name),'Original');assert.equal(await f.page.evaluate(()=>writes.at(-1).endpoint),'automation.actions.update');
-   await f.page.evaluate(()=>{rejectSave=false;});await f.page.evaluate(()=>updateAction('fixture'));
-   assert.equal(await f.page.evaluate(()=>stored.led.brightness),0);assert.equal(await f.page.evaluate(()=>stored.led.index),0);
-   assert.equal(await f.page.evaluate(()=>writes.some(w=>w.endpoint==='automation.actions.delete')),false);
-   assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}
- });
- test(`${language}: editing only a legacy filter label preserves its default execution`,async()=>{
-  const f=await fixture(language);try{
-   await f.page.evaluate(async()=>{stored={id:'fixture',name:'Original',type:'led',enabled:true,led:{device:'matrix',ctrl_type:'filter',filter:'wave'}};await editAction('fixture');});
-   await f.page.locator('#action-name').fill('Renamed');await f.page.evaluate(()=>updateAction('fixture'));
-   assert.equal(await f.page.evaluate(()=>Object.hasOwn(stored.led,'filter_params')),false);
-   await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
-   await f.page.locator('#action-filter-angle').evaluate(e=>{e.value=0;e.dispatchEvent(new Event('input',{bubbles:true}));});
-   await f.page.evaluate(()=>updateAction('fixture'));assert.equal(await f.page.evaluate(()=>stored.led.filter_params.angle),0);
-   assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}
- });
- test(`${language}: modal manual filters convert frequency and retain zero intensity, decay and density`,async()=>{
-  const f=await fixture(language);try{
-   const requests=await f.page.evaluate(async()=>{
-    document.body.insertAdjacentHTML('beforeend','<input id="modal-filter-frequency" value="100"><input id="modal-filter-intensity" value="0"><input id="modal-filter-decay" value="0"><input id="modal-filter-density" value="0"><input id="modal-filter-speed" value="5">');
-    const calls=[];api.call=async(name,params)=>{if(name==='led.filter.start')calls.push(params);return {code:0,data:{}};};
-    selectedModalFilter='glitch';await applyFilterFromModal();
-    selectedModalFilter='sparkle';await applyFilterFromModal();return calls;
-   });
-   assert.equal(requests[0].frequency,255);assert.equal(requests[0].intensity,0);
-   assert.equal(requests[1].decay,0);assert.equal(requests[1].density,0);assert.deepEqual(f.errors,[]);
   }finally{await f.context.close();}
  });
 }
@@ -194,50 +159,6 @@ test('JSON field and command-variable buttons pass unmodified quotes and Unicode
   await f.page.locator('.cmd-variables').click();assert.equal(await f.page.evaluate(()=>selectedVariable),name);assert.deepEqual(f.errors,[]);
  }finally{await f.context.close();}
 });
-for(const language of ['zh-CN','en-US'])for(const params of [undefined,{angle:0},{speed:40,wavelength:8,amplitude:128,angle:0}]){
- test(`${language}: ${JSON.stringify(params)} preserves field presence through metadata and one-field edits`,async()=>{
-  const f=await fixture(language);try{
-   await f.page.evaluate(async params=>{
-    stored={id:'fixture',name:'Original',type:'led',enabled:true,led:{device:'matrix',ctrl_type:'filter',filter:'wave'}};
-    if(params!==null)stored.led.filter_params=params;
-    await editAction('fixture');
-   },params??null);
-   if(!params?.speed)assert.equal(await f.page.locator('#action-filter-speed-val').textContent(),await f.page.evaluate(()=>t('inputRepair.defaultParam')));
-   await f.page.locator('#action-name').fill('Renamed');await f.page.evaluate(()=>updateAction('fixture'));
-   assert.deepEqual(await f.page.evaluate(()=>stored.led.filter_params),params);
-   await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
-   await f.page.locator('#action-filter-speed').evaluate(el=>{el.value=25;el.dispatchEvent(new Event('input',{bubbles:true}));});
-   await choose(f.page.locator('#action-led-filter'),'scanline');
-   await choose(f.page.locator('#action-led-filter'),'wave');
-   assert.equal(await f.page.locator('#action-filter-speed').inputValue(),'25');
-   await f.page.evaluate(()=>updateAction('fixture'));
-   assert.deepEqual(await f.page.evaluate(()=>stored.led.filter_params),{...params,speed:25});
-   assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}
- });
-}
-
-for(const language of ['zh-CN','en-US'])test(`${language}: late font metadata preserves the saved font and the user's newer selection`,async()=>{
- const f=await fixture(language);try{
-  await f.page.evaluate(async()=>{
-   window.fontReads=0;
-   api.storageList=async()=>{++fontReads;await new Promise(resolve=>window.finishFonts=resolve);return {code:0,data:{entries:[{name:'source.bdf'},{name:'legacy.pcf'}]}};};
-   stored={id:'fixture',name:'Text',type:'led',enabled:true,led:{device:'matrix',ctrl_type:'text',text:'Hello',font:'missing-font'}};
-   await editAction('fixture');
-  });
-  assert.equal(await f.page.locator('#action-led-font').inputValue(),'missing-font');
-  await f.page.evaluate(()=>finishFonts());
-  await f.page.waitForFunction(()=>document.querySelector('#action-led-font option:checked').textContent===configText('fontUnavailable',{name:'missing-font'}));
-  await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
-  await choose(f.page.locator('#action-led-font'),'');
-  await f.page.evaluate(()=>finishFonts());
-  await f.page.waitForFunction(()=>document.getElementById('action-led-font').options.length===1);
-  assert.equal(await f.page.locator('#action-led-font').inputValue(),'');
-  assert.equal(await f.page.evaluate(()=>fontReads),2);
-  assert.deepEqual(f.errors,[]);
- }finally{await f.context.close();}
-});
-
 for (const lang of ['zh-CN', 'en-US']) {
     test(`${lang}: power telemetry valid UART, zero readings, invalid UART and independent ADC`, async () => {
         const f=await fixture(lang);
@@ -493,63 +414,6 @@ for(const language of ['zh-CN','en-US']){
 }
 
 for(const language of ['zh-CN','en-US']) {
- test(`${language}: B09 QR effective colors and one image path survive actual edit/save/reopen`,async()=>{
-  const f=await fixture(language);try {
-   const cases=[{color:undefined,expected:'#ffffff'},{color:'#000000',expected:'#ffffff'},
-    {color:'#a01234',expected:'#a01234'},{color:'#000000',qr_color_set:true,expected:'#000000'},
-    {color:'#ffffff',qr_color_set:true,expected:'#ffffff'},{color:'#ff0000',qr_color_set:true,expected:'#ff0000'}];
-   for(const entry of cases) {
-    await f.page.evaluate(async entry=>{
-     Tianshan.actionFields(null);
-     stored={id:'fixture',name:'QR fields',type:'led',enabled:true,led:{device:'matrix',ctrl_type:'qrcode',qr_text:'B09',qr_ecc:'M',image_path:'/sdcard/images/normal picture.bmp',...(entry.color?{color:entry.color}:{}),...(entry.qr_color_set?{qr_color_set:true}:{})}};
-     await editAction('fixture');
-    },entry);
-    assert.equal(await f.page.locator('#action-led-qr-fg').inputValue(),entry.expected);
-    assert.equal(await f.page.locator('#action-led-qr-bg').inputValue(),'/sdcard/images/normal picture.bmp');
-    const before=await f.page.evaluate(()=>writes.length);
-    await f.page.locator('#action-modal button[data-action="updateAction"]').click();
-    await f.page.waitForFunction(before=>writes.length===before+1,before);
-    const led=await f.page.evaluate(()=>stored.led);
-    assert.equal(led.color.toLowerCase(),entry.expected);assert.equal(led.qr_color_set,true);
-    assert.equal(led.image_path,'/sdcard/images/normal picture.bmp');assert(!('qr_fg' in led)&&!('qr_bg_image' in led));
-    await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
-    assert.equal(await f.page.locator('#action-led-qr-fg').inputValue(),entry.expected);
-   }
-   await f.page.evaluate(()=>{api.storageList=async()=>({code:0,data:{entries:[{name:'chosen picture.bmp',type:'file',size:70}]}});});
-   await f.page.locator('#action-modal [data-action="browseActionQrBg"]').click();
-   await f.page.locator('#image-select-list .image-select-item').click();
-   assert.equal(await f.page.locator('#action-led-qr-bg').inputValue(),'/sdcard/images/chosen picture.bmp');
-   await f.page.locator('#action-modal button[data-action="updateAction"]').click();
-   await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
-   assert.equal(await f.page.locator('#action-led-qr-bg').inputValue(),'/sdcard/images/chosen picture.bmp');
-   await f.page.locator('#action-modal button[data-action="clearActionQrBg"]').click();
-   assert.equal(await f.page.locator('#action-led-qr-bg').inputValue(),'');
-   await f.page.locator('#action-modal button[data-action="updateAction"]').click();
-   assert.equal(await f.page.evaluate(()=>stored.led.image_path),'');assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}
- });
- test(`${language}: B09 auto position defaults and manual zero/nonzero survive actual save/reopen`,async()=>{
-  const f=await fixture(language);try {
-   const cases=[{x:5,y:7},{auto_pos:true,x:5,y:7},{auto_pos:false,x:0,y:0},{auto_pos:false,x:5,y:7},
-    {auto_pos:false,x:5,y:7,align:'center'},{auto_pos:false,x:5,y:7,align:'right',scroll:'left'}];
-   for(const position of cases) {
-    await f.page.evaluate(async position=>{
-     Tianshan.actionFields(null);stored={id:'fixture',name:'Text fields',type:'led',enabled:true,led:{device:'matrix',ctrl_type:'text',text:'A',font:'pixel9x9',color:'#00ff00',align:'left',scroll:'none',speed:50,...position}};await editAction('fixture');
-    },position);
-    assert.equal(await f.page.locator('#action-led-auto-pos').isChecked(),position.auto_pos!==false);
-    assert.equal(await f.page.locator('#action-led-x').inputValue(),String(position.x));
-    assert.equal(await f.page.locator('#action-led-y').inputValue(),String(position.y));
-    assert.equal(await f.page.locator('#action-led-align').inputValue(),position.align||'left');
-    await f.page.locator('#action-modal button[data-action="updateAction"]').click();
-    const led=await f.page.evaluate(()=>stored.led);assert.equal(led.auto_pos,position.auto_pos!==false);assert.equal(led.x,position.x);assert.equal(led.y,position.y);
-    await f.page.evaluate(async()=>{Tianshan.actionFields(null);await editAction('fixture');});
-    assert.equal(await f.page.locator('#action-led-auto-pos').isChecked(),position.auto_pos!==false);
-    assert.equal(await f.page.locator('#action-led-x').inputValue(),String(position.x));
-    assert.equal(await f.page.locator('#action-led-y').inputValue(),String(position.y));
-   }
-   assert.deepEqual(f.errors,[]);
-  }finally{await f.context.close();}
- });
  test(`${language}: PT18 slider apply and tab changes cancel old animation previews`,async()=>{
   const f=await fixture(language);try {
    const requests=await f.page.evaluate(async()=>{

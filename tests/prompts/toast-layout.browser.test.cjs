@@ -46,20 +46,20 @@ async function readToEnd(page, selector) {
 
 for (const language of ['zh-CN', 'en-US']) {
     for (const viewport of [{width: 1024, height: 768}, {width: 390, height: 768}, {width: 667, height: 375}]) {
-        test(`${language}: action's 200-byte multiline output remains readable at ${viewport.width}x${viewport.height}`, async () => {
+        test(`${language}: 200-byte rule trigger detail remains readable at ${viewport.width}x${viewport.height}`, async () => {
             const device = fixture(), output = '123\n'.repeat(49) + 'END\n';
-            assert.equal(Buffer.byteLength(output), 200); // Fits the production 256-byte result buffer.
-            const p = await kit.open(language, call => call.endpoint === 'automation/actions/execute'
-                ? {code: 0, data: {output}} : device.respond(call), {viewport});
+            assert.equal(Buffer.byteLength(output), 200);
+            const p = await kit.open(language, call => call.endpoint === 'automation/rules/trigger'
+                ? {code: 1, message: 'action_failed', data: {detail: output}} : device.respond(call), {viewport});
             try {
                 const {page} = p;
-                await page.evaluate(async () => { await loadAutomationPage(); await testAction('act'); });
+                await page.evaluate(async () => { await loadAutomationPage(); await triggerRule('r1'); });
                 const toast = page.locator('#toast'), detail = toast.locator('.toast-detail');
                 assert.equal(await detail.isHidden(), true);
                 await bounded(page, false);
                 await toast.locator('.toast-more').click();
                 await bounded(page);
-                assert((await detail.textContent()).endsWith(output), 'complete raw output is preserved');
+                assert((await detail.textContent()).includes(output), 'complete raw output is preserved');
                 assert.equal(await page.evaluate(() => toastDeadline === Infinity), true);
                 await readToEnd(page, '#toast .toast-detail');
                 await bounded(page);

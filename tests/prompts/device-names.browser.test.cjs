@@ -14,7 +14,7 @@ function device(){const d=fixture();return call=>{
  if(call.endpoint==='device/status')return {code:0,data:{state:'on'}};
  if(call.endpoint==='device/ping')return {code:0,data:{reachable:true}};
  if(call.endpoint==='network/lpmu_access/status')return {code:0,data:{stage:'idle',running:false,run_id:0}};
- if(call.endpoint==='automation/actions/execute')return {code:0,data:{output:'AGX reset complete\nuser LPMU <script>literal</script>'}};
+ if(call.endpoint==='automation/rules/trigger')return {code:1,message:'action_failed',data:{detail:'AGX reset complete\nuser LPMU <script>literal</script>'}};
  return d.respond(call);
 };}
 async function login(page){await page.evaluate(async()=>{api.token='fixture';api.username='root';api.level='root';updateAuthUI();router.appReady=true;await router.navigate();});}
@@ -103,17 +103,17 @@ test('language switch uses new names and does not submit an open password dialog
   assert.equal(d.calls.filter(c=>c.endpoint==='network/lpmu_access/start').length,0);assert.deepEqual(d.errors,[]);
  }finally{await d.close();}
 });
-for(const language of ['zh-CN','en-US'])test(`${language}: user names and command output remain intact behind details`,async()=>{
+for(const language of ['zh-CN','en-US'])test(`${language}: user rule names and device details remain literal`,async()=>{
  await kit.withPage(language,device(),async({page})=>{
-  await page.evaluate(async()=>{api.level='root';await loadAutomationPage();actionNames.set('a1','User AGX / LPMU');await testAction('a1');});
+  await page.evaluate(async()=>{api.level='root';await loadAutomationPage();ruleNames.set('r1','User AGX / LPMU');await triggerRule('r1');});
   assert.match(await kit.toastText(page),/User AGX \/ LPMU/);
   assert(!(await kit.toastText(page)).includes('AGX reset complete'));
-  assert.equal(await page.locator('#toast').getAttribute('role'),'status');
+  assert.equal(await page.locator('#toast').getAttribute('role'),'alert');
   assert.equal(await page.locator('.toast-detail').isVisible(),false);
   await page.locator('.toast-more').click();
   assert.match(await page.locator('.toast-detail').innerText(),/AGX reset complete\nuser LPMU <script>literal<\/script>/);
   assert.equal(await page.locator('#toast script').count(),0);
-  await page.evaluate(()=>{document.getElementById('toast').classList.remove('show');showAddRuleModal();addInlineStep("cli");});
+  await page.evaluate(()=>{showAddRuleModal();addInlineStep("cli");});
   const quick=page.locator('[data-preset]').filter({hasText:language==='zh-CN'?'推理计算机上电':'Turn on the Inference Computer'});
   await quick.click();assert.equal(await page.locator('[data-step=command]').inputValue(),'device --power on --target agx --agx');
  });

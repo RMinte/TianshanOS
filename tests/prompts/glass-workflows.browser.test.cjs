@@ -212,7 +212,7 @@ for(const [width,mode,lang]of [[320,'dark','en-US'],[390,'light','zh-CN'],[1440,
    await page.route('**/api/v1/**',async r=>{
     const url=new URL(r.request().url())
     const endpoint=url.pathname.slice('/api/v1/'.length)
-    if(!['automation/config/status','automation/actions/list','automation/sources/list'].includes(endpoint))return r.fallback()
+    if(!['automation/config/status','automation/sources/list'].includes(endpoint))return r.fallback()
     const json=cfg.respond({endpoint,params:Object.fromEntries(url.searchParams)})
     if(endpoint==='automation/sources/list')json.data.sources=[{id:'source-1',label:'Inlet temperature sensor',type:'rest',enabled:true,poll_interval_ms:10000}]
     await r.fulfill({json})
@@ -265,6 +265,14 @@ for(const [width,mode,lang]of [[320,'dark','en-US'],[390,'light','zh-CN'],[1440,
    await rule.waitFor()
    await p.waitForTimeout(500)
    await primary(p,rule.locator('.sf .primary'))
+   const steps=rule.locator('[data-add-step]')
+   const bounds=await steps.evaluateAll(list=>list.map(el=>{
+    const b=el.getBoundingClientRect()
+    return [b.height,b.left,b.right]
+   }))
+   assert(bounds.length===6&&bounds.every(([h,left,right])=>h>=32&&left>=0&&right<=width),JSON.stringify(bounds))
+   await press(rule.locator('[data-add-step=cli]'))
+   await rule.locator('[data-step=command]').waitFor()
    await close(rule)
    await press(p.locator('#auto-sources'))
    const table=p.locator('#sources-list .data-table')
@@ -291,18 +299,6 @@ for(const [width,mode,lang]of [[320,'dark','en-US'],[390,'light','zh-CN'],[1440,
    }))
    assert(switches.length>=3&&switches.every(([gap,end])=>gap>=-1&&gap<=20&&end<width),JSON.stringify(switches))
    await close(command)
-   await p.evaluate(()=>showAddActionModal())
-   const tiles=p.locator('#action-modal .action-type-grid .tile')
-   await tiles.first().waitFor()
-   await p.waitForTimeout(440)
-   const layout=await tiles.evaluateAll(list=>list.map(el=>{
-    const b=el.getBoundingClientRect()
-    return [b.height,parseFloat(getComputedStyle(el).paddingTop),b.left,b.right]
-   }))
-   assert(layout.length===6&&layout.every(([h,pad,left,right])=>h>=42&&pad>=10&&left>=0&&right<=width),JSON.stringify(layout))
-   await press(tiles.locator('[value=led]').locator('..'))
-   assert.equal(await tiles.locator('[value=led]').isChecked(),true)
-   await close(p.locator('#action-modal'))
   }finally{await p.close()}
  })
 }

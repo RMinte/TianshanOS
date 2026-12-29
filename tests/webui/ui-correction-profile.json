@@ -464,18 +464,6 @@
     "backup_matches": false,
     "internal_saved_at": 1700000000
   },
-  "automation/actions/get": {
-    "id": "fixture-action",
-    "name": "Fixture action",
-    "type": "log",
-    "async": true,
-    "description": "Synthetic UI data",
-    "log": {
-      "level": 3,
-      "message": "fixture-only"
-    },
-    "active_version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-  },
   "automation/rules/get": {
     "id": "fixture-rule",
     "name": "Fixture rule",
@@ -640,34 +628,6 @@
         "busy": false
       }
     ]
-  },
-  "automation/actions/delete": {
-    "loaded": true,
-    "configured": true,
-    "enabled": true,
-    "paused": false,
-    "uncertain": false,
-    "sd_available": true,
-    "source": "sd",
-    "active_version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "internal_exists": true,
-    "internal_valid": true,
-    "comparison_known": true,
-    "backup_matches": false,
-    "internal_saved_at": 1700000000,
-    "impact": {
-      "rules": [
-        {
-          "id": "fixture-rule",
-          "name": "Fixture rule with a longer name"
-        }
-      ],
-      "actions": [],
-      "commands": [],
-      "sources": [],
-      "references_confirmed": true,
-      "requires_pause": false
-    }
   },
   "led/font/list": {
     "fonts": [
