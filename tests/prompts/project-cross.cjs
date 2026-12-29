@@ -26,7 +26,7 @@ async function main(){
  try{
  await e.run(`window.sent=[];window.lines=[];window.input=null;
  window.WebSocket=class {static OPEN=1;static CONNECTING=0;constructor(){this.readyState=1;}send(s){sent.push(JSON.parse(s));}close(){this.readyState=3;}};
- window.term=new WebTerminal('fixture');term.terminal={write:s=>lines.push(s),writeln:s=>lines.push(s),onData:f=>input=f,dispose:()=>{}};
+ window.term=new WebTerminal('fixture',showToast);term.terminal={write:s=>lines.push(s),writeln:s=>lines.push(s),onData:f=>input=f,dispose:()=>{}};
  term.setupInputHandler();term.connect();term.ws.onopen();`);
  c=spawn('bash',['tests/ws_subscriptions/run_project_bridge.sh'],{cwd:path.resolve(__dirname,'../..'),env:process.env});
  c.stderr.on('data',b=>err+=b);

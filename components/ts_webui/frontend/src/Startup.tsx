@@ -1,13 +1,17 @@
 import {useSyncExternalStore} from 'react'
 import {GlassButton} from '@/components/liquid-glass'
+import {clientActions} from './actions'
 import {model} from './model'
 
 // The React root is available before the language scripts, API and router.
 // This notice has to work even when the first dictionary never arrived.
-type LanguageProblem={text:string,retryLabel:string,retry?:()=>void}
+export type LanguageProblem={failed:boolean,text:string,retryLabel:string,retry?:()=>void}
 const language=model<{notice:LanguageProblem|null,requested?:string}>({notice:null})
 export function languageStatus(notice:LanguageProblem|null,requested?:string){
- language.update({notice,requested})
+ if(clientActions&&i18n.isReady()&&document.documentElement.dataset.auth!=='locked'){
+  clientActions.languageToast(notice)
+  language.update({notice:null})
+ }else language.update({notice,requested})
 }
 export function LanguageStatus(){
  const {notice}=language.useValue()

@@ -148,7 +148,7 @@ const sdInitUI = (() => {
         const locked=maintenanceLocked||!!info?.maintenance_locked;
         const cap=info?.capacity_bytes?fmtCapacity(info.capacity_bytes):null;
         const meta=cap?(mounted?st('menuCardMeta',{fs:info.filesystem||'FAT32',cap}):st('menuCardUnmounted',{cap})):null;
-        Tianshan.fileTools({storage:{mounted,busy,locked,meta,legacy:false,
+        Tianshan.fileTools({storage:{mounted,busy,locked,meta,openCard,legacy:false,
             format:api.isRoot()&&(mounted||info?.media_state==='filesystem_unavailable'),
             canFormat:!locked&&(mounted||info?.actions?.format)}});
     }
@@ -157,7 +157,7 @@ const sdInitUI = (() => {
         if (!listContainer) return;
         const info = uiState.inspect;
 
-        const recheck={key:'triggerUnmountedInspect',label:st('recheckBtn'),icon:'ri-refresh-line',run:()=>sdInitUI.triggerUnmountedInspect()};
+        const recheck={key:'triggerUnmountedInspect',label:st('recheckBtn'),icon:'ri-refresh-line',run:()=>openCard('inspect')};
         if(uiState.inspecting)return Tianshan.setDirectory({card:true,title:st('checkingCard')});
         if(info?.media_state==='filesystem_unavailable'){
             const chips=[st('hwCapacity',{cap:fmtCapacity(info.capacity_bytes)}),st('hwFsUnknown')];
@@ -165,7 +165,7 @@ const sdInitUI = (() => {
             return Tianshan.setDirectory({card:true,title:st('blankTitle'),desc:st('blankDesc'),tone:'warn',icon:'ri-sd-card-line',chips,
                 permission:!api.isRoot()?st('reason_permission_denied'):undefined,
                 warning:api.isRoot()&&info.maintenance_locked?st('formatLockedBanner'):undefined,
-                actions:[{id:'sd-unmounted-format-btn',primary:true,icon:'ri-eraser-line',label:st('blankFormatBtn'),disabled:!info.actions?.format,run:()=>sdInitUI.openFormatDialog()},recheck]});
+                actions:[{id:'sd-unmounted-format-btn',primary:true,icon:'ri-eraser-line',label:st('blankFormatBtn'),disabled:!info.actions?.format,run:()=>openCard('format')},recheck]});
         }
         if(info?.media_state==='no_response')return Tianshan.setDirectory({card:true,tone:'bad',icon:'ri-error-warning-line',title:st('noCardTitle'),desc:st('noCardDesc'),actions:[recheck]});
         Tianshan.setDirectory({card:true,title:t('filePage.sdCardNotMounted'),desc:t('filePage.sdUnmountedDesc'),icon:'ri-hard-drive-line',
@@ -360,9 +360,7 @@ const sdInitUI = (() => {
         stopPolling();
         if (dlg.isConnected) uiState.pollTimer = setTimeout(() => checkFormat(dlg), 1000);
     }
-    return {enhanceStorageControls, renderEnhancedUnmounted, dispose, legacyMode: () => uiState.inspectUnsupported,
-        triggerUnmountedInspect: () => openCard('inspect'), openFillDialog: () => openCard('fill'),
-        openFormatDialog: () => openCard('format')};
+    return {enhanceStorageControls, renderEnhancedUnmounted, dispose, legacyMode: () => uiState.inspectUnsupported, openCard};
 })();
 
 const FILES_QUICK_DIRS = [

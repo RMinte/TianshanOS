@@ -21,7 +21,7 @@ async function loadTerminalPage() {
     router.navigation?.onDispose(closeTerminalLogsModal);
 
     // 初始化终端（标签页可见时才连接，避免后台标签抢占当前会话导致 session_closed）
-    webTerminal = new WebTerminal('terminal-container');
+    webTerminal = new WebTerminal('terminal-container', showToast);
     const terminal = webTerminal;
     const ok = await terminal.init();
     if (!pageCurrent() || webTerminal!==terminal || terminal.destroyed) return;

@@ -7,3 +7,5 @@ declare const api:{
   isLoggedIn():boolean
   isRoot():boolean
 }
+declare const router:{navigate:(route:string)=>Promise<boolean|undefined>}
+declare function describeFailure(spec:object):{message:string,details?:string}

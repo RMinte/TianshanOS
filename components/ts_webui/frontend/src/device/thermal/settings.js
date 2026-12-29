@@ -665,6 +665,10 @@ function refreshCurveEditor() {
 /**
  * 绘制曲线预览
  */
+window.addEventListener('themeChanged', () => {
+    if (fanCurveModalOwner?.kind === 'curve' && fanCurveModalCurrent(fanCurveModalOwner)) drawCurvePreview();
+});
+
 function drawCurvePreview() {
     const canvas = document.getElementById('fan-curve-canvas');
     if (!canvas) return;

@@ -109,18 +109,10 @@ class Router {
         // 检查访问权限
         const access = this.checkAccess(routePath);
         if (!access.allowed) {
-            if (access.reason === 'not_logged_in') {
-                showLoginModal({expired: true});
-                return;
-            }
-            if (access.reason === 'root_required') {
-                // 需要 root 权限
-                showToast(t('toast.rootRequired'), 'error');
-                window.location.hash = '/';  // 重定向到首页
-                return;
-            }
+            this.onAccessDenied(access.reason);
+            return;
         }
-        
+
         // 更新导航项的可见性（根据权限）
         this.updateNavVisibility();
         

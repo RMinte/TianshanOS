@@ -167,6 +167,7 @@ import {
   copyTextToClipboard,
   failureText,
   reportCopyFailure,
+  languageToast,
   setToastHovered,
   showToast,
   syncToastTimers
@@ -196,6 +197,7 @@ import {
 import {
   clearTestTemp,
   commitFanNumber,
+  editFanNumber,
   setFanManualSub,
   setFanSpeed,
   setFanUiMode,
@@ -376,6 +378,7 @@ const actions:ClientActions={
   get copyTextToClipboard(){return copyTextToClipboard},
   get failureText(){return failureText},
   get reportCopyFailure(){return reportCopyFailure},
+  get languageToast(){return languageToast},
   get setToastHovered(){return setToastHovered},
   get showToast(){return showToast},
   get syncToastTimers(){return syncToastTimers},
@@ -398,6 +401,7 @@ const actions:ClientActions={
   get showFanCurveModal(){return showFanCurveModal},
   // thermal/telemetry
   get clearTestTemp(){return clearTestTemp},
+  get editFanNumber(){return editFanNumber},
   get commitFanNumber(){return commitFanNumber},
   get setFanManualSub(){return setFanManualSub},
   get setFanSpeed(){return setFanSpeed},

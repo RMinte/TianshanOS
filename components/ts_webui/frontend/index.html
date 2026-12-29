@@ -120,7 +120,6 @@
         function notifyChanged() {
             var theme = document.documentElement.dataset.theme || 'light';
             syncThemeColorMeta();
-            if (typeof window.drawCurvePreview === 'function') window.drawCurvePreview();
             window.dispatchEvent(new CustomEvent('themeChanged', { detail: { theme: theme, pack: activePackId } }));
         }
         // A resize can replace the frame being used for a transition snapshot.
@@ -268,7 +267,6 @@
                     if (seq !== loadSeq) return;
                     applyPackCss('timberline', '', true);
                     notifyChanged();
-                    if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
                 };
                 return startPack('timberline', done, opts.animate);
             }
@@ -284,7 +282,6 @@
                     if (seq !== loadSeq) return;
                     applyPackCss(entry.id, css, true);
                     notifyChanged();
-                    if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
                 };
                 return startPack(entry.id, done, opts.animate);
             }).catch(function () {
@@ -292,7 +289,6 @@
                 if (opts.silentIfSame) return activePackId;
                 applyPackCss('timberline', '', true);
                 notifyChanged();
-                if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
                 return 'timberline';
             });
         }
@@ -305,7 +301,6 @@
             var target = mode === 'auto' ? null : mode;
             withTransition(function () {
                 applyMode(target);
-                if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
             });
         }
         function getMode() {
@@ -320,7 +315,6 @@
             } catch (e) {}
             withTransition(function () {
                 applyMode(next);
-                if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
             });
         };
         window.tsTheme = {
@@ -347,18 +341,15 @@
         if (system && system.addEventListener) system.addEventListener('change', function () {
             if (!preference()) {
                 applyMode(null);
-                if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
             }
         });
         window.addEventListener('storage', function (e) {
             if (e.key === 'ts_theme') {
                 applyMode(e.newValue === 'light' || e.newValue === 'dark' ? e.newValue : null);
-                if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
             } else if (e.key === PACK_KEY || e.key === CSS_KEY) {
                 loadSeq++;
                 restoreSync();
                 notifyChanged();
-                if (typeof window.syncThemeMenuUI === 'function') window.syncThemeMenuUI();
             }
         });
     })();
@@ -460,12 +451,7 @@
                 ? (failed ? '界面语言加载失败。请检查网络后重试。' : '正在加载界面语言…')
                 : (failed ? 'The interface language could not be loaded. Check your connection and retry.' : 'Loading the interface language…')
         };
-        if (initialReady && document.documentElement.dataset.auth !== 'locked' && typeof languageToast === 'function') {
-            Tianshan.languageStatus(null);
-            languageToast(notice);
-        } else {
-            Tianshan.languageStatus(failed || initialReady ? notice : null, lang);
-        }
+        Tianshan.languageStatus(failed || initialReady ? notice : null, lang);
     }
     function loadLanguage(lang) {
         if (i18n.hasLanguage(lang)) return Promise.resolve();
@@ -498,10 +484,6 @@
             document.getElementById('app').inert = false;
             i18n.setLanguage(lang, first);
             Tianshan.languageStatus(null);
-            if (typeof languageToast === 'function') languageToast(null);
-            window.closeLanguageMenu?.();
-            window.syncThemeMenuUI?.(true);
-            if (typeof updateAuthUI === 'function') updateAuthUI();
             if (first) window.dispatchEvent(new CustomEvent('languageReady'));
             return true;
         } catch (error) {

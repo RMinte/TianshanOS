@@ -586,8 +586,7 @@ function showFanAutoHelpModal(){showFanModeHelpModal('smart');}
 function closeFanAutoHelpModal(){Tianshan.fanHelp(null);}
 
 // Show the requested duty only in the editor. The large readout belongs to telemetry.
-function syncFanDutyControls(slider, value, disabled = false, note = '') {
-    const id=Number(slider.closest('.fan-card').dataset.fanId);
+function syncFanDutyControls(id, value, disabled = false, note = '') {
     Tianshan.patchFan(id,{sliderDuty:value,disabled,editing:false,note});
 }
 
@@ -596,13 +595,13 @@ function updateFanSliderUI(fanId, value) {
     if (!slider || slider.inert || fanModeChanges.has(fanId)) return;
     const speed = Number(value);
     fanSpeedDrafts.set(fanId, { value: speed });
-    syncFanDutyControls(slider, speed, false, t('fan.draftSetting', { speed }));
+    syncFanDutyControls(fanId, speed, false, t('fan.draftSetting', { speed }));
 }
 
 function restoreFanDuty(id, value) {
     fanSpeedDrafts.delete(id);
     const slider = document.getElementById(`fan-slider-${id}`);
-    if (slider && !slider.inert) syncFanDutyControls(slider, value);
+    if (slider && !slider.inert) syncFanDutyControls(id, value);
 }
 
 // A button or slider takes precedence over the change/blur caused by that pointer.
@@ -612,6 +611,10 @@ document.addEventListener('pointerdown', event => {
     const id = Number(number.closest('.fan-card').dataset.fanId);
     if (fanSpeedDrafts.get(id)?.text != null) restoreFanDuty(id, getCurrentFanRequestedDuty(id));
 }, true);
+
+function editFanNumber(id, text) {
+    fanSpeedDrafts.set(id, {text});
+}
 
 function commitFanNumber(id, input) {
     const draft = fanSpeedDrafts.get(id);
@@ -627,10 +630,10 @@ function commitFanNumber(id, input) {
     const prior=getCurrentFanRequestedDuty(id);
     if(speed===0&&prior>0){
         fanSpeedDrafts.set(id,{value:prior,pendingStop:true});
-        syncFanDutyControls(document.getElementById(`fan-slider-${id}`),prior);
+        syncFanDutyControls(id,prior);
     }else{
         fanSpeedDrafts.set(id,{value:speed});
-        syncFanDutyControls(document.getElementById(`fan-slider-${id}`),speed);
+        syncFanDutyControls(id,speed);
     }
     void setFanSpeed(id,speed);
 }
@@ -733,7 +736,7 @@ async function setFanSpeed(id, speed) {
             },()=>{
                 if(fanSpeedDrafts.get(id)?.pendingStop){
                     fanSpeedDrafts.set(id,{value:requested});
-                    syncFanDutyControls(slider,requested);
+                    syncFanDutyControls(id,requested);
                 }
                 return writeFanDuty(id,requested);
             });
@@ -1146,7 +1149,7 @@ export {
     fanCardTemperature, fanChart, fanConfirmedBindings, fanHorizonClock, fanHorizonTimer,
     fanLastChartArgs, fanLatestTempData, fanLoadedCurves, fanManualSubModes, fanModeBusy,
     fanModeChanges, fanOutputKnown, fanPlotResizeObserver, fanPlotResizeRaf,
-    fanPresentation, fanSpeedDrafts, fanSpeedWrites, fanStatusRead, fanStopConfirmations,
+    editFanNumber, fanPresentation, fanSpeedWrites, fanStatusRead, fanStopConfirmations,
     fanTempSourceState, fanThermalHistory, formatTempSourceDisplay, getCurrentFanRequestedDuty,
     getKnownFanSnapshot, getTtiCardView, isPrimaryFanId,
     makeUnknownFanState, markFanOutputsUnknown, measureFanPlotBox, normalizeTempBindings,

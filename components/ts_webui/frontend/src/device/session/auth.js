@@ -142,6 +142,10 @@ function validateStoredSession() {
     return check;
 }
 
+window.addEventListener('languageChanged', event => {
+    if (!event.detail?.initial) updateAuthUI();
+});
+
 function updateAuthUI() {
     const logged=api.isLoggedIn();
     Tianshan.resources.account({logged,language:i18n.getLanguage(),
@@ -178,8 +182,7 @@ function showLoginModal(options = {}) {
         for (const overlay of document.querySelectorAll('body > .modal:not(#login-modal):not(.hidden)')) {
             overlay.classList.add('hidden');
         }
-        window.closeLanguageMenu();
-        window.closeThemeMenu?.();
+        Tianshan.closePreferences();
         clearAllToasts();
         updateAuthUI();
     }
@@ -195,8 +198,7 @@ function showLoginModal(options = {}) {
 function closeLoginModal(success = false) {
     const modal = document.getElementById('login-modal');
     loginScreen.close(success);
-    window.closeLanguageMenu();
-    window.closeThemeMenu?.();
+    Tianshan.closePreferences();
     modal.classList.add('hidden');
     document.body.classList.remove('is-auth-gate');
     document.documentElement.dataset.auth = 'authenticated';

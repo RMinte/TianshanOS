@@ -42,7 +42,7 @@ export default defineConfig({
         const shadow = "write(cardShadow, 'opacity', s.out.toFixed(3))"
         if (code.split(shadow).length !== 2) this.error('Recheck the popup opacity hook in ' + id)
         code = code.replace(shadow, `${shadow}
-          if (el.id === 'theme-menu' || el.id === 'lang-menu') {
+          if (el.hasAttribute('data-panel-opacity')) {
             const list = listOf()
             if (list) write(list, '--panel-opacity', s.out.toFixed(3))
           }`)

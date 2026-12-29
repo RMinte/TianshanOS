@@ -24,7 +24,7 @@ async (page) => {
    results.push({source,language,case:r.case,big});
   }
   const fresh={id:0,mode:'manual',duty:37,duty_valid:true,target_duty:37,enabled:true};
-  await page.evaluate(f=>{window.fixtureFan=f;fanSpeedDrafts.clear();window.fanCalls=0;window.fanOutcome='success';api.fanSet=async(id,speed)=>{window.fanCalls++;if(window.fanOutcome==='unknown')throw new Error('fixture timeout');if(window.fanOutcome==='httpfail')throw new ApiOperationError({code:9},{},{httpStatus:500});if(window.fanOutcome==='fail')return{code:9};return{code:0,data:{enabled:true}};};api.call=async()=>({code:0,data:{fans:[window.fixtureFan]}});updateFanInfo({fans:[f]});},fresh);
+  await page.evaluate(f=>{window.fixtureFan=f;endFanEdit(0);window.fanCalls=0;window.fanOutcome='success';api.fanSet=async(id,speed)=>{window.fanCalls++;if(window.fanOutcome==='unknown')throw new Error('fixture timeout');if(window.fanOutcome==='httpfail')throw new ApiOperationError({code:9},{},{httpStatus:500});if(window.fanOutcome==='fail')return{code:9};return{code:0,data:{enabled:true}};};api.call=async()=>({code:0,data:{fans:[window.fixtureFan]}});updateFanInfo({fans:[f]});},fresh);
   const slider=page.locator('.fan-slider');await slider.focus();await slider.evaluate(el=>{el.value='70';el.dispatchEvent(new Event('input',{bubbles:true}));});
   if(await page.locator('.fan-speed-num').textContent()!=='37')throw Error('draft replaced successful output');
   await page.evaluate(()=>{window.originalSlider=document.querySelector('.fan-slider');updateFanInfo({fans:[fixtureFan]});});

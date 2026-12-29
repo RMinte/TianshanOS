@@ -1,4 +1,5 @@
-import { initializeAuth, updateActivationLink, updateAuthUI } from "./auth.js"
+import { initializeAuth, updateActivationLink, showLoginModal } from "./auth.js"
+import { showToast } from "../shared/feedback.js"
 import { setupWebSocket } from "./events.js"
 import { loadSystemPage } from "../system/dashboard.js"
 import { loadNetworkPage } from "../network/settings.js"
@@ -26,6 +27,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
     window.addEventListener('hashchange', updateActivationLink);
 
+    router.onAccessDenied = reason => {
+        if (reason === 'not_logged_in') return showLoginModal({expired:true});
+        showToast(t('toast.rootRequired'), 'error');
+        window.location.hash = '/';
+    };
+
     // 注册路由（系统页面作为首页）
     router.register('/', loadSystemPage);
     router.register('/system', loadSystemPage);
@@ -45,7 +52,7 @@ document.addEventListener('DOMContentLoaded', () => {
     router.register('/security', loadSecurityPage);
     router.register('/automation', () => new URLSearchParams(location.hash.split('?')[1]).get('view') === 'commands' ? loadCommandsPage() : loadAutomationPage());
 
-    // 语言切换时重新渲染当前页，使主内容使用新语言；下一帧恢复右上角登录态
+    // 语言切换时重新渲染当前页，使主内容使用新语言
     window.addEventListener('languageChanged', (event) => {
         if (event.detail?.initial || !router.canNavigate()) return;
         // A language change must not dispose the live terminal or its SSH session.
@@ -56,7 +63,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (typeof captureFilesLanguageReloadState === 'function') captureFilesLanguageReloadState();
         router.navigate();
-        setTimeout(() => updateAuthUI(), 0);
     });
 
     // Prepare subscriptions before the first loader, but keep the transport offline.

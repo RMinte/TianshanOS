@@ -1,4 +1,5 @@
 import type {ChangeEvent} from 'react'
+import type {LanguageProblem} from './Startup'
 import type {FileEntry} from './FilePicker'
 import type {Info,LogPage} from './pages/Access'
 
@@ -45,7 +46,6 @@ export interface ClientActions {
   toggleJsonPreview():void
   toggleSioJsonPreview():void
   toggleWsJsonPreview():void
-  // automation/templates
   deleteSource(id:string):Promise<void>
   toggleSource(id:string,value:boolean):Promise<void>
   // commands/catalog
@@ -150,7 +150,7 @@ export interface ClientActions {
   enterWorkbench(fresh:boolean,reminder:boolean):void
   loginEffects(shell:HTMLElement):{start():void,stop(success:boolean):void,wave(name:string):void}
   logout():Promise<void>
-  showLoginModal():void
+  showLoginModal(options?:{expired?:boolean}):void
   // session/automation
   closeModal(id:string):void
   // shared/feedback
@@ -158,7 +158,8 @@ export interface ClientActions {
   failureText(context:Record<string,unknown>):string
   reportCopyFailure(e:unknown):void
   setToastHovered(inside:boolean):void
-  showToast(text:string,type:string):void
+  languageToast(notice:LanguageProblem|null):void
+  showToast(text:string,type?:string,duration?:number):void
   syncToastTimers(nextFocus?:EventTarget|null):void
   // system/dashboard
   syncMarquee(node:HTMLElement|null):void
@@ -179,6 +180,7 @@ export interface ClientActions {
   showFanCurveModal(id:number):void
   // thermal/telemetry
   clearTestTemp():void
+  editFanNumber(id:number,text:string):void
   commitFanNumber(id:number,input:HTMLInputElement):void
   setFanManualSub(id:number,mode:string):void
   setFanSpeed(id:number,value:number):Promise<boolean|undefined>

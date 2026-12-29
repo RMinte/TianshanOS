@@ -13,8 +13,6 @@ type Model={
  test:string,alertStateText:string,alertStateCls:string,plot:React.ReactNode,forecast:boolean,showSmartPred:boolean,
  mappedDuty:number|null,nodesText:string,ttiView:{bar:string,live:boolean,dotCls:string,state:string,showLicenseCta:boolean}
 }
-declare const fanSpeedDrafts:Map<number,{text?:string,value?:number}>
-declare const router:{navigate:(route:string)=>void}
 type Snapshot=Model[]|'loading'|'unavailable'
 let fans:Snapshot='loading'
 const listeners=new Set<()=>void>()
@@ -69,7 +67,7 @@ function Manual({model:m}:{model:Model}){
       </div>
       <GlassInput ref={field} type="number" size="sm" clearable={false} end="%" className="fan-duty-field w-20"
           inputClassName="fan-duty-num text-right tabular-nums" defaultValue={m.disabled?'':String(m.sliderDuty)} min={0} max={100} step={1}
-          onInput={e=>fanSpeedDrafts.set(m.id,{text:e.currentTarget.value})}
+          onInput={e=>clientActions.editFanNumber(m.id,e.currentTarget.value)}
           onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();clientActions.commitFanNumber(m.id,e.currentTarget)}}}
           onBlur={e=>clientActions.commitFanNumber(m.id,e.currentTarget)}
           aria-label={t('fanPage.speedAdjust')} disabled={m.disabled}/>

@@ -626,7 +626,7 @@ for(const language of ['zh-CN','en-US']) {
     staleReconnect();window.setTimeout=set;window.clearTimeout=clear;
     old.onmessage({data:JSON.stringify({type:'auth_error',reason:'session_expired'})});old.onclose({code:1006});
     const oldIgnored=api.token==='admin-token'&&ws.ws===admin&&clearedReconnect;
-    const term=new WebTerminal('unused');term.connect();term.ws.open();const firstTerminal=term.ws.sent[0];
+    const term=new WebTerminal('unused',showToast);term.connect();term.ws.open();const firstTerminal=term.ws.sent[0];
     const oldTerminal=term.ws;
     await api.login('root','fixture');const root=ws.ws;root.open();const rootTerminal=term.ws;rootTerminal.open();rootTerminal.message({type:'connected'});
     term.startSshShell({host:'fixture.invalid',port:22,user:'u',password:'p'});

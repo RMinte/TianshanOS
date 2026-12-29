@@ -590,7 +590,7 @@ function renderSdEmptyOrMissing(listContainer,path,isMissing){
     const quick=findQuickDir(path),writable=canRenderSdWriteControls(path),disabled=sdMountState.busy;
     const actions=[];
     if(isMissing&&writable&&quick&&!sdInitUI.legacyMode())
-        actions.push({className:'btn-fill-shortcut',disabled,label:t('sdCard.missingFillShortcut'),run:()=>sdInitUI.openFillDialog()});
+        actions.push({className:'btn-fill-shortcut',disabled,label:t('sdCard.missingFillShortcut'),run:()=>sdInitUI.openCard('fill')});
     if(isMissing&&writable)
         actions.push({className:'btn-create-missing',disabled,path,icon:'ri-folder-add-line',label:t('filePage.createDir'),run:()=>createMissingDirectory(path)});
     if(writable)actions.push({className:'btn-empty-upload',disabled,icon:'ri-upload-line',label:t('files.uploadFiles'),run:showUploadDialog});
