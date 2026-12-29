@@ -281,15 +281,15 @@ function startDataWidgetsAutoRefresh() {
     stopWidgetRefresh?.();
     stopWidgetRefresh = dataWidgetsRefreshInterval > 0
         ? visibleInterval(refreshDataWidgets, dataWidgetsRefreshInterval) : null;
+    if (stopWidgetRefresh) router.navigation?.onDispose(stopDataWidgetsAutoRefresh);
 }
 
-/**
- * 停止自动刷新
- */
+// 编辑器也能先于面板初始化发起读取。每个入口登记同一个清理函数，路由按页去重。
 function stopDataWidgetsAutoRefresh() {
     stopWidgetRefresh?.();
     stopWidgetRefresh = null;
     dataWidgetsRefreshing = false;
+    for (const id of Object.keys(logWidgetTimers)) stopLogReading(id);
 }
 
 /**
@@ -587,6 +587,7 @@ async function refreshDataWidgets() {
     const pageCurrent = capturePageValidity();
     if (dataWidgetsRefreshing) return;
     dataWidgetsRefreshing = true;
+    router.navigation?.onDispose(stopDataWidgetsAutoRefresh);
 
     try {
         // 先收集所有需要的变量名
@@ -697,6 +698,7 @@ function startLogReading(widgetId) {
     // 设置定时器
     const interval = widget.refreshInterval || 2000;
     logWidgetTimers[widgetId] = visibleInterval(() => refreshLogOnce(widgetId), interval);
+    router.navigation?.onDispose(stopDataWidgetsAutoRefresh);
 }
 
 /**

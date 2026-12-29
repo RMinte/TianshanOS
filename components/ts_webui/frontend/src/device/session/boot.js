@@ -8,7 +8,7 @@ import { loadFilesPage } from "../files/directory.js"
 import { loadCommandsPage } from "../commands/catalog.js"
 import { cancelExecution, currentExecSessionId } from "../commands/execution.js"
 import { loadSecurityPage } from "../security/account.js"
-import { loadTerminalPage, renderModalLogs, showTerminalLogsModal } from "../terminal/logs.js"
+import { loadTerminalPage, renderModalLogs } from "../terminal/logs.js"
 import { loadOtaPage } from "../ota/upgrade.js"
 import { loadAutomationPage } from "../automation/rules.js"
 
@@ -39,15 +39,6 @@ document.addEventListener('DOMContentLoaded', () => {
     router.register('/network', loadNetworkPage);
     router.register('/ota', loadOtaPage);
     router.register('/files', loadFilesPage);
-    // 日志页面已整合到终端页面模态框（重定向到终端并打开模态框）
-    router.register('/logs', () => {
-        window.location.hash = '#/terminal';
-        setTimeout(() => {
-            if (typeof showTerminalLogsModal === 'function') {
-                showTerminalLogsModal();
-            }
-        }, 100);
-    });
     router.register('/terminal', loadTerminalPage);
     router.register('/security', loadSecurityPage);
     router.register('/automation', () => new URLSearchParams(location.hash.split('?')[1]).get('view') === 'commands' ? loadCommandsPage() : loadAutomationPage());

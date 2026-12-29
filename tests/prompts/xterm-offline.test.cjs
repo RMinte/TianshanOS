@@ -46,7 +46,7 @@ for(const language of ['en-US','zh-CN'])test(`${language}: cold offline real xte
   await page.keyboard.press('Control+c');assert(await page.evaluate(()=>sent.at(-1).type==='ssh_input'&&sent.at(-1).data==='\x03'));
   await page.keyboard.press('Control+Backslash');assert(await page.evaluate(()=>sent.at(-1).type==='ssh_disconnect'&&webTerminal.sshMode));
   await frame({type:'ssh_status',status:'closed'});assert(await page.evaluate(()=>!webTerminal.sshMode&&writes.join('').includes('tianshan>')));
-  await page.evaluate(()=>{window.oldTerminal=webTerminal;destroyWebTerminal();});
+  await page.evaluate(()=>{window.oldTerminal=webTerminal;router.beginNavigation();});
   assert(await page.evaluate(()=>oldTerminal.destroyed&&oldTerminal.terminal===null));
   await page.evaluate(()=>loadTerminalPage());await page.waitForFunction(()=>webTerminal?.terminal&&webTerminal.ws?.readyState===1);
   assert.equal(requests.filter(r=>r.url.includes('/vendor/xterm/')).length,3);

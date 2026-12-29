@@ -28,7 +28,7 @@ async function open(t, width=1280, locale='en-US') {
 }
 
 async function expectLock(page, expired) {
-    await page.waitForFunction(() => window.ws && router.appReady && document.documentElement.dataset.auth === 'locked');
+    await page.waitForFunction(() => ws && router.appReady && document.documentElement.dataset.auth === 'locked');
     assert(await page.locator('#login-modal:not(.hidden)').isVisible());
     assert(await page.locator('#app').isHidden());
     assert.equal(await page.locator('#app').evaluate(el => el.inert), false);
@@ -66,7 +66,7 @@ for (const reason of ['guest','local expiry','invalid','401','AUTH','reauth']) {
         try {
             await Promise.all([remote && page.waitForRequest('**/api/v1/auth/status'), page.goto(url)]);
             if (remote) {
-                await page.waitForFunction(() => !!window.ws);
+                await page.waitForFunction(() => !!ws);
                 assert.equal(await page.evaluate(() => document.documentElement.dataset.auth),'checking');
                 assert(await page.locator('#app').isHidden());
                 assert(await page.locator('#login-modal').isHidden());
@@ -229,7 +229,7 @@ test('checking shows the brand at 300ms and the connection message at 3s without
     });
     try {
         await page.goto(fixture.origin+'/?state=populated&role=root&lang=en-US#/');
-        await page.waitForFunction(() => window.ws && i18n.isReady());
+        await page.waitForFunction(() => ws && i18n.isReady());
         // Seek the actual CSS animations so slow test machines see the same phases.
         const phases = await page.locator('#auth-check').evaluate(check => {
             const animations = check.getAnimations({subtree:true});

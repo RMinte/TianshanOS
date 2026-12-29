@@ -20,7 +20,7 @@ async function signInAfterSwitch(page, enabled) {
     assert(response.ok());
     await response.finished();
     await page.locator(`#sw-https [role=switch][aria-checked=${enabled}]`).waitFor({state:'attached'});
-    assert(await page.evaluate(()=>window._sshHostsData!=null));
+    assert(await page.evaluate(()=>Array.isArray(sshHosts)));
 }
 
 async function closeInterceptedPage(page) {
@@ -60,7 +60,7 @@ for(const [scenario,start,role,lang] of [
             await Promise.all([page.goto(pageUrl(fx.origin,start,{role,lang})),started]);
             assert.equal(await page.evaluate(()=>document.documentElement.dataset.auth),'checking');
             assert.equal(await page.locator('#usb-mux-btn,#sec-device-license').count(),0);
-            assert.equal(await page.evaluate(()=>!!window.ws?.ws),false);
+            assert.equal(await page.evaluate(()=>!!ws?.ws),false);
         } finally { first.resolve(); }
         await page.waitForFunction(()=>router.appReady);
         assert.equal(checks,1);
@@ -559,6 +559,10 @@ test('Remote access handles empty lists, long labels and keyboard navigation in 
                 assert(await buttons.nth(i-1).evaluate(b=>b===document.activeElement));
             }
         }
+        const counts=await page.evaluate(()=>[sshHosts.length,knownHosts.length]);
+        assert.deepEqual(counts,empty?[0,0]:[rows['ssh/hosts/list'].hosts.length,rows['hosts/list'].hosts.length]);
+        await page.evaluate(()=>api.clearAuth());
+        assert(await page.evaluate(()=>sshHosts===null && knownHosts.length===0 && !configurationList('hosts')));
         await page.close();
     }
 });

@@ -153,15 +153,31 @@ test('delayed language package and rapid switches keep the latest requested lang
   assert.equal(await page.locator('#ws-status').getAttribute('aria-label'),await page.evaluate(()=>t('network.disconnected')));
  }finally{release();await context.close();}
 });
-test('terminal resource failure presents retry; a rejected cached promise is not reused',async()=>{
- const {page,context,errors}=await pageFor('en-US',async(route,u)=>{if(u.pathname.startsWith('/vendor/')){await route.abort();return true;}return false;});let attempts=0;
- try{await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
+test('the logs link opens before xterm loads and retry only reloads the terminal',async()=>{
+ let release;
+ const gate=new Promise(resolve=>release=resolve);
+ const {page,context,errors}=await pageFor('en-US',async(route,u)=>{
+  if(!u.pathname.startsWith('/vendor/'))return false;
+  await gate;await route.abort();return true;
+ });
+ let attempts=0;
+ try{
+  await page.goto(base);await page.waitForFunction(()=>router.appReady);
   page.on('request',r=>{if(r.url().includes('xterm.css'))attempts++;});
-  await page.evaluate(()=>{closeLoginModal();return loadTerminalPage();});
+  await page.evaluate(()=>{api.token='fixture';api.level='root';closeLoginModal();router.navigate('/logs');});
+  const logs=page.locator('#terminal-logs-modal');
+  await logs.waitFor({state:'visible'});
+  assert.equal(new URL(page.url()).hash,'#/terminal');
+  release();
+  const retry=page.locator('#terminal-container button');
+  await retry.waitFor({state:'attached'});
   assert((await page.locator('#terminal-container').textContent()).includes('could not be loaded'));
-  await page.locator('#terminal-container button').click();await page.waitForFunction(()=>document.querySelector('#terminal-container button'));
-  assert.equal(attempts,2);assert.deepEqual(errors,[]);
- }finally{await context.close();}
+  await page.keyboard.press('Escape');
+  await logs.waitFor({state:'hidden'});
+  await retry.click();
+  await retry.waitFor({state:'visible'});
+  assert.equal(attempts,2);assert(await logs.isHidden());assert.deepEqual(errors,[]);
+ }finally{release();await context.close();}
 });
 test('initial delayed language keeps controls inert until the real package arrives',async()=>{
  let release;const gate=new Promise(r=>release=r);

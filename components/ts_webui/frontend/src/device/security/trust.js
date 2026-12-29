@@ -1,16 +1,16 @@
 import { setFieldText } from "../../fieldText"
 import {
-    automationLists, automationUiGeneration, bindConfigurationEditor, capturePageValidity, configText,
+    bindConfigurationEditor, capturePageValidity, configurationRead, configText,
     configurationEditorParams, configurationEditorSave, configurationList, deleteConfiguration,
-    runtimeText, setAutomationUiGenerationState
+    invalidateConfigurationLists, runtimeText
 } from "../config/store.js"
 import { utf8ByteLength } from "../thermal/telemetry.js"
 import { serviceRunText } from "../services/dashboard.js"
 import { fieldError } from "../network/settings.js"
 import { automationHostName } from "../commands/catalog.js"
 import {
-    clearPassword, loadSshHostsData, maintenanceLocked, refreshSecurityPage, refreshSshHostsList,
-    sshHostsLoadError, syncHostSummary
+    clearPassword, maintenanceLocked, refreshSecurityPage, refreshSshHostsList,
+    sshHosts, syncHostSummary
 } from "./account.js"
 import {
     confirmAction, confirmSheet, copyTextToClipboard, failureText, reportCopyFailure, reportFailure,
@@ -20,11 +20,14 @@ import { validBytes } from "../automation/rules.js"
 import { readSourceMappings } from "../automation/sources.js"
 import { closeModal } from "../session/automation.js"
 
+let knownHosts = [];
+function clearKnownHosts() { knownHosts = []; }
+
 /**
  * 刷新已知主机指纹列表
  */
 async function refreshKnownHostsList() {
-    const pageCurrent = capturePageValidity();
+    const pageCurrent = configurationRead('known-hosts');
     const tbody = document.getElementById('known-hosts-table-body');
     if (!tbody) return;
 
@@ -36,7 +39,7 @@ async function refreshKnownHostsList() {
             return;
         }
         const known=result.data?.hosts||[];
-        window._knownHostsList=known;
+        knownHosts=known;
         syncHostSummary();
         Tianshan.trust({known,knownError:undefined});
     } catch (e) {
@@ -57,7 +60,7 @@ function openHostPanel(view){
     return modal;
 }
 function showFullFingerprint(index) {
-    const host = window._knownHostsList?.[index];
+    const host = knownHosts[index];
     if (!host) return;
 
     openHostPanel({kind:'fingerprint-info',target:host.host+':'+host.port,type:host.type,
@@ -78,7 +81,7 @@ async function copyFingerprintInfo() {
  * 删除已知主机指纹
  */
 async function removeKnownHost(index) {
-    const host = window._knownHostsList?.[index];
+    const host = knownHosts[index];
     if (!host) return;
 
     if (!await confirmAction(t('ui.confirmDeleteFingerprint', { host: host.host, port: host.port }), { primary: t('common.delete'), tone: 'danger' })) return;
@@ -101,7 +104,7 @@ async function removeKnownHost(index) {
  * 通过索引测试 SSH 连接（避免 ID 中的特殊字符问题）
  */
 async function testSshHostByIndex(index) {
-    const host = window._sshHostsList?.[index];
+    const host = sshHosts?.[index];
     if (!host) {
         reportFailure({ op: 'host.lookup', phase: 'blocked', token: 'list_stale' });
         return;
@@ -168,7 +171,7 @@ async function testSshHostByIndex(index) {
  * 通过索引移除主机记录
  */
 async function removeHostByIndex(index) {
-    const host = window._sshHostsList?.[index];
+    const host = sshHosts?.[index];
     if (host) return deleteConfiguration('hosts', host.id, host.id);
 }
 
@@ -176,7 +179,7 @@ async function removeHostByIndex(index) {
  * 从已部署主机撤销公钥（弹出密码输入框）
  */
 function revokeKeyFromHost(index) {
-    const host = window._sshHostsList?.[index];
+    const host = sshHosts?.[index];
     if (!host) {
         reportFailure({ op: 'host.lookup', phase: 'blocked', token: 'list_stale' });
         return;
@@ -425,8 +428,7 @@ async function deployKey() {
         const data=result.data;
         // Registration changes the host list even if the original sheet was closed.
         if(data?.deployed===true && data.registered===true){
-            setAutomationUiGenerationState(automationUiGeneration+1);
-            automationLists.clear();
+            invalidateConfigurationLists();
             if(!context.current()){await refreshSshHostsList();return;}
         }
         if(!context.current())return;
@@ -691,6 +693,7 @@ function formatTimestamp(ts) {
 function setKeyGenerationUnconfirmedState(next){ keyGenerationUnconfirmed=next; return next; }
 
 export {
+    clearKnownHosts,
     REST_AUTH_BYTES, closePubkeyModal, copyFingerprintInfo, copyPubkey, currentRevokeKeyId, deleteKey,
     deployKey, doRevokeFromHost, downloadPubkey, editSource, editSshHost, exportKey, formatTimestamp,
     generateKey, hideDeployKeyModal, hideGenerateKeyModal, hideRevokeHostModal, hideRevokeKeyModal,

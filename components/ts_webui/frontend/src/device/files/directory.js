@@ -1,5 +1,4 @@
 import { capturePageValidity } from "../config/store.js"
-import { refreshInterval } from "../session/connection.js"
 import {
     FILES_THUMB_MAX_AUTO_BYTES, canIssueSdWrite, canRenderSdWriteControls, canStartSdWriteUi,
     canWriteSdUi, currentFilePath, directoryGeneration, filesBatchDeleteToken, filesDropState,
@@ -201,13 +200,11 @@ async function loadFilesPage() {
     const initialViewMode = preserveFromLang
         ? (startPath === '/sdcard/images' && savedLangState.viewMode === 'list' ? 'list' : (startPath === '/sdcard/images' ? 'grid' : 'list'))
         : (startPath === '/sdcard/images' ? 'grid' : 'list');
-    clearInterval(refreshInterval);
     disposeFilesPageResources();
 
     setCurrentFilePathState(startPath);
     setFilesViewModeState(initialViewMode);
 
-    const content = document.getElementById('page-content');
     Tianshan.setDirectory();
     Tianshan.setCrumbs(null);
     Tianshan.setFlash(null);

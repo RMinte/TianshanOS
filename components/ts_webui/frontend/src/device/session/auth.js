@@ -1,6 +1,9 @@
+import { resetCommandHosts } from "../commands/catalog.js"
+import { invalidateConfigurationLists } from "../config/store.js"
+import { disposeTerminal } from "../terminal/logs.js"
 import { subscriptionManager, ws } from "./connection.js"
 import { renderWsStatus, setLastPowerEventState } from "./events.js"
-import { licenseRequest, setDeviceLicenseState } from "../security/account.js"
+import { licenseRequest, resetSecurityHosts, setDeviceLicenseState } from "../security/account.js"
 import { setKeyGenerationUnconfirmedState } from "../security/trust.js"
 import { clearAllToasts, failureText, showToast } from "../shared/feedback.js"
 import { setOtaUpdateHint } from "../ota/upgrade.js"
@@ -98,11 +101,14 @@ function readLicenseStatus() {
 }
 
 window.addEventListener('authChanged', () => {
+    invalidateConfigurationLists();
+    resetSecurityHosts();
+    resetCommandHosts();
     // Registered before TianshanWS. Remove its auto-reconnect listener before
     // a cleared identity can initiate an anonymous handshake.
     if (!api.token) {
         ws?.disconnect();
-        window.destroyWebTerminal?.();
+        disposeTerminal();
         setLastPowerEventState(null);
         clearAllToasts();
     } else if (ws && !ws.shouldReconnect && router.canNavigate()) {

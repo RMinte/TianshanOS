@@ -105,7 +105,7 @@ async function device(language = 'zh-CN', includeWww = true) {
         throw new Error(`Unexpected download/upload ${url}`);
     };
     h.ctx.fetch = fetch;
-    h.run('refreshInterval = setInterval(refreshOtaProgress, 1000)');
+    h.run('otaProgressInterval = setInterval(refreshOtaProgress, 1000)');
     return {h, state, calls, toasts, apiCall,
         count: endpoint => calls.filter(call => call.endpoint === endpoint).length,
         boot: () => { state.running = {...state.next}; }};
@@ -419,16 +419,16 @@ for (const includeWww of [true, false]) {
         d.h.ctx.abortRefresh = () => { reached.resolve(); return refresh.promise; };
         d.h.run('confirmAction = async () => true; refreshOtaInfo = abortRefresh');
         await d.h.run('otaFromUrl()');
-        const oldTimer = d.h.run('refreshInterval');
+        const oldTimer = d.h.run('otaProgressInterval');
         const abort = d.h.run('abortOta()');
         await reached.promise;
         assert.equal(d.h.timers.has(oldTimer), false);
         await d.h.run('otaFromFile()');
-        const nextTimer = d.h.run('refreshInterval');
+        const nextTimer = d.h.run('otaProgressInterval');
         assert(d.h.timers.has(nextTimer));
         refresh.resolve();
         await abort;
-        assert.equal(d.h.run('refreshInterval'), nextTimer);
+        assert.equal(d.h.run('otaProgressInterval'), nextTimer);
         assert(d.h.timers.has(nextTimer));
         d.state.app = 'pending_reboot';
         await d.h.advance(1000);
@@ -445,12 +445,12 @@ for (const includeWww of [true, false]) {
 
 test('abort without a local attempt still stops the existing page polling', async () => {
     const d = await device();
-    d.h.run('confirmAction = async () => true; refreshOtaInfo = async () => {}; refreshInterval = setInterval(refreshOtaProgress, 1000)');
-    const timer = d.h.run('refreshInterval');
+    d.h.run('confirmAction = async () => true; refreshOtaInfo = async () => {}; otaProgressInterval = setInterval(refreshOtaProgress, 1000)');
+    const timer = d.h.run('otaProgressInterval');
     await d.h.run('abortOta()');
     assert.equal(d.count('ota.abort'), 1);
     assert.equal(d.h.timers.has(timer), false);
-    assert.equal(d.h.run('refreshInterval'), null);
+    assert.equal(d.h.run('otaProgressInterval'), null);
 });
 
 test('WWW completion cannot reboot while the WWW writer is still running', async () => {

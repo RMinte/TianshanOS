@@ -1,5 +1,5 @@
 import { refreshQuickActions } from "../services/dashboard.js"
-import { automationHostName, loadHostSelector, loadSshCommands } from "../commands/catalog.js"
+import { automationHostName, commandHosts, loadHostSelector, loadSshCommands } from "../commands/catalog.js"
 import { maintenanceLocked, refreshSshHostsList, setMaintenanceLockedState } from "../security/account.js"
 import { confirmSheet, editorReadFailure, reportFailure, showToast } from "../shared/feedback.js"
 import {
@@ -66,7 +66,7 @@ async function configurationResult(result, {refreshViews=true} = {}) {
         ? previous.active_version !== data.active_version || (data.source && previous.source !== data.source)
         : [...automationLists.values()].some(view => view.current() && view.version !== data.active_version);
     const invalidate = data.saved || changed;
-    if (invalidate) { ++automationUiGeneration; automationLists.clear(); }
+    if (invalidate) invalidateConfigurationLists();
     if (typeof data.maintenance_locked==='boolean' && data.maintenance_locked !== maintenanceLocked) {
         setMaintenanceLockedState(data.maintenance_locked);
         updateAutomationLock();
@@ -473,7 +473,7 @@ function configurationDeleteSummary(name, impact) {
     return parts.join(' ');
 }
 function fillCommandHost(hostId,cmd={}) {
-    const hosts=(window._cmdHostsList||[]).map(item=>({value:item.id,label:automationHostName(item.id,item.host)+' · '+item.host}));
+    const hosts=commandHosts.map(item=>({value:item.id,label:automationHostName(item.id,item.host)+' · '+item.host}));
     Tianshan.configureCommand({
         hosts,host:hosts.some(item=>item.value===hostId)?hostId:'',
         enabled:cmd.enabled!==false,nohup:!!cmd.nohup,
@@ -503,7 +503,10 @@ function deleteUserVariable(name) {
     return deleteConfiguration('variables', name, name);
 }
 
-function setAutomationUiGenerationState(next){ automationUiGeneration=next; return next; }
+function invalidateConfigurationLists() {
+    ++automationUiGeneration;
+    automationLists.clear();
+}
 
 function setAutomationConfigStatusState(next){ automationConfigStatus=next; return next; }
 
@@ -516,6 +519,6 @@ export {
     commitAutomationToggle, configurationResult, configurationVersion, deleteConfiguration, deleteUserVariable, fillCommandHost,
     readOnlyConfigOperations, recordConfigurationList, refreshConfigurationStatus,
     refreshConfigurationViews, refreshUserVariables, renderAutomationConfig, renderConfigurationSummary,
-    ruleWriteWithRevision, runtimeText, setAutomationConfigStatusState, setAutomationUiGenerationState,
+    ruleWriteWithRevision, runtimeText, setAutomationConfigStatusState, invalidateConfigurationLists,
     showAutomationConfig, showUserVariables
 }

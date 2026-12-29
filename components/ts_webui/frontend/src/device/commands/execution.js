@@ -5,7 +5,7 @@ import {
     setServiceStatusReadState, showServiceRunLog, startServiceStatusRefresh, verifyServiceState,
     waitServiceOperation
 } from "../services/dashboard.js"
-import { selectedHostId, sshCommands } from "./catalog.js"
+import { commandHosts, selectedHostId, sshCommands } from "./catalog.js"
 import { maintenanceLocked } from "../security/account.js"
 import { failureText, reportFailure, showFailureToast, showToast } from "../shared/feedback.js"
 
@@ -160,7 +160,7 @@ async function executeCommand(idx) {
     if (maintenanceLocked) return;
     const cmd = sshCommands[selectedHostId]?.[idx];
     if (!cmd || cmd.orphan || cmd.enabled === false) return;
-    const host = window._cmdHostsList?.find(h=>h.id===selectedHostId);
+    const host = commandHosts.find(h=>h.id===selectedHostId);
     if (!host) {reportFailure({op:'host.lookup',phase:'blocked',token:'list_stale'});return;}
     if (currentExecSessionId && !cmd.nohup) {
         reportFailure({op:'ssh.run',phase:'blocked',token:'ssh_exec_busy',params:{name:cmd.name}},{type:'warning'});return;

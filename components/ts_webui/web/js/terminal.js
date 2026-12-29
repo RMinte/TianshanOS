@@ -1136,14 +1136,3 @@ class WebTerminal {
         }
     }
 }
-
-// 全局终端实例
-let webTerminal = null;
-
-/** 供 router 在离开终端页时调用，主动关闭 WebSocket 避免 1006 */
-window.destroyWebTerminal = function() {
-    if (webTerminal) {
-        webTerminal.destroy();
-        webTerminal = null;
-    }
-};

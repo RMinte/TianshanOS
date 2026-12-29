@@ -1,7 +1,5 @@
 import { setFieldText } from "../../fieldText"
 import { capturePageValidity } from "../config/store.js"
-import { refreshInterval } from "../session/connection.js"
-import { stopServiceStatusRefresh } from "../services/dashboard.js"
 import { failureText, reportFailure, showToast } from "../shared/feedback.js"
 
 // =========================================================================
@@ -17,13 +15,8 @@ let networkLpmuAccessLastInfo = { stage: 'idle', running: false };
 
 async function loadNetworkPage() {
     const pageCurrent = capturePageValidity();
-    clearInterval(refreshInterval);
-    stopServiceStatusRefresh();
-    stopNetworkLpmuAccessPolling();
+    router.navigation?.onDispose(stopNetworkLpmuAccessPolling);
 
-    // 取消系统页面的订阅
-
-    const content = document.getElementById('page-content');
     Tianshan.accessState(null);
     Tianshan.publishNetwork(null);
     Tianshan.renderNetwork({

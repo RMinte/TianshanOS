@@ -1,10 +1,10 @@
 import { visibleInterval } from "../shared/visibleInterval.js"
 import { bindQuickOrder } from '../services/quickOrder.js'
 import { capturePageValidity } from "../config/store.js"
-import { refreshInterval, subscriptionManager } from "../session/connection.js"
+import { subscriptionManager } from "../session/connection.js"
 import { isEnglish, syncPowerButton } from "../shared/controls.js"
 import {
-    disposeFanPanel, refreshFans, stopFanPlotResizeObserver, updateFanInfo, updateServiceList
+    disposeFanPanel, refreshFans, updateFanInfo, updateServiceList
 } from "../thermal/telemetry.js"
 import { confirmReboot, showFanSettingsModal, submitAfterSlide } from "../thermal/settings.js"
 import { refreshSystemLeds } from "../led/dashboard.js"
@@ -27,15 +27,18 @@ import {
 
 async function loadSystemPage() {
     const pageCurrent = capturePageValidity();
-    clearInterval(refreshInterval);
 
-    // 停止服务状态刷新（切换页面时会重新启动）
-    stopServiceStatusRefresh();
-    stopFanPlotResizeObserver();
     resetCpuSmoother();
-    if (typeof router !== 'undefined') router.navigation?.onDispose(() => {
-        stopFanPlotResizeObserver();
+    router.navigation?.onDispose(() => {
+        stopClock?.();
+        stopClock = null;
+        stopDeviceStateMonitor();
+        stopLpmuStatePolling();
+        disposeFanPanel();
         resetCpuSmoother();
+        stopServiceStatusRefresh();
+        Tianshan.quickState(null);
+        Tianshan.widgetPanel(null);
     });
 
     Tianshan.renderFans('loading');
@@ -70,13 +73,11 @@ async function loadSystemPage() {
 
 
     syncSysOtaBadge();
-    if (typeof router !== 'undefined') router.navigation?.onDispose(disposeFanPanel);
 
     const quickGrid = document.getElementById('quick-actions-grid');
-    window._destroyQuickSort?.();
     if (api.isAdmin()) {
         quickGrid.quickOrder = bindQuickOrder(quickGrid, pageCurrent);
-        window._destroyQuickSort = quickGrid.quickOrder.destroy;
+        router.navigation?.onDispose(quickGrid.quickOrder.destroy);
     }
 
     // 订阅 WebSocket 实时更新 - 使用聚合订阅（system.dashboard）
@@ -141,7 +142,7 @@ async function loadSystemPage() {
                 renderDataWidgets();
             }
         });
-        window._destroyWidgetSort = destroyWidgetSort;
+        router.navigation?.onDispose(destroyWidgetSort);
     }
     // 首屏先读风扇和供电。两路各自完成后取下一项，卡片不等其他系统信息。
     const reads = [

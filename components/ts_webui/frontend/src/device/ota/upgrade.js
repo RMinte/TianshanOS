@@ -1,6 +1,5 @@
 import { setFieldText } from "../../fieldText"
 import { capturePageValidity } from "../config/store.js"
-import { refreshInterval, setRefreshIntervalState } from "../session/connection.js"
 import { isEnglish } from "../shared/controls.js"
 import { submitAfterSlide } from "../thermal/settings.js"
 import { confirmAction, reportFailure, showToast } from "../shared/feedback.js"
@@ -9,13 +8,20 @@ import { confirmAction, reportFailure, showToast } from "../shared/feedback.js"
 //                         OTA 页面
 // =========================================================================
 
+// Polling belongs to the page. The upgrade and reboot detection outlive it.
+let otaProgressInterval = null;
+function startOtaProgressPolling() {
+    if (otaProgressInterval === null) otaProgressInterval = setInterval(refreshOtaProgress, 1000);
+}
+function stopOtaProgressPolling() {
+    clearInterval(otaProgressInterval);
+    otaProgressInterval = null;
+}
+
 async function loadOtaPage() {
     const pageCurrent = capturePageValidity();
-    clearInterval(refreshInterval);
-
-    // 取消系统页面的订阅
-
-    const content = document.getElementById('page-content');
+    stopOtaProgressPolling();
+    router.navigation?.onDispose(stopOtaProgressPolling);
     Tianshan.otaPatch(null);
     Tianshan.renderOta({
         actions: {
@@ -35,7 +41,7 @@ async function loadOtaPage() {
     if (!pageCurrent()) return;
 
     // 设置定时刷新进度
-    setRefreshIntervalState(setInterval(refreshOtaProgress, 1000));
+    startOtaProgressPolling();
 }
 
 async function loadOtaData() {
@@ -96,8 +102,7 @@ function beginOtaUpgrade(mode) {
         showToast(t('promptRepair.otaBusy'), 'warning');
         return null;
     }
-    clearInterval(refreshInterval);
-    setRefreshIntervalState(null);
+    stopOtaProgressPolling();
     clearInterval(rebootCheckInterval);
     rebootCheckInterval = null;
     otaStep = 'idle';
@@ -108,8 +113,7 @@ function beginOtaUpgrade(mode) {
 
 function finishOtaUpgrade(upgrade) {
     if (otaUpgrade !== upgrade) return;
-    clearInterval(refreshInterval);
-    setRefreshIntervalState(null);
+    stopOtaProgressPolling();
     clearInterval(rebootCheckInterval);
     rebootCheckInterval = null;
     upgrade.phase = 'done';
@@ -256,9 +260,7 @@ async function refreshOtaProgress() {
                 if (upgrade?.mode === 'device' && otaStep === 'app' && completed && wwwOtaEnabled) {
                     upgrade.firmwareWritten = true;
                     Tianshan.otaProgress({title:t('ui.firmwareUpgradeComplete')});
-                    await startWwwOta();
-                    if (!pageCurrent()) return;
-                    return;
+                    return await startWwwOta();
                 }
 
                 // 处理 WWW OTA 完成或 App OTA 完成（无 www 升级）
@@ -292,6 +294,7 @@ async function refreshOtaProgress() {
 
 // 启动 WWW OTA（第二步）
 async function startWwwOta() {
+    const pageCurrent = capturePageValidity();
     const sourceAttempt = otaUpgrade;
     let upgrade = sourceAttempt?.phase !== 'done' ? sourceAttempt : null;
     if (upgrade && (upgrade.mode !== 'device' || upgrade.phase !== 'app')) return;
@@ -333,18 +336,19 @@ async function startWwwOta() {
         if (otaUpgrade !== upgrade || upgrade.phase !== 'www') return;
 
         if (result.code !== 0) {
+            if (!pageCurrent()) return finishOtaUpgrade(upgrade);
             showOtaUpgradeFailure(upgrade, { op: 'ota.startwww', result, endpoint: isFromSdcard ? 'ota.www.start_sdcard' : 'ota.www.start', write: true });
             Tianshan.otaProgress({message:{kind:'www',text:result.message||t('promptRepair.wwwSibling')},canAbort:false});
             return;
         }
 
-        if (!refreshInterval) {
-            setRefreshIntervalState(setInterval(refreshOtaProgress, 1000));
-        }
+        if (!pageCurrent()) return;
+        startOtaProgressPolling();
         await refreshOtaProgress();
     } catch (error) {
-        console.error('Failed to start WWW OTA:', error);
-        if (upgrade) showOtaUpgradeFailure(upgrade, { op: 'ota.startwww', error, endpoint: 'ota.www.start', write: true });
+        if (!upgrade || otaUpgrade !== upgrade || upgrade.phase !== 'www') return;
+        if (!pageCurrent()) return finishOtaUpgrade(upgrade);
+        showOtaUpgradeFailure(upgrade, { op: 'ota.startwww', error, endpoint: 'ota.www.start', write: true });
     }
 }
 
@@ -369,8 +373,7 @@ async function readOtaTarget(upgrade) {
 
 async function completeOtaUpgrade(upgrade) {
     if (otaUpgrade !== upgrade || upgrade.phase === 'reboot' || upgrade.phase === 'done') return;
-    clearInterval(refreshInterval);
-    setRefreshIntervalState(null);
+    stopOtaProgressPolling();
     otaStep = 'idle';
     upgrade.phase = 'reboot';
 
@@ -505,9 +508,7 @@ async function otaFromUrl() {
             if (!pageCurrent()) return;
             Tianshan.otaProgress({title:t('otaPage.downloading')});
             // 开始刷新进度
-            if (!refreshInterval) {
-                setRefreshIntervalState(setInterval(refreshOtaProgress, 1000));
-            }
+            startOtaProgressPolling();
             // 立即刷新一次
             await refreshOtaProgress();
         } else {
@@ -566,9 +567,7 @@ async function otaFromFile() {
             if (!pageCurrent()) return;
             Tianshan.otaProgress({title:t('otaPage.writing')});
             // 开始刷新进度
-            if (!refreshInterval) {
-                setRefreshIntervalState(setInterval(refreshOtaProgress, 1000));
-            }
+            startOtaProgressPolling();
             await refreshOtaProgress();
         } else {
             showOtaUpgradeFailure(upgrade, { op: 'ota.start', result, endpoint: 'ota.upgrade_file', write: true });
@@ -649,8 +648,7 @@ async function abortOta() {
             Tianshan.otaProgress({visible:false});
             // Finish cleanup before refreshing: the refresh can outlive this
             // attempt while the user starts another upgrade.
-            clearInterval(refreshInterval);
-            setRefreshIntervalState(null);
+            stopOtaProgressPolling();
             await refreshOtaInfo();
         } else {
             if (upgrade) upgrade.phase = previousPhase;

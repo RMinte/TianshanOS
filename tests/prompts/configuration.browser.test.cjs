@@ -483,7 +483,7 @@ test('deletion rechecks a changed configuration before another confirmation',asy
   await kit.withPage(lang,d.respond,async({page})=>{
    await page.evaluate(()=>loadCommandsPage());
    if(timing==='before-preview')++d.state.revision;
-   await page.evaluate(name=>{deleteConfiguration('commands','cmd',name);},named);
+   await page.evaluate(name=>deleteConfiguration('commands','cmd',name),named);
    if(timing==='after-preview'){
     ++d.state.revision;await page.locator('[data-delete-mode="force"]').click();await page.locator('[data-delete-submit]').click();
     await page.waitForFunction(()=>document.getElementById('configuration-delete-result').textContent.length>0);
@@ -1251,7 +1251,7 @@ function quickRules(id, revision) {
         rules:[{id, name:id, enabled:true, allow_manual_trigger:true, show_on_dashboard:true}]}};
 }
 async function openQuickActions(page) {
-    await page.evaluate(async () => { await loadSystemPage(); stopSystemPageTimers(); });
+    await page.evaluate(() => loadSystemPage());
 }
 
 test('quick actions keep the card and version from the newest same-page response', async () => {

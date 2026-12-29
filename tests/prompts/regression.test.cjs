@@ -162,7 +162,7 @@ for(const lang of ['zh-CN','en-US']) {
  });
  test(`${lang}: background command timeout is unconfirmed and never resubmitted`,async()=>{
     const h=await setup(lang);for(const id of ['exec-result','exec-result-section','cancel-exec-btn','nohup-actions','toast'])h.el(id);
-    h.run("recordConfigurationList('commands',{active_version:'shown'},[]);selectedHostId='test';sshCommands={test:[{id:'id',name:'name',command:'echo test',nohup:true}]};window._cmdHostsList=[{id:'test',username:'user',host:'fixture',port:22}];window.calls=0;api.call=async()=>{window.calls++;throw new ApiOperationError({},'ssh.services.start',{kind:'timeout',uncertain:true});};");
+    h.run("recordConfigurationList('commands',{active_version:'shown'},[]);selectedHostId='test';sshCommands={test:[{id:'id',name:'name',command:'echo test',nohup:true}]};commandHosts=[{id:'test',username:'user',host:'fixture',port:22}];window.calls=0;api.call=async()=>{window.calls++;throw new ApiOperationError({},'ssh.services.start',{kind:'timeout',uncertain:true});};");
     await h.run('executeCommand(0)');assert.equal(h.ctx.calls,1);assert.match(h.el('exec-result').textContent,/无法确认|未确认|Could not confirm whether service “name” started/);await h.advance(10000);assert.equal(h.ctx.calls,1);
     h.run("api.call=async()=>{window.calls++;return {code:5,error:'timeout'};};");await h.run('executeCommand(0)');assert.equal(h.ctx.calls,2);assert(!h.el('toast').classList.contains('toast-success'));
  });

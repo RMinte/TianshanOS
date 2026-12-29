@@ -428,7 +428,7 @@ test('R2: authenticated startup initializes once',async()=>{
    document.addEventListener('DOMContentLoaded',()=>{const load=window.loadSystemPage;window.loadSystemPage=async function(){loads++;return load();};},{once:true});
   });
   await page.route('**/api/**',async route=>{if(route.request().url().includes('system/info'))await new Promise(r=>setTimeout(r,100));await route.fulfill({json:{code:0,data:{valid:true}}});});
-  await page.goto(base);await page.waitForFunction(()=>window.subscriptionManager?.subscriptions.get('system.dashboard')?.size);
+  await page.goto(base);await page.waitForFunction(()=>subscriptionManager?.subscriptions.get('system.dashboard')?.size);
   assert.equal(await page.evaluate(()=>loads),1);assert.equal(await page.evaluate(()=>subscriptionManager.subscriptions.get('system.dashboard').size),1);
   const transitions=await page.evaluate(()=>{
    const sent=[]
@@ -609,7 +609,7 @@ for (const language of ['zh-CN','en-US']) {
 for(const language of ['zh-CN','en-US']) {
  test(`A02: login/logout replaces only current main and terminal sockets ${language}`,async()=>{
   const {page,context,errors}=await pageFor(language);try{
-   await page.goto(base);await page.waitForFunction(()=>i18n.isReady()&&window.ws);
+   await page.goto(base);await page.waitForFunction(()=>i18n.isReady()&&ws);
    const result=await page.evaluate(async()=>{
     closeLoginModal();
     api.call=async(name,params)=>name==='auth.login'?{code:0,data:{token:params.username+'-token',username:params.username,level:params.username,expires_in:3600}}:{code:0,data:{}};
@@ -665,7 +665,7 @@ for(const language of ['zh-CN','en-US']) {
  for(const mode of ['early','late','auth-error','timeout','closed','http-error','logout','same-token-auth-change','cancel','page-replaced']) {
   test(`A02: immediate foreground execution ${mode} ${language}`,async()=>{
    const {page,context,errors}=await pageFor(language);try{
-    await page.goto(base);await page.waitForFunction(()=>i18n.isReady()&&window.ws);
+    await page.goto(base);await page.waitForFunction(()=>i18n.isReady()&&ws);
     const result=await page.evaluate(async mode=>{
      closeLoginModal();window.submitted=[];
      api.call=async(name,params)=>{
@@ -674,7 +674,6 @@ for(const language of ['zh-CN','en-US']) {
       return {code:0,data:{hosts:name==='ssh.hosts.list'?[{id:'local',username:'ordinary',host:'fixture.invalid',port:22,keyid:'default'}]:[],commands:[]}};
      };
      await api.login('admin','fixture');updateAuthUI();await loadCommandsPage();
-     window._cmdHostsList=[{id:'local',username:'ordinary',host:'fixture.invalid',port:22,keyid:'default'}];
      sshCommands={local:[{id:'foreground',name:'Normal command',command:'printf ordinary',enabled:true}]};selectHost('local');
      const socket=ws.ws;socket.open();
      if(mode==='early')socket.message({type:'auth_ok'});
@@ -691,7 +690,7 @@ for(const language of ['zh-CN','en-US']) {
      if(mode==='logout')api.clearAuth();
      if(mode==='same-token-auth-change')window.dispatchEvent(new CustomEvent('authChanged'));
      if(mode==='cancel')await cancelExecution();
-     if(mode==='page-replaced')releaseExecDisplay();
+     if(mode==='page-replaced')router.beginNavigation();
      await pending;
      const after=submitted.length,text=document.getElementById('exec-result').textContent,token=api.token;
      socket.onmessage({data:JSON.stringify({type:'auth_ok'})});await Promise.resolve();
@@ -727,7 +726,7 @@ for(const language of ['zh-CN','en-US'])test(`A02: logout disposes commands and 
    await route.fulfill({json:{code:0,data}});
   });
   await page.goto(base);
-  await page.waitForFunction(()=>i18n.isReady()&&router.appReady&&window.ws&&
+  await page.waitForFunction(()=>i18n.isReady()&&router.appReady&&ws&&
    !document.getElementById('login-modal').classList.contains('hidden'));
   // Submit both values together so delayed autofocus cannot redirect the password input.
   await page.locator('#login-form').evaluate(form=>{

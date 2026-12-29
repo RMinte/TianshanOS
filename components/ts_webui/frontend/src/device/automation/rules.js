@@ -4,13 +4,13 @@ import {
     renderAutomationConfig, ruleWriteWithRevision,
     setAutomationConfigStatusState, showUserVariables
 } from "../config/store.js"
+import { commandHosts } from "../commands/catalog.js"
 import { subscriptionManager } from "../session/connection.js"
 import { isEnglish } from "../shared/controls.js"
 import {
-    automaticStartMessage, startAutomaticStartRefresh, stopServiceStatusRefresh
+    automaticStartMessage, startAutomaticStartRefresh
 } from "../services/dashboard.js"
 import { fieldError } from "../network/settings.js"
-import { releaseExecDisplay } from "../commands/execution.js"
 import { maintenanceLocked } from "../security/account.js"
 import { copyTextToClipboard, reportFailure, showToast } from "../shared/feedback.js"
 import { showAddSourceModal, sourceTypeLabel } from "./sources.js"
@@ -52,12 +52,12 @@ function switchAutomationView(view) {
 function updateAutomationLock() {
     const page = document.querySelector('.page-automation, .page-commands');
     if (!page) return;
-    Tianshan.automationState(maintenanceLocked,!!window._cmdHostsList?.length);
+    Tianshan.automationState(maintenanceLocked,!!commandHosts.length);
     Tianshan.rulesState({locked:maintenanceLocked});
     Tianshan.sourceState({locked:maintenanceLocked});
     Tianshan.commandList({locked:maintenanceLocked});
     document.querySelectorAll('[data-auto-write]').forEach(b => {
-        b.disabled = maintenanceLocked || (b.classList.contains('command-empty-action') && !window._cmdHostsList?.length);
+        b.disabled = maintenanceLocked || (b.classList.contains('command-empty-action') && !commandHosts.length);
     });
     for (const id of ['add-rule-modal','command-modal','source-edit-modal','add-source-modal','configuration-delete-modal']) {
         const modal = document.getElementById(id);
@@ -137,9 +137,6 @@ async function setAutomationEnabled(version, enabled) {
 
 async function loadAutomationPage() {
     const pageCurrent = capturePageValidity();
-    stopServiceStatusRefresh();
-    releaseExecDisplay();
-    const content = document.getElementById('page-content');
     Tianshan.automationState(true,false,false);
     Tianshan.rulesState(null);
     Tianshan.sourceState(null);

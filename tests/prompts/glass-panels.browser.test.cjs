@@ -489,7 +489,7 @@ for(const width of [320,390]){
    await messages.first().waitFor()
    assert(await messages.evaluateAll(list=>list.length>0&&list.every(e=>e.offsetWidth>=innerWidth-90&&e.scrollWidth<=e.offsetWidth+1)))
    const body=panel.dialog.locator('#modal-log-container')
-   await p.evaluate(()=>{window.ws.ws.logHistory=Array.from({length:40},(_,i)=>({
+   await p.evaluate(()=>{ws.ws.logHistory=Array.from({length:40},(_,i)=>({
     timestamp:1790611200000+i*1000,level:i%3+1,tag:'measure-'+i,task:'fixture',
     message:'Local scroll test '+i+'. Fan readings refreshed, data available.'
    }))})

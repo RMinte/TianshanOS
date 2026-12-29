@@ -105,7 +105,7 @@ test('home, rule and command icons use theme ink without a badge or image tint',
                 for(const style of styles)assert.deepEqual(style,['none','rgba(0, 0, 0, 0)','0px','none',true],selector+' '+theme);
             }
         }
-        await page.evaluate(async()=>{await loadSystemPage();stopSystemPageTimers();await refreshQuickActions();});
+        await page.evaluate(async()=>{await loadSystemPage();await refreshQuickActions();});
         await checkIcons('.quick-action-head > :first-child',rules.length);
         await page.evaluate(()=>loadAutomationPage());
         await checkIcons('.sc-top > :first-child',rules.length);

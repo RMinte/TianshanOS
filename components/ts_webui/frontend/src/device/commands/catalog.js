@@ -3,7 +3,7 @@ import {
     automationLists, bindConfigurationEditor, capturePageValidity, configText, configurationEditorSave,
     configurationRead, deleteConfiguration, fillCommandHost, recordConfigurationList, runtimeText
 } from "../config/store.js"
-import { refreshInterval, subscriptionManager } from "../session/connection.js"
+import { subscriptionManager } from "../session/connection.js"
 import { isEnglish } from "../shared/controls.js"
 import { computerDisplayName } from "../system/dashboard.js"
 import {
@@ -79,18 +79,14 @@ function renderQuickActionNotice(container, state, reason) {
 
 async function loadCommandsPage() {
     const pageCurrent = capturePageValidity();
-    clearInterval(refreshInterval);
-    stopServiceStatusRefresh();
-
-
-    // Leave remote execution untouched when replacing the page.
-    releaseExecDisplay();
+    // Release the display, leaving the remote command running.
+    router.navigation?.onDispose(releaseExecDisplay);
+    router.navigation?.onDispose(stopServiceStatusRefresh);
 
     // 加载已保存的指令（从后端）
     await loadSshCommands();
     if (!pageCurrent()) return;
 
-    const content = document.getElementById('page-content');
     Tianshan.automationState(true,false,false);
     Tianshan.commandList(null);
     Tianshan.commandDisplay(null);
@@ -137,6 +133,12 @@ async function loadCommandsPage() {
 
 // 当前选中的主机
 let selectedHostId = null;
+let commandHosts = [];
+function resetCommandHosts() {
+    commandHosts = [];
+    selectedHostId = null;
+    sshCommands = Object.create(null);
+}
 
 function automationHostName(id, host = '') {
     const key = String(id).toLowerCase();
@@ -150,7 +152,7 @@ function automationHostName(id, host = '') {
 
 async function loadHostSelector() {
     const pageCurrent = configurationRead('command-hosts');
-    window._cmdHostsList = [];
+    commandHosts = [];
     try {
         const result = await api.call('ssh.hosts.list', {}, 'GET');
         if (!pageCurrent()) return;
@@ -161,7 +163,7 @@ async function loadHostSelector() {
         const hosts = result.data?.hosts || [];
         recordConfigurationList('hosts', result.data, hosts);
 
-        window._cmdHostsList = hosts;
+        commandHosts = hosts;
         const orphanCount = sshCommands['__orphan__']?.length || 0;
         if (!hosts.some(host => host.id === selectedHostId) && !(selectedHostId === '__orphan__' && orphanCount)) selectedHostId = hosts[0]?.id ?? (orphanCount ? '__orphan__' : null);
         updateAutomationLock();
@@ -229,7 +231,7 @@ function refreshCommandsList(){
 
 function showAddCommandModal() {
     if (maintenanceLocked) return;
-    if (!selectedHostId || !window._cmdHostsList?.length) {
+    if (!selectedHostId || !commandHosts.length) {
         showToast(t('ssh.selectHostFirst'), 'warning');
         return;
     }
@@ -626,7 +628,7 @@ async function deleteCommand(idx) {
 
 export {
     automationHostName, browseCmdIconImage, clearCmdIconImage, closeCommandModal,
-    closeSourceVariablesModal, deleteCommand, editCommand, loadCommandsPage, loadFileIcon,
+    commandHosts, resetCommandHosts, closeSourceVariablesModal, deleteCommand, editCommand, loadCommandsPage, loadFileIcon,
     loadHostSelector, loadSshCommands, refreshCommandsList, renderQuickActionNotice, saveCommand,
     selectCmdIcon, selectHost, selectedHostId, showAddCommandModal, showCommandVariables,
     showSourceVariables, sshCommands, switchCmdIconType, updateCmdIconPreview, updateFileIconPreview,

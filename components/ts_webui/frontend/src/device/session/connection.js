@@ -1,7 +1,6 @@
 
 
 let ws = null;
-let refreshInterval = null;
 let subscriptionManager = null;  // WebSocket 订阅管理器
 
 // =========================================================================
@@ -89,13 +88,12 @@ class SubscriptionManager {
     }
 }
 
-function setWsState(next){ ws=next; return next; }
-
-function setRefreshIntervalState(next){ refreshInterval=next; return next; }
-
-function setSubscriptionManagerState(next){ subscriptionManager=next; return next; }
+function initializeConnection(onMessage, onConnect, onDisconnect) {
+    ws = new TianshanWS(onMessage, onConnect, onDisconnect);
+    ws.disconnect();
+    subscriptionManager = new SubscriptionManager(ws);
+}
 
 export {
-    SERVICE_CHANGE_TOPIC, SubscriptionManager, refreshInterval, setRefreshIntervalState,
-    setSubscriptionManagerState, setWsState, subscriptionManager, ws
+    SERVICE_CHANGE_TOPIC, SubscriptionManager, initializeConnection, subscriptionManager, ws
 }
