@@ -1,8 +1,15 @@
 const {primary}=require('./glass-pixels.cjs')
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { chromium } = require('playwright');
+const {launchChrome} = require('./browser-launch.cjs');
 const { startFixture, pageUrl } = require('../macos27-r2/lib.cjs');
+
+let browser;
+test.before(async () => { browser = await launchChrome(); });
+test.afterEach(async () => {
+    await Promise.all(browser.contexts().map(context => context.close()));
+});
+test.after(async () => { await browser?.close(); });
 
 // The fingerprint list is the final read in refreshSecurityPage. Subscribe
 // before submitting the form, then let the active route handlers drain.
@@ -30,8 +37,6 @@ for(const [scenario,start,role,lang] of [
     test('Stored session: '+scenario,async t=>{
         const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
         t.after(()=>fx.stop());
-        const browser=await chromium.launch({channel:'chrome'});
-        t.after(()=>browser.close());
         const page=await browser.newPage({reducedMotion:'reduce'});
         page.setDefaultTimeout(5000);
         const errors=[], first=Promise.withResolvers();
@@ -97,8 +102,6 @@ for(const [scenario,start,role,lang] of [
 test('Security page keeps host keys, operations, login and delivery separate', async t => {
     const fx = await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(() => fx.stop());
-    const browser = await chromium.launch({channel:'chrome'});
-    t.after(() => browser.close());
     const page = await browser.newPage({viewport:{width:1440,height:1050}, reducedMotion:'reduce'});
     page.setDefaultTimeout(5000);
     const errors = [], calls = [];
@@ -320,8 +323,6 @@ test('Security page keeps host keys, operations, login and delivery separate', a
 test('System to Security distinguishes unsupported controls, connection loss and rejected actions', async t => {
     const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
-    const browser=await chromium.launch({channel:'chrome'});
-    t.after(()=>browser.close());
     const page=await browser.newPage({viewport:{width:390,height:844},reducedMotion:'reduce'});
     page.setDefaultTimeout(8000);
     let mode='legacy', imports=0;
@@ -425,8 +426,6 @@ test('System to Security distinguishes unsupported controls, connection loss and
 test('Single-computer grants, delivery, root-only controls and user-visible product names', async t=>{
     const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
-    const browser=await chromium.launch({channel:'chrome'});
-    t.after(()=>browser.close());
     const page=await browser.newPage({viewport:{width:390,height:850},reducedMotion:'reduce'});
     page.setDefaultTimeout(5000);
     const errors=[],calls=[];
@@ -509,8 +508,6 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
 test('Remote access handles empty lists, long labels and keyboard navigation in both languages', async t => {
     const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
-    const browser=await chromium.launch({channel:'chrome'});
-    t.after(()=>browser.close());
     const rows=require('../macos27/security-long-profile.json');
     for (const lang of ['zh-CN','en-US']) for (const empty of [true,false]) {
         const page=await browser.newPage({reducedMotion:'reduce'});
@@ -569,8 +566,6 @@ test('Remote access handles empty lists, long labels and keyboard navigation in 
 test('Incomplete lock stays restricted, retries the write and clears a resolved USB error', async t => {
     const fx = await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(() => fx.stop());
-    const browser = await chromium.launch({channel:'chrome'});
-    t.after(() => browser.close());
     const page = await browser.newPage({viewport:{width:390,height:844}, reducedMotion:'reduce'});
     page.setDefaultTimeout(5500);
     let reason=null,locked=false,attempts=0;
@@ -609,8 +604,6 @@ test('Incomplete lock stays restricted, retries the write and clears a resolved 
 test('HTTPS rejects unsupported keys and invalid dates without switching the active listener', async t => {
     const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
-    const browser=await chromium.launch({channel:'chrome'});
-    t.after(()=>browser.close());
     const page=await browser.newPage();
     page.setDefaultTimeout(5500);
     let uploads=0;
@@ -649,8 +642,6 @@ test('HTTPS rejects unsupported keys and invalid dates without switching the act
 test('A one-time result belongs to the initiating session and computer, not a card', async t => {
     const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
-    const browser=await chromium.launch({channel:'chrome'});
-    t.after(()=>browser.close());
     const cases=['timeout','import','other import','navigate','language','logout','lost cache','delivery','waiting','snapshot','render'];
     for(const scenario of cases) await t.test(scenario,async t=>{
         const page=await browser.newPage({reducedMotion:'reduce'});
@@ -810,8 +801,6 @@ for (const [source, suffix] of [['renew',''],['custom','?reauth=1&resume=custom'
     test('Same-origin HTTPS '+source+' reloads the document once without replaying login or upload',async t=>{
         const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
         t.after(()=>fx.stop());
-        const browser=await chromium.launch({channel:'chrome'});
-        t.after(()=>browser.close());
         const page=await browser.newPage({reducedMotion:'reduce'});
         page.setDefaultTimeout(6000);
         let documents=0, writes=0;
@@ -847,8 +836,6 @@ for (const [source, suffix] of [['renew',''],['custom','?reauth=1&resume=custom'
 test('HTTPS switch uses the device port, preserves the hostname and never guesses a legacy port',async t=>{
     const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
-    const browser=await chromium.launch({channel:'chrome'});
-    t.after(()=>browser.close());
     for(const [host,port] of [['controller.invalid',80],['127.0.0.1',8080],['controller.invalid',8080],['controller.invalid',null]]){
         const page=await browser.newPage({reducedMotion:'reduce'});
         page.setDefaultTimeout(6000);
@@ -887,8 +874,6 @@ test('HTTPS switch uses the device port, preserves the hostname and never guesse
 test('Busy HTTPS recovers, a failed USB preference save reads the live route, and command buttons follow the lock',async t=>{
     const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
-    const browser=await chromium.launch({channel:'chrome'});
-    t.after(()=>browser.close());
     const page=await browser.newPage({reducedMotion:'reduce'});
     page.setDefaultTimeout(5000);
     let reads=0;
@@ -915,8 +900,7 @@ test('Busy HTTPS recovers, a failed USB preference save reads the live route, an
 
 test('Root confirms an existing backup after restart without re-encrypting or transmitting a key',async t=>{
     const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
-    const browser=await chromium.launch({channel:'chrome'});
-    t.after(async()=>{await browser.close();await fx.stop();});
+    t.after(() => fx.stop());
     for (const [role,lang,width] of [['admin','zh-CN',390],['root','zh-CN',390],['root','en-US',1280]]){
         const page=await browser.newPage({viewport:{width,height:860},reducedMotion:'reduce'});
         page.setDefaultTimeout(5500);

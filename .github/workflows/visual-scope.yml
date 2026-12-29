@@ -1,0 +1,30 @@
+name: Visual scope
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  scope:
+    if: github.repository == 'RMinte/TianshanOS' && (github.event.action != 'edited' || github.event.changes.base != null)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # Only the trusted base policy runs with write access. Never check out the PR.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/ci
+          persist-credentials: false
+      - name: Exempt verified non-visual changes
+        env:
+          TS_VISUAL_GATE_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/ci/visual_gate.py auto "$PR" "$HEAD_SHA"

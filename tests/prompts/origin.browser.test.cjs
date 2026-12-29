@@ -5,7 +5,7 @@ const {test}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http'),crypto=require('node:crypto'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
 const {spawnSync}=require('node:child_process');
-const {chromium}=require('playwright');
+const {launchChrome} = require('./browser-launch.cjs');
 const root=path.resolve(__dirname,'../..');
 function build(file,origin=''){
  const args=['tests/runtime/test_browser_origin.py','--probe-output',file];if(origin)args.push('--allow-origin',origin);
@@ -36,7 +36,7 @@ test('two browser origins: same-origin UI/CLI work; foreign fetch/form/WS produc
   foreign=http.createServer((req,res)=>res.writeHead(200,{'Content-Type':'text/html'}).end('<!doctype html><title>Other origin</title>'));
   await Promise.all([new Promise(r=>server.listen(0,'127.0.0.1',r)),new Promise(r=>foreign.listen(0,'127.0.0.1',r))]);
   const device='http://127.0.0.1:'+server.address().port,other='http://127.0.0.1:'+foreign.address().port;
-  browser=await chromium.launch({channel:'chrome',headless:true});const page=await browser.newPage();page.setDefaultTimeout(8000);
+  browser=await launchChrome();const page=await browser.newPage();page.setDefaultTimeout(8000);
   const call=()=>page.evaluate(async device=>{try{const r=await fetch(device+'/probe',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer SYNTHETIC_BROWSER_TOKEN'},body:'{"x":1}'});return {ok:r.ok,body:await r.json()};}catch(e){return {blocked:true};}},device);
   const ws=()=>page.evaluate(device=>new Promise(resolve=>{const s=new WebSocket(device.replace('http:','ws:')+'/ws');const timer=setTimeout(()=>{s.close();resolve('timeout');},5000);s.onopen=()=>{clearTimeout(timer);s.close();resolve('open');};s.onerror=()=>{clearTimeout(timer);resolve('blocked');};}),device);
   await page.goto(device);trace.length=0;assert.deepEqual(await call(),{ok:true,body:{ok:true}});assert.equal(trace.length,1);assert.equal(trace[0].business,1);assert.equal(trace[0].origin,device);assert.equal(trace[0].authorization,'Bearer SYNTHETIC_BROWSER_TOKEN');assert.equal(trace[0].acao,device);

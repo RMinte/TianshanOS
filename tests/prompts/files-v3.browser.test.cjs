@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium } = require('playwright');
+const {launchChrome} = require('./browser-launch.cjs');
 const { root } = require('./harness.cjs');
 
 let server, browser, base;
@@ -22,7 +22,7 @@ before(async () => {
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${server.address().port}`;
-    browser = await chromium.launch({ channel: 'chrome', headless: true });
+    browser = await launchChrome();
 });
 
 after(async () => {

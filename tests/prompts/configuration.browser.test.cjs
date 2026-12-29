@@ -1,4 +1,5 @@
 const {choose}=require('./choice.cjs');
+const {savePreview} = require('./browser-launch.cjs');
 const {test} = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const kit = require('./pagekit.cjs');
@@ -123,7 +124,7 @@ test('English and Chinese configuration panels fit a phone and desktop', async (
             await run.page.locator('[data-config-operation="save_to_sd"]').waitFor();
             assert.equal(await run.page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
             assert.equal(await run.page.locator('#automation-config-modal .sheet').evaluate(el=>el.scrollWidth>el.clientWidth),false);
-            await run.page.screenshot({path:path.join(dir,`configuration-${lang}-${width}.png`)});
+            await savePreview(run.page, {path:path.join(dir,`configuration-${lang}-${width}.png`)});
             assert.deepEqual(run.errors,[]);
         } finally {await run.close();}
     }
@@ -249,7 +250,7 @@ test('empty, loading and unavailable states retain the dashboard widget and appr
    assert.equal(await grid.locator('button').count(),role==='root'?1:0);
    if(mode==='unavailable'){
     assert.match(await grid.innerText(),lang==='zh-CN'?/配置无法读取/:/could not be read/);
-    if(role==='root'){const out=path.resolve(__dirname,'../../output/playwright/reviewer');fs.mkdirSync(out,{recursive:true});await page.setViewportSize({width:390,height:900});await grid.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'unavailable-'+lang+'.png')});}
+    if(role==='root'){const out=path.resolve(__dirname,'../../output/playwright/reviewer');fs.mkdirSync(out,{recursive:true});await page.setViewportSize({width:390,height:900});await grid.scrollIntoViewIfNeeded();await savePreview(page, {path:path.join(out,'unavailable-'+lang+'.png')});}
    }
    if(role!=='root')assert.match(await grid.innerText(),lang==='zh-CN'?/有 root 权限/:/root access/);
   });
@@ -449,7 +450,7 @@ test('deletion rechecks a changed configuration before another confirmation',asy
    }
    const review=page.locator('[data-delete-recheck]');assert.equal(await review.count(),1,'changed version has an explicit recheck');
    assert(await page.locator('[data-delete-submit]').isDisabled());assert.equal(d.state.deleted,false);
-   if(lang==='en-US'&&timing==='after-preview'){const out=path.resolve(__dirname,'../../output/playwright/reviewer');fs.mkdirSync(out,{recursive:true});await page.setViewportSize({width:390,height:900});await review.scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'delete-recheck-en-US.png')});}
+   if(lang==='en-US'&&timing==='after-preview'){const out=path.resolve(__dirname,'../../output/playwright/reviewer');fs.mkdirSync(out,{recursive:true});await page.setViewportSize({width:390,height:900});await review.scrollIntoViewIfNeeded();await savePreview(page, {path:path.join(out,'delete-recheck-en-US.png')});}
    const writes=()=>d.state.calls.filter(c=>c.endpoint==='automation/actions/delete'&&!c.params.preview);
    const count=writes().length;await review.click();
    await page.waitForFunction(()=>document.querySelector('[data-delete-submit]')?.disabled===false);
@@ -495,14 +496,14 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    const headingLayout=await page.locator('.page-commands .auto-bar button:has(> [data-glass-highlight])').evaluate(e=>{const text=[...e.children].find(n=>n.textContent.trim()).firstChild,r=document.createRange();r.selectNodeContents(text);const rects=r.getClientRects(),icon=e.querySelector('svg').getBoundingClientRect();return {lines:rects.length,sameRow:icon.bottom>rects[0].top&&icon.top<rects[0].bottom};});assert.equal(headingLayout.lines,1,'host heading remains on one line');assert(headingLayout.sameRow,'host heading icon shares line with text');
    assert.equal(new Set(geometry.buttons.map(x=>x.y)).size,1,'action buttons share one horizontal row');
    assert.equal(new Set(geometry.buttons.map(x=>x.h)).size,1,'action buttons share uniform height');
-   assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');await page.screenshot({path:path.join(out,`commands-${lang}-${width}.png`)});
+   assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');await savePreview(page, {path:path.join(out,`commands-${lang}-${width}.png`)});
    await card.locator('.command-toggle').click();assert.equal(await card.locator('.command-toggle').getAttribute('aria-expanded'),'true');
    await page.waitForTimeout(300);
    assert.deepEqual((await heights()).slice(1),collapsed.slice(1),'revealing one command leaves the other cards unchanged');
    const expanded=await card.evaluate(e=>{const a=e.getBoundingClientRect(),b=e.querySelector('.cmd-code-wrap').getBoundingClientRect(),s=getComputedStyle(e);return {expected:a.width-parseFloat(s.borderLeftWidth)-parseFloat(s.borderRightWidth)-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),actual:b.width,left:b.left-a.left,right:a.right-b.right};});
    assert(Math.abs(expanded.expected-expanded.actual)<1&&Math.abs(expanded.left-expanded.right)<1,'expanded command fills card width');
    assert.match(await card.locator('.cmd-code').innerText(),/\n.*second-line/);assert.equal(await card.locator('.cmd-code script').count(),0);
-   await page.screenshot({path:path.join(out,`commands-expanded-${lang}-${width}.png`)});
+   await savePreview(page, {path:path.join(out,`commands-expanded-${lang}-${width}.png`)});
    await card.locator('.command-toggle').click();assert.equal(await card.locator('.cmd-code-wrap').getAttribute('aria-hidden'),'true');
    const height=width===390?844:720;
    await page.setViewportSize({width,height});
@@ -520,20 +521,20 @@ for (const lang of ['zh-CN','en-US']) test(`${lang}: approved command disclosure
    assert(sheet.y>=0 && sheet.y+sheet.height<=height,'sheet stays within the viewport');
    assert(await page.locator('#automation-config-modal .sb').evaluate(e=>e.scrollHeight<=e.clientHeight && e.scrollWidth<=e.clientWidth),
     'all five operations fit a 390×844 phone or a 720p desktop without scrolling');
-   await page.screenshot({path:path.join(out,`backup-${lang}-${width}.png`)});await page.keyboard.press('Escape');await page.locator('#automation-config-modal').waitFor({state:'detached'});
+   await savePreview(page, {path:path.join(out,`backup-${lang}-${width}.png`)});await page.keyboard.press('Escape');await page.locator('#automation-config-modal').waitFor({state:'detached'});
    await page.setViewportSize({width,height:1000});
    await page.evaluate(()=>deleteAction('act'));await page.locator('.choice-field:has(#configuration-delete-replacement) button[aria-expanded]').waitFor();
    // Measure the final CSS gaps after the opening transform finishes.
    await page.locator('#configuration-delete-modal > .sheet').evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)));
    const gaps=await page.locator('#configuration-delete-modal').evaluate(e=>{let r=s=>e.querySelector(s).getBoundingClientRect();return {impact:r('.delete-impact').top-r('.delete-method').bottom,note:r('.delete-service-note').top-r('.delete-impact').bottom,foot:r('.sf').top-r('.delete-service-note').bottom};});
    assert(gaps.impact>=23.9&&gaps.note>=19.9&&gaps.foot>=23.9,'delete mode, references, note and footer have independent spacing '+JSON.stringify({width,gaps}));
-   await page.screenshot({path:path.join(out,`delete-${lang}-${width}.png`)});
+   await savePreview(page, {path:path.join(out,`delete-${lang}-${width}.png`)});
    await page.locator('[data-delete-mode="force"]').click();assert.equal(await page.locator('[data-delete-mode="force"]').getAttribute('aria-pressed'),'true');
-   await page.screenshot({path:path.join(out,`delete-force-${lang}-${width}.png`)});await page.keyboard.press('Escape');await page.locator('#configuration-delete-modal').waitFor({state:'detached'});
+   await savePreview(page, {path:path.join(out,`delete-force-${lang}-${width}.png`)});await page.keyboard.press('Escape');await page.locator('#configuration-delete-modal').waitFor({state:'detached'});
    noReferences=true;await page.evaluate(()=>deleteAction('act'));await page.waitForFunction(()=>!document.querySelector('[data-delete-submit]').disabled);
    assert.equal(await page.locator('#configuration-delete-impact').innerText(),await page.evaluate(()=>configText('noReferences')));
    assert.equal(await page.locator('#configuration-delete-replacement').count(),0);
-   await page.screenshot({path:path.join(out,`delete-empty-${lang}-${width}.png`)});
+   await savePreview(page, {path:path.join(out,`delete-empty-${lang}-${width}.png`)});
    await page.keyboard.press('Escape');await page.locator('#configuration-delete-modal').waitFor({state:'detached'});noReferences=false;
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
   }

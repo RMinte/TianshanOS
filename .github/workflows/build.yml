@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: firmware-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   IDF_VERSION: v6.1.1
@@ -25,6 +25,7 @@ env:
 jobs:
   changes:
     name: Check scope
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     outputs:
       run_full: ${{ steps.scope.outputs.run_full }}
@@ -36,6 +37,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python3 -m pip install -r tests/ci/requirements.txt
       - run: python3 -m unittest discover -s tests/ci -p 'test_*.py'
       - run: python3 tests/release/test_release.py
       - run: python3 tests/release/test_security_profile.py
@@ -47,7 +52,8 @@ jobs:
   web-tests:
     needs: changes
     if: needs.changes.outputs.run_full == 'true'
-    name: WebUI regression tests
+    name: WebUI quick checks
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,28 +68,45 @@ jobs:
       - run: npm run build --prefix components/ts_webui/frontend
       - run: npm test --prefix tests/prompts
       - run: python3 tests/release/test_web_minify.py
-      - name: Fetch matching ESP-IDF sources for browser Origin regression
-        run: |
-          export IDF_PATH="$RUNNER_TEMP/web-idf"
-          echo "IDF_PATH=$IDF_PATH" >> "$GITHUB_ENV"
-          git clone --depth 1 --branch "$IDF_VERSION" --filter=blob:none --sparse https://github.com/espressif/esp-idf.git "$IDF_PATH"
-          git -C "$IDF_PATH" sparse-checkout set components/esp_http_server
-      - name: Install Chrome for actual-page regressions
-        working-directory: tests/prompts
-        run: npx playwright install --with-deps chrome
-      - run: npm run test:browser --prefix tests/prompts
-        env:
-          TS_TEST_WEB_TLS: '1'
-          NODE_PATH: ${{ github.workspace }}/tests/prompts/node_modules
-      - name: Offline xterm and vendor regressions
-        run: npm run test:xterm --prefix tests/prompts
-        env:
-          OFFLINE_RESULTS: ${{ runner.temp }}/xterm-source
+
+  web-core:
+    needs: [changes, web-tests]
+    if: needs.changes.outputs.run_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/web-browser
+        with:
+          group: core
+
+  web-operations:
+    needs: [changes, web-tests]
+    if: needs.changes.outputs.run_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/web-browser
+        with:
+          group: operations
+
+  web-automation:
+    needs: [changes, web-tests]
+    if: needs.changes.outputs.run_full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/web-browser
+        with:
+          group: automation
 
   runtime-tests:
     needs: [changes, build]
     if: needs.changes.outputs.run_full == 'true'
     name: Runtime and fan regression tests
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -142,6 +165,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_full == 'true'
     name: Build ESP32-S3 Firmware
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -302,6 +326,7 @@ jobs:
     name: Built WebUI smoke test
     needs: [changes, build]
     if: needs.changes.outputs.run_full == 'true'
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -318,18 +343,20 @@ jobs:
           name: web-assets-${{ github.sha }}
           path: ${{ runner.temp }}/built-web
       - run: python3 tools/ci/check_web_artifacts.py --web-root "$PROJECT_WEB_ROOT"
-      - name: Install Chrome
+      - name: Check Chrome
         working-directory: tests/prompts
-        run: npx playwright install --with-deps chrome
+        run: google-chrome --version || npx playwright install --with-deps chrome
       - name: Load the emitted WebUI and verify resource failures block it
         run: node --test tests/prompts/xterm-offline.test.cjs tests/ci/test_web_resource_failure.cjs
         env:
+          TS_TEST_DISABLE_WEBGL: '1'
           OFFLINE_RESULTS: ${{ runner.temp }}/xterm-built
 
   ci-gate:
     name: CI Gate
-    needs: [changes, web-tests, runtime-tests, build, web-artifacts]
+    needs: [changes, web-tests, web-core, web-operations, web-automation, runtime-tests, build, web-artifacts]
     if: always()
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

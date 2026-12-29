@@ -1,8 +1,8 @@
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
-const {chromium}=require('playwright');const {root}=require('./harness.cjs');
-let browser;before(async()=>{browser=await chromium.launch({channel:'chrome',headless:true});});after(async()=>{await browser?.close();});
+const {launchChrome} = require('./browser-launch.cjs');const {root}=require('./harness.cjs');
+let browser;before(async()=>{browser=await launchChrome();});after(async()=>{await browser?.close();});
 for(const lang of ['zh-CN','en-US'])test(`${lang}: cached old API, app and language are replaced by new URLs`,async()=>{
  const index=fs.readFileSync(path.join(root,'index.html'),'utf8');
  const api=fs.readFileSync(path.join(root,'js/api.js'),'utf8'),app=fs.readFileSync(path.join(root,'js/controllers.js'),'utf8');

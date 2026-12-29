@@ -1,9 +1,9 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
-const {chromium}=require('playwright');
+const {launchChrome} = require('./browser-launch.cjs');
 const root=path.resolve(process.env.PROJECT_WEB_ROOT||'components/ts_webui/frontend/dist');
 for(const language of ['en-US','zh-CN'])test(`${language}: cold offline real xterm and terminal lifecycle`,async()=>{
- const browser=await chromium.launch({channel:'chrome',headless:true});
+ const browser=await launchChrome();
  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1280,height:900}});
  const requests=[],errors=[],resourceFailures=[];const origin='http://fixture.local';
  try{
@@ -158,7 +158,7 @@ test('WebUI language follows local commands without replacing xterm, SSH, secret
  const {startFixture, pageUrl} = require('../macos27-r2/lib.cjs');
  const fixture = await startFixture(root);
  t.after(() => fixture.stop());
- const browser = await chromium.launch({channel:'chrome',headless:true});
+ const browser = await launchChrome();
  t.after(() => browser.close());
  const page = await browser.newPage({reducedMotion:'reduce'});
  const errors = [];

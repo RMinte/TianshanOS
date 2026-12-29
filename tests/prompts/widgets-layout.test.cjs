@@ -1,13 +1,13 @@
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
-const {chromium}=require('playwright');
+const {launchChrome, savePreview} = require('./browser-launch.cjs');
 const root=path.resolve(__dirname,'../../components/ts_webui/frontend/dist');
 const css=fs.readFileSync(path.join(root,'css/glass.css'),'utf8')+fs.readFileSync(process.env.WIDGET_CSS_PATH || path.join(root,'css/style.css'),'utf8');
 let client
 const types=['ring','gauge','temp','number','bar','text','status','icon','dual','percent','log'];
 let browser;
-before(async()=>{client=await require('./widget-build.cjs')(true);browser=await chromium.launch({channel:'chrome',headless:true});});
+before(async()=>{client=await require('./widget-build.cjs')(true);browser=await launchChrome();});
 after(async()=>{await browser?.close();});
 async function fixture(width,language='en-US'){
  const page=await browser.newPage({viewport:{width,height:1000}});
@@ -131,9 +131,9 @@ test('widget layout visual samples',async()=>{
    }
   });
   const dir=path.resolve(__dirname,'../../output/widget-layout');fs.mkdirSync(dir,{recursive:true});
-  await page.screenshot({path:path.join(dir,'desktop.png'),fullPage:true});
+  await savePreview(page, {path:path.join(dir,'desktop.png'),fullPage:true});
   await page.setViewportSize({width:375,height:1000});
-  await page.screenshot({path:path.join(dir,'mobile.png'),fullPage:true});
+  await savePreview(page, {path:path.join(dir,'mobile.png'),fullPage:true});
   assert.deepEqual(await violations(page),[]);
  }finally{await page.close();}
 });

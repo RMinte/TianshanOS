@@ -1,0 +1,55 @@
+name: WebUI browser group
+description: Run a business regression group in Chrome with the WebGL fallback
+inputs:
+  group:
+    description: Browser group from tests/prompts/browser-groups.cjs
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: '22'
+        cache: npm
+        cache-dependency-path: tests/prompts/package-lock.json
+    - run: npm ci --prefix tests/prompts
+      shell: bash
+    - name: Build the WebUI for this browser group
+      shell: bash
+      run: |
+        npm ci --prefix components/ts_webui/frontend
+        npm run build --prefix components/ts_webui/frontend
+    - name: Fetch matching ESP-IDF sources for the Origin regression
+      if: inputs.group == 'core'
+      shell: bash
+      run: |
+        export IDF_PATH="$RUNNER_TEMP/web-idf"
+        echo "IDF_PATH=$IDF_PATH" >> "$GITHUB_ENV"
+        git clone --depth 1 --branch "$IDF_VERSION" --filter=blob:none --sparse https://github.com/espressif/esp-idf.git "$IDF_PATH"
+        git -C "$IDF_PATH" sparse-checkout set components/esp_http_server
+    - name: Check Chrome
+      shell: bash
+      working-directory: tests/prompts
+      run: google-chrome --version || npx playwright install --with-deps chrome
+    - name: Run browser regressions
+      shell: bash
+      env:
+        GROUP: ${{ inputs.group }}
+        TS_TEST_DISABLE_WEBGL: '1'
+        TS_TEST_WEB_TLS: '1'
+        NODE_PATH: ${{ github.workspace }}/tests/prompts/node_modules
+      run: npm run test:browser --prefix tests/prompts -- "$GROUP"
+    - name: Offline xterm and vendor regressions
+      if: inputs.group == 'operations'
+      shell: bash
+      env:
+        TS_TEST_DISABLE_WEBGL: '1'
+        OFFLINE_RESULTS: ${{ runner.temp }}/xterm-source
+      run: npm run test:xterm --prefix tests/prompts
+    - uses: actions/upload-artifact@v4
+      if: failure()
+      with:
+        name: web-failures-${{ inputs.group }}
+        path: output/browser-failures/
+        if-no-files-found: ignore
+        retention-days: 3

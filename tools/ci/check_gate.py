@@ -2,7 +2,8 @@
 import json
 import os
 
-REQUIRED = ('web-tests', 'runtime-tests', 'build', 'web-artifacts')
+REQUIRED = ('web-tests', 'web-core', 'web-operations', 'web-automation',
+            'runtime-tests', 'build', 'web-artifacts')
 
 
 def boolean(value):

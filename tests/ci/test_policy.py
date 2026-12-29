@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 
 def load(name):
@@ -20,26 +22,43 @@ def load(name):
 profile, gate, web, release = [load(name) for name in ('check_profile', 'check_gate', 'check_web_artifacts', 'check_release_state')]
 
 class PolicyTests(unittest.TestCase):
+    def test_workflow_gates_each_browser_group(self):
+        workflow = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())
+        self.assertEqual(workflow['concurrency']['cancel-in-progress'], "${{ github.event_name == 'pull_request' }}")
+        jobs = workflow['jobs']
+        self.assertEqual(set(jobs['ci-gate']['needs']), {'changes', *gate.REQUIRED})
+        self.assertTrue({'web-tests', 'build', 'runtime-tests', 'web-artifacts'} <= set(gate.REQUIRED))
+        for group in ('core', 'operations', 'automation'):
+            name = 'web-' + group
+            self.assertIn(name, gate.REQUIRED)
+            steps = jobs[name]['steps']
+            self.assertEqual([step['with']['group'] for step in steps
+                              if step.get('uses') == './.github/actions/web-browser'], [group])
+
     def test_runtime_inputs_are_prepared_on_a_fresh_runner(self):
-        workflow=(ROOT/'.github/workflows/build.yml').read_text()
-        runtime=workflow.split('  runtime-tests:\n',1)[1].split('\n  build:\n',1)[0]
-        self.assertIn('needs: [changes, build]',runtime)
-        sparse=runtime.split('sparse-checkout set ',1)[1].split('\n',1)[0].split()
+        jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
+        runtime = jobs['runtime-tests']
+        self.assertEqual(set(runtime['needs']), {'changes', 'build'})
+        commands = '\n'.join(step.get('run', '') for step in runtime['steps'])
+        sparse = commands.split('sparse-checkout set ', 1)[1].splitlines()[0].split()
         referenced=set()
         for fixture in (ROOT/'tests/runtime').glob('*.py'):
             referenced.update(re.findall(r'components/([A-Za-z0-9_-]+)/',fixture.read_text()))
         sdk={name for name in referenced if not name.startswith(('ts_','ch405','espressif__'))}
-        self.assertNotIn('$IDF_PATH/components/json', runtime)
+        self.assertNotIn('$IDF_PATH/components/json', commands)
         self.assertNotIn('json', sdk)
         self.assertTrue(sdk <= {path.split('/')[1] for path in sparse},'Missing SDK runtime sources: '+str(sorted(sdk-{path.split('/')[1] for path in sparse})))
-        self.assertIn('name: runtime-dependencies-${{ github.sha }}',runtime)
-        self.assertIn('path: managed_components\n',runtime)
-        build=workflow.split('\n  build:\n',1)[1].split('\n  web-artifacts:\n',1)[0]
-        self.assertIn('name: runtime-dependencies-${{ github.sha }}',build)
-        self.assertIn('managed_components/espressif__esp_websocket_client/',build)
-        self.assertIn('managed_components/espressif__cjson/cJSON/',build)
-        self.assertIn('include-hidden-files: true',build)
-        self.assertIn('if-no-files-found: error',build)
+
+        def artifact(job, action):
+            return next(step['with'] for step in jobs[job]['steps']
+                        if step.get('uses', '').startswith('actions/' + action + '-artifact@')
+                        and step['with']['name'] == 'runtime-dependencies-${{ github.sha }}')
+        self.assertEqual(artifact('runtime-tests', 'download')['path'], 'managed_components')
+        upload = artifact('build', 'upload')
+        self.assertIn('managed_components/espressif__esp_websocket_client/', upload['path'])
+        self.assertIn('managed_components/espressif__cjson/cJSON/', upload['path'])
+        self.assertIs(upload['include-hidden-files'], True)
+        self.assertEqual(upload['if-no-files-found'], 'error')
 
     def test_events_keep_main_release_and_force_full(self):
         cases = [
@@ -121,9 +140,12 @@ class PolicyTests(unittest.TestCase):
     def test_gate_requires_selected_success_and_current_run_not_cancelled(self):
         for full in (True,False):
             gate.check_gate(self.needs(full),False)
-        for result in ('failure','cancelled','skipped'):
-            n=self.needs();n['build']['result']=result
-            with self.subTest(result=result),self.assertRaises(ValueError):gate.check_gate(n,False)
+        for job in gate.REQUIRED:
+            for result in ('failure', 'cancelled', 'skipped'):
+                needs = self.needs()
+                needs[job]['result'] = result
+                with self.subTest(job=job, result=result), self.assertRaises(ValueError):
+                    gate.check_gate(needs, False)
         with self.assertRaises(ValueError):gate.check_gate(self.needs(),True)
         n=self.needs();n['changes']['result']='failure'
         with self.assertRaises(ValueError):gate.check_gate(n,False)

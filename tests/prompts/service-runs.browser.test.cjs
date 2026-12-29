@@ -1,3 +1,4 @@
+const {savePreview} = require('./browser-launch.cjs');
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const kit=require('./pagekit.cjs'),{serviceFixture,OLD,NEW,START}=require('./service-runs-fixture.cjs');
@@ -145,7 +146,7 @@ test('both languages fit a phone and desktop with separate runs and long origina
    await run.page.evaluate(()=>showServiceRuns());
    assert.equal(await run.page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
    assert.equal(await run.page.locator('#service-runs-modal .sheet').evaluate(el=>el.scrollWidth>el.clientWidth),false);
-   await run.page.screenshot({path:path.join(dir,`service-runs-${lang}-${width}.png`)});
+   await savePreview(run.page, {path:path.join(dir,`service-runs-${lang}-${width}.png`)});
    assert.deepEqual(run.errors,[]);
   }finally{await run.close();}
  }
@@ -409,7 +410,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard has explicit contro
    await card.locator('.quick-action-foot').click();
    await card.click({position:{x:10,y:10}});
    for(const button of await card.locator('[data-quick-action]').all())assert.equal(await button.isVisible(),true);
-   await card.screenshot({path:path.resolve('output/playwright',`dashboard-controls-${lang}-${width}.png`)});
+   await savePreview(card, {path:path.resolve('output/playwright',`dashboard-controls-${lang}-${width}.png`)});
   }
   assert.equal(calls.filter(c=>c.endpoint==='automation/rules/trigger').length,0);
   const triggered=page.waitForRequest('**/api/v1/automation/rules/trigger');
@@ -498,7 +499,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: automatic retry status stays 
   assert.equal(calls.filter(c=>['automation/rules/trigger','ssh/services/start'].includes(c.endpoint)).length,0);
   await page.setViewportSize({width:390,height:1000});
   assert.equal(await page.locator('#quick-action-model-rule').evaluate(el=>el.scrollWidth>el.clientWidth),false);
-  await page.locator('#quick-action-model-rule').screenshot({path:path.resolve('output/playwright',`automatic-start-timeout-${lang}.png`)});
+  await savePreview(page.locator('#quick-action-model-rule'), {path:path.resolve('output/playwright',`automatic-start-timeout-${lang}.png`)});
  });
 });
 
@@ -543,11 +544,11 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard and command list sh
    await statusPosition(lamp,'.quick-action-head','.quick-action-name');
    assert.equal(await lamp.evaluate(el=>el.classList.contains('ok')),state==='ready');
   }
-  await page.locator('#quick-action-model-rule').screenshot({path:path.resolve('output/playwright',`status-top-right-home-desktop-${lang}.png`)});
+  await savePreview(page.locator('#quick-action-model-rule'), {path:path.resolve('output/playwright',`status-top-right-home-desktop-${lang}.png`)});
   await page.setViewportSize({width:390,height:1000});
   await statusPosition(lamp,'.quick-action-head','.quick-action-name');
   assert.equal(await page.locator('#quick-action-model-rule').evaluate(el=>el.scrollWidth>el.clientWidth),false);
-  await page.locator('#quick-action-model-rule').screenshot({path:path.resolve('output/playwright',`service-ready-home-${lang}.png`)});
+  await savePreview(page.locator('#quick-action-model-rule'), {path:path.resolve('output/playwright',`service-ready-home-${lang}.png`)});
   await page.evaluate(async()=>{await loadCommandsPage();selectHost('host-one');await refreshServiceStates();});
   const commandLamp=page.locator('#commands-list [data-service-commands]');
   assert.equal(await commandLamp.getAttribute('data-state'),'ready');
@@ -558,7 +559,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: dashboard and command list sh
    return {within:s.right<=r.right+1&&s.right<=a.left+1,sameRow,gap:s.left-t.right,below:s.top>=t.bottom-1};
   });
   assert(cmdBounds.within&&(cmdBounds.sameRow?cmdBounds.gap>=8:cmdBounds.below),'command status lamp aligns cleanly in header beside actions without overlapping the name');
-  await commandLamp.locator('xpath=ancestor::*[contains(@class,"command-card")][1]').screenshot({path:path.resolve('output/playwright',`status-top-right-command-${lang}.png`)});
+  await savePreview(commandLamp.locator('xpath=ancestor::*[contains(@class,"command-card")][1]'), {path:path.resolve('output/playwright',`status-top-right-command-${lang}.png`)});
   current.state='stopped';await page.evaluate(()=>refreshServiceStates());
   assert.equal(await commandLamp.getAttribute('data-state'),'stopped');assert.equal(await commandLamp.evaluate(el=>el.classList.contains('ok')),false);
   assert.equal(d.state.controls.length,0);assert.equal(d.state.starts.length,0);assert.equal(d.state.logs.length,0);

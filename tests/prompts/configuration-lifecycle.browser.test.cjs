@@ -1,3 +1,4 @@
+const {savePreview} = require('./browser-launch.cjs');
 const {test} = require('node:test'), assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const kit = require('./pagekit.cjs');
@@ -158,13 +159,13 @@ for(const language of ['zh-CN','en-US']) {
                     assert(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
                     await sheet.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
                     assert(await sheet.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'optical buffers must fit after painting');
-                    await page.screenshot({path:path.join(out,`${id}-${language}-${width}.png`)});await page.locator('#'+id+' .sf button').first().click();await page.locator('#'+id).waitFor({state:'detached'});
+                    await savePreview(page, {path:path.join(out,`${id}-${language}-${width}.png`)});await page.locator('#'+id+' .sf button').first().click();await page.locator('#'+id).waitFor({state:'detached'});
                 }
                 await page.evaluate(async()=>{await loadSecurityPage();await refreshSshHostsList();editSshHost('host');});
                 const hostSheet=page.locator('#host-edit-modal .sheet');
                 await hostSheet.locator('.sf button').first().hover();
                 assert(await hostSheet.evaluate(el=>[el,el.querySelector('.sb')].every(box=>box.scrollWidth<=box.clientWidth+1)));
-                await page.screenshot({path:path.join(out,`host-edit-${language}-${width}.png`)});await page.locator('#host-edit-modal .sf button').first().click();await page.locator('#host-edit-modal').waitFor({state:'detached'});
+                await savePreview(page, {path:path.join(out,`host-edit-${language}-${width}.png`)});await page.locator('#host-edit-modal .sf button').first().click();await page.locator('#host-edit-modal').waitFor({state:'detached'});
             }
         });
     });

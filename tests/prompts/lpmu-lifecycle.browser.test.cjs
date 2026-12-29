@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const {chromium} = require('playwright');
+const {launchChrome} = require('./browser-launch.cjs');
 const {root:sourceRoot} = require('./harness.cjs');
 const root = process.env.LPMU_WEB_ROOT ? path.resolve(process.env.LPMU_WEB_ROOT) : sourceRoot;
 
@@ -21,7 +21,7 @@ before(async () => {
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${server.address().port}`;
-    browser = await chromium.launch({channel:'chrome', headless:true});
+    browser = await launchChrome();
 });
 after(async () => { await browser?.close(); await new Promise(resolve => server?.close(resolve)); });
 
@@ -380,7 +380,7 @@ for (const language of ['zh-CN', 'en-US']) {
                     assert.equal(style.groupBackground,'rgba(255, 255, 255, 0.78)');assert.equal(style.groupRadius,'10px');assert.equal(style.rowHeight,'48px');
                     assert.equal(style.labelColor,'rgb(29, 29, 31)');assert.equal(style.labelFont,'14px');assert.equal(style.labelLine,'20px');
                     assert.equal(style.reasonFont,'14px');assert.equal(style.reasonLine,'20px');assert.equal(style.logFont,'12px');assert.equal(style.logLine,'18px');
-                    if(expanded) {
+                    if(expanded && !process.env.CI) {
                         const dir=path.resolve('output/lpmu-log-style-20261009',process.env.LPMU_WEB_ROOT?'built-visuals':'source-visuals');
                         fs.mkdirSync(dir,{recursive:true});
                         await page.screenshot({path:path.join(dir,`${language}-${width}.png`)});

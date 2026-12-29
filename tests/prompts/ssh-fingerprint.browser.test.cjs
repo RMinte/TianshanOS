@@ -7,7 +7,7 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http'), fs = require('node:fs'), path = require('node:path');
-const {chromium} = require('playwright');
+const {launchChrome} = require('./browser-launch.cjs');
 const {root} = require('./harness.cjs');
 
 const fixtureDir = path.resolve(__dirname, '../fixtures/ssh-fingerprint');
@@ -18,7 +18,7 @@ const host = {id: 'test@192.0.2.8', host: '192.0.2.8', port: 22, username: 'test
 const TEST_BUTTON = '#ssh-hosts-table-body button[data-test-host="0"]';
 
 let browser;
-before(async () => { browser = await chromium.launch({channel: 'chrome', headless: true}); });
+before(async () => { browser = await launchChrome(); });
 after(async () => { await browser?.close(); });
 
 // respond(params, n) returns the raw response body for the n-th ssh.exec request.
