@@ -194,7 +194,11 @@ static unsigned log_frames_by_fd[32],history_frames_by_fd[32];
 static void observe_logs(httpd_ws_frame_t *frame){
  cJSON *msg=cJSON_ParseWithLength((char*)frame->payload,frame->len);const char *type=cJSON_GetStringValue(cJSON_GetObjectItem(msg,"type"));
  if(type&&!strcmp(type,"log"))log_frames_by_fd[sent_fd]++;
- if(type&&!strcmp(type,"log_history"))history_frames_by_fd[sent_fd]++;
+ if(type&&!strcmp(type,"log_history")){
+  history_frames_by_fd[sent_fd]++;
+  cJSON *row=cJSON_GetArrayItem(cJSON_GetObjectItem(msg,"logs"),0);
+  assert(cJSON_GetNumberValue(cJSON_GetObjectItem(row,"seq"))==log_fixture.seq);
+ }
  cJSON_Delete(msg);
 }
 static void logs_authorization(void){
@@ -210,6 +214,10 @@ static void logs_authorization(void){
  assert(log_history_reads==before&&s_clients[0].type!=WS_CLIENT_TYPE_LOG);
  admin_level=TS_PERM_ADMIN;send_message(1,"{\"type\":\"log_subscribe\",\"minLevel\":5}");assert(strstr(payloads[1],"log_subscribed"));
  send_message(1,messages[2]);assert(log_history_reads==before+1&&strstr(payloads[1],"SYNTHETIC PRIVATE LOG"));
+ log_ws_callback(&log_fixture,NULL);pump();
+ cJSON *live=cJSON_Parse(payloads[1]);
+ assert(cJSON_GetNumberValue(cJSON_GetObjectItem(live,"seq"))==log_fixture.seq);
+ cJSON_Delete(live);
  send_message(2,"{\"type\":\"auth\",\"token\":\"root-token\"}");send_message(2,"{\"type\":\"log_subscribe\",\"minLevel\":5}");send_message(2,messages[2]);assert(strstr(payloads[2],"SYNTHETIC PRIVATE LOG"));
  /* A future producer cannot bypass role checks by setting an anonymous log filter. */
  ts_ws_peer_log_level(peer(3),5);httpd_ws_frame_t log={.type=1,.payload=(uint8_t*)"{\"type\":\"log\",\"message\":\"fixture\"}",.len=strlen("{\"type\":\"log\",\"message\":\"fixture\"}")};

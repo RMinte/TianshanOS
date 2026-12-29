@@ -112,7 +112,7 @@ test('terminal logs receive history and live messages only while the modal is op
   await refresh();
   await modal.getByRole('button',{name:'Clear logs',exact:true}).click();
   await history('before clear');
-  assert.equal(await page.evaluate(()=>modalLogEntries.length),0);
+  assert.equal(await page.evaluate(()=>modalLogEntries.size),0);
   await page.evaluate(()=>ws.suspend());
   await modal.locator('#modal-ws-status.connecting').waitFor();
   await page.evaluate(()=>{ws.connect();ws.ws.open();ws.ws.message({type:'auth_ok'});});
@@ -122,7 +122,7 @@ test('terminal logs receive history and live messages only while the modal is op
   await close();
   await open();
   await history('old window');
-  assert.equal(await page.evaluate(()=>modalLogEntries.length),0);
+  assert.equal(await page.evaluate(()=>modalLogEntries.size),0);
   await ack();
   assert.deepEqual(await logCommands(),['log_subscribe','log_get_history','log_unsubscribe','log_subscribe','log_get_history']);
   // Previous history did not reply. A retry cannot mistake it for the next snapshot.
@@ -131,13 +131,13 @@ test('terminal logs receive history and live messages only while the modal is op
   await ack();
   assert.deepEqual((await logCommands()).slice(5),['log_subscribe','log_get_history']);
   await history('fresh');
-  assert.deepEqual(await page.evaluate(()=>modalLogEntries.map(e=>e.message)),['fresh']);
+  assert.deepEqual(await page.evaluate(()=>[...modalLogEntries.values()].map(e=>e.message)),['fresh']);
   await close();
   await page.evaluate(()=>ws.onConnect());
   assert.deepEqual((await logCommands()).slice(7),['log_unsubscribe']);
   await send({type:'log',message:'late live update'});
   await history('late history');
-  assert.equal(await page.evaluate(()=>modalLogEntries.length),0);
+  assert.equal(await page.evaluate(()=>modalLogEntries.size),0);
   await open();
   await close();
   await open();
@@ -153,6 +153,62 @@ test('terminal logs receive history and live messages only while the modal is op
   await modal.locator('#modal-ws-status.connecting').waitFor();
   assert.deepEqual(errors,[]);
  } finally {await context.close();}
+});
+
+test('terminal history and live frames share a sequence across refresh, clear and reconnect',async()=>{
+ const {page,context,errors}=await sessionPage('en-US');
+ try {
+  await formLogin(page,'root');
+  await page.locator('a.nav-link[href="#/terminal"]').click();
+  const connect=()=>page.evaluate(()=>{ws.connect();ws.ws.open();ws.ws.message({type:'auth_ok'});});
+  await connect();
+  await page.getByRole('button',{name:'System logs',exact:true}).click();
+  const modal=page.locator('#terminal-logs-modal');
+  const refresh=()=>modal.getByRole('button',{name:'Refresh logs',exact:true}).click();
+  const send=frame=>page.evaluate(frame=>ws.ws.message(frame),frame);
+  const ack=()=>send({type:'log_subscribed',minLevel:3});
+  const row=(seq,message=String(seq))=>({seq,message,timestamp:1234,level:2,tag:'same'});
+  const live=(seq,message)=>send({type:'log',...row(seq,message)});
+  const history=(...logs)=>send({type:'log_history',logs});
+  const rows=()=>modal.locator('.log-message').allTextContents();
+  await ack();
+  await live(2);
+  await history(row(1),row(2));
+  assert.deepEqual(await rows(),['1','2']);
+  await live(2);
+  assert.deepEqual(await rows(),['1','2']);
+
+  await refresh();
+  await live(4);
+  await live(5);
+  await history(row(3),row(4));
+  assert.deepEqual(await rows(),['3','4','5']);
+  await live(8,'later');
+  await live(7,'alarm');
+  await live(6,'alarm');
+  assert.deepEqual(await rows(),['3','4','5','alarm','alarm','later']);
+
+  await refresh();
+  await modal.getByRole('button',{name:'Clear logs',exact:true}).click();
+  await history(row(7));
+  await live(6);
+  await live(9);
+  assert.deepEqual(await rows(),['9']);
+  await refresh();
+  await history(row(6),row(7),row(8));
+  assert.deepEqual(await rows(),['6','7','8']);
+
+  await page.evaluate(()=>ws.suspend());
+  await connect();await ack();
+  await live(2,'new');
+  await history(row(1,'boot'),row(2,'new'));
+  assert.deepEqual(await rows(),['boot','new']);
+  await refresh();
+  await live(2,'new');
+  await history(row(1,'boot'));
+  assert.deepEqual(await rows(),['boot','new']);
+  assert.deepEqual(errors,[]);
+ }finally{await context.close();}
 });
 
 async function sessionView(page) {

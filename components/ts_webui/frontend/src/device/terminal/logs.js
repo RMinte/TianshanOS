@@ -62,7 +62,7 @@ function terminalDisconnect() {
 }
 
 // 终端页面日志模态框
-const modalLogEntries = [];
+let modalLogEntries = new Map();
 let modalLogDebounceTimer = null;
 let modalLogOpen = false;
 const MAX_MODAL_LOG_ENTRIES = 1000;
@@ -79,7 +79,7 @@ function showTerminalLogsModal() {
     Tianshan.setSheetOpen(modal.id,true);
     modalLogOpen = true;
     logsCleared = false;
-    modalLogEntries.length = 0;
+    modalLogEntries.clear();
     Tianshan.setLogs(null);
     updateModalWsStatus();
     subscribeToModalLogs();
@@ -91,7 +91,7 @@ function closeTerminalLogsModal() {
     clearTimeout(modalLogDebounceTimer);
     if (logStream) window.ws.send({type:'log_unsubscribe'});
     logStream = null;
-    modalLogEntries.length = 0;
+    modalLogEntries.clear();
     Tianshan.setSheetOpen('terminal-logs-modal',false);
 }
 
@@ -108,21 +108,28 @@ function requestLogSubscription() {
 
 function subscribeToModalLogs() {
     if (!modalLogOpen || logStream || window.ws?.readyState !== WebSocket.OPEN) return;
-    logStream = {ready:false, liveSinceRequest:null};
+    // A new connection may be a new boot, with sequence numbers starting at 1.
+    logStream = {ready:false, history:null, highestSeq:0, clearedSeq:0};
+    if (modalLogEntries.size) {
+        modalLogEntries.clear();
+        renderModalLogs();
+    }
     requestLogSubscription();
 }
 
 function loadModalHistoryLogs() {
     logsCleared = false;
     if (!logStream) return subscribeToModalLogs();
+    logStream.clearedSeq = 0;
     if (pendingLogAcks) return;
-    if (logStream.liveSinceRequest !== null) {
+    if (logStream.history) {
         // No request IDs. A manual retry after a missing reply needs an
         // ordered acknowledgement before the next history can be accepted.
-        logStream.liveSinceRequest = null;
+        logStream.history = null;
         return requestLogSubscription();
     }
-    logStream.liveSinceRequest = 0;
+    // Tag live entries with the request they arrived during, independent of arrival order.
+    logStream.history = Symbol();
     window.ws.send({type:'log_get_history',limit:500,minLevel:1,maxLevel:Number(Tianshan.logLevel())});
 }
 
@@ -154,7 +161,7 @@ function renderModalLogs() {
     const keywordFilter = document.getElementById('modal-log-keyword-filter')?.value.toLowerCase().trim() || '';
 
     // 过滤日志
-    let filtered = modalLogEntries.filter(entry => {
+    const filtered = [...modalLogEntries.values()].filter(entry => {
         // 级别过滤
         if (entry.level > levelFilter) return false;
         // TAG 过滤
@@ -164,18 +171,19 @@ function renderModalLogs() {
         return true;
     });
 
-    Tianshan.setLogs({entries:filtered,total:modalLogEntries.length,keyword:keywordFilter});
+    Tianshan.setLogs({entries:filtered,total:modalLogEntries.size,keyword:keywordFilter});
 }
 
 function clearModalLogs() {
     logsCleared = true;
-    modalLogEntries.length = 0;
+    if (logStream) logStream.clearedSeq = logStream.highestSeq;
+    modalLogEntries.clear();
     renderModalLogs();
 }
 
-function modalLogEntry(msg) {
+function modalLogEntry(msg, request) {
     const level = msg.level || 3;
-    return {level,levelName:getLevelName(level),tag:msg.tag || 'unknown',message:msg.message || '',
+    return {seq:msg.seq,request,level,levelName:getLevelName(level),tag:msg.tag || 'unknown',message:msg.message || '',
         timestamp:msg.timestamp ?? Date.now(),task:msg.task || ''};
 }
 
@@ -192,17 +200,40 @@ function handleModalLogMessage(msg) {
     }
     if (!logStream?.ready) return;
     if (msg.type === 'log_history') {
-        const live = logStream.liveSinceRequest;
-        logStream.liveSinceRequest = null;
-        if (live === null || logsCleared) return;
-        // Replace only the rows present when the request was sent.
-        modalLogEntries.splice(0, Math.max(0,modalLogEntries.length-live), ...msg.logs.map(modalLogEntry));
+        const request = logStream.history;
+        logStream.history = null;
+        if (!request || logsCleared) return;
+        const live = [...modalLogEntries.values()].filter(row => row.request === request);
+        modalLogEntries.clear();
+        appendModalLogs(msg.logs.map(row => modalLogEntry(row)).concat(live));
     } else {
-        if (logStream.liveSinceRequest !== null) ++logStream.liveSinceRequest;
-        modalLogEntries.push(modalLogEntry(msg));
+        appendModalLogs([modalLogEntry(msg,logStream.history)]);
     }
-    if (modalLogEntries.length > MAX_MODAL_LOG_ENTRIES)
-        modalLogEntries.splice(0,modalLogEntries.length-MAX_MODAL_LOG_ENTRIES);
+}
+
+function appendModalLogs(rows) {
+    let reorder = false, added = false;
+    for (const row of rows) {
+        const seq = row.seq;
+        if (seq != null) {
+            if (seq <= logStream.clearedSeq) continue;
+            const previous = modalLogEntries.get(seq);
+            if (previous) {
+                // A previously displayed row can also arrive live during a refresh.
+                if (row.request) previous.request = row.request;
+                continue;
+            }
+            if (seq < logStream.highestSeq) reorder = true;
+            else logStream.highestSeq = seq;
+        }
+        // Older firmware has no record identity. Keep each occurrence in wire order.
+        modalLogEntries.set(seq ?? Symbol(),row);
+        added = true;
+    }
+    if (!added && rows.length) return;
+    if (reorder) modalLogEntries = new Map([...modalLogEntries].sort(([,a],[,b]) => a.seq-b.seq));
+    while (modalLogEntries.size > MAX_MODAL_LOG_ENTRIES)
+        modalLogEntries.delete(modalLogEntries.keys().next().value);
     renderModalLogs();
 }
 
