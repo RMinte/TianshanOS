@@ -50,5 +50,5 @@ export function inspection<T>(elementId:string,width:number,operation:string,fai
    </GlassDialogContent>
   </GlassDialog>
  }
- return {show,hide,refresh,View}
+ return {show,hide,View}
 }

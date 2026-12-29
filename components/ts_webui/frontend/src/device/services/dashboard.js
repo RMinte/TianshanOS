@@ -4,14 +4,11 @@ import {
     capturePageValidity, configurationRead, configurationVersion, recordConfigurationList, runtimeText
 } from "../config/store.js"
 import {
-    SERVICE_CHANGE_TOPIC, refreshInterval, setRefreshIntervalState, subscriptionManager, ws
+    SERVICE_CHANGE_TOPIC, subscriptionManager, ws
 } from "../session/connection.js"
-import {
-    stopClock, stopLpmuStatePolling, updateTimeInfo
-} from "../system/dashboard.js"
-import { logWidgetTimers, stopLogReading } from "../widgets/dashboard.js"
+import { updateTimeInfo } from "../system/dashboard.js"
 import { renderQuickActionNotice } from "../commands/catalog.js"
-import { currentNohupInfo, releaseExecDisplay, serviceStartInFlight } from "../commands/execution.js"
+import { currentNohupInfo, serviceStartInFlight } from "../commands/execution.js"
 import { maintenanceLocked, setMaintenanceLockedState } from "../security/account.js"
 import { confirmAction, reportFailure, showToast } from "../shared/feedback.js"
 import { updateAutomationLock } from "../automation/rules.js"
@@ -437,27 +434,6 @@ async function showServiceRunLog(runId, follow = false) {
 let _quickActionTriggerCooldownUntil = 0;
 let _quickActionLastTriggeredId = '';
 
-/** 供 router 在页面切换时取消快捷操作定时器，并销毁拖拽排序（防止 ghost 残留） */
-window.stopSystemPageTimers = function() {
-    Tianshan.quickState(null);
-    Tianshan.widgetPanel(null);
-    releaseExecDisplay();
-    clearInterval(refreshInterval);
-    setRefreshIntervalState(null);
-    stopClock?.();
-    stopLpmuStatePolling();
-    for (const id of Object.keys(logWidgetTimers)) stopLogReading(id);
-    stopServiceStatusRefresh();
-    if (typeof window._destroyWidgetSort === 'function') {
-        window._destroyWidgetSort();
-        window._destroyWidgetSort = null;
-    }
-    if (typeof window._destroyQuickSort === 'function') {
-        window._destroyQuickSort();
-        window._destroyQuickSort = null;
-    }
-};
-
 /**
  * 触发快捷操作
  * @param {string} ruleId - 规则 ID
@@ -552,15 +528,10 @@ async function syncTimeFromBrowser(silent = false) {
 function setServiceStatusReadState(next){ serviceStatusRead=next; return next; }
 
 export {
-    _quickActionLastTriggeredId, _quickActionTriggerCooldownUntil, advanceServiceState,
-    automaticStartMessage, automaticStartPoll, closeRunLog, historyFilter, olderServiceRun, phaseRank,
-    quickActionBlockReason, quickActionStopProcess, readServiceTargets, refreshQuickActions,
-    refreshServiceStates, renderAutomaticStarts, renderServiceLamps, renderServiceOperation,
-    renderServiceRuns, requestServiceControl, serviceLamp, serviceLampState, serviceRunText,
-    serviceRuns, serviceSnapshotAt, serviceSnapshotSocket, serviceStateLabel, serviceStateVersions,
-    serviceStatusRead, serviceStatusRefreshInterval, serviceStopInFlight, serviceVerifyInFlight,
+    automaticStartMessage, quickActionStopProcess, refreshQuickActions, refreshServiceStates,
+    renderAutomaticStarts, renderServiceLamps, serviceLamp, serviceRunText, serviceRuns,
     setServiceStatusReadState, showQuickActionLogs, showServiceRunLog, showServiceRuns,
-    startAutomaticStartRefresh, startServiceStatusRefresh, stopQuickAction, stopServiceStatusRefresh,
-    syncTimeFromBrowser, triggerQuickAction, verifyServiceState, waitServiceOperation,
-    watchDashboardServices
+    startAutomaticStartRefresh, startServiceStatusRefresh, stopQuickAction,
+    stopServiceStatusRefresh, syncTimeFromBrowser, triggerQuickAction, verifyServiceState,
+    waitServiceOperation, watchDashboardServices
 }

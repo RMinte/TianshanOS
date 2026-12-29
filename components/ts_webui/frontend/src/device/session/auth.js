@@ -1,6 +1,9 @@
+import { resetCommandHosts } from "../commands/catalog.js"
+import { invalidateConfigurationLists } from "../config/store.js"
+import { disposeTerminal } from "../terminal/logs.js"
 import { subscriptionManager, ws } from "./connection.js"
 import { renderWsStatus, setLastPowerEventState } from "./events.js"
-import { licenseRequest, setDeviceLicenseState } from "../security/account.js"
+import { licenseRequest, resetSecurityHosts, setDeviceLicenseState } from "../security/account.js"
 import { setKeyGenerationUnconfirmedState } from "../security/trust.js"
 import { clearAllToasts, failureText, showToast } from "../shared/feedback.js"
 import { setOtaUpdateHint } from "../ota/upgrade.js"
@@ -98,11 +101,14 @@ function readLicenseStatus() {
 }
 
 window.addEventListener('authChanged', () => {
+    invalidateConfigurationLists();
+    resetSecurityHosts();
+    resetCommandHosts();
     // Registered before TianshanWS. Remove its auto-reconnect listener before
     // a cleared identity can initiate an anonymous handshake.
     if (!api.token) {
         ws?.disconnect();
-        window.destroyWebTerminal?.();
+        disposeTerminal();
         setLastPowerEventState(null);
         clearAllToasts();
     } else if (ws && !ws.shouldReconnect && router.canNavigate()) {
@@ -142,6 +148,10 @@ function validateStoredSession() {
     return check;
 }
 
+window.addEventListener('languageChanged', event => {
+    if (!event.detail?.initial) updateAuthUI();
+});
+
 function updateAuthUI() {
     const logged=api.isLoggedIn();
     Tianshan.resources.account({logged,language:i18n.getLanguage(),
@@ -178,8 +188,7 @@ function showLoginModal(options = {}) {
         for (const overlay of document.querySelectorAll('body > .modal:not(#login-modal):not(.hidden)')) {
             overlay.classList.add('hidden');
         }
-        window.closeLanguageMenu();
-        window.closeThemeMenu?.();
+        Tianshan.closePreferences();
         clearAllToasts();
         updateAuthUI();
     }
@@ -195,8 +204,7 @@ function showLoginModal(options = {}) {
 function closeLoginModal(success = false) {
     const modal = document.getElementById('login-modal');
     loginScreen.close(success);
-    window.closeLanguageMenu();
-    window.closeThemeMenu?.();
+    Tianshan.closePreferences();
     modal.classList.add('hidden');
     document.body.classList.remove('is-auth-gate');
     document.documentElement.dataset.auth = 'authenticated';
@@ -405,9 +413,6 @@ function closePasswordChangeModal(){
 }
 
 export {
-    activationSession, closeLoginModal, closePasswordChangeModal, enterWorkbench, initializeAuth,
-    loginEffects, loginScreen, logout, onSecurityPage, readLicenseStatus, refreshActivationBanner,
-    restoringSession, showActivationReminder, showLoginModal, showPasswordChangeReminder,
-    startActivationSession, updateActivationLink, updateAuthUI,
-    validateStoredSession
+    activationSession, enterWorkbench, initializeAuth, loginEffects, logout, readLicenseStatus,
+    refreshActivationBanner, showLoginModal, updateActivationLink, validateStoredSession
 }

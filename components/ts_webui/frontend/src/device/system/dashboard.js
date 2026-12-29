@@ -1,10 +1,10 @@
 import { visibleInterval } from "../shared/visibleInterval.js"
 import { bindQuickOrder } from '../services/quickOrder.js'
 import { capturePageValidity } from "../config/store.js"
-import { refreshInterval, subscriptionManager } from "../session/connection.js"
+import { subscriptionManager } from "../session/connection.js"
 import { isEnglish, syncPowerButton } from "../shared/controls.js"
 import {
-    disposeFanPanel, refreshFans, stopFanPlotResizeObserver, updateFanInfo, updateServiceList
+    disposeFanPanel, refreshFans, updateFanInfo, updateServiceList
 } from "../thermal/telemetry.js"
 import { confirmReboot, showFanSettingsModal, submitAfterSlide } from "../thermal/settings.js"
 import { refreshSystemLeds } from "../led/dashboard.js"
@@ -27,15 +27,18 @@ import {
 
 async function loadSystemPage() {
     const pageCurrent = capturePageValidity();
-    clearInterval(refreshInterval);
 
-    // 停止服务状态刷新（切换页面时会重新启动）
-    stopServiceStatusRefresh();
-    stopFanPlotResizeObserver();
     resetCpuSmoother();
-    if (typeof router !== 'undefined') router.navigation?.onDispose(() => {
-        stopFanPlotResizeObserver();
+    router.navigation?.onDispose(() => {
+        stopClock?.();
+        stopClock = null;
+        stopDeviceStateMonitor();
+        stopLpmuStatePolling();
+        disposeFanPanel();
         resetCpuSmoother();
+        stopServiceStatusRefresh();
+        Tianshan.quickState(null);
+        Tianshan.widgetPanel(null);
     });
 
     Tianshan.renderFans('loading');
@@ -70,13 +73,11 @@ async function loadSystemPage() {
 
 
     syncSysOtaBadge();
-    if (typeof router !== 'undefined') router.navigation?.onDispose(disposeFanPanel);
 
     const quickGrid = document.getElementById('quick-actions-grid');
-    window._destroyQuickSort?.();
     if (api.isAdmin()) {
         quickGrid.quickOrder = bindQuickOrder(quickGrid, pageCurrent);
-        window._destroyQuickSort = quickGrid.quickOrder.destroy;
+        router.navigation?.onDispose(quickGrid.quickOrder.destroy);
     }
 
     // 订阅 WebSocket 实时更新 - 使用聚合订阅（system.dashboard）
@@ -141,7 +142,7 @@ async function loadSystemPage() {
                 renderDataWidgets();
             }
         });
-        window._destroyWidgetSort = destroyWidgetSort;
+        router.navigation?.onDispose(destroyWidgetSort);
     }
     // 首屏先读风扇和供电。两路各自完成后取下一项，卡片不等其他系统信息。
     const reads = [
@@ -389,7 +390,7 @@ async function runPowerWriteGate(fn) {
     }
 }
 
-async function fetchProtectionStatus({ modalOwner = null } = {}) {
+async function fetchProtectionStatus() {
     if (powerProtectionState.writing) return false;
     const startEpoch = powerProtectionState.writeEpoch;
     const seq = ++powerProtectionState.readSeq;
@@ -397,9 +398,6 @@ async function fetchProtectionStatus({ modalOwner = null } = {}) {
         const res = await api.powerProtectionStatus();
         if (powerProtectionState.writing || powerProtectionState.writeEpoch !== startEpoch || powerProtectionState.readSeq !== seq) {
             return false;
-        }
-        if (modalOwner && !shutdownSettingsCurrent(modalOwner)) {
-            // 弹窗已关闭但本次读取结果仍是最新的设备状态，允许更新状态机（不碰旧 DOM）
         }
         if (res && res.code === 0 && res.data) {
             if (res.data.initialized === false) {
@@ -561,7 +559,6 @@ let lpmuState = 'unknown';
 let deviceStateInterval = null;
 let lpmuPollingInterval = null;
 let lpmuPollingStartTime = 0;
-let lpmuPollingMode = 'startup'; // 'startup' | 'shutdown'
 
 async function toggleLpmuPower() {
     return submitAfterSlide(t('system.lpmuTriggerConfirm'), {
@@ -602,7 +599,6 @@ function startLpmuStatePolling(wasOnline = false) {
     stopLpmuStatePolling();
     const generation = lpmuPollGeneration;
     lpmuState = 'detecting';
-    lpmuPollingMode = wasOnline ? 'shutdown' : 'startup';
     updateLpmuPowerButton();
     lpmuPollingStartTime = Date.now();
     const minWaitSec = wasOnline ? 40 : 0;
@@ -1001,17 +997,7 @@ function updatePowerInfo(data) {
 }
 
 export {
-    CPU_SMOOTH_ALPHA, CPU_SMOOTH_DEADBAND, CPU_SMOOTH_GAP_MS, CPU_SMOOTH_WINDOW_MS, USB_MUX_TARGETS,
-    agxPowerState, applyProtectionWriteResult, autoSyncTriggered, computerDisplayName, cpuSmoothState,
-    deviceStateInterval, fetchProtectionStatus, formatBootTimestamp, loadSystemPage, stopClock,
-    lpmuPollGeneration, lpmuPollingInterval, lpmuPollingMode, lpmuPollingStartTime, lpmuState, memPair,
-    parseCpuUsage, powerProtectionState, refreshAgxPowerState, refreshLpmuState, refreshPowerReadings,
-    refreshServicesAndLeds, refreshSystemOverview, refreshSystemPage, refreshSystemPageOnce,
-    refreshUsbMuxStatus, renderProtectionSwitchState, resetCpuSmoother, runPowerWriteGate, sendAgxPower,
-    sendLpmuPulse, setNetLinkState, startDeviceStateMonitor,
-    startLocalTimeUpdate, startLpmuStatePolling, stepCpuChannel, stopDeviceStateMonitor,
-    stopLpmuStatePolling, syncMarquee, toggleAgxPower, toggleLpmuPower, toggleProtection, toggleUsbMux,
-    updateAgxPowerButton, updateCpuInfo, updateLocalTime, updateLpmuPowerButton, updateMemoryInfo,
-    updateNetworkInfo, updatePowerInfo, updateSystemInfo, updateTimeInfo, updateUsbMuxButton,
-    usbMuxConfigured, usbMuxDisplayName, usbMuxTarget
+    applyProtectionWriteResult, computerDisplayName, fetchProtectionStatus, loadSystemPage,
+    powerProtectionState, refreshSystemPage, refreshSystemPageOnce, renderProtectionSwitchState,
+    resetCpuSmoother, runPowerWriteGate, syncMarquee, toggleProtection, updateTimeInfo
 }

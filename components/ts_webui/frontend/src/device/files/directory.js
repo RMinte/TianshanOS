@@ -1,5 +1,4 @@
 import { capturePageValidity } from "../config/store.js"
-import { refreshInterval } from "../session/connection.js"
 import {
     FILES_THUMB_MAX_AUTO_BYTES, canIssueSdWrite, canRenderSdWriteControls, canStartSdWriteUi,
     canWriteSdUi, currentFilePath, directoryGeneration, filesBatchDeleteToken, filesDropState,
@@ -201,13 +200,11 @@ async function loadFilesPage() {
     const initialViewMode = preserveFromLang
         ? (startPath === '/sdcard/images' && savedLangState.viewMode === 'list' ? 'list' : (startPath === '/sdcard/images' ? 'grid' : 'list'))
         : (startPath === '/sdcard/images' ? 'grid' : 'list');
-    clearInterval(refreshInterval);
     disposeFilesPageResources();
 
     setCurrentFilePathState(startPath);
     setFilesViewModeState(initialViewMode);
 
-    const content = document.getElementById('page-content');
     Tianshan.setDirectory();
     Tianshan.setCrumbs(null);
     Tianshan.setFlash(null);
@@ -590,7 +587,7 @@ function renderSdEmptyOrMissing(listContainer,path,isMissing){
     const quick=findQuickDir(path),writable=canRenderSdWriteControls(path),disabled=sdMountState.busy;
     const actions=[];
     if(isMissing&&writable&&quick&&!sdInitUI.legacyMode())
-        actions.push({className:'btn-fill-shortcut',disabled,label:t('sdCard.missingFillShortcut'),run:()=>sdInitUI.openFillDialog()});
+        actions.push({className:'btn-fill-shortcut',disabled,label:t('sdCard.missingFillShortcut'),run:()=>sdInitUI.openCard('fill')});
     if(isMissing&&writable)
         actions.push({className:'btn-create-missing',disabled,path,icon:'ri-folder-add-line',label:t('filePage.createDir'),run:()=>createMissingDirectory(path)});
     if(writable)actions.push({className:'btn-empty-upload',disabled,icon:'ri-upload-line',label:t('files.uploadFiles'),run:showUploadDialog});
@@ -797,10 +794,7 @@ async function loadDirectory(path, { preserveViewMode = false } = {}) {
 
 // 事件委托处理文件列表与画廊点击
 export {
-    batchDelete, batchDownload, clearSelection, createMissingDirectory,
-    loadDirectory, loadFilesPage, loadSpiffsDirectory, mountSdCard, refreshFilesPage,
-    renderSdEmptyOrMissing, renderSdEntries, renderSdErrorNotice,
-    renderSdUnmountedNotice, renderSpiffsFoldSection, selectedFiles, setFilesViewMode, setSdView,
-    setupPanelDragAndDrop, showOperationSummary, toggleFileSelection, toggleSelectAll, unmountSdCard,
-    updateSelectionUI
+    loadDirectory, loadFilesPage, mountSdCard, refreshFilesPage, renderSdUnmountedNotice,
+    renderSpiffsFoldSection, selectedFiles, setFilesViewMode, setSdView, showOperationSummary,
+    unmountSdCard, updateSelectionUI
 }

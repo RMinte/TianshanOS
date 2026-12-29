@@ -22,8 +22,5 @@ function showMemoryDetailModal() {
     });
 }
 function hideMemoryDetailModal() { Tianshan.memory.hide(); }
-function refreshMemoryDetail() { return Tianshan.memory.refresh(); }
 
-// 导出全局函数
-
-export { hideMemoryDetailModal, refreshMemoryDetail, servicePhaseLabel, showMemoryDetailModal, userStateLabel }
+export { servicePhaseLabel, showMemoryDetailModal, userStateLabel }

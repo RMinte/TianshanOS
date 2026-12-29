@@ -80,6 +80,13 @@ async function otaPage(language, mode, run) {
         });
         await d.page.waitForSelector('#ota-server-input');
         await d.page.locator('#ota-server-input').fill('https://ota.fixture.invalid');
+        if (mode === 'retry-web') {
+            await d.page.route('**/api/v1/ota/www*',async route=>{
+                reached.resolve();
+                await gate.promise;
+                await route.continue();
+            },{times:1});
+        }
         if (!mode.startsWith('manual-')) {
             await d.page.locator('#ota-check-btn').click();
             await d.page.locator('#ota-server-start').click();
@@ -88,6 +95,89 @@ async function otaPage(language, mode, run) {
         finally { gate.resolve(); }
     });
 }
+
+async function leaveDuringWebStart({page,state,reached,gate}, reply) {
+    await manualInput(page,'URL',true);
+    await page.evaluate(()=>otaFromUrl());
+    await page.route('**/api/v1/ota/www/start',async route=>{
+        reached.resolve();
+        await gate.promise;
+        await reply(route);
+    });
+    state.app='pending_reboot';
+    await page.evaluate(()=>{window.otaTestStart=refreshOtaProgress();});
+    await reached.promise;
+    await leaveOtaPage(page);
+}
+
+test('a late WWW start cannot restart page polling, but reboot verification survives navigation',async()=>{
+    await otaPage('en-US','manual-www-navigation',async fixture=>{
+        const {page,gate,state,calls}=fixture;
+        await leaveDuringWebStart(fixture,route=>route.fulfill({json:{code:0,data:{status:'started'}}}));
+        gate.resolve();
+        await page.evaluate(()=>window.otaTestStart);
+        assert.equal(await page.evaluate(()=>otaProgressInterval),null);
+        assert.equal(calls.filter(c=>c.endpoint==='ota/www/progress').length,0);
+        state.www='completed';
+        const old=state.running;
+        await returnToOtaPage(page);
+        await page.waitForFunction(()=>rebootCheckInterval!==null);
+        const booted=state.running;
+        state.running=old;
+        await leaveOtaPage(page);
+        await returnToOtaPage(page);
+        await page.locator('#reboot-countdown').waitFor();
+        state.running=booted;
+        await page.waitForFunction(()=>otaUpgrade.phase==='done');
+        assert.equal(calls.filter(c=>c.endpoint==='system/reboot').length,1);
+    });
+});
+
+test('a lost WebUI start reply after re-entry replaces downloading with an actionable unknown result',async()=>{
+    await otaPage('en-US','manual-www-navigation',async fixture=>{
+        const {page,gate,state,calls}=fixture;
+        await leaveDuringWebStart(fixture,route=>route.abort('connectionreset'));
+        state.www='downloading';
+        await returnToOtaPage(page);
+        await page.locator('#ota-abort-btn').waitFor();
+        gate.resolve();
+        await page.evaluate(()=>window.otaTestStart);
+        assert.equal(await page.locator('#ota-state-text').innerText(),await page.evaluate(()=>t('failure.ops.ota.upgradewww.unknown')));
+        assert(await page.locator('#ota-abort-btn').isHidden());
+        assert(await page.locator('#ota-www-retry').isHidden());
+        const read=page.waitForResponse(r=>r.url().endsWith('/ota/partitions'));
+        await page.locator('#ota-read-status').click();
+        await read;
+        assert(!calls.some(c=>c.endpoint==='system/reboot'));
+    });
+});
+
+test('a WebUI refusal while away survives repeat visits until an explicit retry',async()=>{
+    await otaPage('en-US','manual-www-navigation',async fixture=>{
+        const {page,gate,calls}=fixture;
+        await leaveDuringWebStart(fixture,route=>route.fulfill({json:{code:7,message:'WWW start refused'}}));
+        gate.resolve();
+        await page.evaluate(()=>window.otaTestStart);
+        await page.unroute('**/api/v1/ota/www/start');
+        await returnToOtaPage(page);
+        await page.locator('#ota-www-retry').waitFor();
+        await leaveOtaPage(page);
+        await returnToOtaPage(page);
+        const retry=page.waitForResponse(r=>r.url().endsWith('/ota/www/start'));
+        await page.locator('#ota-www-retry').click();
+        await retry;
+        assert.equal(calls.filter(c=>c.endpoint==='ota/upgrade_url').length,1);
+        assert.equal(calls.filter(c=>c.endpoint==='ota/www/start').length,1);
+    });
+});
+
+test('logout during reboot verification releases the task and its timers',async()=>{
+    await otaPage('en-US','old-firmware',async({page})=>{
+        await page.locator('#reboot-countdown').waitFor();
+        await page.evaluate(()=>logout());
+        assert(await page.evaluate(()=>!otaUpgrade && rebootCheckInterval===null && otaProgressInterval===null));
+    });
+});
 
 async function manualOpen(page) {
     const value = await page.locator('#ota-manual [aria-expanded]').getAttribute('aria-expanded');
@@ -316,14 +406,14 @@ for (const language of ['zh-CN', 'en-US']) {
                 await page.locator('#ota-abort-btn').click();
                 await kit.confirmSheet(page);
                 await reached.promise;
-                await page.waitForFunction(() => otaUpgrade.phase === 'done');
+                assert.equal(await page.evaluate(() => otaUpgrade), null);
                 await manualInput(page, 'SD card', includeWww);
                 await page.locator('#ota-file-start').click();
-                await page.waitForFunction(() => otaUpgrade.phase === 'app' && refreshInterval !== null);
-                const nextTimer = await page.evaluate(() => refreshInterval);
+                await page.waitForFunction(() => otaUpgrade?.phase === 'app' && otaProgressInterval !== null);
+                const nextTimer = await page.evaluate(() => otaProgressInterval);
                 gate.resolve();
                 await page.evaluate(() => window.otaTestAbort);
-                assert.equal(await page.evaluate(() => refreshInterval), nextTimer);
+                assert.equal(await page.evaluate(() => otaProgressInterval), nextTimer);
                 const wwwReply = includeWww ? page.waitForResponse(response => response.url().endsWith('/api/v1/ota/www/start_sdcard')) : null;
                 state.app = 'pending_reboot';
                 if (includeWww) {
@@ -370,7 +460,11 @@ for (const language of ['zh-CN', 'en-US']) {
     });
 
     test(`${language}: retry targets only the failed WebUI and verifies the boot choice`,async()=>{
-        await otaPage(language,'retry-web',async({page,calls,state})=>{
+        await otaPage(language,'retry-web',async({page,calls,state,gate,reached})=>{
+            await reached.promise;
+            await leaveOtaPage(page);
+            await returnToOtaPage(page);
+            gate.resolve();
             const retry = page.locator('#ota-retry-web');
             await retry.waitFor();
             await retry.scrollIntoViewIfNeeded();
@@ -525,7 +619,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.waitForFunction(() => otaUpgrade?.phase === 'app');
             assert.equal(calls.filter(call => call.endpoint === 'ota/abort').length, 1);
             assert.equal(await page.locator('#ota-progress-section').isVisible(), true);
-            assert.equal(await page.evaluate(() => refreshInterval !== null), true);
+            assert.equal(await page.evaluate(() => otaProgressInterval !== null), true);
             await kit.toastIs(page, 'error');
             assert.notEqual(await kit.toastText(page), await page.evaluate(() => t('toast.upgradeAborted')));
             state.app = 'pending_reboot';

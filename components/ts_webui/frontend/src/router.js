@@ -84,11 +84,6 @@ class Router {
         navigation.onDispose(() => {
             Tianshan.disposeQuestions();
             Tianshan.operationSummary(null);
-            if (typeof stopDeviceStateMonitor === 'function') stopDeviceStateMonitor();
-            if (typeof stopSystemPageTimers === 'function') stopSystemPageTimers();
-            if (typeof stopDataWidgetsAutoRefresh === 'function') stopDataWidgetsAutoRefresh();
-            if (typeof stopNetworkLpmuAccessPolling === 'function') stopNetworkLpmuAccessPolling();
-            if (typeof destroyWebTerminal === 'function') destroyWebTerminal();
         });
         return navigation;
     }
@@ -100,27 +95,19 @@ class Router {
         }
         if (!this.canNavigate()) return false;
         const hash = window.location.hash.slice(1) || '/';
-        if (hash.split('?')[0] === '/commands') {
-            history.replaceState(null, '', '#/automation?view=commands');
+        const routePath = hash.split('?')[0] || '/';
+        if (routePath === '/commands' || routePath === '/logs') {
+            history.replaceState(null, '', routePath === '/logs' ? '#/terminal?logs=1' : '#/automation?view=commands');
             return this.navigate();
         }
-        const routePath = hash.split('?')[0] || '/';
         const navigation = this.beginNavigation();
         // 检查访问权限
         const access = this.checkAccess(routePath);
         if (!access.allowed) {
-            if (access.reason === 'not_logged_in') {
-                showLoginModal({expired: true});
-                return;
-            }
-            if (access.reason === 'root_required') {
-                // 需要 root 权限
-                showToast(t('toast.rootRequired'), 'error');
-                window.location.hash = '/';  // 重定向到首页
-                return;
-            }
+            this.onAccessDenied(access.reason);
+            return;
         }
-        
+
         // 更新导航项的可见性（根据权限）
         this.updateNavVisibility();
         

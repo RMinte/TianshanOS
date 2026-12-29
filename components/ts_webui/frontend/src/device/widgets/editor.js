@@ -264,7 +264,7 @@ async function deleteDataWidget(widgetId) {
 }
 
 export {
-    WIDGET_TYPE_KEYS, addWidgetFromPreset, createNewWidget, deleteDataWidget, moveWidget,
-    renderWidgetManagerList, saveWidgetEdit, selectVariableForWidget, showAddWidgetPanel,
-    showWidgetEditPanel, showWidgetManager, updateRefreshInterval, widgetIconValue, widgetTypeName
+    addWidgetFromPreset, createNewWidget, deleteDataWidget, moveWidget, saveWidgetEdit,
+    selectVariableForWidget, showAddWidgetPanel, showWidgetEditPanel, showWidgetManager,
+    updateRefreshInterval, widgetTypeName
 }

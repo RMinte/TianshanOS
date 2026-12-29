@@ -7,12 +7,14 @@ import {GlassDropdownMenu,GlassDropdownMenuTrigger,GlassDropdownMenuItem,GlassDr
 
 type Folder={label:string,path:string,icon:string,locked?:boolean,active:boolean}
 type Mode='grid'|'list'
-type Storage={mounted:boolean|null,busy:boolean,legacy:boolean,format?:boolean,canFormat?:boolean,locked?:boolean,meta?:string}
+type Storage={mounted:boolean|null,busy:boolean}&({legacy:true}|{
+ legacy:false,format:boolean,canFormat:boolean,locked:boolean,meta:string|null,
+ openCard:(action:'fill'|'inspect'|'format')=>Promise<void>
+})
 type Tools={
  storage?:Storage,folders?:Folder[],rootActive?:boolean,writable?:boolean,images?:boolean,ready?:boolean,mode?:Mode,
  context?:{managed:boolean,root:boolean,description:string}
 }
-declare const sdInitUI:{triggerUnmountedInspect():Promise<void>,openFillDialog():Promise<void>,openFormatDialog():Promise<void>}
 let state:Tools={}
 const listeners=new Set<()=>void>()
 function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}}
@@ -38,13 +40,13 @@ export function StorageControls(){
    </GlassButtonGroup>
    <GlassDropdownMenuContent id="sd-manage-menu" align="start">
      {s.meta&&<div className="sd-menu-meta">{s.meta}</div>}
-     {s.mounted?<GlassDropdownMenuItem data-sd-action="fill" onSelect={()=>{void sdInitUI.openFillDialog()}}>
+     {s.mounted?<GlassDropdownMenuItem data-sd-action="fill" onSelect={()=>{void s.openCard('fill')}}>
         {icon('folder-add')}{t('sdCard.menuFill')}
-      </GlassDropdownMenuItem>:<GlassDropdownMenuItem data-sd-action="inspect" onSelect={()=>{void sdInitUI.triggerUnmountedInspect()}}>
+      </GlassDropdownMenuItem>:<GlassDropdownMenuItem data-sd-action="inspect" onSelect={()=>{void s.openCard('inspect')}}>
         {icon('refresh')}{t('sdCard.menuInspect')}
       </GlassDropdownMenuItem>}
      {s.format&&<><GlassDropdownMenuSeparator/><GlassDropdownMenuItem destructive data-sd-action="format"
-        disabled={!s.canFormat} title={s.locked?t('sdCard.menuLockedHint'):undefined} onSelect={()=>{void sdInitUI.openFormatDialog()}}>
+        disabled={!s.canFormat} title={s.locked?t('sdCard.menuLockedHint'):undefined} onSelect={()=>{void s.openCard('format')}}>
         {icon('eraser')}{t('sdCard.menuFormat')}
      </GlassDropdownMenuItem></>}
    </GlassDropdownMenuContent>

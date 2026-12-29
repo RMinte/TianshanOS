@@ -221,7 +221,6 @@ function syncFanPlotSvgSizes(container = null, force = false) {
 }
 
 if (typeof window !== 'undefined') {
-    window.redrawFanPlots = () => syncFanPlotSvgSizes(null, true);
     window.addEventListener('themeChanged', () => {
         syncFanPlotSvgSizes(null, true);
     });
@@ -582,12 +581,10 @@ function showFanModeHelpModal(kind = 'smart') {
     Tianshan.fanHelp({view:{topic:kind,close:closeFanAutoHelpModal}});
     router.navigation?.onDispose(closeFanAutoHelpModal);
 }
-function showFanAutoHelpModal(){showFanModeHelpModal('smart');}
 function closeFanAutoHelpModal(){Tianshan.fanHelp(null);}
 
 // Show the requested duty only in the editor. The large readout belongs to telemetry.
-function syncFanDutyControls(slider, value, disabled = false, note = '') {
-    const id=Number(slider.closest('.fan-card').dataset.fanId);
+function syncFanDutyControls(id, value, disabled = false, note = '') {
     Tianshan.patchFan(id,{sliderDuty:value,disabled,editing:false,note});
 }
 
@@ -596,13 +593,13 @@ function updateFanSliderUI(fanId, value) {
     if (!slider || slider.inert || fanModeChanges.has(fanId)) return;
     const speed = Number(value);
     fanSpeedDrafts.set(fanId, { value: speed });
-    syncFanDutyControls(slider, speed, false, t('fan.draftSetting', { speed }));
+    syncFanDutyControls(fanId, speed, false, t('fan.draftSetting', { speed }));
 }
 
 function restoreFanDuty(id, value) {
     fanSpeedDrafts.delete(id);
     const slider = document.getElementById(`fan-slider-${id}`);
-    if (slider && !slider.inert) syncFanDutyControls(slider, value);
+    if (slider && !slider.inert) syncFanDutyControls(id, value);
 }
 
 // A button or slider takes precedence over the change/blur caused by that pointer.
@@ -612,6 +609,10 @@ document.addEventListener('pointerdown', event => {
     const id = Number(number.closest('.fan-card').dataset.fanId);
     if (fanSpeedDrafts.get(id)?.text != null) restoreFanDuty(id, getCurrentFanRequestedDuty(id));
 }, true);
+
+function editFanNumber(id, text) {
+    fanSpeedDrafts.set(id, {text});
+}
 
 function commitFanNumber(id, input) {
     const draft = fanSpeedDrafts.get(id);
@@ -627,10 +628,10 @@ function commitFanNumber(id, input) {
     const prior=getCurrentFanRequestedDuty(id);
     if(speed===0&&prior>0){
         fanSpeedDrafts.set(id,{value:prior,pendingStop:true});
-        syncFanDutyControls(document.getElementById(`fan-slider-${id}`),prior);
+        syncFanDutyControls(id,prior);
     }else{
         fanSpeedDrafts.set(id,{value:speed});
-        syncFanDutyControls(document.getElementById(`fan-slider-${id}`),speed);
+        syncFanDutyControls(id,speed);
     }
     void setFanSpeed(id,speed);
 }
@@ -733,7 +734,7 @@ async function setFanSpeed(id, speed) {
             },()=>{
                 if(fanSpeedDrafts.get(id)?.pendingStop){
                     fanSpeedDrafts.set(id,{value:requested});
-                    syncFanDutyControls(slider,requested);
+                    syncFanDutyControls(id,requested);
                 }
                 return writeFanDuty(id,requested);
             });
@@ -1137,26 +1138,13 @@ function setFanTempSourceState(next){ fanTempSourceState=next; return next; }
 function setAvailableTempVarsState(next){ availableTempVars=next; return next; }
 
 export {
-    CELSIUS_SUFFIX, FAN_PRIMARY_ID, FAN_TEMPERATURE_UNKNOWN, FAN_THERMAL_GAP_MS, FAN_THERMAL_HIST_MS,
-    FAN_THERMAL_KEEP_MS, FAN_THERMAL_PRED_MS, TTI_HORIZON_MAX_AGE_S, activeFanWritePromise,
-    applyTestTemp, availableTempVars, calcMiniCurveDuty, clearFanSnapshots, clearTestTemp,
-    cloneConfirmedTempBindings, closeFanAutoHelpModal, commitFanNumber, computeEffectiveHorizonAgeS,
-    disposeFanPanel, endFanEdit, ensureFanCurveSummaryLoaded, ensureFanPlotResizeObserver,
-    explainTtiLicense, extractPrimaryFan, fanAcceptedFans, fanAcceptedMeta, fanAcceptedOrder,
-    fanCardTemperature, fanChart, fanConfirmedBindings, fanHorizonClock, fanHorizonTimer,
-    fanLastChartArgs, fanLatestTempData, fanLoadedCurves, fanManualSubModes, fanModeBusy,
-    fanModeChanges, fanOutputKnown, fanPlotResizeObserver, fanPlotResizeRaf,
-    fanPresentation, fanSpeedDrafts, fanSpeedWrites, fanStatusRead, fanStopConfirmations,
-    fanTempSourceState, fanThermalHistory, formatTempSourceDisplay, getCurrentFanRequestedDuty,
-    getKnownFanSnapshot, getTtiCardView, isPrimaryFanId,
-    makeUnknownFanState, markFanOutputsUnknown, measureFanPlotBox, normalizeTempBindings,
-    observedFanPlots, parseStrictFiniteNumber, rebuildFanLatestTempData, recordFanThermalSample,
-    refreshFans, reloadFanCurveSummary, reportFanModeFailure, resolveFanThermalReading,
-    resolveFanUiMode, resolveTtiHorizon, restoreFanDuty, runFanWriteGate, scheduleFanHorizonExpiry,
-    setAvailableTempVarsState, setFanConfirmedBindingsState, setFanManualSub,
-    setFanMode, setFanSpeed, setFanTempSourceState, setFanUiMode,
-    showFanAutoHelpModal, showFanModeHelpModal, stopFanPlotResizeObserver,
-    syncFanDutyControls, syncFanPlotSvgSizes, syncFanTestChip, syncTempSourceReadout, updateFanInfo,
-    updateFanSliderUI, updateServiceList, utf8ByteLength, validateRawTempBindings, withFanModeChange,
-    writeFanDuty, writeFanMode
+    CELSIUS_SUFFIX, FAN_PRIMARY_ID, activeFanWritePromise, applyTestTemp, availableTempVars,
+    clearTestTemp, cloneConfirmedTempBindings, commitFanNumber, disposeFanPanel,
+    fanConfirmedBindings, fanLatestTempData, fanLoadedCurves, fanManualSubModes, editFanNumber,
+    fanTempSourceState, formatTempSourceDisplay, isPrimaryFanId, normalizeTempBindings,
+    parseStrictFiniteNumber, refreshFans, reloadFanCurveSummary, reportFanModeFailure,
+    runFanWriteGate, setAvailableTempVarsState, setFanConfirmedBindingsState, setFanManualSub,
+    setFanSpeed, setFanTempSourceState, setFanUiMode, showFanModeHelpModal, syncTempSourceReadout,
+    updateFanInfo, updateFanSliderUI, updateServiceList, utf8ByteLength, validateRawTempBindings,
+    withFanModeChange, writeFanMode
 }

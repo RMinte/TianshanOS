@@ -14,6 +14,7 @@ const answer = (data, status = 200) => ({ok: status === 200, status, json: async
 async function device(language = 'zh-CN', includeWww = true) {
     const h = harness(language);
     await h.ready();
+    h.run(h.read('js/router.js'));
     if (process.env.OTA_WEB_ROOT) {
         for (const name of ['js/lang/zh-CN.js', 'js/lang/en-US.js', 'js/api.js', 'js/terminal.js', 'js/controllers.js']) {
             h.run(fs.readFileSync(path.join(process.env.OTA_WEB_ROOT, name), 'utf8'));
@@ -105,8 +106,16 @@ async function device(language = 'zh-CN', includeWww = true) {
         throw new Error(`Unexpected download/upload ${url}`);
     };
     h.ctx.fetch = fetch;
-    h.run('refreshInterval = setInterval(refreshOtaProgress, 1000)');
-    return {h, state, calls, toasts, apiCall,
+    const present = h.ctx.Tianshan.otaProgress;
+    h.ctx.Tianshan.otaProgress = (patch, reset) => present(reset ? {retry:undefined, readable:false, ...patch} : patch);
+    const enter = () => h.run(`
+        router.currentPage = loadOtaPage;
+        router.beginNavigation().onDispose(disposeOtaPage);
+        startOtaProgressPolling();
+    `);
+    const leave = () => h.run('router.beginNavigation(); router.currentPage = null');
+    enter();
+    return {h, state, calls, toasts, apiCall, enter, leave,
         count: endpoint => calls.filter(call => call.endpoint === endpoint).length,
         boot: () => { state.running = {...state.next}; }};
 }
@@ -287,7 +296,6 @@ for (const pathExists of [true, false]) {
     test(`leaving the OTA page during ${pathExists ? 'successful' : 'failed'} SD path lookup cannot acquire an upgrade lock`, async () => {
         const d = await device();
         const reply = deferred(), reached = deferred();
-        d.h.ctx.router = {navigation: {isCurrent: () => true}};
         d.h.ctx.apiCall = async (endpoint, params) => {
             if (endpoint === 'storage.info') { reached.resolve(); return reply.promise; }
             return d.apiCall(endpoint, params);
@@ -295,7 +303,7 @@ for (const pathExists of [true, false]) {
         d.h.run('api.call = apiCall');
         const start = d.h.run('otaFromFile()');
         await reached.promise;
-        d.h.ctx.router.navigation = {isCurrent: () => true};
+        d.leave();
         d.h.el('ota-progress-section').remove();
         reply.resolve(pathExists ? {code: 0, data: {type: 'file'}} : {code: 2});
         await start;
@@ -303,6 +311,7 @@ for (const pathExists of [true, false]) {
         assert.equal(d.h.run('otaUpgrade'), null);
         assert.equal(d.h.doc.getElementById('toast')?.classList.contains('show') ?? false, false,
             'a disposed page must not report its path lookup');
+        d.enter();
         d.h.el('ota-progress-section');
         await d.h.run('otaFromUrl()');
         assert.equal(d.count('ota.upgrade_url'), 1, 'the next attempt must remain available');
@@ -314,7 +323,6 @@ for (const source of ['URL', 'SD card']) for (const includeWww of [true, false])
         const d = await device('zh-CN', includeWww);
         const reply = deferred(), reached = deferred();
         const startEndpoint = source === 'URL' ? 'ota.upgrade_url' : 'ota.upgrade_file';
-        d.h.ctx.router = {navigation: {isCurrent: () => true}};
         d.h.ctx.apiCall = async (endpoint, params) => {
             const result = await d.apiCall(endpoint, params);
             if (endpoint === startEndpoint) { reached.resolve(); await reply.promise; }
@@ -323,7 +331,7 @@ for (const source of ['URL', 'SD card']) for (const includeWww of [true, false])
         d.h.run('api.call = apiCall');
         const start = d.h.run(source === 'URL' ? 'otaFromUrl()' : 'otaFromFile()');
         await reached.promise;
-        d.h.ctx.router.navigation = {isCurrent: () => true};
+        d.leave();
         d.h.el('ota-state-text').remove();
         d.h.el('ota-progress-section').remove();
         reply.resolve();
@@ -331,7 +339,7 @@ for (const source of ['URL', 'SD card']) for (const includeWww of [true, false])
         assert.equal(d.h.run('otaUpgrade.phase'), 'app', 'a successful device start must stay active');
         assert.equal(d.count('system.reboot'), 0);
         assert(!d.toasts.some(toast => toast.type === 'error' || toast.type === 'warning'));
-        d.h.ctx.router.navigation = {isCurrent: () => true};
+        d.enter();
         d.h.el('ota-state-text');
         d.h.el('ota-progress-section');
         d.state.app = 'pending_reboot';
@@ -363,6 +371,56 @@ test('double clicks and another upgrade source cannot start a second active upgr
     d.state.wwwDownloadGate.resolve();
     await first;
     assert.equal(d.count('system.reboot'), 1);
+});
+
+test('a new OTA visit can read while the old read is pending and keeps its own lock', async () => {
+    const d = await device();
+    const old = deferred(), fresh = deferred();
+    let reads = 0;
+    d.h.ctx.apiCall = () => (++reads === 1 ? old : fresh).promise;
+    d.h.run('api.call = apiCall');
+    const first = d.h.run('refreshOtaProgress()');
+    d.leave();
+    d.enter();
+    const second = d.h.run('refreshOtaProgress()');
+    assert.equal(reads, 2);
+    old.resolve({code:0, data:{state:'writing', percent:10, total:100}});
+    await first;
+    assert.notEqual(d.h.el('ota-progress-percent').textContent, '10%');
+    const duplicate = d.h.run('refreshOtaProgress()');
+    assert.equal(reads, 2);
+    fresh.resolve({code:0, data:{state:'writing', percent:80, total:100}});
+    await Promise.all([second, duplicate]);
+    assert.equal(d.h.el('ota-progress-percent').textContent, '80%');
+});
+
+for (const web of [true, false]) test('a late firmware start error cannot end '+(web?'WebUI writing':'reboot verification'), async () => {
+    const d = await device('en-US', web);
+    const start = deferred(), reached = deferred();
+    d.h.ctx.apiCall = (endpoint, params) => {
+        if (endpoint === (web ? 'ota.upgrade_url' : 'ota.upgrade_file')) {reached.resolve(); return start.promise;}
+        return d.apiCall(endpoint, params);
+    };
+    d.h.run('api.call = apiCall');
+    const pending = d.h.run(web ? 'otaFromUrl()' : 'otaFromFile()');
+    await reached.promise;
+    d.leave();
+    d.state.app = 'pending_reboot';
+    d.enter();
+    await d.h.run('refreshOtaProgress()');
+    start.reject(new Error('lost start response'));
+    await pending;
+    assert.equal(d.h.run('otaUpgrade.phase'), web ? 'www' : 'reboot');
+    if (web) {
+        d.state.www = 'completed';
+        d.state.wwwBusy = false;
+        await d.h.advance(1000);
+        assert.equal(d.count('ota.www.start'), 1);
+    }
+    d.boot();
+    await d.h.advance(2000);
+    assert.equal(d.count('system.reboot'), 1);
+    assert(d.toasts.some(t => t.type === 'success' && t.text.includes(d.state.next.version)));
 });
 
 test('URL upgrade after a failed SD-card attempt does not reuse the SD-card WWW path', async () => {
@@ -419,16 +477,16 @@ for (const includeWww of [true, false]) {
         d.h.ctx.abortRefresh = () => { reached.resolve(); return refresh.promise; };
         d.h.run('confirmAction = async () => true; refreshOtaInfo = abortRefresh');
         await d.h.run('otaFromUrl()');
-        const oldTimer = d.h.run('refreshInterval');
+        const oldTimer = d.h.run('otaProgressInterval');
         const abort = d.h.run('abortOta()');
         await reached.promise;
         assert.equal(d.h.timers.has(oldTimer), false);
         await d.h.run('otaFromFile()');
-        const nextTimer = d.h.run('refreshInterval');
+        const nextTimer = d.h.run('otaProgressInterval');
         assert(d.h.timers.has(nextTimer));
         refresh.resolve();
         await abort;
-        assert.equal(d.h.run('refreshInterval'), nextTimer);
+        assert.equal(d.h.run('otaProgressInterval'), nextTimer);
         assert(d.h.timers.has(nextTimer));
         d.state.app = 'pending_reboot';
         await d.h.advance(1000);
@@ -445,12 +503,12 @@ for (const includeWww of [true, false]) {
 
 test('abort without a local attempt still stops the existing page polling', async () => {
     const d = await device();
-    d.h.run('confirmAction = async () => true; refreshOtaInfo = async () => {}; refreshInterval = setInterval(refreshOtaProgress, 1000)');
-    const timer = d.h.run('refreshInterval');
+    d.h.run('confirmAction = async () => true; refreshOtaInfo = async () => {}; otaProgressInterval = setInterval(refreshOtaProgress, 1000)');
+    const timer = d.h.run('otaProgressInterval');
     await d.h.run('abortOta()');
     assert.equal(d.count('ota.abort'), 1);
     assert.equal(d.h.timers.has(timer), false);
-    assert.equal(d.h.run('refreshInterval'), null);
+    assert.equal(d.h.run('otaProgressInterval'), null);
 });
 
 test('WWW completion cannot reboot while the WWW writer is still running', async () => {

@@ -56,12 +56,10 @@ function useMenu(menu:Menu){
  return {props,disc,anchor,popup}
 }
 function ready(){return typeof i18n!=='undefined'&&i18n.isReady()}
-Object.assign(window,{
- closeLanguageMenu(){if(opened==='login'||opened==='workbench')open(null)},
- closeThemeMenu(){if(opened==='appearance')open(null)},
- syncThemeMenuUI:refresh,
+window.addEventListener('languageChanged',()=>{
+ if(opened==='login'||opened==='workbench')open(null)
+ else refresh()
 })
-window.addEventListener('languageChanged',refresh)
 window.addEventListener('languageReady',refresh)
 window.addEventListener('themeChanged',refresh)
 
@@ -75,7 +73,7 @@ export function Language({login=false}:{login?:boolean}){
     {disc}<svg className="i" aria-hidden="true"><use href="#ri-global-line"/></svg>
    </UtilityButton>
   </GlassMenuTrigger>
-  {(!opened||props.open)&&<GlassMenuContent id="lang-menu" anchor={login?undefined:'.user-menu'} align="end" sideOffset={12} aria-label={label}>
+  {(!opened||props.open)&&<GlassMenuContent id="lang-menu" data-panel-opacity="" anchor={login?undefined:'.user-menu'} align="end" sideOffset={12} aria-label={label}>
     {anchor}
     <GlassMenuRadioGroup value={lang} onValueChange={value=>{if(value!==lang)void selectLanguage(value);open(null)}}>
       {typeof i18n!=='undefined'&&Object.entries(i18n.getSupportedLanguages()).map(([code,language])=>
@@ -142,7 +140,7 @@ export function Appearance(){
   <PopoverTrigger render={<UtilityButton/>} id="theme-toggle" title={label} aria-label={label} className="utility-trigger">
     {disc}<svg className="i" aria-hidden="true"><use href="#ri-color-filter-line"/></svg>
   </PopoverTrigger>
-  {ready()&&(!opened||props.open)&&<GlassPopoverContent ref={panel} over="edge" align="end" sideOffset={12} anchor=".user-menu" id="theme-menu" className="appearance-panel">
+  {ready()&&(!opened||props.open)&&<GlassPopoverContent ref={panel} over="edge" align="end" sideOffset={12} anchor=".user-menu" id="theme-menu" data-panel-opacity="" className="appearance-panel">
     {anchor}
     <GlassPopoverTitle>{t('common.appearanceMode')}</GlassPopoverTitle>
     <div className="flex">

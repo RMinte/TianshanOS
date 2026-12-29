@@ -1,6 +1,6 @@
 import { setFieldText } from "../../fieldText"
 import { capturePageValidity } from "../config/store.js"
-import { failureText, reportFailure, showToast } from "../shared/feedback.js"
+import { failureText, reportFailure } from "../shared/feedback.js"
 
 // =========================================================================
 //                     Matrix 专属功能
@@ -86,6 +86,6 @@ function getParamLabel(paramKey) {
 }
 
 export {
-    closeFilePicker, createAndOpenDir, filterConfig, getParamLabel, openFilePicker,
-    openFilePickerFor, paramLabels, readImages
+    createAndOpenDir, filterConfig, getParamLabel, openFilePicker, openFilePickerFor, paramLabels,
+    readImages
 }

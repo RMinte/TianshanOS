@@ -1,7 +1,5 @@
 import { setFieldText } from "../../fieldText"
 import { capturePageValidity } from "../config/store.js"
-import { refreshInterval } from "../session/connection.js"
-import { stopServiceStatusRefresh } from "../services/dashboard.js"
 import { failureText, reportFailure, showToast } from "../shared/feedback.js"
 
 // =========================================================================
@@ -17,13 +15,8 @@ let networkLpmuAccessLastInfo = { stage: 'idle', running: false };
 
 async function loadNetworkPage() {
     const pageCurrent = capturePageValidity();
-    clearInterval(refreshInterval);
-    stopServiceStatusRefresh();
-    stopNetworkLpmuAccessPolling();
+    router.navigation?.onDispose(stopNetworkLpmuAccessPolling);
 
-    // 取消系统页面的订阅
-
-    const content = document.getElementById('page-content');
     Tianshan.accessState(null);
     Tianshan.publishNetwork(null);
     Tianshan.renderNetwork({
@@ -469,10 +462,6 @@ function showWifiScan() {
     });
 }
 
-function escapeHtml(str) {
-    return String(str ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
-}
-
 // 必填校验（替代 alert）：字段边框变红，下方一行 12px 红字，焦点移到该字段；提示消失时机：用户修改该字段
 function clearFieldErrors() {
     Tianshan.formIssue(null);
@@ -599,15 +588,8 @@ async function saveNatConfig() {
 }
 
 export {
-    NETWORK_LPMU_ACCESS_POLL_MS, applyApConfig, clearFieldErrors, closeNetworkLpmuPasswordModal,
-    dialogRead, disconnectWifi, escapeHtml, extractNetworkLpmuAccessScriptError, fieldError,
-    getNetworkLpmuAccessStageLabel, getSignalBars, hideNetworkDialog, loadDhcpClients, loadNetworkPage,
-    networkLpmuAccessLastInfo, networkLpmuAccessPollTimer, networkLpmuAccessRequesting,
-    networkLpmuAccessSubmitting, networkLpmuAccessUncertain, networkRows,
-    normalizeNetworkLpmuAccessStage, normalizeNetworkLpmuAccessStatus, readAccessLog, readNumericInput,
-    refreshNetworkLpmuAccessStatus, refreshNetworkPage, renderNetworkLpmuAccessStatus, saveNatConfig,
-    setHostname, setWifiMode, showApConfig, showApStations, showDhcpClients,
-    showNetworkLpmuAccessResult, showNetworkLpmuAccessStatusUnknown, showWifiScan,
-    startNetworkLpmuAccess, startNetworkLpmuAccessPolling, stopNetworkLpmuAccessPolling,
-    submitNetworkLpmuAccess, submitWifiConnect, setNatEnabled, updateIfaceStatus
+    applyApConfig, clearFieldErrors, closeNetworkLpmuPasswordModal, fieldError,
+    getNetworkLpmuAccessStageLabel, hideNetworkDialog, loadDhcpClients, loadNetworkPage,
+    readAccessLog, readNumericInput, showNetworkLpmuAccessResult, showWifiScan,
+    startNetworkLpmuAccess, submitNetworkLpmuAccess, submitWifiConnect
 }

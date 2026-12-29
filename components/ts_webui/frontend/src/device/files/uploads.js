@@ -576,9 +576,8 @@ async function deleteFile(path) {
 function setUploadGenerationState(next){ uploadGeneration=next; return next; }
 
 export {
-    closeNewFolderDialog, closeRenameDialog, closeUploadDialog, createNewFolder, deleteFile, doRename,
-    downloadFile, ensureUploadSession, formatUploadItemState, handleFileSelect, removeUploadFile,
-    renderUploadList, restoreUploadDestination, setUploadGenerationState,
-    showNewFolderDialog, showRenameDialog, showUploadDialog, submitUploadDialog,
-    suggestUploadDestination, updateUploadDestinationUI, uploadFiles, uploadGeneration
+    closeNewFolderDialog, closeRenameDialog, closeUploadDialog, createNewFolder, deleteFile,
+    doRename, downloadFile, handleFileSelect, removeUploadFile, restoreUploadDestination,
+    setUploadGenerationState, showNewFolderDialog, showRenameDialog, showUploadDialog,
+    submitUploadDialog, updateUploadDestinationUI, uploadGeneration
 }

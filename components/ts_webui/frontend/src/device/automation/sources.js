@@ -395,9 +395,8 @@ async function deleteSource(id) {
 }
 
 export {
-    deleteSource, toggleSource, flattenJson, loadSshHostsForSource, onSshCmdChange, onSshHostChangeForSource, readSourceMappings,
-    requestSourceSample, resetRestTest, sampleFields, selectVarPath, setSourceInput, showAddSourceModal,
-    sourceOptions, sourceTestRequest, sourceTypeLabel, submitAddSource, switchSourceType,
-    testRestConnection, testSioConnection, testWsConnection, toggleJsonPreview, toggleSioJsonPreview,
-    toggleWsJsonPreview
+    deleteSource, toggleSource, onSshCmdChange, onSshHostChangeForSource, readSourceMappings,
+    selectVarPath, showAddSourceModal, sourceTypeLabel, submitAddSource, switchSourceType,
+    testRestConnection, testSioConnection, testWsConnection, toggleJsonPreview,
+    toggleSioJsonPreview, toggleWsJsonPreview
 }

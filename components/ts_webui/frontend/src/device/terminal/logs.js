@@ -1,3 +1,4 @@
+import { ws } from "../session/connection.js"
 import { capturePageValidity } from "../config/store.js"
 import { showToast } from "../shared/feedback.js"
 
@@ -5,23 +6,31 @@ import { showToast } from "../shared/feedback.js"
 //                         终端页面
 // =========================================================================
 
-// Static labels are rendered by React. Keep the live terminal session across language changes.
+let webTerminal = null;
+
+function disposeTerminal() {
+    closeTerminalLogsModal();
+    webTerminal?.destroy();
+    webTerminal = null;
+}
+
+// Preserve the live session across language changes. An explicit retry replaces the failed instance.
 async function loadTerminalPage() {
     const pageCurrent = capturePageValidity();
-    // 取消系统页面的订阅
-
-    // 清理之前的终端实例
-    if (webTerminal) {
-        webTerminal.destroy();
-        webTerminal = null;
-    }
-
+    disposeTerminal();
+    router.navigation?.onDispose(disposeTerminal);
     Tianshan.resetTerminal();
     Tianshan.renderTerminal({actions:{loadTerminalPage,showTerminalLogsModal,terminalClear,terminalDisconnect,closeTerminalLogsModal}});
-    router.navigation?.onDispose(closeTerminalLogsModal);
+    const [path, query] = location.hash.split('?');
+    const params = new URLSearchParams(query);
+    if (pageCurrent() && path === '#/terminal' && params.get('logs') === '1') {
+        params.delete('logs');
+        history.replaceState(null, '', path + (params.size ? '?' + params : ''));
+        showTerminalLogsModal();
+    }
 
     // 初始化终端（标签页可见时才连接，避免后台标签抢占当前会话导致 session_closed）
-    webTerminal = new WebTerminal('terminal-container');
+    webTerminal = new WebTerminal('terminal-container', showToast);
     const terminal = webTerminal;
     const ok = await terminal.init();
     if (!pageCurrent() || webTerminal!==terminal || terminal.destroyed) return;
@@ -89,7 +98,7 @@ function closeTerminalLogsModal() {
     if (!modalLogOpen) return;
     modalLogOpen = false;
     clearTimeout(modalLogDebounceTimer);
-    if (logStream) window.ws.send({type:'log_unsubscribe'});
+    if (logStream) ws.send({type:'log_unsubscribe'});
     logStream = null;
     modalLogEntries.clear();
     Tianshan.setSheetOpen('terminal-logs-modal',false);
@@ -103,11 +112,11 @@ function resetLogConnection() {
 
 function requestLogSubscription() {
     ++pendingLogAcks;
-    window.ws.send({type:'log_subscribe', minLevel:Number(Tianshan.logLevel())});
+    ws.send({type:'log_subscribe', minLevel:Number(Tianshan.logLevel())});
 }
 
 function subscribeToModalLogs() {
-    if (!modalLogOpen || logStream || window.ws?.readyState !== WebSocket.OPEN) return;
+    if (!modalLogOpen || logStream || ws?.readyState !== WebSocket.OPEN) return;
     // A new connection may be a new boot, with sequence numbers starting at 1.
     logStream = {ready:false, history:null, highestSeq:0, clearedSeq:0};
     if (modalLogEntries.size) {
@@ -130,7 +139,7 @@ function loadModalHistoryLogs() {
     }
     // Tag live entries with the request they arrived during, independent of arrival order.
     logStream.history = Symbol();
-    window.ws.send({type:'log_get_history',limit:500,minLevel:1,maxLevel:Number(Tianshan.logLevel())});
+    ws.send({type:'log_get_history',limit:500,minLevel:1,maxLevel:Number(Tianshan.logLevel())});
 }
 
 function updateModalWsStatus() {
@@ -142,7 +151,7 @@ function updateModalWsStatus() {
 
 function updateModalLogFilter() {
     if (logStream?.ready)
-        window.ws.send({type:'log_set_level',minLevel:Number(Tianshan.logLevel())});
+        ws.send({type:'log_set_level',minLevel:Number(Tianshan.logLevel())});
     renderModalLogs();
 }
 
@@ -247,9 +256,7 @@ function escapeRegex(text) {
 }
 
 export {
-    MAX_MODAL_LOG_ENTRIES, clearModalLogs, closeTerminalLogsModal, debounceRenderModalLogs, escapeRegex,
-    getLevelName, handleModalLogMessage, loadModalHistoryLogs, loadTerminalPage, modalLogDebounceTimer,
-    modalLogEntries, modalLogOpen, renderModalLogs, showTerminalLogsModal,
-    subscribeToModalLogs, terminalClear, terminalDisconnect, resetLogConnection,
-    updateModalLogFilter, updateModalWsStatus
+    clearModalLogs, debounceRenderModalLogs, escapeRegex, disposeTerminal, webTerminal,
+    handleModalLogMessage, loadModalHistoryLogs, loadTerminalPage, renderModalLogs,
+    subscribeToModalLogs, resetLogConnection, updateModalLogFilter, updateModalWsStatus
 }

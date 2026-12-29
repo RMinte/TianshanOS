@@ -127,20 +127,6 @@ const sdInitUI = (() => {
         return i18n.complete('sdCard.reason_' + code, {}) ? st('reason_' + code) : st('reason_io_error');
     }
 
-    function positionPopoverFallback(trigger, menu) {
-        if (typeof CSS !== 'undefined' && CSS.supports && CSS.supports('position-area', 'block-end')) return;
-        const r = trigger.getBoundingClientRect();
-        const mw = menu.offsetWidth || 220;
-        const mh = menu.offsetHeight || 130;
-        let left = r.right - mw;
-        if (left < 12) left = Math.max(12, r.left);
-        if (left + mw > window.innerWidth - 12) left = window.innerWidth - mw - 12;
-        let top = r.bottom + 6;
-        if (top + mh > window.innerHeight - 12) top = Math.max(12, r.top - mh - 6);
-        menu.style.left = `${Math.round(left)}px`;
-        menu.style.top = `${Math.round(top)}px`;
-    }
-
     function enhanceStorageControls(){
         if(!document.getElementById('storage-controls')||!api.isAdmin()||uiState.inspectUnsupported)return;
         const {mounted,busy}=sdMountState;
@@ -148,7 +134,7 @@ const sdInitUI = (() => {
         const locked=maintenanceLocked||!!info?.maintenance_locked;
         const cap=info?.capacity_bytes?fmtCapacity(info.capacity_bytes):null;
         const meta=cap?(mounted?st('menuCardMeta',{fs:info.filesystem||'FAT32',cap}):st('menuCardUnmounted',{cap})):null;
-        Tianshan.fileTools({storage:{mounted,busy,locked,meta,legacy:false,
+        Tianshan.fileTools({storage:{mounted,busy,locked,meta,openCard,legacy:false,
             format:api.isRoot()&&(mounted||info?.media_state==='filesystem_unavailable'),
             canFormat:!locked&&(mounted||info?.actions?.format)}});
     }
@@ -157,7 +143,7 @@ const sdInitUI = (() => {
         if (!listContainer) return;
         const info = uiState.inspect;
 
-        const recheck={key:'triggerUnmountedInspect',label:st('recheckBtn'),icon:'ri-refresh-line',run:()=>sdInitUI.triggerUnmountedInspect()};
+        const recheck={key:'triggerUnmountedInspect',label:st('recheckBtn'),icon:'ri-refresh-line',run:()=>openCard('inspect')};
         if(uiState.inspecting)return Tianshan.setDirectory({card:true,title:st('checkingCard')});
         if(info?.media_state==='filesystem_unavailable'){
             const chips=[st('hwCapacity',{cap:fmtCapacity(info.capacity_bytes)}),st('hwFsUnknown')];
@@ -165,7 +151,7 @@ const sdInitUI = (() => {
             return Tianshan.setDirectory({card:true,title:st('blankTitle'),desc:st('blankDesc'),tone:'warn',icon:'ri-sd-card-line',chips,
                 permission:!api.isRoot()?st('reason_permission_denied'):undefined,
                 warning:api.isRoot()&&info.maintenance_locked?st('formatLockedBanner'):undefined,
-                actions:[{id:'sd-unmounted-format-btn',primary:true,icon:'ri-eraser-line',label:st('blankFormatBtn'),disabled:!info.actions?.format,run:()=>sdInitUI.openFormatDialog()},recheck]});
+                actions:[{id:'sd-unmounted-format-btn',primary:true,icon:'ri-eraser-line',label:st('blankFormatBtn'),disabled:!info.actions?.format,run:()=>openCard('format')},recheck]});
         }
         if(info?.media_state==='no_response')return Tianshan.setDirectory({card:true,tone:'bad',icon:'ri-error-warning-line',title:st('noCardTitle'),desc:st('noCardDesc'),actions:[recheck]});
         Tianshan.setDirectory({card:true,title:t('filePage.sdCardNotMounted'),desc:t('filePage.sdUnmountedDesc'),icon:'ri-hard-drive-line',
@@ -360,9 +346,7 @@ const sdInitUI = (() => {
         stopPolling();
         if (dlg.isConnected) uiState.pollTimer = setTimeout(() => checkFormat(dlg), 1000);
     }
-    return {enhanceStorageControls, renderEnhancedUnmounted, dispose, legacyMode: () => uiState.inspectUnsupported,
-        triggerUnmountedInspect: () => openCard('inspect'), openFillDialog: () => openCard('fill'),
-        openFormatDialog: () => openCard('format')};
+    return {enhanceStorageControls, renderEnhancedUnmounted, dispose, legacyMode: () => uiState.inspectUnsupported, openCard};
 })();
 
 const FILES_QUICK_DIRS = [
@@ -619,19 +603,19 @@ function setSdViewState(next){ sdViewState=next; return next; }
 function setRefreshCandidateSelectionState(next){ refreshCandidateSelection=next; return next; }
 
 export {
-    FILES_DEFAULT_PATH, FILES_PREVIEW_TEXT_MAX_BYTES, FILES_QUICK_DIRS,
-    FILES_THUMB_MAX_AUTO_BYTES, FILES_UPLOAD_MAX_BYTES, canIssueSdWrite, canRenderSdWriteControls,
-    canStartSdWriteUi, canWriteSdPath, canWriteSdUi, captureFilesLanguageReloadState, currentFilePath,
-    directoryGeneration, filesBatchDeleteToken, filesDropState, filesLanguageReloadState, filesMkdirSeq,
-    filesMkdirSession, filesModalCapturedAppInert, filesModalStack, filesModalTrapAttached,
-    filesPageCleanup, filesPendingConfirms, filesPreviewGeneration, filesPreviewObjectUrl,
-    filesPreviewPauseRelease, filesRenameSeq, filesRenameSession, filesSessionToken, filesSummarySeq,
-    filesThumbActive, filesThumbGeneration, filesThumbInflight, filesThumbObserver,
-    filesThumbPauseCount, filesThumbQueue, filesThumbQueueEpoch, filesThumbUrls, filesUploadBusyToken,
-    filesUploadItemSeq, filesUploadSession, filesViewMode, getFilesModalFocusables, getFilesUserKey,
-    handleFilesModalTabTrap, isManagedAutomationPath, isPrivateSdPath, isProtectedDeleteOrRenamePath,
-    isSpiffsPath, normalizeFilePath, refreshCandidateSelection, runSdWrite, sdInflightWriteCount,
-    sdInitUI, sdMountState, sdViewState, setCurrentFilePathState, setDirectoryGenerationState,
+    FILES_DEFAULT_PATH, FILES_PREVIEW_TEXT_MAX_BYTES, FILES_QUICK_DIRS, FILES_THUMB_MAX_AUTO_BYTES,
+    FILES_UPLOAD_MAX_BYTES, canIssueSdWrite, canRenderSdWriteControls, canStartSdWriteUi,
+    canWriteSdPath, canWriteSdUi, captureFilesLanguageReloadState, currentFilePath,
+    directoryGeneration, filesBatchDeleteToken, filesDropState, filesLanguageReloadState,
+    filesMkdirSeq, filesMkdirSession, filesModalStack, filesPageCleanup, filesPendingConfirms,
+    filesPreviewGeneration, filesPreviewObjectUrl, filesPreviewPauseRelease, filesRenameSeq,
+    filesRenameSession, filesSessionToken, filesSummarySeq, filesThumbActive, filesThumbGeneration,
+    filesThumbInflight, filesThumbObserver, filesThumbPauseCount, filesThumbQueue,
+    filesThumbQueueEpoch, filesThumbUrls, filesUploadBusyToken, filesUploadItemSeq,
+    filesUploadSession, filesViewMode, getFilesModalFocusables, getFilesUserKey,
+    isManagedAutomationPath, isPrivateSdPath, isProtectedDeleteOrRenamePath, isSpiffsPath,
+    normalizeFilePath, refreshCandidateSelection, runSdWrite, sdInflightWriteCount, sdInitUI,
+    sdMountState, sdViewState, setCurrentFilePathState, setDirectoryGenerationState,
     setFilesBatchDeleteTokenState, setFilesLanguageReloadState, setFilesMkdirSeqState,
     setFilesMkdirSessionState, setFilesPageCleanupState, setFilesPreviewGenerationState,
     setFilesPreviewObjectUrlState, setFilesPreviewPauseReleaseState, setFilesRenameSeqState,

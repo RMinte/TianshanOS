@@ -1,11 +1,11 @@
 import { setFieldText } from "../../fieldText"
 import { capturePageValidity, configurationRead, recordConfigurationList } from "../config/store.js"
-import { refreshInterval, subscriptionManager } from "../session/connection.js"
+import { subscriptionManager } from "../session/connection.js"
 import {
     activationSession, readLicenseStatus, refreshActivationBanner, showLoginModal, validateStoredSession
 } from "../session/auth.js"
 import { computerDisplayName } from "../system/dashboard.js"
-import { refreshKnownHostsList, showGenerateKeyModal } from "./trust.js"
+import { clearKnownHosts, refreshKnownHostsList, showGenerateKeyModal } from "./trust.js"
 import {
     confirmAction, confirmSheet, copyTextToClipboard, failureText, reportCopyFailure, reportFailure,
     showToast
@@ -500,11 +500,10 @@ async function setLock(v, password) {
     } finally {v.lockPending=false;if(activeSecurity(v))drawSsh(v);}
 }
 function hostRows() {
-    const saved=Object.values(window._sshHostsData||{});
     return securityHosts.map((host,i)=>{
         const ip=i===0?'10.10.99.98':'10.10.99.99';
-        const configured=saved.some(h=>h.host===ip && h.auth_type!=='password' && (h.keyid || h.auth_type==='key'));
-        const status=sshHostsLoadError?'unavailable':!window._sshHostsData?'check':configured?'configured':'notConfigured';
+        const configured=sshHosts?.some(h=>h.host===ip && h.auth_type!=='password' && (h.keyid || h.auth_type==='key'));
+        const status=sshHostsLoadError?'unavailable':sshHosts===null?'check':configured?'configured':'notConfigured';
         return {name:hostLabel(host),status,ip};
     });
 }
@@ -603,9 +602,6 @@ async function startSecurity(v, licenseReady) {
 
 async function loadSecurityPage() {
     const pageCurrent = capturePageValidity();
-    clearInterval(refreshInterval);
-
-    // 取消系统页面的订阅
 
     const content = document.getElementById('page-content');
     Tianshan.trust(null);
@@ -622,7 +618,7 @@ async function loadSecurityPage() {
         data: {root: api.isRoot()}
     });
     const v=securityView={trust:document.getElementById('sec-ssh-trust'),page:content.querySelector('.page-security'),token:api.token,hosts:{},source:'self',lockKnown:false,uncertain:new Set()};
-    window._knownHostsList=[];window._sshHostsData=null;sshHostsLoadError=null;
+    resetSecurityHosts();
     const licenseReady=loadDeviceLicense();
     void startSecurity(v, licenseReady);
     if ((window.location.hash || '').includes('focus=license')) {
@@ -933,12 +929,9 @@ async function loadSshHostsData() {
         const hosts = result.data?.hosts;
         if (!Array.isArray(hosts)) throw new ApiOperationError({}, 'ssh.hosts.list', {kind: 'format'});
         recordConfigurationList('hosts', result.data, hosts);
-        const data = {};
-        hosts.forEach(h => { data[h.id] = h; });
-        window._sshHostsData = data;
+        sshHosts = hosts;
         sshHostsLoadError = null;
         syncHostSummary();
-        console.log('loadSshHostsData: loaded', Object.keys(window._sshHostsData).length, 'hosts');
         return true;
     } catch (e) {
         if (!pageCurrent()) return null;
@@ -949,7 +942,15 @@ async function loadSshHostsData() {
     }
 }
 
+// Null means not loaded. An empty array means the device confirmed no hosts.
+let sshHosts = null;
 let sshHostsLoadError = null;
+function resetSecurityHosts() {
+    clearKnownHosts();
+    sshHosts = null;
+    sshHostsLoadError = null;
+}
+
 async function refreshSshHostsList() {
     const pageCurrent = capturePageValidity();
     // 首先加载 SSH hosts 数据（无需 DOM）
@@ -959,19 +960,10 @@ async function refreshSshHostsList() {
     const tbody = document.getElementById('ssh-hosts-table-body');
     if (!tbody) return loaded;  // DOM 渲染部分可选
 
-    try {
-        if (!loaded) throw sshHostsLoadError || new ApiOperationError({}, 'ssh.hosts.list', {kind: 'network'});
-        const hosts = Object.values(window._sshHostsData || {});
-        window._sshHostsList = hosts;
-
-        Tianshan.trust({hosts,hostError:undefined});
-        return true;
-    } catch (e) {
-        if (!pageCurrent()) return;
-        console.error('Refresh SSH hosts error:', e);
-        Tianshan.trust({hosts:[],hostError:describeFailure({op:'host.list',error:e,endpoint:'ssh.hosts.list',write:false})});
-        return false;
-    }
+    Tianshan.trust(loaded ? {hosts:sshHosts,hostError:undefined} : {
+        hosts:[],hostError:describeFailure({op:'host.list',error:sshHostsLoadError,endpoint:'ssh.hosts.list',write:false})
+    });
+    return loaded;
 }
 
 function setMaintenanceLockedState(next){ maintenanceLocked=next; return next; }
@@ -979,17 +971,10 @@ function setMaintenanceLockedState(next){ maintenanceLocked=next; return next; }
 function setDeviceLicenseState(next){ deviceLicense=next; return next; }
 
 export {
-    LicenseNotice, _dlInputDebounce, _dlInputSeq, activeSecurity, agentReady, applyLock,
-    buildDeviceInfoClipboardText, canDeliver, canManageConnections, changeTransport, clearPassword,
-    closeConnections, confirmDeviceLicense, copyDeviceBindingOnly, copyDeviceIdentityBlock,
-    deviceLicense, drawHttps, drawSsh, drawVault, grantedHosts, handleLicenseFileDrop,
-    handleLicenseFileSelect, hideLicenseImportModal, hostLabel, hostRows, httpsGuide,
-    licenseFeatureLabel, licenseFileContents, licenseRequest, loadDeviceLicense, loadSecurityPage,
-    loadSshHostsData, lockErrors, maintenanceLocked, onLicenseInputChanged, previewDeviceLicense,
-    probeVault, readHttps, readLicenseFileToModal, readLock, recoveryDialog, refreshSecurityPage,
-    refreshSshHostsList, resetAdminPasswordToDefault, secRequest, secText, securityFailure,
-    securityHosts, securityKeysLoadVersion, securityOp, securityReadProblem, securityView,
-    setDeviceLicenseState, setLock, setMaintenanceLockedState, showLicenseError, showLicenseImportModal,
-    signedRecovery, sshHostsLoadError, startSecurity, submitAdminPasswordSet,
-    submitRootPasswordSet, syncHostSummary, updateVaultHost, vaultGranted, vaultOperation, vaultProducts
+    clearPassword, confirmDeviceLicense, copyDeviceBindingOnly, copyDeviceIdentityBlock,
+    handleLicenseFileSelect, hideLicenseImportModal, licenseFeatureLabel, licenseRequest,
+    loadDeviceLicense, loadSecurityPage, maintenanceLocked, onLicenseInputChanged,
+    refreshSecurityPage, refreshSshHostsList, resetAdminPasswordToDefault, setDeviceLicenseState,
+    setMaintenanceLockedState, showLicenseImportModal, resetSecurityHosts, sshHosts,
+    submitAdminPasswordSet, submitRootPasswordSet, syncHostSummary
 }

@@ -39,7 +39,8 @@ const _xtermReady = (function() {
 })();
 
 class WebTerminal {
-    constructor(containerId) {
+    constructor(containerId, notify) {
+        this.notify = notify;
         this.containerId = containerId;
         this.terminal = null;
         this.fitAddon = null;
@@ -543,7 +544,7 @@ class WebTerminal {
         this.restoring = false;
         const key = ok ? 'terminalRestored' : timeout ? 'terminalRestoreTimeout' : 'terminalRestoreFailed';
         this.writeln(t('promptRepair.' + key));
-        showToast(t('promptRepair.' + key), ok ? 'success' : 'warning');
+        this.notify(t('promptRepair.' + key), ok ? 'success' : 'warning');
     }
 
     handleMessage(msg) {
@@ -595,7 +596,7 @@ class WebTerminal {
                     if (!this.restoring) {
                         this.restoring = true; this.connected = false;
                         this.ws.send(JSON.stringify({type: 'terminal_start', token: api.token}));
-                        showToast(t('promptRepair.terminalRestoring'), 'info');
+                        this.notify(t('promptRepair.terminalRestoring'), 'info');
                         const restoringSocket = this.ws;
                         this.restoreTimer = setTimeout(() => { if (!this.destroyed && this.ws === restoringSocket && this.restoring) this.finishRestore(false, true); }, 10000);
                     }
@@ -1135,14 +1136,3 @@ class WebTerminal {
         }
     }
 }
-
-// 全局终端实例
-let webTerminal = null;
-
-/** 供 router 在离开终端页时调用，主动关闭 WebSocket 避免 1006 */
-window.destroyWebTerminal = function() {
-    if (webTerminal) {
-        webTerminal.destroy();
-        webTerminal = null;
-    }
-};

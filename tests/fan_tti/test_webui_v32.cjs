@@ -241,8 +241,9 @@ const replay = require('../prompts/fan-replay.cjs');
         { id: 1, mode: 'manual', enabled: true, duty: 40, duty_valid: true, requested_duty: 40, tti_capable: true, tti_enabled: false },
       ],
     };
-    h.run('fanSpeedDrafts.set(1, { value: 65 }); updateFanInfo(fixture);');
-    assert.equal(h.run('fanSpeedDrafts.get(1)?.value'), 65, 'A7d: fan 1 draft preserved');
+    h.el('fan-slider-1');
+    h.run('updateFanInfo(fixture); updateFanSliderUI(1,65); updateFanInfo(fixture);');
+    assert.equal(h.run('fanPresentation(fixture.fans[1],"46").sliderDuty'), 65, 'A7d: fan 1 draft preserved');
     assert.equal(h.run('fanHorizonClock.has(0)'), true, 'A7d: fan 0 horizon clock isolated');
     assert.equal(h.run('fanHorizonClock.has(1)'), false, 'A7d: fan 1 has no horizon clock');
 

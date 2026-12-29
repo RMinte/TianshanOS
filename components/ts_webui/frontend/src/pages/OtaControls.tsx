@@ -16,8 +16,8 @@ const initial:Ota={url:true,file:true,backup:true,progress:{
 let current=initial
 const listeners=new Set<()=>void>()
 function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}}
-export function otaPatch(patch:Partial<Ota>|null){
- current=patch?{...current,...patch}:initial
+export function otaPatch(patch:Partial<Ota>|null,keepProgress=false){
+ current=patch?{...current,...patch}:keepProgress?{...initial,progress:current.progress}:initial
  flushSync(()=>listeners.forEach(fn=>fn()))
 }
 export function otaChoice(key:Option){return current[key]}
@@ -84,8 +84,8 @@ type Progress={
  visible:boolean,title:string,width:string,percent:string,size:string,canAbort:boolean,
  message:string|Notice,rows?:string[],readable:boolean,retry?:()=>Promise<void>,retrying:boolean
 }
-export function otaProgress(patch:Partial<Progress>){
- otaPatch({progress:{...current.progress,...patch}})
+export function otaProgress(patch:Partial<Progress>,reset=false){
+ otaPatch({progress:{...(reset?initial.progress:current.progress),...patch}})
 }
 
 function ProgressMessage({message:m}:{message:Progress['message']}){

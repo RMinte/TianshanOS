@@ -1,10 +1,10 @@
 import {
-    SubscriptionManager, setSubscriptionManagerState, setWsState, subscriptionManager, ws
+    initializeConnection, subscriptionManager, ws
 } from "./connection.js"
 import { loadSystemPage, refreshSystemPageOnce, resetCpuSmoother } from "../system/dashboard.js"
 import { handleSshExecMessage } from "../commands/execution.js"
 import { clearAllToasts, publishNotice, showToast, toastItems } from "../shared/feedback.js"
-import { handleModalLogMessage, resetLogConnection, subscribeToModalLogs, updateModalWsStatus } from "../terminal/logs.js"
+import { handleModalLogMessage, resetLogConnection, subscribeToModalLogs, updateModalWsStatus, webTerminal } from "../terminal/logs.js"
 
 // =========================================================================
 //                         WebSocket
@@ -26,9 +26,9 @@ let resumeWsAfterPageShow = false;
 let resumeTerminalAfterPageShow = false;
 window.addEventListener('pagehide', () => {
     resumeWsAfterPageShow = !!ws?.shouldReconnect;
-    resumeTerminalAfterPageShow = typeof webTerminal !== 'undefined' && !!webTerminal && !webTerminal.destroyed && !!webTerminal.shouldReconnect;
+    resumeTerminalAfterPageShow = !!webTerminal?.shouldReconnect && !webTerminal.destroyed;
     if (ws) ws.suspend();
-    if (typeof webTerminal !== 'undefined' && webTerminal) webTerminal.suspend();
+    webTerminal?.suspend();
 });
 function resumeSuspendedConnections() {
     if (resumeWsAfterPageShow) {
@@ -39,10 +39,10 @@ function resumeSuspendedConnections() {
     }
     if (resumeTerminalAfterPageShow) {
         resumeTerminalAfterPageShow = false;
-        if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed && webTerminal.shouldReconnect && (!webTerminal.ws || webTerminal.ws.readyState >= WebSocket.CLOSING)) {
+        if (webTerminal?.shouldReconnect && !webTerminal.destroyed && (!webTerminal.ws || webTerminal.ws.readyState >= WebSocket.CLOSING)) {
             webTerminal.connect();
         }
-    } else if (typeof webTerminal !== 'undefined' && webTerminal && !webTerminal.destroyed && webTerminal.shouldReconnect) {
+    } else if (webTerminal?.shouldReconnect && !webTerminal.destroyed) {
         webTerminal.probe();
     }
 }
@@ -56,8 +56,8 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function setupWebSocket() {
-    setWsState(new TianshanWS(
-        (msg) => handleEvent(msg),
+    initializeConnection(
+        handleEvent,
         () => {
             renderWsStatus(true);
             subscriptionManager?.restore();
@@ -68,15 +68,7 @@ function setupWebSocket() {
             renderWsStatus(false);
             resetLogConnection();
         }
-    ));
-    ws.disconnect();
-
-    // 初始化订阅管理器
-    setSubscriptionManagerState(new SubscriptionManager(ws));
-
-    // 暴露给全局，供日志页面使用
-    window.ws = ws;
-    window.subscriptionManager = subscriptionManager;
+    );
 }
 
 function handleEvent(msg) {
@@ -137,8 +129,4 @@ function handlePowerEvent(msg) {
 
 function setLastPowerEventState(next){ lastPowerEvent=next; return next; }
 
-export {
-    handleEvent, handlePowerEvent, lastPowerEvent, renderPowerNotice, renderWsStatus,
-    resumeSuspendedConnections, resumeTerminalAfterPageShow, resumeWsAfterPageShow,
-    setLastPowerEventState, setupWebSocket, webSocketConnected
-}
+export { renderWsStatus, setLastPowerEventState, setupWebSocket }

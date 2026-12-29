@@ -1,5 +1,4 @@
 import { isEnglish } from "./controls.js"
-import { escapeHtml } from "../network/settings.js"
 
 // =========================================================================
 //                         工具函数
@@ -37,7 +36,6 @@ async function confirmAction(message, opts = {}) {
     return confirmSheet({ home:opts.home, title: opts.title || t('common.confirm'), body: message, primary: opts.primary, tone: opts.tone, secondary: opts.secondary, slide: opts.slide, submit:opts.submit, signal: opts.signal, trapFocus: !!opts.trapFocus });
 }
 
-let toastTimer = null;
 let toastDeadline = 0;
 let toastPriority = 0;
 const toastItems = [];
@@ -80,11 +78,9 @@ function syncToastFrontMeta() {
     if (front) {
         toastPriority = front.priority;
         toastDeadline = front.held ? Infinity : ((front.armedAt ?? Date.now()) + front.remaining);
-        toastTimer = front.timer;
     } else {
         toastPriority = 0;
         toastDeadline = 0;
-        toastTimer = null;
     }
 }
 function languageToast(notice) {
@@ -278,16 +274,10 @@ function shortUrl(url) {
     const text = String(url ?? '');
     return text.length > 60 ? text.slice(0, 57) + '…' : text;
 }
-function failureNote(spec) {
-    const failure = describeFailure(spec);
-    return `<span${failure.details ? ` title="${escapeHtml(failure.details)}"` : ''}>${escapeHtml(failure.message)}</span>`;
-}
 
 export {
-    TOAST_MAX_VISIBLE, armToastItem, clearAllToasts, confirmAction, confirmSheet,
-    copyTextToClipboard, dismissToastItem, editorReadFailure, failureNote, failureText, formatUptime,
-    isToastPaused, languageToast, noticeSequence, publishNotice, reportCopyFailure, reportFailure,
-    setToastHovered, shortUrl, showFailureToast, showKeyFailure, showToast, syncToastFrontMeta,
-    syncToastTimers, toastDeadline, toastItems, toastLeaveTimer, toastPriority, toastHovered,
-    toastTimer, toastWindowBlurred
+    clearAllToasts, confirmAction, confirmSheet, copyTextToClipboard, editorReadFailure,
+    failureText, formatUptime, languageToast, publishNotice, reportCopyFailure, reportFailure,
+    setToastHovered, shortUrl, showFailureToast, showKeyFailure, showToast, syncToastTimers,
+    toastItems
 }

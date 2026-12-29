@@ -32,7 +32,6 @@ export async function pickVariable(props:Pick<Picker,'title'|'expression'|'hint'
   if(active())publish({...current!,failure:describeFailure({op:'variable.list',error,endpoint:'automation.variables.list',write:false})})
  }
 }
-declare function describeFailure(spec:object):{message:string,details?:string}
 function showValue({value}:Variable){
  if(value===undefined)return '-'
  const text=String(value)

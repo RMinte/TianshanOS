@@ -162,12 +162,12 @@ for(const lang of ['zh-CN','en-US']) {
  });
  test(`${lang}: background command timeout is unconfirmed and never resubmitted`,async()=>{
     const h=await setup(lang);for(const id of ['exec-result','exec-result-section','cancel-exec-btn','nohup-actions','toast'])h.el(id);
-    h.run("recordConfigurationList('commands',{active_version:'shown'},[]);selectedHostId='test';sshCommands={test:[{id:'id',name:'name',command:'echo test',nohup:true}]};window._cmdHostsList=[{id:'test',username:'user',host:'fixture',port:22}];window.calls=0;api.call=async()=>{window.calls++;throw new ApiOperationError({},'ssh.services.start',{kind:'timeout',uncertain:true});};");
+    h.run("recordConfigurationList('commands',{active_version:'shown'},[]);selectedHostId='test';sshCommands={test:[{id:'id',name:'name',command:'echo test',nohup:true}]};commandHosts=[{id:'test',username:'user',host:'fixture',port:22}];window.calls=0;api.call=async()=>{window.calls++;throw new ApiOperationError({},'ssh.services.start',{kind:'timeout',uncertain:true});};");
     await h.run('executeCommand(0)');assert.equal(h.ctx.calls,1);assert.match(h.el('exec-result').textContent,/无法确认|未确认|Could not confirm whether service “name” started/);await h.advance(10000);assert.equal(h.ctx.calls,1);
     h.run("api.call=async()=>{window.calls++;return {code:5,error:'timeout'};};");await h.run('executeCommand(0)');assert.equal(h.ctx.calls,2);assert(!h.el('toast').classList.contains('toast-success'));
  });
  test(`${lang}: terminal restoration waits for acknowledgement; timeout/failure stay distinct`,async()=>{
-    const h=await setup(lang);h.run("window.term=new WebTerminal('test');term.writeln=()=>{};term.writePrompt=()=>{};window.sent=[];term.ws={readyState:1,send:v=>sent.push(v)};");
+    const h=await setup(lang);h.run("window.term=new WebTerminal('test',showToast);term.writeln=()=>{};term.writePrompt=()=>{};window.sent=[];term.ws={readyState:1,send:v=>sent.push(v)};");
     h.ctx.term.handleMessage({type:'error',message:'Not a terminal session'});assert.equal(h.ctx.sent.length,1);assert.equal(h.el('toast').textContent,h.ctx.t('promptRepair.terminalRestoring'));
     h.ctx.term.handleMessage({type:'connected'});assert.equal(h.el('toast').textContent,h.ctx.t('promptRepair.terminalRestored'));assert(h.ctx.term.connected);
     h.ctx.term.handleMessage({type:'error',message:'Not a terminal session'});await h.advance(10000);assert.equal(h.el('toast').textContent,h.ctx.t('promptRepair.terminalRestoreTimeout'));
@@ -234,7 +234,7 @@ for(const lang of ['zh-CN','en-US']) {
 for (const lang of ['zh-CN','en-US']) {
  test(`${lang}: J1 power alerts preserve local line, SSH ownership, transition guards and filtering`,async()=>{
   const h=await setup(lang),{run,ctx}=h;
-  run(`window.j1=new WebTerminal('fixture');window.j1Writes=[];window.j1Sent=[];window.j1Input=null;
+  run(`window.j1=new WebTerminal('fixture',showToast);window.j1Writes=[];window.j1Sent=[];window.j1Input=null;
    j1.terminal={write:s=>j1Writes.push(s),writeln:s=>j1Writes.push(s),onData:f=>j1Input=f};
    j1.ws={readyState:WebSocket.OPEN,send:s=>j1Sent.push(JSON.parse(s))};j1.connected=true;
    j1.inputBuffer='abcd';j1.cursorPosition=2;j1.setupInputHandler();`);

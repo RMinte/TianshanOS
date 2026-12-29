@@ -75,7 +75,7 @@ async function showShutdownSettingsModal() {
     powerProtectionState.status = 'unknown';
     updateShutdownSettingsControls(owner);
 
-    const protReadPromise = fetchProtectionStatus({ modalOwner: owner });
+    const protReadPromise = fetchProtectionStatus();
     try {
         const result = await api.powerProtectionConfig();
         if (!current()) return;
@@ -197,7 +197,7 @@ async function saveShutdownSettings() {
         }
     });
     if (needsProtReconcile || (shutdownSettingsCurrent(owner) && powerProtectionState.status === 'unknown')) {
-        void fetchProtectionStatus({ modalOwner: owner });
+        void fetchProtectionStatus();
     }
 }
 
@@ -236,7 +236,7 @@ async function resetShutdownSettings() {
         }
     }
     if (needsProtReconcile || (shutdownSettingsCurrent(owner) && powerProtectionState.status === 'unknown')) {
-        void fetchProtectionStatus({ modalOwner: owner });
+        void fetchProtectionStatus();
     }
 }
 
@@ -270,7 +270,6 @@ async function editRule(id) {
 }
 
 export {
-    closeShutdownSettingsModal, deleteRule, editRule, fillShutdownSettings, resetShutdownSettings,
-    saveShutdownSettings, showShutdownSettingsModal, shutdownSettingsCurrent, shutdownSettingsDefaults,
-    shutdownSettingsOwner, updateShutdownSettingsControls
+    deleteRule, editRule, showShutdownSettingsModal, shutdownSettingsCurrent, shutdownSettingsOwner,
+    updateShutdownSettingsControls
 }
