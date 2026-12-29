@@ -12,7 +12,7 @@ const result={browser,build,controls:{}}
 const hash=data=>createHash('sha256').update(data).digest('hex')
 const poll=['automation/variables/list','automation/status','device/ping','ota/progress']
 const expected={
- sweep:'auth/login license/status fan/status power/status device/usb/status ui/widgets/get automation/rules/list automation/services/list device/status power/protection/status system/info service/list time/info led/list system/memory network/status',
+ sweep:'auth/login license/status fan/status power/status device/usb/status ui/widgets/get ui/quick_order/get automation/rules/list automation/services/list device/status power/protection/status system/info service/list time/info led/list system/memory network/status',
  slider:'fan/set fan/status','tab-bar':'network/status network/wifi/mode dhcp/status nat/status network/lpmu_access/status',
  switch:'nat/status nat/disable','action-button':'fixture/version'
 }
