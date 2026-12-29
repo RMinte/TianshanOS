@@ -1,10 +1,10 @@
 import {
     SubscriptionManager, setSubscriptionManagerState, setWsState, subscriptionManager, ws
 } from "./connection.js"
-import { resetCpuSmoother } from "../system/dashboard.js"
+import { loadSystemPage, refreshSystemPageOnce, resetCpuSmoother } from "../system/dashboard.js"
 import { handleSshExecMessage } from "../commands/execution.js"
 import { clearAllToasts, publishNotice, showToast, toastItems } from "../shared/feedback.js"
-import { getLevelName, handleModalLogMessage, modalLogEntries, renderModalLogs, updateModalWsStatus } from "../terminal/logs.js"
+import { getLevelName, handleModalLogMessage, modalLogEntries, modalLogOpen, renderModalLogs, subscribeToModalLogs, updateModalWsStatus } from "../terminal/logs.js"
 
 // =========================================================================
 //                         WebSocket
@@ -58,8 +58,16 @@ document.addEventListener('visibilitychange', () => {
 function setupWebSocket() {
     setWsState(new TianshanWS(
         (msg) => handleEvent(msg),
-        () => { renderWsStatus(true); subscriptionManager?.restore(); },
-        () => { resetCpuSmoother(); renderWsStatus(false); }
+        () => {
+            renderWsStatus(true);
+            subscriptionManager?.restore();
+            if (modalLogOpen) subscribeToModalLogs();
+        },
+        () => {
+            resetCpuSmoother();
+            renderWsStatus(false);
+            if (modalLogOpen) updateModalWsStatus(false);
+        }
     ));
     ws.disconnect();
 
@@ -92,8 +100,7 @@ function handleEvent(msg) {
         }
 
         // 模态框实时日志处理
-        const modal = document.getElementById('terminal-logs-modal');
-        if (modal && !modal.classList.contains('hidden')) {
+        if (modalLogOpen) {
             handleModalLogMessage(msg);
         }
         return;
@@ -121,8 +128,7 @@ function handleEvent(msg) {
         }
 
         // 终端页面的日志模态框
-        const modal = document.getElementById('terminal-logs-modal');
-        if (modal && !modal.classList.contains('hidden')) {
+        if (modalLogOpen) {
             modalLogEntries.length = 0;
             modalLogEntries.push(...logs.map(log => ({
                 level: log.level || 3,
@@ -139,10 +145,9 @@ function handleEvent(msg) {
     }
 
     if (msg.type === 'event') {
-        // 刷新相关页面数据
-        if (router.currentPage) {
-            router.currentPage();
-        }
+        // A broadcast is not a navigation. Keep the current page and its subscriptions.
+        if (router.currentPage === loadSystemPage) void refreshSystemPageOnce();
+        return;
     }
 
     // 处理电压保护事件

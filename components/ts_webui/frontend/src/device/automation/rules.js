@@ -272,17 +272,12 @@ async function toggleRule(id, enable) {
         const result = await ruleWriteWithRevision(endpoint, id);
         if (!current()) return;
         await configurationResult(result);
-        if (result.code === 0) {
-            showToast(t(`failure.ops.${op}.done`, params), 'success');
-
-            return;
-        }
-        const failure = reportFailure({ op, params, result, endpoint: result.endpoint || endpoint });
-        // The list the user acted on is stale: show the real state.
-        if (['configuration_changed', 'not_found', 'save_outcome_unknown'].includes(failure.token)) await refreshConfigurationViews();
+        requireApiSuccess(result, result.endpoint || endpoint);
+        showToast(t(`failure.ops.${op}.done`, params), 'success');
     } catch (error) {
         if (!current()) return;
-        reportFailure({ op, params, error, endpoint, write: true });
+        const failure = reportFailure({ op, params, error, endpoint, write: true });
+        if (['configuration_changed', 'not_found', 'save_outcome_unknown'].includes(failure.token)) await refreshConfigurationViews();
     }
 }
 

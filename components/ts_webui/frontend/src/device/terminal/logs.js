@@ -64,8 +64,7 @@ function terminalDisconnect() {
 // 终端页面日志模态框
 let modalLogEntries = [];
 let modalLogDebounceTimer = null;
-let modalLogSubscribed = false;
-let modalLogRetry;
+let modalLogOpen = false;
 const MAX_MODAL_LOG_ENTRIES = 1000;
 
 function showTerminalLogsModal() {
@@ -73,6 +72,7 @@ function showTerminalLogsModal() {
     if (!modal) return;
 
     Tianshan.setSheetOpen(modal.id,true);
+    modalLogOpen = true;
     modalLogEntries.length = 0;
     Tianshan.setLogs(null);
     subscribeToModalLogs();
@@ -80,11 +80,11 @@ function showTerminalLogsModal() {
 
 function closeTerminalLogsModal() {
     const modal = document.getElementById('terminal-logs-modal');
-    clearTimeout(modalLogRetry);
     clearTimeout(modalLogDebounceTimer);
+    if (modalLogOpen) unsubscribeFromModalLogs();
+    modalLogOpen = false;
     if (modal) {
         Tianshan.setSheetOpen(modal.id,false);
-        unsubscribeFromModalLogs();
         modalLogEntries.length = 0;
     }
 }
@@ -99,22 +99,18 @@ function subscribeToModalLogs() {
             type: 'log_subscribe',
             minLevel: minLevel
         });
-        modalLogSubscribed = true;
         updateModalWsStatus(true);
         loadModalHistoryLogs();
     } else {
         updateModalWsStatus(false);
-        clearTimeout(modalLogRetry);
-        modalLogRetry=setTimeout(subscribeToModalLogs, 1000);
     }
 }
 
 // 取消订阅模态框日志
 function unsubscribeFromModalLogs() {
-    if (window.ws && window.ws.readyState === WebSocket.OPEN && modalLogSubscribed) {
+    if (window.ws && window.ws.readyState === WebSocket.OPEN) {
         window.ws.send({ type: 'log_unsubscribe' });
     }
-    modalLogSubscribed = false;
     updateModalWsStatus(false);
 }
 
@@ -152,7 +148,7 @@ function updateModalLogFilter() {
     const minLevel = parseInt(levelFilter);
 
     // 更新 WebSocket 订阅级别
-    if (window.ws && window.ws.readyState === WebSocket.OPEN && modalLogSubscribed) {
+    if (modalLogOpen && window.ws && window.ws.readyState === WebSocket.OPEN) {
         window.ws.send({
             type: 'log_set_level',
             minLevel: minLevel
@@ -229,7 +225,7 @@ function escapeRegex(text) {
 export {
     MAX_MODAL_LOG_ENTRIES, clearModalLogs, closeTerminalLogsModal, debounceRenderModalLogs, escapeRegex,
     getLevelName, handleModalLogMessage, loadModalHistoryLogs, loadTerminalPage, modalLogDebounceTimer,
-    modalLogEntries, modalLogRetry, modalLogSubscribed, renderModalLogs, showTerminalLogsModal,
+    modalLogEntries, modalLogOpen, renderModalLogs, showTerminalLogsModal,
     subscribeToModalLogs, terminalClear, terminalDisconnect, unsubscribeFromModalLogs,
     updateModalLogFilter, updateModalWsStatus
 }

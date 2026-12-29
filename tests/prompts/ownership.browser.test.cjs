@@ -98,9 +98,14 @@ test('terminal logs receive history and live messages only while the modal is op
   await send({type:'log_history',logs:[{message:'refreshed history'}]});
   await message('refreshed history').waitFor();
   assert.equal(await message('initial history').count(),0);
+  await page.evaluate(()=>ws.onDisconnect());
+  await modal.locator('#modal-ws-status.connecting').waitFor();
+  await page.evaluate(()=>ws.onConnect());
+  assert.deepEqual((await logCommands()).slice(3),['log_subscribe','log_get_history']);
   await modal.locator('#terminal-logs-close').click();
   await modal.waitFor({state:'hidden'});
-  assert.deepEqual(await logCommands(),['log_subscribe','log_get_history','log_get_history','log_unsubscribe']);
+  await page.evaluate(()=>ws.onConnect());
+  assert.deepEqual((await logCommands()).slice(5),['log_unsubscribe']);
   await send({type:'log',message:'late live update'});
   assert.equal(await page.evaluate(()=>modalLogEntries.length),0);
   await send({type:'log_history',logs:[{message:'late history'}]});
@@ -793,10 +798,12 @@ for(const language of ['zh-CN','en-US']) {
 for (const language of ['zh-CN','en-US']) {
  test(`B07 LED buttons: explicit device off, all off and existing on policy ${language}`,async()=>{
   const {page,context,errors}=await pageFor(language),writes=[];
+  let rejectOff=false;
   try {
    await page.route('**/api/v1/led/**',async route=>{
     const request=route.request(),endpoint=new URL(request.url()).pathname;
     if(request.method()==='POST')writes.push({endpoint,params:request.postDataJSON()});
+    if(rejectOff&&endpoint.endsWith('/clear'))return route.fulfill({json:{code:1}});
     const devices=['touch','board','matrix'].map(name=>({name,layout:name==='matrix'?'matrix':'strip',brightness:80,effects:['solid','breathing'],current:{on:true,animation:'breathing',speed:73,color:{r:0,g:0,b:255}}}));
     await route.fulfill({json:{code:0,data:endpoint.endsWith('/list')?{devices}:{}}});
    });
@@ -817,6 +824,9 @@ for (const language of ['zh-CN','en-US']) {
    assert.equal(await info.locator('[data-glass-item]').innerText(),desc);
    await page.keyboard.press('Escape');await info.waitFor({state:'hidden'});
    assert.equal(writes.length,0);
+   const board=page.locator('[data-device="board"] .led-h');
+   await board.locator('button:has(use[href="#ri-stop-line"])').click();
+   await board.getByText(await page.evaluate(()=>t('ledPage.statusOn')),{exact:true}).waitFor();
    await page.locator('#toggle-matrix').click();
    await page.waitForFunction(()=>ledStates.matrix===false);
    assert.equal(await status.textContent(),await page.evaluate(()=>t('ledPage.statusOff')));
@@ -831,9 +841,16 @@ for (const language of ['zh-CN','en-US']) {
    const power=page.locator('#led-modal [role=switch]');
    assert.equal(await power.isChecked(),false);
    await power.click();
-   await page.waitForFunction(()=>document.getElementById('modal-device-enabled-matrix').checked);
    await page.waitForFunction(()=>ledStates.matrix===true);
+   assert(await power.isChecked());
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/effect/start',params:{device:'matrix',effect:'breathing',speed:73,color:'#0000ff'}});
+   rejectOff=true;
+   const denied=page.waitForResponse('**/api/v1/led/clear');
+   await power.click();
+   await denied;
+   await page.locator('#led-modal [role=switch]:enabled').waitFor();
+   assert(await power.isChecked());
+   assert.equal(await page.locator('#toggle-matrix').getAttribute('aria-pressed'),'true');
    assert.deepEqual(errors,[]);
   }finally{await context.close();}
  });
@@ -862,6 +879,10 @@ for (const language of ['zh-CN', 'en-US']) {
    });
    const topicFrames=()=>page.evaluate(()=>ws.ws.sent.filter(message=>message.type==='subscribe'&&message.topic));
    assert.deepEqual(await topicFrames(),initial.topics);
+   assert.equal(await page.evaluate(()=>{
+    ws.ws.message({type:'event'});
+    return subscriptionManager.subscriptions.get('system.dashboard').size;
+   }),1);
    const dashboard=usage=>page.evaluate(usage=>ws.ws.message({type:'data',topic:'system.dashboard',data:{cpu:{cores:[{id:0,usage},{id:1,usage}],total_usage:usage}},timestamp:1}),usage);
    await dashboard(13);await page.waitForFunction(()=>document.getElementById('cpu-avg')?.textContent==='13');
    assert.equal(await page.locator('#cpu-avg').isVisible(),true);

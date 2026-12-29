@@ -165,10 +165,12 @@ async function refreshNetworkPage() {
     await refreshNatStatus(pageCurrent);
 }
 
+let natReadRevision = 0;
 async function refreshNatStatus(pageCurrent) {
+    const revision = ++natReadRevision;
     try {
         const {data} = requireApiSuccess(await api.natStatus(), 'natStatus');
-        if (!pageCurrent() || typeof data?.enabled !== 'boolean') return;
+        if (!pageCurrent() || revision !== natReadRevision || typeof data?.enabled !== 'boolean') return;
         Tianshan.publishNetwork({enabled: data.enabled, wifi: !!data.wifi_connected, ethernet: !!data.eth_up});
     } catch (error) {
         if (pageCurrent()) console.log('NAT error:', error);
@@ -519,12 +521,14 @@ async function submitWifiConnect(ssid,password){
 }
 
 async function disconnectWifi() {
+    const pageCurrent = capturePageValidity();
     try {
         requireApiSuccess(await api.wifiDisconnect(), 'wifiDisconnect');
+        if (!pageCurrent()) return;
         showToast(t('toast.wifiDisconnected'), 'success');
         await refreshNetworkPage();
     } catch (e) {
-        reportFailure({ op: 'wifi.disconnect', error: e, write: true });
+        if (pageCurrent()) reportFailure({ op: 'wifi.disconnect', error: e, write: true });
     }
 }
 
@@ -574,6 +578,7 @@ function loadDhcpClients(iface){
 
 async function setNatEnabled(next) {
     const pageCurrent = capturePageValidity();
+    ++natReadRevision;
     try {
         requireApiSuccess(await (next ? api.natEnable() : api.natDisable()), next ? 'natEnable' : 'natDisable');
     } catch (error) {

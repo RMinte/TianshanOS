@@ -9,16 +9,14 @@ async function refreshSystemLeds() {
     if (!container) return;
 
     try {
-        const result = await api.ledList();
+        const result = requireApiSuccess(await api.ledList(), 'led.list');
         if (!pageCurrent()) return;
 
         if (result.data && result.data.devices && result.data.devices.length > 0) {
             // 存储设备信息
             result.data.devices.forEach(dev => {
                 ledDevices[dev.name] = dev;
-                if (dev.current && dev.current.animation) {
-                    selectedEffects[dev.name] = dev.current.animation;
-                }
+                selectedEffects[dev.name] = dev.current?.animation;
                 // 初始化 LED 状态
                 if (dev.current) {
                     ledStates[dev.name] = dev.current.on || false;

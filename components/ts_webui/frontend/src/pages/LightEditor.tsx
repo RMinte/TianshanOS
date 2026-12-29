@@ -1,5 +1,6 @@
 import {HomeDialog,HomeTitle,HomeBody,HomeClose,HomeFooter,HomeAction,HomeNumber} from '../HomeDialog'
 import {GlassTabs,Switch,LensIcon} from '../ThemeControls'
+import {CommitSwitch} from '../CommitSwitch'
 import {TextField} from '../TextField'
 import {ChoiceField} from '../ChoiceField'
 import {useState,useRef,type ReactNode} from 'react'
@@ -44,7 +45,10 @@ function Slider({id,name,initial,min,max,note,unit='',cc=false,change}:{id:strin
 }
 function Effects({device:d,actions:a,effects,enabled,effect,color,speed}:State){
  return <>
-  <div className="grp"><Toggle id={'modal-device-enabled-'+d} name={label('deviceEnable')} initial={enabled} change={on=>a.toggleLedFromModal(d,on)}/></div>
+  <div className="grp"><Row name={label('deviceEnable')}>
+   <CommitSwitch id={'modal-device-enabled-'+d} name={label('deviceEnable')} value={enabled} disabled={false}
+     commit={on=>a.toggleLedFromModal(d,on)}/>
+  </Row></div>
   <div className="gt">{label('animationGroup')}</div>
   <div className="effects-grid">{effects.length?effects.map(name=><GlassButton key={name} className={'effect-btn'+(effect===name?' on':'')} aria-pressed={name===effect}
    onClick={()=>a.selectEffectInModal(d,name)}>{a.effectDisplayName(name)}</GlassButton>):<span className="t-note">{label('noEffects')}</span>}</div>
@@ -61,7 +65,7 @@ function Effects({device:d,actions:a,effects,enabled,effect,color,speed}:State){
    </div>
   </div>
   <div className="led-tools">
-   <GlassButton size="md" onClick={()=>a.stopEffectFromModal(d)}>{icon('stop-circle')}{label('stop')}</GlassButton>
+   <GlassButton size="md" onClick={()=>a.stopEffect(d)}>{icon('stop-circle')}{label('stop')}</GlassButton>
    <GlassButton size="md" onClick={()=>a.resetEffectFromModal(d)}>{icon('rollback')}{label('ccReset')}</GlassButton>
   </div>
  </>

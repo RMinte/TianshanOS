@@ -66,21 +66,22 @@ async function quickFillColor(device, color) {
 
 async function allLedsOff() {
     const pageCurrent = capturePageValidity();
+    const session = api.token;
     const devices = window.ledDevicesCache || [];
     let success = 0; const failures = [];
     for (const dev of devices) {
+        if (api.token !== session) return;
         try {
             requireApiSuccess(await api.call('led.clear', {device: dev.name, off: true}, 'POST'), 'ledClear');
+            if (api.token !== session) return;
             success++;
-            if (pageCurrent()) {
-                ledStates[dev.name] = false;
-                updateLedCardState(dev.name, false);
-            }
+            ledStates[dev.name] = false;
+            if (pageCurrent()) updateLedCardState(dev.name, false);
         } catch (e) {
             failures.push({path: dev.name, message: failureText({ op: 'led.clear', error: e, endpoint: 'led.clear', write: true })});
         }
     }
-    if (pageCurrent()) showOperationSummary('promptRepair.ledSummary', success, failures);
+    if (api.token === session && pageCurrent()) showOperationSummary('promptRepair.ledSummary', success, failures);
 }
 
 function updateLedCardState(device,isOn,effect){
@@ -108,11 +109,10 @@ function openLedModal(device, type) {
     const current=deviceData?.current||{};
     const render=()=>Tianshan.lightEditor({
         device,type,title:titleText,matrix:isMatrix,actions:editorActions,
-        effects:deviceData?.effects||[],effect:current.animation||selectedEffects[device]||'',
+        effects:deviceData?.effects||[],effect:selectedEffects[device]||'',
         speed:current.speed||50,color:rgbToHex(current.color||{r:255,g:0,b:0}),enabled:!!ledStates[device],
         filter:'',params:[],fonts:undefined,qr:false,cc:undefined
     });
-    if(current.animation)selectedEffects[device]=current.animation;
     if(prevDevice===device&&sheetEl&&isMatrix)animateSheetHeight(sheetEl,render,{resetScroll:true});
     else render();
 
@@ -222,13 +222,13 @@ async function applyEffectFromModal(device) {
     }
 }
 
-// 模态框内停止动画
-async function stopEffectFromModal(device) {
+async function stopEffect(device) {
     clearTimeout(effectPreviewDebounce);
     try {
         requireApiSuccess(await api.ledEffectStop(device), 'ledEffectStop');
         delete selectedEffects[device];
         updateLedCardState(device, ledStates[device], null);
+        if (currentLedModal.device === device && currentLedModal.type === 'effect') Tianshan.lightEditor({effect:''});
         showToast(t('toast.ledEffectStopped', { device: getDeviceDescription(device) }), 'success');
     } catch (e) {
         reportFailure({ op: 'led.stopeffect', error: e, write: true });
@@ -633,22 +633,6 @@ async function toggleLed(device) {
     }
 }
 
-async function stopEffect(device) {
-    try {
-        requireApiSuccess(await api.ledEffectStop(device), 'ledEffectStop');
-        // 隐藏配置面板
-        const controlsEl = document.getElementById(`effect-controls-${device}`);
-        if (controlsEl) {
-            controlsEl.style.display = 'none';
-        }
-        // 清除选中状态
-        delete selectedEffects[device];
-        showToast(t('toast.ledEffectStopped', { device: getDeviceDescription(device) }), 'success');
-    } catch (e) {
-        reportFailure({ op: 'led.stopeffect', error: e, write: true });
-    }
-}
-
 async function saveLedConfig(device) {
     try {
         const response = requireApiSuccess(await api.call('led.save', {device}, 'POST'), 'led.save');
@@ -666,7 +650,7 @@ async function saveLedConfig(device) {
 const editorActions={
     openLedModal,closeLedModal,changePanel,openFilePickerFor,loadFontListForModal,
     effectDisplayName,filterDisplayName,colorSupportedEffects,selectEffectInModal,toggleLedFromModal,
-    updateEffectSliderValue,previewEffectFromModal,resetEffectFromModal,applyEffectFromModal,stopEffectFromModal,
+    updateEffectSliderValue,previewEffectFromModal,resetEffectFromModal,applyEffectFromModal,stopEffect,
     displayImageFromModal,generateQrCodeFromModal,displayTextFromModal,stopTextFromModal,
     selectFilterInModal,applyFilterFromModal,stopFilterFromModal,updateCcSliderValue,
     previewColorCorrection,applyColorCorrection,resetColorCorrection,ccExport,ccImport
@@ -681,7 +665,7 @@ export { editorActions,
     ledStates, loadColorCorrectionConfig, loadFontListForModal, openLedModal,
     previewColorCorrection, previewEffectFromModal, quickFillColor, resetColorCorrection,
     resetEffectFromModal, rgbToHex, saveLedConfig, selectEffectInModal, selectFilterInModal,
-    selectedEffects, selectedModalFilter, setBrightness, stopEffect, stopEffectFromModal,
+    selectedEffects, selectedModalFilter, setBrightness, stopEffect,
     stopFilterFromModal, stopTextFromModal, toggleLed,
     toggleLedFromModal,
     updateCcSliderValue, updateEffectSliderValue, updateLedCardState, writeColorCorrection

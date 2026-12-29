@@ -538,9 +538,15 @@ test('NAT keeps an acknowledged disable when its status refresh fails', async ()
     }, async ({page,calls}) => {
         await asRoot(page);
         await page.evaluate(()=>loadNetworkPage());
+        const pending = Promise.withResolvers();
+        await page.route('**/api/v1/nat/status*', route=>pending.resolve(route), {times:1});
+        const oldRead = page.evaluate(()=>refreshNetworkPage());
+        const stale = await pending.promise;
         const start = calls.length;
         await page.locator('.nat-switch [role=switch]').click();
         await kit.toastIs(page, 'success');
+        await stale.fulfill({json:ok({enabled:true,wifi_connected:true,eth_up:true})});
+        await oldRead;
         assert.equal(await page.locator('.nat-switch [role=switch]:enabled').getAttribute('aria-checked'), 'false');
         assert.equal(await page.locator('#nat-badge').innerText(), await page.evaluate(()=>t('system.stopped')));
         assert.deepEqual(calls.slice(start).map(c=>c.endpoint), ['nat/disable','nat/status']);
