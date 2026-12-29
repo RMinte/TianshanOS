@@ -380,8 +380,12 @@ for(const width of [320,390,1280]){
   }finally{await p.close()}
  })
 }
+function openWithConfigFailure(width,mode){
+ return open('/automation',width,mode,undefined,page=>page.route('**/api/v1/automation/config/status',
+  r=>r.fulfill({status:501,json:{code:'NOT_SUPPORTED',message:'Configuration status unavailable'}})))
+}
 test('Inline configuration failure keeps the details without obscuring the editor footer or its choice list',async()=>{
- const p=await open('/automation',390,'dark')
+ const p=await openWithConfigFailure(390,'dark')
  try{
   await p.locator('#toast .toast-msg').waitFor()
   const opened=await enter(p,'.auto-bar .primary,#rule-create','#add-rule-modal')
@@ -533,7 +537,7 @@ async function ring(p,control){
 }
 for(const [width,mode]of [[320,'dark'],[390,'light'],[1440,'light']]){
  test('Short sheets keep notices off their content and deduplicate the original configuration failure '+width,async()=>{
-  const p=await open('/automation',width,mode)
+  const p=await openWithConfigFailure(width,mode)
   try{
    await p.locator('#toast .toast-msg').waitFor()
    const hide=async selector=>{
