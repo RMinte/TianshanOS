@@ -1,0 +1,23 @@
+.page-terminal .terminal-tools {gap:12px}
+#terminal-logs-modal .terminal-logs-filters {
+ display:grid;grid-template-columns:110px minmax(120px,150px) minmax(120px,1fr) max-content;
+ gap:var(--field-gap);padding:6px;margin:-6px -6px 6px;
+}
+#terminal-logs-modal .terminal-logs-filters > :not(#modal-log-auto-scroll) {width:100%;min-width:0}
+#terminal-logs-modal .log-level button {height:var(--control-regular);font-size:14px;padding-inline:14px}
+#terminal-logs-modal #modal-log-auto-scroll {white-space:nowrap;justify-self:end}
+#terminal-logs-modal .sf {align-items:center}
+@media(max-width:700px){
+ #terminal-logs-modal .terminal-logs-filters {grid-template-columns:minmax(110px,1fr) minmax(120px,1.3fr)}
+ #terminal-logs-modal .sf {align-items:stretch}
+}
+@media(max-width:370px){
+ #terminal-logs-modal .terminal-logs-filters {grid-template-columns:108px minmax(0,1fr)}
+ #terminal-logs-modal .log-kw {grid-column:1/-1}
+ #terminal-logs-modal .terminal-logs-filters #modal-log-auto-scroll {grid-row:1;grid-column:2}
+ #terminal-logs-modal .log-tag-field {grid-column:1/-1}
+}
+@media(max-width:560px) {
+ #modal-log-container .log-entry {grid-template-columns:max-content max-content minmax(0,1fr);gap:0 10px;padding-block:3px}
+ #modal-log-container .log-message {grid-column:1/-1;white-space:pre-wrap}
+}

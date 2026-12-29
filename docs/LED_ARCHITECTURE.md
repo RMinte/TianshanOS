@@ -6,6 +6,6 @@ RM-01 · 天山 OS 0.8.1　[文档中心](README.md)
 
 点阵屏找不到资源时，先检查 SD 卡是否已挂载，再核对 `/sdcard/images` 和 `/sdcard/fonts` 中的文件。仅缺目录时可在「文件」中补齐。自动化配置副本不包含图片和字体。
 
-[灯光实现](../components/ts_led/) · [网页操作](../components/ts_webui/web/js/app.js) · [引脚](GPIO_MAPPING.md)
+[灯光实现](../components/ts_led/) · [网页操作](../components/ts_webui/frontend/src/device/led/) · [引脚](GPIO_MAPPING.md)
 
 [查看历史资料](archive/legacy/LED_ARCHITECTURE.md)

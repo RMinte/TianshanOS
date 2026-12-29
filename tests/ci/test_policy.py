@@ -230,7 +230,7 @@ class ArtifactTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Missing required gzip'):web.check_web(root)
             packed.write_bytes(gzip.compress(b'wrong'))
             with self.assertRaisesRegex(ValueError,'Gzip differs'):web.check_web(root)
-            packed.write_bytes(correct);js=root/'js/app.js';js.write_text('const = ;');Path(str(js)+'.gz').write_bytes(gzip.compress(js.read_bytes()))
+            packed.write_bytes(correct);js=root/'js/workbench.js';js.write_text('const = ;');Path(str(js)+'.gz').write_bytes(gzip.compress(js.read_bytes()))
             with self.assertRaises(subprocess.CalledProcessError):web.check_web(root)
 
     def test_spiffs_contains_only_selected_files_and_checks_inflated_js(self):
@@ -247,7 +247,7 @@ class ArtifactTests(unittest.TestCase):
                 (root / 'favicon.ico').write_bytes(b'icon')
             web.check_web(staged)
             web.check_staging(optimized, staged)
-            raw = staged / 'js/app.js'
+            raw = staged / 'js/workbench.js'
             raw.write_bytes(b'const valid = 1;')
             with self.assertRaisesRegex(ValueError, 'Duplicate'):
                 web.check_web(staged)
@@ -260,10 +260,10 @@ class ArtifactTests(unittest.TestCase):
             (staged / 'favicon.ico').write_bytes(b'different')
             with self.assertRaisesRegex(ValueError, 'content'):
                 web.check_staging(optimized, staged)
-            (staged / 'js/app.js.gz').write_bytes(gzip.compress(b'const = ;'))
+            (staged / 'js/workbench.js.gz').write_bytes(gzip.compress(b'const = ;'))
             with self.assertRaises(subprocess.CalledProcessError):
                 web.check_web(staged)
-            (staged / 'js/app.js.gz').unlink()
+            (staged / 'js/workbench.js.gz').unlink()
             with self.assertRaisesRegex(ValueError, 'Missing required gzip'):
                 web.check_web(staged)
 

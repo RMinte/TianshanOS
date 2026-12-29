@@ -386,12 +386,12 @@
   "host.list.refused": {
     "zh-CN": {
       "type": "inline",
-      "text": "-- 加载中… --",
+      "text": "读取主机列表失败：设备没有返回具体原因。可在“终端”页打开“系统日志”查看详细记录。",
       "details": null
     },
     "en-US": {
       "type": "inline",
-      "text": "-- Loading… --",
+      "text": "Failed to read the host list: the device did not return a specific reason. Open Terminal → System logs for details.",
       "details": null
     }
   },

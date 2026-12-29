@@ -1,0 +1,37 @@
+.led-c:has(.light-range) {gap:12px}
+.led-device-card {container:led-card / inline-size;display:flex;flex-direction:column}
+.led-device-card .led-f {justify-content:flex-start;flex:1}
+.led-f > .dashboard-action:last-child {margin-inline-start:auto}
+/* Reserve a complete caption at either end of the row. Below this
+   width keep stable columns and room for the centred action to open. */
+@container led-card (width < 364px) {
+ .led-f:has(> :nth-child(6)):lang(en) {
+  display:grid;grid-template-columns:max-content 1fr max-content;
+  justify-items:center;row-gap:10px
+ }
+}
+@container led-card (width < 310px) {
+ .led-f:has(> :nth-child(6)) {
+  display:grid;grid-template-columns:max-content 1fr max-content;
+  justify-items:center;row-gap:10px
+ }
+}
+@container led-card (width < 364px) {
+ .led-f:has(> :nth-child(6)) {padding-inline:8px;column-gap:6px}
+}
+.led-track:has(.light-range) .led-ends {top:100%}
+/* The spectrum is painted below the lens. Only the existing number field
+   previews the selected colour, and only during an active drag. */
+.led-br:has(.light-range[data-dragging])>.t-value {
+ background:var(--preview);
+ color:transparent;
+ border-radius:8px;
+ box-shadow:inset 0 0 0 1px rgb(0 0 0 / .12);
+}
+.led-c .led-br>.t-value {width:52px;flex:none;line-height:26px;font-variant-numeric:tabular-nums}
+.light-range > [data-slot=field] {max-width:none}
+/* Without WebGL, the kit supplies its own CSS track below the thumb. */
+.light-range.sl canvas + span[aria-hidden]>span:first-child>span {width:100%!important}
+#action-modal .led-br.rc {gap:8px}
+#action-modal .led-br.rc .t-value {width:4ch}
+#action-modal .led-br.has-ends {margin-bottom:12px}

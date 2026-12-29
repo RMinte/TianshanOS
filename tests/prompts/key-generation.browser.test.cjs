@@ -1,3 +1,4 @@
+const {choose}=require('./choice.cjs');
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
@@ -46,7 +47,7 @@ const done=page=>page.waitForFunction(()=>api.keyGenerationTrace?.events.some(e=
 for(const lang of ['zh-CN','en-US']){
  for(const type of ['rsa2048','rsa4096','ec256','ec384'])test(`${lang} ${type}: real modal persistent feedback and generated row`,async()=>{
   const {page,context,errors}=await open(lang);try{
-   state.hold=true;await page.locator('#keygen-type').selectOption(type);await page.locator('#keygen-submit').click();await page.waitForFunction(()=>api.keyGenerationTrace?.events.some(e=>e.stage==='fetch_start'));
+   state.hold=true;await choose(page.locator('#keygen-type'),type);await page.locator('#keygen-submit').click();await page.waitForFunction(()=>api.keyGenerationTrace?.events.some(e=>e.stage==='fetch_start'));
    await new Promise(r=>setTimeout(r,3200));assert(await page.locator('#keygen-status').isVisible());assert((await page.locator('#keygen-status').textContent()).includes('fixture'));assert(await page.locator('#keygen-submit').isDisabled());
    await page.evaluate(()=>generateKey());assert.equal(state.posts.length,1);state.release();await done(page);
    assert(await page.locator('#keygen-modal').evaluate(e=>e.classList.contains('hidden')));assert((await page.locator('#toast').getAttribute('class')).includes('toast-success'));
@@ -108,7 +109,17 @@ for(const language of ['zh-CN','en-US'])test(`${language}: editable suggestion, 
    el.setSelectionRange(2,4);
    el.dispatchEvent(new KeyboardEvent('keyup',{key:'A',modifierCapsLock:true,bubbles:true}));
   });
-  const size=async selector=>page.locator(selector).evaluate(el=>[el.offsetWidth||el.getBoundingClientRect().width,el.offsetHeight||el.getBoundingClientRect().height]);
+  // SVG bounds include the sheet's entrance transform. Let it finish
+  // and verify both CSS sizing and the exact, unrounded rendered bounds.
+  await page.locator('#deploy-key-modal .sheet').evaluate(async sheet=>{
+   const animations=[...sheet.getAnimations(),...sheet.parentElement.getAnimations()];
+   await Promise.all(animations.map(animation=>animation.finished));
+  });
+  const size=async selector=>page.locator(selector).evaluate(el=>{
+   const rect=el.getBoundingClientRect(),css=getComputedStyle(el);
+   if(rect.width!==parseFloat(css.width)||rect.height!==parseFloat(css.height))throw Error('Transformed icon after entry: '+[rect.width,rect.height,css.width,css.height]);
+   return [rect.width,rect.height];
+  });
   assert.deepEqual(await size('#deploy-key-modal .pw-caps .i'),[16,16]);
   assert.deepEqual(await size('#deploy-key-modal .pwt .i'),[18,18]);
   await page.click('#deploy-key-modal .pwt');

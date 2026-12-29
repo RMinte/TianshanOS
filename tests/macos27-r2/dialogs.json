@@ -47,8 +47,8 @@
   "board": "Sheets1",
   "nth": 0,
   "route": "/",
-  "open": "showServicesModal()",
-  "sel": "#services-modal .sheet",
+  "open": "document.getElementById('services-trigger').click()",
+  "sel": "#services-modal .sheet, #services-modal.home-dialog",
   "pre": "updateServiceList({services:[{name:'HTTP 服务',state:'RUNNING',healthy:true,phase:''},{name:'LED 服务',state:'RUNNING',healthy:true,phase:''}]})"
  },
  "shutdown": {

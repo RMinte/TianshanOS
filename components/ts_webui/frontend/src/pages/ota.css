@@ -1,0 +1,36 @@
+.ota-col {grid-template-columns:minmax(0,1fr)}
+.ota-col .ota-server {flex-wrap:wrap}
+.ota-col .ota-vnum,.ota-col .part-head>* {overflow-wrap:anywhere}
+.ota-col .ota-folds {margin-top:-6px}
+.ota-col .ota-section {padding-inline:16px;color:var(--ink)}
+.ota-section h3 {
+ background-color:color-mix(in srgb,var(--panel) 45%,transparent);
+ border-radius:inherit;margin-inline:-14px;padding-inline:14px
+}
+.ota-section[data-open] h3 {border-bottom-left-radius:0;border-bottom-right-radius:0}
+.ota-section h3>button {padding:12px 2px;align-items:center;font-size:15px;line-height:22px;text-decoration:none}
+.ota-section h3>button>svg {margin:0;color:var(--ink-2)}
+.ota-section h3>button[aria-expanded=false]>svg {rotate:-90deg}
+.ota-section h3>button[aria-expanded=true]>svg {rotate:0deg}
+.ota-col .ota-partitions,.ota-col .ota-manual-body {padding:0 0 6px;color:var(--ink)}
+.ota-col .ota-partitions {grid-template-columns:repeat(2,minmax(0,1fr))}
+.ota-section .part-foot-inner {flex-wrap:wrap}
+.ota-section .part-foot-desc {flex:1 1 84px}
+.ota-section .part-foot-inner button {margin-left:auto}
+.ota-section .part-foot-inner button.dg:not(:hover),#ota-server-start.dg:not(:hover) {color:var(--ink-2)}
+.ota-section .part-foot-inner button.dg:hover,#ota-server-start.dg:hover {color:var(--bad)}
+.ota-col .ota-manual-body .fl {grid-template-columns:minmax(0,1fr)}
+.ota-server > button:not(#ota-check-btn) {justify-content:center}
+@media(max-width:740px){
+ .ota-col .ota-partitions {grid-template-columns:minmax(0,1fr)}
+ .ota-col .ota-server {display:grid;grid-template-columns:minmax(0,1fr) max-content}
+ .ota-col .ota-server>.t-label,.ota-col .ota-server>.text-field {grid-column:1/-1;width:100%}
+ .ota-col .ota-server>button:not(#ota-check-btn) {min-width:0;padding-inline:10px}
+}
+@media(max-width:368px) {
+ .ota-col .ota-server:lang(en) {grid-template-columns:minmax(0,1fr) auto}
+ .ota-col .ota-server:lang(en)>.text-field {grid-column:1}
+ .ota-col .ota-server:lang(en) #ota-check-btn {grid-column:1/-1;justify-self:end}
+ .ota-col .ota-manual-body .acts {align-items:stretch;flex-direction:column}
+ .ota-col .ota-manual-body .text-field {width:100%}
+}

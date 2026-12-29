@@ -32,12 +32,21 @@ idf_component_register(
 
 # Keep both forms for local tools and browser tests. Only web_spiffs is flashed.
 set(WEB_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/web")
+set(WEB_RAW_DIR "${CMAKE_CURRENT_BINARY_DIR}/web_raw")
 set(WEB_BUILD_DIR "${CMAKE_CURRENT_BINARY_DIR}/web_optimized")
 set(WEB_IMAGE_DIR "${CMAKE_CURRENT_BINARY_DIR}/web_spiffs")
 set(MINIFY_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/minify_web.py")
 
 if(EXISTS "${WEB_SRC_DIR}" AND NOT CMAKE_SCRIPT_MODE_FILE)
     file(GLOB_RECURSE WEB_ALL_FILES CONFIGURE_DEPENDS "${WEB_SRC_DIR}/*")
+    set(WEB_CLIENT "${CMAKE_CURRENT_SOURCE_DIR}/frontend")
+    find_program(WEB_NPM npm REQUIRED)
+    file(GLOB_RECURSE WEB_CLIENT_FILES CONFIGURE_DEPENDS
+        "${WEB_CLIENT}/src/*" "${WEB_CLIENT}/tools/*")
+    list(APPEND WEB_ALL_FILES ${WEB_CLIENT_FILES}
+        "${WEB_CLIENT}/index.html" "${WEB_CLIENT}/package.json"
+        "${WEB_CLIENT}/package-lock.json" "${WEB_CLIENT}/vite.config.ts"
+        "${WEB_CLIENT}/tsconfig.json" "${WEB_CLIENT}/LICENSE.liquid-glass")
     # A removed source must invalidate the stamp even when no remaining file changed.
     set(WEB_LIST "${CMAKE_CURRENT_BINARY_DIR}/web-files.txt")
     file(GENERATE OUTPUT "${WEB_LIST}" CONTENT "${WEB_ALL_FILES}")
@@ -46,7 +55,9 @@ if(EXISTS "${WEB_SRC_DIR}" AND NOT CMAKE_SCRIPT_MODE_FILE)
         OUTPUT "${WEB_STAMP}"
         COMMAND ${CMAKE_COMMAND} -E remove_directory "${WEB_BUILD_DIR}"
         COMMAND ${CMAKE_COMMAND} -E remove_directory "${WEB_IMAGE_DIR}"
-        COMMAND ${CMAKE_COMMAND} -E copy_directory "${WEB_SRC_DIR}" "${WEB_BUILD_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E remove_directory "${WEB_RAW_DIR}"
+        COMMAND "${WEB_NPM}" --prefix "${WEB_CLIENT}" run build -- "${WEB_RAW_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${WEB_RAW_DIR}" "${WEB_BUILD_DIR}"
         COMMAND ${PYTHON} "${MINIFY_SCRIPT}" "${WEB_BUILD_DIR}" --gzip --stamp-assets
                 --spiffs-dir "${WEB_IMAGE_DIR}"
         COMMAND ${CMAKE_COMMAND} -E touch "${WEB_STAMP}"

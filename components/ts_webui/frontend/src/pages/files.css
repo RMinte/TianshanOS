@@ -1,0 +1,45 @@
+/* Sample the panel, not the sidebar's dark (or light) translucent wash. */
+#storage-controls,#file-list .file-row .act {background-color:color-mix(in srgb,var(--panel) 3%,transparent)}
+#storage-controls {
+ display:flex;align-items:center;
+ border-radius:999px
+}
+#storage-controls [role=toolbar]>button {padding-inline:6px}
+.files-head-acts .files-view-group button[aria-pressed=true] {color:var(--accent-text);background-color:var(--accent-tint)}
+.files-head-acts .files-write-group {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.page-files .file-list .data-table .tr>:first-child {display:flex;align-items:center;justify-content:flex-start}
+#file-list .boolean-field {vertical-align:middle;line-height:0}
+#file-list .file-check {display:inline-flex;vertical-align:middle;position:relative;width:18px;height:18px;border-radius:30%;flex:none}
+#file-list .file-check #select-all-cb {
+ position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;opacity:0
+}
+:where(html[data-keyboard-nav]) #file-list .file-check:has(:focus-visible) {outline:2px solid var(--accent-text);outline-offset:3px}
+#file-list .file-check:has(input:disabled) {opacity:.4}
+#file-list .files-gallery-bar {padding-inline:16px}
+.page-files .file-row-actions>button {padding-inline:6px}
+#file-list .file-row-actions button.dg:hover {color:var(--bad)}
+#file-list .file-row .act {overflow:clip;overflow-clip-margin:8px}
+#file-list .file-size-col {white-space:normal}
+.page-files .file-list {container-type:inline-size}
+@container (max-width:560px){
+ #file-list .data-table {grid-template-columns:30px minmax(0,1fr) minmax(44px,14%) max-content;column-gap:10px}
+ #file-list .tr,#file-list .files-gallery-bar {padding-inline:12px;column-gap:inherit}
+ #file-list .file-name {flex-wrap:wrap;gap:4px;padding-block:5px}
+ #file-list .file-name .fn {white-space:normal;gap:6px;overflow:visible}
+ #file-list .file-name .fn-label {overflow-wrap:anywhere;white-space:normal}
+ #file-list .file-name .file-tag {white-space:normal;overflow-wrap:anywhere;height:auto}
+ #file-list .file-name-btn {min-width:0;text-align:start;padding-inline:0;margin-left:0}
+ #file-list .file-size-col {font-size:12px;overflow-wrap:anywhere}
+}
+@container(max-width:350px){
+ #file-list .data-table {grid-template-columns:28px minmax(0,1fr) 42px max-content;column-gap:8px}
+ #file-list .tr,#file-list .files-gallery-bar {padding-inline:10px}
+ #file-list .file-row .fn {font-size:12.5px;gap:5px}
+ #file-list .file-row .file-ico {width:20px;height:22px}
+ #file-list .file-row .file-ico .i {width:14px;height:14px}
+ #file-list .file-row-actions>button {min-width:26px;padding-inline:4px}
+}
+@media(max-width:460px){
+ .files-head-acts .files-write-group {width:100%}
+ .files-head-acts .files-write-group>button {flex:1;min-width:0;padding-inline:8px}
+}

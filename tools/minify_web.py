@@ -140,7 +140,7 @@ def process_directory(web_dir: str) -> None:
     # 处理 JS 文件
     for filepath in glob.glob(os.path.join(web_dir, '**', '*.js'), recursive=True):
         # Preserve third-party release bytes; gzip still runs below.
-        if os.path.relpath(filepath, web_dir).split(os.sep)[0] == 'vendor':
+        if Path(filepath).relative_to(web_dir).parts[0] == 'vendor' or Path(filepath).relative_to(web_dir).as_posix() in {'js/workbench.js', 'css/glass.css'}:
             continue
         original_size = os.path.getsize(filepath)
         with open(filepath, 'r', encoding='utf-8') as f:
@@ -161,7 +161,7 @@ def process_directory(web_dir: str) -> None:
     # 处理 CSS 文件
     for filepath in glob.glob(os.path.join(web_dir, '**', '*.css'), recursive=True):
         # Preserve third-party release bytes; gzip still runs below.
-        if os.path.relpath(filepath, web_dir).split(os.sep)[0] == 'vendor':
+        if Path(filepath).relative_to(web_dir).parts[0] == 'vendor' or Path(filepath).relative_to(web_dir).as_posix() in {'js/workbench.js', 'css/glass.css'}:
             continue
         original_size = os.path.getsize(filepath)
         with open(filepath, 'r', encoding='utf-8') as f:

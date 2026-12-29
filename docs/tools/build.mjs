@@ -25,7 +25,7 @@ const source = path.resolve(
 const version = path.basename(source);
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw Error('Expected a version directory');
 const out = path.resolve(values.out || path.join(repo, 'output/pdf'));
-const brand = branding(read(path.join(repo, 'components/ts_webui/web/index.html')));
+const brand = branding(read(path.join(repo, 'components/ts_webui/frontend/src/Brand.tsx')));
 const api = source === path.join(repo, 'docs/api-guides', version);
 const css =
   read(path.join(here, 'print.css')) + (api ? read(path.join(here, 'api/print.css')) : '');

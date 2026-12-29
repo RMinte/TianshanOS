@@ -1,7 +1,7 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {launchChrome} = require('./browser-launch.cjs');
-const root=path.resolve(process.env.PROJECT_WEB_ROOT||'components/ts_webui/web');
+const root=path.resolve(process.env.PROJECT_WEB_ROOT||'components/ts_webui/frontend/dist');
 for(const language of ['en-US','zh-CN'])test(`${language}: cold offline real xterm and terminal lifecycle`,async()=>{
  const browser=await launchChrome();
  const context=await browser.newContext({serviceWorkers:'block',viewport:{width:1280,height:900}});
@@ -171,7 +171,7 @@ test('WebUI language follows local commands without replacing xterm, SSH, secret
  const focus = () => page.locator('.xterm-helper-textarea').focus();
  async function switchTo(lang) {
   await page.locator('#lang-switch button').click();
-  await page.locator('#lang-menu .lang-menu-item').filter({hasText:lang==='zh-CN'?'中文':'English'}).click();
+  await page.locator('#lang-menu [role=menuitemradio]').filter({hasText:lang==='zh-CN'?'中文':'English'}).click();
   await page.waitForFunction(lang => i18n.getLanguage() === lang, lang);
   assert(await page.evaluate(() => {
    const button = document.getElementById('terminal-disconnect');
@@ -223,7 +223,7 @@ test('WebUI language follows local commands without replacing xterm, SSH, secret
  await page.locator('#modal-log-container .log-entry').first().waitFor();
  await page.evaluate(() => {
   document.querySelector('#modal-log-tag-filter').value = 'fixture';
-  document.querySelector('#modal-log-auto-scroll').checked = false;
+  document.querySelector('#modal-log-auto-scroll [role=switch]').click();
   handleModalLogMessage({tag:'fixture',message:'keep this line'});
  });
  for (const lang of ['en-US','zh-CN']) {
@@ -231,7 +231,7 @@ test('WebUI language follows local commands without replacing xterm, SSH, secret
   assert(await page.evaluate(() => {
    const tag = document.getElementById('modal-log-tag-filter');
    return tag.value === 'fixture' && tag.placeholder === t('common.filterTag') &&
-    tag.getAttribute('aria-label') === tag.placeholder && !document.getElementById('modal-log-auto-scroll').checked &&
+    tag.getAttribute('aria-label') === tag.placeholder && document.querySelector('#modal-log-auto-scroll [role=switch]').getAttribute('aria-checked')==='false' &&
     document.querySelector('#modal-log-container').textContent.includes('keep this line') &&
     webTerminal === original.term && webTerminal.sshMode;
   }));

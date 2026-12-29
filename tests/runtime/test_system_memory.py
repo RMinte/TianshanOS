@@ -1,4 +1,5 @@
-"""Actual memory-detail API with local SDK snapshot/heap/NVS fixtures."""
+"""Actual memory-detail and CPU APIs with local SDK snapshot/heap/NVS fixtures."""
+from pathlib import Path
 from test_console_lifecycle import CJSON, body, run_native
 
 code = r'''
@@ -47,23 +48,39 @@ static size_t heap_caps_get_minimum_free_size(unsigned caps){return caps&MALLOC_
 static void heap_caps_get_info(multi_heap_info_t *out,unsigned caps){(void)caps;*out=(multi_heap_info_t){3,4,7};}
 static size_t esp_get_minimum_free_heap_size(void){return 555;}
 static int nvs_get_stats(const char *name,nvs_stats_t *out){(void)name;*out=(nvs_stats_t){10,90,100,2};return ESP_OK;}
+static uint32_t runtime_ticks=100;
 static unsigned announced,actual,snapshots,allocations,releases;
 static TaskStatus_t fixture[4];
 static void *task_allocation;
+static size_t allocation_bytes;
 static UBaseType_t uxTaskGetNumberOfTasks(void){return announced;}
 static UBaseType_t uxTaskGetSystemState(TaskStatus_t *out,UBaseType_t capacity,uint32_t *runtime){
- ++snapshots;assert(capacity==announced);
+ ++snapshots;assert(capacity*sizeof(*out)==allocation_bytes);
  if(!actual)return 0; /* Capacity-short SDK path need not write runtime/array. */
- assert(actual<=capacity);memcpy(out,fixture,actual*sizeof(*out));*runtime=100;return actual;
+ assert(actual<=capacity);memcpy(out,fixture,actual*sizeof(*out));*runtime=runtime_ticks;return actual;
 }
-static void *task_malloc(size_t size){assert(!task_allocation&&size==announced*sizeof(TaskStatus_t));++allocations;return task_allocation=malloc(size);}
+static void *task_malloc(size_t size){assert(!task_allocation);allocation_bytes=size;++allocations;return task_allocation=malloc(size);}
 static void task_free(void *p){assert(p==task_allocation);++releases;free(p);task_allocation=NULL;}
 void ts_api_result_ok(ts_api_result_t *result,cJSON *data){result->code=TS_API_OK;result->data=data;}
 void ts_api_result_error(ts_api_result_t *result,ts_api_result_code_t code,const char *message){(void)message;result->code=code;}
 #define TS_MALLOC_PSRAM task_malloc
 #define free task_free
+#define CONFIG_SOC_CPU_CORES_NUM 2
+#define configUSE_TRACE_FACILITY 1
+#define portMUX_INITIALIZER_UNLOCKED 0
+typedef int portMUX_TYPE;
+typedef int BaseType_t;
+#define portENTER_CRITICAL(p) assert(!(*(p))++)
+#define portEXIT_CRITICAL(p) assert(--(*(p))==0)
+typedef struct {uint8_t cores;} esp_chip_info_t;
+static void esp_chip_info(esp_chip_info_t *chip){chip->cores=3;} /* fixture exceeds the SoC limit */
+static int64_t now_us;
+static int64_t esp_timer_get_time(void){return now_us;}
 '''
-code += body('components/ts_api/src/ts_api_system.c', 'api_system_memory_detail')
+api = 'components/ts_api/src/ts_api_system.c'
+source = Path(api).read_text()
+code += source[source.index('#define CPU_SAMPLE_MIN_US'):source.index('#endif', source.index('#define CPU_SAMPLE_MIN_US'))]
+code += body(api, 'api_system_cpu') + body(api, 'api_system_memory_detail')
 code += r'''
 #undef free
 static cJSON *get(cJSON *json,const char *name){cJSON *value=cJSON_GetObjectItemCaseSensitive(json,name);assert(value);return value;}
@@ -97,6 +114,40 @@ static void request(unsigned count,unsigned returned,const char **expected){
  }
  cJSON_Delete(data);
 }
+static void cpu(int64_t ticks, int64_t idle, int64_t expected_ticks, unsigned usage){
+ now_us=ticks;runtime_ticks=ticks;
+ fixture[0].ulRunTimeCounter=fixture[1].ulRunTimeCounter=idle;
+ ts_api_result_t result={0};
+ assert(api_system_cpu(NULL,&result)==ESP_OK);
+ assert(cJSON_GetArraySize(get(result.data,"cores"))==2);
+ number(result.data,"total_runtime",(uint32_t)expected_ticks);number(result.data,"total_usage",usage);
+ cJSON_Delete(result.data);
+}
+static void check_readers(void){
+ announced=1;actual=2;snapshots=0; /* A task started after the count. */
+ fixture[0]=(TaskStatus_t){.pcTaskName="IDLE0",.xCoreID=0};
+ fixture[1]=(TaskStatus_t){.pcTaskName="IDLE1",.xCoreID=1};
+ cpu(1000000,800000,1000000,0);
+ cpu(2000000,1650000,2000000,15);
+ cpu(2022300,1653000,2000000,15); /* Isolated 22.3 ms would show 86%. */
+ assert(snapshots==2);
+ cpu(3000000,2550000,3000000,10); /* Includes the busy interval. */
+ cpu(4000000,2550000,4000000,100);
+ cpu(104000000,52550000,104000000,50); /* Product exceeds 32 bits. */
+ const int64_t wrap=1LL<<32;
+ const int64_t before=wrap-1000000, idle_before=52550000+(before-104000000)/2;
+ cpu(before,idle_before,before,50);
+ actual=1;now_us=wrap;cpu_sample_t rejected;
+ assert(read_cpu_sample(2,&rejected)==ESP_ERR_INVALID_STATE);
+ actual=2;
+ const int64_t idle_after=idle_before+1800000;
+ cpu(wrap+1000000,idle_after,wrap+1000000,10); /* Wrapped with a short gap. */
+ const int64_t later=wrap+1000000+7200000000LL;
+ const int64_t idle=idle_after+6480000000LL;
+ cpu(later,idle,later,0);
+ cpu(later+1000000,idle+900000,later+1000000,10);
+ puts("PASS CPU sharing, sustained load, incomplete task list, counter wrap and two-hour rebase");
+}
 int main(void){
  static StackType_t stacks[4][4096];
  const char *names[]={"main","low","equal","middle"};unsigned water[]={600,100,100,400};
@@ -108,6 +159,7 @@ int main(void){
  request(2,0,NULL);request(4,4,many);request(1,1,one);
  puts("PASS actual memory-detail JSON: zero/one/multiple snapshots, stable stack sorting and original metadata/heap fields");
  puts("PASS capacity-short empty snapshot reports zero/empty tasks, then ordinary refresh works without retries or locks");
+ check_readers();
 }
 '''
 run_native(code, [CJSON / 'cJSON.c'])

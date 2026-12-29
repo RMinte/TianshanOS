@@ -74,7 +74,7 @@ async function observeSheet(page) {
     return seen;
 }
 async function observeField(page, id) {
-    const message = page.locator(`#${id}`).locator('xpath=ancestor::*[contains(@class,"row") or contains(@class,"fl")][1]').locator('.fe-msg');
+    const message = page.locator(`#${id}`).locator('xpath=ancestor::*[contains(concat(" ",normalize-space(@class)," ")," row ") or contains(concat(" ",normalize-space(@class)," ")," fl ")][1]').locator('.fe-msg');
     await message.waitFor();
     return {type: 'field', text: (await message.textContent()).trim(), focused: await page.evaluate(id => document.activeElement?.id === id, id)};
 }
@@ -134,6 +134,11 @@ function scenarioTests(file, scenarios) {
                     const acting = Promise.resolve(scenario.act(page, names));
                     if (!show.sheet) await acting;   // a dialog keeps the handler waiting until the user answers: read it first
                     const seen = show === 'toast' ? await observeToast(page) : show.sheet ? await observeSheet(page) : show.inline ? await observeInline(page, show.inline) : show.last ? await observeLastLine(page, show.last) : await observeField(page, show.field);
+                    if (show.inline === '#source-ssh-host-error') {
+                        assert.equal(calls.filter(c=>c.endpoint==='ssh/hosts/list').length,1);
+                        assert(await page.locator('#source-ssh-host').isDisabled());
+                        assert.equal(await page.locator('#source-ssh-host').inputValue(),'');
+                    }
                     if (show.sheet) await acting;
                     for (const endpoint of Object.keys(scenario.device ?? {}).filter(endpoint => /^(automation\/(start|stop|pause|reload|rules\/trigger|actions\/(add|update|execute)|sources\/(add|enable|disable))|ssh\/commands\/add)$/.test(endpoint))) {
                         const submissions=await page.evaluate(endpoint => flowFetchCalls.filter(call=>call.endpoint===endpoint).length,endpoint);
@@ -172,7 +177,7 @@ function scenarioTests(file, scenarios) {
 
 // ---------------------------------------------------------------------------------------------------------------------
 const page = {
-    rules: p => p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<div id="rules-list"></div><div id="sources-list"></div><div id="actions-list"></div><div id="automation-status"></div>'); }),
+    rules: p => p.evaluate(() => { Tianshan.renderAutomation({data:{title:'Sources'},actions:{}}); updateAutomationLock(); }),
     sureToDelete: p => p.evaluate(() => { confirmAction = async () => true; }),
 };
 const shownConfiguration = {active_version: '00000000000000000000000000000001', loaded: true, configured: true, enabled: true, source: 'sd', sd_available: true};
@@ -196,7 +201,7 @@ scenarioTests('system', [
     {id: 'service.restart.busy', setup: p => p.evaluate(() => {api.token='fixture-root';api.level='root';api.username='root';}), act: p => p.evaluate(() => serviceAction('automation', 'restart')), device: {'service/restart': '{"code":4,"error":"busy"}'}},
     {id: 'service.stop.no-answer', setup: p => p.evaluate(() => {api.token='fixture-root';api.level='root';api.username='root';}), act: p => p.evaluate(() => serviceAction('automation', 'stop')), device: {'service/stop': DROP}},
     {id: 'fan.setspeed.rejected', setup: p => p.evaluate(() => loadSystemPage()),
-     act: p => p.locator('#fan-slider-0').press('ArrowRight'),
+     act: p => p.locator('#fan-slider-0 input[type=range]').press('ArrowRight'),
      device: {'fan/status': ok({fans: [{id: 0, mode: 'manual', enabled: true, duty: 59, duty_valid: true}]}),
          'ui/widgets/get': ok({widgets: [], refresh_interval: 0, source: 'nvs'}),
          'fan/set': '{"code":1,"error":"Invalid fan id"}'},
@@ -262,17 +267,26 @@ scenarioTests('system', [
          'storage/mkdir': DROP
      }},
     // ---- network
-    {id: 'wifi.scan.wrong-mode', setup: async p => {await asRoot(p); await dom('<div id="wifi-scan-section" class="hidden"><div id="wifi-scan-results"></div></div>')(p);}, show: {inline: '#wifi-scan-results'},
+    {id: 'wifi.scan.wrong-mode', setup: async p => {await asRoot(p); await p.evaluate(()=>loadNetworkPage());}, show: {inline: '#wifi-scan-results'},
      act: p => p.evaluate(() => showWifiScan()), device: {'network/wifi/scan': '{"code":8,"error":"WiFi scan requires STA or APSTA mode"}'}},
-    {id: 'network.nat.no-upstream', setup: async p => {await asRoot(p); await p.evaluate(() => { refreshNetworkPage = async () => {}; });}, act: p => p.evaluate(() => toggleNat()),
-     device: {'nat/status': ok({enabled: false}), 'nat/enable': '{"code":7,"error":"WiFi STA not connected"}'}},
+    {id: 'network.nat.no-upstream', setup: async p => {await asRoot(p); await p.evaluate(()=>loadNetworkPage());},
+     device: {'nat/status': ok({enabled:false, wifi_connected:true, eth_up:true}), 'nat/enable': '{"code":7,"error":"WiFi STA not connected"}'},
+     act: p => p.locator('.nat-switch [role=switch]').click(),
+     verify: async ({page,calls}) => {
+         const toggle = page.locator('.nat-switch [role=switch]:enabled');
+         assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+         await toggle.click();
+         await toggle.waitFor();
+         assert.deepEqual(calls.filter(c=>c.endpoint.startsWith('nat/')).map(c=>c.endpoint),
+             ['nat/status','nat/enable','nat/enable']);
+     }},
     {id: 'system.hostname.rejected', setup: async p => {await asRoot(p); await dom('<input id="hostname-input" value="bad name">')(p);}, act: p => p.evaluate(() => setHostname()), device: {'network/hostname': '{"code":1,"error":"Invalid hostname"}'}},
     // ---- OTA
     {id: 'ota.path.firmware-missing', setup: dom('<input id="ota-file-input" value="/sdcard/ota/TianShanOS.bin"><input type="checkbox" id="ota-file-include-www">'),
-     act: p => p.evaluate(() => otaFromFile()), device: {'storage/info': '{"code":2,"error":"File not found"}'}},
+     act: p => p.evaluate(() => {Tianshan.otaPatch({file:false});return otaFromFile()}), device: {'storage/info': '{"code":2,"error":"File not found"}'}},
     {id: 'ota.path.nothing-entered', setup: dom('<input id="ota-file-input" value="/sdcard/ota"><input type="checkbox" id="ota-file-include-www">'),
-     act: p => p.evaluate(() => otaFromFile()), device: {'storage/list': ok({entries: [{name: 'notes.txt', type: 'file'}]})}},
-    {id: 'ota.check.server-unreachable', setup: async p => {await asRoot(p); await dom('<input id="ota-server-input" value="http://127.0.0.1:9"><div id="ota-update-status"></div>')(p);}, show: {inline: '#ota-update-status'},
+     act: p => p.evaluate(() => {Tianshan.otaPatch({file:false});return otaFromFile()}), device: {'storage/list': ok({entries: [{name: 'notes.txt', type: 'file'}]})}},
+    {id: 'ota.check.server-unreachable', setup: async p => {await asRoot(p); await p.evaluate(()=>{Tianshan.renderOta({actions:{}});document.getElementById('ota-server-input').value='http://127.0.0.1:9'});}, show: {inline: '#ota-update-status'},
      act: p => p.evaluate(() => checkForUpdates()), device: {'ota/test_connection': '{"code":1,"error":"x"}'}},
     {id: 'ota.upload.device-refused', setup: p => p.evaluate(() => {api.token='fixture-root';api.level='root';api.username='root';}), act: p => p.evaluate(async () => { try { await uploadFirmwareToDevice(new ArrayBuffer(3), false); } catch (error) { reportFailure({ op: 'ota.upgrade', error, endpoint: 'ota.proxy', write: true }); } }),
      device: {'ota/firmware': '{"status":"error","message":"Not enough space"}'}},
@@ -356,15 +370,13 @@ scenarioTests('automation', [
      act: p => p.evaluate(() => submitAddSource()), device: {'automation/sources/add': wire('wire-engine-reload-unavailable.json')}},
     {id: 'source.add.no-answer', setup: (p, c) => p.evaluate(n => { showAddSourceModal(); document.getElementById('source-label').value = n; document.getElementById('source-rest-url').value = 'http://192.0.2.1/api/status'; }, c.source),
      act: p => p.evaluate(() => submitAddSource()), device: {'automation/sources/add': DROP}},
-    {id: 'source.list.no-answer', setup: page.rules, act: p => p.evaluate(() => refreshSources()), device: {'automation/sources/list': DROP}, show: {inline: '#sources-list'}},
-    {id: 'variable.list.refused', setup: p => p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<div id="variable-select-loading"></div><div id="variable-select-empty"></div><div id="variable-select-list"></div>'); }),
-     act: p => p.evaluate(() => loadVarSelectList()), device: {'automation/variables/list': '{"code":7,"message":"Failed to list variables"}'}, show: {inline: '#variable-select-loading'}},
-    {id: 'variable.list.no-answer', setup: p => p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<div id="variable-select-loading"></div><div id="variable-select-empty"></div><div id="variable-select-list"></div>'); }),
-     act: p => p.evaluate(() => loadVarSelectList()), device: {'automation/variables/list': DROP}, show: {inline: '#variable-select-loading'}},
+    {id: 'source.list.no-answer', setup: page.rules, act: p => p.evaluate(() => showExternalSources()), device: {'automation/sources/list': DROP}, show: {inline: '#sources-list'}},
+    {id: 'variable.list.refused', act: p => p.evaluate(() => showVariableSelectModal('fixture')), device: {'automation/variables/list': '{"code":7,"message":"Failed to list variables"}'}, show: {inline: '#variable-select-loading'}},
+    {id: 'variable.list.no-answer', act: p => p.evaluate(() => showVariableSelectModal('fixture')), device: {'automation/variables/list': DROP}, show: {inline: '#variable-select-loading'}},
     {id: 'image.list.no-answer', act: p => p.evaluate(() => showImageSelectModal('x', () => {})), device: {'storage/list': DROP}, show: {inline: '#image-select-loading'}},
     {id: 'image.list.sd-missing', act: p => p.evaluate(() => showImageSelectModal('x', () => {})), device: {'storage/list': '{"code":2,"message":"SD card not mounted"}'}, show: {inline: '#image-select-loading'}},
-    {id: 'host.list.refused', setup: p => p.evaluate(() => { showAddSourceModal(); switchSourceType('variable'); }), act: p => p.evaluate(() => loadSshHostsForSource()),
-     device: {'ssh/hosts/list': '{"code":7,"message":"Failed to list hosts"}'}, show: {inline: '#source-ssh-host'}},
+    {id: 'host.list.refused', setup: p => p.evaluate(() => showAddSourceModal()), act: p => p.evaluate(() => switchSourceType('variable')),
+     device: {'ssh/hosts/list': '{"code":7,"message":"Failed to list hosts"}'}, show: {inline: '#source-ssh-host-error'}},
     {id: 'source.test-rest.connect-failed', setup: p => p.evaluate(() => { showAddSourceModal(); document.getElementById('source-rest-url').value = 'http://192.0.2.9/api/status'; }), act: p => p.evaluate(() => testRestConnection()),
      device: {'automation/proxy/fetch': wire('wire-proxy-connect-failed.json')}, show: {inline: '#rest-test-result .test-status'}},
     {id: 'source.test-rest.http-error', setup: p => p.evaluate(() => { showAddSourceModal(); document.getElementById('source-rest-url').value = 'http://192.0.2.9/api/status'; }), act: p => p.evaluate(() => testRestConnection()),
@@ -480,7 +492,7 @@ scenarioTests('ssh-commands', [
      device: commandsDevice({'ssh/cancel': '{"code":2,"message":"ssh_no_session"}'})},
     {id: 'command.cancel.no-answer', setup: async p => { await onCommands(p); await p.evaluate(() => { document.getElementById('exec-result-section').style.display = ''; const owner=claimExecDisplay('ssh', document.getElementById('exec-result')); rememberExecReceipt(owner,{session_id:5,boot_id:'a'.repeat(32),result_key:'b'.repeat(32)}); currentExecSessionId = 5; }); }, act: p => p.evaluate(() => cancelExecution()),
      device: commandsDevice({'ssh/cancel': DROP})},
-    {id: 'host.list.commands-page-refused', act: p => p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<div id="host-selector"></div>'); return loadHostSelector(); }), device: {'ssh/hosts/list': '{"code":7,"message":"Failed to list hosts"}'}, show: {inline: '#host-selector'}},
+    {id: 'host.list.commands-page-refused', act: p => p.evaluate(() => { Tianshan.renderCommands({data:{icons:[],english:false},actions:{}}); return loadHostSelector(); }), device: {'ssh/hosts/list': '{"code":7,"message":"Failed to list hosts"}'}, show: {inline: '#host-selector'}},
 ]);
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -502,12 +514,12 @@ for (const language of ['zh-CN', 'en-US']) {
         },async({page,calls})=>{
             await page.evaluate(()=>loadAutomationPage());
             await page.waitForFunction(()=>configurationList('sources')?.version);
-            await page.click('[onclick="showExternalSources()"]');
+            await page.click('#auto-sources');
             await page.waitForFunction(()=>document.querySelector('#sources-modal [role=switch]'));
             for(const next of [true,false]){
                 const count=calls.length,displayed=status().active_version;
                 await page.locator('#sources-list [role="switch"]').click();
-                await page.waitForFunction(next=>document.querySelector('#sources-list [role="switch"]')?.getAttribute('aria-checked')===String(next),next);
+                await page.waitForFunction(next=>document.querySelector('#sources-list [role="switch"]:enabled')?.getAttribute('aria-checked')===String(next),next);
                 assert.equal(enabled,next);
                 assert.deepEqual(calls.slice(count).filter(c=>/automation\/sources\/(enable|disable)$/.test(c.endpoint)).map(c=>[c.endpoint,c.params]),[
                     [`automation/sources/${next?'enable':'disable'}`,{id:'temp',active_version:displayed}]
@@ -517,6 +529,23 @@ for (const language of ['zh-CN', 'en-US']) {
         });
     });
 }
+
+test('NAT keeps an acknowledged disable when its status refresh fails', async () => {
+    let enabled = true;
+    await kit.withPage('en-US', ({endpoint}) => {
+        if (endpoint === 'nat/status') return enabled ? ok({enabled, wifi_connected:true, eth_up:true}) : {code:7};
+        if (endpoint === 'nat/disable') {enabled = false; return ok({success:true});}
+    }, async ({page,calls}) => {
+        await asRoot(page);
+        await page.evaluate(()=>loadNetworkPage());
+        const start = calls.length;
+        await page.locator('.nat-switch [role=switch]').click();
+        await kit.toastIs(page, 'success');
+        assert.equal(await page.locator('.nat-switch [role=switch]:enabled').getAttribute('aria-checked'), 'false');
+        assert.equal(await page.locator('#nat-badge').innerText(), await page.evaluate(()=>t('system.stopped')));
+        assert.deepEqual(calls.slice(start).map(c=>c.endpoint), ['nat/disable','nat/status']);
+    });
+});
 
 test('engine buttons: the engine status is read again whatever the answer was', async () => {
     for (const answer of [wire('wire-engine-start-ok.json'), wire('wire-engine-start-paused.json'), DROP]) {

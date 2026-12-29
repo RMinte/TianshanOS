@@ -119,6 +119,7 @@ for (const language of ['zh-CN', 'en-US']) {
                 await page.screenshot({path:path.join(process.env.LPMU_RESULT_SCREENSHOTS,`${language}-persistent-result.png`)});
             }
             await page.keyboard.press('Escape');
+            await page.locator('#network-lpmu-result-modal').waitFor({state:'detached'});
             await readResult(); // Dismissing the notification does not lose the result.
             await page.keyboard.press('Escape');
             status={run_id:505,stage:'running_script',running:true};
@@ -184,7 +185,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.evaluate(()=>{window.keyboardPassword=document.getElementById('network-lpmu-sudo-password');window.keyboardPosts=0;api.lpmuAccessStart=async()=>{keyboardPosts++;};});
             await page.keyboard.press('Shift+Tab');assert.equal(await page.locator('#network-lpmu-password-modal .primary').evaluate(el=>el===document.activeElement),true);
             await page.keyboard.press('Tab');assert.equal(await page.locator('#network-lpmu-sudo-password').evaluate(el=>el===document.activeElement),true);
-            await page.keyboard.press('Escape');assert.equal(await page.locator('#network-lpmu-password-modal').count(),0);
+            await page.keyboard.press('Escape');await page.locator('#network-lpmu-password-modal').waitFor({state:'detached'});assert.equal(await page.locator('#network-lpmu-password-modal').count(),0);
             assert.equal(await page.evaluate(()=>keyboardPassword.value),'');assert.equal(await page.evaluate(()=>keyboardPosts),0);
             assert.deepEqual(errors,[]);
         } finally {await context.close();}
@@ -203,6 +204,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.keyboard.press('Enter');assert.equal(await page.evaluate(()=>keyboardPosts),1);
             await page.evaluate(()=>releaseKeyboardStart({code:0,data:{run_id:40,stage:'queued',running:true}}));
             await page.locator('#network-lpmu-result-modal').waitFor();await page.keyboard.press('Escape');
+            await page.locator('#network-lpmu-result-modal').waitFor({state:'detached'});
             assert.equal(await page.locator('#network-lpmu-result-modal').count(),0);assert.deepEqual(errors,[]);
         } finally {await context.close();}
     });
@@ -366,7 +368,9 @@ for (const language of ['zh-CN', 'en-US']) {
                     const style=await page.locator('#network-lpmu-result-modal').evaluate(el=>{
                         const css=selector=>getComputedStyle(el.querySelector(selector));
                         const group=css('details'),label=css('summary .rl'),reason=css('.sb>.t-body'),log=css('.logv');
-                        const sheet=el.querySelector('.sheet');
+                        const sheet=el.querySelector('.access-sheet');
+                        if (el.getBoundingClientRect().left<0 || el.getBoundingClientRect().right>innerWidth ||
+                            document.documentElement.scrollWidth>innerWidth) throw Error('dialog exceeds viewport');
                         return {left:sheet.getBoundingClientRect().left,right:sheet.getBoundingClientRect().right,scroll:sheet.scrollWidth,width:sheet.clientWidth,
                             groupBackground:group.backgroundColor,groupRadius:group.borderRadius,rowHeight:css('summary').height,
                             labelColor:label.color,labelFont:label.fontSize,labelLine:label.lineHeight,
@@ -515,6 +519,7 @@ for (const language of ['zh-CN', 'en-US']) {
             await page.evaluate(() => {window.startWork=submitNetworkLpmuAccess();});
             await page.evaluate(() => startWork);
             assert.deepEqual(posts,[{sudo_password:'SYNTHETIC_PASSWORD'}]);
+            await page.locator('#network-lpmu-password-modal').waitFor({state:'detached'});
             assert.equal(await page.locator('#network-lpmu-password-modal').count(),0);
             if(outcome==='rejected') {
                 assert.equal(await page.evaluate(() => networkLpmuAccessLastInfo.failed),true);
@@ -523,7 +528,13 @@ for (const language of ['zh-CN', 'en-US']) {
                 if(outcome==='lostResponse') {
                     assert.equal(await page.evaluate(() => networkLpmuAccessUncertain),true);
                     assert.equal(await page.evaluate(() => networkLpmuAccessLastInfo.failed),false);
-                    assert.equal(await page.locator('#network-lpmu-access-btn').textContent(),await page.evaluate(()=>t('networkPage.lpmuAccessRefreshStatus')));
+                    const label=await page.evaluate(()=>t('networkPage.lpmuAccessRefreshStatus'));
+                    assert.equal(await page.locator('#network-lpmu-access-btn').and(page.getByRole('button',{name:label,exact:true})).count(),1);
+                    assert.equal(await page.locator('#network-lpmu-access-btn').evaluate(el=>{
+                        const copy=el.cloneNode(true);
+                        copy.querySelectorAll('[aria-hidden=true]').forEach(n=>n.remove());
+                        return copy.textContent.trim();
+                    }),label);
                     await page.evaluate(() => startNetworkLpmuAccess());
                 }
                 assert.equal(await page.evaluate(() => networkLpmuAccessLastInfo.running),true);

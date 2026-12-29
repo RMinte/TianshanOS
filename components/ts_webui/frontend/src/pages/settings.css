@@ -1,0 +1,27 @@
+/* Controls with two full captions need a track, not two intrinsic widths. */
+#cert-source {min-width:0;max-width:100%;margin:0;padding:0;border:0}
+#cert-source [role=radiogroup] {max-width:100%}
+#cert-source [role=radio] {min-width:0;white-space:normal;line-height:16px}
+#sec-https .rc:has(#cert-source) {max-width:100%}
+
+#widget-edit-modal .fl {grid-template-columns:minmax(0,1fr)}
+#widget-edit-modal .widget-expression {
+ display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--field-gap);align-items:center
+}
+#widget-edit-modal .widget-expression .text-field {width:100%}
+.fan-settings-sheet .fan-limit-lbl {white-space:normal;overflow:visible;overflow-wrap:anywhere}
+@media(max-width:700px){
+ #sec-https .row:has(#cert-source) {flex-wrap:wrap;gap:8px;padding-block:10px}
+ #sec-https .rc:has(#cert-source),#cert-source,#cert-source [role=radiogroup] {width:100%}
+ #cert-source [role=radio] {flex:1;height:auto;min-height:var(--control-compact);padding:4px 6px}
+}
+@media(max-width:520px){
+ #fan-settings-modal .fan-bind-row {
+  display:grid;grid-template-columns:minmax(0,1fr) auto;
+  gap:var(--field-gap);padding-block:10px
+ }
+ #fan-settings-modal .fan-bind-row .choice-field {grid-column:1/-1}
+ #fan-settings-modal .fan-weight-wrap {justify-content:flex-start}
+ #widget-edit-modal .widget-expression {grid-template-columns:minmax(0,1fr)}
+ #widget-edit-modal .widget-expression > button {justify-self:end}
+}

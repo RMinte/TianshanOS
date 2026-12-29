@@ -30,12 +30,12 @@ test('rule image picker owns clicks and Escape, then returns to the same draft',
         await page.click('#rules-list .sc-edit');
         await page.fill('#rule-name','Draft');
         await page.click('details:has(#rule-icon-panel) > summary');
-        await page.click('#add-rule-modal .icon-tab:nth-of-type(2)');
-        const browse=page.locator('#rule-icon-image-picker .btn').first();
+        await page.click('#add-rule-modal [data-icon-tabs=rule] [role=radio]:nth-of-type(2)');
+        const browse=page.locator('#rule-icon-image-picker [data-action=browse-icon]').first();
         await browse.click();
         const file=page.locator('#file-picker-list [data-path="/sdcard/images/test.png"]');
         await file.waitFor();
-        assert.equal(await page.evaluate(()=>getTopVisibleModal().id),'file-picker-modal');
+        assert.equal(await page.evaluate(()=>{const picker=document.querySelector('#file-picker-modal'),box=picker.getBoundingClientRect();return document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)?.closest('.modal')?.id}),'file-picker-modal');
         await page.keyboard.press('Escape');
         assert(await page.isHidden('#file-picker-modal'));
         assert(await browse.evaluate(b=>b===document.activeElement));
@@ -50,7 +50,7 @@ test('rule image picker owns clicks and Escape, then returns to the same draft',
         await page.evaluate(()=>router.beginNavigation());
         assert.equal(await page.locator('#add-rule-modal').count(),0);
         assert(await page.isHidden('#file-picker-modal'));
-        assert(await page.locator('#file-picker-modal').evaluate(m=>!m._onSelect && !m._opener));
+        assert(await page.evaluate(()=>!Tianshan.pickerActive() && !document.getElementById('file-picker-modal')));
         assert(!calls.some(c=>c.endpoint==='automation/rules/update'));
     });
 });

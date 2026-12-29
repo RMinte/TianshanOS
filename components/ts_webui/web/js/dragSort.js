@@ -21,6 +21,11 @@
 
     function floatingCopy(item, rect) {
         const copy = item.cloneNode(true);
+        // cloneNode copies the canvas element but not its painted glass.
+        const canvases = item.querySelectorAll('canvas');
+        copy.querySelectorAll('canvas').forEach((canvas, i) => {
+            if (canvas.width && canvas.height) canvas.getContext('2d').drawImage(canvases[i], 0, 0);
+        });
         copy.classList.remove('drag-pending', 'drag-active-source');
         copy.classList.add('drag-ghost');
         copy.inert = true;

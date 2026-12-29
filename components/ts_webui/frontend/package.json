@@ -1,0 +1,31 @@
+{
+  "name": "tianshanos-webui",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "verify:vendor": "node tools/vendor.mjs",
+    "check": "npm run verify:vendor && node tools/check-ui.mjs && tsc --noEmit",
+    "build": "npm run verify:vendor && node tools/build.mjs",
+    "product-pair": "npm run verify:vendor && node tools/product-pair.mjs",
+    "lab": "node tools/lab.mjs"
+  },
+  "dependencies": {
+    "@ui-sdk/core": "0.1.0-beta.13",
+    "@ui-sdk/react": "0.1.0-beta.13",
+    "react": "19.2.8",
+    "react-dom": "19.2.8"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.3",
+    "@types/node": "26.2.0",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.4",
+    "rolldown": "1.2.19",
+    "tailwindcss": "4.3.3",
+    "typescript": "7.0.2",
+    "vite": "8.2.1"
+  }
+}

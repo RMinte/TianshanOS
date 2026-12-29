@@ -169,9 +169,9 @@ static void make_font(const char *path,unsigned char glyph) {
     ts_font_index_entry_t index[]={{.codepoint='A',.offset=sizeof(header)+2*sizeof(ts_font_index_entry_t)},{.codepoint=0x4e2d,.offset=sizeof(header)+2*sizeof(ts_font_index_entry_t)+2}};
     unsigned char pixels[]={glyph,glyph,glyph,glyph};fwrite(&header,sizeof(header),1,file);fwrite(index,sizeof(index),1,file);fwrite(pixels,sizeof(pixels),1,file);fclose(file);
 }
-static int api_text(const char *font) {
+static int api_text(const char *font, bool scroll) {
     cJSON *params=cJSON_CreateObject();cJSON_AddStringToObject(params,"text","A中");cJSON_AddStringToObject(params,"font",font);
-    if(hold_glyph){cJSON_AddStringToObject(params,"scroll","left");cJSON_AddBoolToObject(params,"loop",true);}
+    if(scroll){cJSON_AddStringToObject(params,"scroll","left");cJSON_AddBoolToObject(params,"loop",true);}
     ts_api_result_t result={0};int ret=api_led_text(params,&result);cJSON_Delete(params);cJSON_Delete(result.data);return ret;
 }
 static int api_image(void) {
@@ -186,11 +186,14 @@ static bool static_text_ready(void) {
 }
 static int scroll_position(void) {xSemaphoreTake(s_led.mutex,portMAX_DELAY);int x=s_overlays[0].scroll_x;xSemaphoreGive(s_led.mutex);return x;}
 static int cli_text(const char *font) {return do_led_draw_text("matrix","A中",font,"red","left",NULL,"none",1,2,false,false,30);}
-static void *font_request(void *mode) {operation_started=true;operation_result=mode?cli_text("missing"):api_text("missing");operation_done=true;return NULL;}
+static void *font_request(void *mode) {operation_started=true;operation_result=mode?cli_text("missing"):api_text("missing", false);operation_done=true;return NULL;}
 static void font_failure(bool cli) {
     assert(ts_led_text_overlay_stop("matrix")==ESP_OK);
+    assert((cli?do_led_draw_text("matrix","A中","C","red","left",NULL,"left",1,2,false,true,30):api_text("A", true))==ESP_OK);
+    // The CLI still reads the font under s_led.mutex after starting the
+    // overlay. Pause a scrolling frame only once setup has returned, or
+    // the reader and the test thread can wait for each other indefinitely.
     hold_glyph=true;
-    assert((cli?do_led_draw_text("matrix","A中","C","red","left",NULL,"left",1,2,false,true,30):api_text("A"))==ESP_OK);
     assert(xSemaphoreTake(glyph_entered,portMAX_DELAY));
     // Reader is paused inside glyph fetch. The renderer must still own its frame independently.
     assert(xSemaphoreTakeRecursive(s_led.devices[0].mutex,100));ts_led_unlock(&s_led.devices[0]);
@@ -201,7 +204,11 @@ static void font_failure(bool cli) {
     /* An unsuccessful replacement preserves the active overlay and its reader. */
     assert(watched[resource].frees==0 && ts_led_text_overlay_is_active("matrix"));
     assert(ts_led_text_overlay_stop("matrix")==ESP_OK && watched[resource].frees==1);
-    assert(!ts_led_text_overlay_is_active("matrix"));assert((cli?cli_text("B"):api_text("B"))==ESP_OK);int frames=lit_frames;WAIT_UNTIL(lit_frames>frames);
+    assert(!ts_led_text_overlay_is_active("matrix"));
+    // A static overlay can send its only frame before the command returns.
+    int frames=lit_frames;
+    assert((cli?cli_text("B"):api_text("B", false))==ESP_OK);
+    WAIT_UNTIL(lit_frames>frames);
 }
 static void *image_request(void *replace) {operation_started=true;operation_result=replace?do_led_image("matrix","/sdcard/images/movie.gif",NULL):do_led_clear("matrix");operation_done=true;return NULL;}
 static void image_handoff(bool replace,ts_led_layer_t layer) {
@@ -224,10 +231,10 @@ int main(void) {
     assert(ts_led_init()==ESP_OK);ts_led_device_t devices[3];const char *names[]={"led_matrix","led_touch","led_board"};
     for(int i=0;i<3;i++){ts_led_config_t config=TS_LED_DEFAULT_CONFIG();config.name=names[i];config.led_count=64;config.width=config.height=8;config.layout=TS_LED_LAYOUT_MATRIX;assert(ts_led_device_create(&config,&devices[i])==ESP_OK);}
     ts_led_layer_t matrix=ts_led_layer_get(devices[0],0),touch=ts_led_layer_get(devices[1],0),board=ts_led_layer_get(devices[2],0);
-    assert(api_text("default")==ESP_OK&&!strcmp(s_overlays[0].font->path,"/sdcard/fonts/pixel9x9.fnt"));
+    assert(api_text("default", false)==ESP_OK&&!strcmp(s_overlays[0].font->path,"/sdcard/fonts/pixel9x9.fnt"));
     font_failure(false);font_failure(true);
     /* API and CLI share the overlay. Same-path updates reuse the active cache. */
-    assert(cli_text("C")==0);ts_font_t *cli_font=s_overlays[0].font;assert(api_text("C")==ESP_OK);assert(api_text("missing")==ESP_ERR_NOT_FOUND);
+    assert(cli_text("C")==0);ts_font_t *cli_font=s_overlays[0].font;assert(api_text("C", false)==ESP_OK);assert(api_text("missing", false)==ESP_ERR_NOT_FOUND);
     assert(ts_led_text_overlay_is_active("matrix"));xSemaphoreTake(s_led.mutex,portMAX_DELAY);assert(s_overlays[0].font==cli_font);xSemaphoreGive(s_led.mutex);
     assert(ts_led_text_overlay_update("matrix","中A")==ESP_OK);assert(ts_led_text_overlay_set_position("matrix",2,3)==ESP_OK);
     /* Existing alignment, manual coordinates, and scroll still use the real renderer. */

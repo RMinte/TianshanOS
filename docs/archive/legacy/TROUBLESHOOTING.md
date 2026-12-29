@@ -1101,7 +1101,7 @@ try {
 
 修改前端逻辑，先检查 `result.code`：
 
-**文件**：[components/ts_webui/web/js/app.js](../../../components/ts_webui/web/js/app.js)
+**文件**：[trust.js](../../../components/ts_webui/frontend/src/device/security/trust.js)
 ```javascript
 try {
     const result = await api.sshTest(host, user, auth, port);
@@ -1644,7 +1644,7 @@ ESP_LOGI(TAG, "Free heap: %d bytes", esp_get_free_heap_size());
 |------|------|
 | [ts_webui_ws.c](../../../components/ts_webui/src/ts_webui_ws.c) | WebSocket 连接管理 |
 | [ts_webui/Kconfig](../../../components/ts_webui/Kconfig) | WebSocket 配置选项 |
-| [app.js](../../../components/ts_webui/web/js/app.js) | WebUI 终端前端 |
+| [Terminal.tsx](../../../components/ts_webui/frontend/src/pages/Terminal.tsx) | WebUI 终端前端 |
 
 ---
 

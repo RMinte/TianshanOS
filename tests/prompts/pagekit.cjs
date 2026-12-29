@@ -118,7 +118,7 @@ const expectToast = async (page, type, text) => {
 // the page's own confirmation sheet: answer it the way a user would
 const confirmSheet = async (page, yes = true) => {
     if (yes) {
-        const slide = page.locator('.confirm-sheet [data-lg-slide] .lg-slide-thumb');
+        const slide = page.locator('.confirm-sheet [data-lg-slide] input[type=range]');
         const button = page.locator('.confirm-sheet button[data-r="1"]');
         await slide.or(button).waitFor();
         if (await slide.count()) {
@@ -131,7 +131,9 @@ const confirmSheet = async (page, yes = true) => {
     }
     const button = page.locator('.confirm-sheet button[data-r="0"]');
     await button.waitFor();
+    const owner = await button.evaluate(el=>el.closest('.confirm-sheet').id);
     await button.click();
+    await page.locator('#'+owner).waitFor({state:'detached'});
 };
 
 module.exports = {install, open, withPage, toastText, toastIs, expectToast, confirmSheet, DROP};

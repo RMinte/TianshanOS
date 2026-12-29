@@ -41,14 +41,38 @@ async function dualPage(language,{create=false,width=1280,extra=[]}={}) {
 }
 async function createDual(page) {
  await page.evaluate(()=>showAddWidgetPanel());
- await page.locator('[onclick="createNewWidget(\'dual\')"]').click();
+ await page.locator('[data-widget-type="dual"]').click();
  const id=await page.evaluate(()=>dataWidgets.find(w=>w.type==='dual').id);
  await page.locator('#edit-label').fill('Live dual');await page.locator('#edit-expression').fill('${main}');
  await page.locator('#edit-expression2').fill('${sub}');await page.locator('#edit-decimals').fill('1');
- await page.locator('#widget-edit-modal button[onclick^="saveWidgetEdit"]').click();
+ await page.locator('#widget-edit-modal button[data-action="save"]').click();
  await page.waitForFunction(()=>document.getElementById('widget-edit-modal')?.dataset.configurationClosed==='true'&&!dataWidgetsRefreshing);
  return id;
 }
+test('A reading log pauses in the background and releases its timer on deletion',async()=>{
+ const f=await dualPage('en-US',{extra:[{id:'watch',type:'log',label:'events',expression:'${events}',refreshInterval:1379}]})
+ const {page}=f
+ try{
+  await page.evaluate(()=>{
+   const add=window.setInterval,clear=window.clearInterval
+   window.logTimers=new Set()
+   window.setInterval=(fn,ms,...args)=>{const id=add(fn,ms,...args);if(ms===1379)logTimers.add(id);return id}
+   window.clearInterval=id=>{logTimers.delete(id);clear(id)}
+  })
+  await page.locator('#dw-watch-toggle').click()
+  assert.deepEqual(await page.evaluate(()=>[false,true,false].map(hidden=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:hidden})
+   document.dispatchEvent(new Event('visibilitychange'))
+   return logTimers.size
+  })),[1,0,1])
+  await page.evaluate(()=>{window.removed=deleteDataWidget('watch')})
+  await kit.confirmSheet(page,true)
+  await page.evaluate(()=>removed)
+  assert.equal(await page.evaluate(()=>logTimers.size),0)
+  assert(!f.stored().some(w=>w.id==='watch'))
+ }finally{await f.close()}
+})
+
 test('dashboard variable list keeps a safe shared prefix and disables metadata',async()=>{
  const f=await dualPage('en-US');
  try{
@@ -66,12 +90,13 @@ for(const language of ['zh-CN','en-US']) {
   const f=await dualPage(language,{create:true});const {page}=f;try{
    const id=await createDual(page);assert.equal(f.stored().find(w=>w.id===id).expression2,'${sub}');
    await page.evaluate(id=>showWidgetEditPanel(id),id);await page.locator('#edit-expression2').fill('${other}');
-   await page.locator('#widget-edit-modal button[onclick^="saveWidgetEdit"]').click();
+   assert.equal(await page.locator(`#dw-${id}-sub`).count(),1,'preview cannot shadow the live widget while closing');
+   await page.locator('#widget-edit-modal button[data-action="save"]').click();
    await page.waitForFunction(()=>document.getElementById('widget-edit-modal')?.dataset.configurationClosed==='true'&&!dataWidgetsRefreshing);
    await page.reload();await page.waitForFunction(()=>dataWidgetsLoaded&&!dataWidgetsRefreshing);
    assert.equal(f.stored().find(w=>w.id===id).expression2,'${other}');
    await page.evaluate(id=>showWidgetEditPanel(id),id);await page.locator('#edit-expression2').fill('${cancelled}');
-   await page.locator('#widget-edit-modal button[onclick="closeModal(\'widget-edit-modal\')"]').click();
+   await page.locator('#widget-edit-modal button[data-action="cancel"]').click();
    await page.evaluate(()=>loadDataWidgets());assert.equal(await page.evaluate(id=>dataWidgets.find(w=>w.id===id).expression2,id),'${other}');
    assert.equal(f.stored().find(w=>w.id===id).expression2,'${other}');assert(f.writes.length>=3);assert.deepEqual(f.errors,[]);
   }finally{await f.close();}
@@ -102,13 +127,14 @@ for(const language of ['zh-CN','en-US']) {
   const f=await dualPage(language),{page}=f;try{
    await f.refresh({main:10,sub:20,other:42});
    await page.evaluate(()=>showWidgetEditPanel('dual-probe'));await page.locator('#edit-expression2').fill('${other}');
-   await page.locator('#widget-edit-modal button[onclick^="saveWidgetEdit"]').click();
+   assert.equal(await page.locator('#dw-dual-probe-sub').count(),1,'preview cannot shadow the live widget while closing');
+   await page.locator('#widget-edit-modal button[data-action="save"]').click();
    await page.waitForFunction(()=>document.getElementById('widget-edit-modal')?.dataset.configurationClosed==='true'&&!dataWidgetsRefreshing);
    await page.locator('.nav-link[href="#/network"]').click();await page.waitForFunction(()=>!!document.querySelector('.page-network'));
    await page.locator('.nav-link[href="#/"]').click();await page.waitForFunction(()=>!!document.getElementById('dw-dual-probe-sub')&&!dataWidgetsRefreshing);
    const changed=await f.refresh({main:11,sub:21,other:43});
    await page.evaluate(()=>showWidgetEditPanel('dual-probe'));await page.locator('#edit-expression2').fill('');
-   await page.locator('#widget-edit-modal button[onclick^="saveWidgetEdit"]').click();
+   await page.locator('#widget-edit-modal button[data-action="save"]').click();
    await page.waitForFunction(()=>document.getElementById('widget-edit-modal')?.dataset.configurationClosed==='true'&&!dataWidgetsRefreshing);
    const removed=await f.refresh({main:12,sub:22,other:44});
    console.log(JSON.stringify({case:'F47 secondary edit/remove',language,changed,removed}));

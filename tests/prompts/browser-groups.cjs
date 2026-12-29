@@ -2,6 +2,14 @@ const {readdirSync} = require('node:fs');
 const {spawnSync} = require('node:child_process');
 
 const groups = {
+    visual: [
+        'tests/prompts/glass-controls.browser.test.cjs',
+        'tests/prompts/glass-files.browser.test.cjs',
+        'tests/prompts/glass-panels.browser.test.cjs',
+        'tests/prompts/glass-password.browser.test.cjs',
+        'tests/prompts/glass-theme.browser.test.cjs',
+        'tests/prompts/glass-workflows.browser.test.cjs',
+    ],
     core: [
         'tests/prompts/login-gate.browser.test.cjs',
         'tests/prompts/api-methods.browser.test.cjs',

@@ -11,8 +11,8 @@ before(async () => {
 });
 after(async () => { await browser?.close(); await fixture?.stop(); });
 
-async function open(t, width=1280) {
-    const page = await browser.newPage({locale:'en-US', viewport:{width,height:840}, reducedMotion:'reduce'});
+async function open(t, width=1280, locale='en-US') {
+    const page = await browser.newPage({locale, viewport:{width,height:840}, reducedMotion:'reduce'});
     page.setDefaultTimeout(6000);
     const errors = [], requests = [];
     page.on('pageerror', e => errors.push(e.message));
@@ -95,17 +95,28 @@ for (const reason of ['guest','local expiry','invalid','401','AUTH','reauth']) {
 }
 
 test('login controls, inline errors, real submission, expiry, re-entry and logout', async t => {
-    const {page,requests} = await open(t,390);
-    await page.goto(fixture.origin+'/?state=populated&role=guest&lang=en-US#/network');
+    const {page,requests} = await open(t,390,'zh-CN');
+    await page.goto(fixture.origin+'/?state=populated&role=guest#/network');
     await expectLock(page,false);
+    assert.equal(await page.locator('html').getAttribute('lang'),'en-US');
     const copyright = await page.locator('#login-foot-copy').innerText();
     assert.equal(copyright,await page.locator('#foot-copy').textContent());
     assert.match(copyright,/RMinte and its affiliates\./);
-    assert.equal(await page.locator('#login-form button').count(),2);
+    assert.deepEqual(await page.locator('#login-form button:not([data-glass-drop])').evaluateAll(nodes=>nodes.map(n=>n.id)),['toggle-pw','login-submit']);
+    assert.deepEqual(await page.locator('#login-form button[data-glass-drop]').evaluateAll(nodes=>nodes.map(n=>[n.type,n.tabIndex,n.getAttribute('aria-label')])),[['button',0,'Clear'],['button',-1,'Clear']]);
     assert.equal(await page.locator('#login-modal .auth-meta,#auth-version,#login-submit svg').count(),0);
+    assert.equal(await page.evaluate(() => document.activeElement.id),'password');
+    const fieldOutline = id => page.locator('#'+id).evaluate(el=>getComputedStyle(el.parentElement).outlineStyle);
+    assert.equal(await fieldOutline('password'),'none');
+    await page.keyboard.press('Shift+Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.id),'username');
+    assert.equal(await fieldOutline('username'),'solid');
+    await page.fill('#username','admin');
+    await page.keyboard.press('Tab');
     assert.equal(await page.evaluate(() => document.activeElement.id),'password');
     await page.locator('#toggle-pw').click();
     assert.equal(await page.locator('#password').getAttribute('type'),'text');
+    assert.equal(await fieldOutline('password'),'none');
     assert.equal(await page.locator('#toggle-pw').getAttribute('aria-pressed'),'true');
     const language = page.locator('.auth-tools .lang-btn');
     await language.click();
@@ -113,7 +124,8 @@ test('login controls, inline errors, real submission, expiry, re-entry and logou
     assert(await menu.isVisible());
     const m = await menu.boundingBox(), b = await language.boundingBox();
     assert(Math.abs(m.x+m.width-b.x-b.width) <= 1);
-    await page.locator('#lang-menu button').first().click();
+    assert.deepEqual(await menu.getByRole('menuitemradio').allTextContents(),['English','中文']);
+    await menu.getByRole('menuitemradio',{name:'中文'}).click();
     await page.waitForFunction(() => getLanguage() === 'zh-CN');
     assert.equal(await page.locator('#toggle-pw').getAttribute('aria-label'),'隐藏密码');
     await page.locator('.auth-tools .theme-btn').click();
@@ -141,12 +153,12 @@ test('login controls, inline errors, real submission, expiry, re-entry and logou
     await page.locator('#password').press('Enter');
     await page.locator('.page-network').waitFor();
     assert((await page.evaluate(() => window.unlockTime)) <= 150);
-    assert.equal(requests.filter(path => path === 'ota/version').length,1);
-    assert(await page.locator('.nav-link[href="#/terminal"]').isHidden());
+    assert(!requests.includes('ota/version'));
+    assert(await page.locator('.mobile-sections').getByRole('tab',{name:'终端',exact:true}).isHidden());
     assert.equal(await page.locator('#password').getAttribute('type'),'password');
     assert.equal(await page.locator('#password').inputValue(),'');
     await page.evaluate(() => {
-        document.getElementById('memory-detail-modal').classList.remove('hidden');
+        void showMemoryDetailModal();
         ws.ws.emit({type:'auth_error',reason:'session_expired'});
     });
     await expectLock(page,true);
@@ -155,7 +167,7 @@ test('login controls, inline errors, real submission, expiry, re-entry and logou
     await page.locator('#password').fill('fixture');
     await page.locator('#login-submit').click();
     await page.locator('.page-network').waitFor();
-    assert(await page.locator('.nav-link[href="#/terminal"]').isVisible());
+    assert(await page.locator('.mobile-sections').getByRole('tab',{name:'终端',exact:true}).isVisible());
     assert(await page.locator('#memory-detail-modal').isHidden());
     await page.locator('#login-btn').click();
     await expectLock(page,false);
@@ -243,10 +255,10 @@ test('locking clears power warnings once and repeated prompts keep the language 
     await page.goto(fixture.origin+'/?state=populated&role=root&lang=en-US#/');
     await page.waitForFunction(() => router.startupStarted);
     await page.evaluate(() => handlePowerEvent({state:'LOW_VOLTAGE',voltage:12.3,countdown:60}));
-    assert(await page.locator('.toast-stack .toast[data-power]').isVisible());
+    assert(await page.locator('[data-slot=toast-region] .device-notice.show[data-power]').isVisible());
     await page.evaluate(() => window.dispatchEvent(new CustomEvent('authExpired')));
     await expectLock(page,true);
-    assert.equal(await page.locator('.toast-stack .toast[data-power]').count(),0);
+    assert.equal(await page.locator('[data-slot=toast-region] .device-notice.show[data-power]').count(),0);
     await page.locator('.auth-tools .lang-btn').click();
     const notices = await page.evaluate(() => {
         const owner = router.navigation, focused = document.activeElement;
@@ -257,9 +269,9 @@ test('locking clears power warnings once and repeated prompts keep the language 
         });
     });
     assert.deepEqual(notices,[[true,true,true],[false,true,true],[true,true,true]]);
-    await page.locator('#lang-menu button').first().click();
+    await page.locator('#lang-menu').getByRole('menuitemradio',{name:'中文'}).click();
     await page.waitForFunction(() => getLanguage() === 'zh-CN');
-    assert.equal(await page.locator('.toast-stack .toast[data-power]').count(),0);
+    assert.equal(await page.locator('[data-slot=toast-region] .device-notice.show[data-power]').count(),0);
 });
 
 test('canvas is released without another frame and a new login cancels the previous fade', async t => {
@@ -289,4 +301,21 @@ test('canvas is released without another frame and a new login cancels the previ
     assert.deepEqual(sizes.fading,sizes.before);
     await page.waitForTimeout(550);
     assert.deepEqual(await page.locator('#dot-canvas').evaluate(el => [el.width,el.height]),sizes.before);
+});
+
+for (const width of [320,390]) test('glass login stays within the touch viewport at '+width, async t=>{
+    const page=await browser.newPage({viewport:{width,height:844},isMobile:true,hasTouch:true});
+    t.after(()=>page.close());
+    await page.goto(fixture.origin+'/?state=populated&role=guest&lang=zh-CN#/');
+    await expectLock(page,false);
+    await page.waitForTimeout(5500);
+    const measure=()=>page.evaluate(()=>{
+        scrollTo({left:40,behavior:'instant'});
+        return [innerWidth,document.documentElement.scrollWidth,scrollX];
+    });
+    assert.deepEqual(await measure(),[width,width,0]);
+    await page.locator('#password').fill('fixture');
+    assert.deepEqual(await measure(),[width,width,0]);
+    assert.equal(await page.evaluate(()=>document.activeElement.id),'password');
+    assert(await page.locator('#login-submit').isVisible());
 });

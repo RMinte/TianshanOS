@@ -88,7 +88,7 @@ test('Entering or reloading Files opens the image gallery; refreshing a chosen d
         await checkGallery();
         await page.locator('.files-nav-item').filter({ hasText: 'SD 卡根目录' }).click();
         await page.locator('#file-list .file-row').waitFor();
-        await page.locator('#files-head-acts button[onclick="refreshFilesPage()"]').click();
+        await page.locator('#files-head-acts #files-refresh').click();
         await page.locator('#file-list .file-row').waitFor();
         assert.deepEqual(paths.splice(0), ['/sdcard', '/sdcard']);
         await page.reload();
@@ -566,8 +566,14 @@ test('Review 5c41baa #1: frozen modal targets, focus trap blocks background Shif
         // 1) Open upload modal via real button, Shift+Tab repeatedly cannot activate background sidebar
         await page.locator('#files-head-acts .files-write-group button').first().click();
         await page.locator('#upload-modal:not(.hidden)').waitFor();
-        for (let i = 0; i < 12; i++) await page.keyboard.press('Shift+Tab');
-        await page.keyboard.press('Enter');
+        // Traverse the actual two controls. Enter on Cancel correctly closes
+        // the sheet, so exercise Enter on the file chooser after wrapping.
+        await page.locator('#upload-area').focus();
+        await page.keyboard.press('Shift+Tab');
+        assert(await page.locator('#upload-modal .sf button:not(.primary)').evaluate(el => el === document.activeElement));
+        await page.keyboard.press('Shift+Tab');
+        assert(await page.locator('#upload-area').evaluate(el => el === document.activeElement));
+        await Promise.all([page.waitForEvent('filechooser'), page.keyboard.press('Enter')]);
         const focusTrap = await page.evaluate(() => ({
             appInert: document.getElementById('app').inert,
             insideModal: document.getElementById('upload-modal').contains(document.activeElement),
@@ -1204,7 +1210,7 @@ test('Review 9ab9ad2 #2: fine-pointer narrow gallery hover clicks checkbox clean
 
                 const tile = page.locator('.img-tile').first();
                 await tile.hover();
-                const cb = tile.locator('.file-checkbox');
+                const cb = tile.locator('.boolean-field:has(.file-checkbox) [role=checkbox]');
                 const box = await cb.boundingBox();
                 assert(box && box.width > 0 && box.height > 0, `${lang}@${width}: checkbox visible on hover`);
                 await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -1299,7 +1305,7 @@ test('UI: directory read failure uses centered error empty state with retry, and
                     const check = () => document.querySelector('#file-list [data-name="ok.png"]') ? resolve() : setTimeout(check, 20);
                     check();
                 });
-                const viewTextOverflow = [...document.querySelectorAll('.files-view-group .btn.reveal > .btn-lbl > span')].map(el => getComputedStyle(el).textOverflow);
+                const viewTextOverflow = [...document.querySelectorAll('.files-view-group button[aria-pressed]')].map(el => getComputedStyle(el).textOverflow);
                 return { before, recovered: !!document.querySelector('#file-list [data-name="ok.png"]'), viewTextOverflow };
             });
 

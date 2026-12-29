@@ -4,10 +4,10 @@ const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');
 const readline = require('node:readline');
-const out = L.mkdirp('output/playwright');
+const out = L.mkdirp(process.env.TS_LICENSE_RESULTS || 'output/playwright');
 (async () => {
     const browser = await L.launch();
-    const fx = await L.startFixture(process.env.WEB_ROOT || 'components/ts_webui/web');
+    const fx = await L.startFixture(process.env.WEB_ROOT || process.env.TS_TEST_WEB_ROOT || 'components/ts_webui/frontend/dist');
     const host = spawn(process.env.LICENSE_HOST_OUT, ['--serve'], {stdio: ['pipe','pipe','inherit']});
     const lines = readline.createInterface({input:host.stdout})[Symbol.asyncIterator]();
     try {
@@ -90,7 +90,7 @@ const out = L.mkdirp('output/playwright');
         await input.waitFor();
         await page.keyboard.press('Escape');
         await input.waitFor({state:'hidden'});
-        await checkRelaxLabel('Minimum OS lowered to v0.7.2');
+        await checkRelaxLabel('Minimum OS version lowered to v0.7.2');
         // Resolve two independent reads out of order, then supersede one with a paste.
         await open.click();
         await page.evaluate(async () => {
@@ -125,7 +125,7 @@ const out = L.mkdirp('output/playwright');
         const modal = page.locator('#license-import-modal');
         await page.keyboard.press('Escape');
         assert(await modal.isVisible());
-        await modal.locator('.sf .btn:not(.primary)').click();
+        await modal.locator('.sf button:not(.primary)').click();
         assert(await modal.isVisible());
         await modal.locator('.xbtn').click();
         assert(await modal.isVisible());

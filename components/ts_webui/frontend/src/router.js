@@ -67,20 +67,23 @@ class Router {
         // Dispose synchronously before the next loader starts. A late loader never
         // runs global cleanup and cannot dispose resources belonging to its successor.
         this.navigation?.dispose();
-        const disposers = [];
+        // Opening the same panel repeatedly must not accumulate close handlers.
+        const disposers = new Set();
         const navigation = {
             active: true,
             isCurrent: () => this.navigation === navigation && navigation.active,
-            onDispose: fn => { if (navigation.active) disposers.push(fn); else fn(); },
+            onDispose: fn => { if (navigation.active) disposers.add(fn); else fn(); },
             dispose: () => {
                 if (!navigation.active) return;
                 navigation.active = false;
                 for (const fn of disposers) fn();
+                disposers.clear();
             }
         };
         this.navigation = navigation;
         navigation.onDispose(() => {
-            document.getElementById('operation-summary')?.remove();
+            Tianshan.disposeQuestions();
+            Tianshan.operationSummary(null);
             if (typeof stopDeviceStateMonitor === 'function') stopDeviceStateMonitor();
             if (typeof stopSystemPageTimers === 'function') stopSystemPageTimers();
             if (typeof stopDataWidgetsAutoRefresh === 'function') stopDataWidgetsAutoRefresh();
@@ -118,16 +121,6 @@ class Router {
             }
         }
         
-        // 更新导航高亮
-        document.querySelectorAll('.nav-link').forEach(link => {
-            const href = link.getAttribute('href');
-            if (href === '#' + routePath || ((routePath === '/' || routePath === '/ota') && href === '#/')) {
-                link.classList.add('active');
-            } else {
-                link.classList.remove('active');
-            }
-        });
-        
         // 更新导航项的可见性（根据权限）
         this.updateNavVisibility();
         
@@ -141,14 +134,7 @@ class Router {
             } catch (error) {
                 if (!navigation.isCurrent()) return false;
                 navigation.dispose();
-                const content = document.getElementById('page-content');
-                content.replaceChildren();
-                const box = document.createElement('div'); box.className = 'card page-error';
-                const message = document.createElement('p'); message.className = 't-body'; message.textContent = t('promptRepair.pageLoadFailed');
-                const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn primary'; retry.textContent = t('promptRepair.retry');
-                retry.onclick = () => this.navigate();
-                box.append(message, retry);
-                content.append(box);
+                Tianshan.renderFailure(() => this.navigate());
                 console.error('Page initialization failed:', error);
                 return false;
             }
@@ -156,35 +142,10 @@ class Router {
     }
     
     /**
-     * 获取当前 hash 对应的 loader，供语言切换后重新渲染当前页
-     * @returns {function|null} 当前页的 loader 或 null
-     */
-    getCurrentLoader() {
-        const hash = window.location.hash.slice(1) || '/';
-        const routePath = hash.split('?')[0] || '/';
-        const access = this.checkAccess(routePath);
-        if (!access.allowed) return null;
-        return this.routes[routePath] || this.routes['/'] || null;
-    }
-    
-    /**
      * 根据权限更新导航菜单可见性
      */
     updateNavVisibility() {
-        const isRoot = api.isRoot();
-        const isLoggedIn = api.isLoggedIn();
-        
-        // 根据权限显示/隐藏导航项
-        document.querySelectorAll('.nav-link').forEach(link => {
-            // 检查 data-requires-root 属性
-            if (link.hasAttribute('data-requires-root')) {
-                if (isLoggedIn && isRoot) {
-                    link.style.display = '';
-                } else {
-                    link.style.display = 'none';
-                }
-            }
-        });
+        Tianshan.syncNavigation();
     }
 }
 

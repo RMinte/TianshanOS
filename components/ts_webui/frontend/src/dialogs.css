@@ -1,0 +1,78 @@
+/* A dialog owns the glass, including the light it casts at data-glass-pick.
+   Product buttons keep the same semantics, widths and order as a sheet. */
+[data-glass-skip] .dialog-heading {
+ display:flex;justify-content:space-between;align-items:center;gap:12px;flex:none;
+}
+[data-glass-skip] :is(h2,[data-slot=dialog-title],[data-slot=alert-dialog-title]):not(.t-section) {
+ font-size:20px;line-height:28px;font-weight:600;letter-spacing:-.3px
+}
+[data-glass-skip] .dialog-heading .xbtn {
+ flex:none;padding:0;width:var(--control-compact);height:var(--control-compact);
+ background:var(--btn-bg);color:var(--ink);border:1px solid var(--btn-border);
+}
+[data-glass-skip] .dialog-heading .xbtn:hover {background:var(--btn-hover-bg)}
+[data-glass-skip] .dialog-actions {
+ display:flex;flex:none;align-items:center;flex-flow:row wrap;justify-content:flex-end;
+ margin:2px 0 4px;gap:8px;
+}
+.dialog-actions > button {
+ flex:0 0 auto;
+ height:var(--control-regular);
+ font-size:14px;padding-inline:21px;
+}
+.dialog-actions .dialog-choice {
+ border:1px solid var(--btn-border);font-weight:600;
+ color:var(--ink);background:var(--btn-bg);
+}
+.dialog-actions .dialog-choice.quiet:hover {background:var(--btn-hover-bg)}
+.dialog-actions .dialog-choice.solid {background:var(--primary-bg);color:var(--primary-ink);border-color:var(--primary-border)}
+.dialog-actions .dialog-choice.solid:hover {background:var(--primary-hover-bg)}
+.dialog-actions .dialog-choice.destructive {background:var(--danger-fill);color:#fff;border-color:var(--danger-fill)}
+.dialog-actions .dialog-choice.destructive:hover {background:#a21e27}
+.dialog-actions .dialog-choice:focus-visible,.dialog-heading .xbtn:focus-visible {outline:2px solid var(--accent);outline-offset:2px}
+#memory-detail-timestamp {margin-inline-end:auto}
+[data-glass-skip] .grp {background:var(--sheet-panel-bg)}
+#ap-config-modal form {gap:16px}
+#ap-config-modal .ap-fields {overflow:auto;padding:6px;margin:-6px}
+#ap-config-modal .rc {min-width:0}
+#ap-config-modal .rc > [data-glass-host] {width:var(--control-width);max-width:100%}
+#ap-config-modal .rc .ap-channel {width:96px}
+#ap-config-modal .row {min-height:54px}
+#ap-config-modal .rl {text-wrap:pretty}
+#ap-config-modal .rl small {font-size:12px}
+[data-glass-skip] .network-table {padding:0;background:var(--fill)}
+[data-glass-skip] .network-table .tr {min-height:48px}
+[data-glass-skip] .network-table .act {display:flex;align-items:center;justify-content:flex-end}
+@media (max-width:520px) {
+ [data-glass-skip] .dialog-actions {align-items:stretch;flex-direction:column-reverse}
+ .dialog-actions>button {width:100%}
+ #memory-detail-timestamp {align-self:flex-start}
+ #ap-config-modal .row {gap:6px;flex-wrap:nowrap}
+ #ap-config-modal .rc {flex:1;max-width:66%}
+ #ap-config-modal .rl {flex:none;max-width:34%;overflow-wrap:anywhere}
+ #ap-config-modal .rl small {display:none}
+}
+.network-table.cols-wifi {--cols:minmax(0,1fr) max-content max-content}
+.network-table .cols-wifi>:first-child {min-width:0;overflow-wrap:anywhere}
+.network-table .cols-wifi .tag {max-width:100%;margin-left:4px}
+@media(max-width:560px) {
+ .network-table.cols-wifi {display:block}
+ .network-table .table-body>.tr.cols-wifi {
+   display:grid;grid-template-columns:minmax(0,1fr) auto;
+   padding:10px 12px;gap:4px 10px;
+ }
+ .network-table .tr.cols-wifi>.act {grid-column:2;grid-row:1/3}
+ .network-table .tr.cols-wifi>.act button {padding-inline:10px}
+ .network-table .tr.cols-wifi>.state {font-size:12px}
+}
+/* Canvas overscan is paint, not part of an individual row's scroll area. */
+.network-table .tr.cols-wifi .act {overflow:clip;overflow-clip-margin:10px}
+[data-glass-skip] h2 {overflow-wrap:anywhere}
+#ap-config-modal .rc > [data-glass-host] {width:242px}
+#ap-password-tip {display:none}
+@media(max-width:520px) {
+ #ap-config-modal .row.ap-password-row {flex-wrap:wrap}
+ #ap-config-modal .ap-password-row .rc {min-width:50%}
+ #ap-password-input::placeholder {color:transparent}
+ #ap-password-tip {display:block;width:100%;text-align:end}
+}

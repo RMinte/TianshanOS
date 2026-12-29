@@ -1,0 +1,537 @@
+@import "tailwindcss" source(none);
+@source "./components";
+@source "./pages";
+@source "./*.tsx";
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+#login-form [data-glass-host]:has(> input[aria-invalid=true]) { outline: 2px solid var(--bad); }
+
+/* Allow the optics to paint across the form margins. Only the viewport
+   establishes the horizontal boundary, never the card or its controls. */
+html[data-auth="locked"] #login-modal {
+  overflow-x: clip;
+  overflow-y: visible;
+}
+/* Keep the retry available outside the inert login gate. On short
+   screens it occupies a row above the form, clear of the credentials. */
+@media(max-height:700px) {
+ html[data-auth=locked] body>.lang-notice {
+  position:relative;inset:auto;transform:none;margin:calc(66px + env(safe-area-inset-top,0px)) auto 0;
+  width:min(392px,calc(100% - 40px));z-index:2;overflow-wrap:anywhere
+ }
+ html[data-auth=locked] body:has(>.lang-notice) #login-modal {min-height:0;padding-top:0}
+ html[data-auth=locked] body:has(>.lang-notice) .auth-spacer {display:none}
+ html[data-auth=checking] body>.lang-notice {top:calc(12px + env(safe-area-inset-top,0px));bottom:auto}
+}
+/* Both header capsules use the kit's medium track and the same fallback. */
+.header .header-glass {
+  background:rgb(255 255 255 / .7);backdrop-filter:blur(12px);
+  color:var(--color-neutral-900);
+}
+html[data-theme=dark] .header .header-glass {background:rgb(38 38 38 / .7);color:#fff}
+.header .nav.has-lens {padding:0;height:var(--control-regular)}
+.header .nav:not([data-pan]) {overflow:visible}
+#app .nav a.nav-link {
+  height:var(--control-compact);font-size:13px;line-height:1.5;font-weight:600;
+  padding-inline:14px;white-space:nowrap;transition:none;color:inherit;
+}
+#app .nav [role=tablist]:not([data-glass-traveling]) a.active {color:var(--accent-text)}
+.mobile-sections {
+  position: fixed;
+  left: 50%;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 110;
+  width:100%;
+  overflow-x:auto;
+  overscroll-behavior-x:contain;
+  scrollbar-width:none;
+  margin-bottom:-12px;
+  pointer-events:none;
+  --tab-min:max(44px,2.94rem);
+  --tab-bar-accent:var(--accent-text);
+}
+/* Paint the optical buffer to the viewport edge. Only genuine label/target
+   overflow, e.g. after text enlargement, should make a phone rail scroll. */
+.mobile-track {
+ width:100%;padding:12px 10px;overflow:clip
+}
+.mobile-sections [role=tablist] {pointer-events:auto}
+/* Let the kit's icon slot size the sprite, overriding the global .i rule. */
+.mobile-sections [role=tab] svg.i {width:100%;height:100%}
+/* Keep the original touch targets and lens. Scale the artwork only on
+   phones where six English names would need compressed letter spacing. */
+@media(max-width:415px){
+ .mobile-sections[data-count="6"]:lang(en) [role=tab] {
+  font-size:clamp(9px,calc(1.43vw + 4.43px),10px);
+  letter-spacing:clamp(-.07em,calc((100vw - 395px) / 110),.01em)
+ }
+ .mobile-sections[data-count="6"]:lang(en) [role=tab]>span[aria-hidden] {
+  width:clamp(25px,calc(4.3vw + 11.25px),28px);height:auto;aspect-ratio:1
+ }
+ .mobile-sections[data-count="6"]:lang(en) [role=tab]>span:last-child {max-width:calc(100% + 4px)}
+}
+@media(min-width:340px){
+ .mobile-sections {--tab-min:max(44px,3.15rem)}
+}
+@media(min-width:365px){
+ .mobile-sections {--tab-min:max(44px,3.42rem)}
+}
+@media(max-width:719px){
+ #app footer.foot {padding-bottom:calc(100px + env(safe-area-inset-bottom,0px))}
+}
+.device-notice {
+  display:flex; flex:1; min-width:0; flex-direction:column; gap:8px;
+  overflow-wrap:anywhere; white-space:pre-wrap; font:14px/20px var(--font);
+}
+.device-notice:not(.rich),.device-notice :is(.toast-msg,.toast-detail) {
+  min-width:0; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere;
+  overscroll-behavior:contain; max-height:calc(20px * var(--notice-lines,8));
+}
+.device-notice .toast-msg {flex:1}
+.device-notice .toast-detail {font:12px/17px var(--mono);margin:0;max-height:calc(17px * var(--notice-lines,8))}
+.device-notice button {flex:none;color:var(--accent-text)}
+@media (min-width:720px) and (max-width:1100px){
+  /* Reserve the resting toolbar width. The reveal uses free space without
+     changing the navigation column or the lens position. */
+  #app .header {grid-template-columns:auto minmax(0,1fr) 148px}
+  #app .header .user-menu {position:relative;grid-column:3}
+  #app .header .nav {justify-self:safe center}
+}
+@media (min-width:720px) and (max-width:767px){
+  #app .header .nav a.nav-link {padding-inline:9px}
+}
+
+.device-notice:not(.show) {pointer-events:none}
+@media(max-width:380px) {
+  #app .user-menu #ws-status:not(.connected):not(:empty) {font-size:0;gap:0;padding:0;width:var(--tool-side);justify-content:center}
+}
+/* The eye and Caps Lock indicator travel with their glass slots. The login
+   and network fields share 6px of each inset with the enlarged touch target. */
+[data-glass-host] > span:has(> .pwt, > .pw-caps) {opacity:1}
+[data-glass-host] .pwt, #login-modal [data-glass-host] .pwt {
+  position:static;transform:none;border-radius:50%;
+}
+[data-glass-host] .pwt:not(.pwf *) {margin-inline:-6px}
+[data-glass-host] .pwt:focus-visible {outline:2px solid var(--accent-text);outline-offset:-2px;box-shadow:none}
+.pwf [data-glass-host] .pw-caps {position:static;transform:none}
+.fan-slider[aria-disabled=true]{opacity:.55}
+.fan-card {container:fan / inline-size}
+.fan-card .fan-modes {flex:none}
+.fan-card .fan-modes:not([data-glass-traveling]) [aria-checked=true] {color:var(--accent-text)}
+.fan-card .fan-mode-pane {margin-top:16px}
+.fan-card .fan-manual-row {gap:8px}
+.fan-slider > [data-slot=field] {max-width:none}
+.fan-duty-field input {appearance:textfield}
+.fan-duty-field input::-webkit-inner-spin-button,
+.fan-duty-field input::-webkit-outer-spin-button {appearance:none;margin:0}
+@container fan (width < 300px) {
+ .fan-card .fan-manual-row {display:grid;grid-template-columns:1fr auto;row-gap:12px}
+ .fan-manual-row .fan-slider {grid-column:1/-1}
+}
+.rule-switch label {position:absolute;width:1px;height:1px;clip-path:inset(50%);padding:0;margin:-1px;overflow:hidden}
+.rule-switch {display:inline-flex;align-items:center}
+.sc-field[data-device-field] {min-width:0}
+
+/* A detail takes the available space. Other entries are already inert.
+   Reclaim their layout space so the chosen entry stays on screen. */
+[data-glass-toast].notice-obscured {visibility:hidden;pointer-events:none;max-height:0;border-width:0}
+.notice-lines-1 {--notice-lines:1}
+.notice-lines-2 {--notice-lines:2}
+.notice-lines-3 {--notice-lines:3}
+.notice-lines-4 {--notice-lines:4}
+.notice-lines-5 {--notice-lines:5}
+.notice-lines-6 {--notice-lines:6}
+.notice-lines-7 {--notice-lines:7}
+.notice-lines-8 {--notice-lines:8}
+/* Keep the card's optical buffer outside the tile but inside the viewport. */
+#app:has(.page-automation){overflow-x:clip}
+/* Keep the final button's 27px optical buffer inside the receipt row.
+   The masked key must also fit intact at 320px. */
+#recovery-dialog .rk-box{padding-inline-end:30px}
+@media(max-width:360px){
+ #recovery-dialog .rk-box{padding-inline:6px 28px;gap:4px}
+ #recovery-dialog .rk-actions{gap:4px}
+}
+
+#dl-card-body>.acts {padding-inline-end:18px;flex-wrap:wrap}
+#sec-ssh-trust .act:has([role=toolbar]) {padding-inline-end:34px}
+
+/* Optical buffers paint outside their hosts. Keep that paint around the
+   controls without making it part of the enclosing sheet's scroll range. */
+.sheet > .sf:has([data-glass-host]), .quick-action-controls {
+  overflow: clip;
+  overflow-clip-margin: 64px;
+}
+/* The host editor's fields and full-width actions can paint into the sheet's 16px gutter. */
+#host-edit-modal :is(.grp, .sf) {
+  overflow: clip;
+  overflow-clip-margin: 16px;
+}
+@media(max-width:600px) {
+  .sheet .sf:has(> [data-glass-host]) { padding-inline: 12px; }
+}
+#source-type-tabs {padding:8px 4px;scroll-padding-inline:4px}
+#source-type-tabs [aria-pressed=true] {color:var(--accent-text)}
+:is(#source-type-tabs [aria-pressed=true],#led-modal :is(.effect-btn,.filter-btn)[aria-pressed=true])::before {
+ content:"";position:absolute;inset:0;pointer-events:none;border-radius:inherit;background:var(--accent-tint)
+}
+#source-type-tabs [role=radio] {min-width:130px}
+#add-source-modal .stack-ctl [data-glass-host]:has(input) {min-width:0;flex:1}
+.delete-method [aria-pressed=true] {color:var(--accent-text);background-color:var(--fill-2)}
+/* The last button's optical buffer occupies 28px beyond its border. Leave
+   room inside the scrolling region so it never creates a phantom last row. */
+#automation-config-body {padding-bottom:24px}
+#automation-config-modal .sf {margin-top:2px}
+.sheet > .sh:has(.xbtn[data-glass-host]) {padding-inline-end:12px}
+#configuration-delete-modal .sheet .delete-method {width:calc(100% - 32px);margin-inline:auto}
+
+/* Keep the accessible SDK field label in the tree. */
+:is(.light-range,.fan-slider) > [data-slot=field] > div:first-child {
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);
+}
+#led-modal :is(.effects-grid,.filters-grid) {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(112px,100%),1fr));gap:8px}
+#led-modal :is(.effect-btn,.filter-btn) {min-width:0;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:600px) and (max-height:460px) and (orientation:landscape){
+ .modal>.sheet.m-float {max-height:calc(100% - max(8px,env(safe-area-inset-top,0px)));padding-block:12px calc(12px + env(safe-area-inset-bottom,0px))}
+ .modal>.sheet.m-float::before {margin:-4px auto 6px}
+ .modal>.sheet>.sh {margin-bottom:8px}
+ .modal>.sheet>.sf {flex-direction:row;flex-wrap:wrap;align-items:center;margin-top:10px}
+ .modal>.sheet>.sf>button {width:auto}
+ #source-type-tabs>[role=radiogroup] {display:flex;width:100%}
+ #source-type-tabs [role=radio] {flex:1 1 0;min-width:0;padding-inline:3px}
+}
+#led-modal .rc .t-value.num {min-width:4ch;text-align:right}
+#led-modal .sf {flex-wrap:wrap}
+@media(max-width:520px){
+ #led-modal .row:has(.rc>:is(.field:not(.num),.text-field,.choice-field),.rc>button+button,.light-range) {flex-wrap:wrap}
+ #led-modal .row:has(.rc>:is(.field:not(.num),.text-field,.choice-field),.rc>button+button,.light-range) .rc {width:100%;min-width:0;flex-wrap:wrap}
+ #led-modal .rc>:is(.field:not(.num),.text-field,.choice-field) {min-width:60px;flex:1}
+}
+#led-modal .sb {overflow-x:hidden}
+#led-modal .sf {overflow:visible}
+#action-modal .rc:has(.light-range) {width:min(58%,264px);min-width:0}
+:where(html[data-keyboard-nav]) #action-modal .action-type-grid label:has(:focus-visible){outline:2px solid var(--accent-text)}
+#action-modal .rc .field:not(.num) {width:200px;min-width:0;max-width:100%}
+#action-modal .action-type-grid>.tile {padding:10px 12px;height:auto;min-height:42px;cursor:pointer}
+@media(max-width:520px){
+ #action-modal .action-type-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+ #action-modal .row:has(.rc>:is(.field:not(.num),.text-field,.choice-field),.light-range) {flex-wrap:wrap}
+ #action-modal .row:has(.rc>:is(.field:not(.num),.text-field,.choice-field),.light-range) .rc {width:100%;min-width:0}
+ #action-modal .rc>:is(.field:not(.num),.text-field,.choice-field) {flex:1}
+}
+
+/* Product form geometry. SDK controls retain their own optical dimensions. */
+:root {--control-width:12.5rem;--field-gap:8px;--control-compact:32px;--control-regular:40px;--control-large:48px}
+.choice-field {display:inline-flex;width:var(--control-width);max-width:100%;min-width:0;align-items:center;vertical-align:middle}
+.choice-field > select[hidden] {display:none}
+#keygen-modal .rc:has(#keygen-alias,#keygen-type,#keygen-comment) {flex:none;width:min(100%,16rem)}
+#keygen-modal .choice-field [data-slot=select-trigger] {font-size:14px;padding-inline:14px 12px}
+#keygen-modal .choice-field [data-slot=select-value] {white-space:normal;line-height:1.15;text-wrap:balance}
+#keygen-modal .rc>:is(.choice-field,[data-glass-host]:has(#keygen-alias,#keygen-comment)) {width:100%}
+.choice-field button[aria-expanded] {min-width:0;white-space:normal;text-align:start}
+.choice-field button[aria-expanded] > span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.choice-field:has(select[aria-invalid=true]) button {outline:2px solid var(--bad)}
+.sc-field .choice-field,.fan-bind-row .choice-field {width:100%;min-width:0}
+.fan-bind-row .choice-field {flex:1}
+.text-field {display:inline-flex;width:var(--control-width);min-width:0;max-width:100%;vertical-align:middle}
+.text-field.w-full,.sc-field .text-field {width:100%}
+.text-field:has(input[aria-invalid=true]) > [data-glass-host] {outline:2px solid var(--bad)}
+:is(.choice-field,.text-field) [data-glass-tone=dark] {color:white}
+:is(.choice-field,.text-field) [data-glass-tone=light] {color:#191a1e}
+/* Keep the SDK's expanded canvases clear of legacy toolbar clipping. */
+button.btn.product-control[data-glass-host] {overflow:visible;isolation:isolate;border-radius:999px;height:var(--control-regular)}
+button.btn.product-control.sm[data-glass-host] {height:var(--control-compact)}
+button.btn.product-control.lg[data-glass-host] {height:var(--control-large)}
+button.btn.product-control[data-glass-ready]:not(.primary) {background:transparent;border-color:transparent;box-shadow:none;backdrop-filter:none}
+button.btn.product-control[data-glass-host]::before,button.btn.product-control[data-glass-host]::after {content:none}
+button.product-control[data-glass-tone=dark]:not(.primary) {color:white}
+button.product-control[data-glass-tone=light]:not(.primary) {color:#191a1e}
+.btn-group:has(>.product-control) {overflow:visible;background:none;box-shadow:none;border:none;gap:2px}
+#configuration-delete-modal .delete-impact {margin-top:28px}
+.boolean-field > input[hidden] {display:none}
+.boolean-field {flex:none}
+.img-tile-chk .boolean-field {vertical-align:middle}
+#app {overflow-x:clip}
+/* The fixed navigation owns its own strip. Keep the footer and all home
+   cards in a single scroll area below both glass capsules. */
+@media(min-width:720px) {
+ #app:has(> .main > #page-content > .page-system) {
+  --top-strip:calc(64px + env(safe-area-inset-top,0px));
+  position:relative;margin-top:var(--top-strip);
+  height:calc(100dvh - var(--top-strip));min-height:0;
+  overflow-y:auto;scroll-padding-block:12px;
+ }
+ #app:has(.page-system) > .main {margin-top:12px}
+}
+@media(min-width:1200px){
+ #app:has(.page-system) > .foot {
+  flex-flow:row wrap;align-items:baseline;justify-content:center;
+  gap:4px 20px;padding-block:8px calc(8px + env(safe-area-inset-bottom,0px));
+ }
+}
+#app .pw-group[data-glass-host] {overflow:visible;border-radius:999px;height:var(--control-compact)}
+.pw .st {position:relative}
+.pw .st > .sr-only {left:0;top:0}
+
+/* The kit reads actual solid colours. A CSS gradient alone reports
+   transparent black and sends the snapshot back to the dimmer behind
+   the sheet. Supply the underlying colour without flattening the glass. */
+:root {
+ --action-fill:color-mix(in srgb,var(--accent-text) 60%,var(--accent));
+ --danger-fill:#c52930;
+ --tool-side:32px;
+}
+:root[data-theme=dark] {
+ --action-fill:color-mix(in srgb,var(--accent-press) 86%,black);
+ --danger-fill:#bf282e;
+}
+.sheet.m-float > :is(.sh,.sb,.sf),
+[role=dialog][data-glass-skip] .dialog-actions {
+ background-color:color-mix(in srgb,var(--panel) 2%,transparent)
+}
+html:not([data-theme=dark]) :is(.m-float,[data-glass-popup],[role=dialog],[role=alertdialog]) {--glass-tint:white}
+html[data-theme=dark] :is(.m-float,[data-glass-popup]) {--glass-tint:black}
+/* Keep the first CSS frame on the kit's hybrid PANEL_DARK while WebGL starts.
+   Once ready, GlassDialog supplies its own tint and spring. */
+html[data-theme=dark] [data-glass-host][data-glass-skip]:is([role=dialog],[role=alertdialog]):not([data-glass-ready]) {
+ background-color:rgb(51 51 51 / .7);
+}
+html button.primary[data-glass-host] {
+  color:var(--primary-ink);
+  font-weight:600;
+}
+html button.primary[data-glass-host]:not([data-glass-ready]) {
+  background:var(--action-fill);
+  border-color:var(--primary-border);
+}
+html button.primary[data-glass-host].bad {color:white}
+html button.primary[data-glass-host].bad:not([data-glass-ready]) {background:var(--danger-fill);border-color:var(--danger-fill)}
+html button.primary[data-glass-host]:not([data-glass-ready]):hover:not(:disabled) {background-image:none}
+html button[data-glass-host].primary svg {color:inherit}
+[data-glass-host] .box-content {box-sizing:content-box}
+
+/* A single focus indicator belongs to the outer control, including a
+   detached clear button. The input itself must never paint a square. */
+[data-glass-host] > input:focus,
+[data-glass-host] > input:focus-visible,
+[data-glass-host] input[type=search]:focus-visible,
+.search-field [data-glass-host] input:focus {outline:none;box-shadow:none}
+:where(html[data-keyboard-nav]) [data-glass-host]:has(> input:focus) {
+  outline:2px solid var(--accent-text);
+  outline-offset:2px;
+}
+/* Search owns its input several levels inside an animated clipping layer.
+   Keep the ring inside the rounded host, clear of the sheet scrollport. */
+:where(html[data-keyboard-nav]) .search-field [data-glass-host]:has(input:focus),
+.dz[role=button]:focus-visible {
+  outline:2px solid var(--accent-text);
+  outline-offset:-3px;
+  box-shadow:none;
+}
+:is(input,textarea,select).field:focus-visible {outline:2px solid var(--accent-text);outline-offset:1px}
+[data-glass-host] input[type=range]:focus-visible {box-shadow:none}
+.mobile-sections [data-glass-pointed] [role=tab]:focus-visible {box-shadow:none;outline:none}
+.mobile-sections [role=tab]:focus-visible,
+.nav a:focus-visible {outline:2px solid var(--accent-text);outline-offset:-2px}
+
+/* The SDK, Tailwind and the legacy controls each provide focus paint.
+   Pointer input keeps real focus, text carets and validation indicators. */
+@media (forced-colors:none) {
+ html:not([data-keyboard-nav]) :focus-visible:not([aria-invalid=true],.choice-field:has([aria-invalid=true]) button) {
+  outline:none!important;box-shadow:none!important
+ }
+ html:not([data-keyboard-nav]) :is([data-glass-value],[data-slot=slider-track],.light-range div,.fan-slider div):has(input[type=range]:focus-visible) {
+  outline:none
+ }
+ html:not([data-keyboard-nav]) .field:focus:not([aria-invalid=true]),
+ html:not([data-keyboard-nav]) .fan-duty-input-wrap:focus-within {
+  border-color:var(--field-border);box-shadow:none
+ }
+}
+
+/* Space the status dot and icons 36px centre to centre, including smaller login controls. */
+.header .user-menu,
+#login-modal .auth-tools.g-ctl {gap:calc(36px - var(--tool-side))}
+.header .user-menu {
+ --tool-side:var(--control-compact);
+ width:max-content;
+ border:0;box-shadow:none;
+ height:var(--control-regular);
+ top:auto;
+ padding:0 4px;
+}
+.header .user-menu #ws-status:is(.connected,:empty) {width:var(--tool-side)}
+.header .user-menu .user-auth {margin-left:0;flex:none}
+.header .user-menu #ws-status {flex:none}
+.header .user-menu[data-status-dot] #ws-status:not(.connected):not(:empty) {
+ width:var(--tool-side);justify-content:center;font-size:0;gap:0;padding:0
+}
+.header .user-menu .utility-trigger,#login-modal .auth-tools button {
+ width:var(--tool-side);min-width:0;height:var(--tool-side);padding:0;flex:none;
+}
+.header .user-menu #login-btn.is-logout {
+ --glass-gap:8px;min-width:var(--tool-side);height:var(--tool-side);
+ padding-inline:calc(14px * var(--glass-open,0))
+}
+/* A change to a smaller layout immediately releases the occupied space.
+   Ordinary hover and focus changes still use the kit's reveal. */
+.header .user-auth:not([data-layout=full])>.user-name-wrap,
+.header .user-auth[data-layout=hint] #login-btn,
+.header .user-auth[data-layout=hint] #login-btn span[aria-hidden] {transition:none}
+.logout-word {display:block}
+.header .user-auth:not([data-layout=hint]) #login-btn:focus-visible {--glass-open:1}
+@media(hover:hover) and (pointer:fine){
+ .header .user-auth:not([data-layout=hint]) #login-btn:hover {--glass-open:1}
+}
+.user-auth:not([data-layout=hint]) .account-hint {display:none}
+.account-hint {background:transparent;border:0;padding:0;overflow:visible;white-space:normal;overflow-wrap:anywhere;max-width:min(240px,90vw)}
+.account-hint [data-glass-host] {position:relative;isolation:isolate}
+@media(prefers-reduced-motion:no-preference){
+ .account-hint {transform-origin:var(--transform-origin);transition:opacity .16s ease,scale .22s var(--spring)}
+ .account-hint:is([data-starting-style],[data-ending-style]) {opacity:0;scale:.94}
+}
+.header .user-menu .utility-trigger .i,#login-modal .auth-tools .utility-trigger .i {width:16px;height:16px}
+.header .user-menu .lang-switch {display:flex}
+@media(max-width:719px) {
+ :root {--tool-side:30px}
+ .header .user-menu {padding-inline:2px}
+}
+:is(.user-menu .utility-trigger,#login-modal .auth-tools button) {
+ position:relative;isolation:isolate
+}
+/* Keep the highlight off the button's background: the popup samples it for its tone. */
+:is(.user-menu .utility-trigger,#login-modal .auth-tools button)::before {
+ content:"";position:absolute;inset:0;z-index:-1;border-radius:50%;
+ background:var(--tool-fill,transparent);transition:background-color .14s ease
+}
+@media (hover:hover) and (pointer:fine) {
+ :is(.user-menu .utility-trigger,#login-modal .auth-tools button):hover {--tool-fill:var(--fill-2)}
+}
+:is(.user-menu .utility-trigger,#login-modal .auth-tools button)[aria-expanded=true] {--tool-fill:var(--fill-2)}
+:is(.user-menu .utility-trigger,#login-modal .auth-tools button):active {--tool-fill:var(--hair-strong)}
+.utility-disc {position:absolute;inset:0;opacity:0;z-index:-1;pointer-events:none;border-radius:50%}
+:is(#theme-menu,#lang-menu):not([data-glass-off])>[data-glass-list] {opacity:0;translate:none}
+#theme-menu.appearance-panel {width:240px;max-width:calc(100vw - 24px)}
+#theme-menu .palette-label {border-top:1px solid var(--hair);padding-top:12px}
+:is(#theme-menu,#lang-menu) .theme-pack-item:not(.active) {color:inherit}
+#lang-menu[data-glass-popup] {border-radius:26px;padding:12px}
+#lang-menu [role=group] {gap:2px}
+#lang-menu .lang-choice[data-highlighted]:not(.active) {background:var(--fill)}
+.equal-options[data-glass-host] {width:100%}
+.equal-options>[role=radio] {flex:1 1 0;padding-inline:6px;min-width:max-content}
+
+.product-control.reveal {--glass-gap:5px}
+/* Compact card actions share a 32px row, including the fallback borders. */
+.page-system .btn.icon.sm.reveal {padding-inline:calc((var(--control-compact) - 18px)/2)}
+.card-toolbar {gap:8px}
+.card-toolbar>[data-glass-host] {padding:1px}
+.dw-log-tools .card-toolbar {flex-wrap:wrap;max-width:100%}
+.page-system .card-h {margin-bottom:16px;row-gap:12px}
+.page-system .card-h>.acts {row-gap:12px}
+/* Reserve a row before a caption opens. Reflowing under the pointer
+   would end the hover that opened it. */
+.power-actions {display:flex;gap:8px}
+.sys-top .paired-actions>.acts {
+ flex:1 1 16rem;justify-content:flex-end
+}
+.sys-top .paired-actions:lang(en)>.acts {flex-basis:23.5rem}
+.sys-top .card-h:not(.paired-actions) {flex-wrap:nowrap}
+.sys-top .card-h:not(.paired-actions)>.acts {flex:none}
+.sys-top .card-h:lang(en)>.t-section {
+ min-width:0;white-space:normal;text-wrap:balance;line-height:16px
+}
+@container system-page (width < 31rem) {
+ .paired-actions:lang(en)>.acts {flex-basis:100%}
+}
+@container system-page (width < 22rem) {
+ .paired-actions>.acts {flex-basis:100%}
+}
+/* Keep the USB target and the all-off action readable even when the
+   adjacent button opens its longest English caption. */
+@container (width < 27rem) {
+ .sys-top .paired-actions:lang(en)>.acts {flex-basis:100%;justify-content:flex-start}
+ .page-system>.card>.card-h.paired-actions:lang(en) {display:grid;grid-template-columns:minmax(0,1fr) auto}
+ .page-system>.card>.paired-actions:lang(en)>.acts {display:contents}
+ .page-system>.card>.paired-actions:lang(en) #all-leds-off {grid-area:1/2}
+ .page-system>.card>.paired-actions:lang(en) [role=toolbar] {grid-column:1/-1;justify-self:start}
+}
+.dashboard-action {
+ /* 16px glyph and two 1px fallback borders inside a 32px resting circle. */
+ padding-inline:calc((var(--control-compact) - 18px) / 2 + 5px * var(--glass-open,0));
+}
+.dashboard-action[data-touch-label]:not(:disabled) {--glass-open:1}
+.product-control.reveal:focus-visible:not(:disabled) {--glass-open:1}
+@media (hover:hover) and (pointer:fine) {
+ .product-control.reveal:hover:not(:disabled) {--glass-open:1}
+ :is(.quick-action-controls,.led-f):has(:focus-visible) .dashboard-action:hover:not(:focus-visible) {--glass-open:0}
+}
+@media(max-width:540px) {
+ .rk-actions .product-control.reveal:is(:hover,:focus-visible) {--glass-open:0}
+}
+/* Keep the accessible name on the select while avoiding a second caption. */
+:is(.rc,.terminal-logs-filters,.choice-field,.toolbar-picker) [data-slot=select-label] {
+  position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;white-space:nowrap
+}
+/* Give the lens the same solid selected colour that is seen at rest. */
+.selected-surface {background-color:#fff;box-shadow:0 1px 5px rgb(15 28 48 / .14)}
+html[data-theme=dark] .selected-surface {background-color:#52555b;box-shadow:0 1px 5px rgb(0 0 0 / .3)}
+/* Keep the kit's ink and lens together. Only legacy custom tracks use product ink. */
+[data-glass-host]:where(:has(>[role=radio]>.selected-surface))>[role=radio] {color:var(--ink-2)}
+[data-glass-host]:where(:has(>[role=radio]>.selected-surface))>[role=radio][aria-checked=true] {color:var(--ink)}
+/* Keep the label aligned with CPU while preserving a full tap target. */
+.sys-res-link {
+ display:inline-flex;align-items:center;gap:2px;height:var(--control-compact);
+ padding:0;border-radius:4px;
+}
+.sys-res-link .i {width:14px;height:14px;color:var(--ink-3)}
+.sys-res-link:is(:hover,:focus-visible) .i {color:var(--ink)}
+@media (prefers-reduced-motion:no-preference) {
+ .sys-res-link .i {transition:color 150ms,translate 150ms}
+ .sys-res-link:is(:hover,:focus-visible) .i {translate:2px 0}
+}
+
+/* The popup lives beside its trigger. Only labels can be visually hidden.
+   Keep the original 40px row for a single line and give wrapped lines room. */
+[data-glass-popup] [role=option] {
+ min-height:var(--control-regular);height:auto;padding-block:8px;
+ line-height:20px;overflow-wrap:anywhere;white-space:normal;
+}
+[data-glass-popup] [role=option]>span.truncate {white-space:normal;overflow-wrap:anywhere}
+[data-glass-popup] [role=listbox] {max-width:100%;overscroll-behavior:contain}
+.configuration-edit-note {overflow-wrap:anywhere;margin-block-end:10px}
+.configuration-edit-note summary {color:var(--accent-text);cursor:pointer}
+.configuration-edit-note pre {user-select:text;white-space:pre-wrap;font:12px/18px var(--mono)}
+/* Match the bright empty well and the fine outline of the device form.
+   The lens, animated stroke and pressed cap remain the kit's own drawing. */
+:root {--check-well-gain:1.32}
+:root[data-theme=dark] {--check-well-gain:1}
+:is(.file-check[data-empty],button[role=checkbox][aria-checked=false])>canvas {
+ filter:brightness(var(--check-well-gain))
+}
+:is(.file-check[data-empty],button[role=checkbox][aria-checked=false]):not(:active)::after {
+ content:"";position:absolute;pointer-events:none;inset:-9%;border:1px solid var(--hair-strong);border-radius:30%
+}
+
+/* Keep the picker open to focus and glass overscan. Only a row that
+   meets a corner of the panel inherits that corner. */
+#file-picker-list > .tr:first-child {
+ border-top:0;
+ border-top-left-radius:inherit;
+ border-top-right-radius:inherit;
+}
+#file-picker-list > .tr:last-child {
+ border-bottom-left-radius:inherit;
+ border-bottom-right-radius:inherit;
+}
+:is(#file-picker-list,.var-group-items) > button.tr:focus-visible {
+ outline:2px solid var(--accent-text);
+ outline-offset:-3px;
+ box-shadow:none;
+}
+
+/* Keep both computer states legible when the shared power control lights up. */
+html[data-theme=dark] .device-panel .pw-group:has(button:active) button {
+ text-shadow:0 1px 2px rgb(0 0 0 / .85);
+}
+html[data-theme=dark] .device-panel .pw-group:has(button:active) .st {color:var(--ink)}

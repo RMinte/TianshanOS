@@ -55,7 +55,7 @@ async function files(lang, role, state, run) {
     });
 }
 for (const lang of ['zh-CN','en-US']) {
-    const eject = '#storage-controls [onclick="unmountSdCard()"]';
+    const eject = '#storage-controls [data-storage=unmount]';
     const confirm = '.confirm-sheet button[data-r="1"]';
     test(lang+' SD automation requires unlocked Root and an explicit choice', async()=>{
         const state={media:'mounted',source:'sd',locked:true};
@@ -81,7 +81,7 @@ for (const lang of ['zh-CN','en-US']) {
             await files(lang,'admin',state,async(p,_,calls)=>{
                 await p.click(eject);
                 await p.click(confirm);
-                await p.waitForSelector('#file-list [onclick*=triggerUnmountedInspect]');
+                await p.waitForSelector('#file-list [data-action=triggerUnmountedInspect]');
                 const after=calls.slice(calls.findIndex(c=>c.endpoint==='storage/unmount'));
                 assert.equal(state.ejects,1);
                 assert.equal(after.filter(c=>c.endpoint==='storage/status').length,1);
@@ -112,14 +112,14 @@ for (const lang of ['zh-CN','en-US']) {
             const nav=p.locator('#files-nav-body .spaces .files-nav-item');
             assert.equal(await nav.count(),6);
             for (const dir of ['images','fonts','logs','backups','recovery','config']) {
-                await nav.and(p.locator(`[onclick*="'/sdcard/${dir}'"]`)).click();
+                await nav.and(p.locator(`[data-path="/sdcard/${dir}"]`)).click();
                 await p.locator(`.files-path-note[title="/sdcard/${dir}"]`).waitFor();
             }
             await p.click('#file-list [data-name="automation"] .file-name-btn');
             await p.waitForSelector('#files-context-strip.managed');
             await p.waitForSelector('#file-list .files-empty');
             assert.equal(await nav.and(p.locator('.on')).count(),1);
-            assert.match(await nav.and(p.locator('.on')).getAttribute('onclick'),/\/config'/);
+            assert.equal(await nav.and(p.locator('.on')).getAttribute('data-path'),'/sdcard/config');
             assert.equal(await p.locator('#file-list .btn-empty-upload').count(),0);
             assert(!(await p.locator('#file-list').innerText()).includes(await p.evaluate(()=>t('filePage.emptyDropHint'))));
             assert.equal(writes().length,0);
@@ -137,7 +137,7 @@ for (const lang of ['zh-CN','en-US']) {
     test(lang+' reopen active format from unmounted view without another write',async()=>{
         await files(lang,'root',{media:'unmounted',running:true},async(p,writes)=>{
             for(let i=0;i<2;i++){
-                await p.click('#file-list [onclick*=triggerUnmountedInspect]');
+                await p.click('#file-list [data-action=triggerUnmountedInspect]');
                 await p.click('#sd-fmt-hide');
             }
             assert.equal(writes().length,0);
@@ -165,14 +165,15 @@ for (const lang of ['zh-CN','en-US']) {
     test(lang+' Root confirms one erase, disconnection only checks that operation', async()=>{
         await files(lang,'root',{media:'filesystem_unavailable'},async(p,writes)=>{
             await p.setViewportSize({width:390,height:844});
-            await p.click('#file-list [onclick*=triggerUnmountedInspect]');
+            await p.click('#file-list [data-action=triggerUnmountedInspect]');
             await p.click('#sd-unmounted-format-btn');
             assert.equal(await p.isDisabled('#sd-fmt-submit'),true);
+            assert.equal(await p.locator('#sd-format-ack [role=checkbox]').isChecked(),false);
             assert.equal(await p.evaluate(()=>document.activeElement.id),'sd-fmt-cancel');
             await p.click('#sd-fmt-cancel');
             assert.equal(writes().length,0);
             await p.click('#sd-unmounted-format-btn');
-            await p.click('label[for=sd-format-ack]');
+            await p.click('#sd-format-ack label');
             await p.route('**/storage/sd/inspect?status=1',route=>route.abort('failed'));
             await p.click('#sd-fmt-submit');
             await p.waitForSelector('#sd-fmt-recheck');
@@ -184,7 +185,7 @@ for (const lang of ['zh-CN','en-US']) {
     });
     test(lang+' Admin can fill missing items without erase access',async()=>{
         await files(lang,'admin',{media:'mounted'},async(p,writes)=>{
-            await p.waitForSelector('#storage-controls [onclick="unmountSdCard()"]');
+            await p.waitForSelector('#storage-controls [data-storage=unmount]');
             await p.click('#sd-manage-btn');
             assert.equal(await p.locator('[data-sd-action=format]').count(),0);
             await p.click('[data-sd-action=fill]');
@@ -208,21 +209,21 @@ for (const lang of ['zh-CN','en-US']) {
     test(lang+' a failed remount retries only mount',async()=>{
         const state={media:'filesystem_unavailable',failed:'mount'};
         await files(lang,'root',state,async(p,writes)=>{
-            await p.click('#file-list [onclick*=triggerUnmountedInspect]');
+            await p.click('#file-list [data-action=triggerUnmountedInspect]');
             await p.click('#sd-unmounted-format-btn');
             await p.waitForSelector('#sd-format-ack',{state:'attached'});
             assert.match(await p.locator('#sd-format-dialog').innerText(),/7 (个目录|folders)/);
-            await p.click('label[for=sd-format-ack]');
+            await p.click('#sd-format-ack label');
             await p.click('#sd-fmt-submit');
             await p.click('#sd-fmt-go-fill');
-            await p.waitForSelector('#storage-controls [onclick="unmountSdCard()"]');
+            await p.waitForSelector('#storage-controls [data-storage=unmount]');
             assert.equal(state.mounts,1);
             assert.equal(writes().length,1);
         });
     });
     test(lang+' power stays in the bottom stack above a file dialog and low-priority notices',async()=>{
         await files(lang,'root',{media:'mounted'},async(p)=>{
-            await p.waitForSelector('#storage-controls [onclick="unmountSdCard()"]');
+            await p.waitForSelector('#storage-controls [data-storage=unmount]');
             await p.click('#sd-manage-btn');
             await p.click('[data-sd-action=fill]');
             await p.waitForSelector('#sd-fill-submit');
@@ -231,19 +232,19 @@ for (const lang of ['zh-CN','en-US']) {
                 for (let i=0;i<4;i++)showToast('ok'+i,'success');
                 showFailureToast('check','diagnostics');
             });
-            const notice=p.locator('body > .toast-stack .toast[data-power]');
+            const notice=p.locator('[data-slot=toast-region] .device-notice.show[data-power]');
             await notice.waitFor();
             assert.equal(await notice.count(),1);
             assert(await notice.evaluate(el=>!el.inert && el.getBoundingClientRect().height>0));
             assert.match(await notice.textContent(),/11.20/);
             await p.click('#toast .toast-more');
             assert(await p.locator('#toast .toast-detail').isVisible());
-            await p.click('#toast .toast-close');
+            await p.click('[data-glass-toast]:has(#toast) > button[aria-label]');
             await p.focus('#sd-fill-submit');
             await p.keyboard.press('Escape');
-            await p.waitForSelector('body > .toast-stack .toast[data-power]');
+            await p.waitForSelector('[data-slot=toast-region] .device-notice.show[data-power]');
             await p.evaluate(()=>handlePowerEvent({state:'NORMAL',event:'recovery_complete',voltage:12.7}));
-            assert.match(await p.locator('.toast[data-power]').textContent(), /12.70/);
+            assert.match(await p.locator('.device-notice.show[data-power]').textContent(), /12.70/);
         });
     });
 }

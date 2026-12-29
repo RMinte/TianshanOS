@@ -3,6 +3,8 @@
 Run from the repository root. The test harness loads the **actual** inline translator in `index.html`, language packs and complete production JavaScript into a VM. It does not import the hand-transcribed reproduction package.
 
 ```sh
+npm ci --prefix components/ts_webui/frontend
+npm run build --prefix components/ts_webui/frontend
 npm ci --prefix tests/prompts
 npm test --prefix tests/prompts
 npm run test:browser --prefix tests/prompts
@@ -10,7 +12,7 @@ node --test tests/prompts/security.browser.test.cjs
 npm --prefix tests/prompts run test:configuration
 ```
 
-Run a single group with `npm run test:browser --prefix tests/prompts -- core` (or `operations`, `automation`). Omitting the group runs all three. Set `IDF_PATH` to the matching ESP-IDF checkout for the Origin test in `core`. New browser test files belong in `browser-groups.cjs`. Offline xterm and packaged-resource tests have separate commands.
+Run a single group with `npm run test:browser --prefix tests/prompts -- core` (or `operations`, `automation`, `visual`). Omitting the group runs all four. Run `visual` with WebGL enabled for the Liquid Glass rendering tests. Set `IDF_PATH` to the matching ESP-IDF checkout for the Origin test in `core`. New browser test files belong in `browser-groups.cjs`. Offline xterm and packaged-resource tests have separate commands.
 
 CI sets `TS_TEST_DISABLE_WEBGL=1` for business and offline smoke tests. This selects Chrome's native WebGL fallback while leaving 2D canvas and motion preferences intact. Leave it unset for GPU visual checks. CI omits routine review images. The shared page helper and the responsive layout suite capture failures under `output/browser-failures/`.
 

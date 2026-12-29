@@ -125,9 +125,11 @@ for(const language of ['zh-CN','en-US']){
     assert.equal(await page.evaluate(()=>window.injected),undefined);
     assert.equal(await page.locator('#ws-status').getAttribute('title'),await page.evaluate(()=>t('network.disconnected')));
     const filename='<img src=x onerror="window.injected=true">';
-    await page.evaluate(name=>{const list=document.createElement('div');list.id='upload-list';document.body.append(list);handleFileSelect({target:{files:[{name,size:1}]}});},filename);
+    await page.evaluate(name=>{mountFilesBodyModals();handleFileSelect({target:{files:[{name,size:1}]}});},filename);
     assert.equal(await page.locator('#upload-list .upload-item > :first-child').textContent(),filename);
     assert.equal(await page.locator('#upload-list img').count(),0);
+    assert.equal(await page.locator('#upload-list .upload-item > *').count(),3);
+    assert.equal(await page.locator('#upload-list .upload-item > button').count(),1);
     assert.equal(await page.evaluate(()=>window.injected),undefined);
     assert.deepEqual(errors,[]);
     fs.mkdirSync('output/playwright',{recursive:true});await savePreview(page, {path:`output/playwright/prompt-repair-${language}.png`});
@@ -178,7 +180,7 @@ test('failed language switch preserves the loaded language; retry clears failure
   await page.evaluate(()=>{showToast('old language','info',10000);return selectLanguage('zh-CN');});
   assert.equal(await page.evaluate(()=>getLanguage()),'en-US');assert.equal(await page.evaluate(()=>document.getElementById('app').inert),false);
   fail=false;await page.locator('#language-status button').click();await page.waitForFunction(()=>getLanguage()==='zh-CN');
-  assert.equal(await page.locator('#toast').evaluate(e=>e.classList.contains('show')),false);assert.deepEqual(errors,[]);
+  assert.equal(await page.locator('#toast.show').count(),0);assert.deepEqual(errors,[]);
  }finally{await context.close();}
 });
 test('terminal can initialize after failed resource load using newly served resources',async()=>{
@@ -194,3 +196,64 @@ test('terminal can initialize after failed resource load using newly served reso
 
 // Independent background start, verify, stop and late-reply ownership are
 // exercised through production run IDs in service-runs.browser.test.cjs.
+
+for(const [width,height,language] of [[320,568,'en-US'],[390,844,'zh-CN'],[568,320,'zh-CN'],[600,320,'en-US']]){
+ test('React language retry stays reachable before boot and on the locked form '+width,async()=>{
+  let deny=true
+  const {page,context,errors}=await pageFor(language,async(route,url)=>{
+   if(deny&&url.pathname.startsWith('/js/lang/')){await route.abort();return true}
+   return false
+  })
+  const requests=[]
+  page.on('request',r=>{if(new URL(r.url()).pathname.startsWith('/api/'))requests.push(r.method())})
+  try{
+   await page.setViewportSize({width,height})
+   await page.goto(base)
+   const retry=page.locator('#language-status button[data-glass-host]')
+   const check=async lang=>{
+    await retry.waitFor()
+    await page.waitForTimeout(600)
+    assert.equal(await retry.innerText(),lang==='zh-CN'?'重试':'Retry')
+    const reading=await retry.evaluate(e=>{
+     const box=e.getBoundingClientRect(),status=e.closest('#language-status').getBoundingClientRect()
+     const gap=b=>Math.max(b.top-status.bottom,status.top-b.bottom,b.left-status.right,status.left-b.right)
+     const free=['#username','#password','#login-submit'].map(id=>gap(document.querySelector(id).getBoundingClientRect()))
+     return {free,hit:e.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)),
+      room:Math.min(status.x,status.y,innerWidth-status.right,innerHeight-status.bottom),
+      overflow:document.documentElement.scrollWidth-innerWidth,layer:!!e.querySelector('canvas')}
+    })
+    assert(reading.free.every(n=>n>=0)&&reading.hit&&reading.room>=0&&reading.layer&&!reading.overflow,JSON.stringify(reading))
+   }
+   await check(language)
+   assert.deepEqual(requests,[])
+   assert(await page.locator('#app').evaluate(e=>e.inert))
+   const before=()=>page.locator('label[for=username]').innerText()
+   assert.equal(await before(),language==='en-US'?'Username':'用户名')
+   deny=false
+   await retry.press('Enter')
+   await page.waitForFunction(()=>i18n.isReady()&&!document.getElementById('login-modal').inert)
+   await page.locator('#username').fill('retained')
+   const other=language==='en-US'?'zh-CN':'en-US'
+   deny=true
+   assert.equal(await page.evaluate(lang=>selectLanguage(lang),other),false)
+   await check(other)
+   assert.equal(await page.evaluate(()=>getLanguage()),language)
+   await page.locator('#password').evaluate(e=>e.scrollIntoView({block:'center'}))
+   assert(await page.locator('#password').evaluate(e=>{
+    const r=e.getBoundingClientRect()
+    return e===document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)
+   }))
+   deny=false
+   await retry.click()
+   await page.waitForFunction(lang=>getLanguage()===lang,other)
+   await retry.waitFor({state:'detached'})
+   assert.equal(await page.locator('#username').inputValue(),'retained')
+   assert.equal(await before(),await page.evaluate(()=>t('login.username')))
+   assert.equal(await page.locator('#act-modal').count(),0)
+   await page.evaluate(()=>Tianshan.activationPrompt(true))
+   assert.equal(await page.locator('#act-modal-later').textContent(),await page.evaluate(()=>t('activation.later')))
+   assert.equal(await page.locator('#act-modal-go').textContent(),await page.evaluate(()=>t('activation.activate')))
+   assert.deepEqual(errors,[])
+  }finally{await context.close()}
+ })
+}

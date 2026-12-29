@@ -14,6 +14,11 @@ runs:
         cache-dependency-path: tests/prompts/package-lock.json
     - run: npm ci --prefix tests/prompts
       shell: bash
+    - name: Build the WebUI for this browser group
+      shell: bash
+      run: |
+        npm ci --prefix components/ts_webui/frontend
+        npm run build --prefix components/ts_webui/frontend
     - name: Fetch matching ESP-IDF sources for the Origin regression
       if: inputs.group == 'core'
       shell: bash
