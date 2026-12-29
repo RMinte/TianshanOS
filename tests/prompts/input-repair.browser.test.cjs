@@ -557,11 +557,11 @@ for(const language of ['zh-CN','en-US']) {
   const f=await fixture(language);try {
    const requests=await f.page.evaluate(async()=>{
     const calls=[];
-    window.ledDevicesCache=[{name:'matrix',layout:'matrix'}];
-    ledStates.matrix=true;selectedEffects.matrix='breathing';
+    api.ledList=async()=>({code:0,data:{devices:[{name:'matrix',effects:['breathing'],current:{on:true}}]}});
+    await loadSystemPage();
     api.ledEffectStart=async(device,name,params)=>{calls.push(params.speed);return {code:0};};
     openLedModal('matrix','effect');
-    document.getElementById('modal-effect-speed-matrix').value='82';
+    document.querySelector('#led-modal .effect-btn').click();
     updateEffectSliderValue('matrix',82);
     await applyEffectFromModal('matrix');
     await new Promise(resolve=>setTimeout(resolve,250));
@@ -575,10 +575,10 @@ for(const language of ['zh-CN','en-US']) {
  });
  test(`${language}: B09 direct QR uses color; CC apply and explicit SD export report separately`,async()=>{
   const f=await fixture(language);try {
-   await f.page.evaluate(()=>{
+   await f.page.evaluate(async()=>{
     window.qrRequests=[];const original=api.call;
     api.call=async function(endpoint,params){if(endpoint==='led.qrcode'){qrRequests.push(JSON.parse(JSON.stringify(params)));return {code:0,data:{}};}return original.call(this,endpoint,params);};
-    window.ledDevicesCache=[{name:'matrix',layout:'matrix'}];openLedModal('matrix','content');
+    await loadSystemPage();openLedModal('matrix','content');
    });
    await f.page.locator('#led-modal [data-action="modal-tab-qr"]').click();
    await f.page.locator('#modal-qr-text').fill('B09');await f.page.locator('#modal-qr-fg').fill('#ff0000');
@@ -1335,7 +1335,6 @@ test('light editor discards late fonts and calibration after reopening',async()=
  const f=await fixture('en-US',{viewport:{width:320,height:700},hasTouch:true});
  try {
   await f.page.evaluate(async()=>{
-   window.ledDevicesCache=[{name:'matrix',layout:'matrix'}];
    const fonts=name=>({code:0,data:{entries:[{name:name+'.fnt',type:'file'}]}});
    api.storageList=()=>new Promise(resolve=>{window.lateFont=()=>resolve(fonts('stale'));});
    openLedModal('matrix','text');
@@ -1351,6 +1350,7 @@ test('light editor discards late fonts and calibration after reopening',async()=
    api.ledColorCorrectionGet=()=>new Promise(resolve=>{window.lateCorrection=()=>resolve(cc(0.6));});
    openLedModal('matrix','colorcorrection');
    await new Promise(resolve=>setTimeout(resolve,0));
+   if (!document.querySelector('[data-action="applyColorCorrection"]').disabled) throw Error('calibration is not ready');
    closeLedModal();
    api.ledColorCorrectionGet=async()=>cc(1.21);
    openLedModal('matrix','colorcorrection');

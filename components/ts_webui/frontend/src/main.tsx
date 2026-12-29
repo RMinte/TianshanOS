@@ -19,7 +19,7 @@ export {fileDialogs,filePreview,uploadState,setCrumbs} from './pages/FileDialogs
 import {ActionEditor} from './pages/ActionEditor'
 export {actionListFailure,actionFields,actionDraft,startAction,actionImages,imageOwner} from './pages/ActionEditor'
 import {LightEditor} from './pages/LightEditor'
-export {lightEditor} from './pages/LightEditor'
+export {lightEditor,readLightEditor} from './pages/LightEditor'
 export {bootTime} from './pages/System'
 export {lightState,patchLight} from './pages/Lights'
 export {bindDevice} from './actions'

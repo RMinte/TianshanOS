@@ -795,6 +795,48 @@ for(const language of ['zh-CN','en-US']) {
  });
 }
 
+test('LED draft survives a late dashboard read, Matrix tabs and a late stop',async()=>{
+ const {page,context,errors}=await pageFor('en-US');
+ try{
+  await page.goto(base);
+  await page.waitForFunction(()=>i18n.isReady());
+  await page.evaluate(async()=>{
+   closeLoginModal();
+   const list=animation=>({code:0,data:{devices:[{name:'matrix',effects:['solid','breathing'],current:{on:false,animation,speed:13}}]}});
+   api.ledList=async()=>list('');
+   await loadSystemPage();
+   window.startRead=()=>{
+    api.ledList=()=>new Promise(resolve=>window.releaseRead=name=>resolve(list(name)));
+    window.reading=refreshSystemLeds();
+   };
+   window.starts=[];
+   api.ledEffectStart=async(...args)=>{starts.push(args);return {code:0}};
+   startRead();
+  });
+  await page.locator('[data-device="matrix"] .led-quick-effect').first().click();
+  const effects=page.locator('#led-modal .effect-btn');
+  await effects.last().click();
+  await page.evaluate(async()=>{
+   updateEffectSliderValue('matrix',82);
+   releaseRead('');await reading;
+   startRead();openLedModal('matrix','text');
+   releaseRead('solid');await reading;
+   openLedModal('matrix','effect');
+  });
+  assert.equal(await effects.last().getAttribute('aria-pressed'),'true');
+  await page.locator('#led-modal [role=switch]').click();
+  assert.deepEqual(await page.evaluate(()=>starts),[['matrix','breathing',{speed:82,color:'#ff0000'}]]);
+  await page.evaluate(()=>{
+   api.ledEffectStop=()=>new Promise(resolve=>window.releaseStop=()=>resolve({code:0}));
+   window.stopping=stopEffect('matrix');
+  });
+  await effects.first().click();
+  await page.evaluate(async()=>{releaseStop();await stopping});
+  assert.equal(await effects.first().getAttribute('aria-pressed'),'true');
+  assert.deepEqual(errors,[]);
+ }finally{await context.close();}
+});
+
 for (const language of ['zh-CN','en-US']) {
  test(`B07 LED buttons: explicit device off, all off and existing on policy ${language}`,async()=>{
   const {page,context,errors}=await pageFor(language),writes=[];
@@ -830,22 +872,26 @@ for (const language of ['zh-CN','en-US']) {
    await board.locator('button:has(use[href="#ri-stop-line"])').click();
    await board.getByText(await page.evaluate(()=>t('ledPage.statusOn')),{exact:true}).waitFor();
    await page.locator('#toggle-matrix').click();
-   await page.waitForFunction(()=>ledStates.matrix===false);
+   await page.locator('#toggle-matrix[aria-pressed="false"]').waitFor();
    assert.equal(await status.textContent(),await page.evaluate(()=>t('ledPage.statusOff')));
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/clear',params:{device:'matrix',off:true}});
    await page.locator('#toggle-matrix').click();
-   await page.waitForFunction(()=>ledStates.matrix===true);
+   await page.locator('#toggle-matrix[aria-pressed="true"]').waitFor();
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/fill',params:{device:'matrix',color:'#ffffff'}});
    const before=writes.length;
    await page.locator('#all-leds-off').dblclick();
-   batch.resolve();
-   await page.waitForFunction(()=>['touch','board','matrix'].every(device=>ledStates[device]===false));
-   assert.deepEqual(writes.slice(before),['touch','board','matrix'].map(device=>({endpoint:'/api/v1/led/clear',params:{device,off:true}})));
    await page.evaluate(()=>openLedModal('matrix','effect'));
    const power=page.locator('#led-modal [role=switch]');
+   assert(await power.isChecked());
+   batch.resolve();
+   await page.waitForFunction(()=>document.querySelectorAll('.led-power-btn[aria-pressed="false"]').length===3);
+   assert.equal(await power.isChecked(),false);
+   await page.evaluate(()=>closeLedModal());
+   assert.deepEqual(writes.slice(before),['touch','board','matrix'].map(device=>({endpoint:'/api/v1/led/clear',params:{device,off:true}})));
+   await page.evaluate(()=>openLedModal('matrix','effect'));
    assert.equal(await power.isChecked(),false);
    await power.click();
-   await page.waitForFunction(()=>ledStates.matrix===true);
+   await page.locator('#toggle-matrix[aria-pressed="true"]').waitFor();
    assert(await power.isChecked());
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/effect/start',params:{device:'matrix',effect:'breathing',speed:73,color:'#0000ff'}});
    rejectOff=true;
