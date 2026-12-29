@@ -126,31 +126,10 @@ async function refreshNetworkPage() {
         if (!pageCurrent()) return; console.log('Network status error:', e); }
 
     // WiFi 模式
-    let currentWifiMode = 'off';
     try {
-        const mode = await api.wifiMode();
+        const {data} = requireApiSuccess(await api.wifiMode(), 'wifiMode');
         if (!pageCurrent()) return;
-        if (mode.data) {
-            currentWifiMode = mode.data.mode || 'off';
-            Tianshan.publishNetwork({mode:currentWifiMode});
-
-            // 根据模式显示/隐藏相关区域
-            const staSection = document.getElementById('wifi-sta-section');
-            const apSection = document.getElementById('wifi-ap-section');
-            const scanBtn = document.getElementById('wifi-scan-btn');
-            const apConfigBtn = document.getElementById('ap-config-btn');
-            const apStationsBtn = document.getElementById('ap-stations-btn');
-
-            const canSta = (currentWifiMode === 'sta' || currentWifiMode === 'apsta');
-            const canAp = (currentWifiMode === 'ap' || currentWifiMode === 'apsta');
-
-            staSection.style.display = canSta ? 'block' : 'none';
-            apSection.style.display = canAp ? 'block' : 'none';
-
-            scanBtn.disabled = !canSta;
-            apConfigBtn.disabled = !canAp;
-            apStationsBtn.disabled = !canAp;
-        }
+        if (data?.mode) applyWifiMode(data.mode);
     } catch (e) {
         if (!pageCurrent()) return; console.log('WiFi mode error:', e); }
 
@@ -417,12 +396,26 @@ function getSignalBars(rssi) {
 }
 
 // 设置 WiFi 模式
+function applyWifiMode(mode) {
+    const canSta = mode==='sta' || mode==='apsta';
+    const canAp = mode==='ap' || mode==='apsta';
+    Tianshan.publishNetwork({mode});
+    document.getElementById('wifi-sta-section').style.display = canSta ? 'block' : 'none';
+    document.getElementById('wifi-ap-section').style.display = canAp ? 'block' : 'none';
+    document.getElementById('wifi-scan-btn').disabled = !canSta;
+    document.getElementById('ap-config-btn').disabled = !canAp;
+    document.getElementById('ap-stations-btn').disabled = !canAp;
+}
+
 async function setWifiMode(mode) {
     const current = capturePageValidity();
+    ++networkRead;
     try {
-        requireApiSuccess(await api.wifiMode(mode), 'wifiMode');
+        const {data} = requireApiSuccess(await api.wifiMode(mode), 'wifiMode');
         if (!current()) return;
-        showToast(mode === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + mode) }), 'success');
+        const confirmed = data?.mode ?? mode;
+        applyWifiMode(confirmed);
+        showToast(confirmed === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + confirmed) }), 'success');
         await refreshNetworkPage();
     } catch (e) {
         if (current()) reportFailure({ op: 'wifi.mode', error: e, write: true });

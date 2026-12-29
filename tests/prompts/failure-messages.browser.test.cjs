@@ -237,7 +237,9 @@ for (const language of ['zh-CN', 'en-US']) {
     // ------------------------------------------------------------------------------------------ rules: enable / disable
     const rule = {id: 'night-off', name, enabled: true, manual_trigger: false, conditions_count: 1, actions_count: 1, trigger_count: 0, revision: 7};
     const rulesDevice = (write, state = {}) => call => {
-        if (call.endpoint === 'automation/rules/list') return {code: 0, data: {...shownConfiguration, rules: [{...rule, enabled: state.enabled ?? true}]}};
+        const status = state.enabled===false ? {...shownConfiguration,active_version:'2'.padStart(32,'0')} : shownConfiguration;
+        if (call.endpoint === 'automation/config/status') return {code:0,data:status};
+        if (call.endpoint === 'automation/rules/list') return {code: 0, data: {...status, rules: [{...rule, enabled: state.enabled ?? true}]}};
         if (call.endpoint === 'automation/rules/get') return {code: 0, data: {revision: 7}};
         if (call.endpoint === 'automation/rules/disable' || call.endpoint === 'automation/rules/enable') return write(call);
     };

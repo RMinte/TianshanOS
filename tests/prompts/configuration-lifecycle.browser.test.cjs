@@ -30,7 +30,8 @@ for (const source of ['external change','failed pause save']) test('automation s
         assert.equal(await toggle.getAttribute('aria-checked'), 'false');
         assert.equal(await toggle.evaluate(button=>button.closest('fieldset').dataset.version), version(2));
         assert.equal(await page.innerText('#automation-status .state'), '自动化已停用');
-        assert.equal(await page.evaluate(() => configurationList('rules').version), version(1));
+        assert.equal(await page.evaluate(() => configurationList('rules').version), version(2));
+        assert.equal(d.state.calls.filter(c=>c.endpoint==='automation/rules/list').length,2);
     });
 });
 

@@ -149,9 +149,10 @@ async function loadAutomationPage() {
         actions: {close:closeExternalSources, variables:showUserVariables, add:showAddSourceModal}
     });
     const refresh = async () => {
-        const status = await refreshConfigurationStatus().catch(error=>reportFailure({error,endpoint:'automation.config.status',write:false}));
+        const status = await refreshConfigurationStatus({refreshViews:false}).catch(error=>reportFailure({error,endpoint:'automation.config.status',write:false}));
         if (!pageCurrent()) return;
-        if (!status?.active_version) setAutomationConfigStatusState(null);
+        // A newer settings read owns the snapshot, not this page's initial lists.
+        if (status!==null && !status?.active_version) setAutomationConfigStatusState(null);
         updateAutomationLock();
         await Promise.allSettled([refreshAutomationStatus(), refreshRules(), refreshSources(), refreshActions()]);
     };
