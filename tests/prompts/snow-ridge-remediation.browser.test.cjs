@@ -670,7 +670,8 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
         try {
             const mobile = touch.page;
             await mobile.emulateMedia({reducedMotion:'reduce'});
-            const version = '0.7.1-snow-ridge-long-version-abcdef1234';
+            // Force real overflow even with the narrower fallback fonts on Linux.
+            const version = '0.7.1-snow-ridge-long-version-0123456789abcdef0123456789abcdef1234';
             await mobile.evaluate(async version => {
                 await loadSystemPage();
                 updateSystemInfo({app:{version}, uptime_ms:9000000});
