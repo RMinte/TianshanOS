@@ -330,7 +330,7 @@ async function loadActionLedFonts(){
     try{
         const result=await api.storageList('/sdcard/fonts');
         if(!select.isConnected)return;
-        const fonts=(result.data?.entries||[]).filter(f=>!['dir','directory'].includes(f.type)&&/\.(fnt|bdf|pcf)$/i.test(f.name))
+        const fonts=(result.data?.entries||[]).filter(f=>!['dir','directory'].includes(f.type)&&/\.fnt$/i.test(f.name))
             .map(f=>({label:f.name,value:f.name.slice(0,f.name.lastIndexOf('.'))}));
         const selected=select.value;
         if(selected&&!fonts.some(f=>f.value===selected))fonts.push({label:configText('fontUnavailable',{name:selected}),value:selected});

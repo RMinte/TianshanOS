@@ -224,7 +224,7 @@ for(const language of ['zh-CN','en-US'])test(`${language}: late font metadata pr
  const f=await fixture(language);try{
   await f.page.evaluate(async()=>{
    window.fontReads=0;
-   api.storageList=async()=>{++fontReads;await new Promise(resolve=>window.finishFonts=resolve);return {code:0,data:{entries:[]}};};
+   api.storageList=async()=>{++fontReads;await new Promise(resolve=>window.finishFonts=resolve);return {code:0,data:{entries:[{name:'source.bdf'},{name:'legacy.pcf'}]}};};
    stored={id:'fixture',name:'Text',type:'led',enabled:true,led:{device:'matrix',ctrl_type:'text',text:'Hello',font:'missing-font'}};
    await editAction('fixture');
   });

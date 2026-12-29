@@ -280,7 +280,7 @@ async function loadFontListForModal(){
     try{
         const result=await api.storageList('/sdcard/fonts');
         if(owner!==currentLedModal||request!==fontRequest)return;
-        const fonts=(result.data?.entries||[]).filter(f=>!['dir','directory'].includes(f.type)&&/\.(fnt|bdf|pcf)$/i.test(f.name)).map(f=>f.name);
+        const fonts=(result.data?.entries||[]).filter(f=>!['dir','directory'].includes(f.type)&&/\.fnt$/i.test(f.name)).map(f=>f.name);
         Tianshan.lightEditor({fonts});
     }catch(e){
         if(owner===currentLedModal&&request===fontRequest)Tianshan.lightEditor({fonts:[]});
