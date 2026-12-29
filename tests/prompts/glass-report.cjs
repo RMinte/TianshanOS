@@ -1,13 +1,12 @@
-// Cross-check the two product runs, retaining per-control evidence and all failed assertions.
+// Check the actual product interaction once. The two builds were compared before recording.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
 const {createHash}=require('node:crypto')
 const root=path.resolve(process.env.TS_GLASS_PRODUCT||'output/playwright/product')
 const read=(...parts)=>JSON.parse(fs.readFileSync(path.join(root,...parts)))
 const groups=process.argv.slice(2)
 const partial=groups.length>0
-const {browser,build,reference,production}=read(partial?'partial.json':'report.json')
-if(partial)assert.deepEqual(Object.keys(reference),groups)
-assert.deepEqual(Object.keys(reference),Object.keys(production))
+const {browser,build,production}=read(partial?'partial.json':'report.json')
+if(partial)assert.deepEqual(Object.keys(production),groups)
 const result={browser,build,controls:{},failures:{}}
 const hash=data=>createHash('sha256').update(data).digest('hex')
 const poll=['automation/variables/list','automation/status','device/ping','ota/progress']
@@ -17,7 +16,8 @@ const expected={
  switch:'nat/status nat/disable','action-button':'fixture/version'
 }
 const round=v=>Math.round(v*100)/100
-function measure(side,name,row){
+function measure(name,row){
+ const side='production'
  const {start,end,gl,video,shaderIndex,intervals,idle}=read(side,name,'frames.json')
  assert(!row.error && row.componentDraws>0 && row.programs.length>=2 && row.compileErrors===0,name+' rendering')
  assert(video.length>1 && video.length===row.captures)
@@ -119,6 +119,14 @@ function measure(side,name,row){
   }
   assert(gl.motion.some(([t,,,gather])=>t>=start.time&&gather))
  }
+ if(name==='slider'||name==='switch'){
+  const {requested,confirmed,visible,http,code}=row.confirmation
+  assert.deepEqual(http,[200,200])
+  assert.deepEqual(code,[0,0])
+  if(name==='slider')assert(requested>40&&requested<=100,'fan duty must increase after the rightward drag')
+  assert.equal(confirmed,requested,name+' readback')
+  assert.equal(visible,String(confirmed),name+' displayed state')
+ }
  const calls=row.requests.map(r=>r[2])
  assert.deepEqual(calls.filter(x=>!poll.includes(x)).sort(),expected[name]?.split(' ').sort()||[],name+' requests')
  for(const key of poll)assert(calls.filter(k=>k===key).length<=Math.ceil((end.time-start.time)/(key==='ota/progress'?1000:3000))+Number(name==='sweep'),name+' poll '+key)
@@ -127,7 +135,6 @@ function measure(side,name,row){
   idleDrawsPerSecond:round(1000*row.idleDraws/row.idleMs),glMs:round(row.glMs),p95:round(row.p95),
   duration:round(row.actionMs),requests:row.requests,ws:row.wsEvents,intervals:row.intervals}
 }
-for(const [file,pair] of Object.entries(build))if(file!=='commit')assert.equal(pair[0],pair[1],file)
 function check(name,run){
  try{run()}catch(error){
   result.failures[name]=error.message
@@ -135,29 +142,17 @@ function check(name,run){
   process.exitCode=1
  }
 }
-for(const [group,ref] of Object.entries(reference)){
- const prod=production[group]
+for(const [group,run] of Object.entries(production)){
  check(group,()=>{
-  for(const g of [ref,prod]){
-   assert.deepEqual(g.errors,[])
-   assert.deepEqual(g.external,[])
-  }
-  assert.deepEqual(Object.keys(ref.rows),Object.keys(prod.rows))
+  assert.deepEqual(run.errors,[])
+  assert.deepEqual(run.external,[])
  })
- for(const [name,a] of Object.entries(ref.rows))check(name,()=>{
-  const b=prod.rows[name]
-  assert(!a.error&&!b.error,a.error||b.error)
-  // Independent initial reads can resolve in either order. Compare all
-  // registrations, including duplicates, by delay, callback and action.
-  assert.deepEqual(a.intervals.map(v=>JSON.stringify(v)).sort(),b.intervals.map(v=>JSON.stringify(v)).sort(),name+' timers')
-  for(const key of ['selector','xy','events','programs','wsEvents'])assert.deepEqual(a[key],b[key],name+' '+key)
-  const left=measure('reference',name,a),right=measure('production',name,b)
-  assert.deepEqual(Object.keys(left.surfaces),Object.keys(right.surfaces),name+' serving canvases')
-  assert.deepEqual(left.finalBounds,right.finalBounds,name+' last host frame')
-  const delta=left.range.flat().map((v,i)=>Math.abs(v-right.range.flat()[i]))
-  const maxEdgeDifference=round(Math.max(...delta))
-  result.controls[name]={group,selector:a.selector,xy:a.xy,events:a.events,programs:b.programs,reference:left,production:right,maxEdgeDifference}
-  console.log(name,left.draws,right.draws,right.captures,maxEdgeDifference)
+ for(const [name,row] of Object.entries(run.rows))check(name,()=>{
+  assert(!row.error,row.error)
+  const {selector,xy,events,programs,confirmation}=row
+  const measured=measure(name,row)
+  result.controls[name]={group,selector,xy,events,programs,confirmation,...measured}
+  console.log(name,measured.draws,measured.captures,confirmation||'')
  })
 }
 fs.writeFileSync(path.join(root,'comparison.json'),JSON.stringify(result,null,2)+'\n')

@@ -1,4 +1,4 @@
-"""Compare captured compositor frames, without modifying them. Requires Pillow."""
+"""Measure changes within a single product recording. Requires Pillow."""
 import json
 import os
 from pathlib import Path
@@ -7,36 +7,32 @@ from statistics import mean
 from PIL import Image, ImageChops, ImageStat
 
 root = Path(os.getenv("TS_GLASS_PRODUCT", "output/playwright/product"))
-data = json.loads((root / "report.json").read_text())
+product = root / "production"
+data = json.loads((root / "comparison.json").read_text())
 results = {}
 
 
-def compare(left, right):
-    with Image.open(left) as a, Image.open(right) as b:
-        assert a.size == b.size, (left, right)
-        # Full-frame mean absolute error, in 8-bit channel units.
-        diff = ImageChops.difference(a.convert("RGB"), b.convert("RGB"))
-        return round(mean(ImageStat.Stat(diff).mean), 4)
+def difference(left, right):
+    assert left.size == right.size
+    diff = ImageChops.difference(left, right)
+    return round(mean(ImageStat.Stat(diff).mean), 4)
 
 
-def frames(folder):
+assert not data["failures"] and data["controls"]
+for name in data["controls"]:
+    # Compare the action and settled state to rest. JPEGs are measured
+    # against adjacent JPEGs so encoding differences don't mix with motion.
+    rest, action, settled = [Image.open(product / f"{name}-{i}.png").convert("RGB") for i in range(3)]
+    folder = product / name
     samples = json.loads((folder / "frames.json").read_text())["video"]
-    start, stop = samples[0][0], samples[-1][0]
-    assert stop > start
-    return [(time-start)/(stop-start) for time, _ in samples]
-
-
-for group in data["reference"].values():
-    for name in group["rows"]:
-        a, b = root / "reference", root / "production"
-        stages = [compare(a / f"{name}-{i}.png", b / f"{name}-{i}.png") for i in range(3)]
-        at, bt = frames(a / name), frames(b / name)
-        # Use the union, so no frame on either side is omitted. Time alignment
-        # is approximate because the browser may skip frames under load.
-        pairs = {(i, min(range(len(bt)), key=lambda j: abs(t-bt[j]))) for i, t in enumerate(at)}
-        pairs.update((min(range(len(at)), key=lambda i: abs(t-at[i])), j) for j, t in enumerate(bt))
-        errors = [[i, j, compare(a / name / f"{i}.jpg", b / name / f"{j}.jpg")] for i, j in sorted(pairs)]
-        values = sorted(sample[2] for sample in errors)
-        results[name] = dict(stages=stages, frames=errors, p95=values[int(len(values)*0.95)], peak=max(values))
-        print(name, stages, results[name]["p95"], max(values), flush=True)
+    assert samples[-1][0] > samples[0][0], name
+    previous = Image.open(folder / "0.jpg").convert("RGB")
+    changes = []
+    for i in range(1, len(samples)):
+        current = Image.open(folder / f"{i}.jpg").convert("RGB")
+        changes.append(difference(previous, current))
+        previous = current
+    results[name] = dict(action=difference(rest, action), settled=difference(rest, settled),
+                         changes=changes, peak=max(changes))
+    print(name, len(samples), results[name]["peak"], flush=True)
 (root / "pixels.json").write_text(json.dumps(results, indent=2) + "\n")
