@@ -1,7 +1,7 @@
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
-const {chromium}=require('playwright');
+const {launchChrome, savePreview} = require('./browser-launch.cjs');
 const {root}=require('./harness.cjs');
 let server,browser,base;
 before(async()=>{
@@ -11,7 +11,7 @@ before(async()=>{
   fs.readFile(file,(e,data)=>{if(e){res.writeHead(404).end();return;}const ext=path.extname(file);res.setHeader('Content-Type',({'.js':'application/javascript','.html':'text/html','.css':'text/css'})[ext]||'application/octet-stream');res.end(data);});
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${server.address().port}`;
- browser=await chromium.launch({channel:'chrome',headless:true});
+ browser=await launchChrome();
 });
 for (const language of ['zh-CN', 'en-US']) {
  test(`${language}: new confirmation sheet cancels writes and guards dangerous keyboard actions`, async()=>{
@@ -130,7 +130,7 @@ for(const language of ['zh-CN','en-US']){
     assert.equal(await page.locator('#upload-list img').count(),0);
     assert.equal(await page.evaluate(()=>window.injected),undefined);
     assert.deepEqual(errors,[]);
-    fs.mkdirSync('output/playwright',{recursive:true});await page.screenshot({path:`output/playwright/prompt-repair-${language}.png`});
+    fs.mkdirSync('output/playwright',{recursive:true});await savePreview(page, {path:`output/playwright/prompt-repair-${language}.png`});
    }finally{await context.close();}
  });
  test(`${language}: initial language failure blocks controls and retry recovers`,async()=>{

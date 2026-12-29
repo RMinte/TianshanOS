@@ -1,7 +1,7 @@
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
-const {chromium}=require('playwright');
+const {launchChrome} = require('./browser-launch.cjs');
 const {root}=require('./harness.cjs');
 let server,browser,base;
 before(async()=>{
@@ -11,7 +11,7 @@ before(async()=>{
   fs.readFile(file,(e,data)=>{if(e){res.writeHead(404).end();return;}res.setHeader('Content-Type',({'.js':'application/javascript','.html':'text/html','.css':'text/css','.woff2':'font/woff2'})[path.extname(file)]||'application/octet-stream');res.end(data);});
  });
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${server.address().port}`;
- browser=await chromium.launch({channel:'chrome',headless:true});
+ browser=await launchChrome();
 });
 after(async()=>{await browser?.close();await new Promise(resolve=>server?.close(resolve));});
 async function fixture(language='zh-CN',options={}){

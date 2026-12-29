@@ -1,13 +1,13 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
-const {chromium} = require('playwright');
+const {launchChrome} = require('./browser-launch.cjs');
 const {startFixture} = require('../macos27-r2/lib.cjs');
 const {root} = require('./harness.cjs');
 let browser, fixture;
 
 before(async () => {
     fixture = await startFixture(root);
-    browser = await chromium.launch({channel:'chrome'});
+    browser = await launchChrome();
 });
 after(async () => { await browser?.close(); await fixture?.stop(); });
 

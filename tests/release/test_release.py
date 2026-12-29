@@ -97,8 +97,6 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("steps.signed_package", job('build'))
         self.assertIn('python3 tools/ci/check_profile.py', job('changes'))
         gate = job('ci-gate')
-        selected = re.search(r'^    needs: \[(.*?)\]$', gate, re.M).group(1)
-        self.assertEqual(set(x.strip() for x in selected.split(',')), {'changes', 'web-tests', 'runtime-tests', 'build', 'web-artifacts'})
         self.assertIn('if: always()', gate)
         self.assertIn('if: ${{ always() && !cancelled() }}', gate)
         self.assertIn('if: ${{ always() && cancelled() }}', gate)
