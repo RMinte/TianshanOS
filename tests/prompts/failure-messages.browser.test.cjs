@@ -14,8 +14,17 @@ const fixture = name => fs.readFileSync(path.resolve(__dirname, '../fixtures/fai
 kit.install();
 test('Replacing an expanded notice releases the other messages', async()=>{
     await withPage('en-US', undefined, async({page})=>{
-        await page.evaluate(()=>showFailureToast('First', 'Details', {id:'same'}));
+        await page.evaluate(()=>{
+            Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{}}});
+            showFailureToast('First', 'Details', {id:'same'});
+        });
+        const copy=page.locator('#toast .self-end');
         await page.locator('#toast .toast-more').click();
+        await copy.click();
+        await page.waitForFunction(()=>document.querySelector('#toast .self-end')?.textContent===t('toast.copiedDetails'));
+        await page.evaluate(()=>showFailureToast('Second', 'New details', {id:'same'}));
+        await page.locator('#toast .toast-more').click();
+        assert.equal(await copy.innerText(),await page.evaluate(()=>t('common.copy')));
         await page.evaluate(()=>{
             showFailureToast('Updated', '', {id:'same'});
             showToast('Next', 'error');
@@ -217,12 +226,21 @@ for (const language of ['zh-CN', 'en-US']) {
             await (await rulesPage(page)).click();
             await expectToast(page, 'warning', zh ? '暂时无法确认是否已禁用规则“夜间关灯”。请重新读取已保存的配置，核对内容；确认前不要重复提交。' : 'Could not confirm whether rule “Night off” was disabled. Reload the saved configuration and check it before submitting again.');
         });
-        // the write never got an answer
-        await withPage(language, rulesDevice(() => { throw new Error('unused'); }), async ({page, calls}) => {
+        // The device applied the write, but the browser lost the reply.
+        const state = {enabled:true};
+        let writes = 0;
+        await withPage(language, rulesDevice(() => { throw new Error('unused'); }, state), async ({page, calls}) => {
             const toggle = await rulesPage(page);
-            await page.route('**/api/v1/automation/rules/disable', route => route.abort());
+            await page.route('**/api/v1/automation/rules/disable', route => {
+                ++writes;
+                state.enabled = false;
+                return route.abort();
+            });
             await toggle.click();
             await expectToast(page, 'warning', zh ? '暂时无法确认是否已禁用规则“夜间关灯”。请先核对当前状态，不要重复提交。' : 'Could not confirm whether rule “Night off” was disabled. Check the current status before trying again.');
+            await page.locator('#rules-list [role=switch]:enabled[aria-checked=false]').waitFor();
+            assert.equal(writes, 1);
+            assert.equal(calls.filter(c => c.endpoint === 'automation/rules/list').length, 2);
         });
     });
 

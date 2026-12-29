@@ -59,11 +59,12 @@ function Row({title,hint,children}:{title:string,hint?:ReactNode,children:ReactN
 }
 const generation=model({running:false})
 export const keyOperation=generation.update
+// These sheets stay mounted. The controller owns pending state for each operation.
 export function GenerateKey(){
  const {running}=generation.useValue()
  return <Sheet title="generateNewKey" footer={<>
   <GlassButton size="lg" id="keygen-close" onClick={clientActions.hideGenerateKeyModal}>{t(running?'keyGeneration.closeRunning':'common.cancel')}</GlassButton>
-  <Control type="button" className="btn lg primary" id="keygen-submit" onClick={()=>clientActions.generateKey()}>{t('common.generate')}</Control>
+  <Control type="button" className="btn lg primary" id="keygen-submit" onClick={()=>void clientActions.generateKey()}>{t('common.generate')}</Control>
  </>}>
   <div className="grp">
     <Row title="keyName" hint={label('keyNameLimitHint')}><GlassInput id="keygen-alias" clearLabel={t('common.clear')} className="w-56" placeholder={label('aliasPlaceholder')} aria-label={label('keyName')}/></Row>
@@ -88,9 +89,10 @@ export function GenerateKey(){
 export function HostKey({revoke=false}:{revoke?:boolean}){
  const action=revoke?'revoke':'deploy'
  const close=revoke?clientActions.hideRevokeKeyModal:clientActions.hideDeployKeyModal
+ const submit=revoke?clientActions.revokeKey:clientActions.deployKey
  return <Sheet id={revoke?'revoke-key-modal':'deploy-key-modal'} title={revoke?'revokeKeyTitle':'deployKeyBrief'} footer={<>
   <GlassButton size="lg" onClick={close}>{t('common.cancel')}</GlassButton>
-  <Control type="button" className={'btn lg primary'+(revoke?' bad':'')} id={action+'-btn'} onClick={()=>revoke?clientActions.revokeKey():clientActions.deployKey()}
+  <Control type="button" className={'btn lg primary'+(revoke?' bad':'')} id={action+'-btn'} onClick={()=>void submit()}
     title={revoke?undefined:label('deployInfoHint')}>{label(revoke?'revokeKey':'startDeploy')}</Control>
  </>}>
   <div className="t-note mb-2">{label(action+'KeyDescPre')} <span className="mono" id={action+'-key-id'}/> {!revoke&&label('deployKeyDescPost')}</div>

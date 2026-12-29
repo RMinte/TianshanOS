@@ -276,8 +276,8 @@ async function toggleRule(id, enable) {
         showToast(t(`failure.ops.${op}.done`, params), 'success');
     } catch (error) {
         if (!current()) return;
-        const failure = reportFailure({ op, params, error, endpoint, write: true });
-        if (['configuration_changed', 'not_found', 'save_outcome_unknown'].includes(failure.token)) await refreshConfigurationViews();
+        const failure = reportFailure({ op, params, error, endpoint: error?.operation || endpoint, write: true });
+        if (failure.uncertain || ['configuration_changed', 'not_found'].includes(failure.token)) await refreshConfigurationViews();
     }
 }
 

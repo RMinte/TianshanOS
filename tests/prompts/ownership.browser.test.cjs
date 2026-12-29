@@ -798,12 +798,14 @@ for(const language of ['zh-CN','en-US']) {
 for (const language of ['zh-CN','en-US']) {
  test(`B07 LED buttons: explicit device off, all off and existing on policy ${language}`,async()=>{
   const {page,context,errors}=await pageFor(language),writes=[];
+  const batch=Promise.withResolvers();
   let rejectOff=false;
   try {
    await page.route('**/api/v1/led/**',async route=>{
     const request=route.request(),endpoint=new URL(request.url()).pathname;
     if(request.method()==='POST')writes.push({endpoint,params:request.postDataJSON()});
     if(rejectOff&&endpoint.endsWith('/clear'))return route.fulfill({json:{code:1}});
+    if(endpoint.endsWith('/clear')&&request.postDataJSON().device==='touch')await batch.promise;
     const devices=['touch','board','matrix'].map(name=>({name,layout:name==='matrix'?'matrix':'strip',brightness:80,effects:['solid','breathing'],current:{on:true,animation:'breathing',speed:73,color:{r:0,g:0,b:255}}}));
     await route.fulfill({json:{code:0,data:endpoint.endsWith('/list')?{devices}:{}}});
    });
@@ -834,7 +836,9 @@ for (const language of ['zh-CN','en-US']) {
    await page.locator('#toggle-matrix').click();
    await page.waitForFunction(()=>ledStates.matrix===true);
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/fill',params:{device:'matrix',color:'#ffffff'}});
-   const before=writes.length;await page.locator('#all-leds-off').click();
+   const before=writes.length;
+   await page.locator('#all-leds-off').dblclick();
+   batch.resolve();
    await page.waitForFunction(()=>['touch','board','matrix'].every(device=>ledStates[device]===false));
    assert.deepEqual(writes.slice(before),['touch','board','matrix'].map(device=>({endpoint:'/api/v1/led/clear',params:{device,off:true}})));
    await page.evaluate(()=>openLedModal('matrix','effect'));

@@ -265,10 +265,12 @@ test('a closed deployment cannot fill or unlock a newly opened key deployment',a
   await page.route('**/api/v1/ssh/copyid',route=>{pending=route;signal();});
   await page.locator('#deploy-btn').click();await seen;
   assert.equal(pending.request().postDataJSON().active_version,version(1));
+  const first=await page.evaluateHandle(()=>document.getElementById('deploy-key-modal')._configuration);
   await page.evaluate(()=>{hideDeployKeyModal();showDeployKeyModal('second-key');});
   await page.locator('#deploy-host').fill('192.0.2.99');
+  assert(await page.locator('#deploy-btn').isEnabled(),'a new sheet does not inherit the first submission');
   await pending.fulfill({json:{code:0,data:{deployed:true,registered:true,verified:true}}});
-  await page.waitForLoadState('networkidle');
+  await page.waitForFunction(context=>!context.busy,first);
   assert.equal(await page.locator('#deploy-host').inputValue(),'192.0.2.99');
   assert.equal(await page.locator('#deploy-key-id').innerText(),'second-key');
   assert.equal(await page.locator('#deploy-result').isVisible(),false);

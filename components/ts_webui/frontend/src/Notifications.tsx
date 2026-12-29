@@ -1,6 +1,6 @@
 import {useNoticePlacement} from './noticePlacement'
 import {clientActions} from './actions'
-import {useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
+import {useLayoutEffect,useRef,useState,useSyncExternalStore,type RefObject} from 'react'
 import {model} from './model'
 import {flushSync} from 'react-dom'
 import {GlassToast,GlassToaster,toast} from '@/components/liquid-glass/glass-toast'
@@ -57,6 +57,14 @@ export function dismiss(id:string){
   if(active.length<=1)hover(false)
   toast.dismiss(id)
 }
+function CopyDetails({text,detail}:{text:string,detail:RefObject<HTMLPreElement|null>}){
+  const [label,setLabel]=useState('')
+  const copy=async()=>{
+    try{await clientActions.copyTextToClipboard(text);setLabel(t('toast.copiedDetails'))}
+    catch{setLabel(t('toast.copyFallback'));detail.current?.focus()}
+  }
+  return <button className="self-end" onClick={copy}>{label||t('common.copy')}</button>
+}
 function NoticeBody({item,obscured,expanded}:{item:Notice,obscured:boolean,expanded:boolean}){
   const body=useRef<HTMLDivElement>(null)
   useLayoutEffect(()=>{
@@ -65,7 +73,6 @@ function NoticeBody({item,obscured,expanded}:{item:Notice,obscured:boolean,expan
     corner?.setAttribute('aria-label',t('failure.details.close'))
   },[])
   const ids=useSyncExternalStore(subscribe,()=>active)
-  const [copy,setCopy]=useState('')
   const detail=useRef<HTMLPreElement>(null)
   const shown=ids.includes(item.key)
   const front=ids[0]===item.key
@@ -89,10 +96,6 @@ function NoticeBody({item,obscured,expanded}:{item:Notice,obscured:boolean,expan
     stack.update({detail:expanded?undefined:item.key})
     clientActions.syncToastTimers()
   }
-  const copyDetail=async()=>{
-    try{await clientActions.copyTextToClipboard(item.details!);setCopy(t('toast.copiedDetails'))}
-    catch{setCopy(t('toast.copyFallback'));detail.current?.focus()}
-  }
   return <div ref={body} data-notice={item.key} id={front?'toast':undefined} role={item.stage?'status':item.type==='error'||item.type==='warning'?'alert':'status'}
     className={'device-notice toast-'+item.type+(shown?' show':'')+(item.rich?' rich':'')} data-power={item.stage}
     onPointerEnter={()=>clientActions.setToastInside(true)} onPointerLeave={()=>clientActions.setToastInside(false)}
@@ -103,7 +106,7 @@ function NoticeBody({item,obscured,expanded}:{item:Notice,obscured:boolean,expan
 
     </div>
     {item.details&&<pre className="toast-detail" role="region" tabIndex={0} ref={detail} hidden={!expanded} aria-label={t('failure.details.show')}>{item.details}</pre>}
-    {expanded&&<button className="self-end" onClick={copyDetail}>{copy||t('common.copy')}</button>}</>:item.text}
+    {expanded&&item.details&&<CopyDetails text={item.details} detail={detail}/>}</>:item.text}
     {item.retry&&<span id={shown?"language-status":undefined}><button onClick={item.retry}>{item.retryLabel}</button></span>}
   </div>
 }

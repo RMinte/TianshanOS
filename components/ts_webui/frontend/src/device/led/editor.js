@@ -64,24 +64,32 @@ async function quickFillColor(device, color) {
     }
 }
 
+let ledClearSession = null;
 async function allLedsOff() {
-    const pageCurrent = capturePageValidity();
     const session = api.token;
-    const devices = window.ledDevicesCache || [];
-    let success = 0; const failures = [];
-    for (const dev of devices) {
-        if (api.token !== session) return;
-        try {
-            requireApiSuccess(await api.call('led.clear', {device: dev.name, off: true}, 'POST'), 'ledClear');
+    if (!session || ledClearSession === session) return;
+    const pageCurrent = capturePageValidity();
+    ledClearSession = session;
+    try {
+        let success = 0;
+        const failures = [];
+        for (const dev of window.ledDevicesCache || []) {
+            try {
+                requireApiSuccess(await api.call('led.clear', {device: dev.name, off: true}, 'POST'), 'ledClear');
+            } catch (error) {
+                if (api.token !== session) return;
+                failures.push({path: dev.name, message: failureText({ op: 'led.clear', error, endpoint: 'led.clear', write: true })});
+                continue;
+            }
             if (api.token !== session) return;
             success++;
             ledStates[dev.name] = false;
-            if (pageCurrent()) updateLedCardState(dev.name, false);
-        } catch (e) {
-            failures.push({path: dev.name, message: failureText({ op: 'led.clear', error: e, endpoint: 'led.clear', write: true })});
+            updateLedCardState(dev.name, false);
         }
+        if (pageCurrent()) showOperationSummary('promptRepair.ledSummary', success, failures);
+    } finally {
+        if (ledClearSession === session) ledClearSession = null;
     }
-    if (api.token === session && pageCurrent()) showOperationSummary('promptRepair.ledSummary', success, failures);
 }
 
 function updateLedCardState(device,isOn,effect){
