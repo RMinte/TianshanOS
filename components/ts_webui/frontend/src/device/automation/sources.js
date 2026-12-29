@@ -1,6 +1,7 @@
 import { setFieldText } from "../../fieldText"
 import {
-    bindConfigurationEditor, configText, configurationEditorRead, configurationEditorSave
+    bindConfigurationEditor, commitAutomationToggle, configText, configurationEditorRead,
+    configurationEditorSave, configurationVersion, deleteConfiguration
 } from "../config/store.js"
 import { animateSheetHeight } from "../shared/controls.js"
 import { fieldError } from "../network/settings.js"
@@ -8,7 +9,7 @@ import { automationHostName } from "../commands/catalog.js"
 import { maintenanceLocked } from "../security/account.js"
 import { validRestAuth } from "../security/trust.js"
 import { failureText, reportFailure, shortUrl, showToast } from "../shared/feedback.js"
-import { newAutomationId, shortcutText, validBytes } from "./rules.js"
+import { newAutomationId, shortcutText, sourceNames, validBytes } from "./rules.js"
 import { closeModal } from "../session/automation.js"
 
 /**
@@ -376,8 +377,25 @@ async function submitAddSource() {
     }
 }
 
+/**
+ * 切换数据源启用状态
+ */
+async function toggleSource(id, enable) {
+    const op = enable ? 'source.enable' : 'source.disable';
+    const endpoint = enable ? 'automation.sources.enable' : 'automation.sources.disable';
+    const params = { name: sourceNames.get(id) || id };
+    return commitAutomationToggle(endpoint, () => api.call(endpoint,{id,active_version:configurationVersion('sources')}), op, params);
+}
+
+/**
+ * 删除数据源
+ */
+async function deleteSource(id) {
+    return deleteConfiguration('sources', id, sourceNames.get(id) || id);
+}
+
 export {
-    flattenJson, loadSshHostsForSource, onSshCmdChange, onSshHostChangeForSource, readSourceMappings,
+    deleteSource, toggleSource, flattenJson, loadSshHostsForSource, onSshCmdChange, onSshHostChangeForSource, readSourceMappings,
     requestSourceSample, resetRestTest, sampleFields, selectVarPath, setSourceInput, showAddSourceModal,
     sourceOptions, sourceTestRequest, sourceTypeLabel, submitAddSource, switchSourceType,
     testRestConnection, testSioConnection, testWsConnection, toggleJsonPreview, toggleSioJsonPreview,

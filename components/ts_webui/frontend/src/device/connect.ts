@@ -40,12 +40,10 @@ import {
   testWsConnection,
   toggleJsonPreview,
   toggleSioJsonPreview,
-  toggleWsJsonPreview
-} from './automation/sources.js'
-import {
+  toggleWsJsonPreview,
   deleteSource,
   toggleSource
-} from './automation/templates.js'
+} from './automation/sources.js'
 import {
   closeSourceVariablesModal,
   deleteCommand,
@@ -267,7 +265,6 @@ const actions:ClientActions={
   get toggleJsonPreview(){return toggleJsonPreview},
   get toggleSioJsonPreview(){return toggleSioJsonPreview},
   get toggleWsJsonPreview(){return toggleWsJsonPreview},
-  // automation/templates
   get deleteSource(){return deleteSource},
   get toggleSource(){return toggleSource},
   // commands/catalog

@@ -7,7 +7,7 @@ import {
 import { capturePageValidity } from "../config/store.js"
 import { clearFieldErrors, fieldError, readNumericInput } from "../network/settings.js"
 import { confirmAction, reportFailure, showToast } from "../shared/feedback.js"
-import { showVariableSelectModal } from "../automation/templates.js"
+import { showVariableSelectModal } from "../automation/variables.js"
 import { closeModal } from "../session/automation.js"
 
 /**

@@ -1,7 +1,7 @@
 import { setFieldText } from "../../fieldText"
 import {
     bindConfigurationEditor, capturePageValidity, configText, configurationEditorRead,
-    configurationEditorSave, configurationRead, commitAutomationToggle, configurationVersion,
+    configurationEditorSave, configurationRead, configurationVersion,
     deleteConfiguration, recordConfigurationList
 } from "../config/store.js"
 import { hsvToHex, hexToHs } from "../led/editor.js"
@@ -9,7 +9,8 @@ import { filterConfig, paramLabels, getParamLabel } from "../led/matrix.js"
 import { clearFieldErrors, fieldError, readNumericInput } from "../network/settings.js"
 import { formatFileSize } from "../files/preview.js"
 import { reportFailure, showFailureToast, showToast } from "../shared/feedback.js"
-import { actionNames, sourceNames } from "./rules.js"
+import { actionNames } from "./rules.js"
+import { showVariableSelectModal } from "./variables.js"
 import { closeModal } from "../session/automation.js"
 
 /**
@@ -377,31 +378,6 @@ async function browseActionQrBg() {
     });
 }
 
-async function chooseVariable(title, choose, expression = false) {
-    router.navigation?.onDispose(() => Tianshan.closeVariables());
-    await Tianshan.pickVariable({title,choose,expression,
-        hint:expression ? t('automationPage.configSourceFirst') : ''}, async () => {
-        const result = await api.call('automation.variables.list', {
-            include_value:false, include_meta:false
-        }, 'GET');
-        if (result.code !== 0) throw new ApiOperationError(result,'automation.variables.list');
-        return result.data?.variables || [];
-    });
-}
-
-async function showVariableSelectModal(targetInputId, mode = 'insert') {
-    const input = document.getElementById(targetInputId);
-    await chooseVariable(t('automation.selectVariableTitle'), name => {
-        if (!input?.isConnected) return;
-        const text = '$' + '{' + name + '}';
-        const start = input.selectionStart ?? input.value.length;
-        const end = input.selectionEnd ?? start;
-        if (mode === 'replace') setFieldText(input, text);
-        else setFieldText(input, text, {start, end});
-        input.focus();
-    }, true);
-}
-
 /**
  * 更新滤镜参数控件 (动作模板用)
  */
@@ -488,30 +464,13 @@ async function deleteAction(id) {
     return deleteConfiguration('actions', id, actionNames.get(id) || id);
 }
 
-/**
- * 切换数据源启用状态
- */
-async function toggleSource(id, enable) {
-    const op = enable ? 'source.enable' : 'source.disable';
-    const endpoint = enable ? 'automation.sources.enable' : 'automation.sources.disable';
-    const params = { name: sourceNames.get(id) || id };
-    return commitAutomationToggle(endpoint, () => api.call(endpoint,{id,active_version:configurationVersion('sources')}), op, params);
-}
-
-/**
- * 删除数据源
- */
-async function deleteSource(id) {
-    return deleteConfiguration('sources', id, sourceNames.get(id) || id);
-}
-
 const templateActions={closeModal,updateActionTypeFields,updateActionLedOptions,updateActionLedTypeFields,
     updateActionFilterParams,updateSshCmdRefPreview,setCliPreset,browseActionImages,browseActionQrBg,
     showVariableSelectModal,updateAction,submitAction,hsvToHex,hexToHs};
 export { templateActions,
-    browseActionImages, browseActionQrBg, chooseVariable, deleteAction, deleteSource, editAction,
+    browseActionImages, browseActionQrBg, deleteAction, editAction,
     loadActionLedFonts, loadLedDevicesForAction, loadSshCommandsForAction, refreshActions,
-    setCliPreset, showAddActionModal, showImageSelectModal, showVariableSelectModal,
-    submitAction, testAction, toggleSource, updateAction, updateActionFilterParams,
+    setCliPreset, showAddActionModal, showImageSelectModal,
+    submitAction, testAction, updateAction, updateActionFilterParams,
     updateActionLedOptions, updateActionLedTypeFields, updateActionTypeFields, updateSshCmdRefPreview
 }
