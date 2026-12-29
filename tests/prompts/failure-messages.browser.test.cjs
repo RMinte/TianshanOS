@@ -12,6 +12,20 @@ const {open, withPage, toastText, toastIs, expectToast} = kit;
 
 const fixture = name => fs.readFileSync(path.resolve(__dirname, '../fixtures/failure-wire', name), 'utf8');
 kit.install();
+test('Replacing an expanded notice releases the other messages', async()=>{
+    await withPage('en-US', undefined, async({page})=>{
+        await page.evaluate(()=>showFailureToast('First', 'Details', {id:'same'}));
+        await page.locator('#toast .toast-more').click();
+        await page.evaluate(()=>{
+            showFailureToast('Updated', '', {id:'same'});
+            showToast('Next', 'error');
+        });
+        assert.equal(await toastText(page), 'Next');
+        assert.equal(await page.locator('[data-glass-toast][inert]:has(.device-notice.show)').count(), 0);
+        assert.equal(await page.locator('.device-notice.show button').count(), 0);
+    });
+});
+
 const shownConfiguration={active_version:"00000000000000000000000000000001",loaded:true,configured:true,enabled:true,source:"sd",sd_available:true};
 
 for (const language of ['zh-CN', 'en-US']) {

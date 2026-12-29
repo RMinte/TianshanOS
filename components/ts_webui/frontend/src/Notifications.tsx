@@ -45,6 +45,7 @@ export function notify(item:Notice){
     item.onDismiss()
   }}
   flushSync(()=>{
+    if(stack.read().detail===id)stack.publish({detail:undefined})
     if(active.includes(id))toast.update(id,options)
     else toast(options)
     publish([id,...active.filter(key=>key!==id)])
@@ -52,11 +53,11 @@ export function notify(item:Notice){
 }
 export function dismiss(id:string){
   if(stack.read().detail===id)stack.update({detail:undefined})
-  if(active.length<=1)hover(false)
   publish(active.filter(key=>key!==id))
+  if(active.length<=1)hover(false)
   toast.dismiss(id)
 }
-function NoticeBody({item,obscured}:{item:Notice,obscured:boolean}){
+function NoticeBody({item,obscured,expanded}:{item:Notice,obscured:boolean,expanded:boolean}){
   const body=useRef<HTMLDivElement>(null)
   useLayoutEffect(()=>{
     // The upstream corner has a fixed English label. Localize that same control.
@@ -66,7 +67,6 @@ function NoticeBody({item,obscured}:{item:Notice,obscured:boolean}){
   const ids=useSyncExternalStore(subscribe,()=>active)
   const [copy,setCopy]=useState('')
   const detail=useRef<HTMLPreElement>(null)
-  const [expanded,expand]=useState(false)
   const shown=ids.includes(item.key)
   const front=ids[0]===item.key
   useLayoutEffect(()=>{
@@ -86,7 +86,6 @@ function NoticeBody({item,obscured}:{item:Notice,obscured:boolean}){
   },[item.onPresented,shown,obscured])
   const more=()=>{
     item.expanded=!expanded
-    expand(!expanded)
     stack.update({detail:expanded?undefined:item.key})
     clientActions.syncToastTimers()
   }
@@ -121,7 +120,7 @@ export function Notifications(){
      return <GlassToast inert={hidden||undefined} className={hidden?'notice-obscured':'notice-lines-'+lines}
        onPointerEnter={e=>{if(e.pointerType==='mouse')hover(true)}}
        onPointerLeave={()=>hover(false)}>
-       <NoticeBody item={item} obscured={hidden}/>
+       <NoticeBody item={item} obscured={hidden} expanded={detail===item.key}/>
      </GlassToast>
     }}
   </GlassToaster>

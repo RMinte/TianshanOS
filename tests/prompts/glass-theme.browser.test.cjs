@@ -44,6 +44,7 @@ test('Appearance keeps its trigger and slider, refreshing the glass before the p
    await page.waitForFunction(t=>document.documentElement.dataset.theme===t,theme)
    const switched=await samples()
    assert(await slider.evaluate(el=>el.isConnected),'theme change replaced the moving lens')
+   assert.equal(await panel.locator('[data-glass-list]').evaluate(el=>getComputedStyle(el).opacity),'1')
    assert.equal(await button.getAttribute('aria-expanded'),'true')
    await page.touchscreen.tap(6,180)
    await panel.waitFor({state:'hidden'})
@@ -55,6 +56,16 @@ test('Appearance keeps its trigger and slider, refreshing the glass before the p
   }
   await tap(button)
   await panel.waitFor({state:'hidden'})
+  await page.emulateMedia({reducedMotion:'reduce'})
+  for(const [trigger,id] of [[button,'theme-menu'],[page.locator('.user-menu .utility-trigger:not(#theme-toggle)'),'lang-menu']]){
+   await trigger.press('Enter')
+   await page.waitForFunction(id=>{
+    const list=document.querySelector('#'+id+' > [data-glass-list]')
+    return list&&getComputedStyle(list).opacity==='1'
+   },id)
+   await page.keyboard.press('Escape')
+   await page.locator('#'+id).waitFor({state:'hidden'})
+  }
  }finally{await page.close()}
 })
 async function mode(page,target){

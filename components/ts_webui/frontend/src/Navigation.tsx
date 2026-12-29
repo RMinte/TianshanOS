@@ -54,6 +54,7 @@ export function Navigation(){
       {items.map(({value,label},index)=>
         <a key={value} role="tab" className={'nav-link'+(value===selected?' active':'')} href={'#'+value} aria-selected={value===selected}
           onClick={event=>{if(panning.current)event.preventDefault()}} aria-controls="page-content" tabIndex={value===selected?0:-1} onKeyDown={event=>{
+            if(event.metaKey||event.ctrlKey||event.altKey)return
             const target=({ArrowRight:index+1,ArrowLeft:index-1,Home:0,End:items.length-1} as Record<string,number>)[event.key]
             if(target===undefined)return
             event.preventDefault()

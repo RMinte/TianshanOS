@@ -15,7 +15,7 @@ export default defineConfig({
         ['const glanceOf =', 'const batch = firstReflections()\n  const glanceOf ='],
         ['over > 0 ? glanceOf(around.canvas) : null',
          'over <= 0 ? null : same ? glanceOf(around.canvas) : batch.capture(around.canvas, GLANCE, glanceOf)'],
-        ['const frame = (now: number) => {', 'const frame = (now: number) => {\n    batch.flush()'],
+        ['raf = 0\n    if (dead) return', 'raf = 0\n    if (dead) return\n    batch.flush()'],
         ['if (!raf) tidyLater()', 'if (!raf) { batch.finish(); tidyLater() }'],
       ]
       for (const [anchor, replacement] of hooks) {
@@ -36,6 +36,17 @@ export default defineConfig({
       const skip = "el.hasAttribute('data-glass-skip')"
       if (code.split('document.body').length !== 3 || code.split(skip).length !== 3)
         this.error('Recheck the reflection and refraction hooks in ' + id)
+      // A stationary popup can fade without resizing. Share the actual painted
+      // opacity with the list in the same frame, including keyboard openings.
+      if (part === 'popup') {
+        const shadow = "write(cardShadow, 'opacity', s.out.toFixed(3))"
+        if (code.split(shadow).length !== 2) this.error('Recheck the popup opacity hook in ' + id)
+        code = code.replace(shadow, `${shadow}
+          if (el.id === 'theme-menu' || el.id === 'lang-menu') {
+            const list = listOf()
+            if (list) write(list, '--panel-opacity', s.out.toFixed(3))
+          }`)
+      }
       return `import {dialogBackdrop, skipGlass} from '@/dialogBackdrop'\n` + code
         .replaceAll('document.body', `dialogBackdrop(${anchor})`)
         .replaceAll(skip, 'skipGlass(el)')

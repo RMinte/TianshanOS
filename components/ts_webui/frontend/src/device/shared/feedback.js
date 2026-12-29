@@ -122,13 +122,16 @@ function dismissToastItem(item) {
     if(index<0)return;
     clearTimeout(item.timer);
     toastItems.splice(index,1);
-    syncToastFrontMeta();
+    if (!toastItems.length) {
+        clearTimeout(toastLeaveTimer);
+        toastStackInside = false;
+    }
+    if (item.expanded) syncToastTimers();
+    else syncToastFrontMeta();
     Tianshan.dismiss(item.key);
 }
 function clearAllToasts() {
     for(const item of [...toastItems])dismissToastItem(item);
-    clearTimeout(toastLeaveTimer);
-    toastStackInside=false;
 }
 document.addEventListener('visibilitychange',syncToastTimers);
 window.addEventListener('blur',()=>{toastWindowBlurred=true;syncToastTimers();});
@@ -144,6 +147,7 @@ function publishNotice(next,attempt) {
     if(previous){
         clearTimeout(previous.timer);
         toastItems.splice(toastItems.indexOf(previous),1);
+        if (previous.expanded) syncToastTimers();
     }
     if(next.rich&&!next.customId){
         for(const item of [...toastItems])if(item.rich&&!item.expanded&&item.priority<=next.priority)dismissToastItem(item);

@@ -25,7 +25,16 @@ export function firstReflections(){
  let x=0,y=0,row=0,used=0
  function flush(){
   if(!pending.length)return
-  const data=ctx!.getImageData(0,0,used,y+row).data
+  let data:Uint8ClampedArray
+  try{
+   data=ctx!.getImageData(0,0,used,y+row).data
+  }catch{
+   // A failed thumbnail read must not stall the engine. Reset the bitmap
+   // (clearRect alone cannot clear a canvas's origin-clean flag).
+   sheet.width=512
+   pending.length=x=y=row=used=0
+   return
+  }
   for(const tile of pending){
    for(let i=0;i<tile.h;i++){
     const start=((tile.y+i)*used+tile.x)*4

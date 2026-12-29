@@ -106,11 +106,14 @@ function followPanel(shadow:HTMLElement,source:HTMLElement){
   const scale=Math.min(box.width/panel.offsetWidth,box.height/panel.offsetHeight,
    (box.width-trim)/list.offsetWidth,(box.height-trim)/list.offsetHeight)
   list.style.transform=`translate(${x}px,${y}px) scale(${scale})`
-  list.style.opacity=opacity
   source.style.opacity=String(Number(opacity)*(1-scale))
  })
  bounds.observe(shadow)
- return ()=>bounds.disconnect()
+ return ()=>{
+  bounds.disconnect()
+  source.style.removeProperty('opacity')
+  list.style.removeProperty('transform')
+ }
 }
 
 export function UtilityGroup({className,children}:{className:string,children:ReactNode}){
