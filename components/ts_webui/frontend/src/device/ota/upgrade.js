@@ -8,21 +8,38 @@ import { confirmAction, reportFailure, showToast } from "../shared/feedback.js"
 //                         OTA 页面
 // =========================================================================
 
-// Polling belongs to the page. The upgrade and reboot detection outlive it.
+// Each visit owns its reads. The upgrade and its reboot check survive navigation.
 let otaProgressInterval = null;
-function startOtaProgressPolling() {
-    if (otaProgressInterval === null) otaProgressInterval = setInterval(refreshOtaProgress, 1000);
+let otaProgressRequest = null;
+let otaUpgrade = null;
+
+function canPollOta() {
+    return !otaUpgrade || (otaUpgrade.mode === 'device' && ['app', 'www'].includes(otaUpgrade.phase));
 }
+
+function startOtaProgressPolling() {
+    if (router.currentPage !== loadOtaPage || !router.navigation?.isCurrent() || !canPollOta()) return false;
+    if (otaProgressInterval === null) otaProgressInterval = setInterval(refreshOtaProgress, 1000);
+    return true;
+}
+
 function stopOtaProgressPolling() {
     clearInterval(otaProgressInterval);
     otaProgressInterval = null;
+    otaProgressRequest = null;
+}
+
+function disposeOtaPage() {
+    stopOtaProgressPolling();
+    // A browser download that hasn't reached the device belongs to the departing page.
+    if (otaUpgrade?.phase === 'preflight') otaUpgrade = null;
 }
 
 async function loadOtaPage() {
     const pageCurrent = capturePageValidity();
     stopOtaProgressPolling();
-    router.navigation?.onDispose(stopOtaProgressPolling);
-    Tianshan.otaPatch(null);
+    router.navigation?.onDispose(disposeOtaPage);
+    Tianshan.otaPatch(null, !!otaUpgrade);
     Tianshan.renderOta({
         actions: {
             navigate: event => { router.navigate('/') },
@@ -89,35 +106,34 @@ async function refreshOtaInfo() {
     if (!pageCurrent()) return;
 }
 
-// OTA 两步升级状态
-let otaStep = 'idle'; // 'idle' | 'app' | 'www'
-let wwwOtaEnabled = true;  // 是否启用 WebUI 升级
-// Keep the last attempt until a new one starts, so late replies cannot belong to
-// a later upgrade (or overwrite a finished upgrade's outcome).
-let otaUpgrade = null;
-let otaProgressRequest = null;
+function stopOtaTimers() {
+    stopOtaProgressPolling();
+    clearInterval(rebootCheckInterval);
+    rebootCheckInterval = null;
+}
 
-function beginOtaUpgrade(mode) {
+window.addEventListener('authChanged', () => {
+    stopOtaTimers();
+    otaUpgrade = null;
+    checkedRelease = null;
+    otaCheckSeq++;
+    Tianshan.otaPatch(null);
+});
+
+function beginOtaUpgrade(mode, phase) {
     if (otaUpgrade && otaUpgrade.phase !== 'done') {
         showToast(t('promptRepair.otaBusy'), 'warning');
         return null;
     }
-    stopOtaProgressPolling();
-    clearInterval(rebootCheckInterval);
-    rebootCheckInterval = null;
-    otaStep = 'idle';
-    Tianshan.otaProgress({retry:undefined,retrying:false,readable:false,rows:undefined});
-    otaUpgrade = { mode, phase: 'app', firmwareWritten: false, target: null };
+    stopOtaTimers();
+    otaUpgrade = { mode, phase, firmwareWritten: false, target: null };
     return otaUpgrade;
 }
 
 function finishOtaUpgrade(upgrade) {
     if (otaUpgrade !== upgrade) return;
-    stopOtaProgressPolling();
-    clearInterval(rebootCheckInterval);
-    rebootCheckInterval = null;
+    stopOtaTimers();
     upgrade.phase = 'done';
-    otaStep = 'idle';
 }
 
 function showOtaUpgradeFailure(upgrade, spec, title = '') {
@@ -127,7 +143,10 @@ function showOtaUpgradeFailure(upgrade, spec, title = '') {
     const label = failure.uncertain
         ? (www ? t('failure.ops.ota.upgradewww.unknown') : t('failure.ops.ota.upgrade.unknown'))
         : (www ? t('failure.ops.ota.upgradewww.failed') : t('ui.upgradeFailed'));
-    Tianshan.otaProgress({title:title||label,message:failure.message,readable:true,canAbort:false});
+    const message = spec.op === 'ota.startwww' && spec.result && !failure.uncertain
+        ? {kind:'www', text:spec.result.message || t('promptRepair.wwwSibling')}
+        : failure.message;
+    Tianshan.otaProgress({visible:true,title:title||label,message,readable:true,canAbort:false});
     finishOtaUpgrade(upgrade);
 }
 
@@ -210,17 +229,17 @@ async function resolveSdcardOtaPaths(input, includeWww) {
 async function refreshOtaProgress() {
     const pageCurrent = capturePageValidity();
     const upgrade = otaUpgrade;
-    const step = otaStep;
-    const phase = upgrade?.phase;
-    if (upgrade?.mode === 'proxy' || phase === 'reboot' || phase === 'aborting' || phase === 'done') return;
+    if (!canPollOta()) return;
+    const step = upgrade?.phase;
     if (otaProgressRequest?.upgrade === upgrade && otaProgressRequest.step === step) return;
     const request = { upgrade, step };
     otaProgressRequest = request;
-    const current = () => pageCurrent() && otaUpgrade === upgrade && otaStep === step && upgrade?.phase === phase;
+    const current = () => otaProgressRequest === request && pageCurrent() &&
+        otaUpgrade === upgrade && upgrade?.phase === step;
     try {
         // 根据当前步骤获取不同的进度
         let result;
-        if (otaStep === 'www') {
+        if (step === 'www') {
             result = await api.call('ota.www.progress', null, 'GET');
         } else {
             result = await api.call('ota.progress', null, 'GET');
@@ -240,33 +259,24 @@ async function refreshOtaProgress() {
             const stateMap = {
                 'idle': t('status.idle'),
                 'checking': t('otaPage.stateChecking'),
-                'downloading': otaStep === 'www' ? t('otaPage.downloadingWebUI') : t('otaPage.downloadingFirmware'),
+                'downloading': step === 'www' ? t('otaPage.downloadingWebUI') : t('otaPage.downloadingFirmware'),
                 'verifying': t('otaPage.stateVerifying'),
-                'writing': otaStep === 'www' ? t('otaPage.writingWebUI') : t('otaPage.writingFlash'),
+                'writing': step === 'www' ? t('otaPage.writingWebUI') : t('otaPage.writingFlash'),
                 'pending_reboot': t('otaPage.statePendingReboot'),
-                'completed': otaStep === 'www' ? t('otaPage.completedWebUI') : t('otaPage.completedFirmware'),
+                'completed': step === 'www' ? t('otaPage.completedWebUI') : t('otaPage.completedFirmware'),
                 'error': t('common.error')
             };
 
-            if (!document.getElementById('ota-progress-section')) return;
-            const stepText = otaStep === 'www' ? '[2/2] WebUI ' : (wwwOtaEnabled ? t('promptRepair.firmwareStep') : '');
+            const stepText = step === 'www' ? '[2/2] WebUI ' : (!upgrade || upgrade.wwwSource ? t('promptRepair.firmwareStep') : '');
             const title = stepText + (stateMap[state] || state);
             if (state !== 'idle') {
                 Tianshan.otaProgress({title,visible:true,width:percent+'%',percent:total?percent+'%':'',
                     size:total ? formatSize(received)+' / '+formatSize(total) : formatSize(received),
                     message,canAbort:!completed && state!=='error' && data.can_abort!==false});
 
-                // 处理 App OTA 完成 - 开始 WWW OTA
-                if (upgrade?.mode === 'device' && otaStep === 'app' && completed && wwwOtaEnabled) {
+                if (upgrade && completed && (step !== 'www' || data.running !== true)) {
                     upgrade.firmwareWritten = true;
-                    Tianshan.otaProgress({title:t('ui.firmwareUpgradeComplete')});
-                    return await startWwwOta();
-                }
-
-                // 处理 WWW OTA 完成或 App OTA 完成（无 www 升级）
-                if (upgrade?.mode === 'device' && completed && ((otaStep === 'www' && data.running !== true) ||
-                    (otaStep === 'app' && !wwwOtaEnabled))) {
-                    upgrade.firmwareWritten = true;
+                    if (step === 'app' && upgrade.wwwSource) return await startWwwOta();
                     await completeOtaUpgrade(upgrade);
                 } else if (state === 'error') {
                     const failure = { op: step === 'www' ? 'ota.upgradewww' : 'ota.upgrade', token: 'ota_failed', result: { code: 7, data: { detail: message } }, endpoint: step === 'www' ? 'ota.www.progress' : 'ota.progress', write: true };
@@ -277,11 +287,8 @@ async function refreshOtaProgress() {
                     }
                     else reportFailure(failure);
                 }
-            } else {
-                // 如果 app OTA 是 idle 但我们在 www 步骤，检查 www 进度
-                if (otaStep !== 'www') {
-                    Tianshan.otaProgress({visible:false,title});
-                }
+            } else if (!upgrade) {
+                Tianshan.otaProgress({visible:false,title});
             }
         }
     } catch (error) {
@@ -292,64 +299,51 @@ async function refreshOtaProgress() {
     }
 }
 
-// 启动 WWW OTA（第二步）
-async function startWwwOta() {
-    const pageCurrent = capturePageValidity();
-    const sourceAttempt = otaUpgrade;
-    let upgrade = sourceAttempt?.phase !== 'done' ? sourceAttempt : null;
-    if (upgrade && (upgrade.mode !== 'device' || upgrade.phase !== 'app')) return;
+// Both device steps commit their reply to the attempt and phase that sent it.
+// A later visit may already have advanced that same attempt to the next phase.
+async function startDeviceStep(upgrade, source) {
+    const { phase, fromSdcard } = upgrade;
+    const web = phase === 'www';
+    const endpoint = web ? (fromSdcard ? 'ota.www.start_sdcard' : 'ota.www.start')
+        : (fromSdcard ? 'ota.upgrade_file' : 'ota.upgrade_url');
+    const params = fromSdcard ? { file: source } : { url: source };
+    if (!web) params.no_reboot = true;
+
+    let result, error;
     try {
-        const wwwSource = sourceAttempt?.wwwSource || '';
-        const isFromSdcard = !!sourceAttempt?.fromSdcard;
-        if (!wwwSource) {
-            console.log('No www source configured, skipping WebUI upgrade');
-            wwwOtaEnabled = false;
-            return;
-        }
-
-        // An explicit retry gets a new owner with the same selected sources.
-        if (!upgrade) {
-            upgrade = beginOtaUpgrade('device');
-            if (!upgrade) return;
-            Object.assign(upgrade, {
-                firmwareSource: sourceAttempt.firmwareSource,
-                wwwSource,
-                fromSdcard: isFromSdcard
-            });
-        }
-        upgrade.firmwareWritten = true;
-        upgrade.phase = 'www';
-
-        otaStep = 'www';
-
-        Tianshan.otaProgress({title:t('ui.step2Webui'),width:'0%',percent:'0%',message:wwwSource});
-        let result;
-        if (isFromSdcard) {
-            // SD卡方式
-            result = await api.call('ota.www.start_sdcard', {
-                file: wwwSource
-            }, 'POST');
-        } else {
-            // HTTP 方式
-            result = await api.call('ota.www.start', {url: wwwSource}, 'POST');
-        }
-        if (otaUpgrade !== upgrade || upgrade.phase !== 'www') return;
-
-        if (result.code !== 0) {
-            if (!pageCurrent()) return finishOtaUpgrade(upgrade);
-            showOtaUpgradeFailure(upgrade, { op: 'ota.startwww', result, endpoint: isFromSdcard ? 'ota.www.start_sdcard' : 'ota.www.start', write: true });
-            Tianshan.otaProgress({message:{kind:'www',text:result.message||t('promptRepair.wwwSibling')},canAbort:false});
-            return;
-        }
-
-        if (!pageCurrent()) return;
-        startOtaProgressPolling();
-        await refreshOtaProgress();
-    } catch (error) {
-        if (!upgrade || otaUpgrade !== upgrade || upgrade.phase !== 'www') return;
-        if (!pageCurrent()) return finishOtaUpgrade(upgrade);
-        showOtaUpgradeFailure(upgrade, { op: 'ota.startwww', error, endpoint: 'ota.www.start', write: true });
+        result = await api.call(endpoint, params, 'POST');
+    } catch (e) {
+        error = e;
     }
+    if (otaUpgrade !== upgrade || upgrade.phase !== phase) return;
+    if (result?.code !== 0) {
+        showOtaUpgradeFailure(upgrade, {op:web ? 'ota.startwww' : 'ota.start', result, error, endpoint, write:true});
+        return;
+    }
+
+    if (!startOtaProgressPolling()) return;
+    if (!web) {
+        showToast(t('toast.firmwareUpgradeStarted'), 'success');
+        Tianshan.otaProgress({title:t(fromSdcard ? 'otaPage.writing' : 'otaPage.downloading')});
+    }
+    await refreshOtaProgress();
+}
+
+async function startWwwOta() {
+    const source = otaUpgrade;
+    if (!source?.wwwSource || !['app','done'].includes(source.phase)) return;
+    // A user retry starts a fresh attempt with the original WebUI source.
+    const retry = source.phase === 'done';
+    const upgrade = retry ? beginOtaUpgrade('device', 'www') : source;
+    if (retry) {
+        upgrade.firmwareWritten = true;
+        upgrade.wwwSource = source.wwwSource;
+        upgrade.fromSdcard = source.fromSdcard;
+    } else {
+        upgrade.phase = 'www';
+    }
+    Tianshan.otaProgress({visible:true,title:t('ui.step2Webui'),width:'0%',percent:'0%',message:upgrade.wwwSource},retry);
+    await startDeviceStep(upgrade, upgrade.wwwSource);
 }
 
 // 检测设备重启完成
@@ -374,7 +368,6 @@ async function readOtaTarget(upgrade) {
 async function completeOtaUpgrade(upgrade) {
     if (otaUpgrade !== upgrade || upgrade.phase === 'reboot' || upgrade.phase === 'done') return;
     stopOtaProgressPolling();
-    otaStep = 'idle';
     upgrade.phase = 'reboot';
 
     try {
@@ -414,7 +407,6 @@ function startRebootDetection(upgrade) {
     rebootCheckInterval = setInterval(async () => {
         if (!current()) return;
         const elapsed = Math.floor((Date.now() - rebootStartTime) / 1000);
-        const countdownEl = document.getElementById('reboot-countdown');
         if (elapsed >= 120) {
             const detail = t('promptRepair.otaTargetDetails', { expected: upgrade.target.version, actual: lastRunning?.version || t('common.unknown') });
             showOtaUpgradeFailure(upgrade, { op: 'ota.verify', token: 'result_unknown', endpoint: 'ota.partitions', write: true }, t('promptRepair.otaRebootUnconfirmed'));
@@ -422,7 +414,7 @@ function startRebootDetection(upgrade) {
             return;
         }
         if (checking) return;
-        if (countdownEl) Tianshan.otaProgress({message:{kind:'waiting',text:t('ui.waitedSeconds',{elapsed})}});
+        Tianshan.otaProgress({message:{kind:'waiting',text:t('ui.waitedSeconds',{elapsed})}});
         checking = true;
         try {
             const result = requireApiSuccess(await api.call('ota.partitions', null, 'GET'), 'ota.partitions');
@@ -436,7 +428,7 @@ function startRebootDetection(upgrade) {
                 showOtaUpgradeFailure(upgrade, { op: 'ota.verify', token: 'ota_target_mismatch', params: { expected: upgrade.target.version, actual: running.version || t('common.unknown') }, endpoint: 'ota.partitions', write: false }, t('promptRepair.otaRebootMismatch'));
                 return;
             }
-            if (countdownEl) Tianshan.otaProgress({message:{kind:'recovered',text:running.version}});
+            Tianshan.otaProgress({message:{kind:'recovered',text:running.version}});
             if (upgrade.rows) {
                 upgrade.rows[0] = 'running';
                 renderOtaOutcome(upgrade);
@@ -463,7 +455,6 @@ function startRebootDetection(upgrade) {
 }
 
 async function otaFromUrl() {
-    const pageCurrent = capturePageValidity();
     const url = document.getElementById('ota-url-input').value.trim();
     if (!url) {
         showToast(t('toast.enterFirmwareUrl'), 'error');
@@ -476,47 +467,8 @@ async function otaFromUrl() {
         return;
     }
 
-    const includeWww = Tianshan.otaChoice('url');
-
-    const params = {
-        url: url,
-        no_reboot: true  // 不自动重启，由前端控制流程
-    };
-    const upgrade = beginOtaUpgrade('device');
-    if (!upgrade) return;
-    Object.assign(upgrade, {
-        firmwareSource: url,
-        wwwSource: inferUrlWwwSource(url),
-        fromSdcard: false
-    });
-
-    // 设置 OTA 步骤
-    otaStep = 'app';
-    wwwOtaEnabled = includeWww;  // 根据用户选择决定是否升级 www
-
-    // 立即显示进度区域，提供即时反馈
-    Tianshan.otaProgress({visible:true,title:t('otaPage.step1Connecting'),width:'0%',percent:'0%',
-        size:t('otaPage.preparing'),message:url,canAbort:true});
-    try {
-        showToast(t('toast.twoStepUpgrade'), 'info');
-        const result = await api.call('ota.upgrade_url', params, 'POST');
-        if (otaUpgrade !== upgrade || upgrade.phase !== 'app') return;
-
-        if (result.code === 0) {
-            showToast(t('toast.firmwareUpgradeStarted'), 'success');
-            // The device task survives navigation; the next OTA page resumes polling.
-            if (!pageCurrent()) return;
-            Tianshan.otaProgress({title:t('otaPage.downloading')});
-            // 开始刷新进度
-            startOtaProgressPolling();
-            // 立即刷新一次
-            await refreshOtaProgress();
-        } else {
-            showOtaUpgradeFailure(upgrade, { op: 'ota.start', result, endpoint: 'ota.upgrade_url', write: true });
-        }
-    } catch (error) {
-        showOtaUpgradeFailure(upgrade, { op: 'ota.start', error, endpoint: 'ota.upgrade_url', write: true });
-    }
+    const www = Tianshan.otaChoice('url') ? inferUrlWwwSource(url) : '';
+    await startFirmwareOta(url, www, false);
 }
 
 async function otaFromFile() {
@@ -538,43 +490,18 @@ async function otaFromFile() {
     }
     if (!pageCurrent()) return;
 
-    const params = {
-        file: paths.firmware,
-        no_reboot: true  // 不自动重启，由前端控制流程
-    };
-    const upgrade = beginOtaUpgrade('device');
+    await startFirmwareOta(paths.firmware, paths.www, true);
+}
+
+async function startFirmwareOta(source, wwwSource, fromSdcard) {
+    const upgrade = beginOtaUpgrade('device', 'app');
     if (!upgrade) return;
-
-    // 设置 OTA 步骤
-    otaStep = 'app';
-    wwwOtaEnabled = includeWww;  // 根据用户选择决定是否升级 www
-    Object.assign(upgrade, {
-        firmwareSource: paths.firmware,
-        wwwSource: paths.www,
-        fromSdcard: true
-    });
-
-    // 立即显示进度区域
-    Tianshan.otaProgress({visible:true,title:(includeWww?'[1/2] ':'')+t('otaPage.readingFile'),width:'0%',percent:'0%',
-        size:t('otaPage.preparing'),message:paths.firmware,canAbort:true});
-    try {
-        showToast(t('toast.startingFileUpgrade'), 'info');
-        const result = await api.call('ota.upgrade_file', params, 'POST');
-        if (otaUpgrade !== upgrade || upgrade.phase !== 'app') return;
-
-        if (result.code === 0) {
-            showToast(t('toast.firmwareUpgradeStarted'), 'success');
-            if (!pageCurrent()) return;
-            Tianshan.otaProgress({title:t('otaPage.writing')});
-            // 开始刷新进度
-            startOtaProgressPolling();
-            await refreshOtaProgress();
-        } else {
-            showOtaUpgradeFailure(upgrade, { op: 'ota.start', result, endpoint: 'ota.upgrade_file', write: true });
-        }
-    } catch (error) {
-        showOtaUpgradeFailure(upgrade, { op: 'ota.start', error, endpoint: 'ota.upgrade_file', write: true });
-    }
+    upgrade.wwwSource = wwwSource;
+    upgrade.fromSdcard = fromSdcard;
+    const title = fromSdcard ? (wwwSource ? '[1/2] ' : '') + t('otaPage.readingFile') : t('otaPage.step1Connecting');
+    Tianshan.otaProgress({visible:true,title,size:t('otaPage.preparing'),message:source,canAbort:true},true);
+    showToast(t(fromSdcard ? 'toast.startingFileUpgrade' : 'toast.twoStepUpgrade'), 'info');
+    await startDeviceStep(upgrade, source);
 }
 
 async function validateOta() {
@@ -620,45 +547,36 @@ async function rollbackOta() {
 
 async function abortOta() {
     const upgrade = otaUpgrade;
-    if (upgrade?.mode === 'proxy' || upgrade?.phase === 'reboot' || upgrade?.phase === 'aborting') {
+    const previousPhase = upgrade?.phase;
+    if (!canPollOta()) {
         showToast(t('promptRepair.otaBusy'), 'warning');
         return;
     }
-    if (!await confirmAction(t('ui.confirmAbortUpgrade'), { primary: t('ui.abortUpgrade'), tone: 'neutral' })) {
+    const pageCurrent = capturePageValidity();
+    if (!await confirmAction(t('ui.confirmAbortUpgrade'), { primary: t('ui.abortUpgrade'), tone: 'neutral' })) return;
+    if (!pageCurrent() || otaUpgrade !== upgrade || upgrade?.phase !== previousPhase) return;
+
+    if (upgrade) upgrade.phase = 'aborting';
+    const endpoint = previousPhase === 'www' ? 'ota.www.abort' : 'ota.abort';
+    let result, error;
+    try {
+        result = await api.call(endpoint, null, 'POST');
+    } catch (e) {
+        error = e;
+    }
+    if (otaUpgrade !== upgrade || (!upgrade && !pageCurrent())) return;
+    if (result?.code !== 0) {
+        if (upgrade) upgrade.phase = previousPhase;
+        startOtaProgressPolling();
+        reportFailure({op:'ota.abort',result,error,endpoint,write:true});
         return;
     }
-    if (otaUpgrade !== upgrade || upgrade?.phase === 'reboot' || upgrade?.phase === 'done') return;
-    const previousPhase = upgrade?.phase;
-    if (upgrade) upgrade.phase = 'aborting';
 
-    try {
-        // 根据当前步骤中止相应的 OTA
-        let result;
-        if (otaStep === 'www') {
-            result = await api.call('ota.www.abort', null, 'POST');
-        } else {
-            result = await api.call('ota.abort', null, 'POST');
-        }
-        if (otaUpgrade !== upgrade) return;
-
-        if (result.code === 0) {
-            showToast(t('toast.upgradeAborted'), 'info');
-            if (upgrade) finishOtaUpgrade(upgrade);
-            otaStep = 'idle';
-            Tianshan.otaProgress({visible:false});
-            // Finish cleanup before refreshing: the refresh can outlive this
-            // attempt while the user starts another upgrade.
-            stopOtaProgressPolling();
-            await refreshOtaInfo();
-        } else {
-            if (upgrade) upgrade.phase = previousPhase;
-            reportFailure({ op: 'ota.abort', result, write: true });
-        }
-    } catch (error) {
-        if (otaUpgrade !== upgrade || (upgrade && upgrade.phase !== 'aborting')) return;
-        if (upgrade) upgrade.phase = previousPhase;
-        reportFailure({ op: 'ota.abort', error: error, write: true });
-    }
+    stopOtaProgressPolling();
+    otaUpgrade = null;
+    Tianshan.otaProgress({visible:false},true);
+    showToast(t('toast.upgradeAborted'), 'info');
+    if (pageCurrent()) await refreshOtaInfo();
 }
 
 function formatSize(bytes) {
@@ -902,17 +820,6 @@ async function upgradeFromServer() {
         showToast(t('toast.otaServerNotSet'), 'error');
         return;
     }
-    if (otaUpgrade && otaUpgrade.phase !== 'done') {
-        showToast(t('promptRepair.otaBusy'), 'warning');
-        return;
-    }
-
-    // 立即显示进度区域，给用户即时反馈
-    Tianshan.otaProgress({visible:true,title:t('ui.preparingUpgrade'),width:'0%',percent:'',
-        size:t('ui.initializing'),message:serverUrl,canAbort:false});
-    // 隐藏更新状态区域
-    Tianshan.otaPatch({release:undefined});
-
     // 使用浏览器代理模式：浏览器下载固件后转发给 ESP32
     await upgradeViaProxy(serverUrl);
 }
@@ -935,7 +842,7 @@ async function readOtaOutcome() {
         const boot = data.boot?.version || '—';
         Tianshan.otaProgress({message:t('otaFlow.status',{running,boot})});
         if (data.next) Tianshan.otaPatch({slots:data});
-    } catch (_) { showToast(t('otaFlow.stateUnknownBody'), 'warning'); }
+    } catch (_) { if (upgrade === otaUpgrade) showToast(t('otaFlow.stateUnknownBody'), 'warning'); }
 }
 
 async function imageHash(bytes) {
@@ -955,11 +862,13 @@ async function imageHash(bytes) {
 }
 
 async function upgradeViaProxy(serverUrl) {
-    const upgrade = beginOtaUpgrade('proxy');
+    const upgrade = beginOtaUpgrade('proxy', 'preflight');
     if (!upgrade) return;
+    Tianshan.otaProgress({visible:true,title:t('ui.preparingUpgrade'),percent:'',
+        size:t('ui.initializing'),message:serverUrl},true);
+    Tianshan.otaPatch({release:undefined});
     const includeWww = Tianshan.otaChoice('url');
     const base = serverUrl.replace(/\/$/, '');
-    const currentPage = capturePageValidity();
     const rows = upgrade.rows = ['pending',includeWww ? 'pending' : 'notSelected','notSavedThisTime'];
     const stage = label => {
         Tianshan.otaProgress({title:t(label),percent:'',size:'',message:'',width:'0%'});
@@ -977,6 +886,7 @@ async function upgradeViaProxy(serverUrl) {
     try {
         stage('otaFlow.preflight');
         const info = requireApiSuccess(await api.call('ota.partitions', null, 'GET'),'ota.partitions').data;
+        if (upgrade !== otaUpgrade) return;
         upgrade.direct = info.direct_upload === true;
         upgrade.slot = info.next?.label;
         if (info.reboot_pending) return stop('blocked', t('otaFlow.pendingReboot'), true);
@@ -992,11 +902,12 @@ async function upgradeViaProxy(serverUrl) {
             if (!await confirmAction(t('otaFlow.noCardBody'), {title:t('otaFlow.noCardTitle'),
                 primary:t('otaFlow.continueUpgrade'),trapFocus:true})) return stop('cancelled', t('otaFlow.noChange'));
         }
-        if (upgrade !== otaUpgrade || !currentPage()) { finishOtaUpgrade(upgrade); return; }
+        if (upgrade !== otaUpgrade) return;
         backup = upgrade.direct && mounted && includeWww && (Tianshan.otaChoice('backup'));
         rows[2] = backup ? 'pending' : !upgrade.direct ? 'legacyBackup' : mounted && includeWww ? 'skippedBackupDone' : 'notSavedThisTime';
         const release = checkedRelease?.url === serverUrl ? checkedRelease.info :
             await (await fetch(base + '/version', {cache:'no-store'})).json();
+        if (upgrade !== otaUpgrade) return;
         const valid = (size, sha) => Number.isSafeInteger(size) && size > 0 && size <= 3 * 1024 * 1024 && /^[a-f0-9]{64}$/i.test(sha);
         if (!release.version || !valid(release.size, release.sha256) ||
             (includeWww && !valid(release.www_size, release.www_sha256)))
@@ -1012,17 +923,17 @@ async function upgradeViaProxy(serverUrl) {
             stage(web ? 'otaPage.downloadingWebUI' : 'promptRepair.firmwareDownloading');
             const bytes = await downloadWithProgress(base + (web ? '/www.bin' : '/firmware'), loaded => {
                 const value = Math.min(100, Math.round(loaded * 100 / length)) + '%';
-                if(currentPage() && otaUpgrade===upgrade)
+                if (otaUpgrade === upgrade)
                     Tianshan.otaProgress({percent:value,width:value,size:formatSize(loaded)+' / '+formatSize(length)});
             },length);
             if (bytes.byteLength !== length || await imageHash(bytes) !== hashes[i]) {
                 rows[i] = 'mismatch';
                 return stop('blocked', t('otaFlow.hashMismatch'));
             }
+            if (upgrade !== otaUpgrade) return;
             images.push(bytes);
             rows[i] = 'checked';
         }
-        if (!currentPage()) { finishOtaUpgrade(upgrade); return; }
     } catch (error) {
         rows[web ? 1 : 0] = 'notWritten';
         return stop('blocked', t('otaFlow.fetchFailed'));
@@ -1031,13 +942,14 @@ async function upgradeViaProxy(serverUrl) {
 
     async function retryWeb() {
         if (otaUpgrade !== upgrade || upgrade.phase !== 'done') return;
+        const currentPage = capturePageValidity();
         upgrade.phase = 'www';
         Tianshan.otaProgress({retrying:true});
         try {
             await readOtaTarget(upgrade);
         } catch {
             finishOtaUpgrade(upgrade);
-            showToast(t('otaFlow.retryCheckFailed'), 'warning');
+            if (otaUpgrade === upgrade && currentPage()) showToast(t('otaFlow.retryCheckFailed'), 'warning');
             return;
         } finally {
             if(otaUpgrade===upgrade)Tianshan.otaProgress({retrying:false});
@@ -1053,6 +965,7 @@ async function upgradeViaProxy(serverUrl) {
             for (let i = start; i < images.length; i++) {
                 if (upgrade !== otaUpgrade) return;
                 web = i === 1;
+                upgrade.phase = web ? 'www' : 'app';
                 rows[i] = 'uploading';
                 stage(web ? 'otaPage.uploadingWebUI' : 'otaPage.uploadingFirmware');
                 Tianshan.otaProgress({message:t('otaFlow.keepPower')});
@@ -1068,6 +981,7 @@ async function upgradeViaProxy(serverUrl) {
             }
             await completeOtaUpgrade(upgrade);
         } catch (error) {
+            if (otaUpgrade !== upgrade) return;
             const timedOut = error.httpStatus === 408 && error.rawMessage === 'Request body timed out';
             const failed = error.data?.stage;
             const unknown = !timedOut && (error.uncertain || !error.httpStatus || (!failed && error.httpStatus >= 500));
@@ -1080,7 +994,7 @@ async function upgradeViaProxy(serverUrl) {
             rows[web ? 1 : 0] = unknown ? 'unconfirmed' : beforeWrite ? 'notWritten' : 'failed';
             if (unknown) return stop('stateUnknownTitle', t('otaFlow.stateUnknownBody'), true);
             const interrupted = /^webui_(erase|write|verify|mount|entry)$/.test(failed);
-            if (web && upgrade.direct && currentPage() && (interrupted || beforeWrite)) {
+            if (web && upgrade.direct && (interrupted || beforeWrite)) {
                 Tianshan.otaProgress({retry:retryWeb});
             }
             if (timedOut) return stop(web ? 'webTimeout' : 'uploadTimeoutTitle', t('otaFlow.uploadTimeoutBody'), true);
