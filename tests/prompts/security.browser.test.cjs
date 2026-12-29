@@ -2,7 +2,7 @@ const {primary}=require('./glass-pixels.cjs')
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {launchChrome} = require('./browser-launch.cjs');
-const { startFixture, pageUrl } = require('../macos27-r2/lib.cjs');
+const { startFixture, pageUrl } = require('../webui/fixture.cjs');
 
 let browser;
 test.before(async () => { browser = await launchChrome(); });
@@ -508,7 +508,7 @@ test('Single-computer grants, delivery, root-only controls and user-visible prod
 test('Remote access handles empty lists, long labels and keyboard navigation in both languages', async t => {
     const fx=await startFixture(process.env.PROJECT_WEB_ROOT || 'components/ts_webui/frontend/dist');
     t.after(()=>fx.stop());
-    const rows=require('../macos27/security-long-profile.json');
+    const rows=require('../webui/security-long-profile.json');
     for (const lang of ['zh-CN','en-US']) for (const empty of [true,false]) {
         const page=await browser.newPage({reducedMotion:'reduce'});
         page.setDefaultTimeout(5000);

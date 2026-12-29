@@ -30,6 +30,8 @@ class CssMinifyTests(unittest.TestCase):
         self.assertIn('@media not (hover:hover)', result)
         self.assertIn('.btn:not(.disabled)', result)
         self.assertNotIn(':not (', result)
+        self.assertEqual(module.minify_css('@supports not (display: grid) { .a + .b { color: red; } }'),
+                         '@supports not (display:grid){.a + .b{color:red}}')
 
 
 class SpiffsTests(unittest.TestCase):

@@ -1,5 +1,5 @@
 // Local fixture routes license operations into the same C code as the firmware.
-const L = require('../macos27-r2/lib.cjs');
+const L = require('../webui/fixture.cjs');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const {spawn} = require('node:child_process');

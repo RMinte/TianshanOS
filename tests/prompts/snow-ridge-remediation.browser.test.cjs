@@ -720,15 +720,20 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
         async function checkSliders(root) {
             const hue = page.locator(root + ' .sl.hue input[type=range]');
             await hue.scrollIntoViewIfNeeded();
+            async function checkActive(active) {
+                await page.waitForTimeout(350); // 240 ms spectrum fade
+                for (const kind of ['hue', 'sat']) {
+                    const frame = await capture(page, page.locator(root + ' .sl.' + kind));
+                    const color = chroma(frame.rgb(frame.width / 2, frame.height / 2));
+                    assert.ok(kind === active ? color > 80 : color < 20, root + ' ' + kind + ' chroma ' + color);
+                }
+            }
+            await page.mouse.move(1, 1);
             await hue.focus();
             assert.ok(await hue.evaluate(el => el.matches(':focus-visible')));
+            await checkActive('hue');
             await page.locator(root + ' .sl.sat').hover();
-            await page.waitForTimeout(350);
-            for (const kind of ['hue', 'sat']) {
-                const frame = await capture(page, page.locator(root + ' .sl.' + kind));
-                const color = chroma(frame.rgb(frame.width / 2, frame.height / 2));
-                assert.ok(kind === 'hue' ? color < 20 : color > 80, root + ' ' + kind + ' chroma ' + color);
-            }
+            await checkActive('sat');
         }
         await checkSliders('.led-device-card');
 
@@ -792,7 +797,7 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
                 const exportBtn = document.getElementById('fan-export-btn').getBoundingClientRect();
                 const saveBtn = document.getElementById('fan-settings-save-btn').getBoundingClientRect();
                 const visible = Array.from(document.querySelectorAll('[data-glass-toast]:has(.device-notice.show)'))
-                    .filter(el => !el.inert && parseFloat(getComputedStyle(el).opacity) > 0.1 && el.getBoundingClientRect().bottom > 0)
+                    .filter(el => !el.inert && parseFloat(getComputedStyle(el).opacity) > 0.1)
                     .map(el => el.getBoundingClientRect())
                     .sort((a, b) => a.top - b.top);
                 let noOverlap = true;
@@ -803,14 +808,14 @@ test('Group 7: Toast P2-05 multi-toast strict non-overlap (667x375 & 390x640), r
                 const hitExport = document.elementFromPoint(exportBtn.left + exportBtn.width / 2, exportBtn.top + exportBtn.height / 2);
                 const hitSave = document.elementFromPoint(saveBtn.left + saveBtn.width / 2, saveBtn.top + saveBtn.height / 2);
                 return {
-                    atLeastOneVisible: visible.length >= 1,
+                    allVisible: visible.length === 3 && visible.every(r => r.width > 0 && r.height > 0 && r.top >= 0 && r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight),
                     noOverlap,
                     allAboveSf,
                     exportClickable: !!hitExport && (hitExport.id === 'fan-export-btn' || !!hitExport.closest('#fan-export-btn')),
                     saveClickable: !!hitSave && (hitSave.id === 'fan-settings-save-btn' || !!hitSave.closest('#fan-settings-save-btn'))
                 };
             });
-            assert.deepEqual(check, { atLeastOneVisible: true, noOverlap: true, allAboveSf: true, exportClickable: true, saveClickable: true }, `Failed at ${vp.width}x${vp.height}`);
+            assert.deepEqual(check, { allVisible: true, noOverlap: true, allAboveSf: true, exportClickable: true, saveClickable: true }, `Failed at ${vp.width}x${vp.height}`);
         }
 
         // Start collapsed, then reach the oldest notification through normal pointer interaction.

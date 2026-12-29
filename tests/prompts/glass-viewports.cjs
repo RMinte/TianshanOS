@@ -2,7 +2,7 @@
 const fs=require('node:fs')
 const path=require('node:path')
 const {chromium,webkit}=require('playwright')
-const {startFixture,pageUrl}=require('../macos27-r2/lib.cjs')
+const {startFixture,pageUrl}=require('../webui/fixture.cjs')
 const root=path.resolve(process.env.TS_TEST_WEB_ROOT||'components/ts_webui/frontend/dist')
 const out=path.resolve(process.env.TS_GLASS_RESULTS||'output/playwright/viewports')
 const routes={login:'/',system:'/',network:'/network',files:'/files',terminal:'/terminal',automation:'/automation',commands:'/automation?view=commands',security:'/security',ota:'/ota'}

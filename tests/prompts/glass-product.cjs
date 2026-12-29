@@ -1,7 +1,7 @@
 // Run after npm run product-pair. Only synthetic fixture data is ever submitted.
 const fs=require('node:fs'),path=require('node:path')
 const {createHash}=require('node:crypto')
-const {launch,startFixture,pageUrl}=require('../macos27-r2/lib.cjs')
+const {launch,startFixture,pageUrl}=require('../webui/fixture.cjs')
 const {probe}=require('./glass-trace.cjs')
 const base=path.resolve(__dirname,'../../components/ts_webui/frontend/dist-lab/product')
 const out=process.env.TS_GLASS_PRODUCT?path.resolve(process.env.TS_GLASS_PRODUCT):path.resolve(__dirname,'../../output/playwright/product')

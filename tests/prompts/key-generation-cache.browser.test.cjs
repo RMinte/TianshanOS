@@ -37,7 +37,7 @@ for(const lang of ['zh-CN','en-US'])test(`${lang}: cached old API, app and langu
   if(url.pathname==='/'){res.setHeader('Content-Type','text/html');res.end(upgraded?index:oldIndex);return;}
   if(['/js/api.js','/js/controllers.js',`/js/lang/${lang}.js`].includes(url.pathname))assets.push(req.url);
   if(url.pathname==='/js/api.js'||url.pathname==='/js/controllers.js'){res.setHeader('Content-Type','application/javascript');res.end(url.pathname==='/js/api.js'?(upgraded?api:oldApi):(upgraded?app:oldApp));return;}
-  const file=path.resolve(root,'.'+url.pathname);if(!file.startsWith(root+'/')){res.writeHead(403).end();return;}
+  const file=path.resolve(root,'.'+url.pathname);if(!file.startsWith(root+path.sep)){res.writeHead(403).end();return;}
   fs.readFile(file,(e,data)=>{if(e){res.writeHead(404).end();return;}res.setHeader('Content-Type',({'.js':'application/javascript','.css':'text/css'})[path.extname(file)]||'application/octet-stream');
    if(!upgraded&&url.pathname===`/js/lang/${lang}.js`)data=Buffer.from(data.toString().replace(/    keyGeneration: \{[\s\S]*?\n\},\n\n/,''));res.end(data);
   });

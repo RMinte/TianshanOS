@@ -1,3 +1,4 @@
+const {serveAsset} = require('../webui/assets.cjs');
 // A real browser page wired to a fake device, shared by the failure-message suites.
 //   const kit = require('./pagekit.cjs');  kit.install();   // registers before/after hooks that start and stop the browser
 //   await kit.withPage('zh-CN', call => response, async ({page, calls}) => { ... });
@@ -62,15 +63,7 @@ async function open(language, respond = () => undefined, {viewport, hasTouch = f
             });
             return;
         }
-        const file = path.resolve(root, '.' + (url.pathname === '/' ? '/index.html' : url.pathname));
-        if (!file.startsWith(root + '/')) { res.writeHead(403).end(); return; }
-        const compressed = process.env.TS_TEST_WEB_GZIP === '1' && fs.existsSync(file + '.gz');
-        fs.readFile(compressed ? file + '.gz' : file, (error, data) => {
-            if (error) { res.writeHead(404).end(); return; }
-            if (compressed) { res.setHeader('Content-Encoding', 'gzip'); res.setHeader('Vary', 'Accept-Encoding'); }
-            res.setHeader('Content-Type', ({'.js': 'application/javascript', '.html': 'text/html', '.css': 'text/css', '.woff': 'font/woff', '.woff2': 'font/woff2', '.svg': 'image/svg+xml'})[path.extname(file)] || 'application/octet-stream');
-            res.end(data);
-        });
+        serveAsset(root, url.pathname, res, process.env.TS_TEST_WEB_GZIP === '1');
     };
     const server = tlsOptions ? https.createServer(tlsOptions, handler) : http.createServer(handler);
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });

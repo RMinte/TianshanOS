@@ -117,10 +117,14 @@ for (const language of ['zh-CN', 'en-US']) {
             assert.equal(await more.getAttribute('aria-expanded'), 'true');
             await more.click();
             assert.equal(await detail.isHidden(), true);
+            const box = await toast.boundingBox();
             await page.locator('[data-glass-toast]:has(#toast) > button[aria-label]').click();
             assert.equal(await page.locator('#toast.show').count(),0);
-            // a hidden toast must not sit invisibly over the page
-            assert(await page.locator('.device-notice').evaluateAll(nodes=>nodes.every(e=>getComputedStyle(e).pointerEvents==='none')));
+            // Hit-test the old position, including the region that outlives the notice.
+            assert(await page.evaluate(({x,y,width,height}) => {
+                const hit = document.elementFromPoint(x + width/2, y + height/2);
+                return hit && !hit.closest('[data-glass-toast], [data-slot="toast-region"]');
+            }, box), 'The dismissed toast still intercepts clicks');
         });
     });
 

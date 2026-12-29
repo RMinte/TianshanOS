@@ -1,3 +1,4 @@
+const {serveAsset} = require('../webui/assets.cjs');
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
@@ -42,13 +43,7 @@ for(const language of ['zh-CN','en-US']) {
    if(url.pathname==='/js/api.js') {
     assetRequests.push(req.url);res.setHeader('Content-Type','application/javascript');res.end(upgraded?api:oldApi);return;
    }
-   const file=path.resolve(root,'.'+url.pathname);
-   if(!file.startsWith(root+'/')){res.writeHead(403).end();return;}
-   fs.readFile(file,(error,data)=>{
-    if(error){res.writeHead(404).end();return;}
-    res.setHeader('Content-Type',({'.js':'application/javascript','.css':'text/css','.woff2':'font/woff2','.svg':'image/svg+xml'})[path.extname(file)]||'application/octet-stream');
-    res.end(data);
-   });
+   serveAsset(root, url.pathname, res);
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const base=`http://127.0.0.1:${server.address().port}`;

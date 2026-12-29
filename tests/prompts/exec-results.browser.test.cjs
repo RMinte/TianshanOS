@@ -1,15 +1,12 @@
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
-const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const {assetServer} = require('../webui/assets.cjs');
+const fs=require('node:fs'), path=require('node:path');
 const {launchChrome} = require('./browser-launch.cjs');
 const {root}=require('./harness.cjs');
 let server,browser,base;
 before(async()=>{
- server=http.createServer((req,res)=>{
-  const rel=decodeURIComponent(new URL(req.url,'http://local').pathname),file=path.resolve(root,'.'+(rel==='/'?'/index.html':rel));
-  if(!file.startsWith(root+'/')){res.writeHead(403).end();return;}
-  fs.readFile(file,(e,data)=>{if(e){res.writeHead(404).end();return;}const ext=path.extname(file);res.setHeader('Content-Type',({'.js':'application/javascript','.html':'text/html','.css':'text/css'})[ext]||'application/octet-stream');res.end(data);});
- });
+ server=assetServer(root);
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));base=`http://127.0.0.1:${server.address().port}`;
  browser=await launchChrome();
 });

@@ -1,7 +1,8 @@
+const {serveAsset} = require('../webui/assets.cjs');
 const {choose}=require('./choice.cjs');
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
-const http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const http=require('node:http');
 const {launchChrome} = require('./browser-launch.cjs');
 const {root}=require('./harness.cjs');
 let browser,server,base,state;
@@ -29,8 +30,7 @@ before(async()=>{
    if(u.pathname==='/api/v1/ssh/hosts/list'||u.pathname==='/api/v1/hosts/list')return send(res,{code:0,data:{hosts:[]}});
    return send(res,{code:0,data:{}});
   }
-  const file=path.resolve(root,'.'+(u.pathname==='/'?'/index.html':u.pathname));if(!file.startsWith(root+'/')){res.writeHead(403).end();return;}
-  fs.readFile(file,(e,data)=>{if(e){res.writeHead(404).end();return;}res.setHeader('Content-Type',({'.js':'application/javascript','.html':'text/html','.css':'text/css'})[path.extname(file)]||'application/octet-stream');res.end(data);});
+  serveAsset(root, u.pathname, res);
  });
  await new Promise(r=>server.listen(0,'127.0.0.1',r));base=`http://127.0.0.1:${server.address().port}`;
  browser=await launchChrome();

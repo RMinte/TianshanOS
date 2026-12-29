@@ -1,7 +1,7 @@
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const {launchChrome} = require('./browser-launch.cjs');
-const {startFixture} = require('../macos27-r2/lib.cjs');
+const {startFixture} = require('../webui/fixture.cjs');
 const {root} = require('./harness.cjs');
 let browser, fixture;
 
@@ -61,12 +61,12 @@ for (const reason of ['guest','local expiry','invalid','401','AUTH','reauth']) {
                 await route.fulfill({response,body});
             });
         }
-        const url = fixture.origin + '/?state=populated&observe&role=' + (reason === 'guest'?'guest':'root')
+        const url = fixture.origin + '/?state=populated&role=' + (reason === 'guest'?'guest':'root')
             + '#/security?' + (reauth ? 'reauth=1&' : '') + 'resume=custom';
         try {
-            await page.goto(url);
+            await Promise.all([remote && page.waitForRequest('**/api/v1/auth/status'), page.goto(url)]);
             if (remote) {
-                await page.waitForFunction(() => window.ws && window.__macos27Observation.requests.length);
+                await page.waitForFunction(() => !!window.ws);
                 assert.equal(await page.evaluate(() => document.documentElement.dataset.auth),'checking');
                 assert(await page.locator('#app').isHidden());
                 assert(await page.locator('#login-modal').isHidden());
@@ -82,7 +82,7 @@ for (const reason of ['guest','local expiry','invalid','401','AUTH','reauth']) {
         await expectLock(page,remote || reason === 'local expiry');
         assert.equal(new URL(page.url()).hash,'#/security?resume=custom');
         assert.equal(await page.evaluate(() => localStorage.getItem('ts_token')),null);
-        assert.equal(await page.evaluate(() => window.__macos27Observation.sockets.created),0);
+        assert.equal(await page.evaluate(() => WebSocket.created),0);
         assert.deepEqual(requests,remote ? ['auth/status'] : []);
         if (reauth) {
             await page.locator('#password').fill('fixture');
@@ -140,19 +140,18 @@ test('login controls, inline errors, real submission, expiry, re-entry and logou
     assert(await page.locator('#app').isHidden());
     assert.deepEqual(requests,['auth/login']);
     await page.evaluate(() => {
-        window.addEventListener('authChanged', () => {
-            const started = performance.now();
-            new MutationObserver((_,observer) => {
-                if (!document.getElementById('login-modal').classList.contains('hidden')) return;
-                window.unlockTime = performance.now() - started;
-                observer.disconnect();
-            }).observe(document.getElementById('login-modal'),{attributes:true});
-        },{once:true});
+        // With reduced motion the workspace should be ready for the first paint
+        // after authentication, even on a busy runner.
+        window.addEventListener('authChanged', () => requestAnimationFrame(() => {
+            window.unlockedAtPaint = document.documentElement.dataset.auth === 'authenticated' &&
+                document.getElementById('login-modal').classList.contains('hidden');
+        }), {once: true});
     });
     await page.locator('#password').fill('fixture');
     await page.locator('#password').press('Enter');
     await page.locator('.page-network').waitFor();
-    assert((await page.evaluate(() => window.unlockTime)) <= 150);
+    await page.waitForFunction(() => window.unlockedAtPaint !== undefined);
+    assert(await page.evaluate(() => window.unlockedAtPaint), 'Login gate still active at first paint');
     assert(!requests.includes('ota/version'));
     assert(await page.locator('.mobile-sections').getByRole('tab',{name:'终端',exact:true}).isHidden());
     assert.equal(await page.locator('#password').getAttribute('type'),'password');
