@@ -63,6 +63,10 @@ test('Appearance keeps its trigger and slider, refreshing the glass before the p
     const list=document.querySelector('#'+id+' > [data-glass-list]')
     return list&&getComputedStyle(list).opacity==='1'
    },id)
+   assert(await page.locator('#'+id).evaluate(panel=>{
+    const box=panel.getBoundingClientRect(),list=panel.querySelector('[data-glass-list]').getBoundingClientRect()
+    return list.left>=box.left&&list.top>=box.top&&list.right<=box.right&&list.bottom<=box.bottom
+   }),id+' choices stay inside the glass')
    await page.keyboard.press('Escape')
    await page.locator('#'+id).waitFor({state:'hidden'})
   }
