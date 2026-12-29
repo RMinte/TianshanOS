@@ -1,8 +1,8 @@
 import { setFieldText } from "../../fieldText"
 import {
     bindConfigurationEditor, capturePageValidity, configText, configurationEditorRead,
-    configurationEditorSave, configurationRead, configurationResult, configurationVersion,
-    deleteConfiguration, recordConfigurationList, refreshConfigurationViews
+    configurationEditorSave, configurationRead, commitAutomationToggle, configurationVersion,
+    deleteConfiguration, recordConfigurationList
 } from "../config/store.js"
 import { hsvToHex, hexToHs } from "../led/editor.js"
 import { filterConfig, paramLabels, getParamLabel } from "../led/matrix.js"
@@ -495,24 +495,7 @@ async function toggleSource(id, enable) {
     const op = enable ? 'source.enable' : 'source.disable';
     const endpoint = enable ? 'automation.sources.enable' : 'automation.sources.disable';
     const params = { name: sourceNames.get(id) || id };
-    const current = capturePageValidity();
-    try {
-        // The source is checked against the displayed complete configuration.
-        const result = await api.call(endpoint, {id, active_version: configurationVersion('sources')});
-        if (!current()) return;
-        await configurationResult(result);
-        if (result.code === 0) {
-            showToast(t(`failure.ops.${op}.done`, params), 'success');
-
-        } else {
-            const failure = reportFailure({ op, params, result, endpoint });
-            // the switch the user flipped is stale: show the real state
-            if (['configuration_changed', 'not_found', 'save_outcome_unknown'].includes(failure.token)) await refreshConfigurationViews();
-        }
-    } catch (error) {
-        if (!current()) return;
-        reportFailure({ op, params, error, endpoint, write: true });
-    }
+    return commitAutomationToggle(endpoint, () => api.call(endpoint,{id,active_version:configurationVersion('sources')}), op, params);
 }
 
 /**

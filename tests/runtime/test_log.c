@@ -22,7 +22,7 @@
 #define portMUX_INITIALIZER_UNLOCKED PTHREAD_MUTEX_INITIALIZER
 typedef void *TaskHandle_t;
 typedef int (*vprintf_like_t)(const char *,va_list);
-typedef struct {uint32_t timestamp_ms;int level;char tag[16],message[256],task_name[16];} ts_log_entry_t;
+typedef struct {uint32_t timestamp_ms;int level;char tag[16],message[256],task_name[16];uint64_t seq;} ts_log_entry_t;
 static void *xTaskGetCurrentTaskHandle(void) {return (void *)(uintptr_t)pthread_self();}
 static const char *pcTaskGetName(void *p) {(void)p;return "test";}
 static int64_t esp_timer_get_time(void) {return 123000;}
@@ -61,6 +61,7 @@ static struct {
  ts_log_callback_node_t *callbacks;
  struct {ts_log_entry_t *entries;size_t head,count,capacity;} buffer;
  unsigned logs_dropped,total_logs_captured;
+ uint64_t last_seq;
  _Atomic unsigned capture_dropped,capture_truncated;
 } s_log_ctx;
 static pthread_mutex_t s_capture_lock=PTHREAD_MUTEX_INITIALIZER;
@@ -82,7 +83,8 @@ static int sink_printf(const char *format,...) {va_list a;va_start(a,format);int
 #undef vprintf
 static void own_emit(const char *format,...) {va_list a;va_start(a,format);ts_log_v(TS_LOG_INFO,"own",format,a);va_end(a);}
 static unsigned callback_count;
-static void recursive_callback(const ts_log_entry_t *entry,void *unused) {++callback_count;own_emit("callback record");}
+static uint64_t callback_seq;
+static void recursive_callback(const ts_log_entry_t *entry,void *unused) {callback_seq=entry->seq;++callback_count;own_emit("callback record");}
 
 static _Atomic unsigned output_calls;
 static int output(const char *fmt,va_list args) {
@@ -106,12 +108,20 @@ int main(void) {
  pthread_t threads[4];for(int i=0;i<4;++i)pthread_create(&threads[i],NULL,thread,NULL);
  for(int i=0;i<4;++i)pthread_join(threads[i],NULL);
  assert(output_calls==4008);assert(s_log_ctx.capture_truncated==5);
+ // The last ringful must be ordered even when capture slots were contended.
+ assert(s_log_ctx.buffer.count==16);
+ for(unsigned i=0;i<16;i++)assert(entries[(s_log_ctx.buffer.head+i)%16].seq==s_log_ctx.last_seq-15+i);
  s_log_ctx.global_level=TS_LOG_VERBOSE;s_log_ctx.output_mask=TS_LOG_OUTPUT_CONSOLE|TS_LOG_OUTPUT_BUFFER;
  memset(text,'z',4096);text[4096]=0;unsigned head=s_log_ctx.buffer.head;
  own_emit("%s",text);assert(strlen(console_output)==strlen("I own: ")+4096+1);assert(s_log_ctx.buffer.head==(head+1)%16);
  assert(strstr(entries[head].message," ..."));
  console_size=0;console_output[0]=0;ts_log_callback_node_t callback={.callback=recursive_callback,.min_level=TS_LOG_VERBOSE};s_log_ctx.callbacks=&callback;
+ head=s_log_ctx.buffer.head;
+ uint64_t previous=entries[(head+15)%16].seq;
  own_emit("outer record");assert(callback_count==1&&callback.readers==0&&s_log_ctx.active_writers==0);s_log_ctx.callbacks=NULL;
+ assert(callback_seq==previous+1 && entries[head].seq==callback_seq);
+ assert(entries[(head+1)%16].seq==callback_seq+1);
  installed_hook=ts_log_vprintf_hook;head=s_log_ctx.buffer.head;ts_log_enable_esp_capture(false);emit("disabled capture\n");assert(s_log_ctx.buffer.head==head);ts_log_enable_esp_capture(true);emit("enabled capture\n");assert(s_log_ctx.buffer.head==(head+1)%16);
+ assert(entries[head].seq==callback_seq+2);
  puts("PASS actual log hook/parser: full 510..4096 output, bounded UTF-8 preview, ANSI, concurrent capture/drop, full own output, callback recursion, capture toggle");
 }

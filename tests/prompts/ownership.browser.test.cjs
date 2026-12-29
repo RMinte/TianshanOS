@@ -86,27 +86,129 @@ test('terminal logs receive history and live messages only while the modal is op
   const message=text=>modal.locator('.log-message').getByText(text,{exact:true});
   const send=frame=>page.evaluate(frame=>ws.ws.message(frame),frame);
   const logCommands=()=>page.evaluate(()=>ws.ws.sent.map(frame=>frame.type).filter(type=>type.startsWith('log_')));
-  await page.getByRole('button',{name:'System logs',exact:true}).click();
+  const open=()=>page.getByRole('button',{name:'System logs',exact:true}).click();
+  const refresh=()=>modal.getByRole('button',{name:'Refresh logs',exact:true}).click();
+  const ack=()=>send({type:'log_subscribed',minLevel:3});
+  const history=message=>send({type:'log_history',logs:[{message}]});
+  const close=async()=>{await modal.locator('#terminal-logs-close').click();await modal.waitFor({state:'hidden'});};
+  await open();
   await modal.waitFor({state:'visible'});
+  assert.deepEqual(await logCommands(),['log_subscribe']);
+  await page.evaluate(()=>window.dispatchEvent(new Event('languageChanged')));
+  await modal.locator('#modal-ws-status.connecting').waitFor();
+  await ack();
+  await modal.locator('#modal-ws-status.connected').waitFor();
   assert.deepEqual(await logCommands(),['log_subscribe','log_get_history']);
-  await send({type:'log_history',logs:[{message:'initial history'}]});
+  await history('initial history');
   await message('initial history').waitFor();
-  await send({type:'log',message:'live update'});
-  await message('live update').waitFor();
-  await modal.getByRole('button',{name:'Refresh logs',exact:true}).click();
+  await refresh();
   assert.deepEqual(await logCommands(),['log_subscribe','log_get_history','log_get_history']);
-  await send({type:'log_history',logs:[{message:'refreshed history'}]});
+  await send({type:'log',message:'live update'});
+  await history('refreshed history');
   await message('refreshed history').waitFor();
+  await message('live update').waitFor();
   assert.equal(await message('initial history').count(),0);
-  await modal.locator('#terminal-logs-close').click();
-  await modal.waitFor({state:'hidden'});
-  assert.deepEqual(await logCommands(),['log_subscribe','log_get_history','log_get_history','log_unsubscribe']);
+
+  await refresh();
+  await modal.getByRole('button',{name:'Clear logs',exact:true}).click();
+  await history('before clear');
+  assert.equal(await page.evaluate(()=>modalLogEntries.size),0);
+  await page.evaluate(()=>ws.suspend());
+  await modal.locator('#modal-ws-status.connecting').waitFor();
+  await page.evaluate(()=>{ws.connect();ws.ws.open();ws.ws.message({type:'auth_ok'});});
+  await ack();
+  assert.deepEqual(await logCommands(),['log_subscribe']);
+  await refresh();
+  await close();
+  await open();
+  await history('old window');
+  assert.equal(await page.evaluate(()=>modalLogEntries.size),0);
+  await ack();
+  assert.deepEqual(await logCommands(),['log_subscribe','log_get_history','log_unsubscribe','log_subscribe','log_get_history']);
+  // Previous history did not reply. A retry cannot mistake it for the next snapshot.
+  await refresh();
+  await history('late history');
+  await ack();
+  assert.deepEqual((await logCommands()).slice(5),['log_subscribe','log_get_history']);
+  await history('fresh');
+  assert.deepEqual(await page.evaluate(()=>[...modalLogEntries.values()].map(e=>e.message)),['fresh']);
+  await close();
+  await page.evaluate(()=>ws.onConnect());
+  assert.deepEqual((await logCommands()).slice(7),['log_unsubscribe']);
   await send({type:'log',message:'late live update'});
-  assert.equal(await page.evaluate(()=>modalLogEntries.length),0);
-  await send({type:'log_history',logs:[{message:'late history'}]});
-  assert.equal(await page.evaluate(()=>modalLogEntries.length),0);
+  await history('late history');
+  assert.equal(await page.evaluate(()=>modalLogEntries.size),0);
+  await open();
+  await close();
+  await open();
+  await ack(); // closing the previous window did not retract its pending acknowledgement
+  await modal.locator('#modal-ws-status.connecting').waitFor();
+  await ack();
+  await modal.locator('#modal-ws-status.connected').waitFor();
+  await page.evaluate(()=>{ws.suspend();ws.connect();ws.ws.open();ws.ws.message({type:'auth_ok'});});
+  await ack();
+  assert.deepEqual(await logCommands(),['log_subscribe','log_get_history']);
+  await send({type:'auth_error',message:'Permission denied'});
+  assert(await page.evaluate(()=>ws.authenticated));
+  await modal.locator('#modal-ws-status.connecting').waitFor();
   assert.deepEqual(errors,[]);
  } finally {await context.close();}
+});
+
+test('terminal history and live frames share a sequence across refresh, clear and reconnect',async()=>{
+ const {page,context,errors}=await sessionPage('en-US');
+ try {
+  await formLogin(page,'root');
+  await page.locator('a.nav-link[href="#/terminal"]').click();
+  const connect=()=>page.evaluate(()=>{ws.connect();ws.ws.open();ws.ws.message({type:'auth_ok'});});
+  await connect();
+  await page.getByRole('button',{name:'System logs',exact:true}).click();
+  const modal=page.locator('#terminal-logs-modal');
+  const refresh=()=>modal.getByRole('button',{name:'Refresh logs',exact:true}).click();
+  const send=frame=>page.evaluate(frame=>ws.ws.message(frame),frame);
+  const ack=()=>send({type:'log_subscribed',minLevel:3});
+  const row=(seq,message=String(seq))=>({seq,message,timestamp:1234,level:2,tag:'same'});
+  const live=(seq,message)=>send({type:'log',...row(seq,message)});
+  const history=(...logs)=>send({type:'log_history',logs});
+  const rows=()=>modal.locator('.log-message').allTextContents();
+  await ack();
+  await live(2);
+  await history(row(1),row(2));
+  assert.deepEqual(await rows(),['1','2']);
+  await live(2);
+  assert.deepEqual(await rows(),['1','2']);
+
+  await refresh();
+  await live(4);
+  await live(5);
+  await history(row(3),row(4));
+  assert.deepEqual(await rows(),['3','4','5']);
+  await live(8,'later');
+  await live(7,'alarm');
+  await live(6,'alarm');
+  assert.deepEqual(await rows(),['3','4','5','alarm','alarm','later']);
+
+  await refresh();
+  await modal.getByRole('button',{name:'Clear logs',exact:true}).click();
+  await history(row(7));
+  await live(6);
+  await live(9);
+  assert.deepEqual(await rows(),['9']);
+  await refresh();
+  await history(row(6),row(7),row(8));
+  assert.deepEqual(await rows(),['6','7','8']);
+
+  await page.evaluate(()=>ws.suspend());
+  await connect();await ack();
+  await live(2,'new');
+  await history(row(1,'boot'),row(2,'new'));
+  assert.deepEqual(await rows(),['boot','new']);
+  await refresh();
+  await live(2,'new');
+  await history(row(1,'boot'));
+  assert.deepEqual(await rows(),['boot','new']);
+  assert.deepEqual(errors,[]);
+ }finally{await context.close();}
 });
 
 async function sessionView(page) {
@@ -790,14 +892,72 @@ for(const language of ['zh-CN','en-US']) {
  });
 }
 
+test('LED draft survives a late dashboard read, Matrix tabs and a late stop',async()=>{
+ const {page,context,errors}=await pageFor('en-US');
+ try{
+  await page.goto(base);
+  await page.waitForFunction(()=>i18n.isReady());
+  await page.evaluate(async()=>{
+   closeLoginModal();
+   const list=animation=>({code:0,data:{devices:[{name:'matrix',effects:['solid','breathing'],current:{on:false,animation,speed:13}}]}});
+   api.ledList=async()=>list('');
+   await loadSystemPage();
+   window.startRead=()=>{
+    api.ledList=()=>new Promise(resolve=>window.releaseRead=name=>resolve(list(name)));
+    window.reading=refreshSystemLeds();
+   };
+   window.starts=[];
+   api.ledEffectStart=async(...args)=>{starts.push(args);return {code:0}};
+   startRead();
+  });
+  await page.locator('[data-device="matrix"] .led-quick-effect').first().click();
+  const effects=page.locator('#led-modal .effect-btn');
+  await effects.last().click();
+  await page.evaluate(async()=>{
+   updateEffectSliderValue('matrix',82);
+   releaseRead('');await reading;
+   startRead();openLedModal('matrix','text');
+   releaseRead('solid');await reading;
+   openLedModal('matrix','effect');
+  });
+  assert.equal(await effects.last().getAttribute('aria-pressed'),'true');
+  await page.locator('#led-modal [role=switch]').click();
+  assert.deepEqual(await page.evaluate(()=>starts),[['matrix','breathing',{speed:82}]]);
+  await page.evaluate(()=>{
+   api.ledEffectStop=()=>new Promise(resolve=>window.releaseStop=()=>resolve({code:0}));
+   window.stopping=stopEffect('matrix');
+  });
+  await effects.first().click();
+  await page.evaluate(async()=>{releaseStop();await stopping});
+  assert.equal(await effects.first().getAttribute('aria-pressed'),'true');
+  assert.deepEqual(errors,[]);
+ }finally{await context.close();}
+});
+
 for (const language of ['zh-CN','en-US']) {
  test(`B07 LED buttons: explicit device off, all off and existing on policy ${language}`,async()=>{
   const {page,context,errors}=await pageFor(language),writes=[];
+  const batch=Promise.withResolvers();
+  let rejectOff=false;
+  const devices=['touch','board','matrix'].map(name=>({name,layout:name==='matrix'?'matrix':'strip',brightness:80,effects:['solid','breathing'],current:{on:true,animation:'breathing',speed:73,color:{r:0,g:0,b:255}}}));
   try {
    await page.route('**/api/v1/led/**',async route=>{
     const request=route.request(),endpoint=new URL(request.url()).pathname;
     if(request.method()==='POST')writes.push({endpoint,params:request.postDataJSON()});
-    const devices=['touch','board','matrix'].map(name=>({name,layout:name==='matrix'?'matrix':'strip',brightness:80,effects:['solid','breathing'],current:{on:true,animation:'breathing',speed:73,color:{r:0,g:0,b:255}}}));
+    if(rejectOff&&endpoint.endsWith('/clear'))return route.fulfill({json:{code:1}});
+    if(endpoint.endsWith('/clear')&&request.postDataJSON().device==='touch')await batch.promise;
+    if(request.method()==='POST'){
+     const {device,effect,speed,color}=request.postDataJSON(),row=devices.find(d=>d.name===device);
+     if(endpoint.endsWith('/clear'))row.current.on=false;
+     if(endpoint.endsWith('/stop'))row.current.animation='';
+     if(endpoint.endsWith('/fill')||effect){
+      row.current={on:true,animation:effect||'solid',speed:speed||50};
+      if(color){
+       const [r,g,b]=color.slice(1).match(/../g).map(x=>parseInt(x,16));
+       row.current.color={r,g,b};
+      }
+     }
+    }
     await route.fulfill({json:{code:0,data:endpoint.endsWith('/list')?{devices}:{}}});
    });
    await page.goto(base);await page.waitForFunction(()=>i18n.isReady());
@@ -817,23 +977,53 @@ for (const language of ['zh-CN','en-US']) {
    assert.equal(await info.locator('[data-glass-item]').innerText(),desc);
    await page.keyboard.press('Escape');await info.waitFor({state:'hidden'});
    assert.equal(writes.length,0);
+   const board=page.locator('[data-device="board"] .led-h');
+   await board.locator('button:has(use[href="#ri-stop-line"])').click();
+   await board.getByText(await page.evaluate(()=>t('ledPage.statusOn')),{exact:true}).waitFor();
    await page.locator('#toggle-matrix').click();
-   await page.waitForFunction(()=>ledStates.matrix===false);
+   await page.locator('#toggle-matrix[aria-pressed="false"]').waitFor();
    assert.equal(await status.textContent(),await page.evaluate(()=>t('ledPage.statusOff')));
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/clear',params:{device:'matrix',off:true}});
    await page.locator('#toggle-matrix').click();
-   await page.waitForFunction(()=>ledStates.matrix===true);
+   await page.locator('#toggle-matrix[aria-pressed="true"]').waitFor();
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/fill',params:{device:'matrix',color:'#ffffff'}});
-   const before=writes.length;await page.locator('#all-leds-off').click();
-   await page.waitForFunction(()=>['touch','board','matrix'].every(device=>ledStates[device]===false));
-   assert.deepEqual(writes.slice(before),['touch','board','matrix'].map(device=>({endpoint:'/api/v1/led/clear',params:{device,off:true}})));
+   await page.evaluate(()=>refreshSystemLeds());
+   const before=writes.length;
+   await page.locator('#all-leds-off').dblclick();
    await page.evaluate(()=>openLedModal('matrix','effect'));
    const power=page.locator('#led-modal [role=switch]');
+   assert(await power.isChecked());
+   batch.resolve();
+   await page.waitForFunction(()=>document.querySelectorAll('.led-power-btn[aria-pressed="false"]').length===3);
+   assert.equal(await power.isChecked(),false);
+   await page.evaluate(()=>closeLedModal());
+   assert.deepEqual(writes.slice(before),['touch','board','matrix'].map(device=>({endpoint:'/api/v1/led/clear',params:{device,off:true}})));
+   await page.evaluate(()=>openLedModal('matrix','effect'));
    assert.equal(await power.isChecked(),false);
    await power.click();
-   await page.waitForFunction(()=>document.getElementById('modal-device-enabled-matrix').checked);
-   await page.waitForFunction(()=>ledStates.matrix===true);
+   await page.locator('#toggle-matrix[aria-pressed="true"]').waitFor();
+   assert(await power.isChecked());
    assert.deepEqual(writes.at(-1),{endpoint:'/api/v1/led/effect/start',params:{device:'matrix',effect:'breathing',speed:73,color:'#0000ff'}});
+   rejectOff=true;
+   const denied=page.waitForResponse('**/api/v1/led/clear');
+   await power.click();
+   await denied;
+   await page.locator('#led-modal [role=switch]:enabled').waitFor();
+   assert(await power.isChecked());
+   assert.equal(await page.locator('#toggle-matrix').getAttribute('aria-pressed'),'true');
+   if(language==='en-US'){
+    await page.evaluate(()=>openLedModal('matrix','text'));
+    await page.locator('#modal-text-content').fill('ABC');
+    const submit=path=>Promise.all([page.waitForResponse('**/api/v1/led/'+path),page.locator('#led-modal button[form=led-editor-form][type=submit]').click()]);
+    await submit('text');
+    assert.equal(await status.textContent(),effect);
+    devices[2].current={on:true,animation:'solid',speed:50,color:{r:0,g:255,b:0}};
+    await page.evaluate(async()=>{await refreshSystemLeds();openLedModal('matrix','effect')});
+    assert.equal(await page.locator('#modal-effect-color-matrix').inputValue(),'#00ff00');
+    const start=writes.length;
+    await submit('effect/start');
+    assert.deepEqual(writes.slice(start),[{endpoint:'/api/v1/led/effect/start',params:{device:'matrix',effect:'solid',speed:50,color:'#00ff00'}}]);
+   }
    assert.deepEqual(errors,[]);
   }finally{await context.close();}
  });
@@ -862,6 +1052,10 @@ for (const language of ['zh-CN', 'en-US']) {
    });
    const topicFrames=()=>page.evaluate(()=>ws.ws.sent.filter(message=>message.type==='subscribe'&&message.topic));
    assert.deepEqual(await topicFrames(),initial.topics);
+   assert.equal(await page.evaluate(()=>{
+    ws.ws.message({type:'event'});
+    return subscriptionManager.subscriptions.get('system.dashboard').size;
+   }),1);
    const dashboard=usage=>page.evaluate(usage=>ws.ws.message({type:'data',topic:'system.dashboard',data:{cpu:{cores:[{id:0,usage},{id:1,usage}],total_usage:usage}},timestamp:1}),usage);
    await dashboard(13);await page.waitForFunction(()=>document.getElementById('cpu-avg')?.textContent==='13');
    assert.equal(await page.locator('#cpu-avg').isVisible(),true);

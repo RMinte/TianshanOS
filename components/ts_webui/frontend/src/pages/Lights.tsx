@@ -4,14 +4,14 @@ import {useInk} from '../ThemeControls'
 import './lights.css'
 import {model} from '../model'
 import {GlassButtonGroupItem} from '@/components/liquid-glass'
-import {CardToolbar,RevealAction} from '../Control'
+import {CardToolbar,Control,RevealAction} from '../Control'
 import {InfoTip} from '../InfoTip'
 import RangeSlider from '@/components/liquid-glass/controls/RangeSlider'
 
-type Light={name:string,label?:string,description:string,on:boolean,status:string,matrix:boolean,brightness:number,h:number,s:number}
+type Light={name:string,label?:string,description:string,on?:boolean,status:string,matrix:boolean,brightness:number,h:number,s:number}
 type Hooks={
  open:(device:string,tab:string)=>void,stop:(device:string)=>void,save:(device:string)=>void,toggle:(device:string)=>void,
- brightness:(device:string,value:number)=>void,color:(device:string,h:number,s:number)=>void,
+ brightness:(device:string,value:number)=>Promise<false|void>,color:(device:string,h:number,s:number)=>Promise<false|void>,
  hex:(h:number,s:number)=>string
 }
 type State={rows?:Light[],error?:{message:string,details?:string},hooks?:Hooks}
@@ -76,7 +76,7 @@ export function LightRange({id,label,value,min=0,max,step=1,kind,color,end,onInp
  </div>
 }
 type Color={h:number,s:number}
-export function HueSaturation({prefix,value,hex,commit,form=false}:{prefix:string,value:Color,form?:boolean,hex:Hooks['hex'],commit:(v:Color)=>void}){
+export function HueSaturation({prefix,value,hex,commit,form=false}:{prefix:string,value:Color,form?:boolean,hex:Hooks['hex'],commit:(v:Color)=>void|Promise<false|void>}){
  const [draft,preview]=useState(value)
  const [hovered,hover]=useState<Kind>()
  const [focused,focus]=useState<Kind>()
@@ -87,7 +87,7 @@ export function HueSaturation({prefix,value,hex,commit,form=false}:{prefix:strin
   const next={...draft,[name]:n}
   if(save&&next.s>0&&next.s<=3)next.s=0
   preview(next)
-  if(save)commit(next)
+  if(save)commit(next)?.then(ok=>{if(ok===false)preview(v=>v===next?value:v)})
  }
  const end=hex(draft.h,100),current=hex(draft.h,draft.s)
  const hue=<LightRange kind="hue" label={t('ledPage.hue')} id={prefix+'-hue'} value={draft.h} max={359} size={size} active={active==='hue'} hover={hover} focus={focus}
@@ -117,7 +117,7 @@ const Brightness=memo(function Brightness({name,initial,save}:{name:string,initi
  const [brightness,preview]=useState(initial)
  useLayoutEffect(()=>preview(initial),[initial])
  return <div className="led-br">{icon('sun-line')}
-  <LightRange size="md" color={accent} id={'brightness-'+name} label={t('led.brightness')} value={brightness} max={255} onInput={preview} onCommit={n=>save(name,n)}/>
+  <LightRange size="md" color={accent} id={'brightness-'+name} label={t('led.brightness')} value={brightness} max={255} onInput={preview} onCommit={async n=>{if(await save(name,n)===false)preview(v=>v===n?initial:v)}}/>
   <span className="t-value" id={'brightness-val-'+name}>{brightness}</span>
  </div>
 })
@@ -146,15 +146,15 @@ const Card=memo(function Card({light:l,hooks:a}:{light:Light,hooks:Hooks}){
   </div>
   <hr className="sep"/>
   <div className="led-f" role="group" aria-label={name}>
-   <RevealAction className={'led-power-btn'+(l.on?' on':'')} id={'toggle-'+name} aria-pressed={l.on} label={title} onClick={()=>a.toggle(name)}>{icon(l.on?'lightbulb-flash-line':'lightbulb-line')}</RevealAction>
+   <RevealAction className={'led-power-btn'+(l.on?' on':'')} id={'toggle-'+name} disabled={l.on===undefined} aria-pressed={l.on} label={title} onClick={()=>a.toggle(name)}>{icon(l.on?'lightbulb-flash-line':'lightbulb-line')}</RevealAction>
    {tabs.slice(0,l.matrix?4:1).map(([tab,glyph,label])=><RevealAction key={tab} className="led-quick-effect" label={label} onClick={()=>a.open(name,tab)}>{icon(glyph)}</RevealAction>)}
    <RevealAction label={t('led.saveConfig')} onClick={()=>a.save(name)}>{icon('save-line')}</RevealAction>
   </div>
  </div>
 })
-export function LightTools({refresh,configure}:{refresh:React.MouseEventHandler,configure:React.MouseEventHandler}){
+export function LightTools({refresh,configure,allOff}:{refresh:React.MouseEventHandler,configure:React.MouseEventHandler,allOff:React.MouseEventHandler}){
  const {rows,error}=lights.useValue()
- return <CardToolbar label={t('led.settingsTitle')}>
+ return <><CardToolbar label={t('led.settingsTitle')}>
   <GlassButtonGroupItem className="led-refresh-btn" onClick={refresh} reveal={t('common.refresh')}>
    {icon('refresh-line')}
   </GlassButtonGroupItem>
@@ -163,6 +163,7 @@ export function LightTools({refresh,configure}:{refresh:React.MouseEventHandler,
     {icon('prism-line')}
    </GlassButtonGroupItem>}
  </CardToolbar>
+ <Control id="all-leds-off" className="btn sm dg" onClick={allOff} disabled={!!error||!rows?.length}>{icon('cut-line')}{t('led.allOff')}</Control></>
 }
 export function Lights(){
  const {rows,error,hooks}=lights.useValue()

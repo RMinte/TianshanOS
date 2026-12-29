@@ -1174,6 +1174,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
                     
                     for (size_t i = 0; i < count; i++) {
                         cJSON *entry = cJSON_CreateObject();
+                        cJSON_AddNumberToObject(entry, "seq", (double)entries[i].seq);
                         cJSON_AddNumberToObject(entry, "timestamp", entries[i].timestamp_ms);
                         cJSON_AddNumberToObject(entry, "level", entries[i].level);
                         cJSON_AddStringToObject(entry, "levelName", 
@@ -1412,6 +1413,7 @@ static void log_ws_callback(const ts_log_entry_t *entry, void *user_data)
     // 构造日志消息
     cJSON *msg = cJSON_CreateObject();
     cJSON_AddStringToObject(msg, "type", "log");
+    cJSON_AddNumberToObject(msg, "seq", (double)entry->seq);
     cJSON_AddNumberToObject(msg, "timestamp", entry->timestamp_ms);
     cJSON_AddNumberToObject(msg, "level", entry->level);
     cJSON_AddStringToObject(msg, "levelName", 

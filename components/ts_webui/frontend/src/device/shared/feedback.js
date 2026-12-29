@@ -41,26 +41,39 @@ let toastTimer = null;
 let toastDeadline = 0;
 let toastPriority = 0;
 const toastItems = [];
-let toastStackInside = false;
+let toastHovered = false;
 let toastWindowBlurred = false;
 let toastLeaveTimer = null;
 const TOAST_MAX_VISIBLE = 3;
 
-function setToastInside(inside) {
+function setToastHovered(inside) {
     clearTimeout(toastLeaveTimer);
     if (inside) {
-        if (toastStackInside) return;
-        toastStackInside = true;
+        if (toastHovered) return;
+        toastHovered = true;
         syncToastTimers();
     } else {
         toastLeaveTimer = setTimeout(() => {
-            toastStackInside = false;
+            toastHovered = false;
             syncToastTimers();
         }, 60);
     }
 }
-function isToastPaused() {
-    return toastStackInside || !!document.hidden || toastWindowBlurred || toastItems.some(x => x.expanded);
+function isToastPaused(focus) {
+    // Blur supplies the next target, including null. A pointer click can leave
+    // a button focused after the pointer has already left the notification.
+    if (focus === undefined) {
+        focus = document.activeElement;
+        if (!focus?.matches(':focus-visible')) focus = null;
+    }
+    // The SDK calls onDismiss before moving focus off the closing host.
+    const region = focus?.closest?.('.notice-stack');
+    const live = region && !focus.closest('[data-ending-style],[inert]');
+    const host = live ? focus.closest('[data-glass-toast]') : null;
+    const key = host?.querySelector('[data-notice]')?.dataset.notice;
+    const head = live && !host && toastItems.length>1 && focus.closest('button');
+    return toastHovered || !!document.hidden || toastWindowBlurred ||
+        !!head || toastItems.some(item => item.expanded || item.key === key);
 }
 function syncToastFrontMeta() {
     const front = toastItems[0];
@@ -94,8 +107,8 @@ function armToastItem(item, ms) {
     item.timer = setTimeout(() => dismissToastItem(item), ms);
     syncToastFrontMeta();
 }
-function syncToastTimers() {
-    const paused = isToastPaused();
+function syncToastTimers(nextFocus) {
+    const paused = isToastPaused(nextFocus);
     const now = Date.now();
     for (const item of toastItems) {
         if (!Number.isFinite(item.duration) || item.duration <= 0) continue;
@@ -117,20 +130,25 @@ function syncToastTimers() {
     }
     syncToastFrontMeta();
 }
-function dismissToastItem(item) {
+function removeToastItem(item) {
     const index=toastItems.indexOf(item);
     if(index<0)return;
     clearTimeout(item.timer);
     toastItems.splice(index,1);
-    syncToastFrontMeta();
-    Tianshan.dismiss(item.key);
+    if (!toastItems.length) {
+        clearTimeout(toastLeaveTimer);
+        toastHovered = false;
+    }
+    syncToastTimers();
+    return true;
+}
+function dismissToastItem(item) {
+    if (removeToastItem(item)) Tianshan.dismiss(item.key);
 }
 function clearAllToasts() {
     for(const item of [...toastItems])dismissToastItem(item);
-    clearTimeout(toastLeaveTimer);
-    toastStackInside=false;
 }
-document.addEventListener('visibilitychange',syncToastTimers);
+document.addEventListener('visibilitychange',()=>syncToastTimers());
 window.addEventListener('blur',()=>{toastWindowBlurred=true;syncToastTimers();});
 window.addEventListener('focus',()=>{toastWindowBlurred=false;syncToastTimers();});
 
@@ -138,19 +156,17 @@ let noticeSequence=0;
 function publishNotice(next,attempt) {
     if(attempt&&!attempt.isCurrent())return;
     const front=toastItems[0];
-    if(!next.pinned&&!attempt&&front&&!front.pinned&&toastPriority>next.priority&&toastDeadline-Date.now()>next.duration)return;
     const previous=next.customId?toastItems.find(item=>item.customId===next.customId):
         (!next.rich&&front&&!front.rich&&front.type===next.type&&front.text===next.text?front:null);
-    if(previous){
-        clearTimeout(previous.timer);
-        toastItems.splice(toastItems.indexOf(previous),1);
-    }
+    if(!previous&&!next.pinned&&!attempt&&front&&!front.pinned&&toastPriority>next.priority&&toastDeadline-Date.now()>next.duration)return;
+    if(previous)clearTimeout(previous.timer);
     if(next.rich&&!next.customId){
         for(const item of [...toastItems])if(item.rich&&!item.expanded&&item.priority<=next.priority)dismissToastItem(item);
     }
     if(front&&!front.pinned&&!front.rich&&!front.customId&&front.type==='info'&&(next.rich||next.type!=='info'))dismissToastItem(front);
-    const item={...next,key:previous?.key||'notice-'+(++noticeSequence),onDismiss:()=>dismissToastItem(item)};
-    toastItems.unshift(item);
+    const item={...next,key:previous?.key||'notice-'+(++noticeSequence),onDismiss:()=>removeToastItem(item)};
+    if(previous)toastItems[toastItems.indexOf(previous)]=item;
+    else toastItems.unshift(item);
     if(toastItems.length>TOAST_MAX_VISIBLE){
         const oldest=toastItems.slice(1).reverse().filter(x=>!x.pinned&&!x.expanded).sort((a,b)=>a.priority-b.priority)[0];
         if(oldest)dismissToastItem(oldest);
@@ -167,8 +183,10 @@ function publishNotice(next,attempt) {
             if (item.armedAt === undefined && toastItems.includes(item)) armToastItem(item, item.remaining);
         };
     }
-    syncToastFrontMeta();
     Tianshan.notify(item);
+    // A replacement can unmount the focused Copy button during flushSync.
+    if (previous || next.pinned) syncToastTimers();
+    else syncToastFrontMeta();
     return item.customId;
 }
 function showToast(message,type='info',duration=3000,attempt=null,opts=null){
@@ -269,7 +287,7 @@ export {
     TOAST_MAX_VISIBLE, armToastItem, clearAllToasts, confirmAction, confirmSheet,
     copyTextToClipboard, dismissToastItem, editorReadFailure, failureNote, failureText, formatUptime,
     isToastPaused, languageToast, noticeSequence, publishNotice, reportCopyFailure, reportFailure,
-    setToastInside, shortUrl, showFailureToast, showKeyFailure, showToast, syncToastFrontMeta,
-    syncToastTimers, toastDeadline, toastItems, toastLeaveTimer, toastPriority, toastStackInside,
+    setToastHovered, shortUrl, showFailureToast, showKeyFailure, showToast, syncToastFrontMeta,
+    syncToastTimers, toastDeadline, toastItems, toastLeaveTimer, toastPriority, toastHovered,
     toastTimer, toastWindowBlurred
 }

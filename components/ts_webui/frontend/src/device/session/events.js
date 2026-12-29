@@ -1,10 +1,10 @@
 import {
     SubscriptionManager, setSubscriptionManagerState, setWsState, subscriptionManager, ws
 } from "./connection.js"
-import { resetCpuSmoother } from "../system/dashboard.js"
+import { loadSystemPage, refreshSystemPageOnce, resetCpuSmoother } from "../system/dashboard.js"
 import { handleSshExecMessage } from "../commands/execution.js"
 import { clearAllToasts, publishNotice, showToast, toastItems } from "../shared/feedback.js"
-import { getLevelName, handleModalLogMessage, modalLogEntries, renderModalLogs, updateModalWsStatus } from "../terminal/logs.js"
+import { handleModalLogMessage, resetLogConnection, subscribeToModalLogs, updateModalWsStatus } from "../terminal/logs.js"
 
 // =========================================================================
 //                         WebSocket
@@ -19,7 +19,7 @@ window.addEventListener('languageChanged', () => {
     renderWsStatus();
     clearAllToasts();
     if (lastPowerEvent) renderPowerNotice(lastPowerEvent);
-    updateModalWsStatus(webSocketConnected);
+    updateModalWsStatus();
 });
 
 let resumeWsAfterPageShow = false;
@@ -58,8 +58,16 @@ document.addEventListener('visibilitychange', () => {
 function setupWebSocket() {
     setWsState(new TianshanWS(
         (msg) => handleEvent(msg),
-        () => { renderWsStatus(true); subscriptionManager?.restore(); },
-        () => { resetCpuSmoother(); renderWsStatus(false); }
+        () => {
+            renderWsStatus(true);
+            subscriptionManager?.restore();
+            subscribeToModalLogs();
+        },
+        () => {
+            resetCpuSmoother();
+            renderWsStatus(false);
+            resetLogConnection();
+        }
     ));
     ws.disconnect();
 
@@ -84,65 +92,14 @@ function handleEvent(msg) {
         return;
     }
 
-    // 处理日志消息
-    if (msg.type === 'log') {
-        // 日志页面处理
-        if (typeof window.handleLogMessage === 'function') {
-            window.handleLogMessage(msg);
-        }
-
-        // 模态框实时日志处理
-        const modal = document.getElementById('terminal-logs-modal');
-        if (modal && !modal.classList.contains('hidden')) {
-            handleModalLogMessage(msg);
-        }
-        return;
-    }
-
-    // 处理日志订阅确认
-    if (msg.type === 'log_subscribed') {
-        if (typeof window.updateWsStatus === 'function') {
-            window.updateWsStatus(true);
-        }
-        return;
-    }
-
-    // 处理历史日志响应
-    if (msg.type === 'log_history') {
-        const logs = msg.logs || [];
-
-        // 日志页面
-        if (typeof window.logEntries !== 'undefined') {
-            window.logEntries = logs;
-            if (typeof window.renderFilteredLogs === 'function') {
-                window.renderFilteredLogs();
-            }
-            showToast(t('toast.logsLoadedCount', { count: logs.length }), 'success');
-        }
-
-        // 终端页面的日志模态框
-        const modal = document.getElementById('terminal-logs-modal');
-        if (modal && !modal.classList.contains('hidden')) {
-            modalLogEntries.length = 0;
-            modalLogEntries.push(...logs.map(log => ({
-                level: log.level || 3,
-                levelName: getLevelName(log.level || 3),
-                tag: log.tag || 'unknown',
-                message: log.message || '',
-                timestamp: log.timestamp || Date.now(),
-                task: log.task || ''
-            })));
-            renderModalLogs();
-        }
-
-        return;
-    }
+    if (msg.type === 'auth_error') return resetLogConnection();
+    if (msg.type === 'log' || msg.type === 'log_subscribed' || msg.type === 'log_history')
+        return handleModalLogMessage(msg);
 
     if (msg.type === 'event') {
-        // 刷新相关页面数据
-        if (router.currentPage) {
-            router.currentPage();
-        }
+        // A broadcast is not a navigation. Keep the current page and its subscriptions.
+        if (router.currentPage === loadSystemPage) void refreshSystemPageOnce();
+        return;
     }
 
     // 处理电压保护事件

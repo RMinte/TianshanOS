@@ -239,11 +239,24 @@ for (const lang of ['zh-CN','en-US']) {
             assert.match(await notice.textContent(),/11.20/);
             await p.click('#toast .toast-more');
             assert(await p.locator('#toast .toast-detail').isVisible());
+            await p.evaluate(()=>handlePowerEvent({state:'SHUTDOWN',voltage:10.5}));
+            await p.locator('#toast .toast-detail').waitFor({state:'hidden'});
+            await p.waitForFunction(()=>{
+                const alert=document.querySelector('[data-power="shutdownStarted"]');
+                if(!alert||alert.closest('[inert]'))return false;
+                const {x,y,width,height}=alert.getBoundingClientRect();
+                return alert.contains(document.elementFromPoint(x+width/2,y+height/2));
+            });
+            await p.click('#toast .toast-more');
+            assert(await notice.isVisible());
             await p.click('[data-glass-toast]:has(#toast) > button[aria-label]');
             await p.focus('#sd-fill-submit');
             await p.keyboard.press('Escape');
             await p.waitForSelector('[data-slot=toast-region] .device-notice.show[data-power]');
-            await p.evaluate(()=>handlePowerEvent({state:'NORMAL',event:'recovery_complete',voltage:12.7}));
+            await p.evaluate(()=>{
+                showToast('check','error',8000);
+                handlePowerEvent({state:'NORMAL',event:'recovery_complete',voltage:12.7});
+            });
             assert.match(await p.locator('.device-notice.show[data-power]').textContent(), /12.70/);
         });
     });

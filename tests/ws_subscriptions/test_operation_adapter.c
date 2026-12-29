@@ -217,11 +217,13 @@ void ts_console_request_interrupt(void){}
 esp_err_t ts_log_add_callback(ts_log_callback_t cb,ts_log_level_t l,void *arg,ts_log_callback_handle_t *out){(void)cb;(void)l;(void)arg;*out=(void*)1;return 0;}
 static int remove_log_result;
 esp_err_t ts_log_remove_callback(ts_log_callback_handle_t h){(void)h;return remove_log_result;}
+static const ts_log_entry_t log_fixture={.seq=UINT64_C(4294967303),.level=TS_LOG_INFO,
+ .message="SYNTHETIC PRIVATE LOG",.tag="fixture",.task_name="fixture"};
 static unsigned log_history_reads;
 static void (*log_history_hook)(void);
 size_t ts_log_buffer_search(ts_log_entry_t *e,size_t n,ts_log_level_t min,ts_log_level_t max,const char *tag,const char *keyword){
  (void)min;(void)max;(void)tag;(void)keyword;log_history_reads++;if(log_history_hook)log_history_hook();if(!n)return 0;
- memset(e,0,sizeof(*e));e->level=TS_LOG_INFO;strcpy(e->message,"SYNTHETIC PRIVATE LOG");strcpy(e->tag,"fixture");strcpy(e->task_name,"fixture");return 1;
+ *e=log_fixture;return 1;
 }
 httpd_handle_t ts_http_server_get_handle(void){return (void*)11;}
 void ts_http_server_set_stop_hooks(esp_err_t(*stop)(httpd_handle_t),void(*stopped)(httpd_handle_t)){(void)stop;(void)stopped;}

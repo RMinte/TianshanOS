@@ -256,6 +256,58 @@ test('empty, loading and unavailable states retain the dashboard widget and appr
   });
  }
 });
+for (const kind of ['rules','sources']) test(kind+' losing a write response advances the next engine version without replay',async()=>{
+ const d=fixture();
+ await kit.withPage('en-US',call=>{
+  if(call.endpoint==='automation/sources/list')return {code:0,data:d.status({sources:[{id:'input',type:'http',enabled:d.state.revision===1}]})};
+  if(call.endpoint==='automation/'+kind+'/list' && kind==='rules')return {code:0,data:d.status({rules:[{id:'r1',name:'Night',revision:7,enabled:d.state.revision===1}]})};
+  return d.respond(call);
+ },async({page,calls})=>{
+  await page.evaluate(()=>loadAutomationPage());
+  if(kind==='sources')await page.locator('#auto-sources').click();
+  const writes=[];
+  await page.route('**/api/v1/automation/'+kind+'/disable',route=>{
+   writes.push(route.request().postDataJSON());d.state.revision++;return route.abort();
+  });
+  const start=calls.length;
+  const toggle=page.locator('#'+kind+'-list [role=switch]');
+  await toggle.click();
+  await page.locator('#'+kind+'-list [role=switch][aria-checked=false]:enabled').waitFor();
+  assert.deepEqual(writes,[kind==='rules'?{id:'r1',active_version:version(1),expected_revision:7}:{id:'input',active_version:version(1)}]);
+  if(kind==='sources')await page.evaluate(()=>closeExternalSources());
+  const engine=page.locator('#automation-status [role=switch]');
+  await engine.click();
+  await page.locator('#automation-status [role=switch][aria-checked=false]:enabled').waitFor();
+  const ops=calls.slice(start);
+  assert.deepEqual(ops.filter(c=>c.endpoint==='automation/config/enable').map(c=>c.params),[{enabled:false,active_version:version(2)}]);
+  assert.equal(ops.filter(c=>c.endpoint==='automation/config/status').length,1);
+  assert.equal(ops.filter(c=>c.endpoint==='automation/status').length,2);
+ });
+});
+
+test('a delayed rule conflict cannot replace the newer engine version',async()=>{
+ const d=fixture();
+ await kit.withPage('en-US',d.respond,async({page,calls})=>{
+  await automation(page);
+  const pending=Promise.withResolvers();
+  await page.route('**/api/v1/automation/rules/enable',pending.resolve);
+  const late=page.evaluate(()=>toggleRule('r1',true));
+  const request=await pending.promise;
+  const engine=page.locator('#automation-status [role=switch]');
+  await engine.click();
+  await page.locator('#automation-status [role=switch][aria-checked=false]:enabled').waitFor();
+  const old=d.status({saved:false});
+  await engine.click();
+  await page.locator('#automation-status [role=switch][aria-checked=true]:enabled').waitFor();
+  const before=calls.length;
+  await request.fulfill({json:{code:4,message:'configuration_changed',data:old}});
+  await late;
+  assert.equal(calls.length,before);
+  assert.equal(await page.locator('#automation-status').getAttribute('data-version'),version(3));
+  assert.equal(await page.evaluate(()=>configurationList('rules').version),version(3));
+ });
+});
+
 test('a closed deployment cannot fill or unlock a newly opened key deployment',async()=>{
  const d=fixture();
  await kit.withPage('en-US',d.respond,async({page})=>{
@@ -265,10 +317,22 @@ test('a closed deployment cannot fill or unlock a newly opened key deployment',a
   await page.route('**/api/v1/ssh/copyid',route=>{pending=route;signal();});
   await page.locator('#deploy-btn').click();await seen;
   assert.equal(pending.request().postDataJSON().active_version,version(1));
+  const first=await page.evaluateHandle(()=>document.getElementById('deploy-key-modal')._configuration);
   await page.evaluate(()=>{hideDeployKeyModal();showDeployKeyModal('second-key');});
   await page.locator('#deploy-host').fill('192.0.2.99');
+  assert(await page.locator('#deploy-btn').isEnabled(),'a new sheet does not inherit the first submission');
+  const slow=Promise.withResolvers();
+  await page.route('**/api/v1/ssh/hosts/list',slow.resolve,{times:1});
+  const stale=page.evaluate(()=>refreshSshHostsList());
+  const firstRead=await slow.promise;
+  d.state.revision++;
+  await page.route('**/api/v1/ssh/hosts/list',r=>r.fulfill({json:{code:0,data:d.status({hosts:[{id:'current-host',host:'192.0.2.8'}]})}}));
   await pending.fulfill({json:{code:0,data:{deployed:true,registered:true,verified:true}}});
-  await page.waitForLoadState('networkidle');
+  await page.waitForFunction(context=>!context.busy,first);
+  await firstRead.fulfill({json:{code:0,data:{hosts:[],active_version:version(1)}}});
+  await stale;
+  assert.match(await page.locator('#ssh-hosts-table-body').textContent(),/current-host/);
+  assert.deepEqual(await page.evaluate(()=>[configurationVersion('hosts'),document.getElementById('deploy-key-modal')._configuration.version]),[version(2),version(1)]);
   assert.equal(await page.locator('#deploy-host').inputValue(),'192.0.2.99');
   assert.equal(await page.locator('#deploy-key-id').innerText(),'second-key');
   assert.equal(await page.locator('#deploy-result').isVisible(),false);
@@ -2132,9 +2196,17 @@ test('legacy commands route, tabs, engine switch and root access stay coordinate
 
 test('a lost rule create reply rechecks the device and never retries with a new ID',async()=>{
     const d=fixture();
+    let created;
     await kit.withPage('zh-CN',call=>{
-        if(call.endpoint==='automation/rules/add')return kit.DROP;
-        return d.respond(call);
+        if(call.endpoint==='automation/rules/add'){
+            // A dropped TLS connection can deliver the same request again.
+            created=call.params;
+            d.state.revision=2;
+            return kit.DROP;
+        }
+        const reply=d.respond(call);
+        if(created && call.endpoint==='automation/rules/list')reply.data.rules.push(created);
+        return reply;
     },async({page,calls})=>{
         await automation(page);
         await page.evaluate(()=>showAddRuleModal());
@@ -2146,7 +2218,10 @@ test('a lost rule create reply rechecks the device and never retries with a new 
         assert(writes.every(c=>c.params.id===writes[0].params.id));
         assert.equal(await page.inputValue('#rule-id'),writes[0].params.id);
         assert.equal(await page.inputValue('#rule-name'),'Draft');
-        assert(calls.slice(calls.indexOf(writes[0])+1).some(c=>c.endpoint==='automation/rules/list'));
+        const reads=calls.slice(calls.indexOf(writes[0])+1);
+        assert.equal(reads.filter(c=>c.endpoint==='automation/config/status').length,1);
+        assert.equal(reads.filter(c=>c.endpoint==='automation/rules/list').length,1);
+        assert.match(await page.locator('#rules-list').textContent(),/Draft/);
     });
 });
 

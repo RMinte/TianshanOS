@@ -413,6 +413,7 @@ void ts_led_preset_set_current_image(const char *device_name, const char *path)
     if (get_device_index(device_name) != MATRIX) return;
     strlcpy(s_current_image_path, path ? path : "", sizeof(s_current_image_path));
     if (path) {
+        s_current_color_valid[MATRIX] = false;
         s_current_animation[MATRIX][0] = '\0';
         s_current_qrcode[0] = '\0';
         s_current_qrcode_bg[0] = '\0';
@@ -574,7 +575,8 @@ esp_err_t ts_led_get_current_state(const char *device_name, ts_led_boot_config_t
     state->brightness = ts_led_device_get_brightness(dev);
     
     // 颜色
-    if (s_current_color_valid[idx]) {
+    state->color_valid = s_current_color_valid[idx];
+    if (state->color_valid) {
         state->color = s_current_color[idx];
     }
     
@@ -609,7 +611,7 @@ typedef struct {
     ts_led_effect_config_t config;
 } boot_filter_t;
 
-static esp_err_t read_boot_config(int idx, ts_led_boot_config_t *cfg, boot_filter_t *filter, bool *has_color)
+static esp_err_t read_boot_config(int idx, ts_led_boot_config_t *cfg, boot_filter_t *filter)
 {
     const char *prefix = get_nvs_prefix(idx);
     char key[16];
@@ -652,7 +654,7 @@ static esp_err_t read_boot_config(int idx, ts_led_boot_config_t *cfg, boot_filte
     }
     uint32_t rgb = cfg->qrcode_text[0] ? 0xffffff : 0;
     snprintf(key, sizeof(key), "%s.%s", prefix, cfg->qrcode_text[0] ? "qrclr" : "clr");
-    *has_color = nvs_get_u32(nvs, key, &rgb) == ESP_OK;
+    cfg->color_valid = nvs_get_u32(nvs, key, &rgb) == ESP_OK;
     cfg->color = (ts_led_rgb_t){rgb >> 16, rgb >> 8, rgb};
 
     if (filter && cfg->filter[0]) {
@@ -672,8 +674,7 @@ esp_err_t ts_led_get_boot_config(const char *device_name, ts_led_boot_config_t *
 {
     int idx = get_device_index(device_name);
     if (idx < 0 || !cfg) return ESP_ERR_INVALID_ARG;
-    bool has_color;
-    return read_boot_config(idx, cfg, NULL, &has_color);
+    return read_boot_config(idx, cfg, NULL);
 }
 
 static esp_err_t restore_filter(ts_led_layer_t layer, const boot_filter_t *filter)
@@ -743,8 +744,7 @@ esp_err_t ts_led_load_boot_config(const char *device_name)
 
     ts_led_boot_config_t cfg;
     boot_filter_t filter = {0};
-    bool has_color;
-    esp_err_t ret = read_boot_config(idx, &cfg, &filter, &has_color);
+    esp_err_t ret = read_boot_config(idx, &cfg, &filter);
     if (ret != ESP_OK) return ret;
 
     ts_led_device_set_enabled(dev, cfg.enabled);
@@ -787,11 +787,11 @@ esp_err_t ts_led_load_boot_config(const char *device_name)
         if (!effect) return ESP_ERR_NOT_FOUND;
         ts_led_animation_def_t anim = *effect;
         anim.speed = cfg.speed;
-        if (has_color) anim.user_data = &cfg.color;
+        if (cfg.color_valid) anim.user_data = &cfg.color;
         ret = ts_led_animation_start(layer, &anim);
         if (ret != ESP_OK) return ret;
         ts_led_preset_set_current_animation(device_name, cfg.animation, cfg.speed);
-        if (has_color) ts_led_preset_set_current_color(device_name, cfg.color);
+        if (cfg.color_valid) ts_led_preset_set_current_color(device_name, cfg.color);
         else ts_led_preset_clear_current_color(device_name);
     }
     return restore_filter(layer, &filter);

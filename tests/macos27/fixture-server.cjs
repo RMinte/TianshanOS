@@ -77,7 +77,9 @@ window.WebSocket=class {
   window.__fixtureSend?.(message.type,message.topic);
   if(message.topic==='system.dashboard'&&message.type==='subscribe')this.emit({type:'data',topic:message.topic,data:{cpu:{cores:[{id:0,usage:18},{id:1,usage:22}],total_usage:20}}});
   else if(message.type==='terminal_start')this.emit({type:'connected',prompt:'fixture> '});
-  else if(message.type==='log_get_history')this.emit({type:'log_history',logs:fixtureQuery.has('logStress')?Array.from({length:20},(_,i)=>({timestamp:1790611200000+i*1000,level:i%5+1,tag:'fixture-tag-'+('long-'.repeat(12)),task:'fixture-task-'+('long-'.repeat(20)),message:'message '+i+' · 可读日志内容 '.repeat(10)+' https://example.invalid/'+('path'.repeat(20))})):[1,2,3,4,5].map(level=>({level,tag:'fixture',message:'Local synthetic log level '+level,timestamp:1790611200000,task:'fixture-task'}))});
+  else if(message.type==='auth')this.emit({type:'auth_ok'});
+  else if(message.type==='log_subscribe')this.emit({type:'log_subscribed',minLevel:message.minLevel});
+  else if(message.type==='log_get_history')this.emit({type:'log_history',logs:this.logHistory??(fixtureQuery.has('logStress')?Array.from({length:20},(_,i)=>({seq:i+1,timestamp:1790611200000+i*1000,level:i%5+1,tag:'fixture-tag-'+('long-'.repeat(12)),task:'fixture-task-'+('long-'.repeat(20)),message:'message '+i+' · 可读日志内容 '.repeat(10)+' https://example.invalid/'+('path'.repeat(20))})):[1,2,3,4,5].map(level=>({seq:level,level,tag:'fixture',message:'Local synthetic log level '+level,timestamp:1790611200000,task:'fixture-task'})))});
   else if(message.type==='ping')this.emit({type:'pong'});
   else if(message.type==='terminal_input'){
    this.emit({type:'output',data:'LOCAL FIXTURE OUTPUT: '+message.data});this.emit({type:'done'});

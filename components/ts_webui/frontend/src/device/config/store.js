@@ -59,19 +59,53 @@ function configurationVersion(kind) {
     if (!version) throw pageFailure('configuration_version_required');
     return version;
 }
-async function configurationResult(result) {
+async function configurationResult(result, {refreshViews=true} = {}) {
     const data = result?.data;
     if (!data?.active_version) return;
-    const changedSource = data.source && automationConfigStatus && automationConfigStatus.source !== data.source;
+    const previous = automationConfigStatus;
+    const changed = previous
+        ? previous.active_version !== data.active_version || (data.source && previous.source !== data.source)
+        : [...automationLists.values()].some(view => view.current() && view.version !== data.active_version);
+    const invalidate = data.saved || changed;
+    if (invalidate) { ++automationUiGeneration; automationLists.clear(); }
     if (typeof data.maintenance_locked==='boolean' && data.maintenance_locked !== maintenanceLocked) {
         setMaintenanceLockedState(data.maintenance_locked);
         updateAutomationLock();
     }
     if (data.source) automationConfigStatus = data;
-    if (data.saved || changedSource) { ++automationUiGeneration; automationLists.clear(); }
     renderConfigurationSummary();
     renderAutomationStatus();
-    if (data.saved || changedSource) await refreshConfigurationViews();
+    if (invalidate && refreshViews) await refreshConfigurationViews();
+}
+
+// The engine, rules and sources write one configuration. Only its snapshot
+// can advance the version of the next operation. Open drafts keep their own.
+async function commitAutomationToggle(endpoint, send, op, params) {
+    const current = capturePageValidity(), generation = automationUiGeneration;
+    let writeData, failure;
+    try {
+        writeData = requireApiSuccess(await send(),endpoint).data;
+    } catch (error) {
+        if (!current()) return;
+        failure = reportFailure({op,params,error,endpoint:error.operation || endpoint,write:true});
+        writeData = error.data;
+    }
+    if (!current()) return;
+    if (op && !failure) showToast(t(`failure.ops.${op}.done`,params),'success');
+
+    // A delayed rejection cannot supersede an already accepted snapshot.
+    // A saved write (including saved_automation_paused) can still need a read.
+    const late = generation !== automationUiGeneration;
+    const saved = !failure || writeData?.saved;
+    if (late && !saved && !failure.uncertain) return;
+    if (late && writeData?.active_version && writeData.active_version===automationConfigStatus?.active_version) return;
+    const statusData = late ? null : writeData;
+    if (statusData?.source && statusData.active_version && !statusData.uncertain) {
+        await configurationResult({data:statusData});
+    } else if (saved || failure.uncertain || ['configuration_changed','not_found'].includes(failure.token)) {
+        try { await refreshConfigurationStatus(); }
+        catch (error) { if (current() && !failure) reportFailure({error,write:false}); }
+    }
 }
 function renderConfigurationSummary() {
     const summary = document.getElementById('automation-config-summary');
@@ -85,12 +119,17 @@ function renderConfigurationSummary() {
     if (d.sd_available === false) warnings.push(configText('resourcesUnavailable'));
     Tianshan.rulesState({warnings});
 }
-async function refreshConfigurationStatus(check = false) {
+async function refreshConfigurationStatus({refreshViews=true} = {}) {
     const current = configurationRead('config-status');
-    const endpoint = check ? 'automation.config.refresh' : 'automation.config.status';
-    const result = await api.call(endpoint, {}, check ? 'POST' : 'GET');
+    const endpoint = 'automation.config.status';
+    let result;
+    try { result = await api.call(endpoint, {}, 'GET'); }
+    catch (error) {
+        if (current()) throw error;
+        return null;
+    }
     if (!current()) return null;
-    await configurationResult(result);
+    await configurationResult(result,{refreshViews});
     requireApiSuccess(result, endpoint);
     return result.data;
 }
@@ -185,8 +224,6 @@ async function checkUnconfirmedSave(context, modal) {
     try {
         const status = await refreshConfigurationStatus();
         if (!context.current() || !status?.loaded || status.uncertain) return;
-        await refreshConfigurationViews();
-        if (!context.current()) return;
         if (status.active_version === context.version) {
             context.stale = false;
             context.notify();
@@ -288,6 +325,7 @@ async function automationConfigOperation(operation, modal = document.getElementB
         }
         if (!current() || !modal.isConnected) return;
         await configurationResult(result);
+        if (!current()) return;
         if (result.code !== 0) {Tianshan.backupState({result:describeFailure({result,write:!readOnlyConfigOperations.has(operation)})});return;}
         renderAutomationConfig(modal, result.data);
         if (operation !== 'check') showToast(configText(operation === 'backup' ? 'backupSaved' : 'operationDone'), 'success');
@@ -390,6 +428,7 @@ async function deleteConfiguration(kind, id, name = id, view = configurationList
             const result = await api.call(configEndpoints[kind], params);
             if (!current()) return;
             await configurationResult(result);
+            if (!current()) return;
             if (result.code === 0) {
                 const details = result.data?.impact;
                 const message = result.data?.paused && params.pause_automation ? configText('deletedPaused', {name}) : configurationDeleteSummary(name, details);
@@ -476,7 +515,7 @@ export {
     checkUnconfirmedSave, configEndpoints, configText, configurationChanges, configurationDeleteSummary,
     configurationDeletesInFlight, configurationEditorParams, configurationEditorRead,
     configurationEditorSave, configurationList, configurationRead,
-    configurationResult, configurationVersion, deleteConfiguration, deleteUserVariable, fillCommandHost,
+    commitAutomationToggle, configurationResult, configurationVersion, deleteConfiguration, deleteUserVariable, fillCommandHost,
     readOnlyConfigOperations, recordConfigurationList, refreshConfigurationStatus,
     refreshConfigurationViews, refreshUserVariables, renderAutomationConfig, renderConfigurationSummary,
     ruleWriteWithRevision, runtimeText, setAutomationConfigStatusState, setAutomationUiGenerationState,

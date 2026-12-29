@@ -1,5 +1,6 @@
 import {HomeDialog,HomeTitle,HomeBody,HomeClose,HomeFooter,HomeAction,HomeNumber} from '../HomeDialog'
 import {GlassTabs,Switch,LensIcon} from '../ThemeControls'
+import {CommitSwitch} from '../CommitSwitch'
 import {TextField} from '../TextField'
 import {ChoiceField} from '../ChoiceField'
 import {useState,useRef,type ReactNode} from 'react'
@@ -11,9 +12,10 @@ import type {editorActions} from '../device/led/editor'
 type Tab='effect'|'content'|'text'|'filter'|'colorcorrection'
 type Range={key:string,label:string,min:number,max:number,value:number,unit:string}
 type State={device:string,type:Tab,title:string,matrix:boolean,actions:typeof editorActions,
- effects:string[],effect:string,speed:number,color:string,enabled:boolean,filter:string,params:Range[],
+ effects:string[],effect:string,speed:number,color?:string,enabled?:boolean,filter:string,params:Range[],
  fonts?:string[],qr:boolean,cc?:{enabled:boolean,values:Record<string,number>}}
 const editor=model<Partial<State>>({})
+export const readLightEditor=editor.read
 let revision=0
 export function lightEditor(patch:Partial<State>|null){
  if(patch?.cc)revision++
@@ -44,7 +46,10 @@ function Slider({id,name,initial,min,max,note,unit='',cc=false,change}:{id:strin
 }
 function Effects({device:d,actions:a,effects,enabled,effect,color,speed}:State){
  return <>
-  <div className="grp"><Toggle id={'modal-device-enabled-'+d} name={label('deviceEnable')} initial={enabled} change={on=>a.toggleLedFromModal(d,on)}/></div>
+  <div className="grp"><Row name={label('deviceEnable')}>
+   <CommitSwitch id={'modal-device-enabled-'+d} name={label('deviceEnable')} value={!!enabled} disabled={enabled===undefined}
+     commit={on=>a.toggleLedFromModal(d,on)}/>
+  </Row></div>
   <div className="gt">{label('animationGroup')}</div>
   <div className="effects-grid">{effects.length?effects.map(name=><GlassButton key={name} className={'effect-btn'+(effect===name?' on':'')} aria-pressed={name===effect}
    onClick={()=>a.selectEffectInModal(d,name)}>{a.effectDisplayName(name)}</GlassButton>):<span className="t-note">{label('noEffects')}</span>}</div>
@@ -55,13 +60,13 @@ function Effects({device:d,actions:a,effects,enabled,effect,color,speed}:State){
     <Row name={label('speed')}><LightRange id={'modal-effect-speed-'+d} label={label('speed')} min={1} max={100} value={speed} onInput={n=>a.updateEffectSliderValue(d,n)}/>
      <span className="t-value num" id={'modal-speed-val-'+d}>{speed}</span></Row>
     <div className="rows" id={'modal-color-row-'+d} style={{display:a.colorSupportedEffects.includes(effect)?'contents':'none'}}>
-     <Row name={label('color')}><input aria-label={label('color')} className="swi" type="color" id={'modal-effect-color-'+d} value={color}
+     <Row name={label('color')}><input aria-label={label('color')} className="swi" type="color" id={'modal-effect-color-'+d} value={color??a.defaultEffectColor(effect)}
       onChange={e=>{lightEditor({color:e.target.value});a.previewEffectFromModal(d)}}/></Row>
     </div>
    </div>
   </div>
   <div className="led-tools">
-   <GlassButton size="md" onClick={()=>a.stopEffectFromModal(d)}>{icon('stop-circle')}{label('stop')}</GlassButton>
+   <GlassButton size="md" onClick={()=>a.stopEffect(d)}>{icon('stop-circle')}{label('stop')}</GlassButton>
    <GlassButton size="md" onClick={()=>a.resetEffectFromModal(d)}>{icon('rollback')}{label('ccReset')}</GlassButton>
   </div>
  </>
@@ -134,7 +139,7 @@ function Filters({actions:a,filter,params}:State){
 function Correction({actions:a,cc}:State){
  const control=(key:string,name:string,note?:string)=><Slider id={'cc-'+key} name={name} min={key==='gamma'?10:0} max={key==='gamma'?400:200}
   note={note} cc initial={Math.round((cc?.values[key]??1)*100)} change={n=>a.updateCcSliderValue('cc-'+key+'-val',n/100)}/>
- return <>
+ return <div className="contents" inert={!cc}>
   <div className="grp"><Toggle name={label('ccEnable')} id="cc-enabled" initial={!!cc?.enabled} change={()=>a.previewColorCorrection()}/></div>
   <div className="gt">{label('ccWhiteBalanceTitle')}</div>
   <div className="grp cc-section">{control('wp-r',label('ccRed'))}{control('wp-g',label('ccGreen'))}{control('wp-b',label('ccBlue'))}</div>
@@ -145,7 +150,7 @@ function Correction({actions:a,cc}:State){
    <GlassButton size="md" data-action="ccExport" title={label('ccExportTip')} onClick={()=>a.ccExport()}>{icon('sd-upload')}{label('ccExportSd')}</GlassButton>
    <GlassButton size="md" title={label('ccImportTip')} onClick={()=>a.ccImport()}>{icon('sd-download')}{label('ccImportSd')}</GlassButton>
   </Row></div>
- </>
+ </div>
 }
 function applyPanel({type,actions:a,device,qr,filter}:State){
  switch(type){
@@ -156,9 +161,9 @@ function applyPanel({type,actions:a,device,qr,filter}:State){
  case 'colorcorrection':return a.applyColorCorrection()
  }
 }
-function Footer({type,actions:a,qr,filter}:State){
+function Footer({type,actions:a,qr,filter,cc}:State){
  const stop=(fn:()=>void)=><HomeAction onClick={fn}>{icon('stop-circle')}{label('stop')}</HomeAction>
- const reset=(fn:()=>void)=><HomeAction onClick={fn}>{icon('rollback')}{label('ccReset')}</HomeAction>
+ const reset=(fn:()=>void)=><HomeAction disabled={!cc} onClick={fn}>{icon('rollback')}{label('ccReset')}</HomeAction>
  switch(type){
  case 'effect':return <HomeClose type="submit" form="led-editor-form" className="primary" variant="solid">{icon('check-circle')}{label('ccApply')}</HomeClose>
  case 'filter':return <>{stop(()=>a.stopFilterFromModal())}<HomeClose type="submit" form="led-editor-form" className="primary" variant="solid" id="modal-apply-filter-btn" disabled={!filter}>{label('apply')}</HomeClose></>
@@ -166,7 +171,7 @@ function Footer({type,actions:a,qr,filter}:State){
    {icon(qr?'qr-code':'image')}{label(qr?'generateQrCode':'displayImage')}
   </HomeClose>
  case 'text':return <>{stop(()=>a.stopTextFromModal())}<HomeClose type="submit" form="led-editor-form" className="primary" variant="solid">{label('display')}</HomeClose></>
- case 'colorcorrection':return <>{reset(()=>a.resetColorCorrection())}<HomeClose type="submit" form="led-editor-form" className="primary" variant="solid" data-action="applyColorCorrection">{icon('check-circle')}{label('ccApply')}</HomeClose></>
+ case 'colorcorrection':return <>{reset(()=>a.resetColorCorrection())}<HomeClose type="submit" form="led-editor-form" className="primary" variant="solid" data-action="applyColorCorrection" disabled={!cc}>{icon('check-circle')}{label('ccApply')}</HomeClose></>
  }
 }
 const panels={effect:Effects,content:Content,text:TextPanel,filter:Filters,colorcorrection:Correction}

@@ -12,6 +12,87 @@ const {open, withPage, toastText, toastIs, expectToast} = kit;
 
 const fixture = name => fs.readFileSync(path.resolve(__dirname, '../fixtures/failure-wire', name), 'utf8');
 kit.install();
+test('Replacing a notice focused on Copy lets the replacement and queue expire', async()=>{
+    await withPage('en-US', undefined, async({page})=>{
+        await page.evaluate(()=>{
+            showToast('Queued', 'success', 2000);
+            showFailureToast('First', 'Details', {id:'same'});
+        });
+        await page.locator('#toast .toast-more').press('Enter');
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        assert(await page.locator('#toast .self-end:focus').count());
+        await page.evaluate(()=>showFailureToast('Second', 'New details', {id:'same', duration:700}));
+        assert.deepEqual(await page.evaluate(()=>toastItems.map(item=>[item.text, item.held])),
+            [['Second', false], ['Queued', false]]);
+        await page.locator('.device-notice.show').first().waitFor({state:'detached', timeout:5000});
+        await page.evaluate(()=>showToast('Saved', 'success'));
+        assert.equal(await toastText(page), 'Saved');
+    });
+});
+test('Updating a rear toast keeps its place and keyboard dismissal hands off reading time',async()=>{
+    await withPage('en-US',undefined,async({page})=>{
+        await page.evaluate(()=>{
+            showToast('Behind','error',5000,null,{id:'rear'});
+            showToast('Ahead','error',5000,null,{id:'front'});
+            showToast('Updated','error',5000,null,{id:'rear'});
+        });
+        await page.locator('[data-front] #toast').waitFor();
+        assert.equal(await toastText(page),'Ahead');
+        assert.deepEqual(await page.evaluate(()=>toastItems.map(item=>item.text)),['Ahead','Updated']);
+        await page.locator('[data-glass-toast]:has(#toast) > button[aria-label]').press('Tab');
+        await page.locator('.notice-stack button[aria-label="Clear"]').focus();
+        assert(await page.evaluate(()=>toastItems.every(item=>item.held)));
+        await page.locator('[data-glass-toast]:has(#toast) > button[aria-label]').press('Enter');
+        await page.locator('[data-glass-toast]:focus-within #toast').waitFor();
+        assert.equal(await toastText(page),'Updated');
+        assert(await page.evaluate(()=>toastItems[0].held));
+        await page.keyboard.press('Tab');
+        await page.keyboard.press('Tab');
+        await page.locator('[data-glass-toast]:has(#toast)').dispatchEvent('pointerover',{pointerType:'touch'});
+        assert(await page.evaluate(()=>!toastHovered && Number.isFinite(toastDeadline)));
+    });
+});
+test('Tab out of the notification resumes its timer', async()=>{
+    await withPage('en-US', undefined, async({page})=>{
+        await page.evaluate(()=>showFailureToast('Read me', '', {duration:1500}));
+        await page.waitForFunction(()=>toastItems[0]?.armedAt!==undefined);
+        await page.locator('#toast .toast-msg').press('Tab');
+        assert(await page.locator('[data-glass-toast] button:focus').count());
+        assert(await page.evaluate(()=>toastDeadline===Infinity));
+        await page.keyboard.press('Tab');
+        assert.equal(await page.locator('[data-glass-toast]:focus-within').count(), 0);
+        assert(await page.evaluate(()=>Number.isFinite(toastDeadline)));
+        await page.locator('#toast.show').waitFor({state:'hidden', timeout:5000});
+    });
+});
+test('Replacing an expanded notice releases the other messages', async()=>{
+    await withPage('en-US', undefined, async({page})=>{
+        await page.evaluate(()=>{
+            Object.defineProperty(navigator,'clipboard',{value:{writeText:async()=>{}}});
+            showFailureToast('First', 'Details', {id:'same'});
+        });
+        const copy=page.locator('#toast .self-end');
+        await page.locator('#toast .toast-more').click();
+        await copy.click();
+        await page.waitForFunction(()=>document.querySelector('#toast .self-end')?.textContent===t('toast.copiedDetails'));
+        await page.evaluate(()=>{navigator.clipboard.writeText=()=>new Promise((_,reject)=>window.failOldCopy=reject)});
+        await copy.click();
+        await page.evaluate(()=>showFailureToast('Second', 'New details', {id:'same'}));
+        await page.locator('#toast .toast-more').click();
+        await page.evaluate(()=>window.failOldCopy(new Error('old copy')));
+        assert.equal(await page.locator('#toast pre:focus').count(),0);
+        assert.equal(await copy.innerText(),await page.evaluate(()=>t('common.copy')));
+        await page.evaluate(()=>{
+            showFailureToast('Updated', '', {id:'same'});
+            showToast('Next', 'error');
+        });
+        assert.equal(await toastText(page), 'Next');
+        assert.equal(await page.locator('[data-glass-toast][inert]:has(.device-notice.show)').count(), 0);
+        assert.equal(await page.locator('.device-notice.show button').count(), 0);
+    });
+});
+
 const shownConfiguration={active_version:"00000000000000000000000000000001",loaded:true,configured:true,enabled:true,source:"sd",sd_available:true};
 
 for (const language of ['zh-CN', 'en-US']) {
@@ -156,7 +237,9 @@ for (const language of ['zh-CN', 'en-US']) {
     // ------------------------------------------------------------------------------------------ rules: enable / disable
     const rule = {id: 'night-off', name, enabled: true, manual_trigger: false, conditions_count: 1, actions_count: 1, trigger_count: 0, revision: 7};
     const rulesDevice = (write, state = {}) => call => {
-        if (call.endpoint === 'automation/rules/list') return {code: 0, data: {...shownConfiguration, rules: [{...rule, enabled: state.enabled ?? true}]}};
+        const status = state.enabled===false ? {...shownConfiguration,active_version:'2'.padStart(32,'0')} : shownConfiguration;
+        if (call.endpoint === 'automation/config/status') return {code:0,data:status};
+        if (call.endpoint === 'automation/rules/list') return {code: 0, data: {...status, rules: [{...rule, enabled: state.enabled ?? true}]}};
         if (call.endpoint === 'automation/rules/get') return {code: 0, data: {revision: 7}};
         if (call.endpoint === 'automation/rules/disable' || call.endpoint === 'automation/rules/enable') return write(call);
     };
@@ -203,12 +286,21 @@ for (const language of ['zh-CN', 'en-US']) {
             await (await rulesPage(page)).click();
             await expectToast(page, 'warning', zh ? '暂时无法确认是否已禁用规则“夜间关灯”。请重新读取已保存的配置，核对内容；确认前不要重复提交。' : 'Could not confirm whether rule “Night off” was disabled. Reload the saved configuration and check it before submitting again.');
         });
-        // the write never got an answer
-        await withPage(language, rulesDevice(() => { throw new Error('unused'); }), async ({page, calls}) => {
+        // The device applied the write, but the browser lost the reply.
+        const state = {enabled:true};
+        let writes = 0;
+        await withPage(language, rulesDevice(() => { throw new Error('unused'); }, state), async ({page, calls}) => {
             const toggle = await rulesPage(page);
-            await page.route('**/api/v1/automation/rules/disable', route => route.abort());
+            await page.route('**/api/v1/automation/rules/disable', route => {
+                ++writes;
+                state.enabled = false;
+                return route.abort();
+            });
             await toggle.click();
             await expectToast(page, 'warning', zh ? '暂时无法确认是否已禁用规则“夜间关灯”。请先核对当前状态，不要重复提交。' : 'Could not confirm whether rule “Night off” was disabled. Check the current status before trying again.');
+            await page.locator('#rules-list [role=switch]:enabled[aria-checked=false]').waitFor();
+            assert.equal(writes, 1);
+            assert.equal(calls.filter(c => c.endpoint === 'automation/rules/list').length, 2);
         });
     });
 

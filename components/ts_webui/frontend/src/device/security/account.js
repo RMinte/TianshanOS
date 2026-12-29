@@ -924,21 +924,12 @@ async function refreshSecurityPage({keysOnly = false} = {}) {
     return keyResult;
 }
 
-/**
- * 刷新安全页面的已部署主机列表
- */
-/**
- * 仅加载 SSH hosts 数据到 window._sshHostsData（不渲染 DOM）
- */
-let sshHostsLoadVersion = 0;
-
+// A superseded read returns null. Only an actual failure replaces the table with an error.
 async function loadSshHostsData() {
-    const version = ++sshHostsLoadVersion;
     const pageCurrent = configurationRead('hosts');
     try {
         const result = requireApiSuccess(await api.call('ssh.hosts.list', {}, 'GET'), 'ssh.hosts.list');
-        if (!pageCurrent()) return false;
-        if (version !== sshHostsLoadVersion) return null; // Superseded, leave the newer list alone.
+        if (!pageCurrent()) return null;
         const hosts = result.data?.hosts;
         if (!Array.isArray(hosts)) throw new ApiOperationError({}, 'ssh.hosts.list', {kind: 'format'});
         recordConfigurationList('hosts', result.data, hosts);
@@ -950,8 +941,7 @@ async function loadSshHostsData() {
         console.log('loadSshHostsData: loaded', Object.keys(window._sshHostsData).length, 'hosts');
         return true;
     } catch (e) {
-        if (!pageCurrent()) return false;
-        if (version !== sshHostsLoadVersion) return null;
+        if (!pageCurrent()) return null;
         console.error('loadSshHostsData error:', e);
         sshHostsLoadError = e;
         syncHostSummary();
@@ -1000,6 +990,6 @@ export {
     refreshSshHostsList, resetAdminPasswordToDefault, secRequest, secText, securityFailure,
     securityHosts, securityKeysLoadVersion, securityOp, securityReadProblem, securityView,
     setDeviceLicenseState, setLock, setMaintenanceLockedState, showLicenseError, showLicenseImportModal,
-    signedRecovery, sshHostsLoadError, sshHostsLoadVersion, startSecurity, submitAdminPasswordSet,
+    signedRecovery, sshHostsLoadError, startSecurity, submitAdminPasswordSet,
     submitRootPasswordSet, syncHostSummary, updateVaultHost, vaultGranted, vaultOperation, vaultProducts
 }

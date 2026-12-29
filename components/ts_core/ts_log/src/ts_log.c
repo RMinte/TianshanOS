@@ -115,6 +115,7 @@ typedef struct {
     int file_index;
     _Atomic(vprintf_like_t) original_vprintf; /**< 原始 vprintf 函数指针 */
     _Atomic bool esp_log_capture_enabled;     /**< 是否启用 ESP_LOG 捕获 */
+    uint64_t last_seq;                  /**< 由 mutex 保护，清空缓冲区不重置 */
     uint32_t total_logs_captured;        /**< 总捕获日志数（含溢出） */
     _Atomic uint32_t capture_dropped;
     _Atomic uint32_t capture_truncated;
@@ -412,6 +413,7 @@ void ts_log_v(ts_log_level_t level, const char *tag, const char *format, va_list
 
     xSemaphoreGive(s_log_io_mutex);
     xSemaphoreTake(s_log_ctx.mutex, portMAX_DELAY);
+    entry.seq = ++s_log_ctx.last_seq;
     if (s_log_ctx.output_mask & TS_LOG_OUTPUT_BUFFER) {
         log_output_buffer(&entry);
     }
@@ -1103,6 +1105,7 @@ static int ts_log_vprintf_hook(const char *fmt, va_list args)
                       (size_t)len >= sizeof(s_capture[slot].text));
         if (s_log_ctx.mutex && xSemaphoreTake(s_log_ctx.mutex, 0) == pdTRUE) {
             if (s_log_ctx.initialized && s_log_ctx.esp_log_capture_enabled) {
+                s_capture[slot].entry.seq = ++s_log_ctx.last_seq;
                 log_output_buffer(&s_capture[slot].entry);
                 ++s_log_ctx.total_logs_captured;
             }

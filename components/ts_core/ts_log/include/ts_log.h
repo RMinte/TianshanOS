@@ -93,6 +93,7 @@ typedef struct {
     char tag[TS_LOG_TAG_MAX_LEN];              /**< 日志标签 */
     char message[TS_LOG_MSG_MAX_LEN];          /**< 日志消息 */
     char task_name[16];                         /**< 任务名称 */
+    uint64_t seq;                              /**< 同一次启动内的日志序号，从 1 开始 */
 } ts_log_entry_t;
 
 /**

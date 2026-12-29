@@ -30,7 +30,7 @@ async function loadNetworkPage() {
         actions: {
             setWifiMode,
             showWifiScan: event => { showWifiScan() },
-            disconnectWifi: event => { disconnectWifi() },
+            disconnectWifi,
             showApConfig: event => { showApConfig() },
             showApStations: event => { showApStations() },
             setHostname,
@@ -58,8 +58,10 @@ async function loadNetworkPage() {
 }
 
 // 网络页面 Tab 切换
+let networkRead = 0;
 async function refreshNetworkPage() {
-    const pageCurrent = capturePageValidity();
+    const page = capturePageValidity(), read = ++networkRead;
+    const pageCurrent = () => page() && read === networkRead;
     // 综合网络状态
     try {
         const status = await api.networkStatus();
@@ -124,31 +126,10 @@ async function refreshNetworkPage() {
         if (!pageCurrent()) return; console.log('Network status error:', e); }
 
     // WiFi 模式
-    let currentWifiMode = 'off';
     try {
-        const mode = await api.wifiMode();
+        const {data} = requireApiSuccess(await api.wifiMode(), 'wifiMode');
         if (!pageCurrent()) return;
-        if (mode.data) {
-            currentWifiMode = mode.data.mode || 'off';
-            Tianshan.publishNetwork({mode:currentWifiMode});
-
-            // 根据模式显示/隐藏相关区域
-            const staSection = document.getElementById('wifi-sta-section');
-            const apSection = document.getElementById('wifi-ap-section');
-            const scanBtn = document.getElementById('wifi-scan-btn');
-            const apConfigBtn = document.getElementById('ap-config-btn');
-            const apStationsBtn = document.getElementById('ap-stations-btn');
-
-            const canSta = (currentWifiMode === 'sta' || currentWifiMode === 'apsta');
-            const canAp = (currentWifiMode === 'ap' || currentWifiMode === 'apsta');
-
-            staSection.style.display = canSta ? 'block' : 'none';
-            apSection.style.display = canAp ? 'block' : 'none';
-
-            scanBtn.disabled = !canSta;
-            apConfigBtn.disabled = !canAp;
-            apStationsBtn.disabled = !canAp;
-        }
+        if (data?.mode) applyWifiMode(data.mode);
     } catch (e) {
         if (!pageCurrent()) return; console.log('WiFi mode error:', e); }
 
@@ -162,13 +143,15 @@ async function refreshNetworkPage() {
     } catch (e) {
         if (!pageCurrent()) return; console.log('DHCP error:', e); }
 
-    await refreshNatStatus(pageCurrent);
+    if (pageCurrent()) await refreshNatStatus(pageCurrent);
 }
 
+let natReadRevision = 0;
 async function refreshNatStatus(pageCurrent) {
+    const revision = ++natReadRevision;
     try {
         const {data} = requireApiSuccess(await api.natStatus(), 'natStatus');
-        if (!pageCurrent() || typeof data?.enabled !== 'boolean') return;
+        if (!pageCurrent() || revision !== natReadRevision || typeof data?.enabled !== 'boolean') return;
         Tianshan.publishNetwork({enabled: data.enabled, wifi: !!data.wifi_connected, ethernet: !!data.eth_up});
     } catch (error) {
         if (pageCurrent()) console.log('NAT error:', error);
@@ -413,15 +396,29 @@ function getSignalBars(rssi) {
 }
 
 // 设置 WiFi 模式
+function applyWifiMode(mode) {
+    const canSta = mode==='sta' || mode==='apsta';
+    const canAp = mode==='ap' || mode==='apsta';
+    Tianshan.publishNetwork({mode});
+    document.getElementById('wifi-sta-section').style.display = canSta ? 'block' : 'none';
+    document.getElementById('wifi-ap-section').style.display = canAp ? 'block' : 'none';
+    document.getElementById('wifi-scan-btn').disabled = !canSta;
+    document.getElementById('ap-config-btn').disabled = !canAp;
+    document.getElementById('ap-stations-btn').disabled = !canAp;
+}
+
 async function setWifiMode(mode) {
     const current = capturePageValidity();
+    ++networkRead;
     try {
-        requireApiSuccess(await api.wifiMode(mode), 'wifiMode');
+        const {data} = requireApiSuccess(await api.wifiMode(mode), 'wifiMode');
         if (!current()) return;
-        showToast(mode === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + mode) }), 'success');
+        const confirmed = data?.mode ?? mode;
+        applyWifiMode(confirmed);
+        showToast(confirmed === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + confirmed) }), 'success');
         await refreshNetworkPage();
     } catch (e) {
-        reportFailure({ op: 'wifi.mode', error: e, write: true });
+        if (current()) reportFailure({ op: 'wifi.mode', error: e, write: true });
     }
 }
 
@@ -519,12 +516,14 @@ async function submitWifiConnect(ssid,password){
 }
 
 async function disconnectWifi() {
+    const pageCurrent = capturePageValidity();
     try {
         requireApiSuccess(await api.wifiDisconnect(), 'wifiDisconnect');
+        if (!pageCurrent()) return;
         showToast(t('toast.wifiDisconnected'), 'success');
         await refreshNetworkPage();
     } catch (e) {
-        reportFailure({ op: 'wifi.disconnect', error: e, write: true });
+        if (pageCurrent()) reportFailure({ op: 'wifi.disconnect', error: e, write: true });
     }
 }
 
@@ -574,6 +573,7 @@ function loadDhcpClients(iface){
 
 async function setNatEnabled(next) {
     const pageCurrent = capturePageValidity();
+    ++natReadRevision;
     try {
         requireApiSuccess(await (next ? api.natEnable() : api.natDisable()), next ? 'natEnable' : 'natDisable');
     } catch (error) {
