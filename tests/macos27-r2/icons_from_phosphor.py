@@ -9,7 +9,7 @@ Phosphor 的 SVG 是 256×256 的轮廓路径（fill），所以 symbol 里包�
   python3 tests/macos27-r2/icons_from_phosphor.py           # 改写 components/ts_webui/web/index.html
   python3 tests/macos27-r2/icons_from_phosphor.py --check   # 只检查，不改文件（已是目标状态则退出码 0）
 
-幂等：symbol 内容只由「对应表 + 源 SVG」决定，重复运行结果相同。取代旧的 icons_from_boards.py（稿的原图形）。
+幂等：symbol 内容只由「对应表 + 源 SVG」决定，重复运行结果相同。
 """
 import json, os, re, sys, urllib.request
 

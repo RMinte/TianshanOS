@@ -10,7 +10,7 @@
 #   ./ota_service.sh logs     - 查看日志
 #   ./ota_service.sh uninstall - 卸载服务
 
-set -e
+set -eo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVICE_FILE="$SCRIPT_DIR/tianshan-ota.service"
@@ -20,14 +20,25 @@ case "${1:-}" in
     install)
         echo "📦 安装 TianShanOS OTA 服务..."
         
-        # 停止可能正在运行的手动进程
-        pkill -f ota_server.py 2>/dev/null || true
-        
-        # 复制服务文件
-        sudo cp "$SERVICE_FILE" /etc/systemd/system/
+        # 用当前用户及其 Python 环境生成安装副本，仓库里的模板保持不变。
+        unit=$(python3 - "$SERVICE_FILE" <<'PYTHON'
+import os
+from pathlib import Path
+import pwd
+import sys
+from flask import Flask
+from flask_cors import CORS
+
+template = Path(sys.argv[1])
+unit = template.read_text().replace('@USER@', pwd.getpwuid(os.getuid()).pw_name)
+unit = unit.replace('@ROOT@', str(template.resolve().parents[2]))
+print(unit.replace('@PYTHON@', sys.executable), end='')
+PYTHON
+        )
+        printf '%s\n' "$unit" | sudo tee "/etc/systemd/system/$SERVICE_NAME.service" >/dev/null
         sudo systemctl daemon-reload
         sudo systemctl enable "$SERVICE_NAME"
-        sudo systemctl start "$SERVICE_NAME"
+        sudo systemctl restart "$SERVICE_NAME"
         
         echo "✅ 服务已安装并启动"
         echo ""
@@ -84,6 +95,5 @@ case "${1:-}" in
         echo "  uninstall - 卸载服务"
         echo ""
         echo "服务端口: 57807"
-        echo "访问地址: http://192.168.0.152:57807"
         ;;
 esac

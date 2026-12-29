@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """像素对照：python pixdiff.py board.png page.png out_dir  -> 打印 JSON，并写 diff.png / side.png。
-用 Codex runtime 的 Python（Pillow + numpy）。差异阈值 24/255。"""
+依赖 Pillow 和 numpy。差异阈值 24/255。"""
 import sys, json
 from PIL import Image
 import numpy as np

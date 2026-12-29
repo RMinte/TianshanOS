@@ -3,13 +3,9 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const net = require('node:net');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 
 const REPO = path.resolve(__dirname, '..', '..');
-const PW = '/Users/massif/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright';
-const CPY = '/Users/massif/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3'; // Pillow + numpy
-const BOARDS = path.join(REPO, 'docs/design/macos27/design-system/boards');
-const QUANTIFY_CSS = path.join(REPO, 'docs/design/macos27/design-system/demo/assets/quantify.css');
 const OUT = path.join(REPO, 'output/macos27-r2');
 
 function parseArgs(argv = process.argv.slice(2)) {
@@ -54,7 +50,7 @@ async function startFixture(root, { log = '', extra = '' } = {}) {
 }
 
 async function launch() {
-  const { chromium } = require(PW);
+  const { chromium } = require('../prompts/node_modules/playwright');
   return chromium.launch({ channel: 'chrome', headless: true });
 }
 
@@ -74,10 +70,6 @@ async function openPage(browser, origin, route, { width = 1440, height = 1000, l
   return { ctx, page };
 }
 
-function py(script, args = []) {
-  return execFileSync(CPY, [script, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-}
-
 function mkdirp(p) { fs.mkdirSync(p, { recursive: true }); return p; }
 
-module.exports = { REPO, PW, CPY, BOARDS, QUANTIFY_CSS, OUT, parseArgs, freePort, startFixture, launch, pageUrl, openPage, FREEZE_CSS, py, mkdirp };
+module.exports = { REPO, OUT, parseArgs, freePort, startFixture, launch, pageUrl, openPage, FREEZE_CSS, mkdirp };

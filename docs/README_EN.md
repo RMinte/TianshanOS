@@ -27,7 +27,7 @@ The technical notes below are in Chinese. The linked source and test files are a
 - [Architecture](ARCHITECTURE_DESIGN.md) · [Automation](AUTOMATION_ENGINE.md) · [Lighting](LED_ARCHITECTURE.md)
 - [API implementation and permissions](API_REFERENCE.md) · [Terminal commands](COMMAND_REFERENCE.md) · [Configuration](CONFIGURATION_GUIDE.md)
 - [Board configuration](BOARD_CONFIGURATION.md) · [Pin assignments and power control](GPIO_MAPPING.md)
-- [Testing](TEST_PLAN.md) · [Runtime tests](../tests/runtime/README.md) · [Build and release workflow](../.github/workflows/build.yml)
+- [Testing](TEST_PLAN.md) · [Runtime tests](../tests/runtime/README.md) · [Build and release workflow](../.github/workflows/build.yml) · [Maintainer handoff](ci/maintainer-handoff.md)
 
 [WebUI design references](design/README.md#design-references-for-081) · [Regression fixtures](../tests/fixtures/repair/) · [Test instructions](../tests/ws_subscriptions/README.md)
 
