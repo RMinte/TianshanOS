@@ -38,7 +38,7 @@ class PolicyTests(unittest.TestCase):
     def test_runtime_inputs_are_prepared_on_a_fresh_runner(self):
         jobs = yaml.safe_load((ROOT / '.github/workflows/build.yml').read_text())['jobs']
         runtime = jobs['runtime-tests']
-        self.assertEqual(set(runtime['needs']), {'changes', 'build'})
+        self.assertEqual(set(runtime['needs']), {'changes', 'build', 'web-tests'})
         commands = '\n'.join(step.get('run', '') for step in runtime['steps'])
         sparse = commands.split('sparse-checkout set ', 1)[1].splitlines()[0].split()
         referenced=set()

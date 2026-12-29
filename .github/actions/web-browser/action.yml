@@ -11,14 +11,19 @@ runs:
       with:
         node-version: '22'
         cache: npm
-        cache-dependency-path: tests/prompts/package-lock.json
+        cache-dependency-path: |
+          tests/prompts/package-lock.json
+          components/ts_webui/frontend/package-lock.json
     - run: npm ci --prefix tests/prompts
       shell: bash
-    - name: Build the WebUI for this browser group
+    - uses: actions/download-artifact@v4
+      with:
+        name: web-dist-${{ github.sha }}
+        path: components/ts_webui/frontend/dist
+    - name: Install Vite for the automation widget layout test
+      if: inputs.group == 'automation'
       shell: bash
-      run: |
-        npm ci --prefix components/ts_webui/frontend
-        npm run build --prefix components/ts_webui/frontend
+      run: npm ci --prefix components/ts_webui/frontend
     - name: Fetch matching ESP-IDF sources for the Origin regression
       if: inputs.group == 'core'
       shell: bash
