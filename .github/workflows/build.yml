@@ -6,7 +6,7 @@ on:
     tags:
       - 'v*'  # 版本标签触发
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop, ci-visual-probe-ef86a0e8]
   release:
     types: [published]  # 手动发布 Release 时也自动构建并上传 bin
   workflow_dispatch:  # 允许手动触发
