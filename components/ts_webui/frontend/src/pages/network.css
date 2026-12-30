@@ -117,8 +117,11 @@ html[data-theme=dark] .network-dialog {--network-plane:rgb(51 51 51 / .02)}
 }
 .network-picker {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px}
 .network-picker .dhcp-interface {width:160px;min-width:0}
+/* Match the footer's half-width minus 5px per button at every default font size. */
+#ap-config-modal .network-footer {gap:10px}
 .network-dialog .grp.ap-fields {background:transparent;border:0;box-shadow:none;padding-inline:0}
 .network-dialog .ap-fields > .row {min-height:60px;padding-block:10px}
+.network-dialog .ap-fields > .row:first-child {padding-top:4px}
 .ap-fields label.rl {flex:1}
 .ap-fields .rc {flex:0 1 264px}
 .ap-fields .rc > [data-glass-host] {width:100%;min-width:0}
@@ -167,16 +170,8 @@ html[data-theme=dark] .network-dialog :is(.access-password .t-note,.access-passw
  #ap-password-input::placeholder {color:transparent}
  #ap-password-tip {display:block;width:100%;text-align:end;color:var(--ink-2)}
 }
-/* A short landscape window has room beside its title for the channel.
-   Keep the list clear of the actions below, including with a keyboard. */
-@media(min-width:540px) and (max-height:375px) {
- #ap-config-modal > h2 {display:flex;align-items:center;min-height:48px;margin-inline-end:190px}
- .network-dialog .ap-fields > .ap-channel-row {
-   position:absolute;right:22px;top:20px;display:grid;grid-template-columns:max-content 96px;
-   gap:8px;min-height:48px;padding:0;white-space:nowrap
- }
- .ap-fields > .ap-channel-row + .row {border-top:0}
-}
+/* The SDK sets --available-height on the popup only. Subtract its two p-1.5 insets. */
+#ap-config-modal [data-slot=select-content] {--list-room:calc(var(--available-height) - .75rem)}
 #ap-config-modal [data-slot=select-content] [role=listbox] {
- max-height:clamp(40px,calc(var(--available-height,100dvh) - 88px),120px)
+ max-height:max(var(--control-regular),round(down,var(--list-room),var(--control-regular)))
 }

@@ -539,6 +539,37 @@ for (const denied of [true, false]) {
     });
 }
 
+for (const [initial,outcome,keep] of [
+    ['sta','confirmed',false], ['ap','confirmed',false], ['sta','rejected',true],
+    ['ap','lost reply, applied',false], ['ap','lost reply, unchanged',true],
+]) {
+    test(`Wi-Fi ${initial} to STA+AP with an earlier write: ${outcome}`, async () => {
+        let mode=initial;
+        await kit.withPage('en-US', ({endpoint,params})=>{
+            if(endpoint==='network/status')return ok({wifi_mode:mode});
+            if(endpoint==='network/wifi/mode'){
+                if(outcome==='rejected')return {code:3};
+                if(!keep)mode=params.mode;
+                return outcome==='confirmed'?ok({mode}):DROP;
+            }
+        }, async ({page,calls})=>{
+            await asRoot(page);
+            await page.evaluate(()=>loadNetworkPage());
+            const route=Promise.withResolvers(), station=initial==='sta';
+            await page.route('**/api/v1/network/wifi/'+(station?'connect':'ap/config'),r=>route.resolve(r));
+            const writing=page.evaluate(sta=>sta?submitWifiConnect('Office',''):applyApConfig('Studio','',6,false),station);
+            const pending=await route.promise;
+            await page.evaluate(()=>setWifiMode('apsta'));
+            await page.evaluate(()=>clearAllToasts());
+            assert.equal(calls.filter(c=>c.endpoint==='network/status').length,outcome==='rejected'?1:2);
+            await pending.fulfill({json:ok()});
+            await writing;
+            const feedback=station?'toast.connecting':'toast.hotspotApplied';
+            assert.equal(await page.evaluate(key=>document.getElementById('toast')?.textContent===t(key),feedback),keep);
+        });
+    });
+}
+
 test('Wi-Fi unknown mode permits an explicit Off', async () => {
     let mode;
     await kit.withPage('en-US', ({endpoint,params})=>{

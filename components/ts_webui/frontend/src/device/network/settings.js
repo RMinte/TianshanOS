@@ -129,7 +129,7 @@ function renderNetworkStatus(data) {
     return {staConnected, rssi: staConnected && wifiSta.rssi || undefined};
 }
 
-async function refreshNetworkPage() {
+async function refreshNetworkPage(onModeRead) {
     const page = capturePageValidity(), read = ++networkRead;
     const pageCurrent = () => page() && read === networkRead;
     let data, canReadMode = true;
@@ -153,6 +153,7 @@ async function refreshNetworkPage() {
         }
         if (!pageCurrent()) return;
     }
+    if (wifi.mode) onModeRead?.(wifi.mode);
     if (data || wifi.mode) Tianshan.publishNetwork(wifi);
 
     // DHCP 状态
@@ -413,6 +414,12 @@ function updateIfaceStatus(elementId, isActive) {
 
 // 设置 WiFi 模式
 async function setWifiMode(mode) {
+    // Firmware stops Wi-Fi even for STA+AP. Only retire writes from before this switch.
+    const {sta, ap} = wifiWrites;
+    const retirePreviousWrites = () => {
+        if (wifiWrites.sta === sta) delete wifiWrites.sta;
+        if (wifiWrites.ap === ap) delete wifiWrites.ap;
+    };
     const current = beginWifiWrite('mode');
     let confirmed = null;
     try {
@@ -427,11 +434,13 @@ async function setWifiMode(mode) {
     if (!current()) return;
     // Only a confirmed or uncertain write supersedes the pending page read.
     Tianshan.publishNetwork({mode: confirmed});
-    if (confirmed) {
-        if (confirmed === 'off' || confirmed === 'ap') delete wifiWrites.sta;
-        if (confirmed === 'off' || confirmed === 'sta') delete wifiWrites.ap;
-        showToast(confirmed === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + confirmed) }), 'success');
+    if (!confirmed) {
+        return refreshNetworkPage(actual => {
+            if (actual === mode && current()) retirePreviousWrites();
+        });
     }
+    retirePreviousWrites();
+    showToast(confirmed === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + confirmed) }), 'success');
     await refreshNetworkPage();
 }
 
@@ -567,11 +576,6 @@ function showApConfig(){
 async function applyApConfig(ssid,password,channel,hidden) {
     if (!ssid) {
         showToast(t('toast.ssidRequired'), 'error');
-        return;
-    }
-
-    if (password && password.length < 8) {
-        showToast(t('toast.passwordShort'), 'error');
         return;
     }
 

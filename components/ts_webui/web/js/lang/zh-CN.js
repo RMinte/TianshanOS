@@ -1462,7 +1462,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         modeApSta: 'STA+AP',
         // 网络设置
         newHostname: '新主机名',
-        apPasswordHint: '至少 8 位',
+        apPasswordHint: '可选 · 8–63 字节',
         // 页面标题
         title: '网络配置',
         // 接口名称

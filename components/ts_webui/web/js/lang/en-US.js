@@ -1457,7 +1457,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         modeApSta: 'Client + hotspot (STA + AP)',
         // Network settings
         newHostname: 'New hostname',
-        apPasswordHint: 'Optional · 8+ characters',
+        apPasswordHint: 'Optional · 8–63 bytes',
         // Page title
         title: 'Network settings',
         // Interface names

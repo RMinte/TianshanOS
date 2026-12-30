@@ -6,7 +6,7 @@ import {model} from '../model'
 import {useState} from 'react'
 import {GlassDialog,GlassDialogContent} from '@/components/liquid-glass/glass-dialog'
 import {GlassSelect} from '@/components/liquid-glass/glass-select'
-import {GlassInput} from '@/components/liquid-glass/glass-input'
+import {GlassInput,type GlassInputProps} from '@/components/liquid-glass/glass-input'
 
 const icon=(name:string)=><svg className="i" aria-hidden="true"><use href={'#ri-'+name+'-line'}/></svg>
 type Network={ssid:string,rssi:number,channel:number,auth?:string}
@@ -17,8 +17,14 @@ type Content={busy:boolean,failure?:Failed}
 type Panel=({kind:'scan',rows?:Network[]}|{kind:'stations',rows?:Station[]}|{kind:'clients',iface:string,rows?:Client[]}|{kind:'ap'})&Content
 type Choice={ssid:string,openNetwork:boolean,trigger:HTMLElement}
 const isOpenNetwork=(row?:Network)=>row?.auth?.toLowerCase()==='open'
-// api_network_wifi_connect copies into char ssid[32], including the terminator.
-const ssidLimit=31
+// Both firmware configs reserve a terminator in ssid[32] and password[64].
+const ssidLimit=31,passwordLimit=63
+const utf8=new TextEncoder()
+function byteError(value:string,max:number,min=0){
+ const bytes=utf8.encode(value).length
+ if(!bytes||(bytes>=min&&bytes<=max))return null
+ return <span role="alert" className="text-(--bad)"> {bytes} / {bytes<min?min:max} B</span>
+}
 
 // Rows belong to the same window across refreshes. Reopening during exit
 // starts a fresh window, including a new form and selection.
@@ -30,9 +36,12 @@ export function networkDialog(view:Panel|null,dispose=false){
  panel.update({view,open:true,choice:same?current.choice:undefined,key:same?current.key:current.key+1})
 }
 
-export function Password({id,placeholder,label,description,autoFocus,autocomplete='off'}:{id:string,placeholder?:string,label?:string,description?:string,autoFocus?:boolean,autocomplete?:string}){
+type PasswordProps=Pick<GlassInputProps,'value'|'onValueChange'|'aria-invalid'> & {
+ id:string,placeholder?:string,label?:string,description?:string,autoFocus?:boolean,autocomplete?:string
+}
+export function Password({id,placeholder,label,description,autoFocus,autocomplete='off',...input}:PasswordProps){
  const [visible,setVisible]=useState(false)
- return <GlassInput id={id} autoFocus={autoFocus} aria-describedby={description} aria-label={label||t('network.password')} placeholder={placeholder} autoComplete={autocomplete}
+ return <GlassInput {...input} id={id} autoFocus={autoFocus} aria-describedby={description} aria-label={label||t('network.password')} placeholder={placeholder} autoComplete={autocomplete}
    type={visible?'text':'password'} className="w-full" clearLabel={t('common.clear')}
    end={<PasswordToggle target={id} visible={visible} change={setVisible}
     label={t(visible?'securityPage.hidePassword':'securityPage.showPassword')}/>}/>
@@ -47,61 +56,68 @@ function returnToScan(choice:Choice){
 function Connect({choice}:{choice:Choice}){
  const manual=!choice.ssid
  const [ssid,setSsid]=useState(choice.ssid)
- const bytes=manual?new TextEncoder().encode(ssid).length:0
- const tooLong=bytes>ssidLimit
+ const [password,setPassword]=useState('')
+ const ssidError=manual&&byteError(ssid,ssidLimit)
+ const passwordError=byteError(password,passwordLimit)
+ const invalid=!ssid||!!ssidError||!!passwordError
  const passwordLabel=manual?t('networkPage.enterPassword',{ssid:t('promptRepair.hiddenNetwork')}):t('network.password')
  return <form className="network-form" onSubmit={event=>{
    event.preventDefault()
-   if(!ssid||tooLong)return
-   const password=choice.openNetwork?'':event.currentTarget.querySelector<HTMLInputElement>('#wifi-connect-password')!.value
+   if(invalid)return
    returnToScan(choice)
    void clientActions.submitWifiConnect(ssid,password)
  }}>
   {(manual||!choice.openNetwork)&&<div className="network-body wifi-fields">
    {manual&&<div className="fl">
-    <label htmlFor="wifi-connect-ssid">{t('network.ssid')}
-     {tooLong&&<span role="alert" className="text-(--bad)"> {bytes} / {ssidLimit} B</span>}
-    </label>
+    <label htmlFor="wifi-connect-ssid">{t('network.ssid')}{ssidError}</label>
     <GlassInput id="wifi-connect-ssid" className="w-full" value={ssid} onValueChange={setSsid}
      autoFocus required autoComplete="off" autoCapitalize="none" spellCheck={false}
-     aria-invalid={tooLong} clearLabel={t('common.clear')}/>
+     aria-invalid={!!ssidError} clearLabel={t('common.clear')}/>
    </div>}
    {!choice.openNetwork&&<div className="fl">
-    <label htmlFor="wifi-connect-password">{passwordLabel}</label>
-    <Password id="wifi-connect-password" label={passwordLabel} placeholder={t('ui.wifiPasswordPh')} autoFocus={!manual}/>
+    <label htmlFor="wifi-connect-password">{passwordLabel}{passwordError}</label>
+    <Password id="wifi-connect-password" label={passwordLabel} placeholder={t('ui.wifiPasswordPh')} autoFocus={!manual}
+     value={password} onValueChange={setPassword} aria-invalid={!!passwordError}/>
    </div>}
   </div>}
   <HomeFooter className="network-footer">
    <HomeClose autoFocus={choice.openNetwork&&!manual}>{t('common.cancel')}</HomeClose>
-   <HomeClose type="submit" variant="solid" disabled={tooLong||!ssid}>{t('networkPage.connect')}</HomeClose>
+   <HomeClose type="submit" variant="solid" disabled={invalid}>{t('networkPage.connect')}</HomeClose>
   </HomeFooter>
  </form>
 }
 function AccessPoint(){
+ const [ssid,setSsid]=useState('')
+ const [password,setPassword]=useState('')
  const [channel,setChannel]=useState('6')
  const [hidden,setHidden]=useState(false)
  const [saving,setSaving]=useState(false)
+ const name=ssid.trim()
+ const ssidError=byteError(name,ssidLimit)
+ const passwordError=byteError(password,passwordLimit,8)
+ const disabled=saving||!!ssidError||!!passwordError
  return <form className="network-form" onSubmit={async event=>{
    event.preventDefault()
-   if(saving)return
-   const value=(id:string)=>event.currentTarget.querySelector<HTMLInputElement>('#'+id)!.value
+   if(disabled)return
    setSaving(true)
-   try{await clientActions.applyApConfig(value('ap-ssid-input').trim(),value('ap-password-input'),Number(channel),hidden)}
+   try{await clientActions.applyApConfig(name,password,Number(channel),hidden)}
    finally{setSaving(false)}
  }}>
    <div className="network-body"><div className="grp ap-fields">
-    <div className="row ap-channel-row"><div className="rl">{t('networkPage.channel')}</div>
+    <div className="row"><div className="rl">{t('networkPage.channel')}</div>
      <div className="rc"><GlassSelect className="ap-channel" label={t('networkPage.channel')} value={channel}
       options={['1','6','11'].map(value=>({value,label:value}))}
       onValueChange={value=>{if(value)setChannel(value)}}/></div>
     </div>
-    <div className="row"><label className="rl" htmlFor="ap-ssid-input">SSID</label>
-      <div className="rc"><GlassInput className="w-full" id="ap-ssid-input" clearLabel={t('common.clear')} placeholder="TianshanOS"/></div>
+    <div className="row"><label className="rl" htmlFor="ap-ssid-input">SSID{ssidError}</label>
+      <div className="rc"><GlassInput className="w-full" id="ap-ssid-input" clearLabel={t('common.clear')} placeholder="TianshanOS"
+       value={ssid} onValueChange={setSsid} aria-invalid={!!ssidError}/></div>
     </div>
     <div className="row ap-password-row">
-      <label className="rl" htmlFor="ap-password-input" title={t('networkPage.password')}>{t('network.password')}
+      <label className="rl" htmlFor="ap-password-input" title={t('networkPage.password')}>{t('network.password')}{passwordError}
        {i18n.getLanguage()==='en-US'&&<small>{t('networkPage.password')}</small>}</label>
-      <div className="rc"><Password id="ap-password-input" description="ap-password-tip" placeholder={t('networkPage.apPasswordHint')}/></div>
+      <div className="rc"><Password id="ap-password-input" description="ap-password-tip" placeholder={t('networkPage.apPasswordHint')}
+       value={password} onValueChange={setPassword} aria-invalid={!!passwordError}/></div>
       <small id="ap-password-tip" className="t-note">{t('networkPage.apPasswordHint')}</small>
     </div>
     <div className="row"><div className="rl">{t('networkPage.hideSSID')}</div>
@@ -110,7 +126,7 @@ function AccessPoint(){
    </div></div>
    <HomeFooter className="network-footer">
     <HomeClose>{t('common.cancel')}</HomeClose>
-    <HomeClose type="submit" variant="solid" disabled={saving}>{t('common.apply')}</HomeClose>
+    <HomeClose type="submit" variant="solid" disabled={disabled}>{t('common.apply')}</HomeClose>
    </HomeFooter>
  </form>
 }
