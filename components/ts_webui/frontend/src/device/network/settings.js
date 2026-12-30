@@ -44,16 +44,14 @@ async function loadNetworkPage() {
     Tianshan.renderNetwork({
         actions: {
             setWifiMode,
-            showWifiScan: event => { showWifiScan() },
+            showWifiScan: () => void showWifiScan(),
             disconnectWifi,
-            showApConfig: event => { showApConfig() },
-            showApStations: event => { showApStations() },
+            showApConfig,
+            showApStations: () => void showApStations(),
             setHostname,
-            showDhcpClients: event => { showDhcpClients() },
+            showDhcpClients: () => void showDhcpClients(),
             setNatEnabled: next => commitNat(current => setNatEnabled(next, current)),
-            saveNatConfig: () => { commitNat(saveNatConfig) },
-            showNetworkLpmuAccessResult: event => { showNetworkLpmuAccessResult(networkLpmuAccessLastInfo) },
-            startNetworkLpmuAccess: event => { startNetworkLpmuAccess() }
+            saveNatConfig: () => void commitNat(saveNatConfig)
         },
     });
     router.navigation?.onDispose(disposeNetworkDialogs);
@@ -78,10 +76,12 @@ function wifiRejection({httpStatus, code}) {
 }
 
 function renderNetworkStatus(data) {
-    const setState = (id, ok, text) => {
-        const el = document.getElementById(id);
-        el.className = ok ? 'state ok' : 'state';
-        el.textContent = text;
+    const setLink = (summary, detail, active, text) => {
+        for (const id of [summary, detail]) {
+            const el = document.getElementById(id);
+            el.className = active ? 'state ok' : 'state';
+            el.textContent = text;
+        }
     };
     const connText = (ok) => t(ok ? 'status.connected' : 'status.disconnected');
 
@@ -91,11 +91,8 @@ function renderNetworkStatus(data) {
     // 以太网
     const eth = data.ethernet || {};
     const ethConnected = eth.status === 'connected' || eth.link_up;
-    updateIfaceStatus('net-iface-eth', ethConnected);
-    setState('eth-quick-status', ethConnected, connText(ethConnected));
+    setLink('eth-quick-status', 'net-eth-link', ethConnected, connText(ethConnected));
     document.getElementById('eth-quick-ip').textContent = eth.ip || '-';
-
-    setState('net-eth-link', ethConnected, connText(ethConnected));
     document.getElementById('net-eth-ip').textContent = eth.ip || '-';
     document.getElementById('net-eth-netmask').textContent = eth.netmask || '-';
     document.getElementById('net-eth-gw').textContent = eth.gateway || '-';
@@ -105,11 +102,8 @@ function renderNetworkStatus(data) {
     // WiFi STA
     const wifiSta = data.wifi_sta || {};
     const staConnected = wifiSta.connected || wifiSta.status === 'connected';
-    updateIfaceStatus('net-iface-wifi', staConnected);
-    setState('wifi-quick-status', staConnected, connText(staConnected));
+    setLink('wifi-quick-status', 'net-wifi-sta-status', staConnected, connText(staConnected));
     document.getElementById('wifi-quick-ip').textContent = wifiSta.ip || '';
-
-    setState('net-wifi-sta-status', staConnected, connText(staConnected));
     document.getElementById('net-wifi-sta-ssid').textContent = wifiSta.ssid || '-';
     document.getElementById('net-wifi-sta-ip').textContent = wifiSta.ip || '-';
 
@@ -118,11 +112,8 @@ function renderNetworkStatus(data) {
     const apActive = wifiAp.status === 'connected' || wifiAp.active;
     const apClients = wifiAp.sta_count || 0;
     const apText = t(apActive ? 'status.running' : 'status.notEnabled');
-    updateIfaceStatus('net-iface-ap', apActive);
-    setState('ap-quick-status', apActive, apText);
+    setLink('ap-quick-status', 'net-wifi-ap-status', apActive, apText);
     document.getElementById('ap-quick-clients').textContent = apActive ? t('networkPage.devicesCount', { count: apClients }) : '';
-
-    setState('net-wifi-ap-status', apActive, apText);
     document.getElementById('net-wifi-ap-ssid').textContent = wifiAp.ssid || '-';
     document.getElementById('net-wifi-ap-ip').textContent = wifiAp.ip || '-';
     document.getElementById('net-wifi-ap-sta-count').textContent = apClients;
@@ -193,7 +184,6 @@ async function startNetworkLpmuAccess() {
     }
     if (networkLpmuAccessLastInfo?.running || document.getElementById('network-lpmu-password-modal')) return;
     Tianshan.accessState({dialog:'password',open:true});
-
 }
 
 function closeNetworkLpmuPasswordModal() {
@@ -233,10 +223,7 @@ async function submitNetworkLpmuAccess() {
         if (!pageCurrent() || networkLpmuAccessSubmitting !== submission) return;
         networkLpmuAccessSubmitting = null;
 
-        let data = result.data || {};
-        if (data === null || typeof data !== 'object') {
-            data = { summary: data };
-        }
+        let data = networkAccessData(result.data);
         if (!data.stage && !data.status && data.running !== false) {
             data = { ...data, stage: 'check', running: true };
         }
@@ -300,7 +287,7 @@ async function refreshNetworkLpmuAccessStatus(notifyResult = true) {
             throw new ApiOperationError(result || {}, 'lpmu.access.status');
         }
 
-        const info = renderNetworkLpmuAccessStatus(result.data || {});
+        const info = renderNetworkLpmuAccessStatus(result.data);
         if (!info.running) {
             stopNetworkLpmuAccessPolling();
             if (notifyResult && wasRunning && request.runId === info.runId && (info.success || info.failed)) {
@@ -322,19 +309,21 @@ function showNetworkLpmuAccessStatusUnknown(message) {
     Tianshan.accessState({uncertain:message,info:undefined});
 }
 
-function renderNetworkLpmuAccessStatus(statusData = {}, fallbackMessage = '') {
-    const info = normalizeNetworkLpmuAccessStatus(statusData, fallbackMessage);
+function renderNetworkLpmuAccessStatus(statusData) {
+    const info = normalizeNetworkLpmuAccessStatus(statusData);
     networkLpmuAccessLastInfo = info;
     networkLpmuAccessUncertain = false;
     Tianshan.accessState({info,uncertain:undefined});
     return info;
 }
 
-function normalizeNetworkLpmuAccessStatus(statusData = {}, fallbackMessage = '') {
-    let data = statusData || {};
-    if (data === null || typeof data !== 'object') {
-        data = { summary: data };
-    }
+function networkAccessData(value) {
+    if (!value) return {};
+    return typeof value === 'object' ? value : { summary: value };
+}
+
+function normalizeNetworkLpmuAccessStatus(statusData) {
+    const data = networkAccessData(statusData);
 
     const raw = String(data.stage || data.step || data.status || data.state || '').toLowerCase();
     let stage = normalizeNetworkLpmuAccessStage(raw, data);
@@ -349,8 +338,7 @@ function normalizeNetworkLpmuAccessStatus(statusData = {}, fallbackMessage = '')
     if (finishing) stage = 'execute';
 
     const errorText = data.error || data.last_error || data.stderr;
-    const safeFallback = fallbackMessage && fallbackMessage !== 'OK' ? fallbackMessage : '';
-    const outputText = data.summary || data.output_tail || data.output || data.stdout || data.message || safeFallback;
+    const outputText = data.summary || data.output_tail || data.output || data.stdout || data.message || '';
     const reason = networkAccessReason(data, String(errorText || '').trim());
     const unconfirmed = failed && reason === 'access_unconfirmed';
     const scriptError = reason === 'access_script_failed' ? extractNetworkLpmuAccessScriptError(outputText) : '';
@@ -406,12 +394,6 @@ function getNetworkLpmuAccessStageLabel(stage) {
     return t('networkPage.' + (Object.hasOwn(keys, stage) ? keys[stage] : 'lpmuAccessStageUnknown'));
 }
 
-// 更新接口状态样式
-function updateIfaceStatus(elementId, isActive) {
-    const el = document.getElementById(elementId);
-    if (el) el.dataset.active = isActive ? '1' : '0';
-}
-
 // 设置 WiFi 模式
 async function setWifiMode(mode) {
     // Firmware stops Wi-Fi even for STA+AP. Only retire writes from before this switch.
@@ -446,12 +428,12 @@ async function setWifiMode(mode) {
 
 // 设置主机名
 async function setHostname() {
-    const name = document.getElementById('hostname-input').value.trim();
+    const input = document.getElementById('hostname-input');
+    const name = input.value.trim();
     if (!name) {
         showToast(t('toast.enterHostname'), 'error');
         return;
     }
-    const input=document.getElementById('hostname-input');
     if(input.disabled)return false;
     input.disabled=true;
     try {

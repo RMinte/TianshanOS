@@ -33,7 +33,6 @@ html[data-theme=dark] .net-interface>[role=radiogroup] .selected-surface {backgr
 .net-interface:lang(en) .wifi-mode-field button[aria-expanded] {width:272px}
 .net-wifi [data-glass-popup][data-glass-off] {color:var(--ink);width:var(--anchor-width)}
 .wifi-heading {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:4px}
-.wifi-heading .net-sub {margin:0}
 .wifi-heading .acts {margin-inline-start:auto;justify-content:flex-end}
 #wifi-sta-section:not([hidden]) + #wifi-ap-section {padding-top:12px;border-top:1px solid var(--hair)}
 #net-wifi-sta-rssi {display:inline-flex;align-items:center;gap:6px}
@@ -137,11 +136,10 @@ html[data-theme=dark] .network-dialog :is(.access-password .t-note,.access-passw
 .network-table.cols-wifi {--cols:minmax(0,1fr) max-content max-content}
 .network-table .tr {min-height:52px;overflow-wrap:anywhere;padding-block:8px}
 .network-table .tr.th {min-height:40px;color:var(--ink-2)}
-.network-table .tr:first-child.cols-wifi {border-top:0}
+.network-table.cols-wifi .tr:first-child {border-top:0}
 .network-table .tr.table-message {
  display:flex;align-items:center;justify-content:center;min-height:92px;text-align:center;color:var(--ink-2);font-size:14px
 }
-.network-table.cols-wifi .table-message {border-top:0}
 .network-table .tag {margin:0}
 .network-table .cols-dhcp > :nth-child(2),.network-signal {
  display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-variant-numeric:tabular-nums

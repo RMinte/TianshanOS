@@ -1,7 +1,7 @@
 import {homeWidth,HomeClose,HomeFooter,HomeTitle} from '../HomeDialog'
 import {clientActions} from '../actions'
-import {useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
-import {flushSync} from 'react-dom'
+import {useLayoutEffect,useRef,useState} from 'react'
+import {model} from '../model'
 import {GlassButton} from '@/components/liquid-glass'
 import {GlassDialog,GlassDialogContent} from '@/components/liquid-glass/glass-dialog'
 import {Password} from './NetworkDialogs'
@@ -10,13 +10,8 @@ export type Info={runId:number,running:boolean,success:boolean,failed:boolean,su
  failureStage?:string,technicalError?:string,outputTail?:string}
 export type LogPage={run_id:number,output:string,next_offset:number,done:boolean}
 type Access={info?:Info,uncertain?:string,dialog?:'password'|Info,open?:boolean}
-let state:Access={}
-const listeners=new Set<()=>void>()
-function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}}
-export function accessState(patch:Access|null){
- state=patch?{...state,...patch}:{}
- flushSync(()=>listeners.forEach(fn=>fn()))
-}
+const access=model<Access>({})
+export const accessState=access.update
 function Result({info}:{info:Info}){
  const scroll=useRef<HTMLDivElement>(null)
  const [output,setOutput]=useState('')
@@ -28,9 +23,11 @@ function Result({info}:{info:Info}){
  useLayoutEffect(()=>{if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight},[output])
  async function toggle(details:HTMLDetailsElement){
   const c=cursor.current
-  const active=()=>state.open&&state.dialog===info&&details.isConnected
-  if(!active())return
-  if(!details.open||c.loading)return
+  const active=()=>{
+   const {open,dialog}=access.read()
+   return open&&dialog===info&&details.isConnected
+  }
+  if(!active()||!details.open||c.loading)return
   if(c.finished){
    if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight
    return
@@ -73,12 +70,15 @@ function Result({info}:{info:Info}){
 function Dialog({dialog,open}:{dialog:'password'|Info,open:boolean}){
  const password=dialog==='password'
  function close(){
-  if(state.dialog!==dialog)return
+  if(access.read().dialog!==dialog)return
   if(password)clientActions.closeNetworkLpmuPasswordModal()
   else accessState({open:false})
  }
  return <GlassDialog open={open} onOpenChange={next=>{if(!next)close()}}
-  onOpenChangeComplete={next=>{if(!next&&state.dialog===dialog&&!state.open)accessState({dialog:undefined})}}>
+  onOpenChangeComplete={next=>{
+   const state=access.read()
+   if(!next&&state.dialog===dialog&&!state.open)accessState({dialog:undefined})
+  }}>
   <GlassDialogContent id={password?'network-lpmu-password-modal':'network-lpmu-result-modal'} className="network-dialog"
    style={homeWidth(password?'standard':'data')} initialFocus={password?'#network-lpmu-sudo-password':'[data-done]'}>
    <HomeTitle>{t('networkPage.lpmuAccessTitle')}</HomeTitle>
@@ -107,7 +107,7 @@ function Dialog({dialog,open}:{dialog:'password'|Info,open:boolean}){
  </GlassDialog>
 }
 export function Access(){
- const {info,uncertain,dialog,open}=useSyncExternalStore(subscribe,()=>state)
+ const {info,uncertain,dialog,open}=access.useValue()
  const status=uncertain?t('networkPage.lpmuAccessStatusUnknown'):info?
   (info.running?t('networkPage.lpmuAccessRunning')+': ':'')+clientActions.getNetworkLpmuAccessStageLabel(info.running?info.phase:info.stage):t('common.loading')
  return <div className="card net-lpmu" id="lpmu-access-section">
@@ -130,6 +130,6 @@ export function Access(){
 }
 
 export function AccessDialog(){
- const {dialog,open}=useSyncExternalStore(subscribe,()=>state)
+ const {dialog,open}=access.useValue()
  return dialog?<Dialog key={dialog==='password'?dialog:dialog.runId} dialog={dialog} open={!!open}/>:null
 }

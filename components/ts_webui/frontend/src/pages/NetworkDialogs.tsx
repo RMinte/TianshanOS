@@ -21,8 +21,8 @@ const isOpenNetwork=(row?:Network)=>row?.auth?.toLowerCase()==='open'
 // Both firmware configs reserve a terminator in ssid[32] and password[64].
 const ssidLimit=31,passwordLimit=63
 const utf8=new TextEncoder()
-function byteError(value:string,max:number,min=0){
- const bytes=utf8.encode(value).length
+const byteLength=(value:string)=>utf8.encode(value).length
+function byteError(bytes:number,max:number,min=0){
  if(!bytes||(bytes>=min&&bytes<=max))return null
  return <span role="alert" className="text-(--bad)"> {bytes} / {bytes<min?min:max} B</span>
 }
@@ -77,8 +77,8 @@ function Connect({choice}:{choice:Choice}){
  const manual=!choice.ssid
  const [ssid,setSsid]=useState(choice.ssid)
  const [password,setPassword]=useState('')
- const ssidError=manual&&byteError(ssid,ssidLimit)
- const passwordError=byteError(password,passwordLimit)
+ const ssidError=manual&&byteError(byteLength(ssid),ssidLimit)
+ const passwordError=byteError(byteLength(password),passwordLimit)
  const invalid=!ssid||!!ssidError||!!passwordError
  const passwordLabel=manual?t('networkPage.enterPassword',{ssid:t('promptRepair.hiddenNetwork')}):t('network.password')
  return <form className="network-form" onSubmit={event=>{
@@ -145,9 +145,10 @@ function AccessPoint(){
  const [hidden,setHidden]=useState(false)
  const [saving,setSaving]=useState(false)
  const name=ssid.trim()
- const ssidError=byteError(name,ssidLimit)
- const passwordError=byteError(password,passwordLimit,8)
- const showPasswordError=!!passwordError&&(showShort||utf8.encode(password).length>passwordLimit)
+ const ssidError=byteError(byteLength(name),ssidLimit)
+ const passwordBytes=byteLength(password)
+ const passwordError=byteError(passwordBytes,passwordLimit,8)
+ const showPasswordError=!!passwordError&&(showShort||passwordBytes>passwordLimit)
  const disabled=saving||!!ssidError||!!passwordError
  return <form className="network-form" onSubmit={async event=>{
    event.preventDefault()

@@ -1330,7 +1330,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         connecting: 'Connecting…',
         rootRequired: 'Sign in as root to open this page.',
         keyGenerated: 'Generated key “{name}”',
-        passwordShort: 'Enter a password with at least 8 characters.',
         ssidRequired: 'Enter the network name (SSID).',
         processing: 'Processing…',
         lowVoltageWarning: "Low input voltage ({voltage} V). Shutdown in {countdown} s.",

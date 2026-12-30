@@ -50,7 +50,7 @@ function watchWifiMenu(panel:HTMLElement){
 }
 
 export function NetworkPage({actions}: {
-  actions: WifiActions & Record<'showDhcpClients'|'saveNatConfig'|'showNetworkLpmuAccessResult'|'startNetworkLpmuAccess', (event: SyntheticEvent)=>void> & {setHostname:()=>Promise<boolean|undefined>,setNatEnabled:(enabled:boolean)=>Promise<void>}
+  actions: WifiActions & Record<'showDhcpClients'|'saveNatConfig', (event: SyntheticEvent)=>void> & {setHostname:()=>Promise<boolean|undefined>,setNatEnabled:(enabled:boolean)=>Promise<void>}
 }) {
   const [savingHost,setSavingHost]=useState(false)
   const [tab,setTab]=useState<'eth'|'wifi'>('eth')
