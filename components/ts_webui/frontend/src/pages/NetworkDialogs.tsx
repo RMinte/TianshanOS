@@ -3,6 +3,7 @@ import {Switch} from '../ThemeControls'
 import {PasswordToggle} from '../PasswordField'
 import {clientActions} from '../actions'
 import {model} from '../model'
+import {readNetwork} from './NetworkControls'
 import {useState} from 'react'
 import {GlassDialog,GlassDialogContent} from '@/components/liquid-glass/glass-dialog'
 import {followGlass} from '@/components/liquid-glass/glass-layer'
@@ -29,12 +30,19 @@ function byteError(bytes:number,max:number,min=0){
 
 // Rows belong to the same window across refreshes. Reopening during exit
 // starts a fresh window, including a new form and selection.
-const panel=model<{view?:Panel,open:boolean,key:number,choice?:Choice}>({open:false,key:0})
+const panel=model<{view?:Panel,open:boolean,key:number,choice?:Choice,finalFocus?:string}>({open:false,key:0})
 export function networkDialog(view:Panel|null,dispose=false){
  const current=panel.read()
  if(!view){panel.update(dispose?null:{open:false});return}
  const same=current.open&&current.view?.kind===view.kind
- panel.update({view,open:true,choice:same?current.choice:undefined,key:same?current.key:current.key+1})
+ panel.update({view,open:true,choice:same?current.choice:undefined,key:same?current.key:current.key+1,finalFocus:undefined})
+}
+
+export function closeUnavailableWifi(sta:boolean,ap:boolean){
+ const {open,view}=panel.read()
+ if(!open||!view||view.kind==='clients'||(view.kind==='scan'?sta:ap))return false
+ panel.update({open:false,finalFocus:'.wifi-mode-field button'})
+ return true
 }
 
 type PasswordProps=Pick<GlassInputProps,'value'|'onValueChange'|'aria-invalid'|'onKeyDown'> & {
@@ -83,7 +91,7 @@ function Connect({choice}:{choice:Choice}){
  const passwordLabel=manual?t('networkPage.enterPassword',{ssid:t('promptRepair.hiddenNetwork')}):t('network.password')
  return <form className="network-form" onSubmit={event=>{
    event.preventDefault()
-   if(invalid)return
+   if(invalid||!panel.read().open||!readNetwork().canSta)return
    switchWifiStep('scan',choice)
    void clientActions.submitWifiConnect(ssid,password)
  }}>
@@ -152,7 +160,7 @@ function AccessPoint(){
  const disabled=saving||!!ssidError||!!passwordError
  return <form className="network-form" onSubmit={async event=>{
    event.preventDefault()
-   if(disabled)return
+   if(disabled||!panel.read().open||!readNetwork().canAp)return
    setSaving(true)
    try{await clientActions.applyApConfig(name,password,Number(channel),hidden)}
    finally{setSaving(false)}
@@ -249,7 +257,8 @@ export function NetworkDialogs(){
    else clientActions.hideNetworkDialog()
   }}
    onOpenChangeComplete={next=>{if(!next&&!open&&panel.read()===state)panel.publish(null)}}>
-   <GlassDialogContent id={choice?'wifi-connect-modal':id} initialFocus={view.kind==='ap'?'#ap-ssid-input':undefined} className="network-dialog" style={homeWidth(choice?'standard':view.kind==='ap'?'form':'data')}>
+   <GlassDialogContent id={choice?'wifi-connect-modal':id} finalFocus={state.finalFocus}
+    initialFocus={view.kind==='ap'?'#ap-ssid-input':undefined} className="network-dialog" style={homeWidth(choice?'standard':view.kind==='ap'?'form':'data')}>
     <HomeTitle>{choice?t('ui.wifiConnectTitle',{ssid:choice.ssid||t('promptRepair.hiddenNetwork')}):t('networkPage.'+label)}</HomeTitle>
     {view.kind==='ap'?<AccessPoint/>:<Results view={view} choice={choice}/>}
    </GlassDialogContent>

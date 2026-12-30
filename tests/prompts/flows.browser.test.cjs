@@ -260,7 +260,7 @@ scenarioTests('system', [
      }},
     // ---- network
     {id: 'wifi.scan.wrong-mode', setup: async p => {await asRoot(p); await p.evaluate(()=>loadNetworkPage());}, show: {inline: '#wifi-scan-results'},
-     act: p => p.evaluate(() => showWifiScan()), device: {'network/wifi/scan': '{"code":8,"error":"WiFi scan requires STA or APSTA mode"}'}},
+     act: p => p.evaluate(() => showWifiScan()), device: {'network/status':ok({wifi_mode:'sta'}), 'network/wifi/scan': '{"code":8,"error":"WiFi scan requires STA or APSTA mode"}'}},
     {id: 'network.nat.no-upstream', setup: async p => {await asRoot(p); await p.evaluate(()=>loadNetworkPage());},
      device: {'nat/status': ok({enabled:false, wifi_connected:true, eth_up:true}), 'nat/enable': '{"code":7,"error":"WiFi STA not connected"}'},
      act: p => p.locator('.nat-switch [role=switch]').click(),
@@ -569,6 +569,86 @@ for (const [initial,outcome,keep] of [
         });
     });
 }
+
+test('Wi-Fi waits for the requested mode without cancelling a DHCP list', async () => {
+    let mode='apsta';
+    await kit.withPage('en-US', ({endpoint})=>{
+        if(endpoint==='network/status')return ok({wifi_mode:mode,wifi_sta:{connected:true}});
+    }, async ({page,calls})=>{
+        await asRoot(page);
+        await page.evaluate(()=>loadNetworkPage());
+        await page.locator('.net-interface [role=radio]').last().click();
+        const change=Promise.withResolvers(), clients=Promise.withResolvers();
+        await page.route('**/api/v1/network/wifi/mode',r=>change.resolve(r));
+        await page.route('**/api/v1/dhcp/clients*',r=>clients.resolve(r));
+        await page.evaluate(()=>{window.switching=setWifiMode('off');});
+        const pending=await change.promise;
+        const trigger=page.locator('.wifi-mode-field button');
+        const buttons=page.locator('#wifi-scan-btn,#wifi-disconnect-btn,#ap-config-btn,#ap-stations-btn');
+        assert.deepEqual(await buttons.evaluateAll(list=>list.map(b=>b.disabled)),[true,true,true,true]);
+        await page.evaluate(()=>Promise.all([showWifiScan(),disconnectWifi(),showApConfig(),showApStations(),
+            submitWifiConnect('Office',''),applyApConfig('Studio','',6,false)]));
+        assert.equal(calls.filter(c=>c.endpoint.startsWith('network/wifi/')).length,0);
+        assert.equal(await page.locator('.network-dialog').count(),0);
+        await page.evaluate(()=>{window.listing=showDhcpClients();});
+        const list=await clients.promise;
+        for(const observed of ['apsta','ap','off']){
+            mode=observed;
+            await page.evaluate(()=>refreshNetworkPage());
+            assert.equal(await trigger.isEnabled(),mode==='off');
+        }
+        await list.fulfill({json:ok({clients:[{hostname:'desk',ip:'192.0.2.1'}]})});
+        await page.evaluate(()=>listing);
+        assert.match(await page.locator('#dhcp-clients-results').innerText(),/desk/);
+        const reads=()=>calls.filter(c=>c.endpoint==='network/status').length;
+        const count=reads();
+        await pending.abort('connectionreset');
+        await page.evaluate(()=>switching);
+        assert.equal((await trigger.innerText()).trim(),'Off');
+        assert.equal(reads(),count);
+    });
+});
+
+test('Wi-Fi status read retires the old hotspot write even after switching back', async () => {
+    let mode='ap';
+    await kit.withPage('en-US', ({endpoint})=>{
+        if(endpoint==='network/status')return ok({wifi_mode:mode});
+        if(endpoint==='network/wifi/mode')return DROP;
+    }, async ({page,calls})=>{
+        await asRoot(page);
+        await page.evaluate(()=>loadNetworkPage());
+        const config=Promise.withResolvers(), first=Promise.withResolvers();
+        await page.route('**/api/v1/network/wifi/ap/config',r=>config.resolve(r));
+        await page.route('**/api/v1/network/status',r=>first.resolve(r),{times:1});
+        const writing=page.evaluate(()=>applyApConfig('Studio','',6,false));
+        const old=await config.promise;
+        const switching=page.evaluate(()=>setWifiMode('apsta'));
+        const stale=await first.promise;
+        mode='apsta';
+        await page.locator('#hostname-input').fill('new-host');
+        await page.evaluate(()=>setHostname());
+        await stale.fulfill({json:ok({wifi_mode:'ap'})});
+        await switching;
+        await page.locator('.net-interface [role=radio]').last().click();
+        const scan=Promise.withResolvers();
+        await page.route('**/api/v1/network/wifi/scan',r=>scan.resolve(r));
+        await page.locator('#wifi-scan-btn').click();
+        const scanning=await scan.promise;
+        await page.locator('#wifi-scan-section').waitFor();
+        mode='ap';
+        await page.evaluate(()=>refreshNetworkPage());
+        await scanning.fulfill({json:ok({networks:[]})});
+        await page.locator('#wifi-scan-section').waitFor({state:'detached'});
+        assert(await page.locator('.wifi-mode-field button').evaluate(el=>el===document.activeElement));
+        await page.evaluate(()=>clearAllToasts());
+        const reads=()=>calls.filter(c=>c.endpoint==='network/status').length;
+        const count=reads();
+        await old.fulfill({json:ok()});
+        await writing;
+        assert.equal(reads(),count);
+        assert.equal(await page.locator('#toast.show').count(),0);
+    });
+});
 
 test('Wi-Fi unknown mode permits an explicit Off', async () => {
     let mode;

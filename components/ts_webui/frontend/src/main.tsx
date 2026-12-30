@@ -238,7 +238,7 @@ const root=createRoot(document.getElementById('ts-root')!)
 flushSync(()=>root.render(createPortal(<Workbench/>,document.body)))
 export {updateVersion} from './UpdateBadge'
 export {publishNetwork} from './pages/NetworkControls'
-export {networkDialog} from './pages/NetworkDialogs'
+export {networkDialog,closeUnavailableWifi} from './pages/NetworkDialogs'
 export {automationState} from './pages/AutomationBar'
 export {commandOptions,configureCommand} from './pages/CommandFields'
 export {setLogs,logLevel,resetTerminal,terminalState} from './pages/Terminal'

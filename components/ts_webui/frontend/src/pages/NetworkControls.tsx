@@ -1,14 +1,16 @@
 import {CommitSwitch} from '../CommitSwitch'
 import {Control} from '../Control'
-import {useState,type SyntheticEvent} from 'react'
+import type {SyntheticEvent} from 'react'
 import {GlassSelect} from '@/components/liquid-glass/glass-select'
 
 import {model} from '../model'
 type Dhcp={running:boolean,active_leases:number,interfaces?:{interface:string,display_name?:string,running:boolean,active_leases:number}[]}
 type Snapshot={mode:'off'|'sta'|'ap'|'apsta'|null,staConnected?:boolean,rssi?:number,
+  hasSta?:boolean,hasAp?:boolean,wifiBusy?:boolean,canSta?:boolean,canAp?:boolean,
   enabled:boolean,natBusy?:boolean,dhcp?:Dhcp,wifi?:boolean,ethernet?:boolean}
 const state=model<Snapshot>({mode:null,enabled:false})
 export const publishNetwork=state.update
+export const readNetwork=state.read
 export function NetworkBadge({kind}:{kind:'dhcp'|'nat'}){
  const {dhcp,enabled,wifi}=state.useValue()
  const rows=dhcp?.interfaces
@@ -38,24 +40,17 @@ export type WifiActions=Record<'showWifiScan'|'disconnectWifi'|'showApConfig'|'s
   & {setWifiMode:(mode:string)=>Promise<void>}
 
 export function WifiControls({actions}:{actions:WifiActions}){
-  const {mode,staConnected,rssi}=state.useValue()
-  const [waiting,setWaiting]=useState(false)
-  const canSta=mode==='sta'||mode==='apsta'
-  const canAp=mode==='ap'||mode==='apsta'
+  const {mode,staConnected,rssi,hasSta,hasAp,wifiBusy,canSta,canAp}=state.useValue()
   return <>
-    <GlassSelect label={t('network.mode')} value={mode} placeholder="-" className="wifi-mode-field" disabled={waiting}
+    <GlassSelect label={t('network.mode')} value={mode} placeholder="-" className="wifi-mode-field" disabled={wifiBusy}
       options={['off','sta','ap','apsta'].map(value=>({value,label:t('network.'+value)}))}
-      onValueChange={async next=>{
-        if(!next||waiting||next===mode)return
-        setWaiting(true)
-        try{await actions.setWifiMode(next)}finally{setWaiting(false)}
-      }}/>
-    <div id="wifi-sta-section" hidden={!canSta}>
+      onValueChange={next=>{if(next)void actions.setWifiMode(next)}}/>
+    <div id="wifi-sta-section" hidden={!hasSta}>
       <div className="wifi-heading">
         <span className="t-label net-sub">{t('network.stationConnect')}</span>
         <div className="acts">
           <Control className="btn sm" id="wifi-scan-btn" disabled={!canSta} onClick={actions.showWifiScan}><svg className="i" aria-hidden="true"><use href="#ri-scan-line"/></svg>{t('network.scan')}</Control>
-          <Control className="btn sm" id="wifi-disconnect-btn" hidden={!staConnected} onClick={actions.disconnectWifi}><svg className="i" aria-hidden="true"><use href="#ri-wifi-off-line"/></svg>{t('network.disconnect')}</Control>
+          <Control className="btn sm" id="wifi-disconnect-btn" hidden={!staConnected} disabled={!canSta} onClick={actions.disconnectWifi}><svg className="i" aria-hidden="true"><use href="#ri-wifi-off-line"/></svg>{t('network.disconnect')}</Control>
         </div>
       </div>
       <div className="kv"><span>{t('common.status')}</span><span><span className="state" id="net-wifi-sta-status">-</span></span></div>
@@ -64,7 +59,7 @@ export function WifiControls({actions}:{actions:WifiActions}){
       <div className="kv"><span>{t('network.signal')}</span><WifiSignal rssi={rssi}/></div>
     </div>
 
-    <div id="wifi-ap-section" hidden={!canAp}>
+    <div id="wifi-ap-section" hidden={!hasAp}>
       <div className="wifi-heading">
         <span className="t-label net-sub">{t('network.hotspot')}</span>
         <div className="acts">

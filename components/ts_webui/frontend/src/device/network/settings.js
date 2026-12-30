@@ -15,6 +15,7 @@ let networkLpmuAccessLastInfo = { stage: 'idle', running: false };
 let networkRead = 0;
 let natReadRevision = 0;
 let natOperation = null;
+let wifiAccess = {mode:null};
 let wifiWrites = {};
 
 window.addEventListener('authChanged', () => {
@@ -25,8 +26,7 @@ window.addEventListener('authChanged', () => {
     ++networkRead;
     ++natReadRevision;
     natOperation = null;
-    wifiWrites = {};
-    disposeNetworkDialogs();
+    disposeNetworkPage();
     Tianshan.publishNetwork(null);
 });
 
@@ -54,7 +54,7 @@ async function loadNetworkPage() {
             saveNatConfig: () => void commitNat(saveNatConfig)
         },
     });
-    router.navigation?.onDispose(disposeNetworkDialogs);
+    router.navigation?.onDispose(disposeNetworkPage);
 
     const network = refreshNetworkPage();
     await refreshNetworkLpmuAccessStatus(false);
@@ -120,7 +120,7 @@ function renderNetworkStatus(data) {
     return {staConnected, rssi: staConnected && wifiSta.rssi || undefined};
 }
 
-async function refreshNetworkPage(onModeRead) {
+async function refreshNetworkPage() {
     const page = capturePageValidity(), read = ++networkRead;
     const pageCurrent = () => page() && read === networkRead;
     let data, canReadMode = true;
@@ -144,8 +144,8 @@ async function refreshNetworkPage(onModeRead) {
         }
         if (!pageCurrent()) return;
     }
-    if (wifi.mode) onModeRead?.(wifi.mode);
-    if (data || wifi.mode) Tianshan.publishNetwork(wifi);
+    if (wifi.mode || wifiWrites.mode?.checking) acceptWifiMode(wifi.mode ?? null, read, wifi);
+    else if (data) Tianshan.publishNetwork(wifi);
 
     // DHCP 状态
     try {
@@ -394,34 +394,56 @@ function getNetworkLpmuAccessStageLabel(stage) {
     return t('networkPage.' + (Object.hasOwn(keys, stage) ? keys[stage] : 'lpmuAccessStageUnknown'));
 }
 
-// 设置 WiFi 模式
+// Keep the panels in place while switching. Buttons and writes use the same permissions.
+function publishWifi(mode, status) {
+    const wifiBusy = !!wifiWrites.mode;
+    const hasSta = mode === 'sta' || mode === 'apsta';
+    const hasAp = mode === 'ap' || mode === 'apsta';
+    wifiAccess = {mode, wifiBusy, hasSta, hasAp, canSta:hasSta && !wifiBusy, canAp:hasAp && !wifiBusy};
+    Tianshan.publishNetwork({...status, ...wifiAccess});
+    if (Tianshan.closeUnavailableWifi(hasSta, hasAp)) ++dialogRead;
+}
+
+// Only a read started after the write and showing the requested change can
+// finish it early. A different mode is still authoritative for older work.
+function acceptWifiMode(mode, read, status) {
+    const pending = wifiWrites.mode;
+    const acknowledged = read === undefined;
+    const reachedTarget = pending?.before && mode === pending.target;
+    if (acknowledged || (pending && read > pending.read && (pending.checking || reachedTarget))) {
+        delete wifiWrites.mode;
+    }
+    // Firmware stops the radio even when the new mode retains a role.
+    for (const role of ['sta','ap']) {
+        const write = wifiWrites[role];
+        if (write && (acknowledged || (mode && write.mode !== mode))) retireWifiWrite(role);
+    }
+    publishWifi(mode, status);
+}
+
 async function setWifiMode(mode) {
-    // Firmware stops Wi-Fi even for STA+AP. Only retire writes from before this switch.
-    const {sta, ap} = wifiWrites;
-    const retirePreviousWrites = () => {
-        if (wifiWrites.sta === sta) delete wifiWrites.sta;
-        if (wifiWrites.ap === ap) delete wifiWrites.ap;
-    };
-    const current = beginWifiWrite('mode');
-    let confirmed = null;
+    if (wifiWrites.mode || mode === wifiAccess.mode || !isWifiMode(mode)) return;
+    const request = {before:wifiAccess.mode, target:mode, read:networkRead};
+    wifiWrites.mode = request;
+    publishWifi(request.before);
+    let confirmed;
     try {
         const {data} = requireApiSuccess(await api.wifiMode(mode), 'wifiMode');
         if (!isWifiMode(data?.mode)) throw pageFailure('result_unknown');
         confirmed = data.mode;
     } catch (error) {
-        if (!current()) return;
+        if (wifiWrites.mode !== request) return;
         const failure = reportFailure({op: 'wifi.mode', error, token: wifiRejection(error), write: true});
-        if (!failure.uncertain) return;
+        if (failure.uncertain) {
+            request.checking = true;
+            return refreshNetworkPage();
+        }
+        delete wifiWrites.mode;
+        publishWifi(wifiAccess.mode);
+        return;
     }
-    if (!current()) return;
-    // Only a confirmed or uncertain write supersedes the pending page read.
-    Tianshan.publishNetwork({mode: confirmed});
-    if (!confirmed) {
-        return refreshNetworkPage(actual => {
-            if (actual === mode && current()) retirePreviousWrites();
-        });
-    }
-    retirePreviousWrites();
+    if (wifiWrites.mode !== request) return;
+    acceptWifiMode(confirmed);
     showToast(confirmed === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + confirmed) }), 'success');
     await refreshNetworkPage();
 }
@@ -450,7 +472,10 @@ async function setHostname() {
 }
 
 let dialogRead = 0;
-function disposeNetworkDialogs(){
+function disposeNetworkPage(){
+    wifiAccess = {mode:null};
+    clearTimeout(wifiWrites.sta?.timer);
+    wifiWrites = {};
     ++dialogRead;
     Tianshan.networkDialog(null, true);
     const input=document.getElementById('network-lpmu-sudo-password');
@@ -474,7 +499,8 @@ async function networkRows(kind,spec,read,iface) {
             failure:describeFailure({...spec,error})});
     }
 }
-function showWifiScan() {
+async function showWifiScan() {
+    if (!wifiAccess.canSta) return;
     return networkRows('scan',{op:'wifi.scan',write:false,endpoint:'network.wifi.scan'},async()=>{
         const result=requireApiSuccess(await api.wifiScan(),'network.wifi.scan');
         return [...(result.data?.networks||[])].sort((a,b)=>b.rssi-a.rssi);
@@ -510,67 +536,76 @@ function fieldError(id, message) {
     if (focusTarget.focus && !el.classList.contains('grp')) focusTarget.focus();
 }
 
-// A submitted write belongs to the page, not to the lifetime of the list.
-// Station and hotspot changes can complete independently in STA+AP mode.
-function beginWifiWrite(target) {
-    const page = capturePageValidity();
-    const request = {};
-    wifiWrites[target] = request;
-    return () => page() && wifiWrites[target] === request;
+// A submitted write can outlive its dialog. A replacement or a mode change
+// retires its identity permanently, even if the radio switches back.
+function retireWifiWrite(role) {
+    clearTimeout(wifiWrites[role]?.timer);
+    delete wifiWrites[role];
+}
+
+function beginWifiWrite(role) {
+    retireWifiWrite(role);
+    const request = {mode:wifiAccess.mode};
+    wifiWrites[role] = request;
+    return request;
 }
 
 async function submitWifiConnect(ssid,password){
-    const current=beginWifiWrite('sta');
+    if (!wifiAccess.canSta) return;
+    const request=beginWifiWrite('sta');
     try{
         requireApiSuccess(await api.wifiConnect(ssid,password),'wifi.connect');
-        if(!current())return;
+        if(wifiWrites.sta!==request)return;
         showToast(t('toast.connecting'),'info');
-        const timer=setTimeout(()=>{if(current())refreshNetworkPage()},3000);
-        router.navigation?.onDispose(()=>clearTimeout(timer));
+        request.timer=setTimeout(refreshNetworkPage,3000);
     }catch(error){
-        if(current())reportFailure({op:'wifi.connect',error,write:true});
+        if(wifiWrites.sta===request)reportFailure({op:'wifi.connect',error,write:true});
     }
 }
 
 async function disconnectWifi() {
-    const pageCurrent = beginWifiWrite('sta');
+    if (!wifiAccess.canSta) return;
+    const request = beginWifiWrite('sta');
     try {
         requireApiSuccess(await api.wifiDisconnect(), 'wifiDisconnect');
-        if (!pageCurrent()) return;
+        if (wifiWrites.sta !== request) return;
         showToast(t('toast.wifiDisconnected'), 'success');
         await refreshNetworkPage();
     } catch (e) {
-        if (pageCurrent()) reportFailure({ op: 'wifi.disconnect', error: e, write: true });
+        if (wifiWrites.sta === request) reportFailure({ op: 'wifi.disconnect', error: e, write: true });
     }
 }
 
 // AP 接入设备
 function showApStations(){
+    if (!wifiAccess.canAp) return;
     return networkRows('stations',{op:'wifi.stations',write:false},async()=>{
         const result=requireApiSuccess(await api.wifiApStations(),'wifiApStations');
         return result.data?.stations||[];
     });
 }
 function showApConfig(){
+    if (!wifiAccess.canAp) return;
     ++dialogRead;
     Tianshan.networkDialog({kind:'ap',busy:false});
 }
 async function applyApConfig(ssid,password,channel,hidden) {
+    if (!wifiAccess.canAp) return;
     if (!ssid) {
         showToast(t('toast.ssidRequired'), 'error');
         return;
     }
 
     const token=dialogRead;
-    const current=beginWifiWrite('ap');
+    const request=beginWifiWrite('ap');
     try {
         requireApiSuccess(await api.wifiApConfig(ssid, password, channel, hidden), 'wifiApConfig');
-        if(!current())return;
+        if(wifiWrites.ap!==request)return;
         showToast(t('toast.hotspotApplied'), 'success');
         if(token===dialogRead)hideNetworkDialog();
         await refreshNetworkPage();
     } catch (e) {
-        if(!current())return;
+        if(wifiWrites.ap!==request)return;
         reportFailure({ op: 'wifi.applyap', error: e, write: true });
     }
 }
