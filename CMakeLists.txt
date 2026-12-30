@@ -1,7 +1,7 @@
-# TianShanOS - Main Project CMakeLists.txt
+# TianshanOS - Main Project CMakeLists.txt
 # ESP32 机架管理操作系统
 #
-# 作者: TianShanOS Team
+# 作者: RMinte
 # 版本: 从 version.txt 读取，每次构建自动生成新时间戳
 
 cmake_minimum_required(VERSION 3.16)
