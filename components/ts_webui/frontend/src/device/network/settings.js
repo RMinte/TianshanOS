@@ -12,6 +12,8 @@ let networkLpmuAccessRequesting = null;
 let networkLpmuAccessSubmitting = null;
 let networkLpmuAccessUncertain = false;
 let networkLpmuAccessLastInfo = { stage: 'idle', running: false };
+let networkRead = 0;
+let natReadRevision = 0;
 let natOperation = null;
 
 window.addEventListener('authChanged', () => {
@@ -19,8 +21,10 @@ window.addEventListener('authChanged', () => {
     networkLpmuAccessSubmitting = null;
     networkLpmuAccessUncertain = false;
     networkLpmuAccessLastInfo = { stage: 'idle', running: false };
-    natOperation = null;
+    ++networkRead;
     ++natReadRevision;
+    natOperation = null;
+    Tianshan.publishNetwork(null);
 });
 
 async function loadNetworkPage() {
@@ -28,7 +32,9 @@ async function loadNetworkPage() {
     router.navigation?.onDispose(stopNetworkLpmuAccessPolling);
 
     Tianshan.accessState(null);
-    if (!networkLpmuAccessUncertain && networkLpmuAccessLastInfo.running) {
+    // The local "check" stage has no device run until the start is acknowledged.
+    const {running, runId} = networkLpmuAccessLastInfo;
+    if (!networkLpmuAccessUncertain && running && (networkLpmuAccessSubmitting || (Number.isInteger(runId) && runId > 0))) {
         Tianshan.accessState({info:networkLpmuAccessLastInfo});
     }
     Tianshan.publishNetwork(null);
@@ -125,7 +131,6 @@ function renderNetworkStatus(data) {
     return {staConnected, rssi: staConnected && wifiSta.rssi || undefined};
 }
 
-let networkRead = 0;
 async function refreshNetworkPage() {
     const page = capturePageValidity(), read = ++networkRead;
     const pageCurrent = () => page() && read === networkRead;
@@ -163,11 +168,10 @@ async function refreshNetworkPage() {
         if (!pageCurrent()) return; console.log('DHCP error:', e); }
 
     // A returning page must read the state after the previous write settles.
-    if (natOperation) await natOperation;
+    if (natOperation) await natOperation.done;
     if (pageCurrent()) await refreshNatStatus(pageCurrent);
 }
 
-let natReadRevision = 0;
 async function refreshNatStatus(pageCurrent) {
     const revision = ++natReadRevision;
     try {
@@ -580,10 +584,11 @@ function loadDhcpClients(iface){
 async function commitNat(write) {
     if (natOperation) return;
     const pageCurrent = capturePageValidity();
-    const operation = natOperation = write(pageCurrent);
-    Tianshan.publishNetwork({natBusy:true});
+    const operation = natOperation = {};
     try {
-        await operation;
+        operation.done = write(() => natOperation === operation && pageCurrent());
+        Tianshan.publishNetwork({natBusy:true});
+        await operation.done;
     } finally {
         if (natOperation === operation) {
             natOperation = null;

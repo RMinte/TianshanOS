@@ -7,6 +7,7 @@ import lock from './vendor.json' with {type:'json'}
 const upstream=process.argv[2]
 if(!upstream)throw Error('Pass a checkout of '+lock.commit)
 deepStrictEqual(execFileSync('git',['-C',upstream,'rev-parse','HEAD'],{encoding:'utf8'}).trim(),lock.commit)
+execFileSync(process.execPath,['tools/vendor.mjs'],{stdio:'inherit'})
 execFileSync(process.execPath,['tools/vendor.mjs',upstream],{stdio:'inherit'})
 for(const [name,path] of [['upstream',upstream],['local','.']]){
   await build({configFile:false,root:resolve('lab'),plugins:[tailwind()],publicDir:false,
