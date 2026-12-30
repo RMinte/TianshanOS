@@ -79,13 +79,15 @@ function switchWifiStep(step:'scan'|'connect',choice:Choice){
 }
 function chooseNetwork(trigger:HTMLElement,network?:Network){
  const scrollTop=trigger.closest<HTMLElement>('.network-body')!.scrollTop
- switchWifiStep('connect',{trigger,scrollTop,ssid:network?.ssid??'',openNetwork:isOpenNetwork(network)})
+ const ssid=network?.ssid??''
+ // An unnamed result opens manual entry. Its auth cannot describe the name typed later.
+ switchWifiStep('connect',{trigger,scrollTop,ssid,openNetwork:!!ssid&&isOpenNetwork(network)})
 }
 function Connect({choice}:{choice:Choice}){
  const manual=!choice.ssid
  const [ssid,setSsid]=useState(choice.ssid)
  const [password,setPassword]=useState('')
- const ssidError=manual&&byteError(byteLength(ssid),ssidLimit)
+ const ssidError=byteError(byteLength(ssid),ssidLimit)
  const passwordError=byteError(byteLength(password),passwordLimit)
  const invalid=!ssid||!!ssidError||!!passwordError
  const passwordLabel=manual?t('networkPage.enterPassword',{ssid:t('promptRepair.hiddenNetwork')}):t('network.password')
@@ -95,7 +97,8 @@ function Connect({choice}:{choice:Choice}){
    switchWifiStep('scan',choice)
    void clientActions.submitWifiConnect(ssid,password)
  }}>
-  {(manual||!choice.openNetwork)&&<div className="network-body wifi-fields">
+  {(!choice.openNetwork||ssidError)&&<div className="network-body wifi-fields">
+   {!manual&&ssidError&&<div className="t-label">{t('network.ssid')}{ssidError}</div>}
    {manual&&<div className="fl">
     <label htmlFor="wifi-connect-ssid">{t('network.ssid')}{ssidError}</label>
     <GlassInput id="wifi-connect-ssid" className="w-full" value={ssid} onValueChange={setSsid}
@@ -109,7 +112,7 @@ function Connect({choice}:{choice:Choice}){
    </div>}
   </div>}
   <HomeFooter className="network-footer">
-   <HomeClose autoFocus={choice.openNetwork&&!manual}>{t('common.cancel')}</HomeClose>
+   <HomeClose autoFocus={choice.openNetwork}>{t('common.cancel')}</HomeClose>
    <HomeClose type="submit" variant="solid" disabled={invalid}>{t('networkPage.connect')}</HomeClose>
   </HomeFooter>
  </form>
@@ -152,6 +155,7 @@ function AccessPoint(){
  const [channel,setChannel]=useState('6')
  const [hidden,setHidden]=useState(false)
  const [saving,setSaving]=useState(false)
+ const english=i18n.getLanguage()==='en-US'
  const name=ssid.trim()
  const ssidError=byteError(byteLength(name),ssidLimit)
  const passwordBytes=byteLength(password)
@@ -177,10 +181,10 @@ function AccessPoint(){
     </div>
     <div className="row ap-password-row">
       <label className="rl" htmlFor="ap-password-input" title={t('networkPage.password')}>{t('network.password')}{showPasswordError&&passwordError}
-       {i18n.getLanguage()==='en-US'&&<small>{t('networkPage.password')}</small>}</label>
+       {english&&<small id="ap-password-open">{t('networkPage.password')}</small>}</label>
       <div className="rc" onMouseDown={e=>{if((e.target as Element).closest('button'))e.preventDefault()}}
        onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setShowShort(true)}}>
-       <Password id="ap-password-input" description="ap-password-tip" placeholder={t('networkPage.apPasswordHint')}
+       <Password id="ap-password-input" description={english?'ap-password-open ap-password-tip':'ap-password-tip'} placeholder={t('networkPage.apPasswordHint')}
         value={password} onValueChange={value=>{setPassword(value);setShowShort(false)}} aria-invalid={showPasswordError}
         onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)setShowShort(true)}}/>
       </div>

@@ -98,6 +98,9 @@ for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
  test('Wi-Fi scan keeps each Connect action inside the result for long SSIDs '+width,async()=>{
   const page=await open('/network',width,mode)
   const networks=Array.from({length:10},(_,i)=>({ssid:i?'Room'+i:'0123456789ABCDEFGHIJKLMNOPQRSTUV',rssi:-32-i*6,auth:i%2?'open':'wpa2',channel:i+1}))
+  networks[9].ssid='山'.repeat(10)+'AB'
+  const writes=[]
+  page.on('request',r=>{if(r.url().endsWith('/network/wifi/connect'))writes.push(r.method())})
   try{
    await page.route('**/api/v1/network/wifi/scan',r=>r.fulfill({json:{code:0,data:{networks}}}))
    await page.locator('.net-interface [role=radio]').nth(1).click()
@@ -107,7 +110,7 @@ for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
    const actions=scan.locator('.cols-wifi .act button')
    await actions.last().waitFor()
    assert.equal(await actions.count(),networks.length)
-   await page.waitForTimeout(380)
+   await settled(scan)
    const widths=await actions.evaluateAll(list=>list.map(e=>{
     const rect=e.getBoundingClientRect(),row=e.closest('.tr'),card=row.closest('.network-table')
     const {left,right}=card.getBoundingClientRect(),name=row.firstElementChild.getBoundingClientRect()
@@ -122,10 +125,14 @@ for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
     else await connect.click()
     const prompt=page.locator('#wifi-connect-modal')
     await prompt.waitFor()
+    await settled(prompt)
     assert.equal(await page.locator('[role=dialog]:visible').count(),1)
     assert.equal(await prompt.locator('input[type=password]').count(),i===0?1:0)
     assert((await prompt.innerText()).includes(networks[i].ssid))
-    await settled(prompt)
+    assert(await prompt.locator('form button[type=submit]').isDisabled())
+    assert.match(await prompt.getByRole('alert').innerText(),/32 \/ 31 B/)
+    if(i===0)await prompt.locator('input[type=password]').press('Enter')
+    else await prompt.locator('form').evaluate(form=>form.requestSubmit())
     assert(await prompt.evaluate(el=>{
      const name=el.querySelector('h2')
      return name.scrollWidth<=name.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth
@@ -135,10 +142,11 @@ for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
     assert(await scan.isVisible())
     assert(await connect.evaluate(el=>el===document.activeElement))
     await settled(scan)
-    assert.equal(await scan.locator('.network-body').evaluate(el=>el.scrollTop),scroll)
+    assert.equal(await scan.locator('.network-body').evaluate(el=>el.scrollTop),scroll,'return to row '+i)
    }
    await page.keyboard.press('Escape')
    await scan.waitFor({state:'detached'})
+   assert.deepEqual(writes,[])
   }finally{await page.close()}
  })
 }
@@ -154,7 +162,8 @@ test('Wi-Fi joins an open network or a manually named hidden network only after 
  })
  try{
   await page.setViewportSize({width:320,height:568})
-  const networks=[{ssid:'Guest',auth:'open',rssi:-60,channel:6}]
+  const guest='客'.repeat(10)+'A'
+  const networks=[{ssid:guest,auth:'open',rssi:-60,channel:6}]
   await page.route('**/api/v1/network/wifi/scan',r=>r.fulfill({json:{code:0,data:{networks}}}))
   await page.route('**/api/v1/network/wifi/connect',async r=>{
    requests.push(r.request().postDataJSON())
@@ -181,9 +190,16 @@ test('Wi-Fi joins an open network or a manually named hidden network only after 
   await page.locator('#wifi-connect-password').fill(password+'a')
   assert(await form.locator('button[type=submit]').isDisabled())
   await page.locator('#wifi-connect-password').fill(password)
+  assert(await form.locator('button[type=submit]').isEnabled())
+  await page.keyboard.press('Escape')
+  networks.push({ssid:'',auth:'open',rssi:-70,channel:1})
+  await page.locator('#wifi-scan-section').getByRole('button',{name:'Refresh'}).tap()
+  await page.locator('#wifi-scan-results .act button').nth(1).tap()
+  await name.fill(ssid)
+  await page.locator('#wifi-connect-password').fill(password)
   await Promise.all([page.waitForRequest('**/api/v1/network/wifi/connect'),page.keyboard.press('Enter')])
   await form.waitFor({state:'detached'})
-  assert.deepEqual(requests,[{ssid:'Guest',password:''},{ssid,password}])
+  assert.deepEqual(requests,[{ssid:guest,password:''},{ssid,password}])
   await page.keyboard.press('Escape')
   await page.locator('#wifi-scan-section').waitFor({state:'detached'})
   const status={wifi_mode:'sta',wifi_sta:{connected:true,ssid}}
