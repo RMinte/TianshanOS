@@ -1,4 +1,4 @@
-# TianShanOS Partition Table with OTA Support
+# TianshanOS Partition Table with OTA Support
 # Name,     Type, SubType,  Offset,   Size,     Flags
 #
 # Flash Layout (16MB Total):
