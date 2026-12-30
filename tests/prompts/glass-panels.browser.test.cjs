@@ -103,6 +103,7 @@ for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
    await page.locator('.net-interface [role=radio]').nth(1).click()
    await page.locator('#wifi-scan-btn').click()
    const scan=page.locator('#wifi-scan-section')
+   const settled=dialog=>dialog.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)))
    const actions=scan.locator('.cols-wifi .act button')
    await actions.last().waitFor()
    assert.equal(await actions.count(),networks.length)
@@ -124,7 +125,7 @@ for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
     assert.equal(await page.locator('[role=dialog]:visible').count(),1)
     assert.equal(await prompt.locator('input[type=password]').count(),i===0?1:0)
     assert((await prompt.innerText()).includes(networks[i].ssid))
-    await page.waitForTimeout(410)
+    await settled(prompt)
     assert(await prompt.evaluate(el=>{
      const name=el.querySelector('h2')
      return name.scrollWidth<=name.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth
@@ -133,6 +134,7 @@ for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
     await prompt.waitFor({state:'detached'})
     assert(await scan.isVisible())
     assert(await connect.evaluate(el=>el===document.activeElement))
+    await settled(scan)
     assert.equal(await scan.locator('.network-body').evaluate(el=>el.scrollTop),scroll)
    }
    await page.keyboard.press('Escape')
@@ -213,6 +215,14 @@ test('Hotspot validates UTF-8 bytes and keeps the device draft on rejection',asy
   assert(await apply.isEnabled(),'an open hotspot has no password')
   await password.fill('密码a')
   assert(await apply.isDisabled(),'7 bytes')
+  await page.setViewportSize({width:375,height:375})
+  await page.waitForFunction(()=>{
+   const field=document.activeElement
+   if(field.id!=='ap-password-input')return false
+   const box=field.getBoundingClientRect(),body=field.closest('.network-body').getBoundingClientRect()
+   return box.top>=body.top&&box.bottom<=body.bottom
+  })
+  await page.setViewportSize({width:390,height:900})
   const error=page.locator('.ap-password-row [role=alert]')
   assert.equal(await error.count(),0)
   await ssid.focus()

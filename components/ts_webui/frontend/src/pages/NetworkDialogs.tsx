@@ -5,6 +5,7 @@ import {clientActions} from '../actions'
 import {model} from '../model'
 import {useState} from 'react'
 import {GlassDialog,GlassDialogContent} from '@/components/liquid-glass/glass-dialog'
+import {followGlass} from '@/components/liquid-glass/glass-layer'
 import {GlassSelect} from '@/components/liquid-glass/glass-select'
 import {GlassInput,type GlassInputProps} from '@/components/liquid-glass/glass-input'
 
@@ -15,7 +16,7 @@ type Client={mac:string,ip:string,hostname?:string,is_static:boolean}
 type Failed={message:string,details?:string}
 type Content={busy:boolean,failure?:Failed}
 type Panel=({kind:'scan',rows?:Network[]}|{kind:'stations',rows?:Station[]}|{kind:'clients',iface:string,rows?:Client[]}|{kind:'ap'})&Content
-type Choice={ssid:string,openNetwork:boolean,trigger:HTMLElement}
+type Choice={ssid:string,openNetwork:boolean,trigger:HTMLElement,scrollTop:number}
 const isOpenNetwork=(row?:Network)=>row?.auth?.toLowerCase()==='open'
 // Both firmware configs reserve a terminator in ssid[32] and password[64].
 const ssidLimit=31,passwordLimit=63
@@ -46,12 +47,31 @@ export function Password({id,placeholder,label,description,autoFocus,autocomplet
    end={<PasswordToggle target={id} visible={visible} change={setVisible}
     label={t(visible?'securityPage.hidePassword':'securityPage.showPassword')}/>}/>
 }
-function chooseNetwork(trigger:HTMLElement,network?:Network){
- panel.update({choice:{trigger,ssid:network?.ssid??'',openNetwork:isOpenNetwork(network)}})
+function switchWifiStep(step:'scan'|'connect',choice:Choice){
+ const {trigger,scrollTop}=choice
+ const pane=trigger.closest<HTMLElement>('.network-dialog')!
+ const style=getComputedStyle(pane)
+ const size=()=>({width:style.width,height:style.height})
+ // Read the current frame before interrupting a change, then measure the new step at rest.
+ const from=size()
+ pane.getAnimations().find(a=>a.id==='wifi-step')?.cancel()
+ panel.update({choice:step==='connect'?choice:undefined})
+ if(step==='scan'){
+  // WebKit drops the scroll offset while the list is hidden.
+  trigger.closest<HTMLElement>('.network-body')!.scrollTop=scrollTop
+  trigger.focus({preventScroll:true})
+ }
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches)return
+ const easing=style.getPropertyValue('--spring').trim()
+ pane.animate([from,size()],{id:'wifi-step',duration:300,easing})
+ for(const part of pane.querySelectorAll(':scope > :is(h2,.network-form,.network-body,.network-footer):not([hidden])')){
+  part.animate({opacity:[.5,1]},{duration:220,easing})
+ }
+ followGlass(pane)
 }
-function returnToScan(choice:Choice){
- panel.update({choice:undefined})
- choice.trigger.focus({preventScroll:true})
+function chooseNetwork(trigger:HTMLElement,network?:Network){
+ const scrollTop=trigger.closest<HTMLElement>('.network-body')!.scrollTop
+ switchWifiStep('connect',{trigger,scrollTop,ssid:network?.ssid??'',openNetwork:isOpenNetwork(network)})
 }
 function Connect({choice}:{choice:Choice}){
  const manual=!choice.ssid
@@ -64,7 +84,7 @@ function Connect({choice}:{choice:Choice}){
  return <form className="network-form" onSubmit={event=>{
    event.preventDefault()
    if(invalid)return
-   returnToScan(choice)
+   switchWifiStep('scan',choice)
    void clientActions.submitWifiConnect(ssid,password)
  }}>
   {(manual||!choice.openNetwork)&&<div className="network-body wifi-fields">
@@ -86,6 +106,37 @@ function Connect({choice}:{choice:Choice}){
   </HomeFooter>
  </form>
 }
+function fitHotspot(body:HTMLDivElement|null){
+ if(!body)return
+ const pane=body.closest<HTMLElement>('.network-dialog')!
+ const viewport=window.visualViewport!
+ const fit=()=>{
+  // A software keyboard can shrink just the visual viewport, leaving 100dvh unchanged.
+  const inset=innerHeight-viewport.height
+  const keyboard=viewport.scale===1&&inset>0
+  pane.style.insetBlock=keyboard?viewport.offsetTop+'px '+(inset-viewport.offsetTop)+'px':''
+  pane.style.maxHeight=keyboard?'calc('+viewport.height+'px - 2rem)':''
+  // Glass extends past the last row. Once the form fits, don't scroll into that overdraw.
+  if(body.firstElementChild!.clientHeight<=body.clientHeight){
+   body.scrollTop=0
+   return
+  }
+  const input=body.querySelector('input:focus')
+  if(!input)return
+  const area=body.getBoundingClientRect()
+  const row=input.closest('.row')!.getBoundingClientRect()
+  const field=row.height<=area.height?row:input.closest('.rc')!.getBoundingClientRect()
+  if(field.bottom>area.bottom)body.scrollTop+=Math.ceil(field.bottom-area.bottom)
+  else if(field.top<area.top)body.scrollTop-=Math.ceil(area.top-field.top)
+ }
+ fit()
+ viewport.addEventListener('resize',fit)
+ viewport.addEventListener('scroll',fit)
+ return ()=>{
+  viewport.removeEventListener('resize',fit)
+  viewport.removeEventListener('scroll',fit)
+ }
+}
 function AccessPoint(){
  const [ssid,setSsid]=useState('')
  const [password,setPassword]=useState('')
@@ -105,7 +156,7 @@ function AccessPoint(){
    try{await clientActions.applyApConfig(name,password,Number(channel),hidden)}
    finally{setSaving(false)}
  }}>
-   <div className="network-body"><div className="grp ap-fields">
+   <div className="network-body" ref={fitHotspot}><div className="grp ap-fields">
     <div className="row"><div className="rl">{t('networkPage.channel')}</div>
      <div className="rc"><GlassSelect className="ap-channel" label={t('networkPage.channel')} value={channel}
       options={['1','6','11'].map(value=>({value,label:value}))}
@@ -193,7 +244,7 @@ export function NetworkDialogs(){
  const [id,label]=metadata[view.kind]
  return <GlassDialog key={state.key} open={open} onOpenChange={(next,details)=>{
    if(next)return
-   if(choice){details.cancel();returnToScan(choice)}
+   if(choice){details.cancel();switchWifiStep('scan',choice)}
    else clientActions.hideNetworkDialog()
   }}
    onOpenChangeComplete={next=>{if(!next&&!open&&panel.read()===state)panel.publish(null)}}>

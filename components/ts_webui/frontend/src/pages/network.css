@@ -102,7 +102,8 @@ html[data-theme=dark] .network-dialog {--network-plane:rgb(51 51 51 / .02)}
 @media(max-width:480px){
  .network-form .network-footer > button {padding-inline:14px}
 }
-.wifi-fields {display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+#wifi-connect-modal .network-form {flex:auto;justify-content:flex-end}
+.wifi-fields {display:grid;gap:12px;grid-template-columns:minmax(0,1fr);flex:auto;align-content:safe center}
 .network-dialog .wifi-row-action {height:32px;min-width:60px;padding-inline:12px;font-size:13px}
 .network-dialog .wifi-manual {margin-top:12px}
 .network-dialog .fl,.network-dialog .access-password {grid-template-columns:minmax(0,1fr)}
@@ -148,6 +149,11 @@ html[data-theme=dark] .network-dialog :is(.access-password .t-note,.access-passw
 .network-table .network-signal {font-size:13px}
 .network-table .network-signal .state {white-space:nowrap}
 .network-table .act {overflow:clip;overflow-clip-margin:10px}
+/* Keep desktop rows in one line as the scan pane grows back from the form.
+   The list loses two viewport insets, two 22px pane paddings and its border. */
+@media (width > calc(530px + 2rem + 46px)){
+ .network-table.cols-wifi {container-type:normal}
+}
 @container (max-width:530px) {
  .network-table > .tr.th {display:none}
  .network-table .table-body > .tr:not(.table-message) {
