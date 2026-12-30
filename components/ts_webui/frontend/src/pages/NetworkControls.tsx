@@ -6,7 +6,7 @@ import {GlassSelect} from '@/components/liquid-glass/glass-select'
 import {model} from '../model'
 type Dhcp={running:boolean,active_leases:number,interfaces?:{interface:string,display_name?:string,running:boolean,active_leases:number}[]}
 type Snapshot={mode:'off'|'sta'|'ap'|'apsta'|null,staConnected?:boolean,rssi?:number,
-  enabled:boolean,dhcp?:Dhcp,wifi?:boolean,ethernet?:boolean}
+  enabled:boolean,natBusy?:boolean,dhcp?:Dhcp,wifi?:boolean,ethernet?:boolean}
 const state=model<Snapshot>({mode:null,enabled:false})
 export const publishNetwork=state.update
 export function NetworkBadge({kind}:{kind:'dhcp'|'nat'}){
@@ -89,8 +89,12 @@ function WifiSignal({rssi}:{rssi?:number}){
   </svg>
  </>:'-'}</span>
 }
-export function NatSwitch({change}:{change:(next:boolean)=>Promise<void>}){
- const {enabled,wifi,ethernet}=state.useValue()
- return <CommitSwitch className="nat-switch" value={enabled} name={t('common.enable')} labelSide="left"
-  disabled={!enabled&&!(wifi&&ethernet)} commit={change}/>
+export function NatActions({change,save}:{change:(next:boolean)=>Promise<void>,save:(event:SyntheticEvent)=>void}){
+ const {enabled,wifi,ethernet,natBusy}=state.useValue()
+ const locked=wifi===undefined||!!natBusy
+ return <div className="acts">
+  <CommitSwitch className="nat-switch" value={enabled} name={t('common.enable')} labelSide="left"
+   disabled={locked||(!enabled&&!(wifi&&ethernet))} commit={change}/>
+  <Control className="btn sm" disabled={locked} onClick={save}><svg className="i" aria-hidden="true"><use href="#ri-check-circle-line"/></svg>{t('common.save')}</Control>
+ </div>
 }

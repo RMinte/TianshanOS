@@ -38,28 +38,50 @@ html[data-theme=dark] .net-interface>[role=radiogroup] .selected-surface {backgr
 #wifi-sta-section:not([hidden]) + #wifi-ap-section {padding-top:12px;border-top:1px solid var(--hair)}
 #net-wifi-sta-rssi {display:inline-flex;align-items:center;gap:6px}
 #net-wifi-sta-rssi .i {stroke-width:3}
-/* GlassActionButton's sm spacer is 22px, with 30px end padding when
-   open. The same button and the same droplet handle every state. */
-#hostname-set-btn {--glass-gap:0px;--glass-open:1;--action-end:30px}
+html[data-theme=light] #hostname-input::placeholder {color:var(--ink-3)}
+/* GlassInput sm uses a fixed height. Keep the action and its drop on the
+   same compact scale when the browser's default font size changes. */
+#hostname-set-btn {
+ --glass-gap:0px;--glass-open:1;--action-end:30px;
+ height:var(--control-compact);min-width:var(--control-compact);
+ padding-inline-start:calc(var(--control-compact) / 2)
+}
+#hostname-set-btn [data-glass-drop] {width:var(--control-compact);height:var(--control-compact)}
 /* Reserve the diagonal of the spinning 14px glyph while the SDK button
    is merged. Keep the unpressed slot and the native rotation untouched. */
 #hostname-set-btn[data-state=pending] {--action-end:34px}
+/* Measure the target word immediately. The visible label, its glass and
+   the padding all follow GlassReveal's transition. */
+#hostname-set-btn .invisible [aria-hidden] {transition:none}
+#hostname-set-btn[data-state=idle] > .box-content {
+ transition-duration:inherit;transition-timing-function:inherit
+}
+/* Exclude only the empty body's left overdraw. The other three sides
+   stay open for the native light and shadow. */
+#hostname-set-btn[data-state=idle] {
+ clip-path:inset(-100% -100% -100% calc(var(--control-compact) - 100% - 1px))
+}
 #hostname-set-btn[data-state=idle]:not(:hover,:focus-visible) {
- --glass-open:0;--action-end:11px;padding-inline-start:0
+ --glass-open:0;--action-end:0px;padding-inline-start:0
 }
 #hostname-set-btn[data-state=idle]:not(:hover,:focus-visible) [data-glass-fallback] {visibility:hidden}
-.page-network .nat-row>.t-label,
-.page-network .nat-row .t-value {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
-.nat-row .nat-switch {display:inline-flex;flex:none;margin-inline-start:auto}
+.dhcp-summary {margin-top:12px;flex-wrap:wrap;gap:8px 16px}
+#dhcp-interfaces-list:has(.dhcp-iface-row) {
+ display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 8px;overflow-wrap:anywhere
+}
+.dhcp-summary .dhcp-iface-row {display:contents}
+.dhcp-iface-row .t-note {text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap}
+.page-network .nat-row {flex-wrap:wrap;gap:12px 16px}
+.nat-links {display:flex;align-items:center;gap:16px}
+.nat-links .t-label,.nat-links .t-value {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.nat-row .acts {margin-inline-start:auto;gap:12px}
+.nat-row .nat-switch label {
+ position:static;width:auto;height:auto;clip-path:none;margin:0;overflow:visible
+}
+#network-lpmu-access-btn:disabled {--action-fill:var(--accent-tint);--primary-ink:var(--ink-2);opacity:1}
 .page-network .net-lpmu-actions button {white-space:normal;max-width:100%;height:auto;min-height:var(--control-compact);padding-block:6px;line-height:18px}
 @media(max-width:420px){
- .page-network .nat-row {gap:5px}
- .page-network .nat-row>.t-label {gap:2px}
- .page-network .nat-row .t-value .i {width:13px;height:13px}
- .page-network .nat-row .btn.sm {padding-inline:8px}
+ .nat-links {flex-basis:100%}
  .page-network .net-lpmu-actions {width:100%}
  .page-network .net-lpmu-actions button {width:100%;text-wrap:balance}
-}
-@media(max-width:360px){
- .page-network .nat-row>.t-label {font-size:12px}
 }

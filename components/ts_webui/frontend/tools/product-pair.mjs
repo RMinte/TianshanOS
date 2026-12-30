@@ -20,6 +20,10 @@ rmSync(join(root,vendor),{recursive:true})
 const archive=execFileSync('git',['-C',checkout,'archive',lock.commit,vendor],{maxBuffer:16*1024**2})
 execFileSync('tar',['-xf','-','-C',root],{input:archive})
 const digest=file=>createHash('sha256').update(readFileSync(file)).digest('hex')
+for(const [file,change] of Object.entries(lock.patches)){
+  assert.equal(digest(join(root,file)),change.upstream)
+  execFileSync('patch',['-p1','-i',resolve(change.patch)],{cwd:root})
+}
 for(const [file,sha] of Object.entries(lock.files))if(file.startsWith(vendor+'/'))assert.equal(digest(join(root,file)),sha)
 const build=resolve('node_modules/vite/bin/vite.js')
 execFileSync(process.execPath,['tools/build.mjs',join(out,'production')],{stdio:'inherit'})

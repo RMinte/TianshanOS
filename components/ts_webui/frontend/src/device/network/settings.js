@@ -12,12 +12,25 @@ let networkLpmuAccessRequesting = null;
 let networkLpmuAccessSubmitting = null;
 let networkLpmuAccessUncertain = false;
 let networkLpmuAccessLastInfo = { stage: 'idle', running: false };
+let natOperation = null;
+
+window.addEventListener('authChanged', () => {
+    stopNetworkLpmuAccessPolling();
+    networkLpmuAccessSubmitting = null;
+    networkLpmuAccessUncertain = false;
+    networkLpmuAccessLastInfo = { stage: 'idle', running: false };
+    natOperation = null;
+    ++natReadRevision;
+});
 
 async function loadNetworkPage() {
     const pageCurrent = capturePageValidity();
     router.navigation?.onDispose(stopNetworkLpmuAccessPolling);
 
     Tianshan.accessState(null);
+    if (!networkLpmuAccessUncertain && networkLpmuAccessLastInfo.running) {
+        Tianshan.accessState({info:networkLpmuAccessLastInfo});
+    }
     Tianshan.publishNetwork(null);
     Tianshan.renderNetwork({
         actions: {
@@ -28,8 +41,8 @@ async function loadNetworkPage() {
             showApStations: event => { showApStations() },
             setHostname,
             showDhcpClients: event => { showDhcpClients() },
-            setNatEnabled,
-            saveNatConfig: event => { saveNatConfig() },
+            setNatEnabled: next => commitNat(current => setNatEnabled(next, current)),
+            saveNatConfig: () => { commitNat(saveNatConfig) },
             showNetworkLpmuAccessResult: event => { showNetworkLpmuAccessResult(networkLpmuAccessLastInfo) },
             startNetworkLpmuAccess: event => { startNetworkLpmuAccess() }
         },
@@ -41,13 +54,12 @@ async function loadNetworkPage() {
         Tianshan.accessState(null);
     });
 
-    await refreshNetworkPage();
-    if (!pageCurrent()) return;
+    const network = refreshNetworkPage();
     await refreshNetworkLpmuAccessStatus(false);
-    if (!pageCurrent()) return;
-    if (!networkLpmuAccessUncertain && (networkLpmuAccessLastInfo?.running || networkLpmuAccessSubmitting)) {
+    if (pageCurrent() && !networkLpmuAccessUncertain && networkLpmuAccessLastInfo.running) {
         startNetworkLpmuAccessPolling();
     }
+    await network;
 }
 
 function isWifiMode(mode) {
@@ -150,6 +162,8 @@ async function refreshNetworkPage() {
     } catch (e) {
         if (!pageCurrent()) return; console.log('DHCP error:', e); }
 
+    // A returning page must read the state after the previous write settles.
+    if (natOperation) await natOperation;
     if (pageCurrent()) await refreshNatStatus(pageCurrent);
 }
 
@@ -213,7 +227,7 @@ async function submitNetworkLpmuAccess() {
         const request = api.lpmuAccessStart(password);
         password = '';
         const result = requireApiSuccess(await request, 'network.lpmu_access.start');
-        if (!pageCurrent()) return;
+        if (!pageCurrent() || networkLpmuAccessSubmitting !== submission) return;
         networkLpmuAccessSubmitting = null;
 
         let data = result.data || {};
@@ -228,7 +242,7 @@ async function submitNetworkLpmuAccess() {
         startNetworkLpmuAccessPolling();
         await refreshNetworkLpmuAccessStatus();
     } catch (e) {
-        if (!pageCurrent()) return;
+        if (!pageCurrent() || networkLpmuAccessSubmitting !== submission) return;
         networkLpmuAccessSubmitting = null;
         stopNetworkLpmuAccessPolling();
         const spec = { op: 'network.lpmuaccess', error: e, endpoint: 'lpmu.access.start', write: true };
@@ -262,8 +276,9 @@ function stopNetworkLpmuAccessPolling() {
 }
 
 async function refreshNetworkLpmuAccessStatus(notifyResult = true) {
+    // Until start settles, a returning page could still read the previous run.
+    if (networkLpmuAccessSubmitting || networkLpmuAccessRequesting) return;
     const pageCurrent = capturePageValidity();
-    if (networkLpmuAccessRequesting) return;
     if (!document.getElementById('network-lpmu-access-btn')) {
         stopNetworkLpmuAccessPolling();
         return;
@@ -283,7 +298,7 @@ async function refreshNetworkLpmuAccessStatus(notifyResult = true) {
         }
 
         const info = renderNetworkLpmuAccessStatus(result.data || {});
-        if (!info.running && !networkLpmuAccessSubmitting) {
+        if (!info.running) {
             stopNetworkLpmuAccessPolling();
             if (notifyResult && wasRunning && request.runId === info.runId && (info.success || info.failed)) {
                 showNetworkLpmuAccessResult(info);
@@ -301,14 +316,14 @@ async function refreshNetworkLpmuAccessStatus(notifyResult = true) {
 
 function showNetworkLpmuAccessStatusUnknown(message) {
     networkLpmuAccessUncertain = true;
-    Tianshan.accessState({uncertain:message,info:undefined,busy:!!networkLpmuAccessSubmitting});
+    Tianshan.accessState({uncertain:message,info:undefined});
 }
 
 function renderNetworkLpmuAccessStatus(statusData = {}, fallbackMessage = '') {
     const info = normalizeNetworkLpmuAccessStatus(statusData, fallbackMessage);
     networkLpmuAccessLastInfo = info;
     networkLpmuAccessUncertain = false;
-    Tianshan.accessState({info,uncertain:undefined,busy:!!networkLpmuAccessSubmitting});
+    Tianshan.accessState({info,uncertain:undefined});
     return info;
 }
 
@@ -561,8 +576,23 @@ function loadDhcpClients(iface){
     },iface);
 }
 
-async function setNatEnabled(next) {
+// Switching changes the live config. Saving persists that same config.
+async function commitNat(write) {
+    if (natOperation) return;
     const pageCurrent = capturePageValidity();
+    const operation = natOperation = write(pageCurrent);
+    Tianshan.publishNetwork({natBusy:true});
+    try {
+        await operation;
+    } finally {
+        if (natOperation === operation) {
+            natOperation = null;
+            if (pageCurrent()) Tianshan.publishNetwork({natBusy:false});
+        }
+    }
+}
+
+async function setNatEnabled(next, pageCurrent) {
     ++natReadRevision;
     try {
         requireApiSuccess(await (next ? api.natEnable() : api.natDisable()), next ? 'natEnable' : 'natDisable');
@@ -579,12 +609,12 @@ async function setNatEnabled(next) {
     await refreshNatStatus(pageCurrent);
 }
 
-async function saveNatConfig() {
+async function saveNatConfig(pageCurrent) {
     try {
         requireApiSuccess(await api.natSave(), 'natSave');
-        showToast(t('toast.natConfigSaved'), 'success');
+        if (pageCurrent()) showToast(t('toast.natConfigSaved'), 'success');
     } catch (e) {
-        reportFailure({ op: 'network.savenat', error: e, write: true });
+        if (pageCurrent()) reportFailure({ op: 'network.savenat', error: e, write: true });
     }
 }
 

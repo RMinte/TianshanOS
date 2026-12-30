@@ -51,13 +51,15 @@ for(const width of widths){
     })
     assert(visible,id+' clipped at '+width)
    }
-   const centers=await nat.locator('.t-label,.t-value,.t-value svg,[role=switch],button:not([role=switch])').evaluateAll(list=>list.map(el=>{
-    const b=el.getBoundingClientRect()
-    return b.y+b.height/2
-   }))
-   assert(centers.length>=8&&Math.max(...centers)-Math.min(...centers)<3,JSON.stringify(centers))
-   assert(await nat.locator('[role=switch]').getAttribute('aria-label')||await nat.locator('label').count()===1)
-   assert(await nat.locator('label').evaluate(el=>el.getBoundingClientRect().width<2))
+   const links=await nat.locator('.nat-links').boundingBox()
+   const label=await nat.getByText('Enable',{exact:true}).boundingBox()
+   const toggle=await nat.getByRole('switch',{name:'Enable'}).boundingBox()
+   const save=await nat.getByRole('button',{name:'Save'}).boundingBox()
+   const aligned=(a,b)=>Math.abs(a.y+a.height/2-b.y-b.height/2)<3
+   assert(aligned(label,toggle)&&aligned(toggle,save))
+   assert(label.x+label.width<=toggle.x&&save.x-toggle.x-toggle.width>=8)
+   if(width<=390)assert(label.y>=links.y+links.height)
+   if(width===1440)assert(aligned(links,toggle))
    assert.equal(await host.inputValue(),'draft')
    if(width===390){
     const writes=[]
@@ -179,6 +181,70 @@ for(const width of [320,390,1440]){
  })
 }
 
+test('NAT serializes writes and accepts label and keyboard input after a pointer change',async()=>{
+ const initial=Promise.withResolvers(),change=Promise.withResolvers(),save=Promise.withResolvers()
+ let enabled=false
+ const writes=[]
+ const p=await open('/network',1440,'light','en-US',page=>page.route('**/api/v1/nat/*',async route=>{
+  const op=route.request().url().split('/').pop()
+  if(op==='status'){
+   await initial.promise
+   return route.fulfill({json:{code:0,data:{enabled,wifi_connected:true,eth_up:true}}})
+  }
+  writes.push(op)
+  if(op==='save')await save.promise
+  else{await change.promise;enabled=op==='enable'}
+  await route.fulfill({json:{code:0,data:{}}})
+ }))
+ try{
+  const row=p.locator('.nat-row'),toggle=row.getByRole('switch'),persist=row.getByRole('button',{name:'Save'})
+  const ready=checked=>row.locator('[role=switch]:enabled[aria-checked='+checked+']').waitFor()
+  assert(await persist.isDisabled())
+  initial.resolve()
+  await ready(false)
+  const canvas=await toggle.locator('canvas').elementHandle()
+  await toggle.click()
+  assert(await persist.isDisabled())
+  change.resolve()
+  await ready(true)
+  await row.getByText('Enable',{exact:true}).click()
+  await ready(false)
+  await toggle.click()
+  await ready(true)
+  await toggle.press('Space')
+  await ready(false)
+  assert(await canvas.evaluate(el=>el.isConnected))
+  await persist.click()
+  assert(await toggle.isDisabled()&&await persist.isDisabled())
+  save.resolve()
+  await ready(false)
+  assert.deepEqual(writes,['enable','disable','enable','disable','save'])
+ }finally{initial.resolve();change.resolve();save.resolve();await p.close()}
+})
+
+test('An unread access status cannot offer a second start on entry or return',async()=>{
+ let pending=Promise.withResolvers()
+ const p=await open('/network',390,'light','zh-CN',page=>page.route('**/api/v1/network/lpmu_access/status',async route=>{
+  await pending.promise
+  await route.fulfill({json:{code:0,data:{run_id:6,stage:'execute',running:true}}})
+ }))
+ try{
+  const action=p.locator('#network-lpmu-access-btn'),status=p.locator('#network-lpmu-access-current')
+  assert.equal(await status.innerText(),await p.evaluate(()=>t('common.loading')))
+  assert(await action.isDisabled())
+  pending.resolve()
+  await status.getByText(await p.evaluate(()=>t('networkPage.lpmuAccessRunning'))).waitFor()
+  const running=await status.innerText()
+  await p.evaluate(()=>location.hash='#/files')
+  await p.locator('#file-list').waitFor()
+  pending=Promise.withResolvers()
+  await p.evaluate(()=>location.hash='#/network')
+  await action.waitFor()
+  assert.equal(await status.innerText(),running)
+  assert(await action.isDisabled())
+ }finally{pending.resolve();await p.close()}
+})
+
 test('Host name action reveals the whole label, then waits for exactly one real save',async()=>{
  const p=await open('/network',1440,'light','en-US')
  const release=Promise.withResolvers(),calls=[]
@@ -217,7 +283,16 @@ test('Host name action reveals the whole label, then waits for exactly one real 
   assert.equal(calls.length,2)
   await p.mouse.move(0,0)
   await p.waitForTimeout(2250)
-  assert((await action.boundingBox()).width<=40)
+  const chrome=await p.context().newCDPSession(p)
+  for(const standard of [16,20,24]){
+   await chrome.send('Page.setFontSizes',{fontSizes:{standard}})
+   const size=(await p.locator('.text-field:has(#hostname-input)').boundingBox()).height
+   for(const part of [action,action.locator('[data-glass-drop]')]){
+    const box=await part.boundingBox()
+    assert.equal(box.width,size)
+    assert.equal(box.height,size)
+   }
+  }
  }finally{release.resolve();await p.close()}
 })
 

@@ -19,7 +19,7 @@ npm run test:xterm --prefix tests/prompts
 - 页面接收业务快照和动作。新动作通过 src/actions.ts 和 src/device/connect.ts 绑定。按域修改 src/device 下的模块。订阅、在途操作和草稿要明确归属页面或会话，新一轮操作不得消费过期响应。
 - 浏览器和 VM 加载同一份同步顶层脚本 controllers.js。src/device/index.js 只负责加载，其他模块按需直接导入。tools/device.mjs 保留顶层名称和执行顺序，不做闭包隔离或自动裁剪。勿直接编辑生成文件。web/js 仍提供通信、语言、拖放和终端支持。xterm 按需从本地加载。
 - 复用 Control、TextField、ChoiceField、BooleanField 与 src/glass.css 尺寸令牌。隐藏字段只承载值。行内操作、混合全选、原生数值、颜色、文件、单选和多行输入的例外由 tools/check-ui.mjs 与浏览器测试核对。不要在页面上叠加第二套按压变换。
-- Liquid Glass 由 tools/vendor.json 锁定，源码位于 src/components/liquid-glass。保留许可证和原始字节。改布局时检查首次绘制 CSS、web/css/style.css 和 src/glass.css 的最终组合。
+- Liquid Glass 由 tools/vendor.json 锁定，源码位于 src/components/liquid-glass。除登记的 Switch 激活事件补丁外保留原始字节与许可证。lab 分别校验原版和本地版，product-pair 在上游归档中复用 tools/patches 的补丁后核对构建。上游纳入修复后随版本升级移除补丁。改布局时检查首次绘制 CSS、web/css/style.css 和 src/glass.css 的最终组合。
 - vite.config.ts 在构建时接入 src/glassFrame.ts 和 src/dialogBackdrop.ts。新挂载的玻璃一起读取用于比较的缩略图，弹窗使用局部背景。更新上游时核对这些接入点和首帧。
 - 首页前台订阅 system.dashboard，后台暂停，回到前台恢复。仅展示数据使用 model.publish 合并渲染，交互中需要立即读取新控件时使用 model.update。
 - 主题切换仅重挂取色的透镜控件，表单模型继续保存草稿。SheetLayer 管理普通表单的打开顺序、焦点返回与取消。原版对话框与下拉拥有自己的焦点管理。通知优先出现在居中对话框下方，并避开底部表单操作区、展开的下拉菜单和安全区。

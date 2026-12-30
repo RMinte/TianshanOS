@@ -9,7 +9,7 @@ import {Password} from './NetworkDialogs'
 export type Info={runId:number,running:boolean,success:boolean,failed:boolean,summary:string,phase:string,stage:string,
  failureStage?:string,technicalError?:string,outputTail?:string}
 export type LogPage={run_id:number,output:string,next_offset:number,done:boolean}
-type Access={info?:Info,uncertain?:string,busy?:boolean,dialog?:'password'|Info,open?:boolean}
+type Access={info?:Info,uncertain?:string,dialog?:'password'|Info,open?:boolean}
 let state:Access={}
 const listeners=new Set<()=>void>()
 function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}}
@@ -102,20 +102,20 @@ function Dialog({dialog,open}:{dialog:'password'|Info,open:boolean}){
  </GlassDialog>
 }
 export function Access(){
- const {info,uncertain,busy,dialog,open}=useSyncExternalStore(subscribe,()=>state)
+ const {info,uncertain,dialog,open}=useSyncExternalStore(subscribe,()=>state)
  const status=uncertain?t('networkPage.lpmuAccessStatusUnknown'):info?
-  (info.running?t('networkPage.lpmuAccessRunning')+': ':'')+clientActions.getNetworkLpmuAccessStageLabel(info.running?info.phase:info.stage):t('networkPage.lpmuAccessIdle')
+  (info.running?t('networkPage.lpmuAccessRunning')+': ':'')+clientActions.getNetworkLpmuAccessStageLabel(info.running?info.phase:info.stage):t('common.loading')
  return <div className="card net-lpmu" id="lpmu-access-section">
   <div className="net-lpmu-status">
    <div className="t-section">{t('networkPage.lpmuAccessTitle')}</div>
    <div id="network-lpmu-access-current" className="mt-1"><span className={'state'+(info?.failed?' bad':info?.success?' ok':'')}>{status}</span></div>
    <div id="network-lpmu-access-summary" className="t-note">{uncertain|| (info?.summary?
-    <span style={{color:info.failed?'var(--bad)':undefined}}>{t(info.failed?'networkPage.lpmuAccessError':'networkPage.lpmuAccessOutput')}: {info.summary}</span>:null)}</div>
+    <span style={{color:info.failed?'var(--ink)':undefined}}>{t(info.failed?'networkPage.lpmuAccessError':'networkPage.lpmuAccessOutput')}: {info.summary}</span>:null)}</div>
   </div>
   <div className="acts net-lpmu-actions">
-   <GlassButton size="sm" id="network-lpmu-result-btn" disabled={!!dialog&&!open} hidden={busy||!(info?.success||info?.failed)}
+   <GlassButton size="sm" material="tinted" className="bg-(--fill-2)" id="network-lpmu-result-btn" disabled={!!dialog&&!open} hidden={!(info?.success||info?.failed)}
      onClick={()=>info&&clientActions.showNetworkLpmuAccessResult(info)}><svg className="i" aria-hidden="true"><use href="#ri-eye-line"/></svg>{t('networkPage.lpmuAccessViewResult')}</GlassButton>
-   <GlassButton size="sm" id="network-lpmu-access-btn" disabled={busy||info?.running} onClick={()=>clientActions.startNetworkLpmuAccess()}>
+   <GlassButton size="sm" material="tinted" className="primary" id="network-lpmu-access-btn" disabled={info?info.running:!uncertain} onClick={()=>clientActions.startNetworkLpmuAccess()}>
     <svg className="i" aria-hidden="true"><use href={uncertain?'#ri-restart-line':'#ri-globe-up-line'}/></svg>
     {t(uncertain?'networkPage.lpmuAccessRefreshStatus':info?.running?'networkPage.lpmuAccessRunning':'networkPage.lpmuAccessBtn')}
    </GlassButton>

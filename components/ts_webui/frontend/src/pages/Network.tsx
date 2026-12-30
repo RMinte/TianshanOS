@@ -4,7 +4,7 @@ import {GlassTabs,LensIcon} from '../ThemeControls'
 import {Control} from '../Control'
 import {TextField} from '../TextField'
 import {Access} from './Access'
-import {NatSwitch,WifiControls,type WifiActions,NetworkBadge,NatLink,DhcpInterfaces} from './NetworkControls'
+import {NatActions,WifiControls,type WifiActions,NetworkBadge,NatLink,DhcpInterfaces} from './NetworkControls'
 import {NetworkDialogs} from './NetworkDialogs'
 import {useEffect,useRef,useState,type SyntheticEvent} from 'react'
 import {GlassActionButton} from '@/components/liquid-glass'
@@ -126,7 +126,7 @@ export function NetworkPage({actions}: {
                                  className={'transition-[padding] '+GLASS_REVEAL}
                                  style={{paddingRight:'var(--action-end)'}}
                                  aria-label={t('network.set')} title={t('network.set')}
-                                 onTransitionRun={e=>{if(e.propertyName==='padding-right')followGlass(e.currentTarget)}}
+                                 onTransitionRun={e=>{if(e.nativeEvent.propertyName==='padding-right')followGlass(e.currentTarget)}}
                                  pendingLabel={t('network.set')} successLabel={t('network.set')}
                                  icon={<svg className="i" aria-hidden="true"><use href="#ri-check-circle-line"/></svg>}
                                  onAction={async()=>{
@@ -143,9 +143,9 @@ export function NetworkPage({actions}: {
 
                         <div className="svc-sec">
                             <div className="between"><span className="t-section">{t('network.dhcpServer')}</span><NetworkBadge kind="dhcp"/></div>
-                            <div className="between" style={{"marginTop": "10px"}}>
+                            <div className="between dhcp-summary">
                                 <DhcpInterfaces/>
-                                <Control className="btn sm" onClick={actions.showDhcpClients}><svg className="i" aria-hidden="true"><use href="#ri-devices-line"/></svg>{t('network.clients')}</Control>
+                                <Control className="sm bg-(--fill-2)" material="tinted" onClick={actions.showDhcpClients}><svg className="i" aria-hidden="true"><use href="#ri-devices-line"/></svg>{t('network.clients')}</Control>
                             </div>
                         </div>
                         <hr className="sep"/>
@@ -153,10 +153,11 @@ export function NetworkPage({actions}: {
                         <div className="svc-sec">
                             <div className="between"><span className="t-section">{t('networkPage.natGateway')}</span><NetworkBadge kind="nat"/></div>
                             <div className="nat-row">
-                                <span className="t-label">{t('system.wifi')} <NatLink wifi/></span>
-                                <span className="t-label">{t('system.ethernet')} <NatLink/></span>
-                                <NatSwitch change={actions.setNatEnabled}/>
-                                <Control className="btn sm" onClick={actions.saveNatConfig}><svg className="i" aria-hidden="true"><use href="#ri-check-circle-line"/></svg>{t('common.save')}</Control>
+                                <div className="nat-links">
+                                    <span className="t-label">{t('system.wifi')} <NatLink wifi/></span>
+                                    <span className="t-label">{t('system.ethernet')} <NatLink/></span>
+                                </div>
+                                <NatActions change={actions.setNatEnabled} save={actions.saveNatConfig}/>
                             </div>
                         </div>
                     </div>
