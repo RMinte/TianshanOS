@@ -481,12 +481,12 @@ for (const language of ['zh-CN', 'en-US']) {
 test('Wi-Fi disconnect is single-submit and late reads cannot overwrite the new network',async()=>{
     let connected=true;
     await kit.withPage('en-US',({endpoint})=>{
-        if(endpoint==='network/status')return ok({hostname:connected?'old':'new',wifi_sta:{connected}});
-        if(endpoint==='network/wifi/mode')return ok({mode:'sta'});
+        if(endpoint==='network/status')return ok({hostname:connected?'old':'new',wifi_mode:'sta',wifi_sta:{connected,rssi:connected?-54:undefined}});
     },async({page,calls})=>{
         await asRoot(page);
         await page.evaluate(()=>loadNetworkPage());
         await page.locator('.net-interface [role=radio]').nth(1).click();
+        assert.match(await page.locator('#net-wifi-sta-rssi').innerText(),/-54 dBm/);
         const reading=Promise.withResolvers(),disconnect=Promise.withResolvers();
         await page.route('**/api/v1/network/status*',r=>reading.resolve(r),{times:1});
         const old=page.evaluate(()=>refreshNetworkPage());
@@ -502,7 +502,64 @@ test('Wi-Fi disconnect is single-submit and late reads cannot overwrite the new 
         await old;
         assert.equal(submitted,1);
         assert.equal(await page.locator('#net-hostname').innerText(),'new');
-        assert.equal(calls.filter(c=>c.endpoint==='network/wifi/mode').length,2);
+        assert.equal(await page.locator('#net-wifi-sta-rssi').innerText(),'-');
+        assert.equal(calls.filter(c=>c.endpoint==='network/wifi/mode').length,0);
+    });
+});
+
+for (const denied of [true, false]) {
+    test('Wi-Fi mode '+(denied?'rejection keeps the pending read':'disconnect replaces the pending read'), async () => {
+        await kit.withPage('en-US', ({endpoint})=>{
+            if (endpoint==='network/status') return ok({wifi_mode:'ap',hostname:'new'});
+            if (endpoint==='nat/status') return ok({enabled:true});
+        }, async ({page,calls})=>{
+            await asRoot(page);
+            const pending = Promise.withResolvers(), writes = [];
+            await page.route('**/api/v1/network/status', r=>pending.resolve(r), {times:1});
+            await page.route('**/api/v1/network/wifi/mode', r=>{
+                writes.push(r.request().postDataJSON());
+                return denied ? r.fulfill({status:403,json:{error:'Unauthorized'}}) : r.abort('connectionreset');
+            });
+            const loading = page.evaluate(()=>loadNetworkPage());
+            const old = await pending.promise;
+            await page.locator('.net-interface [role=radio]').last().click();
+            await page.locator('.wifi-mode-field button').click();
+            await page.getByRole('option',{name:'Hotspot (AP)',exact:true}).click();
+            await kit.toastIs(page, denied?'error':'warning');
+            await page.locator('.wifi-mode-field button:enabled').waitFor();
+            await old.fulfill({json:ok({wifi_mode:'sta',hostname:'old'})});
+            await loading;
+            assert.deepEqual(writes,[{mode:'ap'}]);
+            assert.equal(await page.locator('#net-hostname').innerText(),denied?'old':'new');
+            assert.equal(await page.locator('#wifi-sta-section').isVisible(),denied);
+            assert.equal(await page.locator('#wifi-ap-section').isVisible(),!denied);
+            assert.deepEqual(calls.map(c=>c.endpoint).filter(e=>['network/status','dhcp/status','nat/status'].includes(e)),
+                denied?['dhcp/status','nat/status']:['network/status','dhcp/status','nat/status']);
+        });
+    });
+}
+
+test('Wi-Fi unknown mode permits an explicit Off', async () => {
+    let mode;
+    await kit.withPage('en-US', ({endpoint,params})=>{
+        if (endpoint==='network/status') return ok({wifi_mode:mode});
+        if (endpoint==='network/wifi/mode') {
+            if (!params.mode) return {code:7};
+            mode=params.mode;
+            return ok({mode});
+        }
+    }, async ({page,calls})=>{
+        await asRoot(page);
+        await page.evaluate(()=>loadNetworkPage());
+        await page.locator('.net-interface [role=radio]').last().click();
+        const trigger=page.locator('.wifi-mode-field button');
+        assert.equal((await trigger.innerText()).trim(),'-');
+        assert.equal(await page.locator('#wifi-sta-section:visible,#wifi-ap-section:visible').count(),0);
+        await trigger.click();
+        await page.getByRole('option',{name:'Off',exact:true}).click();
+        await kit.toastIs(page,'success');
+        assert.equal((await trigger.innerText()).trim(),'Off');
+        assert.deepEqual(calls.filter(c=>c.endpoint==='network/wifi/mode').map(c=>c.params),[{}, {mode:'off'}]);
     });
 });
 

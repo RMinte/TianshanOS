@@ -50,81 +50,95 @@ async function loadNetworkPage() {
     }
 }
 
-// 网络页面 Tab 切换
+function isWifiMode(mode) {
+    return ['off', 'sta', 'ap', 'apsta'].includes(mode);
+}
+
+// The HTTP layer can reject a request before the device returns a business code.
+function wifiRejection({httpStatus, code}) {
+    if (httpStatus === 401 || code === 11 || code === 'AUTH') return 'auth_required';
+    if (httpStatus === 403 || code === 3 || code === 'NO_PERMISSION') return 'no_permission';
+    if (httpStatus >= 400 && httpStatus < 500 && httpStatus !== 408) return 'invalid_request';
+}
+
+function renderNetworkStatus(data) {
+    const setState = (id, ok, text) => {
+        const el = document.getElementById(id);
+        el.className = ok ? 'state ok' : 'state';
+        el.textContent = text;
+    };
+    const connText = (ok) => t(ok ? 'status.connected' : 'status.disconnected');
+
+    // 主机名
+    document.getElementById('net-hostname').textContent = data.hostname || '-';
+
+    // 以太网
+    const eth = data.ethernet || {};
+    const ethConnected = eth.status === 'connected' || eth.link_up;
+    updateIfaceStatus('net-iface-eth', ethConnected);
+    setState('eth-quick-status', ethConnected, connText(ethConnected));
+    document.getElementById('eth-quick-ip').textContent = eth.ip || '-';
+
+    setState('net-eth-link', ethConnected, connText(ethConnected));
+    document.getElementById('net-eth-ip').textContent = eth.ip || '-';
+    document.getElementById('net-eth-netmask').textContent = eth.netmask || '-';
+    document.getElementById('net-eth-gw').textContent = eth.gateway || '-';
+    document.getElementById('net-eth-dns').textContent = eth.dns1 || '-';
+    document.getElementById('net-eth-mac').textContent = eth.mac || '-';
+
+    // WiFi STA
+    const wifiSta = data.wifi_sta || {};
+    const staConnected = wifiSta.connected || wifiSta.status === 'connected';
+    updateIfaceStatus('net-iface-wifi', staConnected);
+    setState('wifi-quick-status', staConnected, connText(staConnected));
+    document.getElementById('wifi-quick-ip').textContent = wifiSta.ip || '';
+
+    setState('net-wifi-sta-status', staConnected, connText(staConnected));
+    document.getElementById('net-wifi-sta-ssid').textContent = wifiSta.ssid || '-';
+    document.getElementById('net-wifi-sta-ip').textContent = wifiSta.ip || '-';
+
+    // WiFi AP
+    const wifiAp = data.wifi_ap || {};
+    const apActive = wifiAp.status === 'connected' || wifiAp.active;
+    const apClients = wifiAp.sta_count || 0;
+    const apText = t(apActive ? 'status.running' : 'status.notEnabled');
+    updateIfaceStatus('net-iface-ap', apActive);
+    setState('ap-quick-status', apActive, apText);
+    document.getElementById('ap-quick-clients').textContent = apActive ? t('networkPage.devicesCount', { count: apClients }) : '';
+
+    setState('net-wifi-ap-status', apActive, apText);
+    document.getElementById('net-wifi-ap-ssid').textContent = wifiAp.ssid || '-';
+    document.getElementById('net-wifi-ap-ip').textContent = wifiAp.ip || '-';
+    document.getElementById('net-wifi-ap-sta-count').textContent = apClients;
+    return {staConnected, rssi: staConnected && wifiSta.rssi || undefined};
+}
+
 let networkRead = 0;
 async function refreshNetworkPage() {
     const page = capturePageValidity(), read = ++networkRead;
     const pageCurrent = () => page() && read === networkRead;
-    // 综合网络状态
+    let data, canReadMode = true;
     try {
-        const status = await api.networkStatus();
-        if (!pageCurrent()) return;
-        if (status.data) {
-            const data = status.data;
-
-            const setState = (id, ok, text) => {
-                const el = document.getElementById(id);
-                el.className = ok ? 'state ok' : 'state';
-                el.textContent = text;
-            };
-            const connText = (ok) => t(ok ? 'status.connected' : 'status.disconnected');
-
-            // 主机名
-            document.getElementById('net-hostname').textContent = data.hostname || '-';
-
-            // 以太网
-            const eth = data.ethernet || {};
-            const ethConnected = eth.status === 'connected' || eth.link_up;
-            updateIfaceStatus('net-iface-eth', ethConnected);
-            setState('eth-quick-status', ethConnected, connText(ethConnected));
-            document.getElementById('eth-quick-ip').textContent = eth.ip || '-';
-
-            setState('net-eth-link', ethConnected, connText(ethConnected));
-            document.getElementById('net-eth-ip').textContent = eth.ip || '-';
-            document.getElementById('net-eth-netmask').textContent = eth.netmask || '-';
-            document.getElementById('net-eth-gw').textContent = eth.gateway || '-';
-            document.getElementById('net-eth-dns').textContent = eth.dns1 || '-';
-            document.getElementById('net-eth-mac').textContent = eth.mac || '-';
-
-            // WiFi STA
-            const wifiSta = data.wifi_sta || {};
-            const staConnected = wifiSta.connected || wifiSta.status === 'connected';
-            updateIfaceStatus('net-iface-wifi', staConnected);
-            setState('wifi-quick-status', staConnected, connText(staConnected));
-            document.getElementById('wifi-quick-ip').textContent = wifiSta.ip || '-';
-
-            setState('net-wifi-sta-status', staConnected, connText(staConnected));
-            document.getElementById('net-wifi-sta-ssid').textContent = wifiSta.ssid || '-';
-            document.getElementById('net-wifi-sta-ip').textContent = wifiSta.ip || '-';
-            document.getElementById('net-wifi-sta-rssi').textContent = wifiSta.rssi ? `${wifiSta.rssi} dBm ${getSignalBars(wifiSta.rssi)}` : '-';
-
-            // 根据连接状态显示/隐藏断开按钮
-            document.getElementById('wifi-disconnect-btn').classList.toggle('hidden', !staConnected);
-
-            // WiFi AP
-            const wifiAp = data.wifi_ap || {};
-            const apActive = wifiAp.status === 'connected' || wifiAp.active;
-            const apClients = wifiAp.sta_count || 0;
-            const apText = t(apActive ? 'status.running' : 'status.notEnabled');
-            updateIfaceStatus('net-iface-ap', apActive);
-            setState('ap-quick-status', apActive, apText);
-            document.getElementById('ap-quick-clients').textContent = apActive ? t('networkPage.devicesCount', { count: apClients }) : '-';
-
-            setState('net-wifi-ap-status', apActive, apText);
-            document.getElementById('net-wifi-ap-ssid').textContent = wifiAp.ssid || '-';
-            document.getElementById('net-wifi-ap-ip').textContent = wifiAp.ip || '-';
-            document.getElementById('net-wifi-ap-sta-count').textContent = apClients;
+        data = requireApiSuccess(await api.networkStatus(), 'network.status').data;
+    } catch (error) {
+        // A device-side failure can be specific to network.status. Don't retry a lost connection.
+        canReadMode = error.httpStatus === 200 && error.code && !wifiRejection(error) &&
+            ![5, 10, 'TIMEOUT', 'CONNECTION'].includes(error.code);
+    }
+    if (!pageCurrent()) return;
+    const wifi = data ? renderNetworkStatus(data) : {};
+    if (isWifiMode(data?.wifi_mode)) {
+        wifi.mode = data.wifi_mode;
+    } else if (canReadMode) {
+        try {
+            const result = requireApiSuccess(await api.wifiMode(), 'wifiMode');
+            if (isWifiMode(result.data?.mode)) wifi.mode = result.data.mode;
+        } catch (error) {
+            if (pageCurrent()) console.log('WiFi mode error:', error);
         }
-    } catch (e) {
-        if (!pageCurrent()) return; console.log('Network status error:', e); }
-
-    // WiFi 模式
-    try {
-        const {data} = requireApiSuccess(await api.wifiMode(), 'wifiMode');
         if (!pageCurrent()) return;
-        if (data?.mode) applyWifiMode(data.mode);
-    } catch (e) {
-        if (!pageCurrent()) return; console.log('WiFi mode error:', e); }
+    }
+    if (data || wifi.mode) Tianshan.publishNetwork(wifi);
 
     // DHCP 状态
     try {
@@ -380,39 +394,26 @@ function updateIfaceStatus(elementId, isActive) {
     if (el) el.dataset.active = isActive ? '1' : '0';
 }
 
-function getSignalBars(rssi) {
-    if (rssi >= -50) return '████';
-    if (rssi >= -60) return '███░';
-    if (rssi >= -70) return '██░░';
-    if (rssi >= -80) return '█░░░';
-    return '░░░░';
-}
-
 // 设置 WiFi 模式
-function applyWifiMode(mode) {
-    const canSta = mode==='sta' || mode==='apsta';
-    const canAp = mode==='ap' || mode==='apsta';
-    Tianshan.publishNetwork({mode});
-    document.getElementById('wifi-sta-section').style.display = canSta ? 'block' : 'none';
-    document.getElementById('wifi-ap-section').style.display = canAp ? 'block' : 'none';
-    document.getElementById('wifi-scan-btn').disabled = !canSta;
-    document.getElementById('ap-config-btn').disabled = !canAp;
-    document.getElementById('ap-stations-btn').disabled = !canAp;
-}
-
 async function setWifiMode(mode) {
     const current = capturePageValidity();
-    ++networkRead;
+    let confirmed = null;
     try {
         const {data} = requireApiSuccess(await api.wifiMode(mode), 'wifiMode');
+        if (!isWifiMode(data?.mode)) throw pageFailure('result_unknown');
+        confirmed = data.mode;
+    } catch (error) {
         if (!current()) return;
-        const confirmed = data?.mode ?? mode;
-        applyWifiMode(confirmed);
-        showToast(confirmed === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + confirmed) }), 'success');
-        await refreshNetworkPage();
-    } catch (e) {
-        if (current()) reportFailure({ op: 'wifi.mode', error: e, write: true });
+        const failure = reportFailure({op: 'wifi.mode', error, token: wifiRejection(error), write: true});
+        if (!failure.uncertain) return;
     }
+    if (!current()) return;
+    // Only a confirmed or uncertain write supersedes the pending page read.
+    Tianshan.publishNetwork({mode: confirmed});
+    if (confirmed) {
+        showToast(confirmed === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + confirmed) }), 'success');
+    }
+    await refreshNetworkPage();
 }
 
 // 设置主机名

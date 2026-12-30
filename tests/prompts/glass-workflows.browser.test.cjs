@@ -7,7 +7,7 @@ for(const width of widths){
  test('Wi-Fi and NAT stay within their cards after switching and scrolling '+width,async()=>{
   const ssid='StudyRoom-A0123456789BCDEFGHIJKL'
   const p=await open('/network',width,width===320?'dark':'light','en-US',page=>page.route('**/api/v1/network/status',r=>r.fulfill({json:{
-   code:0,data:{wifi_sta:{ssid,connected:true,ip:'192.0.2.173',rssi:-78},wifi_ap:{ssid,ip:'192.0.2.175',started:true},ethernet:{ip:'192.0.2.123',link_up:true}}
+   code:0,data:{wifi_mode:'apsta',wifi_sta:{ssid,connected:true,ip:'192.0.2.173',rssi:-78},wifi_ap:{ssid,ip:'192.0.2.175',started:true},ethernet:{ip:'192.0.2.123',link_up:true}}
   }})))
   try{
    const nat=p.locator('.nat-row')
@@ -59,6 +59,22 @@ for(const width of widths){
    assert(await nat.locator('[role=switch]').getAttribute('aria-label')||await nat.locator('label').count()===1)
    assert(await nat.locator('label').evaluate(el=>el.getBoundingClientRect().width<2))
    assert.equal(await host.inputValue(),'draft')
+   if(width===390){
+    const writes=[]
+    p.on('request',r=>{if(r.url().endsWith('/network/wifi/mode')&&r.postData())writes.push(r.postData())})
+    await p.setViewportSize({width:375,height:812})
+    await p.evaluate(()=>scrollTo({top:0,behavior:'instant'}))
+    await p.locator('.wifi-mode-field button').tap()
+    const menu=p.locator('#net-tab-wifi [data-slot=select-content]')
+    await menu.waitFor()
+    await p.setViewportSize({width:375,height:667})
+    await p.waitForFunction(()=>document.querySelector('#net-tab-wifi [data-slot=select-content]').getBoundingClientRect().bottom
+     <=document.querySelector('.mobile-sections [role=tablist]').getBoundingClientRect().top)
+    await menu.getByRole('option').last().tap({trial:true})
+    await p.keyboard.press('Escape')
+    await menu.waitFor({state:'hidden'})
+    assert.deepEqual(writes,[])
+   }
   }finally{await p.close()}
  })
 }

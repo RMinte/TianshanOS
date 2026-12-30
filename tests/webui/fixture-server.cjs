@@ -11,7 +11,7 @@ const reads = {
  'automation/services/list':{items:[]},
  'license/status':{result:'TS_LIC_OK',identity:{status:'registered',model_no:'RM-01',sn:'TEST-01'},os_version:'0.9.0',features:[]},
 };
-const network = {eth:{connected:true,link_up:true,ip:'192.0.2.10',netmask:'255.255.255.0',gateway:'192.0.2.1',dns:'192.0.2.1',mac:'02:00:00:00:00:01'},wifi:{connected:false,ssid:'macOS27 fixture'},ap:{enabled:true,ssid:'macOS27 fixture AP',ip:'192.0.2.20',channel:6,clients:0}};
+const network = {wifi_mode:'apsta',eth:{connected:true,link_up:true,ip:'192.0.2.10',netmask:'255.255.255.0',gateway:'192.0.2.1',dns:'192.0.2.1',mac:'02:00:00:00:00:01'},wifi:{connected:false,ssid:'macOS27 fixture'},ap:{enabled:true,ssid:'macOS27 fixture AP',ip:'192.0.2.20',channel:6,clients:0}};
 const data = {
  'auth/status':{valid:true,username:'root',level:'root'},
  'system/info':{chip:{model:'ESP32-S3 (fixture)',cores:2},app:{version:'BASELINE-FIXTURE',idf_version:'5.5.2'},uptime_ms:3600000},

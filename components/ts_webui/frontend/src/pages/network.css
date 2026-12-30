@@ -1,16 +1,43 @@
+.page-network .net-tiles {display:flex}
+.net-tiles .tile {flex:1;min-width:0;flex-wrap:wrap;row-gap:2px}
+.net-tiles .tile-m {flex-basis:max-content}
+.net-tiles .num {margin-inline-start:auto;overflow-wrap:anywhere}
+.net-tiles .num:empty {display:none}
+@media(max-width:1100px){
+ .page-network .net-tiles {gap:12px}
+ .page-network .net-tiles .tile {padding:8px 12px;column-gap:8px}
+}
+@media(680px < width <= 960px){
+ .net-tiles .tile {display:grid;grid-template-columns:auto 1fr auto}
+ .net-tiles .tile-m {display:contents}
+ .net-tiles .t-section {grid-column:2/-1}
+ .net-tiles .tile-m>div:last-child {grid-column:1/3;margin:0}
+}
+@media(max-width:680px){
+ .page-network .net-tiles {flex-direction:column;gap:8px}
+ .net-tiles .tile {flex:auto}
+ .net-tiles .tile-m>div:last-child {display:flex}
+}
 .net-interface .net-wifi {grid-template-columns:minmax(0,1fr)}
 .net-interface .kv>:last-child {min-width:0;overflow-wrap:anywhere}
 .net-interface>[role=radiogroup] {margin-bottom:12px}
+.net-interface>[role=radiogroup]:not([data-glass-traveling]) [aria-checked=true] {color:var(--accent-text)}
+html[data-theme=dark] .net-interface>[role=radiogroup] .selected-surface {background-color:#3c4046}
 .net-interface .wifi-mode-field {
- display:flex;flex-direction:row;align-items:center;width:100%;justify-content:space-between;gap:12px
+ flex-flow:row wrap;align-items:center;width:100%;justify-content:space-between;gap:8px 12px
 }
 .wifi-mode-field [data-slot=select-label] {font-size:13px;font-weight:500;line-height:18px;color:var(--ink-2)}
 .net-interface .wifi-mode-field button[aria-expanded] {
- min-width:0;flex-shrink:1;width:120px;font-size:14px;min-height:var(--control-regular);
- height:auto;padding:8px 12px;text-align:start;gap:6px;line-height:20px;white-space:normal
+ width:136px;max-width:100%;margin-inline-start:auto;text-align:start;gap:6px;line-height:20px;white-space:normal
 }
-.net-interface:lang(en) .wifi-mode-field button[aria-expanded] {width:252px;max-width:100%}
-.net-interface .wifi-mode-field [role=option] {font-size:14px}
+.net-interface:lang(en) .wifi-mode-field button[aria-expanded] {width:272px}
+.net-wifi [data-glass-popup][data-glass-off] {color:var(--ink);width:var(--anchor-width)}
+.wifi-heading {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:4px}
+.wifi-heading .net-sub {margin:0}
+.wifi-heading .acts {margin-inline-start:auto;justify-content:flex-end}
+#wifi-sta-section:not([hidden]) + #wifi-ap-section {padding-top:12px;border-top:1px solid var(--hair)}
+#net-wifi-sta-rssi {display:inline-flex;align-items:center;gap:6px}
+#net-wifi-sta-rssi .i {stroke-width:3}
 /* GlassActionButton's sm spacer is 22px, with 30px end padding when
    open. The same button and the same droplet handle every state. */
 #hostname-set-btn {--glass-gap:0px;--glass-open:1;--action-end:30px}
@@ -34,7 +61,5 @@
  .page-network .net-lpmu-actions button {width:100%;text-wrap:balance}
 }
 @media(max-width:360px){
- .net-interface:lang(en) .wifi-mode-field button[aria-expanded] {font-size:13px;line-height:18px}
  .page-network .nat-row>.t-label {font-size:12px}
- #wifi-ap-section .acts {margin-inline-start:auto}
 }
