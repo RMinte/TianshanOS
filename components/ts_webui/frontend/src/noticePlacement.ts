@@ -66,11 +66,15 @@ export function useNoticePlacement(count:number,mobile:boolean,details:boolean,a
    setLines(Math.min(8,Math.max(1,Math.floor(Math.min(room,viewportLimit)/20))))
    setOffset(space)
   }
-  const resize=new ResizeObserver(measure)
+  const resize=new ResizeObserver(()=>{
+   // Scan and connect share the pane, but switching steps replaces its footer.
+   if(panel?.classList.contains('network-dialog') && !footer?.isConnected)refresh()
+   else measure()
+  })
   const refresh=()=>{
    resize.disconnect()
    const root=currentSheet()
-   footer=last('.home-dialog .sheet:not([hidden])>.sf,.home-dialog>.home-footer,[data-glass-skip][role=dialog] .dialog-actions,[data-glass-skip][role=alertdialog] .dialog-actions')||
+   footer=last('.home-dialog .sheet:not([hidden])>.sf,.home-dialog>.home-footer,.network-dialog .network-footer,[data-glass-skip][role=dialog] .dialog-actions,[data-glass-skip][role=alertdialog] .dialog-actions')||
     Array.from(root?.querySelectorAll<HTMLElement>('.sheet:not([hidden])>.sf')??[]).find(shown)
    popup=last('[data-glass-popup][data-open]')
    panel=footer?.closest<HTMLElement>('.home-dialog')??footer?.closest<HTMLElement>('.sheet,[data-glass-skip]:is([role=dialog],[role=alertdialog])')

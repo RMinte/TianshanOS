@@ -1,9 +1,9 @@
-import {DialogActions,DialogClose} from '../DialogFrame'
+import {homeWidth,HomeClose,HomeFooter,HomeTitle} from '../HomeDialog'
 import {clientActions} from '../actions'
 import {useLayoutEffect,useRef,useState,useSyncExternalStore} from 'react'
 import {flushSync} from 'react-dom'
 import {GlassButton} from '@/components/liquid-glass'
-import {GlassDialog,GlassDialogContent,GlassDialogTitle} from '@/components/liquid-glass/glass-dialog'
+import {GlassDialog,GlassDialogContent} from '@/components/liquid-glass/glass-dialog'
 import {Password} from './NetworkDialogs'
 
 export type Info={runId:number,running:boolean,success:boolean,failed:boolean,summary:string,phase:string,stage:string,
@@ -17,7 +17,7 @@ export function accessState(patch:Access|null){
  state=patch?{...state,...patch}:{}
  flushSync(()=>listeners.forEach(fn=>fn()))
 }
-function Result({info,widen}:{info:Info,widen:(open:boolean)=>void}){
+function Result({info}:{info:Info}){
  const scroll=useRef<HTMLDivElement>(null)
  const [output,setOutput]=useState('')
  const cursor=useRef({finished:false,loading:false,text:'',offset:0})
@@ -30,7 +30,6 @@ function Result({info,widen}:{info:Info,widen:(open:boolean)=>void}){
   const c=cursor.current
   const active=()=>state.open&&state.dialog===info&&details.isConnected
   if(!active())return
-  widen(details.open)
   if(!details.open||c.loading)return
   if(c.finished){
    if(scroll.current)scroll.current.scrollTop=scroll.current.scrollHeight
@@ -56,7 +55,7 @@ function Result({info,widen}:{info:Info,widen:(open:boolean)=>void}){
      (info.outputTail?'\n\n'+t('networkPage.lpmuAccessLastOutput',{output:info.outputTail}):''))
   }finally{c.loading=false}
  }
- return <div className="sb overflow-auto min-h-0">
+ return <div className="network-body sb access-sheet">
   <div className={'state '+(info.success?'ok':'bad')}>{t(info.success?'networkPage.lpmuAccessSuccess':'networkPage.lpmuAccessFailed')}</div>
   <div className="t-body mt-2 mb-4 whitespace-pre-line wrap-anywhere">{info.summary}</div>
   {info.success&&<div className="grp">
@@ -72,7 +71,6 @@ function Result({info,widen}:{info:Info,widen:(open:boolean)=>void}){
  </div>
 }
 function Dialog({dialog,open}:{dialog:'password'|Info,open:boolean}){
- const [wide,widen]=useState(false)
  const password=dialog==='password'
  function close(){
   if(state.dialog!==dialog)return
@@ -81,23 +79,30 @@ function Dialog({dialog,open}:{dialog:'password'|Info,open:boolean}){
  }
  return <GlassDialog open={open} onOpenChange={next=>{if(!next)close()}}
   onOpenChangeComplete={next=>{if(!next&&state.dialog===dialog&&!state.open)accessState({dialog:undefined})}}>
-  <GlassDialogContent id={password?'network-lpmu-password-modal':'network-lpmu-result-modal'} className="access-panel"
-   style={{width:'min('+(wide?720:480)+'px, calc(100% - 2rem))'}} initialFocus={password?'#network-lpmu-sudo-password':'[data-done]'}
-   onKeyDown={event=>{
-    if(password&&event.key==='Enter'&&event.target instanceof HTMLInputElement){event.preventDefault();void clientActions.submitNetworkLpmuAccess()}
+  <GlassDialogContent id={password?'network-lpmu-password-modal':'network-lpmu-result-modal'} className="network-dialog"
+   style={homeWidth(password?'standard':'data')} initialFocus={password?'#network-lpmu-sudo-password':'[data-done]'}>
+   <HomeTitle>{t('networkPage.lpmuAccessTitle')}</HomeTitle>
+   {password?<form className="network-form" onSubmit={event=>{
+     event.preventDefault()
+     if(open)void clientActions.submitNetworkLpmuAccess()
    }}>
-   <div className="access-sheet -mx-2 flex min-h-0 flex-col gap-4 px-2">
-   <GlassDialogTitle>{t('networkPage.lpmuAccessTitle')}</GlassDialogTitle>
-   {password?<><div className="t-note">{t('networkPage.lpmuAccessPasswordHint')}</div>
-    <label htmlFor="network-lpmu-sudo-password" className="t-label">{t('networkPage.lpmuAccessSudoPassword')}</label>
-    <Password id="network-lpmu-sudo-password" label={t('networkPage.lpmuAccessSudoPassword')} placeholder={t('networkPage.lpmuAccessSudoPassword')}/>
-   </>:<Result info={dialog} widen={widen}/>}
-   <DialogActions className="access-footer">
-    {password?<><DialogClose>{t('common.cancel')}</DialogClose>
-     <GlassButton material="tinted" className="primary" onClick={()=>clientActions.submitNetworkLpmuAccess()}><svg className="i"><use href="#ri-globe-up-line"/></svg>{t('networkPage.lpmuAccessBtn')}</GlassButton></>:
-     <DialogClose variant="solid" data-done="">{t('networkPage.lpmuAccessResultDone')}</DialogClose>}
-   </DialogActions>
-   </div>
+    <div className="network-body access-password">
+     <div className="t-note">{t('networkPage.lpmuAccessPasswordHint')}</div>
+     <div className="fl">
+      <label htmlFor="network-lpmu-sudo-password">{t('networkPage.lpmuAccessSudoPassword')}</label>
+      <Password id="network-lpmu-sudo-password" label={t('networkPage.lpmuAccessSudoPassword')}/>
+     </div>
+    </div>
+    <HomeFooter stack={i18n.getLanguage()==='en-US'} className="network-footer access-footer">
+     <HomeClose>{t('common.cancel')}</HomeClose>
+     <HomeClose variant="solid" type="submit" className="primary"><svg className="i" aria-hidden="true"><use href="#ri-globe-up-line"/></svg><span>{t('networkPage.lpmuAccessBtn')}</span></HomeClose>
+    </HomeFooter>
+   </form>:<>
+    <Result info={dialog}/>
+    <HomeFooter className="network-footer access-footer">
+     <HomeClose variant="solid" className="primary" data-done="">{t('networkPage.lpmuAccessResultDone')}</HomeClose>
+    </HomeFooter>
+   </>}
   </GlassDialogContent>
  </GlassDialog>
 }

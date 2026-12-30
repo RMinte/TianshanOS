@@ -97,7 +97,7 @@ test('Memory: refresh, translated time, retry and late response after dismissal'
 for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
  test('Wi-Fi scan keeps each Connect action inside the result for long SSIDs '+width,async()=>{
   const page=await open('/network',width,mode)
-  const networks=Array.from({length:10},(_,i)=>({ssid:i?'Room'+i:'0123456789ABCDEFGHIJKLMNOPQRSTUV',rssi:-32-i*6,auth:i%2?'OPEN':'WPA2-PSK',channel:i+1}))
+  const networks=Array.from({length:10},(_,i)=>({ssid:i?'Room'+i:'0123456789ABCDEFGHIJKLMNOPQRSTUV',rssi:-32-i*6,auth:i%2?'open':'wpa2',channel:i+1}))
   try{
    await page.route('**/api/v1/network/wifi/scan',r=>r.fulfill({json:{code:0,data:{networks}}}))
    await page.locator('.net-interface [role=radio]').nth(1).click()
@@ -116,10 +116,13 @@ for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
    for(const i of [0,9]){
     const connect=actions.nth(i)
     await connect.scrollIntoViewIfNeeded()
+    const scroll=await scan.locator('.network-body').evaluate(el=>el.scrollTop)
     if(width<720)await connect.tap()
     else await connect.click()
     const prompt=page.locator('#wifi-connect-modal')
     await prompt.waitFor()
+    assert.equal(await page.locator('[role=dialog]:visible').count(),1)
+    assert.equal(await prompt.locator('input[type=password]').count(),i===0?1:0)
     assert((await prompt.innerText()).includes(networks[i].ssid))
     await page.waitForTimeout(410)
     assert(await prompt.evaluate(el=>{
@@ -129,12 +132,62 @@ for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
     await page.keyboard.press('Escape')
     await prompt.waitFor({state:'detached'})
     assert(await scan.isVisible())
+    assert(await connect.evaluate(el=>el===document.activeElement))
+    assert.equal(await scan.locator('.network-body').evaluate(el=>el.scrollTop),scroll)
    }
    await page.keyboard.press('Escape')
    await scan.waitFor({state:'detached'})
   }finally{await page.close()}
  })
 }
+
+test('Wi-Fi joins an open network or a manually named hidden network only after confirmation',async()=>{
+ const page=await open('/network',320,'dark')
+ const requests=[]
+ const release=Promise.withResolvers()
+ const noticeClearsActions=()=>page.waitForFunction(()=>{
+  const notice=document.querySelector('#toast.show')?.closest('[data-glass-toast]')?.getBoundingClientRect()
+  const footer=document.querySelector('.network-dialog .network-footer')?.getBoundingClientRect()
+  return notice&&footer&&(notice.bottom<=footer.top||notice.top>=footer.bottom)
+ })
+ try{
+  await page.setViewportSize({width:320,height:568})
+  const networks=[{ssid:'Guest',auth:'open',rssi:-60,channel:6}]
+  await page.route('**/api/v1/network/wifi/scan',r=>r.fulfill({json:{code:0,data:{networks}}}))
+  await page.route('**/api/v1/network/wifi/connect',async r=>{
+   requests.push(r.request().postDataJSON())
+   if(requests.length===2)await release.promise
+   return r.fulfill({json:{code:0}})
+  })
+  await page.locator('.net-interface [role=radio]').nth(1).click()
+  await page.locator('#wifi-scan-btn').click()
+  await page.locator('#wifi-scan-results .act button').tap()
+  const form=page.locator('#wifi-connect-modal form')
+  await form.waitFor()
+  assert.equal(await form.locator('input').count(),0)
+  assert.equal(requests.length,0)
+  await form.locator('button[type=submit]').tap()
+  await page.locator('#toast.show').waitFor()
+  await page.locator('.wifi-manual').tap()
+  const name=page.locator('#wifi-connect-ssid')
+  assert(await form.locator('button[type=submit]').isDisabled())
+  await noticeClearsActions()
+  await name.fill('Studio 5F')
+  await page.locator('#wifi-connect-password').fill('example-key')
+  await Promise.all([page.waitForRequest('**/api/v1/network/wifi/connect'),page.keyboard.press('Enter')])
+  await form.waitFor({state:'detached'})
+  assert.deepEqual(requests,[{ssid:'Guest',password:''},{ssid:'Studio 5F',password:'example-key'}])
+  await page.keyboard.press('Escape')
+  await page.locator('#wifi-scan-section').waitFor({state:'detached'})
+  const status={wifi_mode:'sta',wifi_sta:{connected:true,ssid:'Studio 5F'}}
+  await page.route('**/api/v1/network/status',r=>r.fulfill({json:{code:0,data:status}}))
+  release.resolve()
+  await page.locator('#network-lpmu-access-btn').tap()
+  await page.locator('#network-lpmu-password-modal').waitFor()
+  await noticeClearsActions()
+  await page.waitForFunction(()=>document.getElementById('net-wifi-sta-ssid').textContent==='Studio 5F')
+ }finally{release.resolve();await page.close()}
+})
 
 const keyboardRoutes={
  '/':[

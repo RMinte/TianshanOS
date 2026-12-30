@@ -1,11 +1,10 @@
-import {DialogActions,DialogClose,DialogHeading} from '../DialogFrame'
+import {HomeAction,HomeClose,HomeFooter,HomeTitle,homeWidth} from '../HomeDialog'
 import {Switch} from '../ThemeControls'
 import {PasswordToggle} from '../PasswordField'
 import {clientActions} from '../actions'
-import {useRef,useState,useSyncExternalStore} from 'react'
-import {flushSync} from 'react-dom'
-import {GlassButton} from '@/components/liquid-glass'
-import {GlassDialog,GlassDialogContent,GlassDialogTitle} from '@/components/liquid-glass/glass-dialog'
+import {model} from '../model'
+import {useState} from 'react'
+import {GlassDialog,GlassDialogContent} from '@/components/liquid-glass/glass-dialog'
 import {GlassSelect} from '@/components/liquid-glass/glass-select'
 import {GlassInput} from '@/components/liquid-glass/glass-input'
 
@@ -16,54 +15,86 @@ type Client={mac:string,ip:string,hostname?:string,is_static:boolean}
 type Failed={message:string,details?:string}
 type Content={busy:boolean,failure?:Failed}
 type Panel=({kind:'scan',rows?:Network[]}|{kind:'stations',rows?:Station[]}|{kind:'clients',iface:string,rows?:Client[]}|{kind:'ap'})&Content
-let panel:Panel|null=null
-const listeners=new Set<()=>void>()
-function subscribe(fn:()=>void){listeners.add(fn);return ()=>{listeners.delete(fn)}}
-export function networkDialog(next:Panel|null){
-  flushSync(()=>{panel=next;listeners.forEach(fn=>fn())})
+type Choice={ssid:string,openNetwork:boolean,trigger:HTMLElement}
+const isOpenNetwork=(row?:Network)=>row?.auth?.toLowerCase()==='open'
+// api_network_wifi_connect copies into char ssid[32], including the terminator.
+const ssidLimit=31
+
+// Rows belong to the same window across refreshes. Reopening during exit
+// starts a fresh window, including a new form and selection.
+const panel=model<{view?:Panel,open:boolean,key:number,choice?:Choice}>({open:false,key:0})
+export function networkDialog(view:Panel|null,dispose=false){
+ const current=panel.read()
+ if(!view){panel.update(dispose?null:{open:false});return}
+ const same=current.open&&current.view?.kind===view.kind
+ panel.update({view,open:true,choice:same?current.choice:undefined,key:same?current.key:current.key+1})
 }
 
-export function Password({id,placeholder,label,description,autocomplete='off'}:{id:string,placeholder:string,label?:string,description?:string,autocomplete?:string}){
+export function Password({id,placeholder,label,description,autoFocus,autocomplete='off'}:{id:string,placeholder?:string,label?:string,description?:string,autoFocus?:boolean,autocomplete?:string}){
  const [visible,setVisible]=useState(false)
- return <GlassInput id={id} aria-describedby={description} aria-label={label||t('network.password')} placeholder={placeholder} autoComplete={autocomplete}
+ return <GlassInput id={id} autoFocus={autoFocus} aria-describedby={description} aria-label={label||t('network.password')} placeholder={placeholder} autoComplete={autocomplete}
    type={visible?'text':'password'} className="w-full" clearLabel={t('common.clear')}
    end={<PasswordToggle target={id} visible={visible} change={setVisible}
     label={t(visible?'securityPage.hidePassword':'securityPage.showPassword')}/>}/>
 }
-function Connect({ssid,close}:{ssid:string,close:()=>void}){
- const send=()=>{
-   const password=(document.getElementById('wifi-connect-password') as HTMLInputElement).value
-   close()
-   clientActions.submitWifiConnect(ssid,password)
- }
- return <GlassDialog open onOpenChange={value=>{if(!value)close()}}>
-   <GlassDialogContent id="wifi-connect-modal" initialFocus="#wifi-connect-password" onKeyDown={event=>{
-    if(event.key==='Enter'&&event.target instanceof HTMLInputElement&&!event.nativeEvent.isComposing){event.preventDefault();send()}
-   }}>
-    <GlassDialogTitle>{t('ui.wifiConnectTitle',{ssid})}</GlassDialogTitle>
-    <label htmlFor="wifi-connect-password">{t('network.password')}</label>
-    <Password id="wifi-connect-password" placeholder={t('ui.wifiPasswordPh')}/>
-    <DialogActions>
-      <DialogClose onClick={close}>{t('common.cancel')}</DialogClose>
-      <DialogClose variant="solid" onClick={send}>{t('networkPage.connect')}</DialogClose>
-    </DialogActions>
-   </GlassDialogContent>
- </GlassDialog>
+function chooseNetwork(trigger:HTMLElement,network?:Network){
+ panel.update({choice:{trigger,ssid:network?.ssid??'',openNetwork:isOpenNetwork(network)}})
+}
+function returnToScan(choice:Choice){
+ panel.update({choice:undefined})
+ choice.trigger.focus({preventScroll:true})
+}
+function Connect({choice}:{choice:Choice}){
+ const manual=!choice.ssid
+ const [ssid,setSsid]=useState(choice.ssid)
+ const bytes=manual?new TextEncoder().encode(ssid).length:0
+ const tooLong=bytes>ssidLimit
+ const passwordLabel=manual?t('networkPage.enterPassword',{ssid:t('promptRepair.hiddenNetwork')}):t('network.password')
+ return <form className="network-form" onSubmit={event=>{
+   event.preventDefault()
+   if(!ssid||tooLong)return
+   const password=choice.openNetwork?'':event.currentTarget.querySelector<HTMLInputElement>('#wifi-connect-password')!.value
+   returnToScan(choice)
+   void clientActions.submitWifiConnect(ssid,password)
+ }}>
+  {(manual||!choice.openNetwork)&&<div className="network-body wifi-fields">
+   {manual&&<div className="fl">
+    <label htmlFor="wifi-connect-ssid">{t('network.ssid')}
+     {tooLong&&<span role="alert" className="text-(--bad)"> {bytes} / {ssidLimit} B</span>}
+    </label>
+    <GlassInput id="wifi-connect-ssid" className="w-full" value={ssid} onValueChange={setSsid}
+     autoFocus required autoComplete="off" autoCapitalize="none" spellCheck={false}
+     aria-invalid={tooLong} clearLabel={t('common.clear')}/>
+   </div>}
+   {!choice.openNetwork&&<div className="fl">
+    <label htmlFor="wifi-connect-password">{passwordLabel}</label>
+    <Password id="wifi-connect-password" label={passwordLabel} placeholder={t('ui.wifiPasswordPh')} autoFocus={!manual}/>
+   </div>}
+  </div>}
+  <HomeFooter className="network-footer">
+   <HomeClose autoFocus={choice.openNetwork&&!manual}>{t('common.cancel')}</HomeClose>
+   <HomeClose type="submit" variant="solid" disabled={tooLong||!ssid}>{t('networkPage.connect')}</HomeClose>
+  </HomeFooter>
+ </form>
 }
 function AccessPoint(){
  const [channel,setChannel]=useState('6')
  const [hidden,setHidden]=useState(false)
  const [saving,setSaving]=useState(false)
- const form=useRef<HTMLFormElement>(null)
- return <form ref={form} className="flex min-h-0 flex-col gap-3" onSubmit={async event=>{
+ return <form className="network-form" onSubmit={async event=>{
    event.preventDefault()
    if(saving)return
-   const value=(id:string)=>form.current!.querySelector<HTMLInputElement>('#'+id)!.value
+   const value=(id:string)=>event.currentTarget.querySelector<HTMLInputElement>('#'+id)!.value
    setSaving(true)
    try{await clientActions.applyApConfig(value('ap-ssid-input').trim(),value('ap-password-input'),Number(channel),hidden)}
    finally{setSaving(false)}
  }}>
-   <div className="min-h-0 ap-fields"><div className="grp">
+   <div className="network-body"><div className="grp ap-fields">
+    <div className="row ap-channel-row"><div className="rl">{t('networkPage.channel')}</div>
+     <div className="rc"><GlassSelect className="ap-channel" label={t('networkPage.channel')} value={channel}
+      options={['1','6','11'].map(value=>({value,label:value}))}
+      onValueChange={value=>{if(value)setChannel(value)}}/></div>
+    </div>
     <div className="row"><label className="rl" htmlFor="ap-ssid-input">SSID</label>
       <div className="rc"><GlassInput className="w-full" id="ap-ssid-input" clearLabel={t('common.clear')} placeholder="TianshanOS"/></div>
     </div>
@@ -73,19 +104,14 @@ function AccessPoint(){
       <div className="rc"><Password id="ap-password-input" description="ap-password-tip" placeholder={t('networkPage.apPasswordHint')}/></div>
       <small id="ap-password-tip" className="t-note">{t('networkPage.apPasswordHint')}</small>
     </div>
-    <div className="row"><div className="rl">{t('networkPage.channel')}</div>
-     <div className="rc"><GlassSelect className="ap-channel" label={t('networkPage.channel')} value={channel}
-      options={['1','6','11'].map(value=>({value,label:value}))}
-      onValueChange={value=>{if(value)setChannel(value)}}/></div>
-    </div>
     <div className="row"><div className="rl">{t('networkPage.hideSSID')}</div>
      <div className="rc rule-switch"><Switch size="sm" label={t('networkPage.hideSSID')} checked={hidden} onChange={setHidden}/></div>
     </div>
    </div></div>
-   <div className="dialog-actions">
-    <GlassButton type="button" onClick={()=>clientActions.hideNetworkDialog()}>{t('common.cancel')}</GlassButton>
-    <GlassButton type="submit" material="tinted" className="primary" disabled={saving}>{t('common.apply')}</GlassButton>
-   </div>
+   <HomeFooter className="network-footer">
+    <HomeClose>{t('common.cancel')}</HomeClose>
+    <HomeClose type="submit" variant="solid" disabled={saving}>{t('common.apply')}</HomeClose>
+   </HomeFooter>
  </form>
 }
 const metadata={
@@ -94,49 +120,64 @@ const metadata={
  clients:['dhcp-clients-section','dhcpClients','dhcp-clients-results','noClientBrief'],
  ap:['ap-config-modal','apConfig','','']
 }
-function Results({view,choose}:{view:Exclude<Panel,{kind:'ap'}>,choose:(name:string)=>void}){
+type Listing=Exclude<Panel,{kind:'ap'}>
+function Results({view,choice}:{view:Listing,choice?:Choice}){
  const [, ,id,empty]=metadata[view.kind]
+ const refresh=view.kind==='scan'?clientActions.showWifiScan:view.kind==='clients'?()=>clientActions.loadDhcpClients(view.iface):null
  const cols=view.kind==='scan'?'cols-wifi':view.kind==='clients'?'cols-dhcp':'cols-sta'
- return <div className={'card network-table data-table '+cols}>
-  {view.kind!=='scan'&&<div className={'tr th '+cols}><div>MAC</div><div>IP</div><div>{view.kind==='clients'?t('networkPage.hostname'):'RSSI'}</div></div>}
-  <div id={id} className="table-body">
-  {view.failure?<span className="state bad" title={view.failure.details}>{view.failure.message}</span>:
-   view.busy?<div className="tr table-message">{t(view.kind==='scan'?'networkPage.scanning':'common.loading')}</div>:
-   !view.rows?.length?<div className="tr table-message">{t('networkPage.'+empty)}</div>:
-   view.kind==='scan'?view.rows.map((net,i)=><div className="tr cols-wifi" key={i} title={'CH '+net.channel}>
-    <div>{net.ssid||t('promptRepair.hiddenNetwork')}{net.auth&&net.auth!=='OPEN'&&<span className="tag">{net.auth}</span>}</div>
-    <div><span className={'state'+(net.rssi>=-60?' ok':'')}>{net.rssi} dBm</span></div>
-    <div className="act"><GlassButton size="sm" onClick={()=>choose(net.ssid)}>{icon('wifi')}{t('networkPage.connect')}</GlassButton></div>
-   </div>):view.kind==='clients'?view.rows.map((row,i)=><div className="tr cols-dhcp" key={i}>
-     <div className="mono">{row.mac}</div><div>{row.ip}<span className="tag">{t(row.is_static?'networkPage.static':'networkPage.dynamic')}</span></div><div>{row.hostname||'-'}</div>
-   </div>):view.rows.map((row,i)=><div className="tr cols-sta" key={i}><div className="mono">{row.mac}</div><div>{row.ip||'-'}</div><div>{row.rssi} dBm</div></div>)}
+ return <>
+  <div className="network-body" hidden={!!choice}>
+   {view.kind==='clients'&&<div className="toolbar-picker network-picker">
+    <span className="t-label">{t('networkPage.ifaceLabel')}</span>
+    <GlassSelect className="dhcp-interface" label={t('networkPage.ifaceLabel')} value={view.iface}
+     options={[{value:'ap',label:i18n.getLanguage()==='en-US'?t('network.wifiAp'):'WiFi AP'},{value:'eth',label:'Ethernet'}]}
+     onValueChange={value=>{if(value)void clientActions.loadDhcpClients(value)}}/>
+   </div>}
+   <div className={'network-table data-table '+cols}>
+    {view.kind!=='scan'&&<div className={'tr th '+cols}><div>MAC</div><div>IP</div><div>{view.kind==='clients'?t('networkPage.hostname'):'RSSI'}</div></div>}
+    <div id={id} className="table-body">
+    {view.failure?<div className="tr table-message"><span className="state bad" title={view.failure.details}>{view.failure.message}</span></div>:
+     view.busy?<div className="tr table-message">{t(view.kind==='scan'?'networkPage.scanning':'common.loading')}</div>:
+     !view.rows?.length?<div className="tr table-message">{t('networkPage.'+empty)}</div>:
+     view.kind==='scan'?view.rows.map((net,i)=><div className="tr cols-wifi" key={i} title={'CH '+net.channel}>
+      <div className="network-ssid">{net.ssid||t('promptRepair.hiddenNetwork')}</div>
+      <div className="network-signal"><span className={'state'+(net.rssi>=-60?' ok':'')}>{net.rssi} dBm</span>
+       {net.auth&&!isOpenNetwork(net)&&<span className="tag">{net.auth}</span>}</div>
+      <div className="act"><HomeAction className="wifi-row-action" onClick={e=>chooseNetwork(e.currentTarget,net)}>{icon('wifi')}{t('networkPage.connect')}</HomeAction></div>
+     </div>):view.kind==='clients'?view.rows.map((row,i)=><div className="tr cols-dhcp" key={i}>
+      <div className="mono">{row.mac}</div><div>{row.ip}<span className="tag">{t(row.is_static?'networkPage.static':'networkPage.dynamic')}</span></div><div>{row.hostname||'-'}</div>
+     </div>):view.rows.map((row,i)=><div className="tr cols-sta" key={i}><div className="mono">{row.mac}</div><div>{row.ip||'-'}</div><div>{row.rssi} dBm</div></div>)}
+    </div>
+   </div>
+   {view.kind==='scan'&&!view.rows?.some(row=>!row.ssid)&&
+    <HomeAction className="wifi-row-action wifi-manual" disabled={view.busy}
+      onClick={e=>chooseNetwork(e.currentTarget)}>
+     {icon('add')}{t('promptRepair.hiddenNetwork')}
+    </HomeAction>}
   </div>
- </div>
+  {choice?<Connect choice={choice}/>:<HomeFooter className="network-footer">
+   <HomeClose variant={refresh?'quiet':'solid'}>{t('common.close')}</HomeClose>
+   {refresh&&<HomeAction variant="solid" disabled={view.busy} onClick={()=>void refresh()}>
+    {icon('refresh')}{t('common.refresh')}
+   </HomeAction>}
+  </HomeFooter>}
+ </>
 }
+
 export function NetworkDialogs(){
- const view=useSyncExternalStore(subscribe,()=>panel)
- const [ssid,choose]=useState<string|null>(null)
+ const state=panel.useValue()
+ const {view,open,choice}=state
  if(!view)return null
  const [id,label]=metadata[view.kind]
- return <GlassDialog open onOpenChange={show=>{if(!show){choose(null);clientActions.hideNetworkDialog()}}}>
-   <GlassDialogContent id={id} style={{width:'min(560px,calc(100% - 2rem))'}}>
-    {view.kind==='ap'?<GlassDialogTitle>{t('networkPage.'+label)}</GlassDialogTitle>:
-     <DialogHeading>{t('networkPage.'+label)}</DialogHeading>}
-    {view.kind==='ap'?<AccessPoint/>:<>
-     {view.kind==='clients'&&<div className="flex items-center gap-2 toolbar-picker">
-       <span className="t-label">{t('networkPage.ifaceLabel')}</span>
-       <GlassSelect className="!w-36" label={t('networkPage.ifaceLabel')} value={view.iface}
-        options={[{value:'ap',label:i18n.getLanguage()==='en-US'?t('network.wifiAp'):'WiFi AP'},{value:'eth',label:'Ethernet'}]}
-        onValueChange={value=>{if(value)void clientActions.loadDhcpClients(value)}}/>
-       <GlassButton size="sm" className="!px-2" aria-label={t('common.refresh')} onClick={()=>clientActions.loadDhcpClients(view.iface)}>{icon('refresh')}</GlassButton>
-     </div>}
-     <div className="min-h-0 overflow-auto"><Results view={view} choose={choose}/></div>
-     <DialogActions>
-       {view.kind==='scan'&&<GlassButton disabled={view.busy} onClick={()=>clientActions.showWifiScan()}>{icon('refresh')}{t('common.refresh')}</GlassButton>}
-       <DialogClose variant="solid">{t('common.close')}</DialogClose>
-     </DialogActions>
-    </>}
-    {ssid!==null&&<Connect ssid={ssid} close={()=>choose(null)}/>}
+ return <GlassDialog key={state.key} open={open} onOpenChange={(next,details)=>{
+   if(next)return
+   if(choice){details.cancel();returnToScan(choice)}
+   else clientActions.hideNetworkDialog()
+  }}
+   onOpenChangeComplete={next=>{if(!next&&!open&&panel.read()===state)panel.publish(null)}}>
+   <GlassDialogContent id={choice?'wifi-connect-modal':id} initialFocus={view.kind==='ap'?'#ap-ssid-input':undefined} className="network-dialog" style={homeWidth(choice?'standard':view.kind==='ap'?'form':'data')}>
+    <HomeTitle>{choice?t('ui.wifiConnectTitle',{ssid:choice.ssid||t('promptRepair.hiddenNetwork')}):t('networkPage.'+label)}</HomeTitle>
+    {view.kind==='ap'?<AccessPoint/>:<Results view={view} choice={choice}/>}
    </GlassDialogContent>
  </GlassDialog>
 }

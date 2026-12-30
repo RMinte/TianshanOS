@@ -15,6 +15,7 @@ let networkLpmuAccessLastInfo = { stage: 'idle', running: false };
 let networkRead = 0;
 let natReadRevision = 0;
 let natOperation = null;
+let wifiWrites = {};
 
 window.addEventListener('authChanged', () => {
     stopNetworkLpmuAccessPolling();
@@ -24,6 +25,8 @@ window.addEventListener('authChanged', () => {
     ++networkRead;
     ++natReadRevision;
     natOperation = null;
+    wifiWrites = {};
+    disposeNetworkDialogs();
     Tianshan.publishNetwork(null);
 });
 
@@ -53,12 +56,7 @@ async function loadNetworkPage() {
             startNetworkLpmuAccess: event => { startNetworkLpmuAccess() }
         },
     });
-    router.navigation?.onDispose(hideNetworkDialog);
-    router.navigation?.onDispose(()=>{
-        const input=document.getElementById('network-lpmu-sudo-password');
-        if (input) input.value='';
-        Tianshan.accessState(null);
-    });
+    router.navigation?.onDispose(disposeNetworkDialogs);
 
     const network = refreshNetworkPage();
     await refreshNetworkLpmuAccessStatus(false);
@@ -415,7 +413,7 @@ function updateIfaceStatus(elementId, isActive) {
 
 // 设置 WiFi 模式
 async function setWifiMode(mode) {
-    const current = capturePageValidity();
+    const current = beginWifiWrite('mode');
     let confirmed = null;
     try {
         const {data} = requireApiSuccess(await api.wifiMode(mode), 'wifiMode');
@@ -430,6 +428,8 @@ async function setWifiMode(mode) {
     // Only a confirmed or uncertain write supersedes the pending page read.
     Tianshan.publishNetwork({mode: confirmed});
     if (confirmed) {
+        if (confirmed === 'off' || confirmed === 'ap') delete wifiWrites.sta;
+        if (confirmed === 'off' || confirmed === 'sta') delete wifiWrites.ap;
         showToast(confirmed === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + confirmed) }), 'success');
     }
     await refreshNetworkPage();
@@ -459,6 +459,14 @@ async function setHostname() {
 }
 
 let dialogRead = 0;
+function disposeNetworkDialogs(){
+    ++dialogRead;
+    Tianshan.networkDialog(null, true);
+    const input=document.getElementById('network-lpmu-sudo-password');
+    if (input) input.value='';
+    Tianshan.accessState(null);
+}
+
 function hideNetworkDialog(){
     ++dialogRead;
     Tianshan.networkDialog(null);
@@ -511,8 +519,17 @@ function fieldError(id, message) {
     if (focusTarget.focus && !el.classList.contains('grp')) focusTarget.focus();
 }
 
+// A submitted write belongs to the page, not to the lifetime of the list.
+// Station and hotspot changes can complete independently in STA+AP mode.
+function beginWifiWrite(target) {
+    const page = capturePageValidity();
+    const request = {};
+    wifiWrites[target] = request;
+    return () => page() && wifiWrites[target] === request;
+}
+
 async function submitWifiConnect(ssid,password){
-    const current=capturePageValidity();
+    const current=beginWifiWrite('sta');
     try{
         requireApiSuccess(await api.wifiConnect(ssid,password),'wifi.connect');
         if(!current())return;
@@ -525,7 +542,7 @@ async function submitWifiConnect(ssid,password){
 }
 
 async function disconnectWifi() {
-    const pageCurrent = capturePageValidity();
+    const pageCurrent = beginWifiWrite('sta');
     try {
         requireApiSuccess(await api.wifiDisconnect(), 'wifiDisconnect');
         if (!pageCurrent()) return;
@@ -548,8 +565,6 @@ function showApConfig(){
     Tianshan.networkDialog({kind:'ap',busy:false});
 }
 async function applyApConfig(ssid,password,channel,hidden) {
-    const token=dialogRead;
-    const current=capturePageValidity();
     if (!ssid) {
         showToast(t('toast.ssidRequired'), 'error');
         return;
@@ -560,13 +575,16 @@ async function applyApConfig(ssid,password,channel,hidden) {
         return;
     }
 
+    const token=dialogRead;
+    const current=beginWifiWrite('ap');
     try {
         requireApiSuccess(await api.wifiApConfig(ssid, password, channel, hidden), 'wifiApConfig');
+        if(!current())return;
         showToast(t('toast.hotspotApplied'), 'success');
-        if(!current()||token!==dialogRead)return;
-        hideNetworkDialog();
+        if(token===dialogRead)hideNetworkDialog();
         await refreshNetworkPage();
     } catch (e) {
+        if(!current())return;
         reportFailure({ op: 'wifi.applyap', error: e, write: true });
     }
 }
