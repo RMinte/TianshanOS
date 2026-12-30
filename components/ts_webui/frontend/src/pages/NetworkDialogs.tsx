@@ -36,7 +36,7 @@ export function networkDialog(view:Panel|null,dispose=false){
  panel.update({view,open:true,choice:same?current.choice:undefined,key:same?current.key:current.key+1})
 }
 
-type PasswordProps=Pick<GlassInputProps,'value'|'onValueChange'|'aria-invalid'> & {
+type PasswordProps=Pick<GlassInputProps,'value'|'onValueChange'|'aria-invalid'|'onKeyDown'> & {
  id:string,placeholder?:string,label?:string,description?:string,autoFocus?:boolean,autocomplete?:string
 }
 export function Password({id,placeholder,label,description,autoFocus,autocomplete='off',...input}:PasswordProps){
@@ -89,12 +89,14 @@ function Connect({choice}:{choice:Choice}){
 function AccessPoint(){
  const [ssid,setSsid]=useState('')
  const [password,setPassword]=useState('')
+ const [showShort,setShowShort]=useState(false)
  const [channel,setChannel]=useState('6')
  const [hidden,setHidden]=useState(false)
  const [saving,setSaving]=useState(false)
  const name=ssid.trim()
  const ssidError=byteError(name,ssidLimit)
  const passwordError=byteError(password,passwordLimit,8)
+ const showPasswordError=!!passwordError&&(showShort||utf8.encode(password).length>passwordLimit)
  const disabled=saving||!!ssidError||!!passwordError
  return <form className="network-form" onSubmit={async event=>{
    event.preventDefault()
@@ -114,10 +116,14 @@ function AccessPoint(){
        value={ssid} onValueChange={setSsid} aria-invalid={!!ssidError}/></div>
     </div>
     <div className="row ap-password-row">
-      <label className="rl" htmlFor="ap-password-input" title={t('networkPage.password')}>{t('network.password')}{passwordError}
+      <label className="rl" htmlFor="ap-password-input" title={t('networkPage.password')}>{t('network.password')}{showPasswordError&&passwordError}
        {i18n.getLanguage()==='en-US'&&<small>{t('networkPage.password')}</small>}</label>
-      <div className="rc"><Password id="ap-password-input" description="ap-password-tip" placeholder={t('networkPage.apPasswordHint')}
-       value={password} onValueChange={setPassword} aria-invalid={!!passwordError}/></div>
+      <div className="rc" onMouseDown={e=>{if((e.target as Element).closest('button'))e.preventDefault()}}
+       onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setShowShort(true)}}>
+       <Password id="ap-password-input" description="ap-password-tip" placeholder={t('networkPage.apPasswordHint')}
+        value={password} onValueChange={value=>{setPassword(value);setShowShort(false)}} aria-invalid={showPasswordError}
+        onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing)setShowShort(true)}}/>
+      </div>
       <small id="ap-password-tip" className="t-note">{t('networkPage.apPasswordHint')}</small>
     </div>
     <div className="row"><div className="rl">{t('networkPage.hideSSID')}</div>
