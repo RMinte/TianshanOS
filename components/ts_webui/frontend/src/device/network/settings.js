@@ -12,119 +12,140 @@ let networkLpmuAccessRequesting = null;
 let networkLpmuAccessSubmitting = null;
 let networkLpmuAccessUncertain = false;
 let networkLpmuAccessLastInfo = { stage: 'idle', running: false };
+let networkRead = 0;
+let natReadRevision = 0;
+let natOperation = null;
+let wifiAccess = {mode:null};
+let wifiWrites = {};
+
+window.addEventListener('authChanged', () => {
+    stopNetworkLpmuAccessPolling();
+    networkLpmuAccessSubmitting = null;
+    networkLpmuAccessUncertain = false;
+    networkLpmuAccessLastInfo = { stage: 'idle', running: false };
+    ++networkRead;
+    ++natReadRevision;
+    natOperation = null;
+    disposeNetworkPage();
+    Tianshan.publishNetwork(null);
+});
 
 async function loadNetworkPage() {
     const pageCurrent = capturePageValidity();
     router.navigation?.onDispose(stopNetworkLpmuAccessPolling);
 
     Tianshan.accessState(null);
+    // The local "check" stage has no device run until the start is acknowledged.
+    const {running, runId} = networkLpmuAccessLastInfo;
+    if (!networkLpmuAccessUncertain && running && (networkLpmuAccessSubmitting || (Number.isInteger(runId) && runId > 0))) {
+        Tianshan.accessState({info:networkLpmuAccessLastInfo});
+    }
     Tianshan.publishNetwork(null);
     Tianshan.renderNetwork({
         actions: {
             setWifiMode,
-            showWifiScan: event => { showWifiScan() },
+            showWifiScan: () => void showWifiScan(),
             disconnectWifi,
-            showApConfig: event => { showApConfig() },
-            showApStations: event => { showApStations() },
+            showApConfig,
+            showApStations: () => void showApStations(),
             setHostname,
-            showDhcpClients: event => { showDhcpClients() },
-            setNatEnabled,
-            saveNatConfig: event => { saveNatConfig() },
-            showNetworkLpmuAccessResult: event => { showNetworkLpmuAccessResult(networkLpmuAccessLastInfo) },
-            startNetworkLpmuAccess: event => { startNetworkLpmuAccess() }
+            showDhcpClients: () => void showDhcpClients(),
+            setNatEnabled: next => commitNat(current => setNatEnabled(next, current)),
+            saveNatConfig: () => void commitNat(saveNatConfig)
         },
     });
-    router.navigation?.onDispose(hideNetworkDialog);
-    router.navigation?.onDispose(()=>{
-        const input=document.getElementById('network-lpmu-sudo-password');
-        if (input) input.value='';
-        Tianshan.accessState(null);
-    });
+    router.navigation?.onDispose(disposeNetworkPage);
 
-    await refreshNetworkPage();
-    if (!pageCurrent()) return;
+    const network = refreshNetworkPage();
     await refreshNetworkLpmuAccessStatus(false);
-    if (!pageCurrent()) return;
-    if (!networkLpmuAccessUncertain && (networkLpmuAccessLastInfo?.running || networkLpmuAccessSubmitting)) {
+    if (pageCurrent() && !networkLpmuAccessUncertain && networkLpmuAccessLastInfo.running) {
         startNetworkLpmuAccessPolling();
     }
+    await network;
 }
 
-// 网络页面 Tab 切换
-let networkRead = 0;
+function isWifiMode(mode) {
+    return ['off', 'sta', 'ap', 'apsta'].includes(mode);
+}
+
+// The HTTP layer can reject a request before the device returns a business code.
+function wifiRejection({httpStatus, code}) {
+    if (httpStatus === 401 || code === 11 || code === 'AUTH') return 'auth_required';
+    if (httpStatus === 403 || code === 3 || code === 'NO_PERMISSION') return 'no_permission';
+    if (httpStatus >= 400 && httpStatus < 500 && httpStatus !== 408) return 'invalid_request';
+}
+
+function renderNetworkStatus(data) {
+    const setLink = (summary, detail, active, text) => {
+        for (const id of [summary, detail]) {
+            const el = document.getElementById(id);
+            el.className = active ? 'state ok' : 'state';
+            el.textContent = text;
+        }
+    };
+    const connText = (ok) => t(ok ? 'status.connected' : 'status.disconnected');
+
+    // 主机名
+    document.getElementById('net-hostname').textContent = data.hostname || '-';
+
+    // 以太网
+    const eth = data.ethernet || {};
+    const ethConnected = eth.status === 'connected' || eth.link_up;
+    setLink('eth-quick-status', 'net-eth-link', ethConnected, connText(ethConnected));
+    document.getElementById('eth-quick-ip').textContent = eth.ip || '-';
+    document.getElementById('net-eth-ip').textContent = eth.ip || '-';
+    document.getElementById('net-eth-netmask').textContent = eth.netmask || '-';
+    document.getElementById('net-eth-gw').textContent = eth.gateway || '-';
+    document.getElementById('net-eth-dns').textContent = eth.dns1 || '-';
+    document.getElementById('net-eth-mac').textContent = eth.mac || '-';
+
+    // WiFi STA
+    const wifiSta = data.wifi_sta || {};
+    const staConnected = wifiSta.connected || wifiSta.status === 'connected';
+    setLink('wifi-quick-status', 'net-wifi-sta-status', staConnected, connText(staConnected));
+    document.getElementById('wifi-quick-ip').textContent = wifiSta.ip || '';
+    document.getElementById('net-wifi-sta-ssid').textContent = wifiSta.ssid || '-';
+    document.getElementById('net-wifi-sta-ip').textContent = wifiSta.ip || '-';
+
+    // WiFi AP
+    const wifiAp = data.wifi_ap || {};
+    const apActive = wifiAp.status === 'connected' || wifiAp.active;
+    const apClients = wifiAp.sta_count || 0;
+    const apText = t(apActive ? 'status.running' : 'status.notEnabled');
+    setLink('ap-quick-status', 'net-wifi-ap-status', apActive, apText);
+    document.getElementById('ap-quick-clients').textContent = apActive ? t('networkPage.devicesCount', { count: apClients }) : '';
+    document.getElementById('net-wifi-ap-ssid').textContent = wifiAp.ssid || '-';
+    document.getElementById('net-wifi-ap-ip').textContent = wifiAp.ip || '-';
+    document.getElementById('net-wifi-ap-sta-count').textContent = apClients;
+    return {staConnected, rssi: staConnected && wifiSta.rssi || undefined};
+}
+
 async function refreshNetworkPage() {
     const page = capturePageValidity(), read = ++networkRead;
     const pageCurrent = () => page() && read === networkRead;
-    // 综合网络状态
+    let data, canReadMode = true;
     try {
-        const status = await api.networkStatus();
-        if (!pageCurrent()) return;
-        if (status.data) {
-            const data = status.data;
-
-            const setState = (id, ok, text) => {
-                const el = document.getElementById(id);
-                el.className = ok ? 'state ok' : 'state';
-                el.textContent = text;
-            };
-            const connText = (ok) => t(ok ? 'status.connected' : 'status.disconnected');
-
-            // 主机名
-            document.getElementById('net-hostname').textContent = data.hostname || '-';
-
-            // 以太网
-            const eth = data.ethernet || {};
-            const ethConnected = eth.status === 'connected' || eth.link_up;
-            updateIfaceStatus('net-iface-eth', ethConnected);
-            setState('eth-quick-status', ethConnected, connText(ethConnected));
-            document.getElementById('eth-quick-ip').textContent = eth.ip || '-';
-
-            setState('net-eth-link', ethConnected, connText(ethConnected));
-            document.getElementById('net-eth-ip').textContent = eth.ip || '-';
-            document.getElementById('net-eth-netmask').textContent = eth.netmask || '-';
-            document.getElementById('net-eth-gw').textContent = eth.gateway || '-';
-            document.getElementById('net-eth-dns').textContent = eth.dns1 || '-';
-            document.getElementById('net-eth-mac').textContent = eth.mac || '-';
-
-            // WiFi STA
-            const wifiSta = data.wifi_sta || {};
-            const staConnected = wifiSta.connected || wifiSta.status === 'connected';
-            updateIfaceStatus('net-iface-wifi', staConnected);
-            setState('wifi-quick-status', staConnected, connText(staConnected));
-            document.getElementById('wifi-quick-ip').textContent = wifiSta.ip || '-';
-
-            setState('net-wifi-sta-status', staConnected, connText(staConnected));
-            document.getElementById('net-wifi-sta-ssid').textContent = wifiSta.ssid || '-';
-            document.getElementById('net-wifi-sta-ip').textContent = wifiSta.ip || '-';
-            document.getElementById('net-wifi-sta-rssi').textContent = wifiSta.rssi ? `${wifiSta.rssi} dBm ${getSignalBars(wifiSta.rssi)}` : '-';
-
-            // 根据连接状态显示/隐藏断开按钮
-            document.getElementById('wifi-disconnect-btn').classList.toggle('hidden', !staConnected);
-
-            // WiFi AP
-            const wifiAp = data.wifi_ap || {};
-            const apActive = wifiAp.status === 'connected' || wifiAp.active;
-            const apClients = wifiAp.sta_count || 0;
-            const apText = t(apActive ? 'status.running' : 'status.notEnabled');
-            updateIfaceStatus('net-iface-ap', apActive);
-            setState('ap-quick-status', apActive, apText);
-            document.getElementById('ap-quick-clients').textContent = apActive ? t('networkPage.devicesCount', { count: apClients }) : '-';
-
-            setState('net-wifi-ap-status', apActive, apText);
-            document.getElementById('net-wifi-ap-ssid').textContent = wifiAp.ssid || '-';
-            document.getElementById('net-wifi-ap-ip').textContent = wifiAp.ip || '-';
-            document.getElementById('net-wifi-ap-sta-count').textContent = apClients;
+        data = requireApiSuccess(await api.networkStatus(), 'network.status').data;
+    } catch (error) {
+        // A device-side failure can be specific to network.status. Don't retry a lost connection.
+        canReadMode = error.httpStatus === 200 && error.code && !wifiRejection(error) &&
+            ![5, 10, 'TIMEOUT', 'CONNECTION'].includes(error.code);
+    }
+    if (!pageCurrent()) return;
+    const wifi = data ? renderNetworkStatus(data) : {};
+    if (isWifiMode(data?.wifi_mode)) {
+        wifi.mode = data.wifi_mode;
+    } else if (canReadMode) {
+        try {
+            const result = requireApiSuccess(await api.wifiMode(), 'wifiMode');
+            if (isWifiMode(result.data?.mode)) wifi.mode = result.data.mode;
+        } catch (error) {
+            if (pageCurrent()) console.log('WiFi mode error:', error);
         }
-    } catch (e) {
-        if (!pageCurrent()) return; console.log('Network status error:', e); }
-
-    // WiFi 模式
-    try {
-        const {data} = requireApiSuccess(await api.wifiMode(), 'wifiMode');
         if (!pageCurrent()) return;
-        if (data?.mode) applyWifiMode(data.mode);
-    } catch (e) {
-        if (!pageCurrent()) return; console.log('WiFi mode error:', e); }
+    }
+    if (wifi.mode || wifiWrites.mode?.checking) acceptWifiMode(wifi.mode ?? null, read, wifi);
+    else if (data) Tianshan.publishNetwork(wifi);
 
     // DHCP 状态
     try {
@@ -136,10 +157,11 @@ async function refreshNetworkPage() {
     } catch (e) {
         if (!pageCurrent()) return; console.log('DHCP error:', e); }
 
+    // A returning page must read the state after the previous write settles.
+    if (natOperation) await natOperation.done;
     if (pageCurrent()) await refreshNatStatus(pageCurrent);
 }
 
-let natReadRevision = 0;
 async function refreshNatStatus(pageCurrent) {
     const revision = ++natReadRevision;
     try {
@@ -162,7 +184,6 @@ async function startNetworkLpmuAccess() {
     }
     if (networkLpmuAccessLastInfo?.running || document.getElementById('network-lpmu-password-modal')) return;
     Tianshan.accessState({dialog:'password',open:true});
-
 }
 
 function closeNetworkLpmuPasswordModal() {
@@ -199,13 +220,10 @@ async function submitNetworkLpmuAccess() {
         const request = api.lpmuAccessStart(password);
         password = '';
         const result = requireApiSuccess(await request, 'network.lpmu_access.start');
-        if (!pageCurrent()) return;
+        if (!pageCurrent() || networkLpmuAccessSubmitting !== submission) return;
         networkLpmuAccessSubmitting = null;
 
-        let data = result.data || {};
-        if (data === null || typeof data !== 'object') {
-            data = { summary: data };
-        }
+        let data = networkAccessData(result.data);
         if (!data.stage && !data.status && data.running !== false) {
             data = { ...data, stage: 'check', running: true };
         }
@@ -214,7 +232,7 @@ async function submitNetworkLpmuAccess() {
         startNetworkLpmuAccessPolling();
         await refreshNetworkLpmuAccessStatus();
     } catch (e) {
-        if (!pageCurrent()) return;
+        if (!pageCurrent() || networkLpmuAccessSubmitting !== submission) return;
         networkLpmuAccessSubmitting = null;
         stopNetworkLpmuAccessPolling();
         const spec = { op: 'network.lpmuaccess', error: e, endpoint: 'lpmu.access.start', write: true };
@@ -248,8 +266,9 @@ function stopNetworkLpmuAccessPolling() {
 }
 
 async function refreshNetworkLpmuAccessStatus(notifyResult = true) {
+    // Until start settles, a returning page could still read the previous run.
+    if (networkLpmuAccessSubmitting || networkLpmuAccessRequesting) return;
     const pageCurrent = capturePageValidity();
-    if (networkLpmuAccessRequesting) return;
     if (!document.getElementById('network-lpmu-access-btn')) {
         stopNetworkLpmuAccessPolling();
         return;
@@ -268,8 +287,8 @@ async function refreshNetworkLpmuAccessStatus(notifyResult = true) {
             throw new ApiOperationError(result || {}, 'lpmu.access.status');
         }
 
-        const info = renderNetworkLpmuAccessStatus(result.data || {});
-        if (!info.running && !networkLpmuAccessSubmitting) {
+        const info = renderNetworkLpmuAccessStatus(result.data);
+        if (!info.running) {
             stopNetworkLpmuAccessPolling();
             if (notifyResult && wasRunning && request.runId === info.runId && (info.success || info.failed)) {
                 showNetworkLpmuAccessResult(info);
@@ -287,22 +306,24 @@ async function refreshNetworkLpmuAccessStatus(notifyResult = true) {
 
 function showNetworkLpmuAccessStatusUnknown(message) {
     networkLpmuAccessUncertain = true;
-    Tianshan.accessState({uncertain:message,info:undefined,busy:!!networkLpmuAccessSubmitting});
+    Tianshan.accessState({uncertain:message,info:undefined});
 }
 
-function renderNetworkLpmuAccessStatus(statusData = {}, fallbackMessage = '') {
-    const info = normalizeNetworkLpmuAccessStatus(statusData, fallbackMessage);
+function renderNetworkLpmuAccessStatus(statusData) {
+    const info = normalizeNetworkLpmuAccessStatus(statusData);
     networkLpmuAccessLastInfo = info;
     networkLpmuAccessUncertain = false;
-    Tianshan.accessState({info,uncertain:undefined,busy:!!networkLpmuAccessSubmitting});
+    Tianshan.accessState({info,uncertain:undefined});
     return info;
 }
 
-function normalizeNetworkLpmuAccessStatus(statusData = {}, fallbackMessage = '') {
-    let data = statusData || {};
-    if (data === null || typeof data !== 'object') {
-        data = { summary: data };
-    }
+function networkAccessData(value) {
+    if (!value) return {};
+    return typeof value === 'object' ? value : { summary: value };
+}
+
+function normalizeNetworkLpmuAccessStatus(statusData) {
+    const data = networkAccessData(statusData);
 
     const raw = String(data.stage || data.step || data.status || data.state || '').toLowerCase();
     let stage = normalizeNetworkLpmuAccessStage(raw, data);
@@ -317,8 +338,7 @@ function normalizeNetworkLpmuAccessStatus(statusData = {}, fallbackMessage = '')
     if (finishing) stage = 'execute';
 
     const errorText = data.error || data.last_error || data.stderr;
-    const safeFallback = fallbackMessage && fallbackMessage !== 'OK' ? fallbackMessage : '';
-    const outputText = data.summary || data.output_tail || data.output || data.stdout || data.message || safeFallback;
+    const outputText = data.summary || data.output_tail || data.output || data.stdout || data.message || '';
     const reason = networkAccessReason(data, String(errorText || '').trim());
     const unconfirmed = failed && reason === 'access_unconfirmed';
     const scriptError = reason === 'access_script_failed' ? extractNetworkLpmuAccessScriptError(outputText) : '';
@@ -374,55 +394,68 @@ function getNetworkLpmuAccessStageLabel(stage) {
     return t('networkPage.' + (Object.hasOwn(keys, stage) ? keys[stage] : 'lpmuAccessStageUnknown'));
 }
 
-// 更新接口状态样式
-function updateIfaceStatus(elementId, isActive) {
-    const el = document.getElementById(elementId);
-    if (el) el.dataset.active = isActive ? '1' : '0';
+// Keep the panels in place while switching. Buttons and writes use the same permissions.
+function publishWifi(mode, status) {
+    const wifiBusy = !!wifiWrites.mode;
+    const hasSta = mode === 'sta' || mode === 'apsta';
+    const hasAp = mode === 'ap' || mode === 'apsta';
+    wifiAccess = {mode, wifiBusy, hasSta, hasAp, canSta:hasSta && !wifiBusy, canAp:hasAp && !wifiBusy};
+    Tianshan.publishNetwork({...status, ...wifiAccess});
+    if (Tianshan.closeUnavailableWifi(hasSta, hasAp)) ++dialogRead;
 }
 
-function getSignalBars(rssi) {
-    if (rssi >= -50) return '████';
-    if (rssi >= -60) return '███░';
-    if (rssi >= -70) return '██░░';
-    if (rssi >= -80) return '█░░░';
-    return '░░░░';
-}
-
-// 设置 WiFi 模式
-function applyWifiMode(mode) {
-    const canSta = mode==='sta' || mode==='apsta';
-    const canAp = mode==='ap' || mode==='apsta';
-    Tianshan.publishNetwork({mode});
-    document.getElementById('wifi-sta-section').style.display = canSta ? 'block' : 'none';
-    document.getElementById('wifi-ap-section').style.display = canAp ? 'block' : 'none';
-    document.getElementById('wifi-scan-btn').disabled = !canSta;
-    document.getElementById('ap-config-btn').disabled = !canAp;
-    document.getElementById('ap-stations-btn').disabled = !canAp;
+// Only a read started after the write and showing the requested change can
+// finish it early. A different mode is still authoritative for older work.
+function acceptWifiMode(mode, read, status) {
+    const pending = wifiWrites.mode;
+    const acknowledged = read === undefined;
+    const reachedTarget = pending?.before && mode === pending.target;
+    if (acknowledged || (pending && read > pending.read && (pending.checking || reachedTarget))) {
+        delete wifiWrites.mode;
+    }
+    // Firmware stops the radio even when the new mode retains a role.
+    for (const role of ['sta','ap']) {
+        const write = wifiWrites[role];
+        if (write && (acknowledged || (mode && write.mode !== mode))) retireWifiWrite(role);
+    }
+    publishWifi(mode, status);
 }
 
 async function setWifiMode(mode) {
-    const current = capturePageValidity();
-    ++networkRead;
+    if (wifiWrites.mode || mode === wifiAccess.mode || !isWifiMode(mode)) return;
+    const request = {before:wifiAccess.mode, target:mode, read:networkRead};
+    wifiWrites.mode = request;
+    publishWifi(request.before);
+    let confirmed;
     try {
         const {data} = requireApiSuccess(await api.wifiMode(mode), 'wifiMode');
-        if (!current()) return;
-        const confirmed = data?.mode ?? mode;
-        applyWifiMode(confirmed);
-        showToast(confirmed === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + confirmed) }), 'success');
-        await refreshNetworkPage();
-    } catch (e) {
-        if (current()) reportFailure({ op: 'wifi.mode', error: e, write: true });
+        if (!isWifiMode(data?.mode)) throw pageFailure('result_unknown');
+        confirmed = data.mode;
+    } catch (error) {
+        if (wifiWrites.mode !== request) return;
+        const failure = reportFailure({op: 'wifi.mode', error, token: wifiRejection(error), write: true});
+        if (failure.uncertain) {
+            request.checking = true;
+            return refreshNetworkPage();
+        }
+        delete wifiWrites.mode;
+        publishWifi(wifiAccess.mode);
+        return;
     }
+    if (wifiWrites.mode !== request) return;
+    acceptWifiMode(confirmed);
+    showToast(confirmed === 'off' ? t('network.wifiOff') : t('toast.wifiModeChanged', { mode: t('network.' + confirmed) }), 'success');
+    await refreshNetworkPage();
 }
 
 // 设置主机名
 async function setHostname() {
-    const name = document.getElementById('hostname-input').value.trim();
+    const input = document.getElementById('hostname-input');
+    const name = input.value.trim();
     if (!name) {
         showToast(t('toast.enterHostname'), 'error');
         return;
     }
-    const input=document.getElementById('hostname-input');
     if(input.disabled)return false;
     input.disabled=true;
     try {
@@ -439,6 +472,17 @@ async function setHostname() {
 }
 
 let dialogRead = 0;
+function disposeNetworkPage(){
+    wifiAccess = {mode:null};
+    clearTimeout(wifiWrites.sta?.timer);
+    wifiWrites = {};
+    ++dialogRead;
+    Tianshan.networkDialog(null, true);
+    const input=document.getElementById('network-lpmu-sudo-password');
+    if (input) input.value='';
+    Tianshan.accessState(null);
+}
+
 function hideNetworkDialog(){
     ++dialogRead;
     Tianshan.networkDialog(null);
@@ -455,7 +499,8 @@ async function networkRows(kind,spec,read,iface) {
             failure:describeFailure({...spec,error})});
     }
 }
-function showWifiScan() {
+async function showWifiScan() {
+    if (!wifiAccess.canSta) return;
     return networkRows('scan',{op:'wifi.scan',write:false,endpoint:'network.wifi.scan'},async()=>{
         const result=requireApiSuccess(await api.wifiScan(),'network.wifi.scan');
         return [...(result.data?.networks||[])].sort((a,b)=>b.rssi-a.rssi);
@@ -491,62 +536,76 @@ function fieldError(id, message) {
     if (focusTarget.focus && !el.classList.contains('grp')) focusTarget.focus();
 }
 
+// A submitted write can outlive its dialog. A replacement or a mode change
+// retires its identity permanently, even if the radio switches back.
+function retireWifiWrite(role) {
+    clearTimeout(wifiWrites[role]?.timer);
+    delete wifiWrites[role];
+}
+
+function beginWifiWrite(role) {
+    retireWifiWrite(role);
+    const request = {mode:wifiAccess.mode};
+    wifiWrites[role] = request;
+    return request;
+}
+
 async function submitWifiConnect(ssid,password){
-    const current=capturePageValidity();
+    if (!wifiAccess.canSta) return;
+    const request=beginWifiWrite('sta');
     try{
         requireApiSuccess(await api.wifiConnect(ssid,password),'wifi.connect');
-        if(!current())return;
+        if(wifiWrites.sta!==request)return;
         showToast(t('toast.connecting'),'info');
-        const timer=setTimeout(()=>{if(current())refreshNetworkPage()},3000);
-        router.navigation?.onDispose(()=>clearTimeout(timer));
+        request.timer=setTimeout(refreshNetworkPage,3000);
     }catch(error){
-        if(current())reportFailure({op:'wifi.connect',error,write:true});
+        if(wifiWrites.sta===request)reportFailure({op:'wifi.connect',error,write:true});
     }
 }
 
 async function disconnectWifi() {
-    const pageCurrent = capturePageValidity();
+    if (!wifiAccess.canSta) return;
+    const request = beginWifiWrite('sta');
     try {
         requireApiSuccess(await api.wifiDisconnect(), 'wifiDisconnect');
-        if (!pageCurrent()) return;
+        if (wifiWrites.sta !== request) return;
         showToast(t('toast.wifiDisconnected'), 'success');
         await refreshNetworkPage();
     } catch (e) {
-        if (pageCurrent()) reportFailure({ op: 'wifi.disconnect', error: e, write: true });
+        if (wifiWrites.sta === request) reportFailure({ op: 'wifi.disconnect', error: e, write: true });
     }
 }
 
 // AP 接入设备
 function showApStations(){
+    if (!wifiAccess.canAp) return;
     return networkRows('stations',{op:'wifi.stations',write:false},async()=>{
         const result=requireApiSuccess(await api.wifiApStations(),'wifiApStations');
         return result.data?.stations||[];
     });
 }
 function showApConfig(){
+    if (!wifiAccess.canAp) return;
     ++dialogRead;
     Tianshan.networkDialog({kind:'ap',busy:false});
 }
 async function applyApConfig(ssid,password,channel,hidden) {
-    const token=dialogRead;
-    const current=capturePageValidity();
+    if (!wifiAccess.canAp) return;
     if (!ssid) {
         showToast(t('toast.ssidRequired'), 'error');
         return;
     }
 
-    if (password && password.length < 8) {
-        showToast(t('toast.passwordShort'), 'error');
-        return;
-    }
-
+    const token=dialogRead;
+    const request=beginWifiWrite('ap');
     try {
         requireApiSuccess(await api.wifiApConfig(ssid, password, channel, hidden), 'wifiApConfig');
+        if(wifiWrites.ap!==request)return;
         showToast(t('toast.hotspotApplied'), 'success');
-        if(!current()||token!==dialogRead)return;
-        hideNetworkDialog();
+        if(token===dialogRead)hideNetworkDialog();
         await refreshNetworkPage();
     } catch (e) {
+        if(wifiWrites.ap!==request)return;
         reportFailure({ op: 'wifi.applyap', error: e, write: true });
     }
 }
@@ -560,8 +619,24 @@ function loadDhcpClients(iface){
     },iface);
 }
 
-async function setNatEnabled(next) {
+// Switching changes the live config. Saving persists that same config.
+async function commitNat(write) {
+    if (natOperation) return;
     const pageCurrent = capturePageValidity();
+    const operation = natOperation = {};
+    try {
+        operation.done = write(() => natOperation === operation && pageCurrent());
+        Tianshan.publishNetwork({natBusy:true});
+        await operation.done;
+    } finally {
+        if (natOperation === operation) {
+            natOperation = null;
+            if (pageCurrent()) Tianshan.publishNetwork({natBusy:false});
+        }
+    }
+}
+
+async function setNatEnabled(next, pageCurrent) {
     ++natReadRevision;
     try {
         requireApiSuccess(await (next ? api.natEnable() : api.natDisable()), next ? 'natEnable' : 'natDisable');
@@ -578,12 +653,12 @@ async function setNatEnabled(next) {
     await refreshNatStatus(pageCurrent);
 }
 
-async function saveNatConfig() {
+async function saveNatConfig(pageCurrent) {
     try {
         requireApiSuccess(await api.natSave(), 'natSave');
-        showToast(t('toast.natConfigSaved'), 'success');
+        if (pageCurrent()) showToast(t('toast.natConfigSaved'), 'success');
     } catch (e) {
-        reportFailure({ op: 'network.savenat', error: e, write: true });
+        if (pageCurrent()) reportFailure({ op: 'network.savenat', error: e, write: true });
     }
 }
 

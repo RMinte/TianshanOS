@@ -1330,7 +1330,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         connecting: 'Connecting…',
         rootRequired: 'Sign in as root to open this page.',
         keyGenerated: 'Generated key “{name}”',
-        passwordShort: 'Enter a password with at least 8 characters.',
         ssidRequired: 'Enter the network name (SSID).',
         processing: 'Processing…',
         lowVoltageWarning: "Low input voltage ({voltage} V). Shutdown in {countdown} s.",
@@ -1457,7 +1456,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('en-US', {
         modeApSta: 'Client + hotspot (STA + AP)',
         // Network settings
         newHostname: 'New hostname',
-        apPasswordHint: 'Optional · 8+ characters',
+        apPasswordHint: 'Optional · 8–63 bytes',
         // Page title
         title: 'Network settings',
         // Interface names

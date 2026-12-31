@@ -4,16 +4,60 @@ import {GlassTabs,LensIcon} from '../ThemeControls'
 import {Control} from '../Control'
 import {TextField} from '../TextField'
 import {Access} from './Access'
-import {NatSwitch,WifiMode,NetworkBadge,NatLink,DhcpInterfaces} from './NetworkControls'
+import {NatActions,WifiControls,type WifiActions,NetworkBadge,NatLink,DhcpInterfaces} from './NetworkControls'
 import {NetworkDialogs} from './NetworkDialogs'
-import {useState} from 'react'
+import {useEffect,useRef,useState,type SyntheticEvent} from 'react'
 import {GlassActionButton} from '@/components/liquid-glass'
-import type {SyntheticEvent} from 'react'
+
+// The SDK places the menu within the viewport. Account for the floating tab bar only while it's open.
+function watchWifiMenu(panel:HTMLElement){
+  let release:(()=>void)|undefined
+  function open(event:ToggleEvent){
+    const menu=event.target
+    if(event.newState!=='open'||!(menu instanceof HTMLElement)||!menu.matches('[data-glass-popup][data-slot=select-content]'))return
+
+    const reveal=(behavior:ScrollBehavior)=>{
+      if(!menu.matches('[data-open][data-side=bottom]:not([data-ending-style])'))return
+      const bar=document.querySelector('.mobile-sections')?.getBoundingClientRect()
+      if(!bar?.height)return
+      const overlap=menu.getBoundingClientRect().bottom-bar.top
+      if(overlap>0)window.scrollBy({top:Math.ceil(overlap),behavior})
+    }
+    let frame=0
+    const resize=()=>{
+      frame ||= requestAnimationFrame(()=>{
+        frame=0
+        reveal('instant')
+      })
+    }
+    const listeners=new AbortController()
+    const options={signal:listeners.signal}
+    release=()=>{
+      listeners.abort()
+      cancelAnimationFrame(frame)
+      release=undefined
+    }
+    menu.addEventListener('beforetoggle',release,options)
+    window.addEventListener('resize',resize,options)
+    window.visualViewport?.addEventListener('resize',resize,options)
+    reveal(matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth')
+  }
+  panel.addEventListener('toggle',open,true)
+  return ()=>{
+    panel.removeEventListener('toggle',open,true)
+    release?.()
+  }
+}
+
 export function NetworkPage({actions}: {
-  actions: Record<'showWifiScan'|'disconnectWifi'|'showApConfig'|'showApStations'|'showDhcpClients'|'saveNatConfig'|'showNetworkLpmuAccessResult'|'startNetworkLpmuAccess', (event: SyntheticEvent)=>void> & {setHostname:()=>Promise<boolean|undefined>,setWifiMode:(mode:string)=>Promise<void>, setNatEnabled:(enabled:boolean)=>Promise<void>}
+  actions: WifiActions & Record<'showDhcpClients'|'saveNatConfig', (event: SyntheticEvent)=>void> & {setHostname:()=>Promise<boolean|undefined>,setNatEnabled:(enabled:boolean)=>Promise<void>}
 }) {
   const [savingHost,setSavingHost]=useState(false)
   const [tab,setTab]=useState<'eth'|'wifi'>('eth')
+  const wifiPanel=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    if(tab==='wifi')return watchWifiMenu(wifiPanel.current!)
+  },[tab])
   return (
 <div className="page page-network">
 
@@ -26,12 +70,12 @@ export function NetworkPage({actions}: {
                 <div className="tile" id="net-iface-wifi">
                     <span className="tile-i"><svg className="i"><use href="#ri-signal-wifi-3-line"/></svg></span>
                     <div className="tile-m"><div className="t-section">{t('network.wifiSta')}</div><div><span className="state" id="wifi-quick-status">-</span></div></div>
-                    <span className="num t-value" id="wifi-quick-ip">-</span>
+                    <span className="num t-value" id="wifi-quick-ip"/>
                 </div>
                 <div className="tile" id="net-iface-ap">
                     <span className="tile-i"><svg className="i"><use href="#ri-broadcast-line"/></svg></span>
                     <div className="tile-m"><div className="t-section">{t('network.wifiAp')}</div><div><span className="state" id="ap-quick-status">-</span></div></div>
-                    <span className="num t-value" id="ap-quick-clients">-</span>
+                    <span className="num t-value" id="ap-quick-clients"/>
                 </div>
             </div>
 
@@ -60,38 +104,8 @@ export function NetworkPage({actions}: {
                         </div>
 
 
-                        <div className="net-wifi" hidden={tab!=="wifi"} id="net-tab-wifi">
-                            <div className="between">
-                                <WifiMode change={actions.setWifiMode}/>
-                            </div>
-
-
-                            <div id="wifi-sta-section">
-                                <div className="t-label net-sub">{t('network.stationConnect')}</div>
-                                <div className="kv"><span>{t('common.status')}</span><span><span className="state" id="net-wifi-sta-status">-</span></span></div>
-                                <div className="kv"><span>{t('network.ssid')}</span><span id={'net-wifi-sta-ssid'}>-</span></div>
-                                <div className="kv"><span>{'IP'}</span><span id={'net-wifi-sta-ip'}>-</span></div>
-                                <div className="kv"><span>{t('network.signal')}</span><span id={'net-wifi-sta-rssi'}>-</span></div>
-                                <div className="acts end">
-                                    <Control className="btn sm" id="wifi-scan-btn" onClick={actions.showWifiScan}><svg className="i"><use href="#ri-scan-line"/></svg>{t('network.scan')}</Control>
-                                    <Control className="btn sm hidden" id="wifi-disconnect-btn" onClick={actions.disconnectWifi}><svg className="i" aria-hidden="true"><use href="#ri-wifi-off-line"/></svg>{t('network.disconnect')}</Control>
-                                </div>
-                            </div>
-                            <hr className="sep"/>
-
-                            <div id="wifi-ap-section">
-                                <div className="between">
-                                    <span className="t-label">{t('network.hotspot')}</span>
-                                    <div className="acts">
-                                        <Control className="btn sm" id="ap-config-btn" onClick={actions.showApConfig}><svg className="i" aria-hidden="true"><use href="#ri-sliders-line"/></svg>{t('network.config')}</Control>
-                                        <Control className="btn sm" id="ap-stations-btn" onClick={actions.showApStations}><svg className="i" aria-hidden="true"><use href="#ri-devices-line"/></svg>{t('network.devices')}</Control>
-                                    </div>
-                                </div>
-                                <div className="kv"><span>{t('common.status')}</span><span><span className="state" id="net-wifi-ap-status">-</span></span></div>
-                                <div className="kv"><span>{t('network.ssid')}</span><span id={'net-wifi-ap-ssid'}>-</span></div>
-                                <div className="kv"><span>{'IP'}</span><span id={'net-wifi-ap-ip'}>-</span></div>
-                                <div className="kv"><span>{t('network.clientCount')}</span><span id={'net-wifi-ap-sta-count'}>-</span></div>
-                            </div>
+                        <div className="net-wifi" hidden={tab!=="wifi"} id="net-tab-wifi" ref={wifiPanel}>
+                            <WifiControls actions={actions}/>
                         </div>
                     </div>
                 </div>
@@ -112,7 +126,7 @@ export function NetworkPage({actions}: {
                                  className={'transition-[padding] '+GLASS_REVEAL}
                                  style={{paddingRight:'var(--action-end)'}}
                                  aria-label={t('network.set')} title={t('network.set')}
-                                 onTransitionRun={e=>{if(e.propertyName==='padding-right')followGlass(e.currentTarget)}}
+                                 onTransitionRun={e=>{if(e.nativeEvent.propertyName==='padding-right')followGlass(e.currentTarget)}}
                                  pendingLabel={t('network.set')} successLabel={t('network.set')}
                                  icon={<svg className="i" aria-hidden="true"><use href="#ri-check-circle-line"/></svg>}
                                  onAction={async()=>{
@@ -129,9 +143,9 @@ export function NetworkPage({actions}: {
 
                         <div className="svc-sec">
                             <div className="between"><span className="t-section">{t('network.dhcpServer')}</span><NetworkBadge kind="dhcp"/></div>
-                            <div className="between" style={{"marginTop": "10px"}}>
+                            <div className="between dhcp-summary">
                                 <DhcpInterfaces/>
-                                <Control className="btn sm" onClick={actions.showDhcpClients}><svg className="i" aria-hidden="true"><use href="#ri-devices-line"/></svg>{t('network.clients')}</Control>
+                                <Control className="sm bg-(--fill-2)" material="tinted" onClick={actions.showDhcpClients}><svg className="i" aria-hidden="true"><use href="#ri-devices-line"/></svg>{t('network.clients')}</Control>
                             </div>
                         </div>
                         <hr className="sep"/>
@@ -139,10 +153,11 @@ export function NetworkPage({actions}: {
                         <div className="svc-sec">
                             <div className="between"><span className="t-section">{t('networkPage.natGateway')}</span><NetworkBadge kind="nat"/></div>
                             <div className="nat-row">
-                                <span className="t-label">{t('system.wifi')} <NatLink wifi/></span>
-                                <span className="t-label">{t('system.ethernet')} <NatLink/></span>
-                                <NatSwitch change={actions.setNatEnabled}/>
-                                <Control className="btn sm" onClick={actions.saveNatConfig}><svg className="i" aria-hidden="true"><use href="#ri-check-circle-line"/></svg>{t('common.save')}</Control>
+                                <div className="nat-links">
+                                    <span className="t-label">{t('system.wifi')} <NatLink wifi/></span>
+                                    <span className="t-label">{t('system.ethernet')} <NatLink/></span>
+                                </div>
+                                <NatActions change={actions.setNatEnabled} save={actions.saveNatConfig}/>
                             </div>
                         </div>
                     </div>

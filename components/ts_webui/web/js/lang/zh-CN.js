@@ -1398,7 +1398,6 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         defaultsRestored: '已恢复默认设置',
         // 表单验证
         selectFilter: '请选择滤镜',
-        passwordShort: '密码至少 8 位',
         ssidRequired: '请输入 SSID',
         processing: '处理中…',
         // LED 配置保存
@@ -1462,7 +1461,7 @@ if (typeof i18n !== 'undefined') i18n.registerLanguage('zh-CN', {
         modeApSta: 'STA+AP',
         // 网络设置
         newHostname: '新主机名',
-        apPasswordHint: '至少 8 位',
+        apPasswordHint: '可选 · 8–63 字节',
         // 页面标题
         title: '网络配置',
         // 接口名称

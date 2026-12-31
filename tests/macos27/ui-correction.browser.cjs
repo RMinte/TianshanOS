@@ -88,10 +88,22 @@ for (const language of ['zh-CN','en-US']) test(language+': responsive shared com
         const offsets=await page.locator('.tile-i').evaluateAll(es=>es.map(e=>{const a=e.getBoundingClientRect(),b=e.querySelector('svg').getBoundingClientRect();return b.top+b.height/2-a.top-a.height/2;}));
         assert(offsets.length===3&&offsets.every(x=>Math.abs(x)<.1),'network icons centered in containers');
         await shot('network-390');
-        await page.evaluate(()=>showApStations());await tableTracks(page,'#ap-stations-section');
-        await page.evaluate(()=>hideNetworkDialog());
-        await page.evaluate(()=>showDhcpClients());await page.locator('#dhcp-clients-results .tr:not(.table-message)').first().waitFor();
-        await tableTracks(page,'#dhcp-clients-section');await page.evaluate(()=>hideNetworkDialog());
+        for(const [show,id] of [[()=>showApStations(),'#ap-stations-section'],[()=>showDhcpClients(),'#dhcp-clients-section']]) {
+            await page.evaluate(show);
+            const panel=page.locator(id),rows=panel.locator('.table-body .tr:not(.table-message)');
+            await rows.first().waitFor();
+            assert(await rows.evaluateAll(items=>items.every(row=>{
+                const [mac,ip,detail]=row.children;
+                return row.closest('.data-table').scrollWidth<=row.closest('.data-table').clientWidth+1 &&
+                    [mac,ip,detail].every(el=>el.clientWidth>0&&el.scrollWidth<=el.clientWidth+1) &&
+                    mac.getBoundingClientRect().top!==ip.getBoundingClientRect().top;
+            })),id+' groups each device without horizontal scrolling');
+            await page.setViewportSize({width:1200,height:1000});
+            await tableTracks(page,id);
+            await page.keyboard.press('Escape');
+            await panel.waitFor({state:'detached'});
+            await page.setViewportSize({width:390,height:1000});
+        }
         await go('/files');await page.locator('#file-list .tr.th').waitFor();await tableTracks(page,'#file-list');
         await go('/security');
         await page.click('#sec-ssh-lock summary');await page.click('#btn-keys-modal:enabled');

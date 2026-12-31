@@ -422,7 +422,7 @@ for (const language of ['zh-CN', 'en-US']) {
         } finally { await context.close(); }
     });
 
-    for (const failed of [false,true]) test(`${language}: late start ${failed?'rejection':'response'} cannot update a new navigation`, async () => {
+    for (const outcome of ['response','rejection','rejection before return']) test(`${language}: late start ${outcome} cannot update a new navigation`, async () => {
         const {page, context, errors} = await open(language);
         try {
             await page.locator('#network-lpmu-access-btn').click();
@@ -431,9 +431,29 @@ for (const language of ['zh-CN', 'en-US']) {
                 window.startCalls=0;
                 api.lpmuAccessStart=() => { startCalls++; return new Promise((resolve,reject) => { window.releaseStart=resolve; window.rejectStart=reject; }); };
                 window.startWork=submitNetworkLpmuAccess();
+                api.lpmuAccessStatus=async () => { throw new Error('synthetic offline'); };
             });
-            await navigate(page,'files'); await navigate(page,'network');
-            const before=await page.locator('#network-lpmu-access-current').textContent();
+            const status=page.locator('#network-lpmu-access-current');
+            const before=await status.textContent();
+            await navigate(page,'files');
+            if (outcome==='rejection before return') {
+                await page.evaluate(async () => {
+                    releaseStart({code:6,error:'synthetic rejection'});
+                    await startWork;
+                    api.lpmuAccessStatus=()=>new Promise(resolve=>{window.releaseStatus=resolve;});
+                    location.hash='#/network';
+                });
+                await page.waitForFunction(()=>typeof window.releaseStatus==='function');
+                assert.equal(await status.textContent(),await page.evaluate(()=>t('common.loading')));
+                assert(await page.locator('#network-lpmu-access-btn').isDisabled());
+                await page.evaluate(()=>{releaseStatus({code:0,data:{run_id:0,stage:'idle',running:false}});return navigationWork;});
+                assert(await page.locator('#network-lpmu-access-btn').isEnabled());
+                assert.equal(await page.evaluate(()=>startCalls),1);
+                assert.deepEqual(errors,[]);
+                return;
+            }
+            await navigate(page,'network');
+            assert.equal(await status.textContent(),before);
             const timer=await page.evaluate(() => networkLpmuAccessPollTimer);
             assert.equal(await page.locator('#network-lpmu-access-btn').isDisabled(),true);
             await page.evaluate(() => startNetworkLpmuAccess());
@@ -441,9 +461,12 @@ for (const language of ['zh-CN', 'en-US']) {
                 if(failed) rejectStart(new Error('synthetic late failure'));
                 else releaseStart({code:0,data:{run_id:13,stage:'queued',running:true}});
                 await startWork;
-            },failed);
-            assert.equal(await page.locator('#network-lpmu-access-current').textContent(),before);
+            },outcome==='rejection');
+            assert.equal(await status.textContent(),before);
             assert.equal(await page.evaluate(() => networkLpmuAccessPollTimer),timer);
+            await page.evaluate(() => refreshNetworkLpmuAccessStatus());
+            const retry=await page.evaluate(() => t('networkPage.lpmuAccessRefreshStatus'));
+            assert(await page.getByRole('button',{name:retry,exact:true}).isEnabled());
             assert.equal(await page.evaluate(() => startCalls),1); assert.equal(await page.evaluate(() => resultWindows),0);
             assert.deepEqual(errors,[]);
         } finally { await context.close(); }

@@ -97,16 +97,20 @@ test('Memory: refresh, translated time, retry and late response after dismissal'
 for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
  test('Wi-Fi scan keeps each Connect action inside the result for long SSIDs '+width,async()=>{
   const page=await open('/network',width,mode)
-  const networks=Array.from({length:10},(_,i)=>({ssid:i?'Room'+i:'0123456789ABCDEFGHIJKLMNOPQRSTUV',rssi:-32-i*6,auth:i%2?'OPEN':'WPA2-PSK',channel:i+1}))
+  const networks=Array.from({length:10},(_,i)=>({ssid:i?'Room'+i:'0123456789ABCDEFGHIJKLMNOPQRSTUV',rssi:-32-i*6,auth:i%2?'open':'wpa2',channel:i+1}))
+  networks[9].ssid='山'.repeat(10)+'AB'
+  const writes=[]
+  page.on('request',r=>{if(r.url().endsWith('/network/wifi/connect'))writes.push(r.method())})
   try{
    await page.route('**/api/v1/network/wifi/scan',r=>r.fulfill({json:{code:0,data:{networks}}}))
    await page.locator('.net-interface [role=radio]').nth(1).click()
    await page.locator('#wifi-scan-btn').click()
    const scan=page.locator('#wifi-scan-section')
+   const settled=dialog=>dialog.evaluate(el=>Promise.all(el.getAnimations().map(a=>a.finished)))
    const actions=scan.locator('.cols-wifi .act button')
    await actions.last().waitFor()
    assert.equal(await actions.count(),networks.length)
-   await page.waitForTimeout(380)
+   await settled(scan)
    const widths=await actions.evaluateAll(list=>list.map(e=>{
     const rect=e.getBoundingClientRect(),row=e.closest('.tr'),card=row.closest('.network-table')
     const {left,right}=card.getBoundingClientRect(),name=row.firstElementChild.getBoundingClientRect()
@@ -116,12 +120,19 @@ for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
    for(const i of [0,9]){
     const connect=actions.nth(i)
     await connect.scrollIntoViewIfNeeded()
+    const scroll=await scan.locator('.network-body').evaluate(el=>el.scrollTop)
     if(width<720)await connect.tap()
     else await connect.click()
     const prompt=page.locator('#wifi-connect-modal')
     await prompt.waitFor()
+    await settled(prompt)
+    assert.equal(await page.locator('[role=dialog]:visible').count(),1)
+    assert.equal(await prompt.locator('input[type=password]').count(),i===0?1:0)
     assert((await prompt.innerText()).includes(networks[i].ssid))
-    await page.waitForTimeout(410)
+    assert(await prompt.locator('form button[type=submit]').isDisabled())
+    assert.match(await prompt.getByRole('alert').innerText(),/32 \/ 31 B/)
+    if(i===0)await prompt.locator('input[type=password]').press('Enter')
+    else await prompt.locator('form').evaluate(form=>form.requestSubmit())
     assert(await prompt.evaluate(el=>{
      const name=el.querySelector('h2')
      return name.scrollWidth<=name.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth
@@ -129,12 +140,153 @@ for(const [width,mode] of [[320,'dark'],[390,'light'],[1280,'light']]){
     await page.keyboard.press('Escape')
     await prompt.waitFor({state:'detached'})
     assert(await scan.isVisible())
+    assert(await connect.evaluate(el=>el===document.activeElement))
+    await settled(scan)
+    assert.equal(await scan.locator('.network-body').evaluate(el=>el.scrollTop),scroll,'return to row '+i)
    }
    await page.keyboard.press('Escape')
    await scan.waitFor({state:'detached'})
+   assert.deepEqual(writes,[])
   }finally{await page.close()}
  })
 }
+
+test('Wi-Fi joins an open network or a manually named hidden network only after confirmation',async()=>{
+ const page=await open('/network',320,'dark')
+ const requests=[]
+ const release=Promise.withResolvers()
+ const noticeClearsActions=()=>page.waitForFunction(()=>{
+  const notice=document.querySelector('#toast.show')?.closest('[data-glass-toast]')?.getBoundingClientRect()
+  const footer=document.querySelector('.network-dialog .network-footer')?.getBoundingClientRect()
+  return notice&&footer&&(notice.bottom<=footer.top||notice.top>=footer.bottom)
+ })
+ try{
+  await page.setViewportSize({width:320,height:568})
+  const guest='客'.repeat(10)+'A'
+  const networks=[{ssid:guest,auth:'open',rssi:-60,channel:6}]
+  await page.route('**/api/v1/network/wifi/scan',r=>r.fulfill({json:{code:0,data:{networks}}}))
+  await page.route('**/api/v1/network/wifi/connect',async r=>{
+   requests.push(r.request().postDataJSON())
+   if(requests.length===2)await release.promise
+   return r.fulfill({json:{code:0}})
+  })
+  await page.locator('.net-interface [role=radio]').nth(1).click()
+  await page.locator('#wifi-scan-btn').click()
+  await page.locator('#wifi-scan-results .act button').tap()
+  const form=page.locator('#wifi-connect-modal form')
+  await form.waitFor()
+  assert.equal(await form.locator('input').count(),0)
+  assert.equal(requests.length,0)
+  await form.locator('button[type=submit]').tap()
+  await page.locator('#toast.show').waitFor()
+  await page.locator('.wifi-manual').tap()
+  const name=page.locator('#wifi-connect-ssid')
+  assert(await form.locator('button[type=submit]').isDisabled())
+  await noticeClearsActions()
+  const ssid='山'.repeat(10)+'A',password='密'.repeat(21)
+  await name.fill(ssid+'B')
+  assert(await form.locator('button[type=submit]').isDisabled())
+  await name.fill(ssid)
+  await page.locator('#wifi-connect-password').fill(password+'a')
+  assert(await form.locator('button[type=submit]').isDisabled())
+  await page.locator('#wifi-connect-password').fill(password)
+  assert(await form.locator('button[type=submit]').isEnabled())
+  await page.keyboard.press('Escape')
+  networks.push({ssid:'',auth:'open',rssi:-70,channel:1})
+  await page.locator('#wifi-scan-section').getByRole('button',{name:'Refresh'}).tap()
+  await page.locator('#wifi-scan-results .act button').nth(1).tap()
+  await name.fill(ssid)
+  await page.locator('#wifi-connect-password').fill(password)
+  await Promise.all([page.waitForRequest('**/api/v1/network/wifi/connect'),page.keyboard.press('Enter')])
+  await form.waitFor({state:'detached'})
+  assert.deepEqual(requests,[{ssid:guest,password:''},{ssid,password}])
+  await page.keyboard.press('Escape')
+  await page.locator('#wifi-scan-section').waitFor({state:'detached'})
+  const status={wifi_mode:'sta',wifi_sta:{connected:true,ssid}}
+  await page.route('**/api/v1/network/status',r=>r.fulfill({json:{code:0,data:status}}))
+  release.resolve()
+  await page.locator('#network-lpmu-access-btn').tap()
+  await page.locator('#network-lpmu-password-modal').waitFor()
+  await noticeClearsActions()
+  await page.waitForFunction(name=>document.getElementById('net-wifi-sta-ssid').textContent===name,ssid)
+ }finally{release.resolve();await page.close()}
+})
+
+test('Hotspot validates UTF-8 bytes and keeps the device draft on rejection',async()=>{
+ const page=await open('/network',390)
+ const writes=[]
+ try{
+  await page.route('**/api/v1/network/wifi/ap/config',r=>{
+   writes.push(r.request().postDataJSON())
+   return r.fulfill({json:{code:8}})
+  })
+  await page.locator('.net-interface [role=radio]').last().click()
+  await page.locator('#ap-config-btn').tap()
+  const ssid=page.locator('#ap-ssid-input'),password=page.locator('#ap-password-input')
+  const apply=page.locator('#ap-config-modal button[type=submit]')
+  const name='山'.repeat(10)+'A'
+  await ssid.fill(name+'B')
+  assert(await apply.isDisabled())
+  await ssid.fill(name)
+  assert(await apply.isEnabled(),'an open hotspot has no password')
+  await password.fill('密码a')
+  assert(await apply.isDisabled(),'7 bytes')
+  await page.setViewportSize({width:375,height:375})
+  await page.waitForFunction(()=>{
+   const field=document.activeElement
+   if(field.id!=='ap-password-input')return false
+   const box=field.getBoundingClientRect(),body=field.closest('.network-body').getBoundingClientRect()
+   return box.top>=body.top&&box.bottom<=body.bottom
+  })
+  await page.setViewportSize({width:390,height:900})
+  const error=page.locator('.ap-password-row [role=alert]')
+  assert.equal(await error.count(),0)
+  await ssid.focus()
+  assert.match(await error.innerText(),/7 \/ 8 B/)
+  await password.fill('密'.repeat(21)+'a')
+  assert(await apply.isDisabled(),'64 bytes')
+  assert.match(await error.innerText(),/64 \/ 63 B/)
+  await password.press('Enter')
+  await password.fill('密'.repeat(21))
+  assert(await apply.isEnabled(),'63 bytes')
+  await password.fill('密码ab')
+  await apply.tap()
+  await page.locator('#toast.show').waitFor()
+  assert.deepEqual(writes.map(x=>[x.ssid,x.password]),[[name,'密码ab']])
+  assert.equal(await password.inputValue(),'密码ab')
+ }finally{await page.close()}
+})
+
+test('Hotspot channel scrolls in a short viewport at 24px and the dialog fades out',async()=>{
+ const page=await open('/network',568)
+ try{
+  const cdp=await page.context().newCDPSession(page)
+  await cdp.send('Page.setFontSizes',{fontSizes:{standard:24}})
+  await page.setViewportSize({width:568,height:320})
+  await page.locator('.net-interface [role=radio]').last().click()
+  await page.locator('#ap-config-btn').tap()
+  const panel=page.locator('#ap-config-modal'),channel=panel.getByRole('combobox')
+  assert(await channel.evaluate(el=>{
+   const body=el.closest('.network-body').getBoundingClientRect(),box=el.getBoundingClientRect()
+   return box.top>=body.top&&box.bottom<=body.bottom
+  }))
+  await channel.tap()
+  const list=panel.getByRole('listbox')
+  await list.waitFor()
+  assert(await list.evaluate(el=>{
+   const rect=el.closest('[data-slot=select-content]').getBoundingClientRect()
+   return rect.top>=0&&rect.bottom<=innerHeight&&el.clientHeight>=el.firstElementChild.offsetHeight&&el.scrollHeight>el.clientHeight
+  }))
+  await list.getByRole('option',{name:'11',exact:true}).tap()
+  assert.equal(await channel.innerText(),'11')
+  await panel.evaluate(el=>el.addEventListener('transitionrun',e=>{
+   if(e.target===el&&el.matches('.network-dialog[data-ending-style]')&&e.propertyName==='opacity')window.networkExit=true
+  }))
+  await panel.locator('.network-footer button').first().tap()
+  await panel.waitFor({state:'detached'})
+  assert(await page.evaluate(()=>window.networkExit))
+ }finally{await page.close()}
+})
 
 const keyboardRoutes={
  '/':[

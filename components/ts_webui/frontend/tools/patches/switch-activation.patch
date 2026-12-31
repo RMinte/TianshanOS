@@ -1,0 +1,21 @@
+diff --git a/src/components/liquid-glass/controls/Switch.tsx b/src/components/liquid-glass/controls/Switch.tsx
+index f88eb5c1..df7d166e 100644
+--- a/src/components/liquid-glass/controls/Switch.tsx
++++ b/src/components/liquid-glass/controls/Switch.tsx
+@@ -170,6 +170,7 @@ export function Switch({
+       }}
+       disabled={disabled}
+       name={name}
++      onClickCapture={(e) => { if (e.detail === 0) pointerToggled.current = false }}
+       onPointerDown={onPointerDown}
+       onPointerMove={onPointerMove}
+       onPointerUp={onPointerUp}
+@@ -207,7 +208,7 @@ export function Switch({
+   return (
+     <div data-theme={theme} className={`inline-flex items-center gap-3 ${labelSide === 'left' ? 'flex-row-reverse' : ''}`}>
+       {control}
+-      <label htmlFor={id} className="relative flex cursor-pointer flex-col select-none">
++      <label htmlFor={id} onClick={() => { pointerToggled.current = false }} className="relative flex cursor-pointer flex-col select-none">
+         <span className="text-[13px] font-medium text-neutral-900 dark:text-white">{label}</span>
+         {description && <span className="text-[12px] text-neutral-500">{description}</span>}
+       </label>

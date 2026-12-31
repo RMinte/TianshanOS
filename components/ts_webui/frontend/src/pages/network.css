@@ -1,40 +1,180 @@
+.page-network .net-tiles {display:flex}
+.net-tiles .tile {flex:1;min-width:0;flex-wrap:wrap;row-gap:2px}
+.net-tiles .tile-m {flex-basis:max-content}
+.net-tiles .num {margin-inline-start:auto;overflow-wrap:anywhere}
+.net-tiles .num:empty {display:none}
+@media(max-width:1100px){
+ .page-network .net-tiles {gap:12px}
+ .page-network .net-tiles .tile {padding:8px 12px;column-gap:8px}
+}
+@media(680px < width <= 960px){
+ .net-tiles .tile {display:grid;grid-template-columns:auto 1fr auto}
+ .net-tiles .tile-m {display:contents}
+ .net-tiles .t-section {grid-column:2/-1}
+ .net-tiles .tile-m>div:last-child {grid-column:1/3;margin:0}
+}
+@media(max-width:680px){
+ .page-network .net-tiles {flex-direction:column;gap:8px}
+ .net-tiles .tile {flex:auto}
+ .net-tiles .tile-m>div:last-child {display:flex}
+}
 .net-interface .net-wifi {grid-template-columns:minmax(0,1fr)}
 .net-interface .kv>:last-child {min-width:0;overflow-wrap:anywhere}
 .net-interface>[role=radiogroup] {margin-bottom:12px}
+.net-interface>[role=radiogroup]:not([data-glass-traveling]) [aria-checked=true] {color:var(--accent-text)}
+html[data-theme=dark] .net-interface>[role=radiogroup] .selected-surface {background-color:#3c4046}
 .net-interface .wifi-mode-field {
- display:flex;flex-direction:row;align-items:center;width:100%;justify-content:space-between;gap:12px
+ flex-flow:row wrap;align-items:center;width:100%;justify-content:space-between;gap:8px 12px
 }
 .wifi-mode-field [data-slot=select-label] {font-size:13px;font-weight:500;line-height:18px;color:var(--ink-2)}
 .net-interface .wifi-mode-field button[aria-expanded] {
- min-width:0;flex-shrink:1;width:120px;font-size:14px;min-height:var(--control-regular);
- height:auto;padding:8px 12px;text-align:start;gap:6px;line-height:20px;white-space:normal
+ width:136px;max-width:100%;margin-inline-start:auto;text-align:start;gap:6px;line-height:20px;white-space:normal
 }
-.net-interface:lang(en) .wifi-mode-field button[aria-expanded] {width:252px;max-width:100%}
-.net-interface .wifi-mode-field [role=option] {font-size:14px}
-/* GlassActionButton's sm spacer is 22px, with 30px end padding when
-   open. The same button and the same droplet handle every state. */
-#hostname-set-btn {--glass-gap:0px;--glass-open:1;--action-end:30px}
+.net-interface:lang(en) .wifi-mode-field button[aria-expanded] {width:272px}
+.net-wifi [data-glass-popup][data-glass-off] {color:var(--ink);width:var(--anchor-width)}
+.wifi-heading {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:4px}
+.wifi-heading .acts {margin-inline-start:auto;justify-content:flex-end}
+#wifi-sta-section:not([hidden]) + #wifi-ap-section {padding-top:12px;border-top:1px solid var(--hair)}
+#net-wifi-sta-rssi {display:inline-flex;align-items:center;gap:6px}
+#net-wifi-sta-rssi .i {stroke-width:3}
+html[data-theme=light] #hostname-input::placeholder {color:var(--ink-3)}
+/* GlassInput sm uses a fixed height. Keep the action and its drop on the
+   same compact scale when the browser's default font size changes. */
+#hostname-set-btn {
+ --glass-gap:0px;--glass-open:1;--action-end:30px;
+ height:var(--control-compact);min-width:var(--control-compact);
+ padding-inline-start:calc(var(--control-compact) / 2)
+}
+#hostname-set-btn [data-glass-drop] {width:var(--control-compact);height:var(--control-compact)}
 /* Reserve the diagonal of the spinning 14px glyph while the SDK button
    is merged. Keep the unpressed slot and the native rotation untouched. */
 #hostname-set-btn[data-state=pending] {--action-end:34px}
+/* Measure the target word immediately. The visible label, its glass and
+   the padding all follow GlassReveal's transition. */
+#hostname-set-btn .invisible [aria-hidden] {transition:none}
+#hostname-set-btn[data-state=idle] > .box-content {
+ transition-duration:inherit;transition-timing-function:inherit
+}
+/* Exclude only the empty body's left overdraw. The other three sides
+   stay open for the native light and shadow. */
+#hostname-set-btn[data-state=idle] {
+ clip-path:inset(-100% -100% -100% calc(var(--control-compact) - 100% - 1px))
+}
 #hostname-set-btn[data-state=idle]:not(:hover,:focus-visible) {
- --glass-open:0;--action-end:11px;padding-inline-start:0
+ --glass-open:0;--action-end:0px;padding-inline-start:0
 }
 #hostname-set-btn[data-state=idle]:not(:hover,:focus-visible) [data-glass-fallback] {visibility:hidden}
-.page-network .nat-row>.t-label,
-.page-network .nat-row .t-value {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
-.nat-row .nat-switch {display:inline-flex;flex:none;margin-inline-start:auto}
+.dhcp-summary {margin-top:12px;flex-wrap:wrap;gap:8px 16px}
+#dhcp-interfaces-list:has(.dhcp-iface-row) {
+ display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:6px 8px;overflow-wrap:anywhere
+}
+.dhcp-summary .dhcp-iface-row {display:contents}
+.dhcp-iface-row .t-note {text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap}
+.page-network .nat-row {flex-wrap:wrap;gap:12px 16px}
+.nat-links {display:flex;align-items:center;gap:16px}
+.nat-links .t-label,.nat-links .t-value {display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.nat-row .acts {margin-inline-start:auto;gap:12px}
+.nat-row .nat-switch label {
+ position:static;width:auto;height:auto;clip-path:none;margin:0;overflow:visible
+}
+#network-lpmu-access-btn:disabled {--action-fill:var(--accent-tint);--primary-ink:var(--ink-2);opacity:1}
 .page-network .net-lpmu-actions button {white-space:normal;max-width:100%;height:auto;min-height:var(--control-compact);padding-block:6px;line-height:18px}
 @media(max-width:420px){
- .page-network .nat-row {gap:5px}
- .page-network .nat-row>.t-label {gap:2px}
- .page-network .nat-row .t-value .i {width:13px;height:13px}
- .page-network .nat-row .btn.sm {padding-inline:8px}
+ .nat-links {flex-basis:100%}
  .page-network .net-lpmu-actions {width:100%}
  .page-network .net-lpmu-actions button {width:100%;text-wrap:balance}
 }
-@media(max-width:360px){
- .net-interface:lang(en) .wifi-mode-field button[aria-expanded] {font-size:13px;line-height:18px}
- .page-network .nat-row>.t-label {font-size:12px}
- #wifi-ap-section .acts {margin-inline-start:auto}
+
+/* The pane keeps the dashboard reflection. As on Home, inputs and
+   selectors sample the form instead of the action behind the window. */
+.network-dialog {--network-plane:rgb(244 247 249 / .02)}
+html[data-theme=dark] .network-dialog {--network-plane:rgb(51 51 51 / .02)}
+.network-dialog :is(.network-form,.network-picker) {background-color:var(--network-plane)}
+.network-dialog > h2 {flex:none}
+.network-form {display:flex;flex-direction:column;gap:16px;min-height:0}
+.network-body {
+ min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;
+ margin:-6px -10px;padding:6px 10px
+}
+.network-dialog .network-footer {flex:none}
+.network-footer button {max-width:100%}
+@media(max-width:480px){
+ .network-form .network-footer > button {padding-inline:14px}
+}
+#wifi-connect-modal .network-form {flex:auto;justify-content:flex-end}
+.wifi-fields {display:grid;gap:12px;grid-template-columns:minmax(0,1fr);flex:auto;align-content:safe center}
+.network-dialog .wifi-row-action {height:32px;min-width:60px;padding-inline:12px;font-size:13px}
+.network-dialog .wifi-manual {margin-top:12px}
+.network-dialog .fl,.network-dialog .access-password {grid-template-columns:minmax(0,1fr)}
+.network-dialog .access-password {display:grid;gap:16px}
+.network-dialog input:placeholder-shown {text-overflow:ellipsis}
+.network-dialog .access-password .t-note {color:var(--ink-2);font-size:14px;line-height:20px}
+.network-form .access-footer:lang(en) button {min-height:48px;height:auto;line-height:20px;white-space:normal;text-wrap:balance;padding-block:4px}
+.network-dialog .access-sheet {overflow-wrap:anywhere}
+.network-dialog .lpmu-log-output {max-height:32dvh;overscroll-behavior:contain}
+.network-dialog .network-table,.network-dialog .access-sheet .grp {
+ border:1px solid var(--hair);border-radius:var(--r-inner);background:var(--sheet-panel-bg);box-shadow:none
+}
+.network-picker {display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px}
+.network-picker .dhcp-interface {width:160px;min-width:0}
+/* Match the footer's half-width minus 5px per button at every default font size. */
+#ap-config-modal .network-footer {gap:10px}
+.network-dialog .grp.ap-fields {background:transparent;border:0;box-shadow:none;padding-inline:0}
+.network-dialog .ap-fields > .row {min-height:60px;padding-block:10px}
+.network-dialog .ap-fields > .row:first-child {padding-top:4px}
+.ap-fields label.rl {flex:1}
+.ap-fields .rc {flex:0 1 264px}
+.ap-fields .rc > [data-glass-host] {width:100%;min-width:0}
+.ap-fields .ap-channel {width:96px}
+.ap-fields .rl {min-width:4.25em;color:var(--ink-2);overflow-wrap:anywhere}
+.ap-fields label.rl small {margin-top:3px;color:var(--ink-2)}
+html[data-theme=dark] .network-dialog :is(.access-password .t-note,.access-password label,.ap-fields .rl) {color:var(--ink)}
+#ap-password-tip {display:none}
+.network-table {overflow:clip;container-type:inline-size}
+.network-table.cols-dhcp {--cols:1.1fr 1fr minmax(0,1fr)}
+.network-table.cols-sta {--cols:1.2fr 1fr .6fr}
+.network-table.cols-wifi {--cols:minmax(0,1fr) max-content max-content}
+.network-table .tr {min-height:52px;overflow-wrap:anywhere;padding-block:8px}
+.network-table .tr.th {min-height:40px;color:var(--ink-2)}
+.network-table.cols-wifi .tr:first-child {border-top:0}
+.network-table .tr.table-message {
+ display:flex;align-items:center;justify-content:center;min-height:92px;text-align:center;color:var(--ink-2);font-size:14px
+}
+.network-table .tag {margin:0}
+.network-table .cols-dhcp > :nth-child(2),.network-signal {
+ display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-variant-numeric:tabular-nums
+}
+.network-table .network-signal {font-size:13px}
+.network-table .network-signal .state {white-space:nowrap}
+.network-table .act {overflow:clip;overflow-clip-margin:10px}
+/* Keep desktop rows in one line as the scan pane grows back from the form.
+   The list loses two viewport insets, two 22px pane paddings and its border. */
+@media (width > calc(530px + 2rem + 46px)){
+ .network-table.cols-wifi {container-type:normal}
+}
+@container (max-width:530px) {
+ .network-table > .tr.th {display:none}
+ .network-table .table-body > .tr:not(.table-message) {
+   display:grid;grid-template-columns:minmax(0,1fr) auto;
+   gap:5px 10px;padding:12px
+ }
+ .network-table .table-body > .tr:first-child {border-top:0}
+ .network-table :is(.cols-dhcp,.cols-sta) .mono {grid-column:1/-1;grid-row:2;font-size:13px;color:var(--ink-2)}
+ .network-table .cols-dhcp > :last-child {grid-column:1/-1;grid-row:1;font-weight:600}
+ .network-table .cols-dhcp > :nth-child(2) {grid-row:3;grid-column:1/-1}
+ .network-table .cols-wifi .act {grid-column:2;grid-row:1/3}
+ .network-table .network-ssid {font-weight:600}
+}
+@media(max-width:520px){
+ .network-picker .dhcp-interface {max-width:74%}
+ .network-dialog .ap-fields > .row {gap:6px;min-height:52px}
+ .ap-fields .rc {flex:1;width:100%}
+ .network-dialog .ap-fields > .row:has(>label) {display:grid;grid-template-columns:minmax(0,1fr)}
+ #ap-password-input::placeholder {color:transparent}
+ #ap-password-tip {display:block;width:100%;text-align:end;color:var(--ink-2)}
+}
+/* The SDK sets --available-height on the popup only. Subtract its two p-1.5 insets. */
+#ap-config-modal [data-slot=select-content] {--list-room:calc(var(--available-height) - .75rem)}
+#ap-config-modal [data-slot=select-content] [role=listbox] {
+ max-height:max(var(--control-regular),round(down,var(--list-room),var(--control-regular)))
 }

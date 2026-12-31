@@ -260,7 +260,7 @@ scenarioTests('system', [
      }},
     // ---- network
     {id: 'wifi.scan.wrong-mode', setup: async p => {await asRoot(p); await p.evaluate(()=>loadNetworkPage());}, show: {inline: '#wifi-scan-results'},
-     act: p => p.evaluate(() => showWifiScan()), device: {'network/wifi/scan': '{"code":8,"error":"WiFi scan requires STA or APSTA mode"}'}},
+     act: p => p.evaluate(() => showWifiScan()), device: {'network/status':ok({wifi_mode:'sta'}), 'network/wifi/scan': '{"code":8,"error":"WiFi scan requires STA or APSTA mode"}'}},
     {id: 'network.nat.no-upstream', setup: async p => {await asRoot(p); await p.evaluate(()=>loadNetworkPage());},
      device: {'nat/status': ok({enabled:false, wifi_connected:true, eth_up:true}), 'nat/enable': '{"code":7,"error":"WiFi STA not connected"}'},
      act: p => p.locator('.nat-switch [role=switch]').click(),
@@ -481,12 +481,12 @@ for (const language of ['zh-CN', 'en-US']) {
 test('Wi-Fi disconnect is single-submit and late reads cannot overwrite the new network',async()=>{
     let connected=true;
     await kit.withPage('en-US',({endpoint})=>{
-        if(endpoint==='network/status')return ok({hostname:connected?'old':'new',wifi_sta:{connected}});
-        if(endpoint==='network/wifi/mode')return ok({mode:'sta'});
+        if(endpoint==='network/status')return ok({hostname:connected?'old':'new',wifi_mode:'sta',wifi_sta:{connected,rssi:connected?-54:undefined}});
     },async({page,calls})=>{
         await asRoot(page);
         await page.evaluate(()=>loadNetworkPage());
         await page.locator('.net-interface [role=radio]').nth(1).click();
+        assert.match(await page.locator('#net-wifi-sta-rssi').innerText(),/-54 dBm/);
         const reading=Promise.withResolvers(),disconnect=Promise.withResolvers();
         await page.route('**/api/v1/network/status*',r=>reading.resolve(r),{times:1});
         const old=page.evaluate(()=>refreshNetworkPage());
@@ -502,7 +502,175 @@ test('Wi-Fi disconnect is single-submit and late reads cannot overwrite the new 
         await old;
         assert.equal(submitted,1);
         assert.equal(await page.locator('#net-hostname').innerText(),'new');
-        assert.equal(calls.filter(c=>c.endpoint==='network/wifi/mode').length,2);
+        assert.equal(await page.locator('#net-wifi-sta-rssi').innerText(),'-');
+        assert.equal(calls.filter(c=>c.endpoint==='network/wifi/mode').length,0);
+    });
+});
+
+for (const denied of [true, false]) {
+    test('Wi-Fi mode '+(denied?'rejection keeps the pending read':'disconnect replaces the pending read'), async () => {
+        await kit.withPage('en-US', ({endpoint})=>{
+            if (endpoint==='network/status') return ok({wifi_mode:'ap',hostname:'new'});
+            if (endpoint==='nat/status') return ok({enabled:true});
+        }, async ({page,calls})=>{
+            await asRoot(page);
+            const pending = Promise.withResolvers(), writes = [];
+            await page.route('**/api/v1/network/status', r=>pending.resolve(r), {times:1});
+            await page.route('**/api/v1/network/wifi/mode', r=>{
+                writes.push(r.request().postDataJSON());
+                return denied ? r.fulfill({status:403,json:{error:'Unauthorized'}}) : r.abort('connectionreset');
+            });
+            const loading = page.evaluate(()=>loadNetworkPage());
+            const old = await pending.promise;
+            await page.locator('.net-interface [role=radio]').last().click();
+            await page.locator('.wifi-mode-field button').click();
+            await page.getByRole('option',{name:'Hotspot (AP)',exact:true}).click();
+            await kit.toastIs(page, denied?'error':'warning');
+            await page.locator('.wifi-mode-field button:enabled').waitFor();
+            await old.fulfill({json:ok({wifi_mode:'sta',hostname:'old'})});
+            await loading;
+            assert.deepEqual(writes,[{mode:'ap'}]);
+            assert.equal(await page.locator('#net-hostname').innerText(),denied?'old':'new');
+            assert.equal(await page.locator('#wifi-sta-section').isVisible(),denied);
+            assert.equal(await page.locator('#wifi-ap-section').isVisible(),!denied);
+            assert.deepEqual(calls.map(c=>c.endpoint).filter(e=>['network/status','dhcp/status','nat/status'].includes(e)),
+                denied?['dhcp/status','nat/status']:['network/status','dhcp/status','nat/status']);
+        });
+    });
+}
+
+for (const [initial,outcome,keep] of [
+    ['sta','confirmed',false], ['ap','confirmed',false], ['sta','rejected',true],
+    ['ap','lost reply, applied',false], ['ap','lost reply, unchanged',true],
+]) {
+    test(`Wi-Fi ${initial} to STA+AP with an earlier write: ${outcome}`, async () => {
+        let mode=initial;
+        await kit.withPage('en-US', ({endpoint,params})=>{
+            if(endpoint==='network/status')return ok({wifi_mode:mode});
+            if(endpoint==='network/wifi/mode'){
+                if(outcome==='rejected')return {code:3};
+                if(!keep)mode=params.mode;
+                return outcome==='confirmed'?ok({mode}):DROP;
+            }
+        }, async ({page,calls})=>{
+            await asRoot(page);
+            await page.evaluate(()=>loadNetworkPage());
+            const route=Promise.withResolvers(), station=initial==='sta';
+            await page.route('**/api/v1/network/wifi/'+(station?'connect':'ap/config'),r=>route.resolve(r));
+            const writing=page.evaluate(sta=>sta?submitWifiConnect('Office',''):applyApConfig('Studio','',6,false),station);
+            const pending=await route.promise;
+            await page.evaluate(()=>setWifiMode('apsta'));
+            await page.evaluate(()=>clearAllToasts());
+            assert.equal(calls.filter(c=>c.endpoint==='network/status').length,outcome==='rejected'?1:2);
+            await pending.fulfill({json:ok()});
+            await writing;
+            const feedback=station?'toast.connecting':'toast.hotspotApplied';
+            assert.equal(await page.evaluate(key=>document.getElementById('toast')?.textContent===t(key),feedback),keep);
+        });
+    });
+}
+
+test('Wi-Fi waits for the requested mode without cancelling a DHCP list', async () => {
+    let mode='apsta';
+    await kit.withPage('en-US', ({endpoint})=>{
+        if(endpoint==='network/status')return ok({wifi_mode:mode,wifi_sta:{connected:true}});
+    }, async ({page,calls})=>{
+        await asRoot(page);
+        await page.evaluate(()=>loadNetworkPage());
+        await page.locator('.net-interface [role=radio]').last().click();
+        const change=Promise.withResolvers(), clients=Promise.withResolvers();
+        await page.route('**/api/v1/network/wifi/mode',r=>change.resolve(r));
+        await page.route('**/api/v1/dhcp/clients*',r=>clients.resolve(r));
+        await page.evaluate(()=>{window.switching=setWifiMode('off');});
+        const pending=await change.promise;
+        const trigger=page.locator('.wifi-mode-field button');
+        const buttons=page.locator('#wifi-scan-btn,#wifi-disconnect-btn,#ap-config-btn,#ap-stations-btn');
+        assert.deepEqual(await buttons.evaluateAll(list=>list.map(b=>b.disabled)),[true,true,true,true]);
+        await page.evaluate(()=>Promise.all([showWifiScan(),disconnectWifi(),showApConfig(),showApStations(),
+            submitWifiConnect('Office',''),applyApConfig('Studio','',6,false)]));
+        assert.equal(calls.filter(c=>c.endpoint.startsWith('network/wifi/')).length,0);
+        assert.equal(await page.locator('.network-dialog').count(),0);
+        await page.evaluate(()=>{window.listing=showDhcpClients();});
+        const list=await clients.promise;
+        for(const observed of ['apsta','ap','off']){
+            mode=observed;
+            await page.evaluate(()=>refreshNetworkPage());
+            assert.equal(await trigger.isEnabled(),mode==='off');
+        }
+        await list.fulfill({json:ok({clients:[{hostname:'desk',ip:'192.0.2.1'}]})});
+        await page.evaluate(()=>listing);
+        assert.match(await page.locator('#dhcp-clients-results').innerText(),/desk/);
+        const reads=()=>calls.filter(c=>c.endpoint==='network/status').length;
+        const count=reads();
+        await pending.abort('connectionreset');
+        await page.evaluate(()=>switching);
+        assert.equal((await trigger.innerText()).trim(),'Off');
+        assert.equal(reads(),count);
+    });
+});
+
+test('Wi-Fi status read retires the old hotspot write even after switching back', async () => {
+    let mode='ap';
+    await kit.withPage('en-US', ({endpoint})=>{
+        if(endpoint==='network/status')return ok({wifi_mode:mode});
+        if(endpoint==='network/wifi/mode')return DROP;
+    }, async ({page,calls})=>{
+        await asRoot(page);
+        await page.evaluate(()=>loadNetworkPage());
+        const config=Promise.withResolvers(), first=Promise.withResolvers();
+        await page.route('**/api/v1/network/wifi/ap/config',r=>config.resolve(r));
+        await page.route('**/api/v1/network/status',r=>first.resolve(r),{times:1});
+        const writing=page.evaluate(()=>applyApConfig('Studio','',6,false));
+        const old=await config.promise;
+        const switching=page.evaluate(()=>setWifiMode('apsta'));
+        const stale=await first.promise;
+        mode='apsta';
+        await page.locator('#hostname-input').fill('new-host');
+        await page.evaluate(()=>setHostname());
+        await stale.fulfill({json:ok({wifi_mode:'ap'})});
+        await switching;
+        await page.locator('.net-interface [role=radio]').last().click();
+        const scan=Promise.withResolvers();
+        await page.route('**/api/v1/network/wifi/scan',r=>scan.resolve(r));
+        await page.locator('#wifi-scan-btn').click();
+        const scanning=await scan.promise;
+        await page.locator('#wifi-scan-section').waitFor();
+        mode='ap';
+        await page.evaluate(()=>refreshNetworkPage());
+        await scanning.fulfill({json:ok({networks:[]})});
+        await page.locator('#wifi-scan-section').waitFor({state:'detached'});
+        assert(await page.locator('.wifi-mode-field button').evaluate(el=>el===document.activeElement));
+        await page.evaluate(()=>clearAllToasts());
+        const reads=()=>calls.filter(c=>c.endpoint==='network/status').length;
+        const count=reads();
+        await old.fulfill({json:ok()});
+        await writing;
+        assert.equal(reads(),count);
+        assert.equal(await page.locator('#toast.show').count(),0);
+    });
+});
+
+test('Wi-Fi unknown mode permits an explicit Off', async () => {
+    let mode;
+    await kit.withPage('en-US', ({endpoint,params})=>{
+        if (endpoint==='network/status') return ok({wifi_mode:mode});
+        if (endpoint==='network/wifi/mode') {
+            if (!params.mode) return {code:7};
+            mode=params.mode;
+            return ok({mode});
+        }
+    }, async ({page,calls})=>{
+        await asRoot(page);
+        await page.evaluate(()=>loadNetworkPage());
+        await page.locator('.net-interface [role=radio]').last().click();
+        const trigger=page.locator('.wifi-mode-field button');
+        assert.equal((await trigger.innerText()).trim(),'-');
+        assert.equal(await page.locator('#wifi-sta-section:visible,#wifi-ap-section:visible').count(),0);
+        await trigger.click();
+        await page.getByRole('option',{name:'Off',exact:true}).click();
+        await kit.toastIs(page,'success');
+        assert.equal((await trigger.innerText()).trim(),'Off');
+        assert.deepEqual(calls.filter(c=>c.endpoint==='network/wifi/mode').map(c=>c.params),[{}, {mode:'off'}]);
     });
 });
 
